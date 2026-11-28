@@ -46,7 +46,7 @@ for host in "${HOSTS[@]}"; do
     (exec 3<>"/dev/tcp/$host/27707") 2>/dev/null && break
     sleep 1
   done
-  (exec 3<>"/dev/tcp/$host/27707") 2>/dev/null || { echo "server on $host never came up; its log:" >&2; tail -30 "$LOGS"/server_*.log >&2; exit 1; }
+  (exec 3<>"/dev/tcp/$host/27707") 2>/dev/null || { echo "server on $host never came up; its log:" >&2; for f in "$LOGS"/server_*.log; do echo "== $f" >&2; tail -n 30 "$f" >&2; done; exit 1; }
 done
 
 export HOSTS="$(IFS=,; echo "${HOSTS[*]}")"
@@ -75,5 +75,5 @@ else
   fi
 fi
 
-[ "$status" -eq 0 ] || { echo "--- server logs (tail) ---" >&2; tail -15 "$LOGS"/server_*.log >&2; }
+[ "$status" -eq 0 ] || { echo "--- server logs (tail) ---" >&2; for f in "$LOGS"/server_*.log; do echo "== $f" >&2; tail -n 15 "$f" >&2; done; }
 exit "$status"
