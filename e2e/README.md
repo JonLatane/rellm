@@ -32,6 +32,12 @@ E2E_BUILD_ELM=1 make test_e2e       # build the Elm SPA first (`make -C frontend
 | `E2E_ELM_PORT` | port for the static Elm server (default 1234) |
 | `E2E_SCREENSHOT=path.png` | save a screenshot of the Posts page |
 
+In the Claude cloud sandbox, where Elm's package site is blocked, the Elm build needs more than the package sources:
+Elm also wants its registry index (`registry.dat`), and a cache filled only by `elm-sandbox/setup.sh`'s `git clone`s has none,
+so `elm make` fails with a 403 on `package.elm-lang.org/all-packages`. Fill the cache with the real tools instead:
+run `.claude/skills/elm-sandbox/vendor.sh pack` once where the package site is reachable and commit the archive
+(`setup.sh` then unpacks it), or run the whole test in an environment with that site allowed.
+
 The browser half needs Playwright (`npm i playwright && npx playwright install chromium`; already present in the Claude
 cloud sandbox). Server logs go to a temp directory and are tailed when a run fails.
 
