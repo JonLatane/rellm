@@ -25,6 +25,7 @@ Root `Makefile` delegates to per-project Makefiles (`make run_backend|run_elm|ru
 - `make local_object_storage_start run` — start MinIO docker container + `cargo run`. Listens on ports 80 and 8000 (gRPC) locally. `make local_instances_stop` kills it.
 - `make local_db_create | local_db_reset | local_db_connect` — dev DB `rellm_dev`; `make local_test_db_create` for `rellm_test`.
 - `cargo test` (separate test DB; migrations auto-applied on first run). Single test: `cargo test <name_substring>`; a file: `cargo test <file_stem>::` (e.g. `create_post_tests`).
+- `make test_e2e` (root or `backend/`) -- full-stack end-to-end: two real servers (own DB + bucket each on the shared local Postgres/Silo, on loopback `127.0.0.2`/`.3` via `RELLM_BIND_ADDRESS`) tested over gRPC-web, then the Elm SPA against both in a headless browser. See `e2e/README.md`; `local_e2e_create` makes just the e2e DBs/buckets.
 - `make rebuild_elm_and_run` / `rebuild_tamagui_and_run` — rebuild a frontend and serve it through Rust (needed to verify routing/embedded assets).
 
 **Elm** (`cd frontends/elm-spa`):

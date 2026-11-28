@@ -64,6 +64,14 @@ pub fn env_var(name: &str) -> Option<String> {
     env::var(name).ok().filter(|s| !s.is_empty())
 }
 
+/// The IP address every listener (tonic gRPC, the public and internal Rocket instances) binds to:
+/// `RELLM_BIND_ADDRESS`, default `0.0.0.0`. Setting it lets several servers share the standard ports on one
+/// machine by each taking its own loopback address (`127.0.0.1`, `127.0.0.2`, ...) -- how the multi-server
+/// end-to-end test (`e2e/`) runs two servers side by side without any client-side port configuration.
+pub fn bind_address() -> String {
+    env_var("RELLM_BIND_ADDRESS").unwrap_or_else(|| "0.0.0.0".to_string())
+}
+
 /// Idempotent: reqwest and tonic both require a process-wide rustls `CryptoProvider` to be
 /// installed (they're built with `rustls-no-provider`/`tls-ring` rather than a TLS backend that
 /// installs one for us), so every entry point -- `main`s and the test harness alike -- must be

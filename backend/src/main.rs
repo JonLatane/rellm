@@ -47,7 +47,7 @@ pub mod servers;
 pub mod web;
 pub mod web_push;
 
-use ::rellm::{env_var, init_crypto, init_service_logging, report_error};
+use ::rellm::{bind_address, env_var, init_crypto, init_service_logging, report_error};
 use diesel::*;
 use futures::future::join_all;
 use marshaling::ToProtoServerConfiguration;

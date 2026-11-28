@@ -59,6 +59,20 @@ local_test_db_drop:
 	dropdb rellm_test
 local_test_db_reset: local_test_db_drop local_test_db_create
 
+# End-to-end tests (`make test_e2e`, see ../e2e/README.md) boot several real servers at once, each with its own
+# database on the shared Postgres and its own bucket on the shared Silo. These targets are separate from rellm_dev
+# and rellm_test so an e2e run never touches dev data or `cargo test`'s database. Override the lists to run more servers.
+E2E_DATABASES ?= rellm_e2e_a rellm_e2e_b
+E2E_BUCKETS ?= rellm-e2e-a rellm-e2e-b
+
+local_e2e_db_create:
+	@for db in $(E2E_DATABASES); do \
+		psql -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='$$db'" | grep -q 1 || createdb $$db; \
+	done
+local_e2e_db_drop:
+	@for db in $(E2E_DATABASES); do dropdb --if-exists $$db; done
+local_e2e_db_reset: local_e2e_db_drop local_e2e_db_create
+
 MAKEFILE_PATH := $(abspath $(lastword $(MAKEFILE_LIST)))
 MAKEFILE_DIR := $(dir $(MAKEFILE_PATH))
 
@@ -78,6 +92,25 @@ _do_local_object_storage_create:
 local_object_storage_delete:
 	docker stop rellm-dev-object-storage
 	docker rm rellm-dev-object-storage
+
+local_object_storage_wait:
+	@until curl -sf $(OBJECT_STORAGE_ENDPOINT)/minio/health/live >/dev/null; do sleep 1; done
+
+# One bucket per e2e server on the same Silo the dev server uses. (A server creates its own bucket on first start;
+# making them here lets a bucket problem fail the setup step rather than a server boot.) Signed S3 PUT via curl's
+# --aws-sigv4, so no `mc`/`aws` CLI is needed; HTTP 409 means the bucket already exists.
+local_e2e_object_storage_create: local_object_storage_create local_object_storage_wait
+	@for b in $(E2E_BUCKETS); do \
+		code=$$(curl -s -o /dev/null -w '%{http_code}' -X PUT --aws-sigv4 "aws:amz:$${OBJECT_STORAGE_REGION:-us-east-1}:s3" \
+			--user "$(OBJECT_STORAGE_ACCESS_KEY):$(OBJECT_STORAGE_SECRET_KEY)" $(OBJECT_STORAGE_ENDPOINT)/$$b); \
+		case $$code in 200|409) echo "bucket $$b ready";; *) echo "creating bucket $$b failed: HTTP $$code" >&2; exit 1;; esac; \
+	done
+
+local_e2e_create: local_e2e_db_create local_e2e_object_storage_create
+
+# Boots two servers (separate DBs/buckets, on loopback addresses 127.0.0.2 and 127.0.0.3) and runs ../e2e/multi_server.cjs.
+test_e2e: local_e2e_db_reset local_e2e_create
+	../e2e/run.sh
 
 
 local_instances_stop:

@@ -26,7 +26,7 @@ pub fn start_rocket_secure(
             fs::write(".tls.key", key).expect("Unable to write TLS key");
             let figment = rocket::Config::figment()
                 .merge(("port", 443))
-                .merge(("address", "0.0.0.0"))
+                .merge(("address", crate::bind_address()))
                 .merge(("tls.certs", ".tls.crt"))
                 .merge(("tls.key", ".tls.key"));
             Some(create_rocket(figment, pool, bucket, tempdir))
@@ -59,7 +59,7 @@ pub fn start_rocket_unsecured(
 ) -> JoinHandle<()> {
     let figment = rocket::Config::figment()
         .merge(("port", port))
-        .merge(("address", "0.0.0.0"));
+        .merge(("address", crate::bind_address()));
     let server_build = if as_redirect {
         create_rocket_https_redirect(figment, pool, bucket, tempdir)
     } else {
@@ -92,7 +92,7 @@ pub fn start_rocket_internal(
 ) -> JoinHandle<()> {
     let figment = rocket::Config::figment()
         .merge(("port", port))
-        .merge(("address", "0.0.0.0"));
+        .merge(("address", crate::bind_address()));
     let server = rocket::custom(figment)
         .manage(web::RocketState {
             pool,
