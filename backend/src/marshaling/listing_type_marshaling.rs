@@ -34,7 +34,7 @@ impl ToProtoGroupListingType for String {
                 return Some(group_listing_type);
             }
         }
-        return None;
+        None
     }
 }
 impl ToProtoGroupListingType for i32 {
@@ -53,7 +53,7 @@ impl ToProtoUserListingType for String {
                 return Some(user_listing_type);
             }
         }
-        return None;
+        None
     }
 }
 impl ToProtoUserListingType for i32 {
@@ -72,7 +72,7 @@ impl ToProtoPostListingType for String {
                 return Some(post_listing_type);
             }
         }
-        return None;
+        None
     }
 }
 impl ToProtoPostListingType for i32 {

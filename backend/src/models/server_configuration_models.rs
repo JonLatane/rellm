@@ -237,7 +237,7 @@ pub fn default_server_configuration() -> NewServerConfiguration {
         Permission::RsvpToEvents,
     ]
     .to_json_permissions();
-    return NewServerConfiguration {
+    NewServerConfiguration {
         server_info: serde_json::to_value(ServerInfo {
             name: Some("Rellm 🛠️ Unconfigured server".to_string()),
             short_name: None,
@@ -292,7 +292,7 @@ Your media policy should describe who has ownership of uploaded media, anything 
             Permission::ViewMedia,
         ].to_json_permissions(),
         default_user_permissions: basic_user_permissions.to_owned(),
-        basic_user_permissions: basic_user_permissions,
+        basic_user_permissions,
         people_settings: serde_json::to_value(FeatureSettings {
             visible: true,
             default_moderation: Moderation::Unmoderated as i32,
@@ -360,7 +360,7 @@ Your media policy should describe who has ownership of uploaded media, anything 
             .collect::<Vec<&str>>(),
         )
         .unwrap(),
-    };
+    }
 }
 
 /// The JSON stored in `server_configurations.email_providers_config` -- all the email providers'

@@ -7,7 +7,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 lazy_static! {
     static ref SHA_HASH: Option<String> = match read_to_string("opt/continuous_delivery_hash") {
-        Ok(hash) if hash.trim().len() > 0 => Some(hash.trim().to_string()),
+        Ok(hash) if !hash.trim().is_empty() => Some(hash.trim().to_string()),
         _ => None,
     };
 }
@@ -18,5 +18,5 @@ pub fn get_service_version() -> Result<GetServiceVersionResponse, Status> {
         None => VERSION.to_string(),
     };
     log::info!("GetServiceVersion called, returning {}", version);
-    Ok(GetServiceVersionResponse { version: version })
+    Ok(GetServiceVersionResponse { version })
 }

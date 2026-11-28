@@ -92,7 +92,7 @@ pub struct PreviewContext {
 impl PreviewContext {
     pub fn new(host: &rocket::http::uri::Host<'_>, path: &str, site_name: &str) -> Self {
         PreviewContext {
-            origin: origin_for_host(&host.domain().to_string(), host.port()),
+            origin: origin_for_host(host.domain().as_ref(), host.port()),
             path: path.to_string(),
             site_name: site_name.to_string(),
         }
@@ -267,5 +267,5 @@ pub async fn spa_web_path(
         }
         _ => (),
     };
-    CacheResponse::public(template.map_or(Err(Status::NotFound), |body| Ok(body)), 60)
+    CacheResponse::public(template.map_or(Err(Status::NotFound), Ok), 60)
 }

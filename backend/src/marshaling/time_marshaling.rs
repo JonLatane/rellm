@@ -36,8 +36,7 @@ impl ToDbOptTime for Option<Timestamp> {
                 Code::InvalidArgument,
                 format!("invalid_timestamp:_{:?}", self),
             ))?
-            .to_db()
-            .clone();
+            .to_db();
         Ok(result)
     }
 }

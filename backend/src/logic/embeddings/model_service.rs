@@ -715,7 +715,7 @@ impl EmbeddingService for EmbeddingServiceImpl {
             let vector = receiver
                 .await
                 .map_err(|_| Status::internal("embedding_task_failed"))?
-                .map_err(|message| Status::internal(message))?;
+                .map_err(Status::internal)?;
             vectors.push(vector);
         }
         guard.finish();

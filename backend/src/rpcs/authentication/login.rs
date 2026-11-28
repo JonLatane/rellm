@@ -90,12 +90,12 @@ fn username_password_login(
     let permission_denied = Status::new(
         Code::PermissionDenied,
         match &request.user_id {
-            Some(user_id) if user_id.len() > 0 => "invalid_password",
+            Some(user_id) if !user_id.is_empty() => "invalid_password",
             _ => "invalid_username_or_password",
         },
     );
     let user_result = match &request.user_id {
-        Some(user_id) if user_id.len() > 0 => users
+        Some(user_id) if !user_id.is_empty() => users
             .select(models::USER_COLUMNS)
             .filter(id.eq(user_id.to_db_id_or_err("user_id")?))
             .first::<models::User>(conn),

@@ -43,7 +43,7 @@ pub fn get_groups(
 fn get_all_groups(
     request: GetGroupsRequest,
     user: &Option<&models::User>,
-    mut conn: &mut PgPooledConnection,
+    conn: &mut PgPooledConnection,
 ) -> GetGroupsResponse {
     let visibilities = match user {
         Some(_) => vec![Visibility::ServerPublic, Visibility::GlobalPublic],
@@ -62,7 +62,7 @@ fn get_all_groups(
         .load::<models::Group>(conn)
         .unwrap()
         .iter()
-        .map(|group| group.to_proto(&mut conn, &user))
+        .map(|group| group.to_proto(conn, user))
         .collect();
     GetGroupsResponse {
         groups,
@@ -72,7 +72,7 @@ fn get_all_groups(
 fn get_by_name(
     request: GetGroupsRequest,
     user: &Option<&models::User>,
-    mut conn: &mut PgPooledConnection,
+    conn: &mut PgPooledConnection,
 ) -> GetGroupsResponse {
     let visibilities = match user {
         Some(_) => vec![Visibility::ServerPublic, Visibility::GlobalPublic],
@@ -91,7 +91,7 @@ fn get_by_name(
         .load::<models::Group>(conn)
         .unwrap()
         .iter()
-        .map(|group| group.to_proto(&mut conn, &user))
+        .map(|group| group.to_proto(conn, user))
         .collect();
     GetGroupsResponse {
         groups,
@@ -101,7 +101,7 @@ fn get_by_name(
 fn get_by_shortname(
     request: GetGroupsRequest,
     user: &Option<&models::User>,
-    mut conn: &mut PgPooledConnection,
+    conn: &mut PgPooledConnection,
 ) -> GetGroupsResponse {
     let visibilities = match user {
         Some(_) => vec![Visibility::ServerPublic, Visibility::GlobalPublic],
@@ -113,14 +113,14 @@ fn get_by_shortname(
     let groups = groups::table
         .select(groups::all_columns)
         .filter(groups::visibility.eq_any(visibilities))
-        .filter(groups::shortname.ilike(format!("{}", request.group_shortname.unwrap())))
+        .filter(groups::shortname.ilike(request.group_shortname.unwrap().to_string()))
         .order(groups::created_at.desc())
         .limit(PAGE_SIZE)
         .offset((request.page.unwrap_or(0) * 100).into())
         .load::<models::Group>(conn)
         .unwrap()
         .iter()
-        .map(|group| group.to_proto(&mut conn, &user))
+        .map(|group| group.to_proto(conn, user))
         .collect();
     GetGroupsResponse {
         groups,
@@ -131,7 +131,7 @@ fn get_by_shortname(
 fn get_by_id(
     request: GetGroupsRequest,
     user: &Option<&models::User>,
-    mut conn: &mut PgPooledConnection,
+    conn: &mut PgPooledConnection,
 ) -> GetGroupsResponse {
     let visibilities = match user {
         Some(_) => vec![Visibility::ServerPublic, Visibility::GlobalPublic],
@@ -156,7 +156,7 @@ fn get_by_id(
         .load::<models::Group>(conn)
         .unwrap()
         .iter()
-        .map(|group| group.to_proto(&mut conn, &user))
+        .map(|group| group.to_proto(conn, user))
         .collect();
     GetGroupsResponse {
         groups,

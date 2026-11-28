@@ -1078,7 +1078,7 @@ async fn convert_media_inner(
         Converter::Audio(ffmpeg) | Converter::Video(ffmpeg) if item.sizes().len() <= 1 => {
             match ffmpeg.tags(&input_path) {
                 Ok(tags) => {
-                    title_name = title_name_override(&item, &original.object_storage_path, &tags);
+                    title_name = title_name_override(item, &original.object_storage_path, &tags);
                     metadata.fill_missing_credits(&credits_from_tags(&tags))
                 }
                 Err(e) => {

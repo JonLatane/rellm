@@ -68,11 +68,10 @@ pub fn delete_rsvp(
     let attendee_auth_token = request
         .attendee
         .as_ref()
-        .map(|a| match a {
+        .and_then(|a| match a {
             rsvp::Attendee::AnonymousAttendee(u) => u.auth_token.clone(),
             _ => None,
-        })
-        .flatten();
+        });
     let existing_rsvp = get_rsvp(
         occasion_id,
         attendee_user_id,

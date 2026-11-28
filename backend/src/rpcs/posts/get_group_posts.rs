@@ -50,7 +50,7 @@ pub fn get_group_posts(
 
     let author_avatar_media_ids = results
         .iter()
-        .map(|(_, author, _)| author.as_ref().map(|a| a.avatar_media_id).flatten())
+        .map(|(_, author, _)| author.as_ref().and_then(|a| a.avatar_media_id))
         .filter_map(|x| x)
         .collect::<Vec<i64>>();
     let media_lookup = load_media_lookup(author_avatar_media_ids, conn);
@@ -70,7 +70,7 @@ pub fn get_group_posts(
                         membership.passes(),
                         validate_group_permission(
                             &group,
-                            &Some(&membership),
+                            &Some(membership),
                             &Some(user),
                             ModeratePosts,
                         ),
@@ -95,7 +95,7 @@ pub fn get_group_posts(
             };
 
             if moderations.contains(&group_post.group_moderation.to_proto_moderation().unwrap()) {
-                Some(group_post.to_proto(&author, media_lookup.as_ref()))
+                Some(group_post.to_proto(author, media_lookup.as_ref()))
             } else {
                 None
             }

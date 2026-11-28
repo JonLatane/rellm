@@ -358,7 +358,7 @@ webui!(
             Some(FederatedId::Federated(_, _)) => None,
             None => return None,
         };
-        let post = event.map(|e| e.post).flatten();
+        let post = event.and_then(|e| e.post);
 
         post_summary(
             "Event".to_string(),
@@ -603,8 +603,7 @@ webui!(
             &mut connection,
         )
         .ok()
-        .map(|r| r.groups.get(0).map(|g| g.name.clone()))
-        .flatten()
+        .and_then(|r| r.groups.get(0).map(|g| g.name.clone()))
         .unwrap_or("Group".to_string());
         Some(RellmSummary {
             title: Some(format!("{}: Events | {}", group_name, configuration.display_name())),
@@ -626,7 +625,7 @@ webui!(
             Some(FederatedId::Federated(_, _)) => None,
             None => return None,
         };
-        let post = event.map(|e| e.post).flatten();
+        let post = event.and_then(|e| e.post);
         post_summary(
             "Event".to_string(),
             post,
@@ -741,8 +740,7 @@ fn group_name(path: &str, connection: &mut PgPooledConnection) -> String {
             connection,
         )
         .ok()
-        .map(|r| r.groups.get(0).map(|g| g.name.clone()))
-        .flatten()
+        .and_then(|r| r.groups.get(0).map(|g| g.name.clone()))
         .unwrap_or(shortname.clone()),
         Some(FederatedId::Federated(ref shortname, _)) => shortname.clone(),
         None => "Group".to_string(),
@@ -838,8 +836,7 @@ pub(crate) fn get_post(post_id: String, connection: &mut PgPooledConnection) -> 
         connection,
     )
     .ok()
-    .map(|r| r.posts.into_iter().next())
-    .flatten();
+    .and_then(|r| r.posts.into_iter().next());
     post
 }
 
@@ -853,8 +850,7 @@ fn get_event(occasion_id: String, connection: &mut PgPooledConnection) -> Option
         connection,
     )
     .ok()
-    .map(|r| r.events.into_iter().next())
-    .flatten();
+    .and_then(|r| r.events.into_iter().next());
     event
 }
 
@@ -869,8 +865,7 @@ pub(crate) fn get_event_from_post(post_id: &str, connection: &mut PgPooledConnec
         connection,
     )
     .ok()
-    .map(|r| r.events.into_iter().next())
-    .flatten();
+    .and_then(|r| r.events.into_iter().next());
     event
 }
 

@@ -69,7 +69,7 @@ fn apply_contact_method_update(
         (None, None)
     } else {
         (
-            existing_cm.as_ref().and_then(|cm| cm.verified_at.clone()),
+            existing_cm.as_ref().and_then(|cm| cm.verified_at),
             existing_cm
                 .as_ref()
                 .and_then(|cm| cm.verification_in_progress.clone()),

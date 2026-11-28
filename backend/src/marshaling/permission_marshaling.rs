@@ -73,7 +73,7 @@ impl ToProtoPermission for String {
                 return Some(permission);
             }
         }
-        return None;
+        None
     }
 }
 impl ToProtoPermission for i32 {
@@ -107,17 +107,16 @@ impl ToProtoPermissions for serde_json::Value {
                 for permission in permissions {
                     let mapped_permission = permission
                         .as_str()
-                        .map(|s| s.to_string().to_proto_permission())
-                        .flatten();
+                        .and_then(|s| s.to_string().to_proto_permission());
 
                     // log::info!("Mapped permission {:?} to {:?}", permission, mapped_permission);
                     if mapped_permission.is_some() {
                         mapped_permissions.push(mapped_permission.unwrap());
                     }
                 }
-                return mapped_permissions;
+                mapped_permissions
             }
-            _ => return Vec::new(),
+            _ => Vec::new(),
         }
     }
 }

@@ -42,7 +42,7 @@ pub struct MarshalablePost(
 pub fn convert_posts(data: &Vec<MarshalablePost>, conn: &mut PgPooledConnection) -> Vec<Post> {
     let media_ids: Vec<i64> = data
         .iter()
-        .map(|ref post| {
+        .flat_map(|post| {
             let mut ids = post.0.media.to_owned();
             post.1
                 .as_ref()
@@ -59,7 +59,6 @@ pub fn convert_posts(data: &Vec<MarshalablePost>, conn: &mut PgPooledConnection)
             });
             ids
         })
-        .flatten()
         .filter(|v| v.is_some())
         .map(|v| v.unwrap())
         .collect();
@@ -193,7 +192,7 @@ impl ToProtoGroupPost for models::GroupPost {
         author: &Option<models::Author>,
         media_lookup: Option<&MediaLookup>,
     ) -> GroupPost {
-        return GroupPost {
+        GroupPost {
             group_id: self.group_id.to_proto_id().to_string(),
             post_id: self.post_id.to_proto_id().to_string(),
             user_id: self.user_id.to_proto_id().to_string(),
@@ -201,7 +200,7 @@ impl ToProtoGroupPost for models::GroupPost {
             created_at: Some(self.created_at.to_proto()),
             shared_by: author.as_ref().map(|a| a.to_proto(media_lookup)),
             // updated_at: self.updated_at.map(|t| t.to_proto()),
-        };
+        }
     }
 
     fn update_related_counts(&self, conn: &mut PgPooledConnection) -> Result<(), Status> {
@@ -258,7 +257,7 @@ impl ToProtoPostContext for String {
                 return Some(post_context);
             }
         }
-        return None;
+        None
     }
 }
 impl ToProtoPostContext for i32 {

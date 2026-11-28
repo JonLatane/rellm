@@ -18,7 +18,7 @@ pub fn create_event(
     conn: &mut PgPooledConnection,
 ) -> Result<Event, Status> {
     log::info!("CreateEvent called for user_id={}", user.id);
-    validate_permission(&Some(&user), Permission::CreateEvents)?;
+    validate_permission(&Some(user), Permission::CreateEvents)?;
     let configuration = crate::rpcs::get_server_configuration_proto(conn)?;
     let moderation = match &configuration
         .event_settings
@@ -38,7 +38,7 @@ pub fn create_event(
         //TODO further media ID validations?
     }
     let occasions = request.occasions;
-    if occasions.len() == 0 {
+    if occasions.is_empty() {
         return Err(Status::new(
             Code::InvalidArgument,
             "at_least_one_occasion_required",
@@ -58,10 +58,10 @@ pub fn create_event(
                 };
                 match visibility {
                     Visibility::GlobalPublic => {
-                        validate_permission(&Some(&user), Permission::PublishEventsGlobally)?
+                        validate_permission(&Some(user), Permission::PublishEventsGlobally)?
                     }
                     Visibility::ServerPublic => {
-                        validate_permission(&Some(&user), Permission::PublishEventsLocally)?
+                        validate_permission(&Some(user), Permission::PublishEventsLocally)?
                     }
                     _ => {}
                 };
@@ -214,8 +214,7 @@ pub fn create_event(
             media_ids.append(
                 &mut occasions
                     .iter()
-                    .map(|MarshalableOccasion(_, p)| p.0.media.clone())
-                    .flatten()
+                    .flat_map(|MarshalableOccasion(_, p)| p.0.media.clone())
                     .filter(|v| v.is_some())
                     // .map(|v| v.unwrap())
                     .collect::<Vec<Option<i64>>>(),

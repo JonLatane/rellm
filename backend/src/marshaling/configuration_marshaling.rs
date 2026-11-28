@@ -445,7 +445,7 @@ impl ToProtoServerConfiguration for models::ServerConfiguration {
             group_settings: Some(group_settings),
             post_settings: Some(post_settings),
             event_settings: Some(event_settings),
-            custom_tabs: custom_tabs,
+            custom_tabs,
             media_settings: Some(media_settings),
             market_settings: Some(market_settings),
             search_settings: Some(search_settings),
@@ -453,23 +453,23 @@ impl ToProtoServerConfiguration for models::ServerConfiguration {
             authentication_features: self
                 .authentication_features
                 .to_i32_authentication_features(),
-            external_cdn_config: external_cdn_config,
-            cluster_resources: cluster_resources,
-            web_push_config: web_push_config, // ..Default::default()
-            twilio_config: twilio_config,
-            bird_config: bird_config,
-            telnyx_config: telnyx_config,
-            stalwart_config: stalwart_config,
-            custom_css_configuration: custom_css_configuration,
-            stripe_config: stripe_config,
-            preferred_verification_apis: preferred_verification_apis,
-            available_verification_apis: available_verification_apis,
-            supported_contact_protocols: supported_contact_protocols,
-            preferred_email_apis: preferred_email_apis,
-            available_email_apis: available_email_apis,
-            postmark_config: postmark_config,
-            sendgrid_config: sendgrid_config,
-            mailgun_config: mailgun_config,
+            external_cdn_config,
+            cluster_resources,
+            web_push_config, // ..Default::default()
+            twilio_config,
+            bird_config,
+            telnyx_config,
+            stalwart_config,
+            custom_css_configuration,
+            stripe_config,
+            preferred_verification_apis,
+            available_verification_apis,
+            supported_contact_protocols,
+            preferred_email_apis,
+            available_email_apis,
+            postmark_config,
+            sendgrid_config,
+            mailgun_config,
             // Never stored -- only `SubdomainContext::virtual_server_configuration` sets it.
             subdomain_settings: None,
         }
@@ -661,7 +661,7 @@ impl ToProtoWebUI for String {
                 return Some(web_ui);
             }
         }
-        return None;
+        None
     }
 }
 impl ToProtoWebUI for i32 {

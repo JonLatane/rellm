@@ -9,7 +9,7 @@ lazy_static! {
 #[rocket::get("/flutter/<file..>")]
 async fn flutter_file(file: PathBuf) -> CacheResponse<Result<NamedFile, Status>> {
     log::info!("flutter_file: {:?}", file);
-    let result = match NamedFile::open(Path::new("opt/flutter_web/").join(file.to_owned())).await {
+    let result = match NamedFile::open(Path::new("opt/flutter_web/").join(&file)).await {
         Ok(file) => Ok(file),
         Err(_) => {
             match NamedFile::open(Path::new("../frontends/flutter/build/web/").join(file)).await {

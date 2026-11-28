@@ -42,7 +42,7 @@ lazy_static! {
 /// Used to manage CORS for the media upload endpoint.
 #[rocket::options("/media")]
 pub async fn create_media_options() -> &'static str {
-    return "";
+    ""
 }
 
 #[rocket::post("/media", data = "<media>")]
@@ -175,7 +175,7 @@ fn no_message(status: Status) -> (Status, String) {
 #[rocket::options("/media/<id>")]
 pub async fn media_file_options(id: &str) -> &'static str {
     let _id = id;
-    return "";
+    ""
 }
 
 /// Response header `media_file` sets to ask the `CORS` fairing to leave off every

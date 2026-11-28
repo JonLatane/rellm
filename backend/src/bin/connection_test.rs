@@ -51,12 +51,7 @@ async fn main() {
 fn get_tls_config() -> Option<ClientTlsConfig> {
     let ca_cert = env_var("CA_CERT");
 
-    match ca_cert {
-        Some(ca_cert) => Some(
-            ClientTlsConfig::new()
+    ca_cert.map(|ca_cert| ClientTlsConfig::new()
                 .ca_certificate(Certificate::from_pem(&ca_cert))
-                .domain_name(HOST),
-        ),
-        _ => None,
-    }
+                .domain_name(HOST))
 }

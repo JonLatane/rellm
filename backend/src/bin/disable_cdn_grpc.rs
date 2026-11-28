@@ -36,7 +36,7 @@ pub fn main() {
         Some(ref external_cdn_config) => {
             log::info!(
                 "Using external CDN configuration: {:?}",
-                &external_cdn_config
+                external_cdn_config
             );
             external_cdn_config.cdn_grpc
         }

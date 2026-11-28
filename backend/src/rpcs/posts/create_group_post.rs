@@ -36,8 +36,8 @@ pub fn create_group_post(
         conn.transaction::<models::GroupPost, diesel::result::Error, _>(|conn| {
             let group_post = insert_into(group_posts::table)
                 .values(&models::NewGroupPost {
-                    post_id: post_id,
-                    group_id: group_id,
+                    post_id,
+                    group_id,
                     user_id: user.id,
                     group_moderation: group.default_post_moderation,
                     // target_user_id: request.target_user_id.to_db_id().unwrap(),

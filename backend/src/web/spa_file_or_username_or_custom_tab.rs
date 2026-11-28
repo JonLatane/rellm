@@ -150,8 +150,7 @@ pub async fn spa_file_or_username_or_custom_tab(
                                     &mut connection,
                                 )
                                 .ok()
-                                .map(|r| r.posts.into_iter().next())
-                                .flatten();
+                                .and_then(|r| r.posts.into_iter().next());
 
                                 let (default_title, description, avatar) = match post {
                                     Some(post) => {
@@ -254,8 +253,7 @@ pub async fn spa_file_or_username_or_custom_tab(
                                     &mut connection,
                                 )
                                 .ok()
-                                .map(|u| u.users.into_iter().next())
-                                .flatten();
+                                .and_then(|u| u.users.into_iter().next());
 
                                 match user {
                                     Some(user) => {

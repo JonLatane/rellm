@@ -58,14 +58,14 @@ async fn info_shield(state: &State<RocketState>) -> Result<CacheResponse<Redirec
         primary_color = format!("0{}", primary_color);
     }
     while primary_color.len() > 6 {
-        primary_color = format!("{}", &primary_color[1..]);
+        primary_color = (&primary_color[1..]).to_string();
     }
     let mut nav_color = format!("{:x}", nav_color_int);
     while nav_color.len() < 6 {
         nav_color = format!("0{}", nav_color);
     }
     while nav_color.len() > 6 {
-        nav_color = format!("{}", &nav_color[1..]);
+        nav_color = (&nav_color[1..]).to_string();
     }
 
     let encoded_server_name =
@@ -74,8 +74,7 @@ async fn info_shield(state: &State<RocketState>) -> Result<CacheResponse<Redirec
     let logo_media_id = server_info
         .logo
         .as_ref()
-        .map(|l| l.square_media_id.clone())
-        .flatten();
+        .and_then(|l| l.square_media_id.clone());
     let logo_media_data_url = match logo_media_id {
         Some(ref logo_media_id) => {
             let logo_data = load_media_file_data(logo_media_id, None, state).await?;

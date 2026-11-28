@@ -106,10 +106,10 @@ fn validate_no_reserved_lead_char(value: &str, entity_name: &str) -> Result<(), 
 }
 
 pub fn validate_username(value: &str) -> Result<(), Status> {
-    validate_length(&value, "username", 1, 47)?;
-    validate_all_word_chars(&value, "username")?;
-    validate_no_reserved_lead_char(&value, "username")?;
-    validate_reserved_values(&value, "username", &RESERVED_PATHS)
+    validate_length(value, "username", 1, 47)?;
+    validate_all_word_chars(value, "username")?;
+    validate_no_reserved_lead_char(value, "username")?;
+    validate_reserved_values(value, "username", &RESERVED_PATHS)
 }
 
 pub fn validate_custom_tab_path(path: &str, is_profile: bool) -> Result<(), Status> {
@@ -134,19 +134,19 @@ pub fn validate_custom_tab_path(path: &str, is_profile: bool) -> Result<(), Stat
 }
 
 pub fn validate_password(value: &str) -> Result<(), Status> {
-    validate_length(&value, "password", 8, 128)
+    validate_length(value, "password", 8, 128)
 }
 
 pub fn validate_email(value: &Option<String>) -> Result<(), Status> {
     match value {
-        Some(value) => validate_length(&value, "email", 1, 255),
+        Some(value) => validate_length(value, "email", 1, 255),
         None => Ok(()),
     }
 }
 pub fn validate_phone(value: &Option<String>) -> Result<(), Status> {
     match value {
         Some(value) => {
-            validate_length(&value, "phone", 1, 128)?;
+            validate_length(value, "phone", 1, 128)?;
             if !TEL_URL_RE.is_match(value) {
                 return Err(Status::new(
                     Code::InvalidArgument,
