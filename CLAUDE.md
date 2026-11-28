@@ -21,7 +21,7 @@ Root `Makefile` delegates to per-project Makefiles (`make run_backend|run_elm|ru
 
 **Protos** (after any edit under `protos/`): run `make` at repo root (= `protos docs graphs`). It regenerates Flutter (via FVM — `fvm` must be installed and `make -C frontends/flutter fvm_install` run once, plus `protoc` on PATH at exactly the version in `protos/PROTOC_VERSION` -- the version CI regenerates with; every protos target runs `protos/check_protoc_version.sh` and fails on a mismatch, since protoc's bundled `google/protobuf/*.proto` comments change between releases and churn the committed files; to upgrade on purpose, change that file and regenerate), Tamagui (`yarn protos`), and Elm (`make -C frontends/elm-spa protos`, needs `protoc-gen-elm`) bindings. Rust bindings regenerate in `cargo build` via `build.rs`; if stale, `cd backend && make rebuild_protos`. Generated files (`frontends/elm-spa/src/Proto/**`, `frontends/flutter/lib/generated/`, `backend/src/protos/`, Tamagui `packages/api/generated`) are committed.
 
-**Backend** (`cd backend`; needs `backend/.env`, see `.env-example`: `DATABASE_URL`, `TEST_DATABASE_URL`, `MINIO_*`):
+**Backend** (`cd backend`; needs `backend/.env`, see `.env-example`: `DATABASE_URL`, `TEST_DATABASE_URL`, `OBJECT_STORAGE_*`):
 - `make local_object_storage_start run` — start MinIO docker container + `cargo run`. Listens on ports 80 and 8000 (gRPC) locally. `make local_instances_stop` kills it.
 - `make local_db_create | local_db_reset | local_db_connect` — dev DB `rellm_dev`; `make local_test_db_create` for `rellm_test`.
 - `cargo test` (separate test DB; migrations auto-applied on first run). Single test: `cargo test <name_substring>`; a file: `cargo test <file_stem>::` (e.g. `create_post_tests`).
