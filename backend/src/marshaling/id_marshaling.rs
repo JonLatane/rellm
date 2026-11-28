@@ -46,7 +46,7 @@ impl ToDbId for String {
     fn to_db_id(&self) -> Result<i64, IDDecodingError> {
         let id_bytes = bs58::decode(self)
             .into_vec()
-            .map_err(|e| IDDecodingError::Base58(e))?;
+            .map_err(IDDecodingError::Base58)?;
         let id = match id_bytes.len() {
             4 => i32::from_le_bytes(id_bytes.as_slice().try_into().unwrap_or([0; 4])) as i64,
             8 => i64::from_le_bytes(id_bytes.as_slice().try_into().unwrap_or([0; 8])),

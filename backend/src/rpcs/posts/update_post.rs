@@ -125,7 +125,7 @@ pub fn update_post(
                 existing_post.media = request
                     .media
                     .iter()
-                    .map(|m| m.id.to_db_id_or_err("media.id").map(|r| Some(r)))
+                    .map(|m| m.id.to_db_id_or_err("media.id").map(Some))
                     .collect::<Result<Vec<Option<i64>>, Status>>()
                     .map_err(|_| diesel::result::Error::RollbackTransaction)?;
 

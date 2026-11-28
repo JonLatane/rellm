@@ -130,8 +130,8 @@ pub fn get_posts_scoped(
         request.to_owned().author_user_id,
     ) {
         (_, Some(post_id), _) => match request.reply_depth {
-            None | Some(0) => get_by_post_id(&user, &post_id, conn)?,
-            Some(reply_depth) => get_replies_to_post_id(&user, &post_id, reply_depth, conn)?,
+            None | Some(0) => get_by_post_id(user, &post_id, conn)?,
+            Some(reply_depth) => get_replies_to_post_id(user, &post_id, reply_depth, conn)?,
         },
         (PostListingType::TextSearch, _, _) => get_search_posts(&request, &excluded, &user.clone(), conn)?,
         (PostListingType::RecentlyPopularPosts, _, _) => {
@@ -168,7 +168,7 @@ pub fn get_posts_scoped(
         )?,
         (PostListingType::GroupPostsPendingModeration, _, _) => {
             let binding = Some(
-                user.clone()
+                (*user)
                     .ok_or(Status::new(Code::Unauthenticated, "must_be_logged_in"))?,
             );
             get_group_posts(
@@ -185,7 +185,7 @@ pub fn get_posts_scoped(
                 conn,
             )?
         }
-        (_, None, _) => get_public_and_following_posts(&request, &excluded, &user, conn),
+        (_, None, _) => get_public_and_following_posts(&request, &excluded, user, conn),
     };
 
     Ok(GetPostsResponse {
@@ -252,7 +252,7 @@ fn get_by_post_id(
         .map(|(post, author)| MarshalablePost(post.clone(), author.clone(), None, None, vec![]))
         .collect();
 
-    if result.len() == 0 {
+    if result.is_empty() {
         return Err(Status::new(Code::NotFound, "post_not_found"));
     }
 

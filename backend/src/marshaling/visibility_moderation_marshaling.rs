@@ -22,7 +22,7 @@ impl ToProtoVisibility for String {
                 return Some(visibility);
             }
         }
-        return None;
+        None
     }
 }
 impl ToProtoVisibility for i32 {
@@ -82,7 +82,7 @@ impl ToProtoModeration for String {
                 return Some(moderation);
             }
         }
-        return None;
+        None
     }
 }
 impl ToProtoModeration for i32 {

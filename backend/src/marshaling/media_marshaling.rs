@@ -23,7 +23,7 @@ impl ToMediaLookup for Vec<models::MediaReference> {
 
 impl ToMediaLookup for Option<Vec<models::MediaReference>> {
     fn to_media_lookup(&self) -> Option<MediaLookup> {
-        self.as_ref().map(|v| v.to_media_lookup()).flatten()
+        self.as_ref().and_then(|v| v.to_media_lookup())
         // .unwrap_or_else(|| HashMap::new())
     }
 }

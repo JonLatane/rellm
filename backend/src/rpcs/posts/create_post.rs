@@ -19,7 +19,7 @@ pub fn create_post(
 
     let configuration = crate::rpcs::get_server_configuration_proto(conn)?;
     match request.title.to_owned() {
-        Some(t) if t.len() > 0 => match request.reply_to_post_id {
+        Some(t) if !t.is_empty() => match request.reply_to_post_id {
             Some(_) => {
                 return Err(Status::new(
                     Code::InvalidArgument,

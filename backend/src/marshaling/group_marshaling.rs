@@ -69,7 +69,7 @@ impl ToProtoGroup for models::Group {
             created_at: Some(self.created_at.to_proto()),
             updated_at: Some(self.updated_at.to_proto()),
         };
-        return group;
+        group
     }
 }
 
@@ -90,7 +90,7 @@ impl ToProtoMembership for models::Membership {
             updated_at: Some(self.updated_at.to_proto()),
         };
         // log::info!("Converted Membership: {:?}", membership);
-        return membership;
+        membership
     }
 
     fn update_related_counts(&self, conn: &mut PgPooledConnection) -> Result<(), Status> {

@@ -56,8 +56,8 @@ pub fn create_group(
             vec![Permission::ViewPosts, Permission::ViewEvents].to_json_permissions();
     }
     let mut membership: Option<models::Membership> = None;
-    let name = (&request.name).clone();
-    let description = (&request.description).clone();
+    let name = request.name.clone();
+    let description = request.description.clone();
 
     let derived_shortname = derive_shortname(&request.name);
 
@@ -66,7 +66,7 @@ pub fn create_group(
             let group = insert_into(groups::table)
                 .values(&models::NewGroup {
                     name,
-                    shortname: (&derived_shortname).clone(),
+                    shortname: derived_shortname.clone(),
                     description,
                     avatar_media_id,
                     visibility,
@@ -91,7 +91,7 @@ pub fn create_group(
                         user_id: user.id,
                         group_id: group.id,
                         permissions: vec![Permission::Admin].to_json_permissions(),
-                        group_moderation: group_moderation,
+                        group_moderation,
                         user_moderation: Moderation::Approved.to_string_moderation(),
                     })
                     .get_result::<models::Membership>(conn)?,

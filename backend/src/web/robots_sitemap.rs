@@ -129,7 +129,7 @@ async fn sitemap(state: &State<RocketState>, host: &Host<'_>) -> CacheResponse<R
         None => parent_configuration,
     };
 
-    let mut urls = base_sitemap_urls(&domain.to_string(), &configuration, subdomain.is_some());
+    let mut urls = base_sitemap_urls(domain.as_ref(), &configuration, subdomain.is_some());
 
     // Unauthenticated `get_posts`: the same "first page" of posts an anonymous visitor sees.
     if let Ok(posts_response) = get_posts_for(GetPostsRequest::default(), &None, &subdomain, &mut conn) {

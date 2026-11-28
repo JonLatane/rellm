@@ -22,7 +22,7 @@ async fn frontend_host(state: &State<RocketState>, host: &Host<'_>) -> CacheResp
 }
 
 pub fn configured_backend_domain(state: &State<RocketState>, host: &Host<'_>) -> String {
-    backend_domain_for_host(external_cdn_config(state).as_ref(), &host.domain().to_string(), || {
+    backend_domain_for_host(external_cdn_config(state).as_ref(), host.domain().as_ref(), || {
         // Only a host with an *active subscription* behind it is a subdomain -- not merely any label under the
         // frontend host. In particular the backend host itself (`backend.rellm.org` under a `rellm.org` frontend)
         // must be told its backend is itself, never `backend.backend.rellm.org`.

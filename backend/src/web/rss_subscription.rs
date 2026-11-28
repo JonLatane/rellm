@@ -41,8 +41,7 @@ async fn rss_subscription(
     };
     let server_name = server_configuration
         .server_info
-        .map(|i| i.name)
-        .flatten()
+        .and_then(|i| i.name)
         .unwrap_or("Rellm".to_string());
 
     let author_user: Option<User> = match &user_id {
@@ -82,7 +81,7 @@ async fn rss_subscription(
 
     let frontend_domain = crate::web::subdomain_web::feed_frontend_domain(
         configured_frontend_domain(state, host),
-        &host.domain().to_string(),
+        host.domain().as_ref(),
         &subdomain,
     );
     let channel_link = format!("https://{frontend_domain}/");

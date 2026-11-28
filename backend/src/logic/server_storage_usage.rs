@@ -72,7 +72,7 @@ where
         let mut settings: MediaSettings = normalized_media_settings(config.media_settings);
         f(&mut settings);
         update(scd::server_configurations.filter(scd::id.eq(config.id)))
-            .set(scd::media_settings.eq(serde_json::to_value(&settings).unwrap()))
+            .set(scd::media_settings.eq(serde_json::to_value(settings).unwrap()))
             .execute(conn)?;
         Ok(())
     })

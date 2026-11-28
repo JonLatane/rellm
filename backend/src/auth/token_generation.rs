@@ -39,8 +39,7 @@ pub fn generate_refresh_and_access_token(
         // .as_ref()
         // .map(|x| x.clone())
         .map(SystemTime::try_from)
-        .map(|x| x.ok())
-        .flatten();
+        .and_then(|x| x.ok());
     let (refresh_token_id, expires_at): (i64, Option<SystemTime>) =
         insert_into(user_refresh_tokens::user_refresh_tokens)
             .values((

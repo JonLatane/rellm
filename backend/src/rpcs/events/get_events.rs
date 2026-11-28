@@ -100,7 +100,7 @@ pub fn get_events_scoped(
         .then(|| embeddings::search_timing::begin(embeddings::EmbeddingKind::Event));
     let excluded = AuthorScope { excluded: excluded_author_db_ids(&request)?, only: only.clone() };
     let result: Vec<MarshalableEvent> = if !request.occasion_post_ids.is_empty() {
-        get_events_by_occasion_post_ids(&user, &request.occasion_post_ids, conn)?
+        get_events_by_occasion_post_ids(user, &request.occasion_post_ids, conn)?
     } else {
         match (
             request.listing_type(),
@@ -109,12 +109,12 @@ pub fn get_events_scoped(
         ) {
             // TODO: implement the other listing types
             (EventListingType::EventTextSearch, _, _) => {
-                get_search_events(&request, &excluded, &user, conn)?
+                get_search_events(&request, &excluded, user, conn)?
             }
             (EventListingType::GroupEvents, _, _) => match &request.group_id {
                 Some(group_id) => get_group_events(
                     group_id.to_db_id_or_err("group_id")?,
-                    &user,
+                    user,
                     conn,
                     request.time_filter,
                     &excluded,
@@ -128,12 +128,12 @@ pub fn get_events_scoped(
                 request.time_filter,
                 &excluded,
             )?,
-            (_, _, Some(post_id)) => get_event_by_post_id(&user, &post_id, conn)?,
-            _ => get_public_and_following_events(&user, conn, request.time_filter, &excluded)?,
+            (_, _, Some(post_id)) => get_event_by_post_id(user, &post_id, conn)?,
+            _ => get_public_and_following_events(user, conn, request.time_filter, &excluded)?,
         }
     };
     let mut events = convert_events(&result, conn);
-    attach_occasion_rsvps(&result, &mut events, &request, &user, conn);
+    attach_occasion_rsvps(&result, &mut events, &request, user, conn);
     attach_occasion_counts(&result, &mut events, user, conn);
     Ok(GetEventsResponse { events })
 }

@@ -71,7 +71,7 @@ pub async fn rellm_path(
 ) -> CacheResponse<Result<RellmResponder, Status>> {
     let body = rellm_path_responder(path, server_location, repo_location).await;
 
-    CacheResponse::public(body.map_or(Err(Status::NotFound), |body| Ok(body)), 60)
+    CacheResponse::public(body.map_or(Err(Status::NotFound), Ok), 60)
 }
 
 pub async fn rellm_path_responder(

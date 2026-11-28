@@ -163,7 +163,7 @@ fn domain_checks(ctx: &Ctx, api: &str, auth: Auth, from: &str, domain: &str, rep
             dr.checks.push(make_check(StatusLevel::Ok, "Postmark: DKIM", "Postmark has verified your DKIM signing key.", None));
         } else {
             let records: Vec<String> = if !dkim_record_host.is_empty() && !dkim_value.is_empty() {
-                vec![copy::record_line("TXT", &dkim_record_host, dkim_value)]
+                vec![copy::record_line("TXT", dkim_record_host, dkim_value)]
             } else {
                 vec![]
             };
@@ -192,7 +192,7 @@ fn domain_checks(ctx: &Ctx, api: &str, auth: Auth, from: &str, domain: &str, rep
                 "A new DKIM key is waiting to be published.",
                 Some(&copy::with_records(
                     &format!("Add this record to `{zone}` to finish the key rotation:"),
-                    &[copy::record_line("TXT", &pending_host, str_of(&details, "DKIMPendingTextValue"))],
+                    &[copy::record_line("TXT", pending_host, str_of(&details, "DKIMPendingTextValue"))],
                 )),
             ));
         }
@@ -211,7 +211,7 @@ fn domain_checks(ctx: &Ctx, api: &str, auth: Auth, from: &str, domain: &str, rep
             let records: Vec<String> = if cname.is_empty() {
                 vec![]
             } else {
-                vec![copy::record_line("CNAME", &return_path, cname)]
+                vec![copy::record_line("CNAME", return_path, cname)]
             };
             dr.checks.push(make_check(
                 StatusLevel::Warning,

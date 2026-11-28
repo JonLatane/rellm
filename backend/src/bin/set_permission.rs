@@ -62,7 +62,7 @@ pub fn main() {
                 // perms.ind(admin_permission.to_owned());
             }
         }
-        _ => return help(format!("Invalid status. Aborting.")),
+        _ => return help("Invalid status. Aborting.".to_string()),
     }
     log::info!("Updated permissions: {:?}", perms);
     user.permissions = perms.into();
@@ -75,7 +75,7 @@ pub fn main() {
 }
 
 fn help(error: String) {
-    if error.len() > 0 {
+    if !error.is_empty() {
         log::info!("{}", rellm::logic::log_redaction::safe_error(&error));
         log::info!("");
     }

@@ -116,8 +116,8 @@ impl ToProtoUser for models::User {
             id: self.id.to_proto_id().to_string(),
             username: self.username.to_owned(),
             real_name: self.real_name.to_owned(),
-            email: email,
-            phone: phone,
+            email,
+            phone,
             permissions: self.permissions.to_i32_permissions(),
             bio: self.bio.to_owned(),
             media_storage_limit_bytes: self.media_storage_limit_bytes.map(|b| b as u64),
@@ -170,7 +170,7 @@ impl ToProtoUser for models::User {
             updated_at: Some(self.updated_at.to_proto()),
         };
         // log::info!("Converted user: {:?}", user);
-        return user;
+        user
     }
 
     fn to_author(&self) -> models::Author {
@@ -196,12 +196,11 @@ impl ToProtoAuthor for models::Author {
             avatar: self
                 .avatar_media_id
                 .to_owned()
-                .map(|id| {
+                .and_then(|id| {
                     media_lookup
                         .find_media(id)
                         .map(|media_ref| Box::new(media_ref.to_proto(&None)))
-                })
-                .flatten(),
+                }),
             real_name: Some(self.real_name.to_owned()),
             permissions: self.permissions.to_i32_permissions(),
         }
@@ -213,12 +212,11 @@ impl ToProtoAuthor for models::Author {
             avatar: self
                 .avatar_media_id
                 .to_owned()
-                .map(|id| {
+                .and_then(|id| {
                     media_lookup
                         .find_media(id)
                         .map(|media_ref| media_ref.to_proto(&None))
-                })
-                .flatten(),
+                }),
             real_name: Some(self.real_name.to_owned()),
             permissions: self.permissions.to_i32_permissions(),
         }
@@ -231,14 +229,14 @@ pub trait ToProtoFollow {
 }
 impl ToProtoFollow for models::Follow {
     fn to_proto(&self) -> Follow {
-        return Follow {
+        Follow {
             user_id: self.user_id.to_proto_id().to_string(),
             target_user_id: self.target_user_id.to_proto_id().to_string(),
             target_user_moderation: self.target_user_moderation.to_proto_moderation().unwrap()
                 as i32,
             created_at: Some(self.created_at.to_proto()),
             updated_at: Some(self.updated_at.to_proto()),
-        };
+        }
     }
 
     fn update_related_counts(&self, conn: &mut PgPooledConnection) -> Result<(), Status> {

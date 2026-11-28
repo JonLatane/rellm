@@ -23,7 +23,7 @@ impl ToProtoPrivateUserStrategy for String {
                 return Some(private_user_strategy);
             }
         }
-        return None;
+        None
     }
 }
 impl ToProtoPrivateUserStrategy for i32 {
@@ -79,7 +79,7 @@ impl ToProtoAuthenticationFeature for String {
                 return Some(authentication_feature);
             }
         }
-        return None;
+        None
     }
 }
 impl ToProtoAuthenticationFeature for i32 {
@@ -125,17 +125,16 @@ impl ToProtoAuthenticationFeatures for serde_json::Value {
                 for feature in authentication_features {
                     let mapped_feature = feature
                         .as_str()
-                        .map(|s| s.to_string().to_proto_authentication_feature())
-                        .flatten();
+                        .and_then(|s| s.to_string().to_proto_authentication_feature());
 
                     // log::info!("Mapped feature {:?} to {:?}", feature, mapped_feature);
                     if mapped_feature.is_some() {
                         mapped_authentication_features.push(mapped_feature.unwrap());
                     }
                 }
-                return mapped_authentication_features;
+                mapped_authentication_features
             }
-            _ => return Vec::new(),
+            _ => Vec::new(),
         }
     }
 }

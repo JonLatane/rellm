@@ -37,7 +37,7 @@ pub struct MarshalableOccasion(pub models::Occasion, pub MarshalablePost);
 pub fn convert_events(data: &Vec<MarshalableEvent>, conn: &mut PgPooledConnection) -> Vec<Event> {
     let media_ids: Vec<i64> = data
         .iter()
-        .map(|ref marshalable_event| {
+        .flat_map(|marshalable_event| {
             let post = marshalable_event.1.to_owned();
             let mut ids = post.0.media.to_owned();
             post.1
@@ -55,7 +55,6 @@ pub fn convert_events(data: &Vec<MarshalableEvent>, conn: &mut PgPooledConnectio
             });
             ids
         })
-        .flatten()
         .filter(|v| v.is_some())
         .map(|v| v.unwrap())
         .collect();
@@ -285,7 +284,7 @@ impl ToProtoRsvpStatus for String {
                 return Some(rsvp_status);
             }
         }
-        return None;
+        None
     }
 }
 impl ToProtoRsvpStatus for i32 {

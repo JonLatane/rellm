@@ -132,7 +132,7 @@ fn invite_other_user(
                     user_id: request.user_id.to_db_id().unwrap(),
                     group_id: request.group_id.to_db_id().unwrap(),
                     permissions: initial_permissions,
-                    group_moderation: group_moderation,
+                    group_moderation,
                     user_moderation: Moderation::Pending.to_string_moderation(),
                 })
                 .get_result::<models::Membership>(conn)?;

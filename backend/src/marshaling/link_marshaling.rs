@@ -6,7 +6,7 @@ impl ToLink for Option<String> {
         match self {
             None => None,
             Some(l) => {
-                if l.len() == 0 {
+                if l.is_empty() {
                     None
                 } else if !l.starts_with("http") {
                     Some(format!("http://{}", &l))

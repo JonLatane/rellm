@@ -11,7 +11,7 @@ pub fn validate_group(group: &Group) -> Result<(), Status> {
 
     match group.avatar.as_ref() {
         None => {}
-        Some(ref avatar) => {
+        Some(avatar) => {
             avatar.id.to_db_id_or_err("avatar.id")?;
         }
     };

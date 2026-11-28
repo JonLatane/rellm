@@ -385,14 +385,12 @@ pub fn configure_server(
             },
             server_media_usage_bytes: existing_media_settings.server_media_usage_bytes,
             server_media_usage_calculated_at: existing_media_settings
-                .server_media_usage_calculated_at
-                .clone(),
+                .server_media_usage_calculated_at,
             server_object_storage_usage_bytes: existing_media_settings
                 .server_object_storage_usage_bytes,
             server_object_storage_usage_calculated_at: existing_media_settings
-                .server_object_storage_usage_calculated_at
-                .clone(),
-            ..incoming.clone()
+                .server_object_storage_usage_calculated_at,
+            ..*incoming
         })
         .unwrap()
     });
