@@ -163,15 +163,21 @@ update : AccountsPanel.Model -> Msg -> Model -> ( Model, Cmd Msg, ( Maybe Accoun
 update accountsPanelModel msg model =
     case msg of
         GotUsers host result ->
-            if host /= model.host then
-                ( model, Cmd.none, ( Nothing, False ) )
+            case result of
+                Ok ( maybeAccountsPanelMsg, response ) ->
+                    -- A reply from another server is discarded, but its token refresh is still forwarded: a refresh
+                    -- can rotate the account's refresh token, so losing the new one could force a re-login.
+                    if host /= model.host then
+                        ( model, Cmd.none, ( maybeAccountsPanelMsg, False ) )
 
-            else
-                case result of
-                    Ok ( maybeAccountsPanelMsg, response ) ->
+                    else
                         ( { model | usersFeed = Loaded response.users } |> syncAnimations, Cmd.none, ( maybeAccountsPanelMsg, False ) )
 
-                    Err _ ->
+                Err _ ->
+                    if host /= model.host then
+                        ( model, Cmd.none, ( Nothing, False ) )
+
+                    else
                         ( { model | usersFeed = Failed } |> syncAnimations, Cmd.none, ( Nothing, False ) )
 
         Animate animMsg ->

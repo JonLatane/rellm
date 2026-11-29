@@ -196,7 +196,7 @@ fetchAll accountsPanelModel model =
 
 
 {-| `GetTags` returns one page (`tagsPageSize`) at a time, newest first: keeps asking for the next while a page comes back
-full, so older tags can be approved or declined too and `pendingCount` covers all of them (up to `maxTagPages`).
+full, so every tag can be approved or declined and `pendingCount` covers all of them.
 -}
 tagPages : RellmServers.RellmServer -> String -> Int -> List Tag -> Task Grpc.Error (List Tag)
 tagPages server token page loaded =
@@ -211,7 +211,7 @@ tagPages server token page loaded =
                     all =
                         loaded ++ response.tags
                 in
-                if List.length response.tags >= tagsPageSize && page + 1 < maxTagPages then
+                if List.length response.tags >= tagsPageSize then
                     tagPages server token (page + 1) all
 
                 else
@@ -224,11 +224,6 @@ tagPages server token page loaded =
 tagsPageSize : Int
 tagsPageSize =
     50
-
-
-maxTagPages : Int
-maxTagPages =
-    20
 
 
 
