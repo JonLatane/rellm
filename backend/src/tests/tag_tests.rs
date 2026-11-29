@@ -7,7 +7,7 @@ use tonic::{Code, Status};
 
 use crate::marshaling::*;
 use crate::protos::*;
-use crate::rpcs::{create_post as create_post_rpc, get_events, get_posts, get_tags, get_users, set_post_tags, update_tag, update_user};
+use crate::rpcs::{create_post as create_post_rpc, delete_post, get_events, get_posts, get_tags, get_users, set_post_tags, update_tag, update_user};
 use crate::tests::factories::*;
 
 fn tag_request(post_id: i64, user_ids: &[i64]) -> SetPostTagsRequest {
@@ -354,6 +354,61 @@ fn friend_tag_moderation_defaults_to_pending_and_is_changed_with_update_user() {
 
         set_friend_setting(conn, &user, Moderation::Pending);
         assert_eq!(read(conn).friend_tag_moderation(), Moderation::Pending);
+        Ok(())
+    });
+}
+
+#[test]
+fn deleting_a_post_removes_its_tags() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let author = create_user(conn, "tag_author11");
+        let tagged = create_user(conn, "tag_tagged11");
+        let post = create_post(conn, Some(&author), PostOpts::default());
+        set_post_tags(tag_request(post.id, &[tagged.id]), &author, conn)?;
+        assert_eq!(get_tags(GetTagsRequest::default(), &tagged, conn)?.tags.len(), 1);
+
+        delete_post(Post { id: post.id.to_proto_id(), ..Default::default() }, &author, conn)?;
+
+        // The soft-deleted post is anonymous: nobody stays tagged on it and `tagged_by` can't leak its author.
+        assert!(get_tags(GetTagsRequest::default(), &tagged, conn)?.tags.is_empty());
+        Ok(())
+    });
+}
+
+#[test]
+fn get_tags_rejects_a_moderation_filter_that_is_not_a_tag_state() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let user = create_user(conn, "tag_user12");
+        for bad in [Moderation::Unknown as i32, Moderation::Unmoderated as i32, 9999, -1] {
+            let err = get_tags(GetTagsRequest { moderation: Some(bad), ..Default::default() }, &user, conn).unwrap_err();
+            assert_eq!(err.code(), Code::InvalidArgument, "filter {bad}");
+        }
+        Ok(())
+    });
+}
+
+#[test]
+fn a_rejection_survives_a_later_replacement_that_drops_the_user() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let author = create_user(conn, "tag_author13");
+        let rejecter = create_user(conn, "tag_rejecter13");
+        let post = create_post(conn, Some(&author), PostOpts::default());
+        set_post_tags(tag_request(post.id, &[rejecter.id]), &author, conn)?;
+        update_tag(
+            Tag { post_id: post.id.to_proto_id(), moderation: Moderation::Rejected as i32, ..Default::default() },
+            &rejecter,
+            conn,
+        )?;
+        // The author's editor never saw the rejection, so it sends an empty list and later the user again.
+        set_post_tags(tag_request(post.id, &[]), &author, conn)?;
+        set_post_tags(tag_request(post.id, &[rejecter.id]), &author, conn)?;
+        assert!(post_as(conn, post.id, Some(&author)).tags.is_empty());
+        let mine = get_tags(GetTagsRequest::default(), &rejecter, conn)?.tags;
+        assert_eq!(mine.len(), 1);
+        assert_eq!(mine[0].moderation(), Moderation::Rejected);
         Ok(())
     });
 }

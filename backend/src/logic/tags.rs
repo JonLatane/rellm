@@ -11,7 +11,7 @@ use crate::marshaling::*;
 use crate::models;
 use crate::protos::*;
 use crate::rpcs::validate_permission;
-use crate::schema::{follows, post_tags, users};
+use crate::schema::{follows, post_tags, posts, users};
 
 /// The most users a single post can have tagged.
 pub const MAX_TAGS_PER_POST: usize = 25;
@@ -133,6 +133,10 @@ pub fn set_post_tags(
     let friend_settings = models::get_friend_tag_moderations(&wanted, conn).map_err(internal)?;
 
     conn.transaction::<(), diesel::result::Error, _>(|conn| {
+        // Edits of one post's tags run one at a time: the row lock makes a concurrent replacement wait, then read
+        // what this one wrote -- so two edits can't each add `MAX_TAGS_PER_POST` users, and the stale-tag
+        // delete below acts on current rows.
+        posts::table.select(posts::id).find(post.id).for_update().first::<i64>(conn)?;
         let existing = models::get_post_tags(&[post.id], conn)?;
         let rejected = Moderation::Rejected.to_string_moderation();
         let stale: Vec<i64> = existing
@@ -140,7 +144,14 @@ pub fn set_post_tags(
             .filter(|t| t.moderation != rejected && !wanted.contains(&t.tagged_user_id))
             .map(|t| t.id)
             .collect();
-        delete(post_tags::table.filter(post_tags::id.eq_any(stale))).execute(conn)?;
+        // Re-checks `moderation` in the delete itself: a tagged user may have rejected between the read above and
+        // here (a rejection doesn't take the post lock), and that must not be erased.
+        delete(
+            post_tags::table
+                .filter(post_tags::id.eq_any(stale))
+                .filter(post_tags::moderation.ne(rejected.clone())),
+        )
+        .execute(conn)?;
         for tagged_user_id in &wanted {
             if existing.iter().any(|t| t.tagged_user_id == *tagged_user_id) {
                 continue;
@@ -231,15 +242,33 @@ pub fn attach_tags(posts: Vec<&mut Post>, viewer: &Option<&models::User>, conn: 
     for tag in all_tags {
         by_post.entry(tag.post_id).or_default().push(tag);
     }
-    for post in posts {
+    let post_authors: Vec<Option<i64>> = posts
+        .iter()
+        .map(|p| p.author.as_ref().and_then(|a| a.user_id.to_db_id().ok()))
+        .collect();
+    // What each post's viewer may see, gathered first so all of it converts (authors, avatars) in one batch.
+    let mut visible: Vec<models::PostTag> = vec![];
+    let mut seen: HashSet<i64> = HashSet::new();
+    for (post, post_author_id) in posts.iter().zip(&post_authors) {
         let Ok(post_id) = post.id.to_db_id() else { continue };
-        let Some(tags) = by_post.get(&post_id) else { continue };
-        let post_author_id = post.author.as_ref().and_then(|a| a.user_id.to_db_id().ok());
-        let visible: Vec<models::PostTag> = tags
-            .iter()
-            .filter(|t| tag_visible_to(t, post_author_id, viewer_id, viewer_is_admin))
-            .cloned()
-            .collect();
-        post.tags = tags_to_protos(&visible, conn);
+        if !seen.insert(post_id) {
+            continue;
+        }
+        if let Some(tags) = by_post.get(&post_id) {
+            visible.extend(
+                tags.iter()
+                    .filter(|t| tag_visible_to(t, *post_author_id, viewer_id, viewer_is_admin))
+                    .cloned(),
+            );
+        }
+    }
+    let mut protos_by_post: HashMap<String, Vec<Tag>> = HashMap::new();
+    for tag in tags_to_protos(&visible, conn) {
+        protos_by_post.entry(tag.post_id.clone()).or_default().push(tag);
+    }
+    for post in posts {
+        if let Some(tags) = protos_by_post.get(&post.id) {
+            post.tags = tags.clone();
+        }
     }
 }

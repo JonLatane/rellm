@@ -10,7 +10,7 @@ use crate::marshaling::*;
 use crate::models;
 use crate::protos::*;
 use crate::rpcs;
-use crate::schema::posts;
+use crate::schema::{post_tags, posts};
 
 use crate::rpcs::validations::*;
 
@@ -77,6 +77,10 @@ pub fn delete_post(
                 existing_post.link = None;
                 existing_post.media = vec![];
                 existing_post.updated_at = SystemTime::now().into();
+                // A soft-deleted post is anonymous (no author, no content) and its row stays, so the tags' own
+                // foreign-key cleanup never runs: drop them here, or they'd keep showing people on it and
+                // `GetTags` would keep naming who tagged them (`tagged_by`).
+                delete(post_tags::table.filter(post_tags::post_id.eq(existing_post.id))).execute(conn)?;
             }
             existing_post.updated_at = SystemTime::now().into();
 

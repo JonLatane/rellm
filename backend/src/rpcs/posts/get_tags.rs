@@ -20,7 +20,14 @@ pub fn get_tags(
         .filter(post_tags::tagged_user_id.eq(user.id))
         .into_boxed();
     if let Some(moderation) = request.moderation {
-        query = query.filter(post_tags::moderation.eq(moderation.to_string_moderation()));
+        // `moderation` is an arbitrary integer off the wire: convert it with the checked `TryFrom` (the
+        // `ToProtoModeration for i32` transmutes) and only accept what a tag can actually be.
+        match Moderation::try_from(moderation) {
+            Ok(m @ (Moderation::Pending | Moderation::Approved | Moderation::Rejected)) => {
+                query = query.filter(post_tags::moderation.eq(m.to_string_moderation()));
+            }
+            _ => return Err(Status::new(tonic::Code::InvalidArgument, "invalid_moderation")),
+        }
     }
     let rows = query
         .order((post_tags::created_at.desc(), post_tags::id.desc()))

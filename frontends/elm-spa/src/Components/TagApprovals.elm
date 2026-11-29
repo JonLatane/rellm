@@ -36,7 +36,7 @@ import Proto.Rellm.Rellm as Rellm
 import Shared.AccountsPanel as AccountsPanel
 import Shared.AccountsPanel.RellmAccounts as RellmAccounts exposing (RellmAccount)
 import Shared.AccountsPanel.RellmServers as RellmServers exposing (withAccessToken)
-import Task
+import Task exposing (Task)
 import UI.Classes exposing (classes, hostnameToCSSClass)
 
 
@@ -170,13 +170,7 @@ fetchAll accountsPanelModel model =
             AccountsPanel.performWithAccountServer
                 accountsPanelModel
                 ( Just account.userId, account.server )
-                (\server token ->
-                    Grpc.new Rellm.getTags defaultGetTagsRequest
-                        |> Grpc.setHost (RellmServers.rellmServerUrl server)
-                        |> withAccessToken (Just token)
-                        |> Grpc.toTask
-                )
-                |> Task.map (\( m, response ) -> ( m, response.tags ))
+                (\server token -> tagPages server token 0 [])
                 |> Task.attempt (GotTags (RellmAccounts.rellmAccountId account))
 
         userCmd : RellmAccount -> Cmd Msg
@@ -198,6 +192,43 @@ fetchAll accountsPanelModel model =
       }
     , Cmd.batch (List.concatMap (\account -> [ tagsCmd account, userCmd account ]) entries)
     )
+
+
+
+{-| `GetTags` returns one page (`tagsPageSize`) at a time, newest first: keeps asking for the next while a page comes back
+full, so older tags can be approved or declined too and `pendingCount` covers all of them (up to `maxTagPages`).
+-}
+tagPages : RellmServers.RellmServer -> String -> Int -> List Tag -> Task Grpc.Error (List Tag)
+tagPages server token page loaded =
+    Grpc.new Rellm.getTags { defaultGetTagsRequest | page = page }
+        |> Grpc.setHost (RellmServers.rellmServerUrl server)
+        |> withAccessToken (Just token)
+        |> Grpc.toTask
+        |> Task.andThen
+            (\response ->
+                let
+                    all : List Tag
+                    all =
+                        loaded ++ response.tags
+                in
+                if List.length response.tags >= tagsPageSize && page + 1 < maxTagPages then
+                    tagPages server token (page + 1) all
+
+                else
+                    Task.succeed all
+            )
+
+
+{-| The server's `GetTags` page size (`rpcs/posts/get_tags.rs`).
+-}
+tagsPageSize : Int
+tagsPageSize =
+    50
+
+
+maxTagPages : Int
+maxTagPages =
+    20
 
 
 

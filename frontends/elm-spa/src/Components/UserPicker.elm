@@ -71,7 +71,10 @@ type alias UserAnimation =
 
 
 type Msg
-    = GotUsers (Result Grpc.Error ( Maybe AccountsPanel.Msg, GetUsersResponse ))
+      -- The `host` the search was made on: a reply that lands after the picker moved to another server
+      -- (`Shared.CreateNewPanel` swaps in a fresh picker when the posting server changes) is dropped, or its
+      -- users would be offered -- and picked -- as if they were that server's.
+    = GotUsers String (Result Grpc.Error ( Maybe AccountsPanel.Msg, GetUsersResponse ))
     | Animate Animation.Msg
     | RemoveUser String
     | ToggleSelected User
@@ -159,11 +162,17 @@ convention `Shared.MarkdownPanel.update`'s own return type uses.
 update : AccountsPanel.Model -> Msg -> Model -> ( Model, Cmd Msg, ( Maybe AccountsPanel.Msg, Bool ) )
 update accountsPanelModel msg model =
     case msg of
-        GotUsers (Ok ( maybeAccountsPanelMsg, response )) ->
-            ( { model | usersFeed = Loaded response.users } |> syncAnimations, Cmd.none, ( maybeAccountsPanelMsg, False ) )
+        GotUsers host result ->
+            if host /= model.host then
+                ( model, Cmd.none, ( Nothing, False ) )
 
-        GotUsers (Err _) ->
-            ( { model | usersFeed = Failed } |> syncAnimations, Cmd.none, ( Nothing, False ) )
+            else
+                case result of
+                    Ok ( maybeAccountsPanelMsg, response ) ->
+                        ( { model | usersFeed = Loaded response.users } |> syncAnimations, Cmd.none, ( maybeAccountsPanelMsg, False ) )
+
+                    Err _ ->
+                        ( { model | usersFeed = Failed } |> syncAnimations, Cmd.none, ( Nothing, False ) )
 
         Animate animMsg ->
             let
@@ -249,7 +258,7 @@ fetchCmd accountsPanelModel host searchText =
         Nothing
         EVERYONE
         searchText
-        |> Task.attempt GotUsers
+        |> Task.attempt (GotUsers host)
 
 
 syncAnimations : Model -> Model
