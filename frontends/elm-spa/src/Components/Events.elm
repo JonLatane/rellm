@@ -944,13 +944,15 @@ eventCard time basePath viewingServerHost eventServerHost maybeServer maybeAccou
                         text ""
                 , div [ class "event-card-meta" ]
                     [ span [ class "post-meta-left" ]
-                        [ Authors.link basePath viewingServerHost eventServerHost maybeServer maybeAccount eventPost.author
-                        , if Posts.showPostVisibility maybeAccount eventPost then
-                            text (" · " ++ Posts.postVisibilityText eventPost)
+                        (Authors.link basePath viewingServerHost eventServerHost maybeServer maybeAccount eventPost.author
+                            :: Authors.tagged basePath viewingServerHost eventServerHost maybeServer maybeAccount eventPost.tags
+                            ++ [ if Posts.showPostVisibility maybeAccount eventPost then
+                                    text (" · " ++ Posts.postVisibilityText eventPost)
 
-                          else
-                            text ""
-                        ]
+                                 else
+                                    text ""
+                               ]
+                        )
                     , case occasion.post of
                         Just occasionPost ->
                             span [ class "post-meta-right" ]

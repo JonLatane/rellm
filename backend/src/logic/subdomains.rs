@@ -6,7 +6,7 @@
 //!
 //! The label and settings live on the `users` row (`users.subdomain*`). A user's subdomain is *enabled* -- resolves --
 //! while they hold an in-force `PURCHASE_TYPE_SUBDOMAIN` subscription **or** an admin enabled it for them
-//! (`users.subdomain_granted_by_admin`, `SetUserSubdomain`); the label is claimed when it first becomes enabled and
+//! (`user_subdomains.granted_by_admin`, `SetUserSubdomain`); the label is claimed when it first becomes enabled and
 //! released when it stops being (`release_label_if_not_enabled`).
 
 use std::time::SystemTime;
@@ -20,7 +20,7 @@ use crate::marshaling::{ToProtoId, ToStringPurchaseType};
 use crate::models;
 use crate::protos::*;
 use crate::rpcs::get_server_configuration_proto;
-use crate::schema::{market_subscriptions, subdomain_frontend_hosts, users};
+use crate::schema::{market_subscriptions, subdomain_frontend_hosts, user_subdomains, users};
 
 /// A tiny TTL map for the two things every subdomain-aware request would otherwise ask the database for: the
 /// parent's `frontend_host`/`backend_host`, and which subscription (if any) a host resolves to. Entries expire
@@ -430,19 +430,26 @@ pub fn lock_user_row(user_id: i64, conn: &mut PgPooledConnection) -> Result<(), 
 pub fn claim_label(user: &models::User, conn: &mut PgPooledConnection) -> Result<String, Status> {
     in_transaction(conn, |conn| {
         lock_user_row(user.id, conn)?;
-        let held = users::table
-            .filter(users::id.eq(user.id))
-            .select(users::subdomain)
+        let held = user_subdomains::table
+            .filter(user_subdomains::user_id.eq(user.id))
+            .select(user_subdomains::subdomain)
             .first::<Option<String>>(conn)
-            .map_err(|_| Status::new(Code::NotFound, "user_not_found"))?;
+            .optional()
+            .map_err(internal("Failed to read a subdomain label", "failed_to_claim_subdomain"))?
+            .flatten();
         if let Some(held) = held {
             return Ok(held);
         }
         let label = check_label_for(user, conn)?;
         // A savepoint, so a lost race doesn't abort a surrounding transaction (the webhook's) -- it is just a refusal.
         let claimed = conn.transaction::<usize, diesel::result::Error, _>(|conn| {
-            diesel::update(users::table.filter(users::id.eq(user.id)).filter(users::subdomain.is_null()))
-                .set(users::subdomain.eq(Some(label.clone())))
+            // The user's row lock (above) means nothing else is claiming for them; `idx_user_subdomains_subdomain`
+            // is what refuses a label another user holds.
+            diesel::insert_into(user_subdomains::table)
+                .values((user_subdomains::user_id.eq(user.id), user_subdomains::subdomain.eq(Some(label.clone()))))
+                .on_conflict(user_subdomains::user_id)
+                .do_update()
+                .set(user_subdomains::subdomain.eq(Some(label.clone())))
                 .execute(conn)
         });
         match claimed {
@@ -469,8 +476,8 @@ pub fn release_label_if_not_enabled(user_id: i64, conn: &mut PgPooledConnection)
         if summary.subdomain.is_none() || is_enabled(&summary, conn)? {
             return Ok(());
         }
-        diesel::update(users::table.filter(users::id.eq(user_id)))
-            .set(users::subdomain.eq(None::<String>))
+        diesel::update(user_subdomains::table.filter(user_subdomains::user_id.eq(user_id)))
+            .set(user_subdomains::subdomain.eq(None::<String>))
             .execute(conn)
             .map(|_| invalidate_cache())
             .map_err(internal("Failed to release a subdomain label", "failed_to_release_subdomain"))

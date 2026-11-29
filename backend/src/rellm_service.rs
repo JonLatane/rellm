@@ -483,6 +483,21 @@ impl Rellm for RellmService {
     async fn delete_post(&self, request: Request<Post>) -> Result<Response<Post>, Status> {
         authenticated_rpc!(self, rpcs::delete_post, request)
     }
+    async fn set_post_tags(
+        &self,
+        request: Request<SetPostTagsRequest>,
+    ) -> Result<Response<Post>, Status> {
+        authenticated_rpc!(self, rpcs::set_post_tags, request)
+    }
+    async fn get_tags(
+        &self,
+        request: Request<GetTagsRequest>,
+    ) -> Result<Response<GetTagsResponse>, Status> {
+        authenticated_rpc!(self, rpcs::get_tags, request)
+    }
+    async fn update_tag(&self, request: Request<Tag>) -> Result<Response<Tag>, Status> {
+        authenticated_rpc!(self, rpcs::update_tag, request)
+    }
 
     async fn sync_post(&self, request: Request<SyncPostRequest>) -> Result<Response<Post>, Status> {
         authenticated_rpc!(self, rpcs::sync_post, request)

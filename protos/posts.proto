@@ -220,6 +220,62 @@ message Post {
   // server, or a Bluesky or Mastodon post (its own URL, or a Rellm `/post/{id}@bluesky:` /
   // `@mastodon:{host}` route). That's only meaningful on a `POST`-context post (`link` is invalid for replies).
   optional Post quoted_post = 27;
+
+  // Users tagged in this post (or, for an `EVENT`-context post, in the [`Event`](#rellm-Event)). Only ever set on
+  // `POST`- and `EVENT`-context posts, and only by `GetPosts`/`GetEvents`/`CreatePost`/`CreateEvent`/`UpdatePost`/etc.
+  // responses -- *ignored on requests* except by `CreatePost`/`CreateEvent` (the initial tags, as `Tag.tagged_user`s);
+  // after that tags are managed with [`SetPostTags`](#grpc-api-SetPostTags). Everyone sees `APPROVED` tags; the post's author
+  // (and Admins) also see the `PENDING` ones awaiting approval, and each tagged user also sees their own `PENDING`/`REJECTED`
+  // tag. `REJECTED` tags are never shown to anyone else.
+  repeated Tag tags = 28;
+}
+
+// A user tagged in a [`Post`](#rellm-Post) or [`Event`](#rellm-Event) (an event is tagged through its own `post`).
+//
+// Who may tag whom: only a post's author (or an Admin) tags users, never in replies, and an author can't tag themself
+// (they're already named on the post -- `INVALID_ARGUMENT`, `cannot_tag_self`). A tag is `APPROVED` straight away only
+// when the tagged user is a *friend* (a mutual follow) of the author whose `friend_tag_moderation` is `UNMODERATED`;
+// every other tag is created `PENDING` and only shows to the public once the tagged user approves it with
+// [`UpdateTag`](#grpc-api-UpdateTag). A tagged user can also `REJECT` a tag at any time (even one they approved
+// earlier); a rejected tag stays on record, hidden, so the author can't just re-tag them -- see
+// [`SetPostTagsRequest`](#rellm-SetPostTagsRequest).
+message Tag {
+  // The ID of the tagged post.
+  string post_id = 1;
+  // The tagged user. Only `user_id` is required when sending a Tag.
+  Author tagged_user = 2;
+  // The user who added the tag (the post's author, unless an Admin tagged on their behalf).
+  optional Author tagged_by = 3;
+  // `PENDING` (awaiting the tagged user's approval), `APPROVED` or `REJECTED`.
+  Moderation moderation = 4;
+  // When the tag was added.
+  google.protobuf.Timestamp created_at = 5;
+  // The tagged post. Only set on the Tags returned by [`GetTags`](#grpc-api-GetTags), and only when the tagged user
+  // can see the post -- so the tagged user can decide whether to approve the tag.
+  optional Post post = 6;
+}
+
+// Replaces the set of users tagged in a post. Existing tags keep their moderation (an `APPROVED` tag stays approved,
+// a `REJECTED` one stays rejected and hidden); tags for users no longer listed are removed; newly listed users get
+// a tag whose moderation follows the rules described on [`Tag`](#rellm-Tag).
+message SetPostTagsRequest {
+  // The post (or event -- an event's ID is its post's ID) to tag users in. Must be a `POST`- or `EVENT`-context post.
+  string post_id = 1;
+  // The complete set of users to be tagged, replacing the current one. At most 25, and never the post's own author.
+  repeated string tagged_user_ids = 2;
+}
+
+// Used for getting the tags of the current user, to manage their approval.
+message GetTagsRequest {
+  // Only return tags with this moderation (`PENDING`, `APPROVED` or `REJECTED`). Omit for all of them.
+  optional Moderation moderation = 1;
+  // The page of results to return (50 per page). Defaults to 0.
+  uint32 page = 2;
+}
+
+// The current user's tags, newest first.
+message GetTagsResponse {
+  repeated Tag tags = 1;
 }
 
 // Syncs (cross-posts) a single Post to one SyncDestination.

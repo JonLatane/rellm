@@ -88,6 +88,7 @@ const User$json = {
     {'1': 'market_subscriptions', '3': 85, '4': 3, '5': 11, '6': '.rellm.MarketSubscription', '10': 'marketSubscriptions'},
     {'1': 'has_password', '3': 86, '4': 1, '5': 8, '10': 'hasPassword'},
     {'1': 'subdomain', '3': 87, '4': 1, '5': 11, '6': '.rellm.UserSubdomain', '9': 15, '10': 'subdomain', '17': true},
+    {'1': 'friend_tag_moderation', '3': 88, '4': 1, '5': 14, '6': '.rellm.Moderation', '10': 'friendTagModeration'},
     {'1': 'created_at', '3': 100, '4': 1, '5': 11, '6': '.google.protobuf.Timestamp', '10': 'createdAt'},
     {'1': 'updated_at', '3': 101, '4': 1, '5': 11, '6': '.google.protobuf.Timestamp', '9': 16, '10': 'updatedAt', '17': true},
   ],
@@ -142,15 +143,16 @@ final $typed_data.Uint8List userDescriptor = $convert.base64Decode(
     'lNb2RlbFIIYWlNb2RlbHMSTAoUbWFya2V0X3N1YnNjcmlwdGlvbnMYVSADKAsyGS5yZWxsbS5N'
     'YXJrZXRTdWJzY3JpcHRpb25SE21hcmtldFN1YnNjcmlwdGlvbnMSIQoMaGFzX3Bhc3N3b3JkGF'
     'YgASgIUgtoYXNQYXNzd29yZBI3CglzdWJkb21haW4YVyABKAsyFC5yZWxsbS5Vc2VyU3ViZG9t'
-    'YWluSA9SCXN1YmRvbWFpbogBARI5CgpjcmVhdGVkX2F0GGQgASgLMhouZ29vZ2xlLnByb3RvYn'
-    'VmLlRpbWVzdGFtcFIJY3JlYXRlZEF0Ej4KCnVwZGF0ZWRfYXQYZSABKAsyGi5nb29nbGUucHJv'
-    'dG9idWYuVGltZXN0YW1wSBBSCXVwZGF0ZWRBdIgBAUIICgZfZW1haWxCCAoGX3Bob25lQgkKB1'
-    '9hdmF0YXJCHAoaX21lZGlhX3N0b3JhZ2VfbGltaXRfYnl0ZXNCEQoPX2ZvbGxvd2VyX2NvdW50'
-    'QhIKEF9mb2xsb3dpbmdfY291bnRCDwoNX2ZyaWVuZF9jb3VudEIOCgxfZ3JvdXBfY291bnRCDQ'
-    'oLX3Bvc3RfY291bnRCEQoPX3Jlc3BvbnNlX2NvdW50Qg4KDF9ldmVudF9jb3VudEIRCg9fb2Nj'
-    'YXNpb25fY291bnRCFgoUX2N1cnJlbnRfdXNlcl9mb2xsb3dCHQobX3RhcmdldF9jdXJyZW50X3'
-    'VzZXJfZm9sbG93QhsKGV9jdXJyZW50X2dyb3VwX21lbWJlcnNoaXBCDAoKX3N1YmRvbWFpbkIN'
-    'CgtfdXBkYXRlZF9hdA==');
+    'YWluSA9SCXN1YmRvbWFpbogBARJFChVmcmllbmRfdGFnX21vZGVyYXRpb24YWCABKA4yES5yZW'
+    'xsbS5Nb2RlcmF0aW9uUhNmcmllbmRUYWdNb2RlcmF0aW9uEjkKCmNyZWF0ZWRfYXQYZCABKAsy'
+    'Gi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wUgljcmVhdGVkQXQSPgoKdXBkYXRlZF9hdBhlIA'
+    'EoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXBIEFIJdXBkYXRlZEF0iAEBQggKBl9lbWFp'
+    'bEIICgZfcGhvbmVCCQoHX2F2YXRhckIcChpfbWVkaWFfc3RvcmFnZV9saW1pdF9ieXRlc0IRCg'
+    '9fZm9sbG93ZXJfY291bnRCEgoQX2ZvbGxvd2luZ19jb3VudEIPCg1fZnJpZW5kX2NvdW50Qg4K'
+    'DF9ncm91cF9jb3VudEINCgtfcG9zdF9jb3VudEIRCg9fcmVzcG9uc2VfY291bnRCDgoMX2V2ZW'
+    '50X2NvdW50QhEKD19vY2Nhc2lvbl9jb3VudEIWChRfY3VycmVudF91c2VyX2ZvbGxvd0IdChtf'
+    'dGFyZ2V0X2N1cnJlbnRfdXNlcl9mb2xsb3dCGwoZX2N1cnJlbnRfZ3JvdXBfbWVtYmVyc2hpcE'
+    'IMCgpfc3ViZG9tYWluQg0KC191cGRhdGVkX2F0');
 
 @$core.Deprecated('Use userSubdomainDescriptor instead')
 const UserSubdomain$json = {

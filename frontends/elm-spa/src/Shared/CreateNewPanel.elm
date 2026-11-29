@@ -1,4 +1,4 @@
-module Shared.CreateNewPanel exposing (CreatedItem(..), Mode(..), Model, Msg(..), allTimezoneNames, federatedText, hasEligibleAccount, init, isOpen, linkToSave, openQuoting, shownQuote, update, view)
+module Shared.CreateNewPanel exposing (CreatedItem(..), Mode(..), Model, Msg(..), allTimezoneNames, federatedText, hasEligibleAccount, init, isOpen, linkToSave, openQuoting, selectedTags, shownQuote, subscriptions, update, view)
 
 {-| A single, app-wide "New Post"/"New Event" composer -- title (the only
 field required in both modes), an optional link, optional media (picked via
@@ -30,6 +30,10 @@ is hidden, and Mastodon gets its own visibility picker (Bluesky has none). A fed
 `Post`, so it never lands in `createdItems`; on success the panel stays open with a "Posted -- View post" notice
 (`postedNotice`) instead. `EventMode` is Rellm-only.
 
+A Rellm draft (either mode) can also tag people (`tagPicker`, a `Components.UserPicker` on the posting server): they're
+sent as `Post.tags` -- an event's on its own post -- and the server decides which still need the tagged user's
+approval (see `Tag` in posts.proto).
+
 Cancel/the shared backdrop/`CloseAllPanels` all just close this panel
 (`CloseClicked`) without touching any of the draft fields -- the draft is
 retained across opens until an actual `SaveClicked` succeeds, so accidentally
@@ -56,13 +60,14 @@ import Components.MediaRenderer as MediaRenderer
 import Components.MultiMediaRenderer as MultiMediaRenderer
 import Components.Posts as Posts
 import Components.QuotedLink as QuotedLink
+import Components.UserPicker as UserPicker
 import Dict
 import Grpc
 import Http
 import Html exposing (Html, a, button, div, img, input, label, option, select, span, text)
 import Html.Attributes exposing (alt, attribute, class, disabled, href, placeholder, rel, selected, src, target, title, type_, value)
 import Html.Events exposing (onClick, onInput)
-import Proto.Rellm exposing (MediaReference, defaultEvent, defaultEventInfo, defaultOccasion, defaultPost)
+import Proto.Rellm exposing (MediaReference, defaultAuthor, defaultEvent, defaultEventInfo, defaultOccasion, defaultPost, defaultTag, wrapTag)
 import Proto.Rellm.Permission exposing (Permission(..))
 import Proto.Rellm.PostContext exposing (PostContext(..))
 import Proto.Rellm.Rellm as Rellm
@@ -104,6 +109,11 @@ type alias Model =
     , link : String
     , media : List MediaReference
     , content : String
+
+    -- The users to tag (see module doc), picked on the server in `tagPicker.host` -- which has to be the server being
+    -- posted to for them to count (`selectedTags`): switching who you're posting as to another server leaves the
+    -- selection on the old one untouched but unused, and picking again there starts a fresh one.
+    , tagPicker : UserPicker.Model
 
     -- The link a quote is made with: a quote is just a `POST` whose `link` points at the quoted post (see
     -- `Components.QuotedLink`), so this stands in for `link` while it's set -- set by `OpenQuoting` (the
@@ -168,6 +178,7 @@ type Msg
     | MastodonVisibilityChanged String
     | EditContentClicked
     | EditMediaClicked
+    | TagPickerMsg UserPicker.Msg
       -- Fed back in by `Shared.update` once `Shared.MarkdownPanel`/
       -- `Shared.MyMediaPanel` (opened by the two messages above) report a
       -- save meant for this panel -- see module doc.
@@ -234,6 +245,7 @@ init =
     , link = ""
     , media = []
     , content = ""
+    , tagPicker = newTagPicker ""
     , quotedLink = Nothing
     , startsAt = Nothing
     , endsAt = Nothing
@@ -420,6 +432,37 @@ update browserTimeZone now accountsPanelModel msg model =
               , Nothing
               , Just (MyMediaPanel.Open (Just (MyMediaPanel.MultiSelect { initialSelection = model.media })) (postingAsHost accountsPanelModel model))
               )
+            )
+
+        TagPickerMsg subMsg ->
+            let
+                host : String
+                host =
+                    postingAsHost accountsPanelModel model
+
+                picker : UserPicker.Model
+                picker =
+                    if model.tagPicker.host == host then
+                        model.tagPicker
+
+                    else
+                        newTagPicker host
+
+                ( newPicker, cmd, ( maybeAccountsPanelMsg, justPicked ) ) =
+                    UserPicker.update accountsPanelModel subMsg (picker |> UserPicker.excluding (postingUserId accountsPanelModel model))
+            in
+            ( { model | tagPicker = newPicker, postedNotice = Nothing }
+            , Cmd.batch
+                [ Cmd.map TagPickerMsg cmd
+
+                -- The search box was just cleared by a pick: put the cursor back so the next name can be typed.
+                , if justPicked then
+                    UserPicker.focusSearchInput NoOp newPicker
+
+                  else
+                    Cmd.none
+                ]
+            , ( maybeAccountsPanelMsg, Nothing, Nothing )
             )
 
         ContentSaved content ->
@@ -882,6 +925,7 @@ saveTask browserTimeZone accountsPanelModel resolved model =
                         , content = nonEmptyTrimmed model.content
                         , media = model.media
                         , visibility = resolvedVisibility model.mode resolved.account model
+                        , tags = selectedTags resolved.server.frontendHost resolved.account.userId model
                     }
             in
             case model.mode of
@@ -910,6 +954,46 @@ saveTask browserTimeZone accountsPanelModel resolved model =
                         |> Grpc.toTask
                         |> Task.map (CreatedEvent resolved.server.frontendHost)
         )
+
+
+
+{-| The user the draft is posted as -- the one who can't tag themself, so the tag picker never offers them.
+-}
+postingUserId : AccountsPanel.Model -> Model -> Maybe String
+postingUserId accountsPanelModel model =
+    resolvedAccount accountsPanelModel model |> Maybe.map .userId
+
+
+{-| A fresh tag picker on `host`. Its search box gets its own id: this panel is always in the page, even closed, so a
+picker elsewhere (the Edit Tags editor, the message recipients) would otherwise share an id with it.
+-}
+newTagPicker : String -> UserPicker.Model
+newTagPicker host =
+    UserPicker.empty host |> UserPicker.withInputId "create-new-panel-tag-search-input"
+
+
+{-| The `Tag`s to create the post with: everyone picked in `tagPicker`, if it was picking on `host` (the server being
+posted to), except `authorId` (who the draft is posted as -- an author can't tag themself). Only `tagged_user.user_id` matters when sending a `Tag`.
+-}
+selectedTags : String -> String -> Model -> List Proto.Rellm.Tag_
+selectedTags host authorId model =
+    -- The picker hides the account being posted as, but a selection made while posting as someone else can still hold
+    -- them (after "Posting as" is switched): it is filtered out again here, since the server refuses a self-tag.
+    if model.tagPicker.host == host then
+        UserPicker.selectedUsers model.tagPicker
+            |> List.filter (\user -> user.id /= authorId)
+            |> List.map (\user -> wrapTag { defaultTag | taggedUser = Just { defaultAuthor | userId = user.id } })
+
+    else
+        []
+
+
+{-| Lets the tag picker's search results animate in (`UI.Flip`) -- like `Shared.MarkdownPanel`'s recipient picker, its
+rows stay invisible without the animation frames.
+-}
+subscriptions : Model -> Sub Msg
+subscriptions model =
+    Sub.map TagPickerMsg (UserPicker.subscriptions model.tagPicker)
 
 
 
@@ -1001,6 +1085,11 @@ view time basePath accountsPanelModel quotes userPreferences model =
                         mediaField accountsPanelModel model host
                   , contentField model
                   ]
+                , if federated then
+                    []
+
+                  else
+                    [ tagsField accountsPanelModel model host ]
                 ]
             )
         , case errorMessage of
@@ -1286,6 +1375,28 @@ mediaField accountsPanelModel model host =
 
                 Nothing ->
                     text ""
+        ]
+
+
+{-| "Tag people (optional)": a `Components.UserPicker` on the server being posted to. See `selectedTags`.
+-}
+tagsField : AccountsPanel.Model -> Model -> String -> Html Msg
+tagsField accountsPanelModel model host =
+    div [ class "create-new-panel-field" ]
+        [ label [ class "create-new-panel-label" ] [ text "Tag people (optional)" ]
+        , div [ class "create-new-panel-hint" ]
+            [ text "A friend who allows it is tagged right away; anyone else is tagged once they approve." ]
+        , Html.map TagPickerMsg
+            (UserPicker.view accountsPanelModel
+                ((if model.tagPicker.host == host then
+                    model.tagPicker
+
+                  else
+                    newTagPicker host
+                 )
+                    |> UserPicker.excluding (postingUserId accountsPanelModel model)
+                )
+            )
         ]
 
 

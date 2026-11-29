@@ -50,14 +50,11 @@ impl ToDbId for String {
         let id = match id_bytes.len() {
             4 => i32::from_le_bytes(id_bytes.as_slice().try_into().unwrap_or([0; 4])) as i64,
             8 => i64::from_le_bytes(id_bytes.as_slice().try_into().unwrap_or([0; 8])),
-            _ => {
-                print!("Invalid id: {}", self);
-                return Err(IDDecodingError::InvalidLength(id_bytes.len()));
-            }
+            // Never print the id itself: it is request input (see CLAUDE.md on logging).
+            _ => return Err(IDDecodingError::InvalidLength(id_bytes.len())),
         };
         // let id = i64::from_le_bytes(id_bytes.as_slice().try_into().unwrap_or([0; 8]));
         if id == 0 {
-            print!("Invalid id: {}", self);
             return Err(IDDecodingError::Id0);
         }
         Ok(id - (OFFSET as i64))

@@ -134,6 +134,13 @@ message User {
   // [`SetUserSubdomain`](#grpc-api-SetUserSubdomain).
   optional UserSubdomain subdomain = 87;
 
+  // Whether *friends* (mutual follows) may tag this user in their posts and events without their approval. Only
+  // `UNMODERATED` (friends' tags are approved automatically) or `PENDING` (the default: every tag waits for the user's
+  // approval, see [`Tag`](#rellm-Tag)) are valid. Tags from anyone who isn't a friend always need approval. Only
+  // sent to the user themselves or an `ADMIN` (everyone else sees `PENDING`), and only changed by the user themselves
+  // (or an `ADMIN`) through [`UpdateUser`](#grpc-api-UpdateUser).
+  Moderation friend_tag_moderation = 88;
+
   // The time the user was created.
   google.protobuf.Timestamp created_at = 100;
   // The time the user was last updated.

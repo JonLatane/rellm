@@ -422,6 +422,18 @@ diesel::table! {
 }
 
 diesel::table! {
+    post_tags (id) {
+        id -> Int8,
+        post_id -> Int8,
+        tagged_user_id -> Int8,
+        tagged_by_user_id -> Nullable<Int8>,
+        moderation -> Varchar,
+        created_at -> Timestamp,
+        updated_at -> Timestamp,
+    }
+}
+
+diesel::table! {
     use diesel::sql_types::*;
     use diesel_full_text_search::TsVector;
     use super::sql_types::PostMediaLayout;
@@ -590,6 +602,18 @@ diesel::table! {
 }
 
 diesel::table! {
+    user_subdomains (user_id) {
+        user_id -> Int8,
+        subdomain -> Nullable<Varchar>,
+        granted_by_admin -> Bool,
+        share_followers -> Bool,
+        share_following -> Bool,
+        share_friends -> Bool,
+        custom_css -> Nullable<Jsonb>,
+    }
+}
+
+diesel::table! {
     use diesel::sql_types::*;
     use diesel_full_text_search::TsVector;
 
@@ -620,12 +644,7 @@ diesel::table! {
         media_storage_limit_bytes -> Nullable<Int8>,
         media_storage_bytes_used -> Int8,
         has_password -> Bool,
-        subdomain -> Nullable<Varchar>,
-        subdomain_granted_by_admin -> Bool,
-        subdomain_share_followers -> Bool,
-        subdomain_share_following -> Bool,
-        subdomain_share_friends -> Bool,
-        subdomain_custom_css -> Nullable<Jsonb>,
+        friend_tag_moderation -> Varchar,
     }
 }
 
@@ -667,6 +686,7 @@ diesel::joinable!(messages -> users (from_user_id));
 diesel::joinable!(post_embeddings -> posts (post_id));
 diesel::joinable!(post_sync_destinations -> posts (post_id));
 diesel::joinable!(post_sync_destinations -> sync_destinations (sync_destination_id));
+diesel::joinable!(post_tags -> posts (post_id));
 diesel::joinable!(posts -> sync_sources (sync_source_id));
 diesel::joinable!(posts -> users (user_id));
 diesel::joinable!(push_subscriptions -> users (user_id));
@@ -678,6 +698,7 @@ diesel::joinable!(user_posts -> posts (post_id));
 diesel::joinable!(user_posts -> users (user_id));
 diesel::joinable!(user_profile_embeddings -> users (user_id));
 diesel::joinable!(user_refresh_tokens -> users (user_id));
+diesel::joinable!(user_subdomains -> users (user_id));
 
 diesel::allow_tables_to_appear_in_same_query!(
     ai_provider_grants,
@@ -713,6 +734,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     pending_contact_verifications,
     post_embeddings,
     post_sync_destinations,
+    post_tags,
     posts,
     push_subscriptions,
     server_configurations,
@@ -724,5 +746,6 @@ diesel::allow_tables_to_appear_in_same_query!(
     user_posts,
     user_profile_embeddings,
     user_refresh_tokens,
+    user_subdomains,
     users,
 );

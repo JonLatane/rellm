@@ -7,7 +7,7 @@ use crate::marshaling::*;
 use crate::models;
 use crate::protos::*;
 use crate::rpcs::validate_permission;
-use crate::schema::users;
+use crate::schema::user_subdomains;
 
 /// *Authenticated*, `ADMIN` only. Enables (or withdraws the grant of) a user's Rellm Subdomain without a subscription.
 /// Enabling reserves the user's label (`subdomains::claim_label`: a valid label, not one the CDN setup uses, not held
@@ -29,8 +29,11 @@ pub fn set_user_subdomain(
         if request.enabled {
             subdomains::claim_label(&user, conn)?;
         }
-        diesel::update(users::table.filter(users::id.eq(user.id)))
-            .set(users::subdomain_granted_by_admin.eq(request.enabled))
+        diesel::insert_into(user_subdomains::table)
+            .values((user_subdomains::user_id.eq(user.id), user_subdomains::granted_by_admin.eq(request.enabled)))
+            .on_conflict(user_subdomains::user_id)
+            .do_update()
+            .set(user_subdomains::granted_by_admin.eq(request.enabled))
             .execute(conn)
             .map_err(|e| {
                 log::error!("Failed to set a user's subdomain grant: {:?}", crate::logic::log_redaction::safe_error(&e));

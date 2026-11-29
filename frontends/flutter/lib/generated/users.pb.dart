@@ -62,6 +62,7 @@ class User extends $pb.GeneratedMessage {
     $core.Iterable<$12.MarketSubscription>? marketSubscriptions,
     $core.bool? hasPassword,
     UserSubdomain? subdomain,
+    $15.Moderation? friendTagModeration,
     $14.Timestamp? createdAt,
     $14.Timestamp? updatedAt,
   }) {
@@ -159,6 +160,9 @@ class User extends $pb.GeneratedMessage {
     if (subdomain != null) {
       $result.subdomain = subdomain;
     }
+    if (friendTagModeration != null) {
+      $result.friendTagModeration = friendTagModeration;
+    }
     if (createdAt != null) {
       $result.createdAt = createdAt;
     }
@@ -203,6 +207,7 @@ class User extends $pb.GeneratedMessage {
     ..pc<$12.MarketSubscription>(85, _omitFieldNames ? '' : 'marketSubscriptions', $pb.PbFieldType.PM, subBuilder: $12.MarketSubscription.create)
     ..aOB(86, _omitFieldNames ? '' : 'hasPassword')
     ..aOM<UserSubdomain>(87, _omitFieldNames ? '' : 'subdomain', subBuilder: UserSubdomain.create)
+    ..e<$15.Moderation>(88, _omitFieldNames ? '' : 'friendTagModeration', $pb.PbFieldType.OE, defaultOrMaker: $15.Moderation.MODERATION_UNKNOWN, valueOf: $15.Moderation.valueOf, enumValues: $15.Moderation.values)
     ..aOM<$14.Timestamp>(100, _omitFieldNames ? '' : 'createdAt', subBuilder: $14.Timestamp.create)
     ..aOM<$14.Timestamp>(101, _omitFieldNames ? '' : 'updatedAt', subBuilder: $14.Timestamp.create)
     ..hasRequiredFields = false
@@ -563,29 +568,43 @@ class User extends $pb.GeneratedMessage {
   @$pb.TagNumber(87)
   UserSubdomain ensureSubdomain() => $_ensure(30);
 
+  /// Whether *friends* (mutual follows) may tag this user in their posts and events without their approval. Only
+  /// `UNMODERATED` (friends' tags are approved automatically) or `PENDING` (the default: every tag waits for the user's
+  /// approval, see [`Tag`](#rellm-Tag)) are valid. Tags from anyone who isn't a friend always need approval. Only
+  /// sent to the user themselves or an `ADMIN` (everyone else sees `PENDING`), and only changed by the user themselves
+  /// (or an `ADMIN`) through [`UpdateUser`](#grpc-api-UpdateUser).
+  @$pb.TagNumber(88)
+  $15.Moderation get friendTagModeration => $_getN(31);
+  @$pb.TagNumber(88)
+  set friendTagModeration($15.Moderation v) { setField(88, v); }
+  @$pb.TagNumber(88)
+  $core.bool hasFriendTagModeration() => $_has(31);
+  @$pb.TagNumber(88)
+  void clearFriendTagModeration() => clearField(88);
+
   /// The time the user was created.
   @$pb.TagNumber(100)
-  $14.Timestamp get createdAt => $_getN(31);
+  $14.Timestamp get createdAt => $_getN(32);
   @$pb.TagNumber(100)
   set createdAt($14.Timestamp v) { setField(100, v); }
   @$pb.TagNumber(100)
-  $core.bool hasCreatedAt() => $_has(31);
+  $core.bool hasCreatedAt() => $_has(32);
   @$pb.TagNumber(100)
   void clearCreatedAt() => clearField(100);
   @$pb.TagNumber(100)
-  $14.Timestamp ensureCreatedAt() => $_ensure(31);
+  $14.Timestamp ensureCreatedAt() => $_ensure(32);
 
   /// The time the user was last updated.
   @$pb.TagNumber(101)
-  $14.Timestamp get updatedAt => $_getN(32);
+  $14.Timestamp get updatedAt => $_getN(33);
   @$pb.TagNumber(101)
   set updatedAt($14.Timestamp v) { setField(101, v); }
   @$pb.TagNumber(101)
-  $core.bool hasUpdatedAt() => $_has(32);
+  $core.bool hasUpdatedAt() => $_has(33);
   @$pb.TagNumber(101)
   void clearUpdatedAt() => clearField(101);
   @$pb.TagNumber(101)
-  $14.Timestamp ensureUpdatedAt() => $_ensure(32);
+  $14.Timestamp ensureUpdatedAt() => $_ensure(33);
 }
 
 /// Model for a user's follow of another user.

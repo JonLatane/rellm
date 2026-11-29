@@ -17,6 +17,7 @@ module Components.Posts exposing
     , isAuthor
     , isFederatedHost
     , mediaEditButton
+    , tagsEditButton
     , mediaServer
     , moderationFromText
     , parseFederatedPostId
@@ -632,6 +633,25 @@ mediaEditButton maybeAccount onMediaEditClicked post =
             text ""
 
 
+{-| "Edit Tags" -- opens `Components.TagEditor` (see `Components.Pages.PostPage`/`EventPage`) for the users tagged in
+this post or event. Shown below the media block to `post`'s own author or an `ADMIN` account -- the same gate
+`SetPostTags` itself applies (`logic::tags::set_post_tags`) -- and only on a top-level post or an event's own post:
+replies can't be tagged.
+-}
+tagsEditButton : Maybe RellmAccount -> msg -> Post -> Html msg
+tagsEditButton maybeAccount onTagsEditClicked post =
+    case maybeAccount of
+        Just account ->
+            if (isAuthor account post || List.member ADMIN account.permissions) && (post.context == POST || post.context == EVENT) then
+                button [ class "post-tags-edit-button", Html.Events.onClick onTagsEditClicked ] [ text "Edit Tags" ]
+
+            else
+                text ""
+
+        Nothing ->
+            text ""
+
+
 {-| `mediaEditButton`'s sibling, opening `Shared.MediaGeneratorPanel` instead of `Shared.MyMediaPanel`
 -- same `isAuthor`-or-`ADMIN` gate, but `onGenerateMediaClicked` is itself a `Maybe msg` (not a bare
 `msg`, unlike every other button here) since the caller also has to know whether the viewer has any
@@ -868,8 +888,10 @@ postCardView time basePath viewingServerHost postServerHost maybeServer maybeAcc
                   else
                     []
                  )
-                    ++ [ Authors.link basePath viewingServerHost postServerHost maybeServer maybeAccount post.author
-                       , text
+                    ++ (Authors.link basePath viewingServerHost postServerHost maybeServer maybeAccount post.author
+                            :: Authors.tagged basePath viewingServerHost postServerHost maybeServer maybeAccount post.tags
+                       )
+                    ++ [ text
                             ((if postServerHost == viewingServerHost then
                                 ""
 
@@ -1280,8 +1302,8 @@ a Post's own dedicated page) always renders the content in full, with no toggle 
 caller's own measurement, not decided in here.
 
 -}
-postDetail : SharedTime.Model -> String -> String -> String -> Maybe RellmServer -> Maybe RellmAccount -> (String -> msg) -> MediaRenderer.Model -> (String -> msg) -> Bool -> msg -> Maybe msg -> (String -> msg) -> Bool -> Maybe msg -> msg -> Maybe msg -> Html msg -> Html msg -> Maybe (List SyncDestination) -> (String -> Bool) -> (String -> Maybe String) -> (String -> msg) -> (String -> String -> msg) -> Maybe (ContentCollapse msg) -> Html msg -> Post -> Html msg
-postDetail time basePath viewingServerHost postServerHost maybeServer maybeAccount onMediaClicked mediaPlayState onMediaPlayClicked readOnly onMediaEditClicked onGenerateMediaClicked onMediaLayoutChanged starred onStarClicked onEditClicked onQuoteClicked visibilityView moderationView availableSyncDestinations isPushing pushError onPush onDelete contentCollapse quoteView post =
+postDetail : SharedTime.Model -> String -> String -> String -> Maybe RellmServer -> Maybe RellmAccount -> (String -> msg) -> MediaRenderer.Model -> (String -> msg) -> Bool -> msg -> Maybe msg -> (String -> msg) -> Bool -> Maybe msg -> msg -> Maybe msg -> Html msg -> Html msg -> Html msg -> Maybe (List SyncDestination) -> (String -> Bool) -> (String -> Maybe String) -> (String -> msg) -> (String -> String -> msg) -> Maybe (ContentCollapse msg) -> Html msg -> Post -> Html msg
+postDetail time basePath viewingServerHost postServerHost maybeServer maybeAccount onMediaClicked mediaPlayState onMediaPlayClicked readOnly onMediaEditClicked onGenerateMediaClicked onMediaLayoutChanged starred onStarClicked onEditClicked onQuoteClicked visibilityView moderationView tagsEditView availableSyncDestinations isPushing pushError onPush onDelete contentCollapse quoteView post =
     div [ classes [ "post-detail", hostnameToCSSClass postServerHost, "border-color-primary-anchor-50" ] ]
         [ div [ class "post-detail-title-row" ]
             [ if post.context == POST then
@@ -1341,10 +1363,18 @@ postDetail time basePath viewingServerHost postServerHost maybeServer maybeAccou
 
             Nothing ->
                 text ""
+        , if readOnly then
+            text ""
+
+          else
+            -- The "Edit Tags" button, or `Components.TagEditor` while it's open; empty (and hidden, see
+            -- posts.css) for anyone who can't edit this post's tags.
+            div [ class "post-detail-tags-edit-row" ] [ tagsEditView ]
         , div [ class "post-detail-meta" ]
             [ span [ class "post-meta-left" ]
                 [ text "by "
                 , Authors.link basePath viewingServerHost postServerHost maybeServer maybeAccount post.author
+                , span [ class "post-detail-tagged" ] (Authors.tagged basePath viewingServerHost postServerHost maybeServer maybeAccount post.tags)
                 , visibilityView
                 , moderationView
                 ]

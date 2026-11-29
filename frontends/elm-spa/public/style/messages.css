@@ -851,7 +851,15 @@ body:has(> [style*="2147483647"]) .messages-reply-button {
    scroll container), so the sticky header row below it and the narrow-screen drawer's `position: fixed`
    bounds can both bake that height in as a constant, same as they already do for the header row's own 44px.
    Opaque so rows scrolling beneath it don't show through; no bottom margin (the height above is all of it). */
+/* Up to four tabs (Messages, Subscriptions, Fulfillment, Tags), each with a count: on a narrow screen the bar scrolls
+   sideways, one line, never wrapping or squeezing a tab (the scrollbar itself is hidden -- it would eat into the fixed
+   height below). */
 .messages-tab-bar {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
   position: sticky;
   top: calc(env(safe-area-inset-top) + 69px);
   z-index: 3;
@@ -861,6 +869,15 @@ body:has(> [style*="2147483647"]) .messages-reply-button {
   padding: 0.4rem 0.5rem;
   align-items: center;
   background: var(--bg);
+}
+
+.messages-tab-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.messages-tab-bar > button {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 /* Centers the count badge on the label's line. */
@@ -1169,4 +1186,100 @@ body:has(> [style*="2147483647"]) .messages-reply-button {
   opacity: 0.4;
   cursor: default;
   text-decoration: none;
+}
+
+
+/* The Tags tab (`Components.TagApprovals`): one section per signed-in account -- the "friends can tag me" setting, then
+   the tags themselves, each with its post and Approve/Decline buttons. */
+.tag-approvals {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 0.5rem 0.75rem 1rem;
+}
+
+.tag-approvals-feed {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.tag-approvals-feed-heading {
+  font-weight: 700;
+}
+
+.tag-approvals-setting-note,
+.tag-approvals-empty {
+  margin: 0.15rem 0 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.tag-approvals-error {
+  margin: 0;
+  color: #c62828;
+  font-size: 0.85rem;
+}
+
+.tag-approvals-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tag-approvals-tag {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  border: 1px solid var(--muted);
+  border-radius: 8px;
+  padding: 8px 12px;
+}
+
+.tag-approvals-pending {
+  border-color: var(--fg);
+}
+
+.tag-approvals-rejected {
+  opacity: 0.7;
+}
+
+.tag-approvals-tag-main {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+
+.tag-approvals-post-link {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.tag-approvals-tag-meta {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.tag-approvals-tag-actions {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.tag-approvals-button {
+  padding: 0.25rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--chip-bg);
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.tag-approvals-approve {
+  border-color: var(--fg);
+}
+
+.tag-approvals-button:disabled {
+  opacity: 0.5;
+  cursor: default;
 }

@@ -1,13 +1,17 @@
 module Components.UserPicker exposing
     ( Model
     , Msg
+    , defaultInputId
     , empty
+    , focusSearchInput
     , init
     , selectedUsers
     , subscriptions
     , update
     , view
+    , excluding
     , withInitialSelection
+    , withInputId
     )
 
 {-| A single-server "pick one or more Users" list -- the recipient picker
@@ -28,6 +32,7 @@ included) can't import `Shared` back without cycling.
 -}
 
 import Animation
+import Browser.Dom as Dom
 import Components.Users as Users
 import Dict exposing (Dict)
 import Grpc
@@ -54,6 +59,13 @@ type alias Model =
     , selected : Dict String User
     , searchText : String
     , searchGeneration : Int
+
+    -- The DOM id of the search box: unique per picker on the page, since several can be rendered at once (the Create panel's
+    -- tag picker is always in the DOM, even closed) and `focusSearchInput` looks the box up by id.
+    , inputId : String
+
+    -- A user never offered or kept (`excluding`) -- e.g. a post's author, who can't tag themself.
+    , excludedUserId : Maybe String
     }
 
 
@@ -71,7 +83,10 @@ type alias UserAnimation =
 
 
 type Msg
-    = GotUsers (Result Grpc.Error ( Maybe AccountsPanel.Msg, GetUsersResponse ))
+      -- The `host` the search was made on: a reply that lands after the picker moved to another server
+      -- (`Shared.CreateNewPanel` swaps in a fresh picker when the posting server changes) is dropped, or its
+      -- users would be offered -- and picked -- as if they were that server's.
+    = GotUsers String (Result Grpc.Error ( Maybe AccountsPanel.Msg, GetUsersResponse ))
     | Animate Animation.Msg
     | RemoveUser String
     | ToggleSelected User
@@ -92,6 +107,8 @@ empty host =
     , selected = Dict.empty
     , searchText = ""
     , searchGeneration = 0
+    , inputId = defaultInputId
+    , excludedUserId = Nothing
     }
 
 
@@ -108,6 +125,48 @@ init host =
 subscriptions : Model -> Sub Msg
 subscriptions model =
     UI.Flip.subscription Animate (List.map .flip (Dict.values model.userAnimations))
+
+
+{-| Gives this picker's search box its own DOM id, for a page that can have more than one picker rendered at a time
+(`focusSearchInput` finds the box by id, so two sharing one would focus whichever comes first in the page -- possibly a
+hidden one). Pickers that are alone on the page can keep the default.
+-}
+withInputId : String -> Model -> Model
+withInputId inputId model =
+    { model | inputId = inputId }
+
+
+{-| Never offers (or keeps selected) the user with this id -- for a list that can't include one particular person, like
+the users a post's author may tag (not the author). Safe to call again on every update/view with the current value.
+-}
+excluding : Maybe String -> Model -> Model
+excluding excludedUserId model =
+    if model.excludedUserId == excludedUserId then
+        model
+
+    else
+        { model
+            | excludedUserId = excludedUserId
+            , selected = Dict.filter (\id _ -> Just id /= excludedUserId) model.selected
+        }
+            |> syncAnimations
+
+
+{-| Puts the cursor back in the picker's search box -- what a caller does when `update`'s "just picked" flag is
+`True` (the box was just cleared, so the next name can be typed straight away). `noOp` is the caller's own do-nothing
+message, for the `Dom.focus` task's result. Shared by every user of the picker (`Shared.MarkdownPanel`'s recipients,
+`Components.TagEditor`, `Shared.CreateNewPanel`'s tags).
+-}
+focusSearchInput : msg -> Model -> Cmd msg
+focusSearchInput noOp model =
+    Task.attempt (\_ -> noOp) (Dom.focus model.inputId)
+
+
+{-| The search box id of a picker that hasn't been given its own (`withInputId`).
+-}
+defaultInputId : String
+defaultInputId =
+    "user-picker-search-input"
 
 
 selectedUsers : Model -> List User
@@ -131,6 +190,7 @@ withInitialSelection authors model =
     { model
         | selected =
             authors
+                |> List.filter (\author -> Just author.userId /= model.excludedUserId)
                 |> List.map
                     (\author ->
                         ( author.userId
@@ -159,11 +219,23 @@ convention `Shared.MarkdownPanel.update`'s own return type uses.
 update : AccountsPanel.Model -> Msg -> Model -> ( Model, Cmd Msg, ( Maybe AccountsPanel.Msg, Bool ) )
 update accountsPanelModel msg model =
     case msg of
-        GotUsers (Ok ( maybeAccountsPanelMsg, response )) ->
-            ( { model | usersFeed = Loaded response.users } |> syncAnimations, Cmd.none, ( maybeAccountsPanelMsg, False ) )
+        GotUsers host result ->
+            case result of
+                Ok ( maybeAccountsPanelMsg, response ) ->
+                    -- A reply from another server is discarded, but its token refresh is still forwarded: a refresh
+                    -- can rotate the account's refresh token, so losing the new one could force a re-login.
+                    if host /= model.host then
+                        ( model, Cmd.none, ( maybeAccountsPanelMsg, False ) )
 
-        GotUsers (Err _) ->
-            ( { model | usersFeed = Failed } |> syncAnimations, Cmd.none, ( Nothing, False ) )
+                    else
+                        ( { model | usersFeed = Loaded response.users } |> syncAnimations, Cmd.none, ( maybeAccountsPanelMsg, False ) )
+
+                Err _ ->
+                    if host /= model.host then
+                        ( model, Cmd.none, ( Nothing, False ) )
+
+                    else
+                        ( { model | usersFeed = Failed } |> syncAnimations, Cmd.none, ( Nothing, False ) )
 
         Animate animMsg ->
             let
@@ -249,7 +321,7 @@ fetchCmd accountsPanelModel host searchText =
         Nothing
         EVERYONE
         searchText
-        |> Task.attempt GotUsers
+        |> Task.attempt (GotUsers host)
 
 
 syncAnimations : Model -> Model
@@ -259,7 +331,10 @@ syncAnimations model =
         currentUsers =
             case model.usersFeed of
                 Loaded users ->
-                    users |> List.map (\user -> ( user.id, user )) |> Dict.fromList
+                    users
+                        |> List.filter (\user -> Just user.id /= model.excludedUserId)
+                        |> List.map (\user -> ( user.id, user ))
+                        |> Dict.fromList
 
                 _ ->
                     Dict.empty
@@ -317,7 +392,7 @@ searchRowView model =
         [ div [ class "filter-search-field" ]
             [ input
                 [ type_ "text"
-                , id "user-picker-search-input"
+                , id model.inputId
                 , classes [ "filter-search-input", "user-picker-search-input" ]
                 , placeholder "Search people..."
                 , value model.searchText

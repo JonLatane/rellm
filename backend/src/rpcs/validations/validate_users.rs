@@ -36,6 +36,16 @@ pub fn validate_user(user: &User) -> Result<(), Status> {
             ))
         }
     };
+    // Unset (`MODERATION_UNKNOWN`) means "leave it alone" -- see `update_user`.
+    match user.friend_tag_moderation() {
+        Moderation::Unknown | Moderation::Pending | Moderation::Unmoderated => (),
+        _ => {
+            return Err(Status::new(
+                Code::InvalidArgument,
+                "invalid_friend_tag_moderation",
+            ))
+        }
+    };
     for permission in user.permissions.to_proto_permissions() {
         match permission {
             Permission::Unknown => {

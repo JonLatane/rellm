@@ -168,6 +168,8 @@ pub fn update_user(
 
     // Set when a contact-method change is refused inside the transaction (see below).
     let mut refused: Option<Status> = None;
+    // Set when this request really changes `friend_tag_moderation` (see where it is read below).
+    let mut friend_tag_moderation_change: Option<String> = None;
     let transaction_result: Result<models::User, diesel::result::Error> = conn
         .transaction::<models::User, diesel::result::Error, _>(|conn| {
             let mut existing_user = users::table
@@ -189,6 +191,16 @@ pub fn update_user(
                 existing_user.visibility = request.visibility.to_string_visibility();
                 existing_user.default_follow_moderation =
                     request.default_follow_moderation.to_string_moderation();
+                // Unset (`MODERATION_UNKNOWN`, e.g. an older client) leaves `friend_tag_moderation` alone; anything
+                // but `PENDING`/`UNMODERATED` was already refused by `validate_user`.
+                friend_tag_moderation_change = match request.friend_tag_moderation() {
+                    m @ (Moderation::Pending | Moderation::Unmoderated)
+                        if m.as_str_name() != existing_user.friend_tag_moderation =>
+                    {
+                        Some(m.as_str_name().to_string())
+                    }
+                    _ => None,
+                };
 
                 // `ContactMethod.supported_by_server` mirrors whichever `ContactProtocol` this
                 // value's scheme (`tel:`/`mailto:`) corresponds to in the admin-set
@@ -266,7 +278,17 @@ pub fn update_user(
                 .set(&existing_user)
                 .execute(conn)
             {
-                Ok(_) => Ok(existing_user),
+                Ok(_) => {
+                    // Written on its own, and only when the request changes it: `friend_tag_moderation` is skipped
+                    // by the whole-row write above, so an unrelated update can't put back a stale choice.
+                    if let Some(moderation) = friend_tag_moderation_change.as_ref() {
+                        diesel::update(users::table.filter(users::id.eq(existing_user.id)))
+                            .set(users::friend_tag_moderation.eq(moderation))
+                            .execute(conn)?;
+                        existing_user.friend_tag_moderation = moderation.clone();
+                    }
+                    Ok(existing_user)
+                }
                 Err(e) => Err(e),
             }
         });

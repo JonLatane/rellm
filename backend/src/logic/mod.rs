@@ -1,6 +1,9 @@
 mod custom_css;
 pub use custom_css::*;
 
+mod tags;
+pub use tags::*;
+
 mod text_search_logic;
 pub use text_search_logic::*;
 

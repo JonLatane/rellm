@@ -347,6 +347,14 @@ export interface User {
   subdomain?:
     | UserSubdomain
     | undefined;
+  /**
+   * Whether *friends* (mutual follows) may tag this user in their posts and events without their approval. Only
+   * `UNMODERATED` (friends' tags are approved automatically) or `PENDING` (the default: every tag waits for the user's
+   * approval, see [`Tag`](#rellm-Tag)) are valid. Tags from anyone who isn't a friend always need approval. Only
+   * sent to the user themselves or an `ADMIN` (everyone else sees `PENDING`), and only changed by the user themselves
+   * (or an `ADMIN`) through [`UpdateUser`](#grpc-api-UpdateUser).
+   */
+  friendTagModeration: Moderation;
   /** The time the user was created. */
   createdAt:
     | string
@@ -663,6 +671,7 @@ function createBaseUser(): User {
     marketSubscriptions: [],
     hasPassword: false,
     subdomain: undefined,
+    friendTagModeration: 0,
     createdAt: undefined,
     updatedAt: undefined,
   };
@@ -764,6 +773,9 @@ export const User: MessageFns<User> = {
     }
     if (message.subdomain !== undefined) {
       UserSubdomain.encode(message.subdomain, writer.uint32(698).fork()).join();
+    }
+    if (message.friendTagModeration !== 0) {
+      writer.uint32(704).int32(message.friendTagModeration);
     }
     if (message.createdAt !== undefined) {
       Timestamp.encode(toTimestamp(message.createdAt), writer.uint32(802).fork()).join();
@@ -1039,6 +1051,14 @@ export const User: MessageFns<User> = {
           message.subdomain = UserSubdomain.decode(reader, reader.uint32());
           continue;
         }
+        case 88: {
+          if (tag !== 704) {
+            break;
+          }
+
+          message.friendTagModeration = reader.int32() as any;
+          continue;
+        }
         case 100: {
           if (tag !== 802) {
             break;
@@ -1117,6 +1137,7 @@ export const User: MessageFns<User> = {
         : [],
       hasPassword: isSet(object.hasPassword) ? globalThis.Boolean(object.hasPassword) : false,
       subdomain: isSet(object.subdomain) ? UserSubdomain.fromJSON(object.subdomain) : undefined,
+      friendTagModeration: isSet(object.friendTagModeration) ? moderationFromJSON(object.friendTagModeration) : 0,
       createdAt: isSet(object.createdAt) ? globalThis.String(object.createdAt) : undefined,
       updatedAt: isSet(object.updatedAt) ? globalThis.String(object.updatedAt) : undefined,
     };
@@ -1217,6 +1238,9 @@ export const User: MessageFns<User> = {
     if (message.subdomain !== undefined) {
       obj.subdomain = UserSubdomain.toJSON(message.subdomain);
     }
+    if (message.friendTagModeration !== 0) {
+      obj.friendTagModeration = moderationToJSON(message.friendTagModeration);
+    }
     if (message.createdAt !== undefined) {
       obj.createdAt = message.createdAt;
     }
@@ -1278,6 +1302,7 @@ export const User: MessageFns<User> = {
     message.subdomain = (object.subdomain !== undefined && object.subdomain !== null)
       ? UserSubdomain.fromPartial(object.subdomain)
       : undefined;
+    message.friendTagModeration = object.friendTagModeration ?? 0;
     message.createdAt = object.createdAt ?? undefined;
     message.updatedAt = object.updatedAt ?? undefined;
     return message;
