@@ -176,7 +176,7 @@
      pending_contact_verifications (id) {
          id -> Int8,
          contact_value -> Varchar,
-@@ -393,7 +423,7 @@
+@@ -405,7 +435,7 @@
  
  diesel::table! {
      use diesel::sql_types::*;
@@ -185,7 +185,7 @@
      use super::sql_types::PostMediaLayout;
  
      posts (id) {
-@@ -417,7 +447,7 @@
+@@ -429,7 +459,7 @@
          published_at -> Nullable<Timestamp>,
          last_activity_at -> Timestamp,
          unauthenticated_star_count -> Int8,
@@ -194,15 +194,10 @@
          sort_published_at -> Timestamp,
          post_media_layout -> PostMediaLayout,
          sync_source_id -> Nullable<Int8>,
-@@ -433,24 +463,7 @@
-         endpoint -> Varchar,
-         p256dh_key -> Varchar,
-         auth_key -> Varchar,
--        created_at -> Timestamp,
--    }
--}
--
--diesel::table! {
+@@ -450,23 +480,6 @@
+ }
+ 
+ diesel::table! {
 -    rsvps (id) {
 -        id -> Int8,
 -        occasion_id -> Int8,
@@ -214,12 +209,16 @@
 -        public_note -> Varchar,
 -        private_note -> Varchar,
 -        moderation -> Varchar,
-         created_at -> Timestamp,
+-        created_at -> Timestamp,
 -        updated_at -> Nullable<Timestamp>,
-     }
- }
- 
-@@ -570,7 +583,7 @@
+-    }
+-}
+-
+-diesel::table! {
+     server_configurations (id) {
+         id -> Int8,
+         active -> Bool,
+@@ -602,7 +615,7 @@
  
  diesel::table! {
      use diesel::sql_types::*;
@@ -228,7 +227,7 @@
  
      users (id) {
          id -> Int8,
-@@ -593,7 +606,7 @@
+@@ -625,7 +638,7 @@
          response_count -> Int4,
          created_at -> Timestamp,
          updated_at -> Timestamp,
@@ -237,10 +236,11 @@
          friend_count -> Int4,
          occasion_count -> Int4,
          media_storage_limit_bytes -> Nullable<Int8>,
-@@ -604,6 +617,11 @@
+@@ -638,6 +651,12 @@
  diesel::joinable!(ai_provider_grants -> ai_providers (ai_provider_id));
  diesel::joinable!(ai_provider_grants -> users (grantee_id));
  diesel::joinable!(ai_providers -> users (user_id));
++diesel::joinable!(subdomain_frontend_hosts -> users (user_id));
 +diesel::joinable!(rsvps -> occasions (occasion_id));
 +diesel::joinable!(occasion_sync_destinations -> occasions (occasion_id));
 +diesel::joinable!(occasion_sync_destinations -> sync_destinations (sync_destination_id));
@@ -249,7 +249,7 @@
  diesel::joinable!(contact_consents -> users (user_id));
  diesel::joinable!(event_embeddings -> events (event_id));
  diesel::joinable!(events -> posts (post_id));
-@@ -622,9 +640,6 @@
+@@ -656,9 +675,6 @@
  diesel::joinable!(market_purchases -> users (buyer_id));
  diesel::joinable!(market_subscriptions -> market_products (product_id));
  diesel::joinable!(market_subscriptions -> users (buyer_id));
@@ -259,7 +259,7 @@
  diesel::joinable!(memberships -> groups (group_id));
  diesel::joinable!(memberships -> users (user_id));
  diesel::joinable!(message_reads -> messages (message_id));
-@@ -633,17 +648,12 @@
+@@ -667,10 +683,6 @@
  diesel::joinable!(message_recipients -> users (user_id));
  diesel::joinable!(messages -> messaging_groups (messaging_group_id));
  diesel::joinable!(messages -> users (from_user_id));
@@ -270,14 +270,16 @@
  diesel::joinable!(post_embeddings -> posts (post_id));
  diesel::joinable!(post_sync_destinations -> posts (post_id));
  diesel::joinable!(post_sync_destinations -> sync_destinations (sync_destination_id));
+@@ -678,8 +690,6 @@
  diesel::joinable!(posts -> sync_sources (sync_source_id));
  diesel::joinable!(posts -> users (user_id));
  diesel::joinable!(push_subscriptions -> users (user_id));
 -diesel::joinable!(rsvps -> occasions (occasion_id));
+-diesel::joinable!(subdomain_frontend_hosts -> users (user_id));
  diesel::joinable!(sync_destinations -> users (user_id));
  diesel::joinable!(sync_sources -> users (user_id));
  diesel::joinable!(user_access_tokens -> user_refresh_tokens (refresh_token_id));
-@@ -656,6 +666,9 @@
+@@ -693,6 +703,9 @@
  diesel::allow_tables_to_appear_in_same_query!(
      ai_provider_grants,
      ai_providers,
@@ -287,7 +289,7 @@
      contact_consents,
      contact_verification_sends,
      event_embeddings,
-@@ -673,6 +686,7 @@
+@@ -710,6 +723,7 @@
      market_purchases,
      market_subscriptions,
      media,
@@ -295,7 +297,7 @@
      media_embeddings,
      media_licenses,
      memberships,
-@@ -680,14 +694,11 @@
+@@ -717,15 +731,12 @@
      message_recipients,
      messages,
      messaging_groups,
@@ -304,9 +306,10 @@
      pending_contact_verifications,
      post_embeddings,
      post_sync_destinations,
+     post_tags,
      posts,
      push_subscriptions,
 -    rsvps,
      server_configurations,
+     subdomain_frontend_hosts,
      sync_destinations,
-     sync_sources,
