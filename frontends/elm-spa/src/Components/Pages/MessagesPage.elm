@@ -39,6 +39,7 @@ import Browser.Navigation
 import Components.Authors as Authors
 import Components.FulfillmentThreads as Fulfillment
 import Components.Messages as Messages
+import Components.TagApprovals as TagApprovals
 import Dict exposing (Dict)
 import Grpc
 import Html exposing (Html, button, div, p, span, text)
@@ -184,6 +185,11 @@ type alias Model =
     , tab : Tab
     , fulfillment : Fulfillment.Model
 
+    -- The Tags tab (`Components.TagApprovals`): posts/events the user is tagged in, to approve or decline, and the
+    -- "friends can tag me without approval" setting. It's the fourth tab, so the tab bar scrolls sideways on narrow
+    -- screens (messages.css).
+    , tags : TagApprovals.Model
+
     -- The open Fulfillment thread's `Fulfillment.threadKey`, if any.
     , selectedThread : Maybe String
     }
@@ -193,6 +199,7 @@ type Tab
     = MessagesTab
     | SubscriptionsTab
     | FulfillmentTab
+    | TagsTab
 
 
 {-| Where a group/message row navigates/pushes state to (`Just` -- the real
@@ -508,6 +515,7 @@ type Msg
       -- The Messaging/Fulfillment tab bar (only present once there are fulfillment notes).
     | TabClicked Tab
     | FulfillmentMsg Fulfillment.Msg
+    | TagsMsg TagApprovals.Msg
       -- A thread row clicked on the real page (toggles it open; opening a subscription chat marks
       -- its notes read, opening an awaiting order moves it to In Progress -- see
       -- `Fulfillment.openCmd`/`openAdmin`). The embedded panel's rows are plain links to
@@ -547,6 +555,7 @@ empty =
     , listingsInFlight = Dict.empty
     , tab = MessagesTab
     , fulfillment = Fulfillment.empty
+    , tags = TagApprovals.empty
     , selectedThread = Nothing
     }
 
@@ -583,7 +592,7 @@ init accountsPanelModel pageContext selectedGroup pendingScrollMessageIdFragment
                     ( fetchedModel, Cmd.none )
 
         ( fulfillmentModel, fulfillmentCmd ) =
-            fetchFulfillment accountsPanelModel expandedModel
+            fetchTabData accountsPanelModel expandedModel
     in
     ( fulfillmentModel, Cmd.batch [ fetchCmd, expandCmd, fulfillmentCmd ] )
 
@@ -623,13 +632,18 @@ openSelectedThread accountsPanelModel fulfillment maybeKey =
             ( fulfillment, Cmd.none )
 
 
-fetchFulfillment : AccountsPanel.Model -> Model -> ( Model, Cmd Msg )
-fetchFulfillment accountsPanelModel model =
+fetchTabData : AccountsPanel.Model -> Model -> ( Model, Cmd Msg )
+fetchTabData accountsPanelModel model =
     let
         ( fulfillment, cmd ) =
             Fulfillment.fetchAll accountsPanelModel model.fulfillment
+
+        ( tags, tagsCmd ) =
+            TagApprovals.fetchAll accountsPanelModel model.tags
     in
-    ( { model | fulfillment = fulfillment }, Cmd.map FulfillmentMsg cmd )
+    ( { model | fulfillment = fulfillment, tags = tags }
+    , Cmd.batch [ Cmd.map FulfillmentMsg cmd, Cmd.map TagsMsg tagsCmd ]
+    )
 
 
 {-| Everything a _mounted-but-not-necessarily-visible_ instance still needs live: right now, just
@@ -705,7 +719,7 @@ update accountsPanelModel msg model =
                     retryPendingExpansions accountsPanelModel refreshedModel
 
                 ( fulfillmentModel, fulfillmentCmd ) =
-                    fetchFulfillment accountsPanelModel retriedModel
+                    fetchTabData accountsPanelModel retriedModel
             in
             ( fulfillmentModel, Cmd.batch [ cmd, refreshCmd, retryCmd, fulfillmentCmd ], Nothing )
 
@@ -715,7 +729,7 @@ update accountsPanelModel msg model =
                     refetchServers accountsPanelModel model (eligibleEntries accountsPanelModel)
 
                 ( fulfillmentModel, fulfillmentCmd ) =
-                    fetchFulfillment accountsPanelModel refetchedModel
+                    fetchTabData accountsPanelModel refetchedModel
             in
             ( fulfillmentModel, Cmd.batch [ cmd, fulfillmentCmd ], Nothing )
 
@@ -1317,6 +1331,13 @@ update accountsPanelModel msg model =
             in
             ( { model | fulfillment = fulfillment }, Cmd.map FulfillmentMsg cmd, maybeAccountsPanelMsg )
 
+        TagsMsg subMsg ->
+            let
+                ( tags, cmd, maybeAccountsPanelMsg ) =
+                    TagApprovals.update accountsPanelModel subMsg model.tags
+            in
+            ( { model | tags = tags }, Cmd.map TagsMsg cmd, maybeAccountsPanelMsg )
+
         ThreadSelected key ->
             let
                 -- Always selects, never toggles: the list stays beside the detail now (like the Messages
@@ -1380,7 +1401,7 @@ update accountsPanelModel msg model =
                     -- A fulfillment-note push (`web_push::notify_fulfillment_note`) names its host
                     -- too, so it refreshes the Fulfillment threads (and the unread badge) the same way.
                     ( fulfillmentModel, fulfillmentCmd ) =
-                        fetchFulfillment accountsPanelModel refreshedModel
+                        fetchTabData accountsPanelModel refreshedModel
                 in
                 ( fulfillmentModel, Cmd.batch [ cmd, fulfillmentCmd ], Nothing )
 
@@ -2535,7 +2556,7 @@ view : SharedTime.Model -> String -> AccountsPanel.Model -> Model -> Html Msg
 view time basePath accountsPanelModel model =
     let
         -- Subscriptions/Fulfillment only exist for someone with subscriptions / an admin account;
-        -- Messages always does. With only Messages there's no tab bar at all.
+        -- Messages and Tags always do.
         availableTabs : List Tab
         availableTabs =
             MessagesTab
@@ -2551,6 +2572,7 @@ view time basePath accountsPanelModel model =
                     else
                         []
                    )
+                ++ [ TagsTab ]
 
         -- A remembered tab that no longer exists (signed out of the admin account, say) falls back to
         -- Messages rather than showing an empty page behind a missing tab.
@@ -2581,6 +2603,9 @@ view time basePath accountsPanelModel model =
 
                     FulfillmentTab ->
                         threadsTabView time basePath accountsPanelModel model FulfillmentTab
+
+                    TagsTab ->
+                        [ Html.map TagsMsg (TagApprovals.view basePath accountsPanelModel.mainFrontendHost accountsPanelModel model.tags) ]
 
                     MessagesTab ->
                         [ searchRowView accountsPanelModel model
@@ -2734,6 +2759,9 @@ tabsView model tabs activeTab =
 
                         FulfillmentTab ->
                             ( "Fulfillment", counts.fulfillment )
+
+                        TagsTab ->
+                            ( "Tags", TagApprovals.pendingCount model.tags )
             in
             button
                 [ Html.Attributes.type_ "button"

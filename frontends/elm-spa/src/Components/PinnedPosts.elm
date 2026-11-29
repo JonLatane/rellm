@@ -634,6 +634,7 @@ pinnedPostView config model postId =
                             Nothing
                             (text "")
                             (text "")
+                            (text "")
                             Nothing
                             (\_ -> False)
                             (\_ -> Nothing)

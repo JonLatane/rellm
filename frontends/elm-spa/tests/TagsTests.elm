@@ -1,0 +1,77 @@
+module TagsTests exposing (suite)
+
+{-| User tags in the UI: how `Components.Authors.tagged` shows the people tagged in a post (approved ones plainly,
+pending/declined ones marked), and which of a post's tags `Components.TagEditor` pre-selects when it opens -- a
+declined tag is hidden from everyone but its tagged user, so it must never show up as a chip to "remove".
+-}
+
+import Components.Authors as Authors
+import Components.TagEditor as TagEditor
+import Components.UserPicker as UserPicker
+import Expect
+import Html exposing (div)
+import Proto.Rellm exposing (Tag, defaultAuthor, defaultPost, defaultTag, wrapTag)
+import Proto.Rellm.Moderation exposing (Moderation(..))
+import Test exposing (Test, describe, test)
+import Test.Html.Query as Query
+import Test.Html.Selector as Selector
+
+
+tag : String -> Moderation -> Tag
+tag name moderation =
+    { defaultTag
+        | postId = "post1"
+        , taggedUser = Just { defaultAuthor | userId = "id-" ++ name, username = Just name }
+        , moderation = moderation
+    }
+
+
+rendered : List Tag -> Query.Single msg
+rendered tags =
+    div [] (Authors.tagged "" "rellm.org" "rellm.org" Nothing Nothing (List.map wrapTag tags))
+        |> Query.fromHtml
+
+
+suite : Test
+suite =
+    describe "user tags"
+        [ describe "Authors.tagged"
+            [ test "renders nothing when nobody is tagged" <|
+                \_ ->
+                    Authors.tagged "" "rellm.org" "rellm.org" Nothing Nothing []
+                        |> Expect.equal []
+            , test "lists approved tags after a \"with\"" <|
+                \_ ->
+                    rendered [ tag "alice" APPROVED, tag "bob" APPROVED ]
+                        |> Expect.all
+                            [ Query.has [ Selector.text "with" ]
+                            , Query.has [ Selector.text "alice" ]
+                            , Query.has [ Selector.text "bob" ]
+                            , Query.hasNot [ Selector.text "pending" ]
+                            ]
+            , test "marks a tag awaiting approval" <|
+                \_ ->
+                    rendered [ tag "alice" PENDING ]
+                        |> Query.has [ Selector.text "(pending)" ]
+            , test "marks a declined tag" <|
+                \_ ->
+                    rendered [ tag "alice" REJECTED ]
+                        |> Query.has [ Selector.text "(declined)" ]
+            ]
+        , describe "TagEditor.init"
+            [ test "pre-selects approved and pending tags, never declined ones" <|
+                \_ ->
+                    let
+                        post =
+                            { defaultPost
+                                | id = "post1"
+                                , tags =
+                                    List.map wrapTag
+                                        [ tag "alice" APPROVED, tag "bob" PENDING, tag "carol" REJECTED ]
+                            }
+                    in
+                    TagEditor.init "rellm.org" post
+                        |> (\editor -> UserPicker.selectedUsers editor.picker |> List.map .id |> List.sort)
+                        |> Expect.equal [ "id-alice", "id-bob" ]
+            ]
+        ]

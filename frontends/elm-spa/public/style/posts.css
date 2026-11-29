@@ -848,6 +848,9 @@
    identical. */
 .post-edit-button,
 .post-media-edit-button,
+.post-tags-edit-button,
+.tag-editor-save,
+.tag-editor-cancel,
 .post-generate-media-button,
 .post-visibility-edit-button,
 .post-visibility-save,
@@ -1171,4 +1174,71 @@
   position: relative;
   font-weight: 700;
   margin-bottom: 0.1rem;
+}
+
+
+/* Users tagged in a post or event (`Components.Authors.tagged`): " with <user>, <user>" right after the author, in the
+   card/detail meta line. A tag still waiting for its tagged user's approval (only the author and that user see it) is
+   dimmed and noted "(pending)"; a declined one (only its tagged user sees it) is struck through. */
+.post-tagged-label,
+.post-tagged-note {
+  color: var(--muted);
+}
+
+.post-tagged-user.post-tagged-pending .post-author-link {
+  opacity: 0.65;
+}
+
+.post-tagged-user.post-tagged-rejected .post-author-link {
+  opacity: 0.65;
+  text-decoration: line-through;
+}
+
+/* The "Edit Tags" button (or `Components.TagEditor` while open) below the media on a post's page / an event's page.
+   Empty -- hidden -- for anyone who can't edit the tags. */
+.post-detail-tags-edit-row,
+.event-post-tags-edit-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.4rem;
+  margin-top: 0.3rem;
+}
+
+.post-detail-tags-edit-row:empty,
+.event-post-tags-edit-row:empty {
+  display: none;
+}
+
+/* `Components.TagEditor`: the user picker plus Save/Cancel. */
+.tag-editor {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel-bg);
+}
+
+.tag-editor-heading {
+  font-weight: 700;
+}
+
+.tag-editor-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.tag-editor-error {
+  margin: 0;
+  color: #c62828;
+  font-size: 0.85rem;
+}
+
+.tag-editor-buttons {
+  display: flex;
+  gap: 0.4rem;
 }

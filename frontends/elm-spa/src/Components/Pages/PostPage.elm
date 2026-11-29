@@ -33,6 +33,7 @@ import Components.Posts as Posts
 import Components.QuotedLink as QuotedLink
 import Components.ServerDependentView as ServerDependentView
 import Components.SyncDestinations as SyncDestinations
+import Components.TagEditor as TagEditor
 import Components.Users as Users
 import Dict exposing (Dict)
 import Effect exposing (Effect)
@@ -86,6 +87,9 @@ type alias Model =
     , visibilityEdit : Maybe VisibilityEdit
     , moderationEdit : Maybe ModerationEdit
 
+    -- The open "Edit Tags" editor (`TagsEditClicked`), `Nothing` while closed.
+    , tagEditor : Maybe TagEditor.Model
+
     -- Set by `MediaEditClicked`, until the `Shared.MyMediaPanel` it opens
     -- reports back a `SaveMediaClicked`/`CloseClicked` -- same "am I mid-edit"
     -- gating `Components.Pages.UserProfilePage.avatarEdit` uses for its own
@@ -136,6 +140,9 @@ type Msg
     | ReplyClicked Post
     | MediaClicked Post String
     | MediaEditClicked Post
+      -- "Edit Tags" (see `Components.TagEditor`): opens the inline editor, whose `Saved` outcome replaces the post.
+    | TagsEditClicked Post
+    | TagEditorMsg TagEditor.Msg
     | GenerateMediaClicked Post
     | QuoteClicked Post
     | GotMediaUpdateResult (Result Grpc.Error ( Maybe AccountsPanel.Msg, Post ))
@@ -247,6 +254,7 @@ init shared pageIsSecure rawPostId navKey =
             , fetchedAccountId = Nothing
             , visibilityEdit = Nothing
             , moderationEdit = Nothing
+            , tagEditor = Nothing
             , mediaEditActive = False
             , mediaGeneratorActive = False
             , pageIsSecure = pageIsSecure
@@ -300,6 +308,9 @@ subscriptions model =
             Time.every 30000 (\_ -> Poll)
         , model.repliesModel
             |> Maybe.map (PostReplies.subscriptions >> Sub.map PostRepliesMsg)
+            |> Maybe.withDefault Sub.none
+        , model.tagEditor
+            |> Maybe.map (TagEditor.subscriptions >> Sub.map TagEditorMsg)
             |> Maybe.withDefault Sub.none
         ]
 
@@ -529,6 +540,35 @@ updateInner shared msg model =
                     )
                 )
             )
+
+        TagsEditClicked post ->
+            ( { model | tagEditor = Just (TagEditor.init model.targetHost post) }, Effect.none )
+
+        TagEditorMsg subMsg ->
+            case model.tagEditor of
+                Just editor ->
+                    let
+                        ( newEditor, cmd, ( maybeAccountsPanelMsg, outcome ) ) =
+                            TagEditor.update shared.accounts subMsg editor
+                    in
+                    case outcome of
+                        TagEditor.Editing ->
+                            ( { model | tagEditor = Just newEditor }
+                            , Effect.batch [ Effect.fromCmd (Cmd.map TagEditorMsg cmd), accountsPanelEffect maybeAccountsPanelMsg ]
+                            )
+
+                        TagEditor.Cancelled ->
+                            ( { model | tagEditor = Nothing }, Effect.none )
+
+                        TagEditor.Saved savedPost ->
+                            let
+                                ( postUpdatedModel, postUpdatedEffect ) =
+                                    applyUpdatedPost { model | tagEditor = Nothing } savedPost
+                            in
+                            ( postUpdatedModel, Effect.batch [ accountsPanelEffect maybeAccountsPanelMsg, postUpdatedEffect ] )
+
+                Nothing ->
+                    ( model, Effect.none )
 
         QuoteClicked post ->
             ( model
@@ -1048,6 +1088,13 @@ postDetailView shared model post =
         onQuoteClicked
         (visibilityView maybeAccount model.visibilityEdit displayPost)
         (moderationView maybeAccount model.moderationEdit displayPost)
+        (case model.tagEditor of
+            Just editor ->
+                Html.map TagEditorMsg (TagEditor.view shared.accounts editor)
+
+            Nothing ->
+                Posts.tagsEditButton maybeAccount (TagsEditClicked displayPost) displayPost
+        )
         model.availableSyncDestinations
         (\destinationId -> Dict.get destinationId model.syncDestinationPushStatuses == Just Submitting)
         (\destinationId ->

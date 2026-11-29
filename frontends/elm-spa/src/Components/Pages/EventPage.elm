@@ -62,6 +62,7 @@ import Components.Posts as Posts
 import Components.Rsvps as Rsvps
 import Components.ServerDependentView as ServerDependentView
 import Components.SyncDestinations as SyncDestinations
+import Components.TagEditor as TagEditor
 import Components.Users as Users
 import Dict exposing (Dict)
 import Effect exposing (Effect)
@@ -120,6 +121,10 @@ type alias Model =
     -- `Components.Pages.PostPage.Model.mediaEditActive` exactly, see its own doc for
     -- why this gating is needed at all.
     , mediaEditActive : Bool
+
+    -- The open "Edit Tags" editor for the Event's own post (`TagsEditClicked`), `Nothing` while closed. Mirrors
+    -- `Components.Pages.PostPage.Model.tagEditor` -- an event is tagged through its own post (`SetPostTags`).
+    , tagEditor : Maybe TagEditor.Model
 
     -- Set by `GenerateMediaClicked`, until `Shared.MediaGeneratorPanel` reports back a
     -- `GotGenerateResult`/`CancelClicked` -- mirrors `Components.Pages.PostPage.Model.mediaGeneratorActive`
@@ -240,6 +245,9 @@ type Msg
       -- (`Post`, `Event`, `Occasion`, ...), so nothing about `UpdateEvent`
       -- is needed just to change which media this Post carries.
     | MediaEditClicked Post
+      -- "Edit Tags" on the Event's own post -- see `Components.TagEditor`.
+    | TagsEditClicked Post
+    | TagEditorMsg TagEditor.Msg
       -- The Event's own "Generate Media…" button (see `eventDetailView`) -- opens
       -- `Shared.MediaGeneratorPanel` targeting the Event's own Post, mirroring
       -- `Components.Pages.PostPage.GenerateMediaClicked` exactly.
@@ -580,6 +588,7 @@ init shared pageIsSecure query rawPostId navKey =
                 , occasionLayout = StripLayout
                 , occasionAnimations = Dict.empty
                 , mediaEditActive = False
+                , tagEditor = Nothing
                 , mediaGeneratorActive = False
                 , postFieldEdit = Nothing
                 , occasionTitleEdit = Nothing
@@ -623,6 +632,9 @@ subscriptions model =
           else
             Time.every 30000 (\_ -> Poll)
         , UI.Flip.subscription AnimateItemFlip (Dict.values model.occasionAnimations |> List.map .flip)
+        , model.tagEditor
+            |> Maybe.map (TagEditor.subscriptions >> Sub.map TagEditorMsg)
+            |> Maybe.withDefault Sub.none
         ]
 
 
@@ -905,6 +917,33 @@ updateInner shared msg model =
 
         GotMediaUpdateResult (Err _) ->
             ( model, Effect.none )
+
+        TagsEditClicked post ->
+            ( { model | tagEditor = Just (TagEditor.init model.targetHost post) }, Effect.none )
+
+        TagEditorMsg subMsg ->
+            case model.tagEditor of
+                Just editor ->
+                    let
+                        ( newEditor, cmd, ( maybeAccountsPanelMsg, outcome ) ) =
+                            TagEditor.update shared.accounts subMsg editor
+                    in
+                    case outcome of
+                        TagEditor.Editing ->
+                            ( { model | tagEditor = Just newEditor }
+                            , Effect.batch [ Effect.fromCmd (Cmd.map TagEditorMsg cmd), accountsPanelEffect maybeAccountsPanelMsg ]
+                            )
+
+                        TagEditor.Cancelled ->
+                            ( { model | tagEditor = Nothing }, Effect.none )
+
+                        TagEditor.Saved savedPost ->
+                            ( applyUpdatedEventPost { model | tagEditor = Nothing } savedPost
+                            , accountsPanelEffect maybeAccountsPanelMsg
+                            )
+
+                Nothing ->
+                    ( model, Effect.none )
 
         PostFieldEditClicked field post ->
             ( { model
@@ -2916,6 +2955,7 @@ eventDetailView shared model event occasion =
                         , div [ class "event-post-meta" ]
                             [ text "by "
                             , Authors.link shared.basePath shared.accounts.mainFrontendHost model.targetHost maybeServer maybeAccount eventPost.author
+                            , span [ class "post-detail-tagged" ] (Authors.tagged shared.basePath shared.accounts.mainFrontendHost model.targetHost maybeServer maybeAccount eventPost.tags)
                             , visibilityView maybeAccount model.visibilityEdit eventPost
                             , moderationView maybeAccount model.moderationEdit event eventPost
                             ]
@@ -2951,6 +2991,14 @@ eventDetailView shared model event occasion =
 
                             Nothing ->
                                 text ""
+                        , div [ class "event-post-tags-edit-row" ]
+                            [ case model.tagEditor of
+                                Just editor ->
+                                    Html.map TagEditorMsg (TagEditor.view shared.accounts editor)
+
+                                Nothing ->
+                                    Posts.tagsEditButton maybeAccount (TagsEditClicked eventPost) eventPost
+                            ]
                         , contentDisplayView editable "Edit Content" maybeAccount eventPost
                         ]
                     , div [ class "post-detail-edit-row" ]

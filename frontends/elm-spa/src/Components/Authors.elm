@@ -1,4 +1,4 @@
-module Components.Authors exposing (avatar, avatarUrl, badges, compactBadges, href, link, name)
+module Components.Authors exposing (avatar, avatarUrl, badges, compactBadges, href, link, name, tagged)
 
 {-| Everything about displaying a `Proto.Rellm.Author` -- the
 post/authorship-centric, cacheable-in-the-UI sibling of `User` embedded
@@ -45,7 +45,8 @@ append the result without their own empty-badges check.
 import Components.Users as Users
 import Html exposing (Html, a, div, img, span, text)
 import Html.Attributes exposing (alt, attribute, class, src, title)
-import Proto.Rellm exposing (Author, unwrapMediaReference)
+import Proto.Rellm exposing (Author, Tag, Tag_, unwrapMediaReference, unwrapTag)
+import Proto.Rellm.Moderation exposing (Moderation(..))
 import Proto.Rellm.Permission exposing (Permission(..))
 import Shared.AccountsPanel.RellmAccounts exposing (RellmAccount)
 import Shared.AccountsPanel.RellmServers as RellmServers exposing (RellmServer)
@@ -141,6 +142,52 @@ link basePath viewingServerHost hostServerHost maybeServer maybeAccount maybeAut
 
         Nothing ->
             span [ class "post-author-link" ] content
+
+
+{-| " with <user>, <user>" after a post's author, for the users tagged in it (`Post.tags`). Nothing at all (`[]`) when
+nobody is -- so callers can just append it. Only what the server let the viewer see is listed: everyone sees `APPROVED`
+tags, the post's author also sees the ones still `PENDING` (marked as awaiting approval), and a tagged user sees their
+own `PENDING`/`REJECTED` one (marked too).
+-}
+tagged : String -> String -> String -> Maybe RellmServer -> Maybe RellmAccount -> List Tag_ -> List (Html msg)
+tagged basePath viewingServerHost hostServerHost maybeServer maybeAccount wrappedTags =
+    case List.map unwrapTag wrappedTags of
+        [] ->
+            []
+
+        tags ->
+            let
+                taggedUser : Tag -> Html msg
+                taggedUser tag =
+                    span [ classes [ "post-tagged-user", "post-tagged-" ++ moderationClass tag.moderation ] ]
+                        (link basePath viewingServerHost hostServerHost maybeServer maybeAccount tag.taggedUser
+                            :: (case tag.moderation of
+                                    PENDING ->
+                                        [ span [ class "post-tagged-note", title "Waiting for them to approve the tag" ] [ text " (pending)" ] ]
+
+                                    REJECTED ->
+                                        [ span [ class "post-tagged-note", title "Declined; only they can see this" ] [ text " (declined)" ] ]
+
+                                    _ ->
+                                        []
+                               )
+                        )
+            in
+            span [ class "post-tagged-label" ] [ text " with " ]
+                :: List.intersperse (text ", ") (List.map taggedUser tags)
+
+
+moderationClass : Moderation -> String
+moderationClass moderation =
+    case moderation of
+        PENDING ->
+            "pending"
+
+        REJECTED ->
+            "rejected"
+
+        _ ->
+            "approved"
 
 
 {-| An author's display name -- "unknown" if `maybeAuthor` is `Nothing`
