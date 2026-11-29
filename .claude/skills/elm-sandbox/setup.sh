@@ -11,9 +11,6 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 ELM_SPA="$ROOT/frontends/elm-spa"
 
-# Prefer the vendored archive (frontends/elm-spa/vendor, made by vendor.sh pack); the git clones below fill gaps.
-"$(dirname "${BASH_SOURCE[0]}")/vendor.sh" unpack || true
-
 python3 - "$ELM_SPA" <<'PY'
 import json, os, re, shutil, subprocess, sys
 

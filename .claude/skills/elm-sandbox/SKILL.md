@@ -28,17 +28,6 @@ What each step is:
 - **elm-review** is what CI gates on (`NoUnused.*`, `NoPrematureLetComputation`, ...). It is *not* part of `elm make`: an unused function, or a `let` value computed before an `if` that doesn't always use it, passes the compiler and fails CI.
 - **tests** is `elm-test-rs --offline` (967 tests at time of writing). `--offline` makes it use the cache instead of the blocked package index; plain `elm-test` isn't needed.
 
-## Vendored package cache (optional)
-
-`setup.sh` fills the cache by `git clone`-ing each package from GitHub. If GitHub is unavailable too, or you want a reproducible offline setup, vendor the cache from a machine that *can* reach `package.elm-lang.org`:
-
-```
-.claude/skills/elm-sandbox/vendor.sh pack     # runs elm make / elm-review / elm-test-rs against a throwaway ELM_HOME
-git add frontends/elm-spa/vendor && git commit   # elm-home.tar.gz + elm-home.manifest
-```
-
-`setup.sh` then unpacks it into `~/.elm` first (`vendor.sh unpack`) and only clones what is missing. `vendor.sh status` says whether the archive still matches `elm.json`, `review/elm.json`; re-run `pack` after changing Elm dependencies.
-
 ## Driving the app in a headless browser
 
 Chromium and Playwright are pre-installed (`require('playwright')` works from any CommonJS script, no `npm install`; ESM `import` does not find it). The `run-elm` skill's `driver.mjs` needs `elm-spa server`, which won't start under 0.19.3 -- instead build once and serve the static output:
