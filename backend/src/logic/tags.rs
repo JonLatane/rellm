@@ -31,8 +31,9 @@ pub fn are_friends(a: i64, b: i64, conn: &mut PgPooledConnection) -> QueryResult
     Ok(count == 2)
 }
 
-/// The moderation a tag of `tagged_user_id` gets when `tagger_id` (a post's author) adds it: `APPROVED` for tagging oneself or
-/// -- when the tagged user allows it with `friend_tag_moderation` -- a friend; `PENDING` for everyone else.
+/// The moderation a tag of `tagged_user_id` gets when `tagger_id` (a post's author) adds it: `APPROVED` for a friend who
+/// allows it with `friend_tag_moderation`; `PENDING` for everyone else. (An author can't tag themself -- see
+/// `reject_self_tag` -- so that case never gets here.)
 pub fn initial_tag_moderation(
     tagger_id: Option<i64>,
     tagged_user_id: i64,
@@ -42,9 +43,6 @@ pub fn initial_tag_moderation(
     let Some(tagger_id) = tagger_id else {
         return Ok(Moderation::Pending);
     };
-    if tagger_id == tagged_user_id {
-        return Ok(Moderation::Approved);
-    }
     let friends_need_approval = friend_setting
         .map(|s| s != &Moderation::Unmoderated.to_string_moderation())
         .unwrap_or(true);
@@ -58,6 +56,7 @@ pub fn initial_tag_moderation(
 /// can't leave a half-made post): at most `MAX_TAGS_PER_POST`, each an existing user. Returns the distinct DB IDs.
 pub fn validate_tagged_users(
     tagged_user_ids: &[String],
+    author_id: i64,
     conn: &mut PgPooledConnection,
 ) -> Result<Vec<i64>, Status> {
     let mut ids: Vec<i64> = vec![];
@@ -70,6 +69,7 @@ pub fn validate_tagged_users(
     if ids.len() > MAX_TAGS_PER_POST {
         return Err(Status::new(Code::InvalidArgument, "too_many_tags"));
     }
+    reject_self_tag(Some(author_id), &ids)?;
     let existing: i64 = users::table
         .filter(users::id.eq_any(&ids))
         .count()
@@ -79,6 +79,14 @@ pub fn validate_tagged_users(
         return Err(Status::new(Code::NotFound, "tagged_user_not_found"));
     }
     Ok(ids)
+}
+
+/// An author can't tag themself: they're already named on the post. Refuses a tag list that includes `author_id`.
+fn reject_self_tag(author_id: Option<i64>, tagged_user_ids: &[i64]) -> Result<(), Status> {
+    if author_id.is_some_and(|author| tagged_user_ids.contains(&author)) {
+        return Err(Status::new(Code::InvalidArgument, "cannot_tag_self"));
+    }
+    Ok(())
 }
 
 /// The proto IDs of the users a `CreatePost`/`CreateEvent` request's `tags` name.
@@ -116,6 +124,7 @@ pub fn set_post_tags(
     if wanted.len() > MAX_TAGS_PER_POST {
         return Err(Status::new(Code::InvalidArgument, "too_many_tags"));
     }
+    reject_self_tag(post.user_id, &wanted)?;
     let internal = |e: diesel::result::Error| {
         log::error!("Error setting post tags: {:?}", crate::logic::log_redaction::safe_error(&e));
         Status::new(Code::Internal, "internal_error")

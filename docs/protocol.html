@@ -6229,7 +6229,7 @@ directory</a> is (<code>{name}</code> denotes a
           <td>tagged_user_ids</td>
           <td><a href="#string">string</a></td>
           <td>repeated</td>
-          <td>The complete set of users to be tagged, replacing the current one. At most 25.</td>
+          <td>The complete set of users to be tagged, replacing the current one. At most 25, and never the post's own author.</td>
         </tr>
       </tbody>
     </table>
@@ -6264,12 +6264,13 @@ directory</a> is (<code>{name}</code> denotes a
     <h3 id="tag"><a class="anchor" aria-hidden="true" tabindex="-1" href="#tag"><span class="octicon octicon-link"></span></a>Tag</h3>
     <p>A user tagged in a <a href="#rellm-Post"><code>Post</code></a> or <a href="#rellm-Event"><code>Event</code></a> (an event is tagged through its own <code>post</code>).</p>
     <p>
-      Who may tag whom: only a post's author (or an Admin) tags users, and never in replies. A tag is <code>APPROVED</code> straight
-      away when the author tags themself, or tags a <em>friend</em> (a mutual follow) whose <code>friend_tag_moderation</code> is
-      <code>UNMODERATED</code>; every other tag is created <code>PENDING</code> and only shows to the public once the tagged user approves it
-      with <a href="#grpc-api-UpdateTag"><code>UpdateTag</code></a>. A tagged user can also <code>REJECT</code> a tag at any time (even one they approved
+      Who may tag whom: only a post's author (or an Admin) tags users, never in replies, and an author can't tag themself
+      (they're already named on the post -- <code>INVALID_ARGUMENT</code>, <code>cannot_tag_self</code>). A tag is <code>APPROVED</code> straight away only
+      when the tagged user is a <em>friend</em> (a mutual follow) of the author whose <code>friend_tag_moderation</code> is <code>UNMODERATED</code>;
+      every other tag is created <code>PENDING</code> and only shows to the public once the tagged user approves it with
+      <a href="#grpc-api-UpdateTag"><code>UpdateTag</code></a>. A tagged user can also <code>REJECT</code> a tag at any time (even one they approved
       earlier); a rejected tag stays on record, hidden, so the author can't just re-tag them -- see
-      <a href="#grpc-api-SetPostTags"><code>SetPostTags</code></a>.
+      <a href="#rellm-SetPostTagsRequest"><code>SetPostTagsRequest</code></a>.
     </p>
     <table>
       <thead>

@@ -87,7 +87,7 @@ fn friends_are_approved_only_when_they_allow_it() {
         let post = create_post(conn, Some(&author), PostOpts { visibility: Visibility::GlobalPublic, ..Default::default() });
 
         set_post_tags(
-            tag_request(post.id, &[author.id, strict_friend.id, relaxed_friend.id, relaxed_follower.id]),
+            tag_request(post.id, &[strict_friend.id, relaxed_friend.id, relaxed_follower.id]),
             &author,
             conn,
         )?;
@@ -95,7 +95,6 @@ fn friends_are_approved_only_when_they_allow_it() {
         let mut tags = tagged_ids(&post_as(conn, post.id, Some(&author)));
         tags.sort_by_key(|t| t.0.clone());
         let mut expected = vec![
-            (author.id.to_proto_id(), Moderation::Approved),
             (strict_friend.id.to_proto_id(), Moderation::Pending),
             (relaxed_friend.id.to_proto_id(), Moderation::Approved),
             (relaxed_follower.id.to_proto_id(), Moderation::Pending),
@@ -109,9 +108,7 @@ fn friends_are_approved_only_when_they_allow_it() {
             .iter()
             .map(|t| t.tagged_user.as_ref().unwrap().user_id.clone())
             .collect();
-        assert_eq!(public_ids.len(), 2);
-        assert!(public_ids.contains(&author.id.to_proto_id()));
-        assert!(public_ids.contains(&relaxed_friend.id.to_proto_id()));
+        assert_eq!(public_ids, vec![relaxed_friend.id.to_proto_id()]);
         Ok(())
     });
 }
@@ -432,6 +429,43 @@ fn a_whole_row_user_update_never_writes_friend_tag_moderation() {
         // ...but the user's choice is still what they set.
         let stored: String = users::table.select(users::friend_tag_moderation).find(user.id).first(conn).unwrap();
         assert_eq!(stored, "UNMODERATED");
+        Ok(())
+    });
+}
+
+#[test]
+fn an_author_cannot_tag_themself() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let author = create_user(conn, "tag_author15");
+        let other = create_user(conn, "tag_other15");
+        let post = create_post(conn, Some(&author), PostOpts::default());
+
+        // On an existing post, alone or among others...
+        for ids in [vec![author.id], vec![other.id, author.id]] {
+            let err = set_post_tags(tag_request(post.id, &ids), &author, conn).unwrap_err();
+            assert_eq!(err.code(), Code::InvalidArgument);
+            assert_eq!(err.message(), "cannot_tag_self");
+        }
+        // ...and nothing was tagged by the refused attempts.
+        assert!(post_as(conn, post.id, Some(&author)).tags.is_empty());
+
+        // An Admin editing someone else's post is not that post's author, so they can be tagged on it (like anyone else).
+        let admin_user = create_user(conn, "tag_admin15");
+        let admin = grant_permissions(conn, &admin_user, vec![Permission::Admin]);
+        set_post_tags(tag_request(post.id, &[admin.id]), &admin, conn)?;
+        assert_eq!(post_as(conn, post.id, Some(&author)).tags.len(), 1);
+
+        // At creation, before anything is made.
+        let mut create = |tags: Vec<Tag>| {
+            create_post_rpc(
+                Post { title: Some("Self".to_string()), visibility: Visibility::Private as i32, tags, ..Default::default() },
+                &author,
+                conn,
+            )
+        };
+        let self_tag = Tag { tagged_user: Some(Author { user_id: author.id.to_proto_id(), ..Default::default() }), ..Default::default() };
+        assert_eq!(create(vec![self_tag]).unwrap_err().message(), "cannot_tag_self");
         Ok(())
     });
 }

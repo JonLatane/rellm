@@ -94,7 +94,7 @@ pub fn create_event(
     };
     // A bad tag fails the request before anything is created.
     let tagged_user_ids =
-        crate::logic::validate_tagged_users(&crate::logic::requested_tag_user_ids(&post.tags), conn)?;
+        crate::logic::validate_tagged_users(&crate::logic::requested_tag_user_ids(&post.tags), user.id, conn)?;
     let author = user.to_author();
     // models::Author {
     //     id: user.id,

@@ -75,4 +75,28 @@ suite =
                         |> (\editor -> UserPicker.selectedUsers editor.picker |> List.map .id |> List.sort)
                         |> Expect.equal [ "id-alice", "id-bob" ]
             ]
+        , describe "tagging oneself"
+            [ test "the editor never keeps the post's author selected" <|
+                \_ ->
+                    let
+                        post : Post
+                        post =
+                            { defaultPost
+                                | id = "post1"
+                                , author = Just { defaultAuthor | userId = "id-alice", username = Just "alice" }
+                                , tags = List.map wrapTag [ tag "alice" PENDING, tag "bob" PENDING ]
+                            }
+                    in
+                    TagEditor.init "rellm.org" post
+                        |> (\editor -> UserPicker.selectedUsers editor.picker |> List.map .id)
+                        |> Expect.equal [ "id-bob" ]
+            , test "a picker drops an excluded user from its selection" <|
+                \_ ->
+                    UserPicker.empty "rellm.org"
+                        |> UserPicker.withInitialSelection [ { defaultAuthor | userId = "a" }, { defaultAuthor | userId = "b" } ]
+                        |> UserPicker.excluding (Just "a")
+                        |> UserPicker.selectedUsers
+                        |> List.map .id
+                        |> Expect.equal [ "b" ]
+            ]
         ]

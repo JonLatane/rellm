@@ -76,6 +76,8 @@ init host post =
     , picker =
         UserPicker.empty host
             |> UserPicker.withInputId "tag-editor-search-input"
+            -- The post's author can't tag themself (they're already named on it).
+            |> UserPicker.excluding (Maybe.map .userId post.author)
             |> UserPicker.withInitialSelection
                 (post.tags
                     |> List.map unwrapTag

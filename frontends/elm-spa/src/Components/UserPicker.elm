@@ -9,6 +9,7 @@ module Components.UserPicker exposing
     , subscriptions
     , update
     , view
+    , excluding
     , withInitialSelection
     , withInputId
     )
@@ -62,6 +63,9 @@ type alias Model =
     -- The DOM id of the search box: unique per picker on the page, since several can be rendered at once (the Create panel's
     -- tag picker is always in the DOM, even closed) and `focusSearchInput` looks the box up by id.
     , inputId : String
+
+    -- A user never offered or kept (`excluding`) -- e.g. a post's author, who can't tag themself.
+    , excludedUserId : Maybe String
     }
 
 
@@ -104,6 +108,7 @@ empty host =
     , searchText = ""
     , searchGeneration = 0
     , inputId = defaultInputId
+    , excludedUserId = Nothing
     }
 
 
@@ -129,6 +134,22 @@ hidden one). Pickers that are alone on the page can keep the default.
 withInputId : String -> Model -> Model
 withInputId inputId model =
     { model | inputId = inputId }
+
+
+{-| Never offers (or keeps selected) the user with this id -- for a list that can't include one particular person, like
+the users a post's author may tag (not the author). Safe to call again on every update/view with the current value.
+-}
+excluding : Maybe String -> Model -> Model
+excluding excludedUserId model =
+    if model.excludedUserId == excludedUserId then
+        model
+
+    else
+        { model
+            | excludedUserId = excludedUserId
+            , selected = Dict.filter (\id _ -> Just id /= excludedUserId) model.selected
+        }
+            |> syncAnimations
 
 
 {-| Puts the cursor back in the picker's search box -- what a caller does when `update`'s "just picked" flag is
@@ -169,6 +190,7 @@ withInitialSelection authors model =
     { model
         | selected =
             authors
+                |> List.filter (\author -> Just author.userId /= model.excludedUserId)
                 |> List.map
                     (\author ->
                         ( author.userId
@@ -309,7 +331,10 @@ syncAnimations model =
         currentUsers =
             case model.usersFeed of
                 Loaded users ->
-                    users |> List.map (\user -> ( user.id, user )) |> Dict.fromList
+                    users
+                        |> List.filter (\user -> Just user.id /= model.excludedUserId)
+                        |> List.map (\user -> ( user.id, user ))
+                        |> Dict.fromList
 
                 _ ->
                     Dict.empty

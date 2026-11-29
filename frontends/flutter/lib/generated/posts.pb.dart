@@ -751,12 +751,13 @@ class Post extends $pb.GeneratedMessage {
 
 ///  A user tagged in a [`Post`](#rellm-Post) or [`Event`](#rellm-Event) (an event is tagged through its own `post`).
 ///
-///  Who may tag whom: only a post's author (or an Admin) tags users, and never in replies. A tag is `APPROVED` straight
-///  away when the author tags themself, or tags a *friend* (a mutual follow) whose `friend_tag_moderation` is
-///  `UNMODERATED`; every other tag is created `PENDING` and only shows to the public once the tagged user approves it
-///  with [`UpdateTag`](#grpc-api-UpdateTag). A tagged user can also `REJECT` a tag at any time (even one they approved
+///  Who may tag whom: only a post's author (or an Admin) tags users, never in replies, and an author can't tag themself
+///  (they're already named on the post -- `INVALID_ARGUMENT`, `cannot_tag_self`). A tag is `APPROVED` straight away only
+///  when the tagged user is a *friend* (a mutual follow) of the author whose `friend_tag_moderation` is `UNMODERATED`;
+///  every other tag is created `PENDING` and only shows to the public once the tagged user approves it with
+///  [`UpdateTag`](#grpc-api-UpdateTag). A tagged user can also `REJECT` a tag at any time (even one they approved
 ///  earlier); a rejected tag stays on record, hidden, so the author can't just re-tag them -- see
-///  [`SetPostTags`](#grpc-api-SetPostTags).
+///  [`SetPostTagsRequest`](#rellm-SetPostTagsRequest).
 class Tag extends $pb.GeneratedMessage {
   factory Tag({
     $core.String? postId,
@@ -950,7 +951,7 @@ class SetPostTagsRequest extends $pb.GeneratedMessage {
   @$pb.TagNumber(1)
   void clearPostId() => clearField(1);
 
-  /// The complete set of users to be tagged, replacing the current one. At most 25.
+  /// The complete set of users to be tagged, replacing the current one. At most 25, and never the post's own author.
   @$pb.TagNumber(2)
   $core.List<$core.String> get taggedUserIds => $_getList(1);
 }

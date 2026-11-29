@@ -449,7 +449,7 @@ update browserTimeZone now accountsPanelModel msg model =
                         newTagPicker host
 
                 ( newPicker, cmd, ( maybeAccountsPanelMsg, justPicked ) ) =
-                    UserPicker.update accountsPanelModel subMsg picker
+                    UserPicker.update accountsPanelModel subMsg (picker |> UserPicker.excluding (postingUserId accountsPanelModel model))
             in
             ( { model | tagPicker = newPicker, postedNotice = Nothing }
             , Cmd.batch
@@ -957,6 +957,13 @@ saveTask browserTimeZone accountsPanelModel resolved model =
 
 
 
+{-| The user the draft is posted as -- the one who can't tag themself, so the tag picker never offers them.
+-}
+postingUserId : AccountsPanel.Model -> Model -> Maybe String
+postingUserId accountsPanelModel model =
+    resolvedAccount accountsPanelModel model |> Maybe.map .userId
+
+
 {-| A fresh tag picker on `host`. Its search box gets its own id: this panel is always in the page, even closed, so a
 picker elsewhere (the Edit Tags editor, the message recipients) would otherwise share an id with it.
 -}
@@ -1378,11 +1385,13 @@ tagsField accountsPanelModel model host =
             [ text "A friend who allows it is tagged right away; anyone else is tagged once they approve." ]
         , Html.map TagPickerMsg
             (UserPicker.view accountsPanelModel
-                (if model.tagPicker.host == host then
+                ((if model.tagPicker.host == host then
                     model.tagPicker
 
-                 else
+                  else
                     newTagPicker host
+                 )
+                    |> UserPicker.excluding (postingUserId accountsPanelModel model)
                 )
             )
         ]

@@ -56,7 +56,7 @@ pub fn create_post(
     let tagged_user_ids = if request.reply_to_post_id.is_some() {
         vec![]
     } else {
-        crate::logic::validate_tagged_users(&crate::logic::requested_tag_user_ids(&request.tags), conn)?
+        crate::logic::validate_tagged_users(&crate::logic::requested_tag_user_ids(&request.tags), user.id, conn)?
     };
 
     // Generate the list of the post's ancestors so we can increment their response_count all at once.
