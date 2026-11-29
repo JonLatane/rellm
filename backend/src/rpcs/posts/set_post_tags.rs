@@ -13,13 +13,14 @@ pub fn set_post_tags(
     conn: &mut PgPooledConnection,
 ) -> Result<Post, Status> {
     let post_id = request.post_id.to_db_id_or_err("post_id")?;
-    let mut tagged_user_ids = vec![];
+    let mut tagged = vec![];
     for id in &request.tagged_user_ids {
-        tagged_user_ids.push(id.to_db_id_or_err("tagged_user_ids")?);
+        tagged.push(id.to_db_id_or_err("tagged_user_ids")?);
     }
     let post = models::get_post(post_id, conn)?;
-    crate::logic::set_post_tags(&post, user, &tagged_user_ids, conn)?;
-    log::info!("SetPostTags: post_id={} tags={}", post.id, tagged_user_ids.len());
+    crate::logic::set_post_tags(&post, user, &tagged, conn)?;
+    // Only the post is logged (an id, like every RPC's own log line), nothing derived from who was tagged.
+    log::info!("SetPostTags: post_id={}", post.id);
     super::get_posts(
         GetPostsRequest {
             post_id: Some(request.post_id),
