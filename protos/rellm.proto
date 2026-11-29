@@ -1247,6 +1247,16 @@ service Rellm {
   // Removes a Post's sync (cross-post) to a SyncDestination, the reverse of [`SyncPost`](#grpc-api-SyncPost). *Authenticated* (destination owner, or Admin), requires `SYNC_POSTS_TO_FACEBOOK` (or Admin).
   rpc DeletePostSyncDestination(DeletePostSyncDestinationRequest) returns (google.protobuf.Empty) {}
 
+  // Replaces the users tagged in a Post or Event (an event is tagged through its own post), returning the updated Post.
+  // *Authenticated* (the post's author, or Admin). See [`Tag`](#rellm-Tag) for how tags are moderated.
+  rpc SetPostTags(SetPostTagsRequest) returns (Post) {}
+  // Gets the Tags of the current user (posts and events they're tagged in), newest first, to approve or reject them.
+  // *Authenticated.*
+  rpc GetTags(GetTagsRequest) returns (GetTagsResponse) {}
+  // Approves (`APPROVED`) or rejects (`REJECTED`) a Tag of the current user -- identified by `post_id`, with
+  // `tagged_user.user_id` the current user -- and returns it. *Authenticated* (the tagged user).
+  rpc UpdateTag(Tag) returns (Tag) {}
+
   // Get GroupPosts for a Post (and optional group). *Publicly accessible **or** Authenticated.*
   rpc GetGroupPosts(GetGroupPostsRequest) returns (GetGroupPostsResponse) {}
   // Cross-post a Post to a Group. *Authenticated.*

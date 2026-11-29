@@ -271,6 +271,23 @@ pub fn update_user(
             }
         });
 
+    // `friend_tag_moderation` is stored apart from the `users` row (see `models::set_friend_tag_moderation`). Unset
+    // (`MODERATION_UNKNOWN`, e.g. an older client) leaves it alone.
+    if transaction_result.is_ok() && (admin || self_update) {
+        match request.friend_tag_moderation() {
+            m @ (Moderation::Pending | Moderation::Unmoderated) => {
+                if let Err(e) = models::set_friend_tag_moderation(user_db_id, m.as_str_name(), conn) {
+                    log::error!(
+                        "Error saving friend_tag_moderation: {:?}",
+                        crate::logic::log_redaction::safe_error(&e)
+                    );
+                    return Err(Status::new(Code::Internal, "data_error"));
+                }
+            }
+            _ => {}
+        }
+    }
+
     let result = match transaction_result {
         //TODO: properly marshal this stuff
         Ok(_user) => {

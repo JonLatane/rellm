@@ -1,0 +1,245 @@
+//! User tagging in Posts and Events (`Tag` in posts.proto): who may tag whom, how a new tag is moderated, and which tags a
+//! viewer gets to see. Tags live in `post_tags`; an Event is tagged through its own post.
+
+use std::collections::{HashMap, HashSet};
+
+use diesel::*;
+use tonic::{Code, Status};
+
+use crate::db_connection::PgPooledConnection;
+use crate::marshaling::*;
+use crate::models;
+use crate::protos::*;
+use crate::rpcs::validate_permission;
+use crate::schema::{follows, post_tags, users};
+
+/// The most users a single post can have tagged.
+pub const MAX_TAGS_PER_POST: usize = 25;
+
+/// Whether `a` and `b` are friends: a passing `Follow` each way (the same definition as `get_users::get_friends`).
+pub fn are_friends(a: i64, b: i64, conn: &mut PgPooledConnection) -> QueryResult<bool> {
+    let count: i64 = follows::table
+        .filter(
+            follows::user_id
+                .eq(a)
+                .and(follows::target_user_id.eq(b))
+                .or(follows::user_id.eq(b).and(follows::target_user_id.eq(a))),
+        )
+        .filter(follows::target_user_moderation.eq_any(crate::rpcs::validations::PASSING_MODERATIONS))
+        .count()
+        .get_result(conn)?;
+    Ok(count == 2)
+}
+
+/// The moderation a tag of `tagged_user_id` gets when `tagger_id` (a post's author) adds it: `APPROVED` for tagging oneself or
+/// -- when the tagged user allows it with `friend_tag_moderation` -- a friend; `PENDING` for everyone else.
+pub fn initial_tag_moderation(
+    tagger_id: Option<i64>,
+    tagged_user_id: i64,
+    friend_setting: Option<&String>,
+    conn: &mut PgPooledConnection,
+) -> QueryResult<Moderation> {
+    let Some(tagger_id) = tagger_id else {
+        return Ok(Moderation::Pending);
+    };
+    if tagger_id == tagged_user_id {
+        return Ok(Moderation::Approved);
+    }
+    let friends_need_approval = friend_setting
+        .map(|s| s != &Moderation::Unmoderated.to_string_moderation())
+        .unwrap_or(true);
+    if !friends_need_approval && are_friends(tagger_id, tagged_user_id, conn)? {
+        return Ok(Moderation::Approved);
+    }
+    Ok(Moderation::Pending)
+}
+
+/// Parses the proto IDs of users to tag, for `CreatePost`/`CreateEvent` (checked *before* anything is created, so a bad tag
+/// can't leave a half-made post): at most `MAX_TAGS_PER_POST`, each an existing user. Returns the distinct DB IDs.
+pub fn validate_tagged_users(
+    tagged_user_ids: &[String],
+    conn: &mut PgPooledConnection,
+) -> Result<Vec<i64>, Status> {
+    let mut ids: Vec<i64> = vec![];
+    for id in tagged_user_ids {
+        let id = id.to_db_id_or_err("tags")?;
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    if ids.len() > MAX_TAGS_PER_POST {
+        return Err(Status::new(Code::InvalidArgument, "too_many_tags"));
+    }
+    let existing: i64 = users::table
+        .filter(users::id.eq_any(&ids))
+        .count()
+        .get_result(conn)
+        .map_err(|_| Status::new(Code::Internal, "internal_error"))?;
+    if existing as usize != ids.len() {
+        return Err(Status::new(Code::NotFound, "tagged_user_not_found"));
+    }
+    Ok(ids)
+}
+
+/// The proto IDs of the users a `CreatePost`/`CreateEvent` request's `tags` name.
+pub fn requested_tag_user_ids(tags: &[Tag]) -> Vec<String> {
+    tags.iter()
+        .filter_map(|t| t.tagged_user.as_ref().map(|a| a.user_id.clone()))
+        .collect()
+}
+
+/// Replaces the users tagged in `post` with `tagged_user_ids` on behalf of `actor` (the post's author, or an Admin). Existing
+/// tags keep their moderation (including hidden `REJECTED` ones, which are never removed or re-tagged); tags for users no
+/// longer listed are deleted; new ones get `initial_tag_moderation`.
+pub fn set_post_tags(
+    post: &models::Post,
+    actor: &models::User,
+    tagged_user_ids: &[i64],
+    conn: &mut PgPooledConnection,
+) -> Result<(), Status> {
+    let is_admin = validate_permission(&Some(actor), Permission::Admin).is_ok();
+    if post.user_id != Some(actor.id) && !is_admin {
+        return Err(Status::new(Code::PermissionDenied, "not_post_author"));
+    }
+    if ![PostContext::Post, PostContext::Event]
+        .iter()
+        .any(|c| c.to_string_post_context() == post.context)
+    {
+        return Err(Status::new(Code::InvalidArgument, "tags_not_supported_for_context"));
+    }
+    let mut wanted: Vec<i64> = vec![];
+    for id in tagged_user_ids {
+        if !wanted.contains(id) {
+            wanted.push(*id);
+        }
+    }
+    if wanted.len() > MAX_TAGS_PER_POST {
+        return Err(Status::new(Code::InvalidArgument, "too_many_tags"));
+    }
+    let internal = |e: diesel::result::Error| {
+        log::error!("Error setting post tags: {:?}", crate::logic::log_redaction::safe_error(&e));
+        Status::new(Code::Internal, "internal_error")
+    };
+    let existing_users: HashSet<i64> = users::table
+        .select(users::id)
+        .filter(users::id.eq_any(&wanted))
+        .load::<i64>(conn)
+        .map_err(internal)?
+        .into_iter()
+        .collect();
+    if wanted.iter().any(|id| !existing_users.contains(id)) {
+        return Err(Status::new(Code::NotFound, "tagged_user_not_found"));
+    }
+    let friend_settings = models::get_friend_tag_moderations(&wanted, conn).map_err(internal)?;
+
+    conn.transaction::<(), diesel::result::Error, _>(|conn| {
+        let existing = models::get_post_tags(&[post.id], conn)?;
+        let rejected = Moderation::Rejected.to_string_moderation();
+        let stale: Vec<i64> = existing
+            .iter()
+            .filter(|t| t.moderation != rejected && !wanted.contains(&t.tagged_user_id))
+            .map(|t| t.id)
+            .collect();
+        delete(post_tags::table.filter(post_tags::id.eq_any(stale))).execute(conn)?;
+        for tagged_user_id in &wanted {
+            if existing.iter().any(|t| t.tagged_user_id == *tagged_user_id) {
+                continue;
+            }
+            let moderation =
+                initial_tag_moderation(post.user_id, *tagged_user_id, friend_settings.get(tagged_user_id), conn)?;
+            insert_into(post_tags::table)
+                .values(&models::NewPostTag {
+                    post_id: post.id,
+                    tagged_user_id: *tagged_user_id,
+                    tagged_by_user_id: Some(actor.id),
+                    moderation: moderation.to_string_moderation(),
+                })
+                .on_conflict_do_nothing()
+                .execute(conn)?;
+        }
+        Ok(())
+    })
+    .map_err(internal)
+}
+
+/// Whether `viewer` may see `tag` on a post by `post_author_id`: everyone sees `APPROVED` tags; a `PENDING` one is also for the
+/// post's author (and Admins) and the tagged user; a `REJECTED` one is only for the tagged user.
+fn tag_visible_to(
+    tag: &models::PostTag,
+    post_author_id: Option<i64>,
+    viewer_id: Option<i64>,
+    viewer_is_admin: bool,
+) -> bool {
+    let is_tagged_user = viewer_id == Some(tag.tagged_user_id);
+    match tag.moderation.to_proto_moderation() {
+        Some(Moderation::Approved) | Some(Moderation::Unmoderated) => true,
+        Some(Moderation::Pending) => {
+            is_tagged_user || viewer_is_admin || (viewer_id.is_some() && viewer_id == post_author_id)
+        }
+        _ => is_tagged_user,
+    }
+}
+
+/// Converts `tags` to protos, loading their authors and avatars.
+pub fn tags_to_protos(tags: &[models::PostTag], conn: &mut PgPooledConnection) -> Vec<Tag> {
+    let user_ids: Vec<i64> = tags
+        .iter()
+        .flat_map(|t| std::iter::once(t.tagged_user_id).chain(t.tagged_by_user_id))
+        .collect::<HashSet<i64>>()
+        .into_iter()
+        .collect();
+    let authors: HashMap<i64, models::Author> = models::get_authors(&user_ids, conn)
+        .into_iter()
+        .map(|a| (a.id, a))
+        .collect();
+    let media_ids: Vec<i64> = authors.values().filter_map(|a| a.avatar_media_id).collect();
+    let media = load_media_lookup(media_ids, conn);
+    tags.iter()
+        .filter_map(|tag| {
+            let tagged_user = authors.get(&tag.tagged_user_id)?;
+            Some(Tag {
+                post_id: tag.post_id.to_proto_id(),
+                tagged_user: Some(tagged_user.to_proto(media.as_ref())),
+                tagged_by: tag
+                    .tagged_by_user_id
+                    .and_then(|id| authors.get(&id))
+                    .map(|a| a.to_proto(media.as_ref())),
+                moderation: tag.moderation.to_proto_moderation().unwrap_or(Moderation::Pending) as i32,
+                created_at: Some(tag.created_at.to_proto()),
+                post: None,
+            })
+        })
+        .collect()
+}
+
+/// Fills in `tags` on `posts` (top-level posts and events' posts) with the tags `viewer` may see.
+pub fn attach_tags(posts: Vec<&mut Post>, viewer: &Option<&models::User>, conn: &mut PgPooledConnection) {
+    let post_ids: Vec<i64> = posts.iter().filter_map(|p| p.id.to_db_id().ok()).collect();
+    let all_tags = match models::get_post_tags(&post_ids, conn) {
+        Ok(tags) => tags,
+        Err(e) => {
+            log::error!("Error loading post tags: {:?}", crate::logic::log_redaction::safe_error(&e));
+            return;
+        }
+    };
+    if all_tags.is_empty() {
+        return;
+    }
+    let viewer_id = viewer.map(|u| u.id);
+    let viewer_is_admin = validate_permission(viewer, Permission::Admin).is_ok();
+    let mut by_post: HashMap<i64, Vec<models::PostTag>> = HashMap::new();
+    for tag in all_tags {
+        by_post.entry(tag.post_id).or_default().push(tag);
+    }
+    for post in posts {
+        let Ok(post_id) = post.id.to_db_id() else { continue };
+        let Some(tags) = by_post.get(&post_id) else { continue };
+        let post_author_id = post.author.as_ref().and_then(|a| a.user_id.to_db_id().ok());
+        let visible: Vec<models::PostTag> = tags
+            .iter()
+            .filter(|t| tag_visible_to(t, post_author_id, viewer_id, viewer_is_admin))
+            .cloned()
+            .collect();
+        post.tags = tags_to_protos(&visible, conn);
+    }
+}

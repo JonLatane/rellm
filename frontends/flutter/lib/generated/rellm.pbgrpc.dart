@@ -206,6 +206,18 @@ class RellmClient extends $grpc.Client {
       '/rellm.Rellm/DeletePostSyncDestination',
       ($8.DeletePostSyncDestinationRequest value) => value.writeToBuffer(),
       ($core.List<$core.int> value) => $0.Empty.fromBuffer(value));
+  static final _$setPostTags = $grpc.ClientMethod<$8.SetPostTagsRequest, $8.Post>(
+      '/rellm.Rellm/SetPostTags',
+      ($8.SetPostTagsRequest value) => value.writeToBuffer(),
+      ($core.List<$core.int> value) => $8.Post.fromBuffer(value));
+  static final _$getTags = $grpc.ClientMethod<$8.GetTagsRequest, $8.GetTagsResponse>(
+      '/rellm.Rellm/GetTags',
+      ($8.GetTagsRequest value) => value.writeToBuffer(),
+      ($core.List<$core.int> value) => $8.GetTagsResponse.fromBuffer(value));
+  static final _$updateTag = $grpc.ClientMethod<$8.Tag, $8.Tag>(
+      '/rellm.Rellm/UpdateTag',
+      ($8.Tag value) => value.writeToBuffer(),
+      ($core.List<$core.int> value) => $8.Tag.fromBuffer(value));
   static final _$getGroupPosts = $grpc.ClientMethod<$8.GetGroupPostsRequest, $8.GetGroupPostsResponse>(
       '/rellm.Rellm/GetGroupPosts',
       ($8.GetGroupPostsRequest value) => value.writeToBuffer(),
@@ -591,6 +603,18 @@ class RellmClient extends $grpc.Client {
 
   $grpc.ResponseFuture<$0.Empty> deletePostSyncDestination($8.DeletePostSyncDestinationRequest request, {$grpc.CallOptions? options}) {
     return $createUnaryCall(_$deletePostSyncDestination, request, options: options);
+  }
+
+  $grpc.ResponseFuture<$8.Post> setPostTags($8.SetPostTagsRequest request, {$grpc.CallOptions? options}) {
+    return $createUnaryCall(_$setPostTags, request, options: options);
+  }
+
+  $grpc.ResponseFuture<$8.GetTagsResponse> getTags($8.GetTagsRequest request, {$grpc.CallOptions? options}) {
+    return $createUnaryCall(_$getTags, request, options: options);
+  }
+
+  $grpc.ResponseFuture<$8.Tag> updateTag($8.Tag request, {$grpc.CallOptions? options}) {
+    return $createUnaryCall(_$updateTag, request, options: options);
   }
 
   $grpc.ResponseFuture<$8.GetGroupPostsResponse> getGroupPosts($8.GetGroupPostsRequest request, {$grpc.CallOptions? options}) {
@@ -1108,6 +1132,27 @@ abstract class RellmServiceBase extends $grpc.Service {
         false,
         ($core.List<$core.int> value) => $8.DeletePostSyncDestinationRequest.fromBuffer(value),
         ($0.Empty value) => value.writeToBuffer()));
+    $addMethod($grpc.ServiceMethod<$8.SetPostTagsRequest, $8.Post>(
+        'SetPostTags',
+        setPostTags_Pre,
+        false,
+        false,
+        ($core.List<$core.int> value) => $8.SetPostTagsRequest.fromBuffer(value),
+        ($8.Post value) => value.writeToBuffer()));
+    $addMethod($grpc.ServiceMethod<$8.GetTagsRequest, $8.GetTagsResponse>(
+        'GetTags',
+        getTags_Pre,
+        false,
+        false,
+        ($core.List<$core.int> value) => $8.GetTagsRequest.fromBuffer(value),
+        ($8.GetTagsResponse value) => value.writeToBuffer()));
+    $addMethod($grpc.ServiceMethod<$8.Tag, $8.Tag>(
+        'UpdateTag',
+        updateTag_Pre,
+        false,
+        false,
+        ($core.List<$core.int> value) => $8.Tag.fromBuffer(value),
+        ($8.Tag value) => value.writeToBuffer()));
     $addMethod($grpc.ServiceMethod<$8.GetGroupPostsRequest, $8.GetGroupPostsResponse>(
         'GetGroupPosts',
         getGroupPosts_Pre,
@@ -1646,6 +1691,18 @@ abstract class RellmServiceBase extends $grpc.Service {
     return deletePostSyncDestination(call, await request);
   }
 
+  $async.Future<$8.Post> setPostTags_Pre($grpc.ServiceCall call, $async.Future<$8.SetPostTagsRequest> request) async {
+    return setPostTags(call, await request);
+  }
+
+  $async.Future<$8.GetTagsResponse> getTags_Pre($grpc.ServiceCall call, $async.Future<$8.GetTagsRequest> request) async {
+    return getTags(call, await request);
+  }
+
+  $async.Future<$8.Tag> updateTag_Pre($grpc.ServiceCall call, $async.Future<$8.Tag> request) async {
+    return updateTag(call, await request);
+  }
+
   $async.Future<$8.GetGroupPostsResponse> getGroupPosts_Pre($grpc.ServiceCall call, $async.Future<$8.GetGroupPostsRequest> request) async {
     return getGroupPosts(call, await request);
   }
@@ -1897,6 +1954,9 @@ abstract class RellmServiceBase extends $grpc.Service {
   $async.Future<$8.Post> unstarPost($grpc.ServiceCall call, $8.Post request);
   $async.Future<$8.Post> syncPost($grpc.ServiceCall call, $8.SyncPostRequest request);
   $async.Future<$0.Empty> deletePostSyncDestination($grpc.ServiceCall call, $8.DeletePostSyncDestinationRequest request);
+  $async.Future<$8.Post> setPostTags($grpc.ServiceCall call, $8.SetPostTagsRequest request);
+  $async.Future<$8.GetTagsResponse> getTags($grpc.ServiceCall call, $8.GetTagsRequest request);
+  $async.Future<$8.Tag> updateTag($grpc.ServiceCall call, $8.Tag request);
   $async.Future<$8.GetGroupPostsResponse> getGroupPosts($grpc.ServiceCall call, $8.GetGroupPostsRequest request);
   $async.Future<$8.GroupPost> createGroupPost($grpc.ServiceCall call, $8.GroupPost request);
   $async.Future<$8.GroupPost> updateGroupPost($grpc.ServiceCall call, $8.GroupPost request);

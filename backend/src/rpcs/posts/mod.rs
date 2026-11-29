@@ -7,6 +7,15 @@ pub use update_post::update_post;
 mod delete_post;
 pub use delete_post::delete_post;
 
+mod set_post_tags;
+pub use set_post_tags::set_post_tags;
+
+mod get_tags;
+pub use get_tags::get_tags;
+
+mod update_tag;
+pub use update_tag::update_tag;
+
 mod star_post;
 pub use star_post::star_post;
 

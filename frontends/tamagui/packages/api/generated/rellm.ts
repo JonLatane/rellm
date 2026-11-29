@@ -69,9 +69,13 @@ import {
   GetGroupPostsResponse,
   GetPostsRequest,
   GetPostsResponse,
+  GetTagsRequest,
+  GetTagsResponse,
   GroupPost,
   Post,
+  SetPostTagsRequest,
   SyncPostRequest,
+  Tag,
 } from "./posts";
 import {
   CustomCSSConfiguration,
@@ -1673,6 +1677,42 @@ export const RellmDefinition = {
       responseStream: false,
       options: {},
     },
+    /**
+     * Replaces the users tagged in a Post or Event (an event is tagged through its own post), returning the updated Post.
+     * *Authenticated* (the post's author, or Admin). See [`Tag`](#rellm-Tag) for how tags are moderated.
+     */
+    setPostTags: {
+      name: "SetPostTags",
+      requestType: SetPostTagsRequest,
+      requestStream: false,
+      responseType: Post,
+      responseStream: false,
+      options: {},
+    },
+    /**
+     * Gets the Tags of the current user (posts and events they're tagged in), newest first, to approve or reject them.
+     * *Authenticated.*
+     */
+    getTags: {
+      name: "GetTags",
+      requestType: GetTagsRequest,
+      requestStream: false,
+      responseType: GetTagsResponse,
+      responseStream: false,
+      options: {},
+    },
+    /**
+     * Approves (`APPROVED`) or rejects (`REJECTED`) a Tag of the current user -- identified by `post_id`, with
+     * `tagged_user.user_id` the current user -- and returns it. *Authenticated* (the tagged user).
+     */
+    updateTag: {
+      name: "UpdateTag",
+      requestType: Tag,
+      requestStream: false,
+      responseType: Tag,
+      responseStream: false,
+      options: {},
+    },
     /** Get GroupPosts for a Post (and optional group). *Publicly accessible **or** Authenticated.* */
     getGroupPosts: {
       name: "GetGroupPosts",
@@ -2542,6 +2582,21 @@ export interface RellmServiceImplementation<CallContextExt = {}> {
     request: DeletePostSyncDestinationRequest,
     context: CallContext & CallContextExt,
   ): Promise<DeepPartial<Empty>>;
+  /**
+   * Replaces the users tagged in a Post or Event (an event is tagged through its own post), returning the updated Post.
+   * *Authenticated* (the post's author, or Admin). See [`Tag`](#rellm-Tag) for how tags are moderated.
+   */
+  setPostTags(request: SetPostTagsRequest, context: CallContext & CallContextExt): Promise<DeepPartial<Post>>;
+  /**
+   * Gets the Tags of the current user (posts and events they're tagged in), newest first, to approve or reject them.
+   * *Authenticated.*
+   */
+  getTags(request: GetTagsRequest, context: CallContext & CallContextExt): Promise<DeepPartial<GetTagsResponse>>;
+  /**
+   * Approves (`APPROVED`) or rejects (`REJECTED`) a Tag of the current user -- identified by `post_id`, with
+   * `tagged_user.user_id` the current user -- and returns it. *Authenticated* (the tagged user).
+   */
+  updateTag(request: Tag, context: CallContext & CallContextExt): Promise<DeepPartial<Tag>>;
   /** Get GroupPosts for a Post (and optional group). *Publicly accessible **or** Authenticated.* */
   getGroupPosts(
     request: GetGroupPostsRequest,
@@ -3118,6 +3173,21 @@ export interface RellmClient<CallOptionsExt = {}> {
     request: DeepPartial<DeletePostSyncDestinationRequest>,
     options?: CallOptions & CallOptionsExt,
   ): Promise<Empty>;
+  /**
+   * Replaces the users tagged in a Post or Event (an event is tagged through its own post), returning the updated Post.
+   * *Authenticated* (the post's author, or Admin). See [`Tag`](#rellm-Tag) for how tags are moderated.
+   */
+  setPostTags(request: DeepPartial<SetPostTagsRequest>, options?: CallOptions & CallOptionsExt): Promise<Post>;
+  /**
+   * Gets the Tags of the current user (posts and events they're tagged in), newest first, to approve or reject them.
+   * *Authenticated.*
+   */
+  getTags(request: DeepPartial<GetTagsRequest>, options?: CallOptions & CallOptionsExt): Promise<GetTagsResponse>;
+  /**
+   * Approves (`APPROVED`) or rejects (`REJECTED`) a Tag of the current user -- identified by `post_id`, with
+   * `tagged_user.user_id` the current user -- and returns it. *Authenticated* (the tagged user).
+   */
+  updateTag(request: DeepPartial<Tag>, options?: CallOptions & CallOptionsExt): Promise<Tag>;
   /** Get GroupPosts for a Post (and optional group). *Publicly accessible **or** Authenticated.* */
   getGroupPosts(
     request: DeepPartial<GetGroupPostsRequest>,

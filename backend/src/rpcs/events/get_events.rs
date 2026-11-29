@@ -135,6 +135,7 @@ pub fn get_events_scoped(
     let mut events = convert_events(&result, conn);
     attach_occasion_rsvps(&result, &mut events, &request, user, conn);
     attach_occasion_counts(&result, &mut events, user, conn);
+    crate::logic::attach_tags(events.iter_mut().filter_map(|e| e.post.as_mut()).collect(), user, conn);
     Ok(GetEventsResponse { events })
 }
 

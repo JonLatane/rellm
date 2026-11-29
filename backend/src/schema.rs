@@ -457,6 +457,18 @@ diesel::table! {
 }
 
 diesel::table! {
+    post_tags (id) {
+        id -> Int8,
+        post_id -> Int8,
+        tagged_user_id -> Int8,
+        tagged_by_user_id -> Nullable<Int8>,
+        moderation -> Varchar,
+        created_at -> Timestamp,
+        updated_at -> Timestamp,
+    }
+}
+
+diesel::table! {
     push_subscriptions (id) {
         id -> Int8,
         user_id -> Int8,
@@ -578,6 +590,14 @@ diesel::table! {
 }
 
 diesel::table! {
+    user_tag_settings (user_id) {
+        user_id -> Int8,
+        friend_tag_moderation -> Varchar,
+        updated_at -> Timestamp,
+    }
+}
+
+diesel::table! {
     user_refresh_tokens (id) {
         id -> Int8,
         user_id -> Int8,
@@ -633,6 +653,8 @@ diesel::joinable!(ai_provider_grants -> ai_providers (ai_provider_id));
 diesel::joinable!(ai_provider_grants -> users (grantee_id));
 diesel::joinable!(ai_providers -> users (user_id));
 diesel::joinable!(subdomain_frontend_hosts -> users (user_id));
+diesel::joinable!(user_tag_settings -> users (user_id));
+diesel::joinable!(post_tags -> posts (post_id));
 diesel::joinable!(rsvps -> occasions (occasion_id));
 diesel::joinable!(occasion_sync_destinations -> occasions (occasion_id));
 diesel::joinable!(occasion_sync_destinations -> sync_destinations (sync_destination_id));
@@ -713,6 +735,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     pending_contact_verifications,
     post_embeddings,
     post_sync_destinations,
+    post_tags,
     posts,
     push_subscriptions,
     server_configurations,
@@ -724,5 +747,6 @@ diesel::allow_tables_to_appear_in_same_query!(
     user_posts,
     user_profile_embeddings,
     user_refresh_tokens,
+    user_tag_settings,
     users,
 );

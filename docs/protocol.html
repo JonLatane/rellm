@@ -286,13 +286,25 @@ svg { z-index: 99; position: fixed; border: 0px; top: 0px; right: 0; }
             <p><a href="#rellm-GetPostsResponse">GetPostsResponse</a></p>
           </li>
           <li>
+            <p><a href="#rellm-GetTagsRequest">GetTagsRequest</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-GetTagsResponse">GetTagsResponse</a></p>
+          </li>
+          <li>
             <p><a href="#rellm-GroupPost">GroupPost</a></p>
           </li>
           <li>
             <p><a href="#rellm-Post">Post</a></p>
           </li>
           <li>
+            <p><a href="#rellm-SetPostTagsRequest">SetPostTagsRequest</a></p>
+          </li>
+          <li>
             <p><a href="#rellm-SyncPostRequest">SyncPostRequest</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-Tag">Tag</a></p>
           </li>
           <li>
             <p><a href="#rellm-UserPost">UserPost</a></p>
@@ -2320,6 +2332,24 @@ directory</a> is (<code>{name}</code> denotes a
           <td>Removes a Post's sync (cross-post) to a SyncDestination, the reverse of <a href="#grpc-api-SyncPost"><code>SyncPost</code></a>. <em>Authenticated</em> (destination owner, or Admin), requires <code>SYNC_POSTS_TO_FACEBOOK</code> (or Admin).</td>
         </tr>
         <tr>
+          <td>SetPostTags</td>
+          <td><a href="#rellm-SetPostTagsRequest">SetPostTagsRequest</a></td>
+          <td><a href="#rellm-Post">Post</a></td>
+          <td>Replaces the users tagged in a Post or Event (an event is tagged through its own post), returning the updated Post. <em>Authenticated</em> (the post's author, or Admin). See <a href="#rellm-Tag"><code>Tag</code></a> for how tags are moderated.</td>
+        </tr>
+        <tr>
+          <td>GetTags</td>
+          <td><a href="#rellm-GetTagsRequest">GetTagsRequest</a></td>
+          <td><a href="#rellm-GetTagsResponse">GetTagsResponse</a></td>
+          <td>Gets the Tags of the current user (posts and events they're tagged in), newest first, to approve or reject them. <em>Authenticated.</em></td>
+        </tr>
+        <tr>
+          <td>UpdateTag</td>
+          <td><a href="#rellm-Tag">Tag</a></td>
+          <td><a href="#rellm-Tag">Tag</a></td>
+          <td>Approves (<code>APPROVED</code>) or rejects (<code>REJECTED</code>) a Tag of the current user -- identified by <code>post_id</code>, with <code>tagged_user.user_id</code> the current user -- and returns it. <em>Authenticated</em> (the tagged user).</td>
+        </tr>
+        <tr>
           <td>GetGroupPosts</td>
           <td><a href="#rellm-GetGroupPostsRequest">GetGroupPostsRequest</a></td>
           <td><a href="#rellm-GetGroupPostsResponse">GetGroupPostsResponse</a></td>
@@ -4321,6 +4351,12 @@ directory</a> is (<code>{name}</code> denotes a
           <td>The user's Rellm Subdomain -- see <a href="#rellm-UserSubdomain"><code>UserSubdomain</code></a>. Gated and populated the same way as <code>market_subscriptions</code> (target user themselves, or an Admin, across any <a href="#grpc-api-GetUsers"><code>GetUsers</code></a> listing type, plus <code>Login</code>/<code>CreateAccount</code>/<code>GetCurrentUser</code>); unset for everyone else, and ignored by <a href="#grpc-api-UpdateUser"><code>UpdateUser</code></a> -- use <a href="#grpc-api-SaveSubdomainSettings"><code>SaveSubdomainSettings</code></a> and <a href="#grpc-api-SetUserSubdomain"><code>SetUserSubdomain</code></a>.</td>
         </tr>
         <tr>
+          <td>friend_tag_moderation</td>
+          <td><a href="#rellm-Moderation">Moderation</a></td>
+          <td></td>
+          <td>Whether <em>friends</em> (mutual follows) may tag this user in their posts and events without their approval. Only <code>UNMODERATED</code> (friends' tags are approved automatically) or <code>PENDING</code> (the default: every tag waits for the user's approval, see <a href="#rellm-Tag"><code>Tag</code></a>) are valid. Tags from anyone who isn't a friend always need approval. Only sent to the user themselves or an <code>ADMIN</code> (everyone else sees <code>PENDING</code>), and only changed by the user themselves (or an <code>ADMIN</code>) through <a href="#grpc-api-UpdateUser"><code>UpdateUser</code></a>.</td>
+        </tr>
+        <tr>
           <td>created_at</td>
           <td><a href="#google-protobuf-Timestamp">google.protobuf.Timestamp</a></td>
           <td></td>
@@ -5879,6 +5915,54 @@ directory</a> is (<code>{name}</code> denotes a
         </tr>
       </tbody>
     </table>
+    <p><a name="rellm-GetTagsRequest"></a></p>
+    <h3 id="gettagsrequest"><a class="anchor" aria-hidden="true" tabindex="-1" href="#gettagsrequest"><span class="octicon octicon-link"></span></a>GetTagsRequest</h3>
+    <p>Used for getting the tags of the current user, to manage their approval.</p>
+    <table>
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Label</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>moderation</td>
+          <td><a href="#rellm-Moderation">Moderation</a></td>
+          <td>optional</td>
+          <td>Only return tags with this moderation (<code>PENDING</code>, <code>APPROVED</code> or <code>REJECTED</code>). Omit for all of them.</td>
+        </tr>
+        <tr>
+          <td>page</td>
+          <td><a href="#uint32">uint32</a></td>
+          <td></td>
+          <td>The page of results to return (50 per page). Defaults to 0.</td>
+        </tr>
+      </tbody>
+    </table>
+    <p><a name="rellm-GetTagsResponse"></a></p>
+    <h3 id="gettagsresponse"><a class="anchor" aria-hidden="true" tabindex="-1" href="#gettagsresponse"><span class="octicon octicon-link"></span></a>GetTagsResponse</h3>
+    <p>The current user's tags, newest first.</p>
+    <table>
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Label</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>tags</td>
+          <td><a href="#rellm-Tag">Tag</a></td>
+          <td>repeated</td>
+          <td></td>
+        </tr>
+      </tbody>
+    </table>
     <p><a name="rellm-GroupPost"></a></p>
     <h3 id="grouppost"><a class="anchor" aria-hidden="true" tabindex="-1" href="#grouppost"><span class="octicon octicon-link"></span></a>GroupPost</h3>
     <p>
@@ -6114,7 +6198,41 @@ directory</a> is (<code>{name}</code> denotes a
         </tr>
       </tbody>
     </table>
-    <p>A Rellm post quotes another post by putting a link to it in its own <code>link</code> -- clients embed it when <code>link</code> is (or points at) a <code>/post/{id}</code>, <code>/event/{id}</code> or short <code>/{x}{id}</code> URL on any Rellm server, or a Bluesky or Mastodon post (its own URL, or a Rellm <code>/post/{id}@bluesky:</code> / <code>@mastodon:{host}</code> route). That's only meaningful on a <code>POST</code>-context post (<code>link</code> is invalid for replies). |</p>
+    <p>
+      A Rellm post quotes another post by putting a link to it in its own <code>link</code> -- clients embed it when <code>link</code> is (or points at) a <code>/post/{id}</code>, <code>/event/{id}</code> or short <code>/{x}{id}</code> URL on any Rellm server, or a Bluesky or Mastodon post (its own URL, or a Rellm <code>/post/{id}@bluesky:</code> / <code>@mastodon:{host}</code> route). That's only meaningful on a <code>POST</code>-context post (<code>link</code> is invalid for replies). |
+      | tags | <a href="#rellm-Tag">Tag</a> | repeated | Users tagged in this post (or, for an <code>EVENT</code>-context post, in the <a href="#rellm-Event"><code>Event</code></a>). Only ever set on <code>POST</code>- and <code>EVENT</code>-context posts, and only by <code>GetPosts</code>/<code>GetEvents</code>/<code>CreatePost</code>/<code>CreateEvent</code>/<code>UpdatePost</code>/etc. responses -- <em>ignored on requests</em> except by <code>CreatePost</code>/<code>CreateEvent</code> (the initial tags, as <code>Tag.tagged_user</code>s); after that tags are managed with <a href="#grpc-api-SetPostTags"><code>SetPostTags</code></a>. Everyone sees <code>APPROVED</code> tags; the post's author (and Admins) also see the <code>PENDING</code> ones awaiting approval, and each tagged user also sees their own <code>PENDING</code>/<code>REJECTED</code> tag. <code>REJECTED</code> tags are never shown to anyone else. |
+    </p>
+    <p><a name="rellm-SetPostTagsRequest"></a></p>
+    <h3 id="setposttagsrequest"><a class="anchor" aria-hidden="true" tabindex="-1" href="#setposttagsrequest"><span class="octicon octicon-link"></span></a>SetPostTagsRequest</h3>
+    <p>
+      Replaces the set of users tagged in a post. Existing tags keep their moderation (an <code>APPROVED</code> tag stays approved,
+      a <code>REJECTED</code> one stays rejected and hidden); tags for users no longer listed are removed; newly listed users get
+      a tag whose moderation follows the rules described on <a href="#rellm-Tag"><code>Tag</code></a>.
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Label</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>post_id</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>The post (or event -- an event's ID is its post's ID) to tag users in. Must be a <code>POST</code>- or <code>EVENT</code>-context post.</td>
+        </tr>
+        <tr>
+          <td>tagged_user_ids</td>
+          <td><a href="#string">string</a></td>
+          <td>repeated</td>
+          <td>The complete set of users to be tagged, replacing the current one. At most 25.</td>
+        </tr>
+      </tbody>
+    </table>
     <p><a name="rellm-SyncPostRequest"></a></p>
     <h3 id="syncpostrequest"><a class="anchor" aria-hidden="true" tabindex="-1" href="#syncpostrequest"><span class="octicon octicon-link"></span></a>SyncPostRequest</h3>
     <p>Syncs (cross-posts) a single Post to one SyncDestination.</p>
@@ -6139,6 +6257,65 @@ directory</a> is (<code>{name}</code> denotes a
           <td><a href="#string">string</a></td>
           <td></td>
           <td>The SyncDestination to sync it to.</td>
+        </tr>
+      </tbody>
+    </table>
+    <p><a name="rellm-Tag"></a></p>
+    <h3 id="tag"><a class="anchor" aria-hidden="true" tabindex="-1" href="#tag"><span class="octicon octicon-link"></span></a>Tag</h3>
+    <p>A user tagged in a <a href="#rellm-Post"><code>Post</code></a> or <a href="#rellm-Event"><code>Event</code></a> (an event is tagged through its own <code>post</code>).</p>
+    <p>
+      Who may tag whom: only a post's author (or an Admin) tags users, and never in replies. A tag is <code>APPROVED</code> straight
+      away when the author tags themself, or tags a <em>friend</em> (a mutual follow) whose <code>friend_tag_moderation</code> is
+      <code>UNMODERATED</code>; every other tag is created <code>PENDING</code> and only shows to the public once the tagged user approves it
+      with <a href="#grpc-api-UpdateTag"><code>UpdateTag</code></a>. A tagged user can also <code>REJECT</code> a tag at any time (even one they approved
+      earlier); a rejected tag stays on record, hidden, so the author can't just re-tag them -- see
+      <a href="#grpc-api-SetPostTags"><code>SetPostTags</code></a>.
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Label</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>post_id</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>The ID of the tagged post.</td>
+        </tr>
+        <tr>
+          <td>tagged_user</td>
+          <td><a href="#rellm-Author">Author</a></td>
+          <td></td>
+          <td>The tagged user. Only <code>user_id</code> is required when sending a Tag.</td>
+        </tr>
+        <tr>
+          <td>tagged_by</td>
+          <td><a href="#rellm-Author">Author</a></td>
+          <td>optional</td>
+          <td>The user who added the tag (the post's author, unless an Admin tagged on their behalf).</td>
+        </tr>
+        <tr>
+          <td>moderation</td>
+          <td><a href="#rellm-Moderation">Moderation</a></td>
+          <td></td>
+          <td><code>PENDING</code> (awaiting the tagged user's approval), <code>APPROVED</code> or <code>REJECTED</code>.</td>
+        </tr>
+        <tr>
+          <td>created_at</td>
+          <td><a href="#google-protobuf-Timestamp">google.protobuf.Timestamp</a></td>
+          <td></td>
+          <td>When the tag was added.</td>
+        </tr>
+        <tr>
+          <td>post</td>
+          <td><a href="#rellm-Post">Post</a></td>
+          <td>optional</td>
+          <td>The tagged post. Only set on the Tags returned by <a href="#grpc-api-GetTags"><code>GetTags</code></a>, and only when the tagged user can see the post -- so the tagged user can decide whether to approve the tag.</td>
         </tr>
       </tbody>
     </table>

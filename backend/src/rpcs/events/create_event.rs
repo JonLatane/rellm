@@ -92,6 +92,9 @@ pub fn create_event(
         }
         _ => {}
     };
+    // A bad tag fails the request before anything is created.
+    let tagged_user_ids =
+        crate::logic::validate_tagged_users(&crate::logic::requested_tag_user_ids(&post.tags), conn)?;
     let author = user.to_author();
     // models::Author {
     //     id: user.id,
@@ -233,9 +236,18 @@ pub fn create_event(
             //     username: user.username,
             //     avatar_media_id: user.avatar_media_id,
             // };
-            Ok(marshalable_event
+            if !tagged_user_ids.is_empty() {
+                crate::logic::set_post_tags(post, user, &tagged_user_ids, conn)?;
+            }
+            let mut event_proto = marshalable_event
                 .clone()
-                .to_proto(Some(&media_lookup), None, None))
+                .to_proto(Some(&media_lookup), None, None);
+            crate::logic::attach_tags(
+                event_proto.post.as_mut().into_iter().collect(),
+                &Some(user),
+                conn,
+            );
+            Ok(event_proto)
         }
         Err(e) => {
             log::error!("Error creating event! {:?}", crate::logic::log_redaction::safe_error(&e));

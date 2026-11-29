@@ -502,6 +502,16 @@ pub fn attach_advanced_admin_data(
         }
     }
 
+    // `friend_tag_moderation` lives in `user_tag_settings` (`users` is at Diesel's column limit); no row means `PENDING`.
+    if let Ok(settings) = models::get_friend_tag_moderations(&allowed_ids, conn) {
+        for proto_user in users.iter_mut() {
+            if let Some(moderation) = proto_user.id.to_db_id().ok().and_then(|id| settings.get(&id)) {
+                proto_user.friend_tag_moderation =
+                    moderation.to_proto_moderation().unwrap_or(Moderation::Pending) as i32;
+            }
+        }
+    }
+
     if let Ok(mut subscriptions_by_id) = build_subscriptions_for_buyers(&allowed_ids, conn) {
         for proto_user in users.iter_mut() {
             if let Ok(id) = proto_user.id.to_db_id() {

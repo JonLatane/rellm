@@ -174,6 +174,8 @@ impl ToProtoMarshalablePost for MarshalablePost {
 
             // Only ever populated client-side, for posts translated from federated networks.
             quoted_post: None,
+            // Filled in by `logic::attach_tags` (it needs the viewer) -- see `GetPosts`.
+            tags: vec![],
         }
     }
 }

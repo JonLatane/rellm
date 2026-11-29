@@ -323,6 +323,7 @@ class Post extends $pb.GeneratedMessage {
     $core.Iterable<$10.SyncDestinationStatus>? syncDestinations,
     $10.SyncSource? syncSource,
     Post? quotedPost,
+    $core.Iterable<Tag>? tags,
   }) {
     final $result = create();
     if (id != null) {
@@ -403,6 +404,9 @@ class Post extends $pb.GeneratedMessage {
     if (quotedPost != null) {
       $result.quotedPost = quotedPost;
     }
+    if (tags != null) {
+      $result.tags.addAll(tags);
+    }
     return $result;
   }
   Post._() : super();
@@ -436,6 +440,7 @@ class Post extends $pb.GeneratedMessage {
     ..pc<$10.SyncDestinationStatus>(25, _omitFieldNames ? '' : 'syncDestinations', $pb.PbFieldType.PM, subBuilder: $10.SyncDestinationStatus.create)
     ..aOM<$10.SyncSource>(26, _omitFieldNames ? '' : 'syncSource', subBuilder: $10.SyncSource.create)
     ..aOM<Post>(27, _omitFieldNames ? '' : 'quotedPost', subBuilder: Post.create)
+    ..pc<Tag>(28, _omitFieldNames ? '' : 'tags', $pb.PbFieldType.PM, subBuilder: Tag.create)
     ..hasRequiredFields = false
   ;
 
@@ -733,6 +738,333 @@ class Post extends $pb.GeneratedMessage {
   void clearQuotedPost() => clearField(27);
   @$pb.TagNumber(27)
   Post ensureQuotedPost() => $_ensure(25);
+
+  /// Users tagged in this post (or, for an `EVENT`-context post, in the [`Event`](#rellm-Event)). Only ever set on
+  /// `POST`- and `EVENT`-context posts, and only by `GetPosts`/`GetEvents`/`CreatePost`/`CreateEvent`/`UpdatePost`/etc.
+  /// responses -- *ignored on requests* except by `CreatePost`/`CreateEvent` (the initial tags, as `Tag.tagged_user`s);
+  /// after that tags are managed with [`SetPostTags`](#grpc-api-SetPostTags). Everyone sees `APPROVED` tags; the post's author
+  /// (and Admins) also see the `PENDING` ones awaiting approval, and each tagged user also sees their own `PENDING`/`REJECTED`
+  /// tag. `REJECTED` tags are never shown to anyone else.
+  @$pb.TagNumber(28)
+  $core.List<Tag> get tags => $_getList(26);
+}
+
+///  A user tagged in a [`Post`](#rellm-Post) or [`Event`](#rellm-Event) (an event is tagged through its own `post`).
+///
+///  Who may tag whom: only a post's author (or an Admin) tags users, and never in replies. A tag is `APPROVED` straight
+///  away when the author tags themself, or tags a *friend* (a mutual follow) whose `friend_tag_moderation` is
+///  `UNMODERATED`; every other tag is created `PENDING` and only shows to the public once the tagged user approves it
+///  with [`UpdateTag`](#grpc-api-UpdateTag). A tagged user can also `REJECT` a tag at any time (even one they approved
+///  earlier); a rejected tag stays on record, hidden, so the author can't just re-tag them -- see
+///  [`SetPostTags`](#grpc-api-SetPostTags).
+class Tag extends $pb.GeneratedMessage {
+  factory Tag({
+    $core.String? postId,
+    $5.Author? taggedUser,
+    $5.Author? taggedBy,
+    $15.Moderation? moderation,
+    $14.Timestamp? createdAt,
+    Post? post,
+  }) {
+    final $result = create();
+    if (postId != null) {
+      $result.postId = postId;
+    }
+    if (taggedUser != null) {
+      $result.taggedUser = taggedUser;
+    }
+    if (taggedBy != null) {
+      $result.taggedBy = taggedBy;
+    }
+    if (moderation != null) {
+      $result.moderation = moderation;
+    }
+    if (createdAt != null) {
+      $result.createdAt = createdAt;
+    }
+    if (post != null) {
+      $result.post = post;
+    }
+    return $result;
+  }
+  Tag._() : super();
+  factory Tag.fromBuffer($core.List<$core.int> i, [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) => create()..mergeFromBuffer(i, r);
+  factory Tag.fromJson($core.String i, [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) => create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(_omitMessageNames ? '' : 'Tag', package: const $pb.PackageName(_omitMessageNames ? '' : 'rellm'), createEmptyInstance: create)
+    ..aOS(1, _omitFieldNames ? '' : 'postId')
+    ..aOM<$5.Author>(2, _omitFieldNames ? '' : 'taggedUser', subBuilder: $5.Author.create)
+    ..aOM<$5.Author>(3, _omitFieldNames ? '' : 'taggedBy', subBuilder: $5.Author.create)
+    ..e<$15.Moderation>(4, _omitFieldNames ? '' : 'moderation', $pb.PbFieldType.OE, defaultOrMaker: $15.Moderation.MODERATION_UNKNOWN, valueOf: $15.Moderation.valueOf, enumValues: $15.Moderation.values)
+    ..aOM<$14.Timestamp>(5, _omitFieldNames ? '' : 'createdAt', subBuilder: $14.Timestamp.create)
+    ..aOM<Post>(6, _omitFieldNames ? '' : 'post', subBuilder: Post.create)
+    ..hasRequiredFields = false
+  ;
+
+  @$core.Deprecated(
+  'Using this can add significant overhead to your binary. '
+  'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+  'Will be removed in next major version')
+  Tag clone() => Tag()..mergeFromMessage(this);
+  @$core.Deprecated(
+  'Using this can add significant overhead to your binary. '
+  'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+  'Will be removed in next major version')
+  Tag copyWith(void Function(Tag) updates) => super.copyWith((message) => updates(message as Tag)) as Tag;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static Tag create() => Tag._();
+  Tag createEmptyInstance() => create();
+  static $pb.PbList<Tag> createRepeated() => $pb.PbList<Tag>();
+  @$core.pragma('dart2js:noInline')
+  static Tag getDefault() => _defaultInstance ??= $pb.GeneratedMessage.$_defaultFor<Tag>(create);
+  static Tag? _defaultInstance;
+
+  /// The ID of the tagged post.
+  @$pb.TagNumber(1)
+  $core.String get postId => $_getSZ(0);
+  @$pb.TagNumber(1)
+  set postId($core.String v) { $_setString(0, v); }
+  @$pb.TagNumber(1)
+  $core.bool hasPostId() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearPostId() => clearField(1);
+
+  /// The tagged user. Only `user_id` is required when sending a Tag.
+  @$pb.TagNumber(2)
+  $5.Author get taggedUser => $_getN(1);
+  @$pb.TagNumber(2)
+  set taggedUser($5.Author v) { setField(2, v); }
+  @$pb.TagNumber(2)
+  $core.bool hasTaggedUser() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearTaggedUser() => clearField(2);
+  @$pb.TagNumber(2)
+  $5.Author ensureTaggedUser() => $_ensure(1);
+
+  /// The user who added the tag (the post's author, unless an Admin tagged on their behalf).
+  @$pb.TagNumber(3)
+  $5.Author get taggedBy => $_getN(2);
+  @$pb.TagNumber(3)
+  set taggedBy($5.Author v) { setField(3, v); }
+  @$pb.TagNumber(3)
+  $core.bool hasTaggedBy() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearTaggedBy() => clearField(3);
+  @$pb.TagNumber(3)
+  $5.Author ensureTaggedBy() => $_ensure(2);
+
+  /// `PENDING` (awaiting the tagged user's approval), `APPROVED` or `REJECTED`.
+  @$pb.TagNumber(4)
+  $15.Moderation get moderation => $_getN(3);
+  @$pb.TagNumber(4)
+  set moderation($15.Moderation v) { setField(4, v); }
+  @$pb.TagNumber(4)
+  $core.bool hasModeration() => $_has(3);
+  @$pb.TagNumber(4)
+  void clearModeration() => clearField(4);
+
+  /// When the tag was added.
+  @$pb.TagNumber(5)
+  $14.Timestamp get createdAt => $_getN(4);
+  @$pb.TagNumber(5)
+  set createdAt($14.Timestamp v) { setField(5, v); }
+  @$pb.TagNumber(5)
+  $core.bool hasCreatedAt() => $_has(4);
+  @$pb.TagNumber(5)
+  void clearCreatedAt() => clearField(5);
+  @$pb.TagNumber(5)
+  $14.Timestamp ensureCreatedAt() => $_ensure(4);
+
+  /// The tagged post. Only set on the Tags returned by [`GetTags`](#grpc-api-GetTags), and only when the tagged user
+  /// can see the post -- so the tagged user can decide whether to approve the tag.
+  @$pb.TagNumber(6)
+  Post get post => $_getN(5);
+  @$pb.TagNumber(6)
+  set post(Post v) { setField(6, v); }
+  @$pb.TagNumber(6)
+  $core.bool hasPost() => $_has(5);
+  @$pb.TagNumber(6)
+  void clearPost() => clearField(6);
+  @$pb.TagNumber(6)
+  Post ensurePost() => $_ensure(5);
+}
+
+/// Replaces the set of users tagged in a post. Existing tags keep their moderation (an `APPROVED` tag stays approved,
+/// a `REJECTED` one stays rejected and hidden); tags for users no longer listed are removed; newly listed users get
+/// a tag whose moderation follows the rules described on [`Tag`](#rellm-Tag).
+class SetPostTagsRequest extends $pb.GeneratedMessage {
+  factory SetPostTagsRequest({
+    $core.String? postId,
+    $core.Iterable<$core.String>? taggedUserIds,
+  }) {
+    final $result = create();
+    if (postId != null) {
+      $result.postId = postId;
+    }
+    if (taggedUserIds != null) {
+      $result.taggedUserIds.addAll(taggedUserIds);
+    }
+    return $result;
+  }
+  SetPostTagsRequest._() : super();
+  factory SetPostTagsRequest.fromBuffer($core.List<$core.int> i, [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) => create()..mergeFromBuffer(i, r);
+  factory SetPostTagsRequest.fromJson($core.String i, [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) => create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(_omitMessageNames ? '' : 'SetPostTagsRequest', package: const $pb.PackageName(_omitMessageNames ? '' : 'rellm'), createEmptyInstance: create)
+    ..aOS(1, _omitFieldNames ? '' : 'postId')
+    ..pPS(2, _omitFieldNames ? '' : 'taggedUserIds')
+    ..hasRequiredFields = false
+  ;
+
+  @$core.Deprecated(
+  'Using this can add significant overhead to your binary. '
+  'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+  'Will be removed in next major version')
+  SetPostTagsRequest clone() => SetPostTagsRequest()..mergeFromMessage(this);
+  @$core.Deprecated(
+  'Using this can add significant overhead to your binary. '
+  'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+  'Will be removed in next major version')
+  SetPostTagsRequest copyWith(void Function(SetPostTagsRequest) updates) => super.copyWith((message) => updates(message as SetPostTagsRequest)) as SetPostTagsRequest;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static SetPostTagsRequest create() => SetPostTagsRequest._();
+  SetPostTagsRequest createEmptyInstance() => create();
+  static $pb.PbList<SetPostTagsRequest> createRepeated() => $pb.PbList<SetPostTagsRequest>();
+  @$core.pragma('dart2js:noInline')
+  static SetPostTagsRequest getDefault() => _defaultInstance ??= $pb.GeneratedMessage.$_defaultFor<SetPostTagsRequest>(create);
+  static SetPostTagsRequest? _defaultInstance;
+
+  /// The post (or event -- an event's ID is its post's ID) to tag users in. Must be a `POST`- or `EVENT`-context post.
+  @$pb.TagNumber(1)
+  $core.String get postId => $_getSZ(0);
+  @$pb.TagNumber(1)
+  set postId($core.String v) { $_setString(0, v); }
+  @$pb.TagNumber(1)
+  $core.bool hasPostId() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearPostId() => clearField(1);
+
+  /// The complete set of users to be tagged, replacing the current one. At most 25.
+  @$pb.TagNumber(2)
+  $core.List<$core.String> get taggedUserIds => $_getList(1);
+}
+
+/// Used for getting the tags of the current user, to manage their approval.
+class GetTagsRequest extends $pb.GeneratedMessage {
+  factory GetTagsRequest({
+    $15.Moderation? moderation,
+    $core.int? page,
+  }) {
+    final $result = create();
+    if (moderation != null) {
+      $result.moderation = moderation;
+    }
+    if (page != null) {
+      $result.page = page;
+    }
+    return $result;
+  }
+  GetTagsRequest._() : super();
+  factory GetTagsRequest.fromBuffer($core.List<$core.int> i, [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) => create()..mergeFromBuffer(i, r);
+  factory GetTagsRequest.fromJson($core.String i, [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) => create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(_omitMessageNames ? '' : 'GetTagsRequest', package: const $pb.PackageName(_omitMessageNames ? '' : 'rellm'), createEmptyInstance: create)
+    ..e<$15.Moderation>(1, _omitFieldNames ? '' : 'moderation', $pb.PbFieldType.OE, defaultOrMaker: $15.Moderation.MODERATION_UNKNOWN, valueOf: $15.Moderation.valueOf, enumValues: $15.Moderation.values)
+    ..a<$core.int>(2, _omitFieldNames ? '' : 'page', $pb.PbFieldType.OU3)
+    ..hasRequiredFields = false
+  ;
+
+  @$core.Deprecated(
+  'Using this can add significant overhead to your binary. '
+  'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+  'Will be removed in next major version')
+  GetTagsRequest clone() => GetTagsRequest()..mergeFromMessage(this);
+  @$core.Deprecated(
+  'Using this can add significant overhead to your binary. '
+  'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+  'Will be removed in next major version')
+  GetTagsRequest copyWith(void Function(GetTagsRequest) updates) => super.copyWith((message) => updates(message as GetTagsRequest)) as GetTagsRequest;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static GetTagsRequest create() => GetTagsRequest._();
+  GetTagsRequest createEmptyInstance() => create();
+  static $pb.PbList<GetTagsRequest> createRepeated() => $pb.PbList<GetTagsRequest>();
+  @$core.pragma('dart2js:noInline')
+  static GetTagsRequest getDefault() => _defaultInstance ??= $pb.GeneratedMessage.$_defaultFor<GetTagsRequest>(create);
+  static GetTagsRequest? _defaultInstance;
+
+  /// Only return tags with this moderation (`PENDING`, `APPROVED` or `REJECTED`). Omit for all of them.
+  @$pb.TagNumber(1)
+  $15.Moderation get moderation => $_getN(0);
+  @$pb.TagNumber(1)
+  set moderation($15.Moderation v) { setField(1, v); }
+  @$pb.TagNumber(1)
+  $core.bool hasModeration() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearModeration() => clearField(1);
+
+  /// The page of results to return (50 per page). Defaults to 0.
+  @$pb.TagNumber(2)
+  $core.int get page => $_getIZ(1);
+  @$pb.TagNumber(2)
+  set page($core.int v) { $_setUnsignedInt32(1, v); }
+  @$pb.TagNumber(2)
+  $core.bool hasPage() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearPage() => clearField(2);
+}
+
+/// The current user's tags, newest first.
+class GetTagsResponse extends $pb.GeneratedMessage {
+  factory GetTagsResponse({
+    $core.Iterable<Tag>? tags,
+  }) {
+    final $result = create();
+    if (tags != null) {
+      $result.tags.addAll(tags);
+    }
+    return $result;
+  }
+  GetTagsResponse._() : super();
+  factory GetTagsResponse.fromBuffer($core.List<$core.int> i, [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) => create()..mergeFromBuffer(i, r);
+  factory GetTagsResponse.fromJson($core.String i, [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) => create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(_omitMessageNames ? '' : 'GetTagsResponse', package: const $pb.PackageName(_omitMessageNames ? '' : 'rellm'), createEmptyInstance: create)
+    ..pc<Tag>(1, _omitFieldNames ? '' : 'tags', $pb.PbFieldType.PM, subBuilder: Tag.create)
+    ..hasRequiredFields = false
+  ;
+
+  @$core.Deprecated(
+  'Using this can add significant overhead to your binary. '
+  'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+  'Will be removed in next major version')
+  GetTagsResponse clone() => GetTagsResponse()..mergeFromMessage(this);
+  @$core.Deprecated(
+  'Using this can add significant overhead to your binary. '
+  'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+  'Will be removed in next major version')
+  GetTagsResponse copyWith(void Function(GetTagsResponse) updates) => super.copyWith((message) => updates(message as GetTagsResponse)) as GetTagsResponse;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static GetTagsResponse create() => GetTagsResponse._();
+  GetTagsResponse createEmptyInstance() => create();
+  static $pb.PbList<GetTagsResponse> createRepeated() => $pb.PbList<GetTagsResponse>();
+  @$core.pragma('dart2js:noInline')
+  static GetTagsResponse getDefault() => _defaultInstance ??= $pb.GeneratedMessage.$_defaultFor<GetTagsResponse>(create);
+  static GetTagsResponse? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.List<Tag> get tags => $_getList(0);
 }
 
 /// Syncs (cross-posts) a single Post to one SyncDestination.

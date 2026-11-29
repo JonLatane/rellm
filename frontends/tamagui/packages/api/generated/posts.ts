@@ -421,7 +421,79 @@ export interface Post {
    * server, or a Bluesky or Mastodon post (its own URL, or a Rellm `/post/{id}@bluesky:` /
    * `@mastodon:{host}` route). That's only meaningful on a `POST`-context post (`link` is invalid for replies).
    */
-  quotedPost?: Post | undefined;
+  quotedPost?:
+    | Post
+    | undefined;
+  /**
+   * Users tagged in this post (or, for an `EVENT`-context post, in the [`Event`](#rellm-Event)). Only ever set on
+   * `POST`- and `EVENT`-context posts, and only by `GetPosts`/`GetEvents`/`CreatePost`/`CreateEvent`/`UpdatePost`/etc.
+   * responses -- *ignored on requests* except by `CreatePost`/`CreateEvent` (the initial tags, as `Tag.tagged_user`s);
+   * after that tags are managed with [`SetPostTags`](#grpc-api-SetPostTags). Everyone sees `APPROVED` tags; the post's author
+   * (and Admins) also see the `PENDING` ones awaiting approval, and each tagged user also sees their own `PENDING`/`REJECTED`
+   * tag. `REJECTED` tags are never shown to anyone else.
+   */
+  tags: Tag[];
+}
+
+/**
+ * A user tagged in a [`Post`](#rellm-Post) or [`Event`](#rellm-Event) (an event is tagged through its own `post`).
+ *
+ * Who may tag whom: only a post's author (or an Admin) tags users, and never in replies. A tag is `APPROVED` straight
+ * away when the author tags themself, or tags a *friend* (a mutual follow) whose `friend_tag_moderation` is
+ * `UNMODERATED`; every other tag is created `PENDING` and only shows to the public once the tagged user approves it
+ * with [`UpdateTag`](#grpc-api-UpdateTag). A tagged user can also `REJECT` a tag at any time (even one they approved
+ * earlier); a rejected tag stays on record, hidden, so the author can't just re-tag them -- see
+ * [`SetPostTags`](#grpc-api-SetPostTags).
+ */
+export interface Tag {
+  /** The ID of the tagged post. */
+  postId: string;
+  /** The tagged user. Only `user_id` is required when sending a Tag. */
+  taggedUser:
+    | Author
+    | undefined;
+  /** The user who added the tag (the post's author, unless an Admin tagged on their behalf). */
+  taggedBy?:
+    | Author
+    | undefined;
+  /** `PENDING` (awaiting the tagged user's approval), `APPROVED` or `REJECTED`. */
+  moderation: Moderation;
+  /** When the tag was added. */
+  createdAt:
+    | string
+    | undefined;
+  /**
+   * The tagged post. Only set on the Tags returned by [`GetTags`](#grpc-api-GetTags), and only when the tagged user
+   * can see the post -- so the tagged user can decide whether to approve the tag.
+   */
+  post?: Post | undefined;
+}
+
+/**
+ * Replaces the set of users tagged in a post. Existing tags keep their moderation (an `APPROVED` tag stays approved,
+ * a `REJECTED` one stays rejected and hidden); tags for users no longer listed are removed; newly listed users get
+ * a tag whose moderation follows the rules described on [`Tag`](#rellm-Tag).
+ */
+export interface SetPostTagsRequest {
+  /** The post (or event -- an event's ID is its post's ID) to tag users in. Must be a `POST`- or `EVENT`-context post. */
+  postId: string;
+  /** The complete set of users to be tagged, replacing the current one. At most 25. */
+  taggedUserIds: string[];
+}
+
+/** Used for getting the tags of the current user, to manage their approval. */
+export interface GetTagsRequest {
+  /** Only return tags with this moderation (`PENDING`, `APPROVED` or `REJECTED`). Omit for all of them. */
+  moderation?:
+    | Moderation
+    | undefined;
+  /** The page of results to return (50 per page). Defaults to 0. */
+  page: number;
+}
+
+/** The current user's tags, newest first. */
+export interface GetTagsResponse {
+  tags: Tag[];
 }
 
 /** Syncs (cross-posts) a single Post to one SyncDestination. */
@@ -818,6 +890,7 @@ function createBasePost(): Post {
     syncDestinations: [],
     syncSource: undefined,
     quotedPost: undefined,
+    tags: [],
   };
 }
 
@@ -900,6 +973,9 @@ export const Post: MessageFns<Post> = {
     }
     if (message.quotedPost !== undefined) {
       Post.encode(message.quotedPost, writer.uint32(218).fork()).join();
+    }
+    for (const v of message.tags) {
+      Tag.encode(v!, writer.uint32(226).fork()).join();
     }
     return writer;
   },
@@ -1119,6 +1195,14 @@ export const Post: MessageFns<Post> = {
           message.quotedPost = Post.decode(reader, reader.uint32());
           continue;
         }
+        case 28: {
+          if (tag !== 226) {
+            break;
+          }
+
+          message.tags.push(Tag.decode(reader, reader.uint32()));
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -1160,6 +1244,7 @@ export const Post: MessageFns<Post> = {
         : [],
       syncSource: isSet(object.syncSource) ? SyncSource.fromJSON(object.syncSource) : undefined,
       quotedPost: isSet(object.quotedPost) ? Post.fromJSON(object.quotedPost) : undefined,
+      tags: globalThis.Array.isArray(object?.tags) ? object.tags.map((e: any) => Tag.fromJSON(e)) : [],
     };
   },
 
@@ -1243,6 +1328,9 @@ export const Post: MessageFns<Post> = {
     if (message.quotedPost !== undefined) {
       obj.quotedPost = Post.toJSON(message.quotedPost);
     }
+    if (message.tags?.length) {
+      obj.tags = message.tags.map((e) => Tag.toJSON(e));
+    }
     return obj;
   },
 
@@ -1285,6 +1373,370 @@ export const Post: MessageFns<Post> = {
     message.quotedPost = (object.quotedPost !== undefined && object.quotedPost !== null)
       ? Post.fromPartial(object.quotedPost)
       : undefined;
+    message.tags = object.tags?.map((e) => Tag.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBaseTag(): Tag {
+  return {
+    postId: "",
+    taggedUser: undefined,
+    taggedBy: undefined,
+    moderation: 0,
+    createdAt: undefined,
+    post: undefined,
+  };
+}
+
+export const Tag: MessageFns<Tag> = {
+  encode(message: Tag, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.postId !== "") {
+      writer.uint32(10).string(message.postId);
+    }
+    if (message.taggedUser !== undefined) {
+      Author.encode(message.taggedUser, writer.uint32(18).fork()).join();
+    }
+    if (message.taggedBy !== undefined) {
+      Author.encode(message.taggedBy, writer.uint32(26).fork()).join();
+    }
+    if (message.moderation !== 0) {
+      writer.uint32(32).int32(message.moderation);
+    }
+    if (message.createdAt !== undefined) {
+      Timestamp.encode(toTimestamp(message.createdAt), writer.uint32(42).fork()).join();
+    }
+    if (message.post !== undefined) {
+      Post.encode(message.post, writer.uint32(50).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): Tag {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseTag();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.postId = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.taggedUser = Author.decode(reader, reader.uint32());
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.taggedBy = Author.decode(reader, reader.uint32());
+          continue;
+        }
+        case 4: {
+          if (tag !== 32) {
+            break;
+          }
+
+          message.moderation = reader.int32() as any;
+          continue;
+        }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.createdAt = fromTimestamp(Timestamp.decode(reader, reader.uint32()));
+          continue;
+        }
+        case 6: {
+          if (tag !== 50) {
+            break;
+          }
+
+          message.post = Post.decode(reader, reader.uint32());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): Tag {
+    return {
+      postId: isSet(object.postId) ? globalThis.String(object.postId) : "",
+      taggedUser: isSet(object.taggedUser) ? Author.fromJSON(object.taggedUser) : undefined,
+      taggedBy: isSet(object.taggedBy) ? Author.fromJSON(object.taggedBy) : undefined,
+      moderation: isSet(object.moderation) ? moderationFromJSON(object.moderation) : 0,
+      createdAt: isSet(object.createdAt) ? globalThis.String(object.createdAt) : undefined,
+      post: isSet(object.post) ? Post.fromJSON(object.post) : undefined,
+    };
+  },
+
+  toJSON(message: Tag): unknown {
+    const obj: any = {};
+    if (message.postId !== "") {
+      obj.postId = message.postId;
+    }
+    if (message.taggedUser !== undefined) {
+      obj.taggedUser = Author.toJSON(message.taggedUser);
+    }
+    if (message.taggedBy !== undefined) {
+      obj.taggedBy = Author.toJSON(message.taggedBy);
+    }
+    if (message.moderation !== 0) {
+      obj.moderation = moderationToJSON(message.moderation);
+    }
+    if (message.createdAt !== undefined) {
+      obj.createdAt = message.createdAt;
+    }
+    if (message.post !== undefined) {
+      obj.post = Post.toJSON(message.post);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<Tag>, I>>(base?: I): Tag {
+    return Tag.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<Tag>, I>>(object: I): Tag {
+    const message = createBaseTag();
+    message.postId = object.postId ?? "";
+    message.taggedUser = (object.taggedUser !== undefined && object.taggedUser !== null)
+      ? Author.fromPartial(object.taggedUser)
+      : undefined;
+    message.taggedBy = (object.taggedBy !== undefined && object.taggedBy !== null)
+      ? Author.fromPartial(object.taggedBy)
+      : undefined;
+    message.moderation = object.moderation ?? 0;
+    message.createdAt = object.createdAt ?? undefined;
+    message.post = (object.post !== undefined && object.post !== null) ? Post.fromPartial(object.post) : undefined;
+    return message;
+  },
+};
+
+function createBaseSetPostTagsRequest(): SetPostTagsRequest {
+  return { postId: "", taggedUserIds: [] };
+}
+
+export const SetPostTagsRequest: MessageFns<SetPostTagsRequest> = {
+  encode(message: SetPostTagsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.postId !== "") {
+      writer.uint32(10).string(message.postId);
+    }
+    for (const v of message.taggedUserIds) {
+      writer.uint32(18).string(v!);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SetPostTagsRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseSetPostTagsRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.postId = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.taggedUserIds.push(reader.string());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): SetPostTagsRequest {
+    return {
+      postId: isSet(object.postId) ? globalThis.String(object.postId) : "",
+      taggedUserIds: globalThis.Array.isArray(object?.taggedUserIds)
+        ? object.taggedUserIds.map((e: any) => globalThis.String(e))
+        : [],
+    };
+  },
+
+  toJSON(message: SetPostTagsRequest): unknown {
+    const obj: any = {};
+    if (message.postId !== "") {
+      obj.postId = message.postId;
+    }
+    if (message.taggedUserIds?.length) {
+      obj.taggedUserIds = message.taggedUserIds;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<SetPostTagsRequest>, I>>(base?: I): SetPostTagsRequest {
+    return SetPostTagsRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SetPostTagsRequest>, I>>(object: I): SetPostTagsRequest {
+    const message = createBaseSetPostTagsRequest();
+    message.postId = object.postId ?? "";
+    message.taggedUserIds = object.taggedUserIds?.map((e) => e) || [];
+    return message;
+  },
+};
+
+function createBaseGetTagsRequest(): GetTagsRequest {
+  return { moderation: undefined, page: 0 };
+}
+
+export const GetTagsRequest: MessageFns<GetTagsRequest> = {
+  encode(message: GetTagsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.moderation !== undefined) {
+      writer.uint32(8).int32(message.moderation);
+    }
+    if (message.page !== 0) {
+      writer.uint32(16).uint32(message.page);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetTagsRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseGetTagsRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.moderation = reader.int32() as any;
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.page = reader.uint32();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): GetTagsRequest {
+    return {
+      moderation: isSet(object.moderation) ? moderationFromJSON(object.moderation) : undefined,
+      page: isSet(object.page) ? globalThis.Number(object.page) : 0,
+    };
+  },
+
+  toJSON(message: GetTagsRequest): unknown {
+    const obj: any = {};
+    if (message.moderation !== undefined) {
+      obj.moderation = moderationToJSON(message.moderation);
+    }
+    if (message.page !== 0) {
+      obj.page = Math.round(message.page);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<GetTagsRequest>, I>>(base?: I): GetTagsRequest {
+    return GetTagsRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GetTagsRequest>, I>>(object: I): GetTagsRequest {
+    const message = createBaseGetTagsRequest();
+    message.moderation = object.moderation ?? undefined;
+    message.page = object.page ?? 0;
+    return message;
+  },
+};
+
+function createBaseGetTagsResponse(): GetTagsResponse {
+  return { tags: [] };
+}
+
+export const GetTagsResponse: MessageFns<GetTagsResponse> = {
+  encode(message: GetTagsResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.tags) {
+      Tag.encode(v!, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetTagsResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseGetTagsResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.tags.push(Tag.decode(reader, reader.uint32()));
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): GetTagsResponse {
+    return { tags: globalThis.Array.isArray(object?.tags) ? object.tags.map((e: any) => Tag.fromJSON(e)) : [] };
+  },
+
+  toJSON(message: GetTagsResponse): unknown {
+    const obj: any = {};
+    if (message.tags?.length) {
+      obj.tags = message.tags.map((e) => Tag.toJSON(e));
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<GetTagsResponse>, I>>(base?: I): GetTagsResponse {
+    return GetTagsResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GetTagsResponse>, I>>(object: I): GetTagsResponse {
+    const message = createBaseGetTagsResponse();
+    message.tags = object.tags?.map((e) => Tag.fromPartial(e)) || [];
     return message;
   },
 };

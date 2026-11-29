@@ -52,6 +52,13 @@ pub fn create_post(
     //     .map(|media| (media.id, media))
     //     .collect();
 
+    // Tags are only for top-level posts (not replies); a bad tag fails the request before anything is created.
+    let tagged_user_ids = if request.reply_to_post_id.is_some() {
+        vec![]
+    } else {
+        crate::logic::validate_tagged_users(&crate::logic::requested_tag_user_ids(&request.tags), conn)?
+    };
+
     // Generate the list of the post's ancestors so we can increment their response_count all at once.
     let mut ancestor_post_ids: Vec<i64> = vec![];
     let parent_post_db_id: Option<i64> = match request.reply_to_post_id.to_owned() {
@@ -167,8 +174,13 @@ pub fn create_post(
         Ok(post) => {
             log::info!("Post created! PostID:{:?}", post.id);
             let author = models::get_author(user.id, conn)?;
-            Ok(MarshalablePost(post, Some(author), None, None, vec![])
-                .to_proto(Some(&media_lookup), None, None))
+            if !tagged_user_ids.is_empty() {
+                crate::logic::set_post_tags(&post, user, &tagged_user_ids, conn)?;
+            }
+            let mut proto = MarshalablePost(post, Some(author), None, None, vec![])
+                .to_proto(Some(&media_lookup), None, None);
+            crate::logic::attach_tags(vec![&mut proto], &Some(user), conn);
+            Ok(proto)
         }
         Err(e) => {
             log::error!("Error creating post! {:?}", crate::logic::log_redaction::safe_error(&e));

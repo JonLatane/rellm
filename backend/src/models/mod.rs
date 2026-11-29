@@ -25,6 +25,9 @@ pub use event_models::*;
 mod sync_models;
 pub use sync_models::*;
 
+mod tag_models;
+pub use tag_models::*;
+
 mod push_subscription_models;
 pub use push_subscription_models::*;
 

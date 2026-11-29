@@ -188,9 +188,9 @@ pub fn get_posts_scoped(
         (_, None, _) => get_public_and_following_posts(&request, &excluded, user, conn),
     };
 
-    Ok(GetPostsResponse {
-        posts: convert_posts(&result, conn),
-    })
+    let mut posts = convert_posts(&result, conn);
+    crate::logic::attach_tags(posts.iter_mut().collect(), user, conn);
+    Ok(GetPostsResponse { posts })
 }
 
 macro_rules! query_visible_posts {

@@ -153,6 +153,7 @@ const Post$json = {
     {'1': 'sync_destinations', '3': 25, '4': 3, '5': 11, '6': '.rellm.SyncDestinationStatus', '10': 'syncDestinations'},
     {'1': 'sync_source', '3': 26, '4': 1, '5': 11, '6': '.rellm.SyncSource', '9': 8, '10': 'syncSource', '17': true},
     {'1': 'quoted_post', '3': 27, '4': 1, '5': 11, '6': '.rellm.Post', '9': 9, '10': 'quotedPost', '17': true},
+    {'1': 'tags', '3': 28, '4': 3, '5': 11, '6': '.rellm.Tag', '10': 'tags'},
   ],
   '8': [
     {'1': '_author'},
@@ -196,10 +197,80 @@ final $typed_data.Uint8List postDescriptor = $convert.base64Decode(
     'N0YXJDb3VudBJJChFzeW5jX2Rlc3RpbmF0aW9ucxgZIAMoCzIcLnJlbGxtLlN5bmNEZXN0aW5h'
     'dGlvblN0YXR1c1IQc3luY0Rlc3RpbmF0aW9ucxI3CgtzeW5jX3NvdXJjZRgaIAEoCzIRLnJlbG'
     'xtLlN5bmNTb3VyY2VICFIKc3luY1NvdXJjZYgBARIxCgtxdW90ZWRfcG9zdBgbIAEoCzILLnJl'
-    'bGxtLlBvc3RICVIKcXVvdGVkUG9zdIgBAUIJCgdfYXV0aG9yQhMKEV9yZXBseV90b19wb3N0X2'
-    'lkQggKBl90aXRsZUIHCgVfbGlua0IKCghfY29udGVudEIVChNfY3VycmVudF9ncm91cF9wb3N0'
-    'Qg0KC191cGRhdGVkX2F0Qg8KDV9wdWJsaXNoZWRfYXRCDgoMX3N5bmNfc291cmNlQg4KDF9xdW'
-    '90ZWRfcG9zdEoECAwQDVIKZW1iZWRfbGluaw==');
+    'bGxtLlBvc3RICVIKcXVvdGVkUG9zdIgBARIeCgR0YWdzGBwgAygLMgoucmVsbG0uVGFnUgR0YW'
+    'dzQgkKB19hdXRob3JCEwoRX3JlcGx5X3RvX3Bvc3RfaWRCCAoGX3RpdGxlQgcKBV9saW5rQgoK'
+    'CF9jb250ZW50QhUKE19jdXJyZW50X2dyb3VwX3Bvc3RCDQoLX3VwZGF0ZWRfYXRCDwoNX3B1Ym'
+    'xpc2hlZF9hdEIOCgxfc3luY19zb3VyY2VCDgoMX3F1b3RlZF9wb3N0SgQIDBANUgplbWJlZF9s'
+    'aW5r');
+
+@$core.Deprecated('Use tagDescriptor instead')
+const Tag$json = {
+  '1': 'Tag',
+  '2': [
+    {'1': 'post_id', '3': 1, '4': 1, '5': 9, '10': 'postId'},
+    {'1': 'tagged_user', '3': 2, '4': 1, '5': 11, '6': '.rellm.Author', '10': 'taggedUser'},
+    {'1': 'tagged_by', '3': 3, '4': 1, '5': 11, '6': '.rellm.Author', '9': 0, '10': 'taggedBy', '17': true},
+    {'1': 'moderation', '3': 4, '4': 1, '5': 14, '6': '.rellm.Moderation', '10': 'moderation'},
+    {'1': 'created_at', '3': 5, '4': 1, '5': 11, '6': '.google.protobuf.Timestamp', '10': 'createdAt'},
+    {'1': 'post', '3': 6, '4': 1, '5': 11, '6': '.rellm.Post', '9': 1, '10': 'post', '17': true},
+  ],
+  '8': [
+    {'1': '_tagged_by'},
+    {'1': '_post'},
+  ],
+};
+
+/// Descriptor for `Tag`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List tagDescriptor = $convert.base64Decode(
+    'CgNUYWcSFwoHcG9zdF9pZBgBIAEoCVIGcG9zdElkEi4KC3RhZ2dlZF91c2VyGAIgASgLMg0ucm'
+    'VsbG0uQXV0aG9yUgp0YWdnZWRVc2VyEi8KCXRhZ2dlZF9ieRgDIAEoCzINLnJlbGxtLkF1dGhv'
+    'ckgAUgh0YWdnZWRCeYgBARIxCgptb2RlcmF0aW9uGAQgASgOMhEucmVsbG0uTW9kZXJhdGlvbl'
+    'IKbW9kZXJhdGlvbhI5CgpjcmVhdGVkX2F0GAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVz'
+    'dGFtcFIJY3JlYXRlZEF0EiQKBHBvc3QYBiABKAsyCy5yZWxsbS5Qb3N0SAFSBHBvc3SIAQFCDA'
+    'oKX3RhZ2dlZF9ieUIHCgVfcG9zdA==');
+
+@$core.Deprecated('Use setPostTagsRequestDescriptor instead')
+const SetPostTagsRequest$json = {
+  '1': 'SetPostTagsRequest',
+  '2': [
+    {'1': 'post_id', '3': 1, '4': 1, '5': 9, '10': 'postId'},
+    {'1': 'tagged_user_ids', '3': 2, '4': 3, '5': 9, '10': 'taggedUserIds'},
+  ],
+};
+
+/// Descriptor for `SetPostTagsRequest`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List setPostTagsRequestDescriptor = $convert.base64Decode(
+    'ChJTZXRQb3N0VGFnc1JlcXVlc3QSFwoHcG9zdF9pZBgBIAEoCVIGcG9zdElkEiYKD3RhZ2dlZF'
+    '91c2VyX2lkcxgCIAMoCVINdGFnZ2VkVXNlcklkcw==');
+
+@$core.Deprecated('Use getTagsRequestDescriptor instead')
+const GetTagsRequest$json = {
+  '1': 'GetTagsRequest',
+  '2': [
+    {'1': 'moderation', '3': 1, '4': 1, '5': 14, '6': '.rellm.Moderation', '9': 0, '10': 'moderation', '17': true},
+    {'1': 'page', '3': 2, '4': 1, '5': 13, '10': 'page'},
+  ],
+  '8': [
+    {'1': '_moderation'},
+  ],
+};
+
+/// Descriptor for `GetTagsRequest`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List getTagsRequestDescriptor = $convert.base64Decode(
+    'Cg5HZXRUYWdzUmVxdWVzdBI2Cgptb2RlcmF0aW9uGAEgASgOMhEucmVsbG0uTW9kZXJhdGlvbk'
+    'gAUgptb2RlcmF0aW9uiAEBEhIKBHBhZ2UYAiABKA1SBHBhZ2VCDQoLX21vZGVyYXRpb24=');
+
+@$core.Deprecated('Use getTagsResponseDescriptor instead')
+const GetTagsResponse$json = {
+  '1': 'GetTagsResponse',
+  '2': [
+    {'1': 'tags', '3': 1, '4': 3, '5': 11, '6': '.rellm.Tag', '10': 'tags'},
+  ],
+};
+
+/// Descriptor for `GetTagsResponse`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List getTagsResponseDescriptor = $convert.base64Decode(
+    'Cg9HZXRUYWdzUmVzcG9uc2USHgoEdGFncxgBIAMoCzIKLnJlbGxtLlRhZ1IEdGFncw==');
 
 @$core.Deprecated('Use syncPostRequestDescriptor instead')
 const SyncPostRequest$json = {

@@ -81,9 +81,13 @@
     - [GetGroupPostsResponse](#rellm-GetGroupPostsResponse)
     - [GetPostsRequest](#rellm-GetPostsRequest)
     - [GetPostsResponse](#rellm-GetPostsResponse)
+    - [GetTagsRequest](#rellm-GetTagsRequest)
+    - [GetTagsResponse](#rellm-GetTagsResponse)
     - [GroupPost](#rellm-GroupPost)
     - [Post](#rellm-Post)
+    - [SetPostTagsRequest](#rellm-SetPostTagsRequest)
     - [SyncPostRequest](#rellm-SyncPostRequest)
+    - [Tag](#rellm-Tag)
     - [UserPost](#rellm-UserPost)
   
     - [PostContext](#rellm-PostContext)
@@ -1368,6 +1372,9 @@ discarded and a fresh keypair generated, so it&#39;s single-use per completed/fa
 | UnstarPost | [Post](#rellm-Post) | [Post](#rellm-Post) | Unstar a Post. *Unauthenticated.* |
 | SyncPost | [SyncPostRequest](#rellm-SyncPostRequest) | [Post](#rellm-Post) | Syncs (cross-posts) a Post to a SyncDestination. *Authenticated* (destination owner, or Admin), requires `SYNC_POSTS_TO_FACEBOOK` (or Admin). |
 | DeletePostSyncDestination | [DeletePostSyncDestinationRequest](#rellm-DeletePostSyncDestinationRequest) | [.google.protobuf.Empty](#google-protobuf-Empty) | Removes a Post&#39;s sync (cross-post) to a SyncDestination, the reverse of [`SyncPost`](#grpc-api-SyncPost). *Authenticated* (destination owner, or Admin), requires `SYNC_POSTS_TO_FACEBOOK` (or Admin). |
+| SetPostTags | [SetPostTagsRequest](#rellm-SetPostTagsRequest) | [Post](#rellm-Post) | Replaces the users tagged in a Post or Event (an event is tagged through its own post), returning the updated Post. *Authenticated* (the post&#39;s author, or Admin). See [`Tag`](#rellm-Tag) for how tags are moderated. |
+| GetTags | [GetTagsRequest](#rellm-GetTagsRequest) | [GetTagsResponse](#rellm-GetTagsResponse) | Gets the Tags of the current user (posts and events they&#39;re tagged in), newest first, to approve or reject them. *Authenticated.* |
+| UpdateTag | [Tag](#rellm-Tag) | [Tag](#rellm-Tag) | Approves (`APPROVED`) or rejects (`REJECTED`) a Tag of the current user -- identified by `post_id`, with `tagged_user.user_id` the current user -- and returns it. *Authenticated* (the tagged user). |
 | GetGroupPosts | [GetGroupPostsRequest](#rellm-GetGroupPostsRequest) | [GetGroupPostsResponse](#rellm-GetGroupPostsResponse) | Get GroupPosts for a Post (and optional group). *Publicly accessible **or** Authenticated.* |
 | CreateGroupPost | [GroupPost](#rellm-GroupPost) | [GroupPost](#rellm-GroupPost) | Cross-post a Post to a Group. *Authenticated.* |
 | UpdateGroupPost | [GroupPost](#rellm-GroupPost) | [GroupPost](#rellm-GroupPost) | Group Moderators: Approve/Reject a GroupPost. *Authenticated.* |
@@ -2157,6 +2164,7 @@ Model for a Rellm user. This user may have [`Media`](#rellm-Media), [`Group`](#r
 | market_subscriptions | [MarketSubscription](#rellm-MarketSubscription) | repeated | The target user&#39;s own MarketSubscriptions (`market.proto`), each with its own `billing_history`. Gated and populated the same way as `ai_models`/`sync_sources` (target user themselves, or an Admin, across any [`GetUsers`](#grpc-api-GetUsers) listing type, plus [`Login`](#grpc-api-Login)/[`CreateAccount`](#grpc-api-CreateAccount)/[`GetCurrentUser`](#grpc-api-GetCurrentUser)). |
 | has_password | [bool](#bool) |  | Whether the account has a password it can sign in with. `false` for an account created without one (a passwordless SMS/email account) until a password is set with [`ResetPassword`](#grpc-api-ResetPassword). While `false`, a sign-in [`ContactMethod`](#rellm-ContactMethod) can&#39;t be turned off, changed or removed. Only sent to the user themselves or an `ADMIN`; `true` for everyone else (so it&#39;s never read as a signal). |
 | subdomain | [UserSubdomain](#rellm-UserSubdomain) | optional | The user&#39;s Rellm Subdomain -- see [`UserSubdomain`](#rellm-UserSubdomain). Gated and populated the same way as `market_subscriptions` (target user themselves, or an Admin, across any [`GetUsers`](#grpc-api-GetUsers) listing type, plus `Login`/`CreateAccount`/`GetCurrentUser`); unset for everyone else, and ignored by [`UpdateUser`](#grpc-api-UpdateUser) -- use [`SaveSubdomainSettings`](#grpc-api-SaveSubdomainSettings) and [`SetUserSubdomain`](#grpc-api-SetUserSubdomain). |
+| friend_tag_moderation | [Moderation](#rellm-Moderation) |  | Whether *friends* (mutual follows) may tag this user in their posts and events without their approval. Only `UNMODERATED` (friends&#39; tags are approved automatically) or `PENDING` (the default: every tag waits for the user&#39;s approval, see [`Tag`](#rellm-Tag)) are valid. Tags from anyone who isn&#39;t a friend always need approval. Only sent to the user themselves or an `ADMIN` (everyone else sees `PENDING`), and only changed by the user themselves (or an `ADMIN`) through [`UpdateUser`](#grpc-api-UpdateUser). |
 | created_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) |  | The time the user was created. |
 | updated_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | The time the user was last updated. |
 
@@ -2920,6 +2928,37 @@ Used for getting posts.
 
 
 
+<a name="rellm-GetTagsRequest"></a>
+
+### GetTagsRequest
+Used for getting the tags of the current user, to manage their approval.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| moderation | [Moderation](#rellm-Moderation) | optional | Only return tags with this moderation (`PENDING`, `APPROVED` or `REJECTED`). Omit for all of them. |
+| page | [uint32](#uint32) |  | The page of results to return (50 per page). Defaults to 0. |
+
+
+
+
+
+
+<a name="rellm-GetTagsResponse"></a>
+
+### GetTagsResponse
+The current user&#39;s tags, newest first.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| tags | [Tag](#rellm-Tag) | repeated |  |
+
+
+
+
+
+
 <a name="rellm-GroupPost"></a>
 
 ### GroupPost
@@ -2984,6 +3023,25 @@ and Occasions.
 | quoted_post | [Post](#rellm-Post) | optional | A post this post quotes (embeds), for posts translated from a federated network such as Bluesky or Mastodon. Only ever set client-side by the Elm frontend&#39;s federation translators -- Rellm servers never populate it. May itself quote another post, up to however many levels the client chose to resolve.
 
 A Rellm post quotes another post by putting a link to it in its own `link` -- clients embed it when `link` is (or points at) a `/post/{id}`, `/event/{id}` or short `/{x}{id}` URL on any Rellm server, or a Bluesky or Mastodon post (its own URL, or a Rellm `/post/{id}@bluesky:` / `@mastodon:{host}` route). That&#39;s only meaningful on a `POST`-context post (`link` is invalid for replies). |
+| tags | [Tag](#rellm-Tag) | repeated | Users tagged in this post (or, for an `EVENT`-context post, in the [`Event`](#rellm-Event)). Only ever set on `POST`- and `EVENT`-context posts, and only by `GetPosts`/`GetEvents`/`CreatePost`/`CreateEvent`/`UpdatePost`/etc. responses -- *ignored on requests* except by `CreatePost`/`CreateEvent` (the initial tags, as `Tag.tagged_user`s); after that tags are managed with [`SetPostTags`](#grpc-api-SetPostTags). Everyone sees `APPROVED` tags; the post&#39;s author (and Admins) also see the `PENDING` ones awaiting approval, and each tagged user also sees their own `PENDING`/`REJECTED` tag. `REJECTED` tags are never shown to anyone else. |
+
+
+
+
+
+
+<a name="rellm-SetPostTagsRequest"></a>
+
+### SetPostTagsRequest
+Replaces the set of users tagged in a post. Existing tags keep their moderation (an `APPROVED` tag stays approved,
+a `REJECTED` one stays rejected and hidden); tags for users no longer listed are removed; newly listed users get
+a tag whose moderation follows the rules described on [`Tag`](#rellm-Tag).
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| post_id | [string](#string) |  | The post (or event -- an event&#39;s ID is its post&#39;s ID) to tag users in. Must be a `POST`- or `EVENT`-context post. |
+| tagged_user_ids | [string](#string) | repeated | The complete set of users to be tagged, replacing the current one. At most 25. |
 
 
 
@@ -3000,6 +3058,33 @@ Syncs (cross-posts) a single Post to one SyncDestination.
 | ----- | ---- | ----- | ----------- |
 | post_id | [string](#string) |  | The Post to sync. |
 | sync_destination_id | [string](#string) |  | The SyncDestination to sync it to. |
+
+
+
+
+
+
+<a name="rellm-Tag"></a>
+
+### Tag
+A user tagged in a [`Post`](#rellm-Post) or [`Event`](#rellm-Event) (an event is tagged through its own `post`).
+
+Who may tag whom: only a post&#39;s author (or an Admin) tags users, and never in replies. A tag is `APPROVED` straight
+away when the author tags themself, or tags a *friend* (a mutual follow) whose `friend_tag_moderation` is
+`UNMODERATED`; every other tag is created `PENDING` and only shows to the public once the tagged user approves it
+with [`UpdateTag`](#grpc-api-UpdateTag). A tagged user can also `REJECT` a tag at any time (even one they approved
+earlier); a rejected tag stays on record, hidden, so the author can&#39;t just re-tag them -- see
+[`SetPostTags`](#grpc-api-SetPostTags).
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| post_id | [string](#string) |  | The ID of the tagged post. |
+| tagged_user | [Author](#rellm-Author) |  | The tagged user. Only `user_id` is required when sending a Tag. |
+| tagged_by | [Author](#rellm-Author) | optional | The user who added the tag (the post&#39;s author, unless an Admin tagged on their behalf). |
+| moderation | [Moderation](#rellm-Moderation) |  | `PENDING` (awaiting the tagged user&#39;s approval), `APPROVED` or `REJECTED`. |
+| created_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) |  | When the tag was added. |
+| post | [Post](#rellm-Post) | optional | The tagged post. Only set on the Tags returned by [`GetTags`](#grpc-api-GetTags), and only when the tagged user can see the post -- so the tagged user can decide whether to approve the tag. |
 
 
 
