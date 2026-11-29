@@ -10,7 +10,7 @@ import Components.TagEditor as TagEditor
 import Components.UserPicker as UserPicker
 import Expect
 import Html exposing (div)
-import Proto.Rellm exposing (Tag, defaultAuthor, defaultPost, defaultTag, wrapTag)
+import Proto.Rellm exposing (Post, Tag, defaultAuthor, defaultPost, defaultTag, wrapTag)
 import Proto.Rellm.Moderation exposing (Moderation(..))
 import Test exposing (Test, describe, test)
 import Test.Html.Query as Query
@@ -62,6 +62,7 @@ suite =
             [ test "pre-selects approved and pending tags, never declined ones" <|
                 \_ ->
                     let
+                        post : Post
                         post =
                             { defaultPost
                                 | id = "post1"
