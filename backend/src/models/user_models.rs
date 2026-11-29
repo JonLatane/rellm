@@ -86,6 +86,10 @@ pub struct User {
     /// Whether the account has a password it can sign in with -- see `User.has_password`.
     pub has_password: bool,
     /// `PENDING` or `UNMODERATED` -- whether friends may tag the user without approval (`User.friend_tag_moderation`).
+    /// Never part of this struct's whole-row `AsChangeset` write: an unrelated update (a moderator's, say) that read the
+    /// row before the user changed their choice would otherwise write the stale value back. `update_user` writes it on
+    /// its own, only when it is being changed.
+    #[diesel(skip_update)]
     pub friend_tag_moderation: String,
 }
 

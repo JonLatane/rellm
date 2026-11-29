@@ -412,3 +412,26 @@ fn a_rejection_survives_a_later_replacement_that_drops_the_user() {
         Ok(())
     });
 }
+
+#[test]
+fn a_whole_row_user_update_never_writes_friend_tag_moderation() {
+    use crate::models;
+    use crate::schema::users;
+    use diesel::prelude::*;
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let user = create_user(conn, "tag_user14");
+        // What an unrelated update (a moderator's, say) read before the user changed their choice.
+        let stale: models::User = users::table.select(models::USER_COLUMNS).find(user.id).first(conn).unwrap();
+        assert_eq!(stale.friend_tag_moderation, "PENDING");
+        set_friend_setting(conn, &user, Moderation::Unmoderated);
+
+        // Its whole-row write goes back to the database with the stale value in the struct...
+        diesel::update(users::table.find(user.id)).set(&stale).execute(conn).unwrap();
+
+        // ...but the user's choice is still what they set.
+        let stored: String = users::table.select(users::friend_tag_moderation).find(user.id).first(conn).unwrap();
+        assert_eq!(stored, "UNMODERATED");
+        Ok(())
+    });
+}
