@@ -99,7 +99,10 @@ local_object_storage_wait:
 # One bucket per e2e server on the same Silo the dev server uses. (A server creates its own bucket on first start;
 # making them here lets a bucket problem fail the setup step rather than a server boot.) Signed S3 PUT via curl's
 # --aws-sigv4, so no `mc`/`aws` CLI is needed; HTTP 409 means the bucket already exists.
-local_e2e_object_storage_create: local_object_storage_create local_object_storage_wait
+local_e2e_object_storage_create: local_object_storage_create local_object_storage_wait local_e2e_buckets_create
+
+# Just the buckets, for a Silo that is already running (CI starts it as a plain container).
+local_e2e_buckets_create:
 	@for b in $(E2E_BUCKETS); do \
 		code=$$(curl -s -o /dev/null -w '%{http_code}' -X PUT --aws-sigv4 "aws:amz:$${OBJECT_STORAGE_REGION:-us-east-1}:s3" \
 			--user "$(OBJECT_STORAGE_ACCESS_KEY):$(OBJECT_STORAGE_SECRET_KEY)" $(OBJECT_STORAGE_ENDPOINT)/$$b); \

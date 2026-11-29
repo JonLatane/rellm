@@ -8,6 +8,7 @@
 #
 #   E2E_SERVERS=2        number of servers (letters a, b, c, ...; needs matching E2E_DATABASES/E2E_BUCKETS in the Makefile)
 #   E2E_SKIP_BUILD=1     reuse backend/target/debug/rellm
+#   E2E_BINARY=path      run this prebuilt rellm binary (implies no build; CI passes the release binary from build_rust_binaries)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -24,7 +25,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-[ -n "${E2E_SKIP_BUILD:-}" ] || cargo build --bin rellm
+RELLM_BIN="${E2E_BINARY:-./target/debug/rellm}"
+[ -n "${E2E_SKIP_BUILD:-}" ] || [ -n "${E2E_BINARY:-}" ] || cargo build --bin rellm
 
 HOSTS=()
 for ((i = 0; i < SERVERS; i++)); do
@@ -35,7 +37,7 @@ for ((i = 0; i < SERVERS; i++)); do
   DATABASE_URL="postgres://localhost/rellm_e2e_${letter}" \
   OBJECT_STORAGE_BUCKET="rellm-e2e-${letter}" \
   RELLM_BIND_ADDRESS="$host" \
-    ./target/debug/rellm --no-internal-server >"$LOGS/server_${letter}.log" 2>&1 &
+    "$RELLM_BIN" --no-internal-server >"$LOGS/server_${letter}.log" 2>&1 &
   PIDS+=("$!")
   echo "server ${letter}: ${host} (db rellm_e2e_${letter}, bucket rellm-e2e-${letter}), log $LOGS/server_${letter}.log"
 done
