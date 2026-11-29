@@ -38,13 +38,23 @@ fn set_row(
     owner: &models::User,
     settings: &SubdomainSettings,
 ) {
-    use crate::schema::users;
-    diesel::update(users::table.find(owner.id))
+    use crate::schema::user_subdomains as sd;
+    let label = Some(crate::logic::subdomains::label_for_username(&owner.username));
+    diesel::insert_into(sd::table)
+        .values((
+            sd::user_id.eq(owner.id),
+            sd::subdomain.eq(label.clone()),
+            sd::share_followers.eq(settings.share_content_from_followers),
+            sd::share_following.eq(settings.share_content_from_following),
+            sd::share_friends.eq(settings.share_content_from_friends),
+        ))
+        .on_conflict(sd::user_id)
+        .do_update()
         .set((
-            users::subdomain.eq(Some(crate::logic::subdomains::label_for_username(&owner.username))),
-            users::subdomain_share_followers.eq(settings.share_content_from_followers),
-            users::subdomain_share_following.eq(settings.share_content_from_following),
-            users::subdomain_share_friends.eq(settings.share_content_from_friends),
+            sd::subdomain.eq(label),
+            sd::share_followers.eq(settings.share_content_from_followers),
+            sd::share_following.eq(settings.share_content_from_following),
+            sd::share_friends.eq(settings.share_content_from_friends),
         ))
         .execute(conn)
         .expect("failed to set the subdomain row");
@@ -58,13 +68,9 @@ fn set_toggles(
     following: bool,
     friends: bool,
 ) {
-    use crate::schema::users;
-    diesel::update(users::table.find(owner.id))
-        .set((
-            users::subdomain_share_followers.eq(followers),
-            users::subdomain_share_following.eq(following),
-            users::subdomain_share_friends.eq(friends),
-        ))
+    use crate::schema::user_subdomains as sd;
+    diesel::update(sd::table.find(owner.id))
+        .set((sd::share_followers.eq(followers), sd::share_following.eq(following), sd::share_friends.eq(friends)))
         .execute(conn)
         .unwrap();
 }
@@ -168,8 +174,8 @@ fn host_resolves_to_a_user_with_a_subscription_or_an_admin_grant() {
         lapse(conn, &subscription);
         assert!(scope(conn, "sdjon.bullcity.test").is_none());
         // ...unless an admin has enabled it for them: the grant alone keeps it resolving, subscription or not.
-        diesel::update(crate::schema::users::table.find(owner.id))
-            .set(crate::schema::users::subdomain_granted_by_admin.eq(true))
+        diesel::update(crate::schema::user_subdomains::table.find(owner.id))
+            .set(crate::schema::user_subdomains::granted_by_admin.eq(true))
             .execute(conn)
             .unwrap();
         assert!(scope(conn, "sdjon.bullcity.test").is_some());
@@ -344,7 +350,6 @@ fn a_label_can_only_be_held_by_one_user_and_must_be_valid() {
 
 #[test]
 fn a_lapsed_label_is_released_for_a_new_claimant_and_the_index_blocks_duplicates() {
-    use crate::schema::users;
     let mut conn = test_conn();
     conn.test_transaction::<_, Status, _>(|conn| {
         configure_frontend_host(conn);
@@ -358,7 +363,12 @@ fn a_lapsed_label_is_released_for_a_new_claimant_and_the_index_blocks_duplicates
         assert_eq!(crate::logic::subdomains::claim_label(&clash, conn).unwrap_err().message(), "subdomain_taken");
         // A savepoint, so the failed update doesn't poison the surrounding test transaction.
         let duplicate = conn.transaction::<usize, diesel::result::Error, _>(|conn| {
-            diesel::update(users::table.find(clash.id)).set(users::subdomain.eq(Some("sd6owner".to_string()))).execute(conn)
+            diesel::insert_into(crate::schema::user_subdomains::table)
+                .values((
+                    crate::schema::user_subdomains::user_id.eq(clash.id),
+                    crate::schema::user_subdomains::subdomain.eq(Some("sd6owner".to_string())),
+                ))
+                .execute(conn)
         });
         assert!(duplicate.is_err(), "a second holder of one label must violate the unique index");
 

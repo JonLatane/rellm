@@ -590,10 +590,14 @@ diesel::table! {
 }
 
 diesel::table! {
-    user_tag_settings (user_id) {
+    user_subdomains (user_id) {
         user_id -> Int8,
-        friend_tag_moderation -> Varchar,
-        updated_at -> Timestamp,
+        subdomain -> Nullable<Varchar>,
+        granted_by_admin -> Bool,
+        share_followers -> Bool,
+        share_following -> Bool,
+        share_friends -> Bool,
+        custom_css -> Nullable<Jsonb>,
     }
 }
 
@@ -640,12 +644,7 @@ diesel::table! {
         media_storage_limit_bytes -> Nullable<Int8>,
         media_storage_bytes_used -> Int8,
         has_password -> Bool,
-        subdomain -> Nullable<Varchar>,
-        subdomain_granted_by_admin -> Bool,
-        subdomain_share_followers -> Bool,
-        subdomain_share_following -> Bool,
-        subdomain_share_friends -> Bool,
-        subdomain_custom_css -> Nullable<Jsonb>,
+        friend_tag_moderation -> Varchar,
     }
 }
 
@@ -653,7 +652,7 @@ diesel::joinable!(ai_provider_grants -> ai_providers (ai_provider_id));
 diesel::joinable!(ai_provider_grants -> users (grantee_id));
 diesel::joinable!(ai_providers -> users (user_id));
 diesel::joinable!(subdomain_frontend_hosts -> users (user_id));
-diesel::joinable!(user_tag_settings -> users (user_id));
+diesel::joinable!(user_subdomains -> users (user_id));
 diesel::joinable!(post_tags -> posts (post_id));
 diesel::joinable!(rsvps -> occasions (occasion_id));
 diesel::joinable!(occasion_sync_destinations -> occasions (occasion_id));
@@ -747,6 +746,6 @@ diesel::allow_tables_to_appear_in_same_query!(
     user_posts,
     user_profile_embeddings,
     user_refresh_tokens,
-    user_tag_settings,
+    user_subdomains,
     users,
 );

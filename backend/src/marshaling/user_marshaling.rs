@@ -163,8 +163,14 @@ impl ToProtoUser for models::User {
             market_subscriptions: vec![],
             // Same deal -- populated by `attach_advanced_admin_data`, self-or-Admin gated.
             subdomain: None,
-            // Same deal -- populated by `attach_advanced_admin_data` (self-or-Admin); everyone else sees `PENDING`.
-            friend_tag_moderation: Moderation::Pending as i32,
+            // Only the user themself (or an Admin) learns it; everyone else sees the default.
+            friend_tag_moderation: if viewer.map(|v| v.id) == Some(self.id)
+                || validate_permission(viewer, Permission::Admin).is_ok()
+            {
+                self.friend_tag_moderation.to_proto_moderation().unwrap_or(Moderation::Pending) as i32
+            } else {
+                Moderation::Pending as i32
+            },
             current_user_follow: follow.as_ref().map(|f| f.to_proto()),
             target_current_user_follow: target_follow.as_ref().map(|f| f.to_proto()),
             current_group_membership: None, // TODO

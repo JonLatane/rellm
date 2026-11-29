@@ -16,10 +16,5 @@ CREATE TABLE post_tags (
 CREATE INDEX post_tags_tagged_user_idx ON post_tags (tagged_user_id, moderation, created_at DESC);
 
 -- `User.friend_tag_moderation`: whether friends (mutual follows) may tag a user without approval (`UNMODERATED`) or every tag
--- waits for the user (`PENDING`, the default). A table of its own rather than a `users` column: `users` is at Diesel's
--- 32-column limit (see `subdomain_frontend_hosts`). No row means the default.
-CREATE TABLE user_tag_settings (
-    user_id BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-    friend_tag_moderation VARCHAR NOT NULL DEFAULT 'PENDING',
-    updated_at TIMESTAMP NOT NULL DEFAULT NOW()
-);
+-- waits for the user (`PENDING`, the default).
+ALTER TABLE users ADD COLUMN friend_tag_moderation VARCHAR NOT NULL DEFAULT 'PENDING';

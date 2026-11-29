@@ -189,6 +189,11 @@ pub fn update_user(
                 existing_user.visibility = request.visibility.to_string_visibility();
                 existing_user.default_follow_moderation =
                     request.default_follow_moderation.to_string_moderation();
+                // Unset (`MODERATION_UNKNOWN`, e.g. an older client) leaves `friend_tag_moderation` alone; anything
+                // but `PENDING`/`UNMODERATED` was already refused by `validate_user`.
+                if let m @ (Moderation::Pending | Moderation::Unmoderated) = request.friend_tag_moderation() {
+                    existing_user.friend_tag_moderation = m.as_str_name().to_string();
+                }
 
                 // `ContactMethod.supported_by_server` mirrors whichever `ContactProtocol` this
                 // value's scheme (`tel:`/`mailto:`) corresponds to in the admin-set
@@ -270,23 +275,6 @@ pub fn update_user(
                 Err(e) => Err(e),
             }
         });
-
-    // `friend_tag_moderation` is stored apart from the `users` row (see `models::set_friend_tag_moderation`). Unset
-    // (`MODERATION_UNKNOWN`, e.g. an older client) leaves it alone.
-    if transaction_result.is_ok() && (admin || self_update) {
-        match request.friend_tag_moderation() {
-            m @ (Moderation::Pending | Moderation::Unmoderated) => {
-                if let Err(e) = models::set_friend_tag_moderation(user_db_id, m.as_str_name(), conn) {
-                    log::error!(
-                        "Error saving friend_tag_moderation: {:?}",
-                        crate::logic::log_redaction::safe_error(&e)
-                    );
-                    return Err(Status::new(Code::Internal, "data_error"));
-                }
-            }
-            _ => {}
-        }
-    }
 
     let result = match transaction_result {
         //TODO: properly marshal this stuff

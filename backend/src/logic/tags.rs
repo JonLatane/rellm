@@ -120,17 +120,17 @@ pub fn set_post_tags(
         log::error!("Error setting post tags: {:?}", crate::logic::log_redaction::safe_error(&e));
         Status::new(Code::Internal, "internal_error")
     };
-    let existing_users: HashSet<i64> = users::table
-        .select(users::id)
+    // Each tagged user's `friend_tag_moderation`; a user missing from the result doesn't exist.
+    let friend_settings: HashMap<i64, String> = users::table
+        .select((users::id, users::friend_tag_moderation))
         .filter(users::id.eq_any(&wanted))
-        .load::<i64>(conn)
+        .load::<(i64, String)>(conn)
         .map_err(internal)?
         .into_iter()
         .collect();
-    if wanted.iter().any(|id| !existing_users.contains(id)) {
+    if wanted.iter().any(|id| !friend_settings.contains_key(id)) {
         return Err(Status::new(Code::NotFound, "tagged_user_not_found"));
     }
-    let friend_settings = models::get_friend_tag_moderations(&wanted, conn).map_err(internal)?;
 
     conn.transaction::<(), diesel::result::Error, _>(|conn| {
         // Edits of one post's tags run one at a time: the row lock makes a concurrent replacement wait, then read

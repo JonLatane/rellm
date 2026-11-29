@@ -4,7 +4,7 @@ use diesel::*;
 use tonic::{Code, Status};
 
 use crate::db_connection::PgPooledConnection;
-use crate::schema::{follows, subdomain_frontend_hosts, users};
+use crate::schema::{follows, subdomain_frontend_hosts, user_subdomains, users};
 
 /// The ids of every user holding the `ADMIN` permission -- the people who can handle fulfillment of
 /// Market orders (`UpdateMarketSubscription` and the Fulfillment tab require it), so who a new
@@ -85,6 +85,8 @@ pub struct User {
     pub media_storage_bytes_used: i64,
     /// Whether the account has a password it can sign in with -- see `User.has_password`.
     pub has_password: bool,
+    /// `PENDING` or `UNMODERATED` -- whether friends may tag the user without approval (`User.friend_tag_moderation`).
+    pub friend_tag_moderation: String,
 }
 
 /// Explicit column list for `users`, excluding `search_text` (a generated tsvector used only for
@@ -116,6 +118,7 @@ pub const USER_COLUMNS: (
     users::media_storage_limit_bytes,
     users::media_storage_bytes_used,
     users::has_password,
+    users::friend_tag_moderation,
 ) = (
     users::id,
     users::username,
@@ -142,6 +145,7 @@ pub const USER_COLUMNS: (
     users::media_storage_limit_bytes,
     users::media_storage_bytes_used,
     users::has_password,
+    users::friend_tag_moderation,
 );
 
 pub const AUTHOR_COLUMNS: (
@@ -186,12 +190,12 @@ pub struct NewFollow {
     pub target_user_moderation: String,
 }
 
-/// The small, public-ish part of a user's Rellm Subdomain state, stored on `users` (see
-/// `migrations/2026-11-26-000000_subdomain_settings_on_users`): the label they hold, whether an admin enabled it for
-/// them, and the three sharing toggles. The stylesheet (`users.subdomain_custom_css`, up to 64 KiB) is deliberately
-/// not here -- `get_subdomain_custom_css` loads it only where it is served.
-#[derive(Queryable, Selectable, Clone, Debug, Default, PartialEq, Eq)]
-#[diesel(table_name = users)]
+/// The small, public-ish part of a user's Rellm Subdomain state, stored in `user_subdomains` (see
+/// `migrations/2026-11-29-000100_subdomain_settings_own_table`): the label they hold, whether an admin enabled it for
+/// them, and the three sharing toggles. The stylesheet (`user_subdomains.custom_css`, up to 64 KiB) is deliberately
+/// not here -- `get_subdomain_custom_css` loads it only where it is served. A user with no `user_subdomains` row has
+/// the `Default` -- nothing held, granted or shared.
+#[derive(Queryable, Clone, Debug, Default, PartialEq, Eq)]
 pub struct UserSubdomainSummary {
     pub id: i64,
     pub subdomain: Option<String>,
@@ -201,12 +205,29 @@ pub struct UserSubdomainSummary {
     pub subdomain_share_friends: bool,
 }
 
-/// The user holding the subdomain `label`, if any (an index probe on `idx_users_subdomain`). Holding the label is not
+const SUBDOMAIN_SUMMARY_COLUMNS: (
+    user_subdomains::user_id,
+    user_subdomains::subdomain,
+    user_subdomains::granted_by_admin,
+    user_subdomains::share_followers,
+    user_subdomains::share_following,
+    user_subdomains::share_friends,
+) = (
+    user_subdomains::user_id,
+    user_subdomains::subdomain,
+    user_subdomains::granted_by_admin,
+    user_subdomains::share_followers,
+    user_subdomains::share_following,
+    user_subdomains::share_friends,
+);
+
+/// The user holding the subdomain `label`, if any (an index probe on `idx_user_subdomains_subdomain`). Holding the label is not
 /// the same as being entitled to it -- see `logic::subdomains::is_enabled`.
 pub fn get_user_by_subdomain_label(label: &str, conn: &mut PgPooledConnection) -> Result<Option<User>, Status> {
     users::table
+        .inner_join(user_subdomains::table)
         .select(USER_COLUMNS)
-        .filter(users::subdomain.eq(label))
+        .filter(user_subdomains::subdomain.eq(label))
         .first::<User>(conn)
         .optional()
         .map_err(|e| {
@@ -251,28 +272,36 @@ pub fn get_subdomain_frontend_host(user_id: i64, conn: &mut PgPooledConnection) 
     Ok(get_subdomain_frontend_hosts(&[user_id], conn)?.remove(&user_id))
 }
 
-/// `get_subdomain_summaries` for one user.
+/// `get_subdomain_summaries` for one user (`NotFound` if there is no such user).
 pub fn get_subdomain_summary(user_id: i64, conn: &mut PgPooledConnection) -> Result<UserSubdomainSummary, Status> {
-    users::table
-        .filter(users::id.eq(user_id))
-        .select(UserSubdomainSummary::as_select())
-        .first::<UserSubdomainSummary>(conn)
-        .map_err(|_| Status::new(Code::NotFound, "user_not_found"))
+    get_subdomain_summaries(&[user_id], conn)?
+        .into_iter()
+        .next()
+        .ok_or(Status::new(Code::NotFound, "user_not_found"))
 }
 
-/// The subdomain state of `user_ids`, in one query.
+/// The subdomain state of `user_ids` (those that exist), in two queries.
 pub fn get_subdomain_summaries(
     user_ids: &[i64],
     conn: &mut PgPooledConnection,
 ) -> Result<Vec<UserSubdomainSummary>, Status> {
-    users::table
-        .filter(users::id.eq_any(user_ids))
-        .select(UserSubdomainSummary::as_select())
+    let internal = |e: diesel::result::Error| {
+        log::error!("Failed to load subdomain summaries: {:?}", crate::logic::log_redaction::safe_error(&e));
+        Status::new(Code::Internal, "failed_to_load_users")
+    };
+    let existing = users::table.filter(users::id.eq_any(user_ids)).select(users::id).load::<i64>(conn).map_err(internal)?;
+    let mut stored: std::collections::HashMap<i64, UserSubdomainSummary> = user_subdomains::table
+        .filter(user_subdomains::user_id.eq_any(user_ids))
+        .select(SUBDOMAIN_SUMMARY_COLUMNS)
         .load::<UserSubdomainSummary>(conn)
-        .map_err(|e| {
-            log::error!("Failed to load subdomain summaries: {:?}", crate::logic::log_redaction::safe_error(&e));
-            Status::new(Code::Internal, "failed_to_load_users")
-        })
+        .map_err(internal)?
+        .into_iter()
+        .map(|summary| (summary.id, summary))
+        .collect();
+    Ok(existing
+        .into_iter()
+        .map(|id| stored.remove(&id).unwrap_or(UserSubdomainSummary { id, ..Default::default() }))
+        .collect())
 }
 
 /// A user's stored `CustomCSSConfiguration` (as JSON, `custom_css` text included), if they ever set one.
@@ -280,9 +309,14 @@ pub fn get_subdomain_custom_css(
     user_id: i64,
     conn: &mut PgPooledConnection,
 ) -> Result<Option<serde_json::Value>, Status> {
-    users::table
-        .filter(users::id.eq(user_id))
-        .select(users::subdomain_custom_css)
+    user_subdomains::table
+        .filter(user_subdomains::user_id.eq(user_id))
+        .select(user_subdomains::custom_css)
         .first::<Option<serde_json::Value>>(conn)
-        .map_err(|_| Status::new(Code::NotFound, "user_not_found"))
+        .optional()
+        .map(Option::flatten)
+        .map_err(|e| {
+            log::error!("Failed to load a subdomain stylesheet: {:?}", crate::logic::log_redaction::safe_error(&e));
+            Status::new(Code::Internal, "failed_to_load_user")
+        })
 }

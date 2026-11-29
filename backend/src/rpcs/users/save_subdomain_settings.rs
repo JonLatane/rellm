@@ -5,7 +5,7 @@ use crate::db_connection::PgPooledConnection;
 use crate::logic::{subdomains, validate_custom_css_configuration};
 use crate::models;
 use crate::protos::*;
-use crate::schema::users;
+use crate::schema::user_subdomains;
 
 /// *Authenticated*, the caller's own subdomain only. Saves the user-editable part of their Rellm Subdomain -- the
 /// `share_content_from_*` toggles and `custom_css_configuration` -- onto their user row, and nothing else
@@ -62,12 +62,19 @@ pub fn save_subdomain_settings(
             incoming.share_content_from_friends,
         )
     };
-    let target = users::table.filter(users::id.eq(current_user.id));
-    diesel::update(target)
+    diesel::insert_into(user_subdomains::table)
+        .values((
+            user_subdomains::user_id.eq(current_user.id),
+            user_subdomains::share_followers.eq(followers),
+            user_subdomains::share_following.eq(following),
+            user_subdomains::share_friends.eq(friends),
+        ))
+        .on_conflict(user_subdomains::user_id)
+        .do_update()
         .set((
-            users::subdomain_share_followers.eq(followers),
-            users::subdomain_share_following.eq(following),
-            users::subdomain_share_friends.eq(friends),
+            user_subdomains::share_followers.eq(followers),
+            user_subdomains::share_following.eq(following),
+            user_subdomains::share_friends.eq(friends),
         ))
         .execute(conn)
         .map_err(|e| {
@@ -76,8 +83,11 @@ pub fn save_subdomain_settings(
         })?;
     // No stylesheet sent at all -> the stored one is untouched.
     if let Some(css_json) = css_json {
-        diesel::update(users::table.filter(users::id.eq(current_user.id)))
-            .set(users::subdomain_custom_css.eq(Some(css_json)))
+        diesel::insert_into(user_subdomains::table)
+            .values((user_subdomains::user_id.eq(current_user.id), user_subdomains::custom_css.eq(Some(css_json.clone()))))
+            .on_conflict(user_subdomains::user_id)
+            .do_update()
+            .set(user_subdomains::custom_css.eq(Some(css_json)))
             .execute(conn)
             .map_err(|e| {
                 log::error!("Failed to save subdomain stylesheet: {:?}", crate::logic::log_redaction::safe_error(&e));
