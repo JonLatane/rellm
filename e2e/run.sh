@@ -8,6 +8,7 @@
 #
 #   E2E_SERVERS=2        number of servers (letters a, b, c, ...; needs matching E2E_DATABASES/E2E_BUCKETS in the Makefile)
 #   E2E_SKIP_BUILD=1     reuse backend/target/debug/rellm
+#   E2E_HOST_BASE=2     last octet of the first server's loopback address (default 2; 1 puts a server on "localhost", the Elm origin)
 #   E2E_BINARY=path      run this prebuilt rellm binary (implies no build; CI passes the release binary from build_rust_binaries)
 set -euo pipefail
 
@@ -28,11 +29,11 @@ trap cleanup EXIT
 RELLM_BIN="${E2E_BINARY:-./target/debug/rellm}"
 [ -n "${E2E_SKIP_BUILD:-}" ] || [ -n "${E2E_BINARY:-}" ] || cargo build --bin rellm
 
-HOSTS=()
+SERVER_HOSTS=()
 for ((i = 0; i < SERVERS; i++)); do
   letter="$(printf "\\$(printf '%03o' $((97 + i)))")"
-  host="127.0.0.$((i + 2))"
-  HOSTS+=("$host")
+  host="127.0.0.$((i + ${E2E_HOST_BASE:-2}))"
+  SERVER_HOSTS+=("$host")
   # Per-server settings override whatever backend/.env says (dotenv never overrides the real environment).
   DATABASE_URL="postgres://localhost/rellm_e2e_${letter}" \
   OBJECT_STORAGE_BUCKET="rellm-e2e-${letter}" \
@@ -43,7 +44,7 @@ for ((i = 0; i < SERVERS; i++)); do
 done
 
 # Wait for every gRPC port (migrations run first, so allow a while).
-for host in "${HOSTS[@]}"; do
+for host in "${SERVER_HOSTS[@]}"; do
   for _ in $(seq 1 120); do
     (exec 3<>"/dev/tcp/$host/27707") 2>/dev/null && break
     sleep 1
@@ -51,7 +52,9 @@ for host in "${HOSTS[@]}"; do
   (exec 3<>"/dev/tcp/$host/27707") 2>/dev/null || { echo "server on $host never came up; its log:" >&2; for f in "$LOGS"/server_*.log; do echo "== $f" >&2; tail -n 30 "$f" >&2; done; exit 1; }
 done
 
-export HOSTS="$(IFS=,; echo "${HOSTS[*]}")"
+# A separate scalar: `HOSTS` must not be the array above (bash does not export arrays, so the Node scripts would
+# silently fall back to their default host list).
+export HOSTS="$(IFS=,; echo "${SERVER_HOSTS[*]}")"
 status=0
 echo "== backend: independent servers over gRPC-web"
 node "$ROOT/e2e/multi_server.cjs" || status=$?

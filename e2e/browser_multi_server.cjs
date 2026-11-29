@@ -58,7 +58,12 @@ function check(name, cond, detail = "") {
     const shown = await page.getByText(title).first().waitFor({ timeout: 20000 }).then(() => true, () => false);
     check(`Posts page shows the post from ${HOSTS[i]}`, shown);
   }
-  check("every post is its own card", (await page.locator("[data-post-key]").count()) >= HOSTS.length);
+  // Exactly one card per post: a server that is listed twice (e.g. the page's own origin resolving to one of the
+  // test servers) would show its posts twice, and `.first()`/`>=` checks would not notice.
+  for (const [i, title] of titles.entries()) {
+    const cards = await page.locator("[data-post-key]", { hasText: title }).count();
+    check(`the post from ${HOSTS[i]} is in exactly one card`, cards === 1, `${cards} cards`);
+  }
   // New cards start collapsed and animate open (UI.Flip), which crawls in a software-rendered headless browser: wait
   // for the animation to finish, so "shown" means readable on screen and not merely present in the DOM.
   const opened = await page.waitForFunction(
@@ -67,8 +72,8 @@ function check(name, cond, detail = "") {
       return el && el.getBoundingClientRect().height > 60;
     }), titles, { timeout: 60000 }).then(() => true, () => false);
   check("the post cards finish opening", opened);
-  check("the Countabilibar lists every server", (await page.locator(".countabilibar-server-body").count()) >= HOSTS.length,
-    `${await page.locator(".countabilibar-server-body").count()} server entries`);
+  const serverEntries = await page.locator(".countabilibar-server-body").count();
+  check("the Countabilibar lists each server exactly once", serverEntries === HOSTS.length, `${serverEntries} server entries for ${HOSTS.length} servers`);
   if (process.env.E2E_SCREENSHOT) await page.screenshot({ path: process.env.E2E_SCREENSHOT });
   check("no uncaught page errors", consoleErrors.length === 0, consoleErrors.join(" | "));
 
