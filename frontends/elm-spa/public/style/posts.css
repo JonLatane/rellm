@@ -1220,6 +1220,7 @@
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--panel-bg);
+  margin-bottom: 0.5rem;
 }
 
 .tag-editor-heading {

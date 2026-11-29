@@ -8,9 +8,8 @@ group/message click navigates to the real `/messages` page instead of
 changing anything in place here.
 
 Only shown at all (see `hasEligibleAccount`, `UI.elm`'s own nav icon gate)
-when a signed-in account actually has `READ_PERSONAL_MESSAGES`/
-`READ_ALL_SYSTEM_MESSAGES` (or `ADMIN`) -- mirrors
-`Shared.CreateNewPanel.hasEligibleAccount`.
+when an account is signed in: its Messages tab lists the accounts that actually have `READ_PERSONAL_MESSAGES`/
+`READ_ALL_SYSTEM_MESSAGES` (or `ADMIN`), but every account gets the Tags tab.
 
 -}
 
@@ -53,8 +52,10 @@ refreshing model =
 
 
 hasEligibleAccount : AccountsPanel.Model -> Bool
-hasEligibleAccount =
-    Messages.hasEligibleAccount
+hasEligibleAccount accountsPanelModel =
+    -- Any signed-in account has a Tags tab (approving tags needs no messaging permission), so the button is there
+    -- for everyone; the Messages tab itself still only lists accounts that may read messages.
+    Messages.hasEligibleAccount accountsPanelModel || not (List.isEmpty (AccountsPanel.enabledAccounts accountsPanelModel))
 
 
 {-| See `MessagesPage.unreadCounts`'s own doc -- this just unwraps `model.page` to get at it. The nav
