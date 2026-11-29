@@ -180,6 +180,12 @@ test_elm:
 	$(MAKE) -C frontends/elm-spa test
 test_tamagui:
 	$(MAKE) -C frontends/tamagui test
+# Full-stack end-to-end test: two real servers (own DB + bucket each, on the shared local Postgres/Silo) plus the Elm SPA
+# in a headless browser. Not part of `make test`; see e2e/README.md (E2E_BUILD_ELM=1 builds the Elm SPA first).
+test_e2e:
+	$(MAKE) -C backend test_e2e
+local_e2e_create:
+	$(MAKE) -C backend local_e2e_create
 
 typecheck_tamagui:
 	$(MAKE) -C frontends/tamagui typecheck

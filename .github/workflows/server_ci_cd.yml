@@ -738,6 +738,91 @@ jobs:
       - name: Test Flutter Web UI
         run: make -C frontends/flutter test
 
+  # Full-stack end-to-end test (e2e/README.md): two real servers, each with its own Postgres database and Silo bucket,
+  # plus the real Elm SPA in headless Chromium. Runs the *same release binary and Elm build that get deployed* (the
+  # artifacts of build_rust_binaries / build_elm_ui), so it adds no compile time and runs alongside the other test jobs.
+  test_e2e:
+    name: Test End-to-End (2 servers + Elm SPA)
+    runs-on: ubuntu-26.04
+    needs:
+      - build_rust_binaries
+      - build_elm_ui
+    services:
+      postgres:
+        image: postgres:17.6
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      # psql/createdb (backend/Makefile's local_e2e_db_create) read these.
+      PGHOST: localhost
+      PGUSER: postgres
+      OBJECT_STORAGE_ENDPOINT: http://localhost:9000
+      OBJECT_STORAGE_REGION: ""
+      OBJECT_STORAGE_ACCESS_KEY: ROOTNAME
+      OBJECT_STORAGE_SECRET_KEY: CHANGEME123
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22.x
+
+      - name: Download rust-binaries
+        uses: actions/download-artifact@v7
+        with:
+          name: rust-binaries
+          path: ${{ runner.temp }}/rust-binaries
+      - name: Unpack Rust binaries
+        run: |
+          mkdir -p backend/target/release
+          tar -xf "$RUNNER_TEMP/rust-binaries/rust-binaries.tar" -C backend/target/release
+      - name: Download elm-web-build
+        uses: actions/download-artifact@v7
+        with:
+          name: elm-web-build
+          path: frontends/elm-spa/public
+
+      # Same Silo container as test_rust_binaries (see the comment there for why pgsty/silo).
+      - name: Start Object Storage
+        run: |
+          docker run -d -p 9000:9000 --name rellm-e2e-object-storage \
+            -e "MINIO_ROOT_USER=${OBJECT_STORAGE_ACCESS_KEY}" -e "MINIO_ROOT_PASSWORD=${OBJECT_STORAGE_SECRET_KEY}" \
+            pgsty/silo:latest server /data
+          for i in $(seq 1 30); do
+            curl -sf "${OBJECT_STORAGE_ENDPOINT}/minio/health/live" >/dev/null && exit 0
+            sleep 1
+          done
+          echo "Object storage failed to become healthy in time" >&2
+          docker logs rellm-e2e-object-storage
+          exit 1
+
+      - name: Create e2e databases and buckets
+        run: |
+          cp backend/.env-example backend/.env
+          make -C backend local_e2e_db_create local_e2e_buckets_create
+
+      # Each server listens on its own loopback address but on the standard ports (80/8000/27707), and the runner
+      # user can't bind port 80 by default.
+      - name: Allow binding port 80
+        run: sudo sysctl -w net.ipv4.ip_unprivileged_port_start=0
+
+      - name: Install Playwright
+        run: |
+          cd e2e
+          npm install --no-save --no-package-lock playwright
+          npx playwright install --with-deps chromium
+
+      - name: Run end-to-end tests
+        env:
+          E2E_BINARY: ./target/release/rellm
+        run: ./e2e/run.sh
+
   push_server:
     name: "DockerHub: Server"
     if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/experiments/elm-spa'
@@ -960,6 +1045,7 @@ jobs:
     name: Deploy Jonline.io Server
     if: github.ref == 'refs/heads/main'
     needs:
+      - test_e2e
       - test_deploys
       - test_rust_binaries
       - test_flutter_ui
@@ -1061,6 +1147,7 @@ jobs:
       - push_embeddings
       - test_consistency
       - test_rust_binaries
+      - test_e2e
       - test_flutter_ui
       - test_tamagui_ui
     steps:

@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Boots N real Rellm servers (default 2), each with its own database on the shared Postgres and its own bucket on the
+# shared Silo, on its own loopback address (127.0.0.2, 127.0.0.3, ...; 127.0.0.1 stays free for the Elm origin, "localhost") so they all keep the standard ports, then runs
+# e2e/multi_server.cjs against them and shuts everything down.
+#
+# Prerequisites (the `make -C backend test_e2e` target sets these up): Postgres and Silo running, backend/.env present,
+# databases rellm_e2e_a/_b and buckets rellm-e2e-a/-b created (`make -C backend local_e2e_create`).
+#
+#   E2E_SERVERS=2        number of servers (letters a, b, c, ...; needs matching E2E_DATABASES/E2E_BUCKETS in the Makefile)
+#   E2E_SKIP_BUILD=1     reuse backend/target/debug/rellm
+#   E2E_HOST_BASE=2     last octet of the first server's loopback address (default 2; 1 puts a server on "localhost", the Elm origin)
+#   E2E_BINARY=path      run this prebuilt rellm binary (implies no build; CI passes the release binary from build_rust_binaries)
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT/backend"
+[ -f .env ] || { echo "backend/.env is missing: cp backend/.env-example backend/.env" >&2; exit 1; }
+set -a; . ./.env; set +a
+
+SERVERS="${E2E_SERVERS:-2}"
+LOGS="$(mktemp -d)"
+PIDS=()
+cleanup() {
+  for pid in "${PIDS[@]:-}"; do [ -n "$pid" ] && kill "$pid" 2>/dev/null || true; done
+  wait 2>/dev/null || true
+}
+trap cleanup EXIT
+
+RELLM_BIN="${E2E_BINARY:-./target/debug/rellm}"
+[ -n "${E2E_SKIP_BUILD:-}" ] || [ -n "${E2E_BINARY:-}" ] || cargo build --bin rellm
+
+SERVER_HOSTS=()
+for ((i = 0; i < SERVERS; i++)); do
+  letter="$(printf "\\$(printf '%03o' $((97 + i)))")"
+  host="127.0.0.$((i + ${E2E_HOST_BASE:-2}))"
+  SERVER_HOSTS+=("$host")
+  # Per-server settings override whatever backend/.env says (dotenv never overrides the real environment).
+  DATABASE_URL="postgres://localhost/rellm_e2e_${letter}" \
+  OBJECT_STORAGE_BUCKET="rellm-e2e-${letter}" \
+  RELLM_BIND_ADDRESS="$host" \
+    "$RELLM_BIN" --no-internal-server >"$LOGS/server_${letter}.log" 2>&1 &
+  PIDS+=("$!")
+  echo "server ${letter}: ${host} (db rellm_e2e_${letter}, bucket rellm-e2e-${letter}), log $LOGS/server_${letter}.log"
+done
+
+# Wait for every gRPC port (migrations run first, so allow a while).
+for host in "${SERVER_HOSTS[@]}"; do
+  for _ in $(seq 1 120); do
+    (exec 3<>"/dev/tcp/$host/27707") 2>/dev/null && break
+    sleep 1
+  done
+  (exec 3<>"/dev/tcp/$host/27707") 2>/dev/null || { echo "server on $host never came up; its log:" >&2; for f in "$LOGS"/server_*.log; do echo "== $f" >&2; tail -n 30 "$f" >&2; done; exit 1; }
+done
+
+# A separate scalar: `HOSTS` must not be the array above (bash does not export arrays, so the Node scripts would
+# silently fall back to their default host list).
+export HOSTS="$(IFS=,; echo "${SERVER_HOSTS[*]}")"
+status=0
+echo "== backend: independent servers over gRPC-web"
+node "$ROOT/e2e/multi_server.cjs" || status=$?
+
+# Browser half: the real Elm SPA against both servers. Uses the production build in frontends/elm-spa/public/dist
+# (E2E_BUILD_ELM=1 builds it first; in the Claude cloud sandbox set E2E_ELM_BUILD_CMD=".claude/skills/elm-sandbox/check.sh build").
+ELM_DIST="$ROOT/frontends/elm-spa/public/dist/elm.js"
+if [ -n "${E2E_SKIP_BROWSER:-}" ]; then
+  echo "== browser: skipped (E2E_SKIP_BROWSER)"
+else
+  if [ -n "${E2E_BUILD_ELM:-}" ]; then
+    (cd "$ROOT" && eval "${E2E_ELM_BUILD_CMD:-make -C frontends/elm-spa build}") || status=$?
+  fi
+  if [ -f "$ELM_DIST" ]; then
+    ELM_PORT="${E2E_ELM_PORT:-1234}"
+    node "$ROOT/.claude/skills/elm-sandbox/serve.cjs" "$ELM_PORT" >"$LOGS/elm_static.log" 2>&1 &
+    PIDS+=("$!")
+    sleep 1
+    echo "== browser: Elm SPA (http://localhost:$ELM_PORT) against ${HOSTS}"
+    ELM_URL="http://localhost:$ELM_PORT" node "$ROOT/e2e/browser_multi_server.cjs" || status=$?
+  else
+    echo "== browser: skipped, no Elm build at frontends/elm-spa/public/dist (set E2E_BUILD_ELM=1)"
+  fi
+fi
+
+[ "$status" -eq 0 ] || { echo "--- server logs (tail) ---" >&2; for f in "$LOGS"/server_*.log; do echo "== $f" >&2; tail -n 15 "$f" >&2; done; }
+exit "$status"

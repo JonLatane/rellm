@@ -112,7 +112,10 @@ pub fn start_tonic_server(
         .add_service(reflection_service);
 
     tokio::spawn(async move {
-        let tonic_addr = SocketAddr::from(([0, 0, 0, 0], port));
+        let bind_ip: std::net::IpAddr = crate::bind_address()
+            .parse()
+            .expect("RELLM_BIND_ADDRESS must be an IP address (e.g. 0.0.0.0 or 127.0.0.2)");
+        let tonic_addr = SocketAddr::new(bind_ip, port);
         info!("Starting Tonic server on {}", tonic_addr);
         match tonic_router.serve(tonic_addr).await {
             Ok(_) => {
