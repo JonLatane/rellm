@@ -1,4 +1,4 @@
-module Shared.CreateNewPanel exposing (CreatedItem(..), Mode(..), Model, Msg(..), allTimezoneNames, federatedText, hasEligibleAccount, init, isOpen, linkToSave, openQuoting, shownQuote, subscriptions, update, view)
+module Shared.CreateNewPanel exposing (CreatedItem(..), Mode(..), Model, Msg(..), allTimezoneNames, federatedText, hasEligibleAccount, init, isOpen, linkToSave, openQuoting, selectedTags, shownQuote, subscriptions, update, view)
 
 {-| A single, app-wide "New Post"/"New Event" composer -- title (the only
 field required in both modes), an optional link, optional media (picked via
@@ -925,7 +925,7 @@ saveTask browserTimeZone accountsPanelModel resolved model =
                         , content = nonEmptyTrimmed model.content
                         , media = model.media
                         , visibility = resolvedVisibility model.mode resolved.account model
-                        , tags = selectedTags resolved.server.frontendHost model
+                        , tags = selectedTags resolved.server.frontendHost resolved.account.userId model
                     }
             in
             case model.mode of
@@ -973,12 +973,15 @@ newTagPicker host =
 
 
 {-| The `Tag`s to create the post with: everyone picked in `tagPicker`, if it was picking on `host` (the server being
-posted to). Only `tagged_user.user_id` matters when sending a `Tag`.
+posted to), except `authorId` (who the draft is posted as -- an author can't tag themself). Only `tagged_user.user_id` matters when sending a `Tag`.
 -}
-selectedTags : String -> Model -> List Proto.Rellm.Tag_
-selectedTags host model =
+selectedTags : String -> String -> Model -> List Proto.Rellm.Tag_
+selectedTags host authorId model =
+    -- The picker hides the account being posted as, but a selection made while posting as someone else can still hold
+    -- them (after "Posting as" is switched): it is filtered out again here, since the server refuses a self-tag.
     if model.tagPicker.host == host then
         UserPicker.selectedUsers model.tagPicker
+            |> List.filter (\user -> user.id /= authorId)
             |> List.map (\user -> wrapTag { defaultTag | taggedUser = Just { defaultAuthor | userId = user.id } })
 
     else

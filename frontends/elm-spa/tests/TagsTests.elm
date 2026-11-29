@@ -8,9 +8,10 @@ declined tag is hidden from everyone but its tagged user, so it must never show 
 import Components.Authors as Authors
 import Components.TagEditor as TagEditor
 import Components.UserPicker as UserPicker
+import Shared.CreateNewPanel as CreateNewPanel
 import Expect
 import Html exposing (div)
-import Proto.Rellm exposing (Post, Tag, defaultAuthor, defaultPost, defaultTag, wrapTag)
+import Proto.Rellm exposing (Post, Tag, defaultAuthor, defaultPost, defaultTag, unwrapTag, wrapTag)
 import Proto.Rellm.Moderation exposing (Moderation(..))
 import Test exposing (Test, describe, test)
 import Test.Html.Query as Query
@@ -30,6 +31,11 @@ rendered : List Tag -> Query.Single msg
 rendered tags =
     div [] (Authors.tagged "" "rellm.org" "rellm.org" Nothing Nothing (List.map wrapTag tags))
         |> Query.fromHtml
+
+
+init : CreateNewPanel.Model
+init =
+    CreateNewPanel.init
 
 
 suite : Test
@@ -98,5 +104,26 @@ suite =
                         |> UserPicker.selectedUsers
                         |> List.map .id
                         |> Expect.equal [ "b" ]
+            ]
+        , describe "CreateNewPanel.selectedTags"
+            [ test "never sends the account being posted as, even if it was picked before switching accounts" <|
+                \_ ->
+                    let
+                        panel : CreateNewPanel.Model
+                        panel =
+                            { init
+                                | tagPicker =
+                                    UserPicker.empty "rellm.org"
+                                        |> UserPicker.withInitialSelection [ { defaultAuthor | userId = "a" }, { defaultAuthor | userId = "b" } ]
+                            }
+                    in
+                    CreateNewPanel.selectedTags "rellm.org" "a" panel
+                        |> List.filterMap (\t -> (unwrapTag t).taggedUser |> Maybe.map .userId)
+                        |> Expect.equal [ "b" ]
+            , test "sends nothing picked on another server" <|
+                \_ ->
+                    { init | tagPicker = UserPicker.empty "other.example" |> UserPicker.withInitialSelection [ { defaultAuthor | userId = "b" } ] }
+                        |> CreateNewPanel.selectedTags "rellm.org" "a"
+                        |> Expect.equal []
             ]
         ]
