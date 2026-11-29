@@ -52,6 +52,7 @@ type Status
 
 type Msg
     = PickerMsg UserPicker.Msg
+    | NoOp
     | SaveClicked
     | CancelClicked
     | GotSaved (Result Grpc.Error ( Maybe AccountsPanel.Msg, Post ))
@@ -74,6 +75,7 @@ init host post =
     , postId = post.id
     , picker =
         UserPicker.empty host
+            |> UserPicker.withInputId "tag-editor-search-input"
             |> UserPicker.withInitialSelection
                 (post.tags
                     |> List.map unwrapTag
@@ -94,10 +96,25 @@ update accountsPanelModel msg model =
     case msg of
         PickerMsg subMsg ->
             let
-                ( newPicker, cmd, ( maybeAccountsPanelMsg, _ ) ) =
+                ( newPicker, cmd, ( maybeAccountsPanelMsg, justPicked ) ) =
                     UserPicker.update accountsPanelModel subMsg model.picker
+
+                -- The search box was just cleared by a pick: put the cursor back so the next name can be typed.
+                refocusCmd : Cmd Msg
+                refocusCmd =
+                    if justPicked then
+                        UserPicker.focusSearchInput NoOp newPicker
+
+                    else
+                        Cmd.none
             in
-            ( { model | picker = newPicker }, Cmd.map PickerMsg cmd, ( maybeAccountsPanelMsg, Editing ) )
+            ( { model | picker = newPicker }
+            , Cmd.batch [ Cmd.map PickerMsg cmd, refocusCmd ]
+            , ( maybeAccountsPanelMsg, Editing )
+            )
+
+        NoOp ->
+            ( model, Cmd.none, ( Nothing, Editing ) )
 
         SaveClicked ->
             ( { model | status = Saving }, saveCmd accountsPanelModel model, ( Nothing, Editing ) )

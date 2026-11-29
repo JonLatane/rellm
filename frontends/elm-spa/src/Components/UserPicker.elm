@@ -1,13 +1,16 @@
 module Components.UserPicker exposing
     ( Model
     , Msg
+    , defaultInputId
     , empty
+    , focusSearchInput
     , init
     , selectedUsers
     , subscriptions
     , update
     , view
     , withInitialSelection
+    , withInputId
     )
 
 {-| A single-server "pick one or more Users" list -- the recipient picker
@@ -28,6 +31,7 @@ included) can't import `Shared` back without cycling.
 -}
 
 import Animation
+import Browser.Dom as Dom
 import Components.Users as Users
 import Dict exposing (Dict)
 import Grpc
@@ -54,6 +58,10 @@ type alias Model =
     , selected : Dict String User
     , searchText : String
     , searchGeneration : Int
+
+    -- The DOM id of the search box: unique per picker on the page, since several can be rendered at once (the Create panel's
+    -- tag picker is always in the DOM, even closed) and `focusSearchInput` looks the box up by id.
+    , inputId : String
     }
 
 
@@ -95,6 +103,7 @@ empty host =
     , selected = Dict.empty
     , searchText = ""
     , searchGeneration = 0
+    , inputId = defaultInputId
     }
 
 
@@ -111,6 +120,32 @@ init host =
 subscriptions : Model -> Sub Msg
 subscriptions model =
     UI.Flip.subscription Animate (List.map .flip (Dict.values model.userAnimations))
+
+
+{-| Gives this picker's search box its own DOM id, for a page that can have more than one picker rendered at a time
+(`focusSearchInput` finds the box by id, so two sharing one would focus whichever comes first in the page -- possibly a
+hidden one). Pickers that are alone on the page can keep the default.
+-}
+withInputId : String -> Model -> Model
+withInputId inputId model =
+    { model | inputId = inputId }
+
+
+{-| Puts the cursor back in the picker's search box -- what a caller does when `update`'s "just picked" flag is
+`True` (the box was just cleared, so the next name can be typed straight away). `noOp` is the caller's own do-nothing
+message, for the `Dom.focus` task's result. Shared by every user of the picker (`Shared.MarkdownPanel`'s recipients,
+`Components.TagEditor`, `Shared.CreateNewPanel`'s tags).
+-}
+focusSearchInput : msg -> Model -> Cmd msg
+focusSearchInput noOp model =
+    Task.attempt (\_ -> noOp) (Dom.focus model.inputId)
+
+
+{-| The search box id of a picker that hasn't been given its own (`withInputId`).
+-}
+defaultInputId : String
+defaultInputId =
+    "user-picker-search-input"
 
 
 selectedUsers : Model -> List User
@@ -332,7 +367,7 @@ searchRowView model =
         [ div [ class "filter-search-field" ]
             [ input
                 [ type_ "text"
-                , id "user-picker-search-input"
+                , id model.inputId
                 , classes [ "filter-search-input", "user-picker-search-input" ]
                 , placeholder "Search people..."
                 , value model.searchText

@@ -245,7 +245,7 @@ init =
     , link = ""
     , media = []
     , content = ""
-    , tagPicker = UserPicker.empty ""
+    , tagPicker = newTagPicker ""
     , quotedLink = Nothing
     , startsAt = Nothing
     , endsAt = Nothing
@@ -446,13 +446,22 @@ update browserTimeZone now accountsPanelModel msg model =
                         model.tagPicker
 
                     else
-                        UserPicker.empty host
+                        newTagPicker host
 
-                ( newPicker, cmd, ( maybeAccountsPanelMsg, _ ) ) =
+                ( newPicker, cmd, ( maybeAccountsPanelMsg, justPicked ) ) =
                     UserPicker.update accountsPanelModel subMsg picker
             in
             ( { model | tagPicker = newPicker, postedNotice = Nothing }
-            , Cmd.map TagPickerMsg cmd
+            , Cmd.batch
+                [ Cmd.map TagPickerMsg cmd
+
+                -- The search box was just cleared by a pick: put the cursor back so the next name can be typed.
+                , if justPicked then
+                    UserPicker.focusSearchInput NoOp newPicker
+
+                  else
+                    Cmd.none
+                ]
             , ( maybeAccountsPanelMsg, Nothing, Nothing )
             )
 
@@ -948,6 +957,14 @@ saveTask browserTimeZone accountsPanelModel resolved model =
 
 
 
+{-| A fresh tag picker on `host`. Its search box gets its own id: this panel is always in the page, even closed, so a
+picker elsewhere (the Edit Tags editor, the message recipients) would otherwise share an id with it.
+-}
+newTagPicker : String -> UserPicker.Model
+newTagPicker host =
+    UserPicker.empty host |> UserPicker.withInputId "create-new-panel-tag-search-input"
+
+
 {-| The `Tag`s to create the post with: everyone picked in `tagPicker`, if it was picking on `host` (the server being
 posted to). Only `tagged_user.user_id` matters when sending a `Tag`.
 -}
@@ -1365,7 +1382,7 @@ tagsField accountsPanelModel model host =
                     model.tagPicker
 
                  else
-                    UserPicker.empty host
+                    newTagPicker host
                 )
             )
         ]

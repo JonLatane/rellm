@@ -418,12 +418,11 @@ update accountsPanelModel msg model =
                 -- A just-picked recipient's own search input has already
                 -- been cleared (`UserPicker.update`'s `ToggleSelected`
                 -- branch) -- refocus it so the next name can be typed
-                -- straight away, same `Dom.focus`/`NoOp` convention
-                -- `focusCmdFor` uses for this same id.
+                -- straight away.
                 refocusCmd : Cmd Msg
                 refocusCmd =
                     if justPickedRecipient then
-                        Task.attempt (\_ -> NoOp) (Dom.focus "user-picker-search-input")
+                        UserPicker.focusSearchInput NoOp newRecipients
 
                     else
                         Cmd.none
@@ -718,7 +717,7 @@ focusCmdFor : TargetType -> Cmd Msg
 focusCmdFor target =
     case target of
         SendNewMessage [] ->
-            Task.attempt (\_ -> NoOp) (Dom.focus "user-picker-search-input")
+            Task.attempt (\_ -> NoOp) (Dom.focus UserPicker.defaultInputId)
 
         SendNewMessage (_ :: _) ->
             Task.attempt (\_ -> NoOp) (Dom.focus "markdown-panel-editor")
