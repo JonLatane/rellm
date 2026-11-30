@@ -101,7 +101,14 @@ async function startRecording({ name, viewport: viewportName, theme = "light", o
   const page = await context.newPage();
   const pageErrors = [];
   page.on("pageerror", (e) => pageErrors.push(String(e)));
+  // Failed / error responses from *other* servers (host + path + status only: no query strings, no bodies), so a step that
+  // fails against a live server can say why in the log (blocked by CORS, 404 on the gRPC-web path, TLS, ...).
+  const netProblems = [];
+  const where = (u) => { try { const x = new URL(u); return /^(127\.|localhost)/.test(x.hostname) ? null : `${x.host}${x.pathname}`; } catch { return null; } };
+  page.on("requestfailed", (r) => { const w = where(r.url()); if (w) netProblems.push(`${r.method()} ${w} failed: ${r.failure() && r.failure().errorText}`); });
+  page.on("response", (r) => { const w = where(r.url()); if (w && r.status() >= 400) netProblems.push(`${r.request().method()} ${w} -> ${r.status()}`); });
   const h = makeHelpers(page, { viewport: viewportName, outDir });
+  h.netProblems = netProblems;
 
   const finish = async () => {
     const video = page.video();
@@ -193,6 +200,10 @@ function stepRunner(h, { soft }) {
       const detail = String(e && e.message || e).split("\n").slice(0, 10).join(" / ");
       console.log(`FAIL ${title} -- ${detail}`);
       failures.push(`${title}: ${detail}`);
+      const net = (h.netProblems || []).slice(-8);
+      if (net.length) console.log(`     recent network problems with other servers:\n       ${net.join("\n       ")}`);
+      const panel = await h.page.locator(".accounts-panel").first().innerText({ timeout: 2000 }).catch(() => "");
+      if (panel) console.log(`     Accounts panel says: ${panel.replace(/\s+/g, " ").slice(0, 400)}`);
       await h.shot(`failed-${failures.length}`);
       await h.say(`⚠️ Step failed: ${title}`);
       await h.pause(1500);

@@ -84,11 +84,11 @@ async function postTitles(host, accessToken) {
  * this fetches the current one and *appends* a `server_info` (field 1) holding just the new values: protobuf merges a
  * repeated embedded message into the earlier one field by field, so everything else stays as it was.
  */
-async function brandServer(host, adminToken, { name, primary, navigation }) {
+async function brandServer(host, adminToken, { name, primary, navigation, privacyPolicy }) {
   const current = await call(host, "GetServerConfiguration", Buffer.alloc(0), adminToken);
   if (!current.ok) throw new Error(`GetServerConfiguration on ${host} failed: ${current.status} ${current.statusMessage}`);
   const colors = Buffer.concat([varintField(1, primary), varintField(2, navigation)]);
-  const serverInfo = Buffer.concat([str(1, name), bytesField(7, colors)]);
+  const serverInfo = Buffer.concat([str(1, name), ...(privacyPolicy ? [str(4, privacyPolicy)] : []), bytesField(7, colors)]);
   const r = await call(host, "ConfigureServer", Buffer.concat([current.raw, bytesField(1, serverInfo)]), adminToken);
   if (!r.ok) throw new Error(`ConfigureServer on ${host} failed: ${r.status} ${r.statusMessage}`);
 }

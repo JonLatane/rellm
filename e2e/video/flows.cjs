@@ -56,7 +56,7 @@ async function createAccount(h, { username, password = PASSWORD, host }) {
   if (host) await h.type("#account-form-server", host);
   await h.type("#account-form-username", username);
   await h.click(h.page.getByRole("button", { name: "Create Account", exact: true }));
-  await h.click(h.page.getByRole("button", { name: "Accept and Continue" }), { timeout: 30000 });
+  await acceptPolicies(h);
   await h.type("#account-form-password", password);
   await h.page.locator("#account-form-password").press("Enter");
   await h.page.locator(".account-row-username", { hasText: username }).first().waitFor({ state: "attached", timeout: 45000 });
@@ -77,6 +77,29 @@ async function enableMainServerSwitching(h) {
 async function tapServer(h, host) {
   await openAccountsPanel(h);
   await h.click(h.page.locator(".server-chip", { hasText: host }).locator(".server-chip-top"), { after: 3000 });
+}
+
+/**
+ * The dialog that shows the server's description and privacy/media policies before an account is created: "Accept and
+ * Continue" stays disabled until its body has been scrolled to the bottom ("Please scroll down to read the rest first"), so
+ * scroll it the way a reader would (mouse wheel, for the video), then accept.
+ */
+async function acceptPolicies(h) {
+  const body = h.page.locator("#create-account-modal-body");
+  await body.waitFor({ state: "visible", timeout: 30000 });
+  const accept = h.page.getByRole("button", { name: "Accept and Continue" });
+  const box = await body.boundingBox();
+  if (box) await h.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 10 });
+  await h.pause(1500); // time to see the policy
+  for (let i = 0; i < 80 && (await accept.isDisabled()); i++) {
+    await h.page.mouse.wheel(0, 200);
+    await h.pause(300);
+  }
+  if (await accept.isDisabled()) { // the wheel didn't get there (e.g. touch emulation): jump to the bottom
+    await body.evaluate((e) => { e.scrollTop = e.scrollHeight; });
+    await h.pause(500);
+  }
+  await h.click(accept, { timeout: 15000 });
 }
 
 const accountRow = (h, username) => h.page.locator(".account-row-main", { hasText: username }).first();

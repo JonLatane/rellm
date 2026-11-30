@@ -39,11 +39,28 @@ async function prepareCiServer() {
 }
 
 /**
+ * Rehearsing against a second local e2e server instead of a live one (E2E_SIM_REMOTE_HOST=127.0.0.3): give it what a real
+ * server has that matters to the flow -- a long privacy policy, whose dialog must be scrolled to the bottom before an account
+ * can be created.
+ */
+async function prepareLocalStandIn(host) {
+  const databaseUrl = (process.env.E2E_DATABASE_URLS || "").split(",")[1];
+  const token = await grpc.createAccount(host, ADMIN).catch(async () => {
+    const r = await grpc.login(host, ADMIN);
+    return grpc.text(grpc.decode(r.fields.get(2)[0]), 1);
+  });
+  if (databaseUrl) grantAdmin(databaseUrl, ADMIN);
+  const policy = Array.from({ length: 30 }, (_, i) => `Policy paragraph ${i + 1}: be excellent to each other.`).join("\n\n");
+  await grpc.brandServer(host, token, { name: "Stand-in remote", primary: 0xff0f766e, navigation: 0xff94a3b8, privacyPolicy: policy });
+}
+
+/**
  * `id` names the video (`<id>-<viewport>-<theme>.webm`), `remote` is the live server's host. `tourLabel` says what its
  * navigation is called in the captions (the Rellm.org theme turns the top bar into a side navigation on wide screens).
  */
 async function runSimulation({ id, remote: REMOTE, tourLabel = "top navigation" }) {
   await prepareCiServer();
+  if (/^127\./.test(REMOTE)) await prepareLocalStandIn(REMOTE);
   const { page, h, finish, pageErrors } = await startRecording({ name: `${id}-${VIEWPORT}-${THEME}`, viewport: VIEWPORT, theme: THEME, outDir: OUT_DIR });
   const { step, failures } = stepRunner(h, { soft: true });
 
