@@ -12,6 +12,7 @@ const varint = (n) => {
 };
 const str = (field, s) => { const b = Buffer.from(s, "utf8"); return Buffer.concat([varint((field << 3) | 2), varint(b.length), b]); };
 const enumField = (field, n) => Buffer.concat([varint(field << 3), varint(n)]);
+const varintField = (field, n) => Buffer.concat([varint(field << 3), varint(n)]);
 const bytesField = (field, buf) => Buffer.concat([varint((field << 3) | 2), varint(buf.length), buf]);
 
 /** Decodes one message level into Map<field, Buffer[] | number[]> (length-delimited -> Buffer, varint -> number). */
@@ -53,7 +54,7 @@ async function call(host, rpc, message = Buffer.alloc(0), accessToken) {
       }
     } else data = chunk;
   }
-  return { ok: (status ?? "0") === "0" && res.ok, status, statusMessage, fields: data ? decode(data) : new Map() };
+  return { ok: (status ?? "0") === "0" && res.ok, status, statusMessage, fields: data ? decode(data) : new Map(), raw: data || Buffer.alloc(0) };
 }
 
 // ---- RPC helpers -----------------------------------------------------------------------------------------------
@@ -78,4 +79,18 @@ async function postTitles(host, accessToken) {
   return (r.fields.get(1) || []).map((p) => text(decode(p), 4)).sort();
 }
 
-module.exports = { PASSWORD, GRPC_PORT, call, decode, text, version, createAccount, login, createPost, postTitles };
+/**
+ * Gives a server a name and colors (ARGB `uint32`s) as its admin. `ConfigureServer` replaces the whole configuration, so
+ * this fetches the current one and *appends* a `server_info` (field 1) holding just the new values: protobuf merges a
+ * repeated embedded message into the earlier one field by field, so everything else stays as it was.
+ */
+async function brandServer(host, adminToken, { name, primary, navigation, privacyPolicy }) {
+  const current = await call(host, "GetServerConfiguration", Buffer.alloc(0), adminToken);
+  if (!current.ok) throw new Error(`GetServerConfiguration on ${host} failed: ${current.status} ${current.statusMessage}`);
+  const colors = Buffer.concat([varintField(1, primary), varintField(2, navigation)]);
+  const serverInfo = Buffer.concat([str(1, name), ...(privacyPolicy ? [str(4, privacyPolicy)] : []), bytesField(7, colors)]);
+  const r = await call(host, "ConfigureServer", Buffer.concat([current.raw, bytesField(1, serverInfo)]), adminToken);
+  if (!r.ok) throw new Error(`ConfigureServer on ${host} failed: ${r.status} ${r.statusMessage}`);
+}
+
+module.exports = { PASSWORD, GRPC_PORT, call, decode, text, version, createAccount, login, createPost, postTitles, brandServer };

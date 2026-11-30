@@ -76,6 +76,31 @@
   flex: 0 0 auto;
 }
 
+/* Phone width: two rows instead of one. The header's DOM order is tabs, then identity; `column-reverse` puts the identity row
+   (visibility picker, "Editing/Posting as", account) on top, right-aligned, and the Text/Split/Markdown tabs on their own row
+   below it, left-aligned -- side by side they had to squeeze each other ("Pre…", a clipped account name). */
+@media (max-width: 639px) {
+  .markdown-panel-header {
+    flex-direction: column-reverse;
+    align-items: stretch;
+    gap: 0.4rem;
+  }
+
+  .markdown-panel-identity {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    row-gap: 0.25rem;
+  }
+
+  /* (Under `.markdown-panel-header` for specificity: the slider's own base rule, further down, sets `flex: 0 1 150px`, which in a
+     column would be its *height*.) */
+  .markdown-panel-header .markdown-panel-mode-slider {
+    align-self: flex-start;
+    flex: 0 0 auto;
+    width: min(240px, 100%);
+  }
+}
+
 /* Visibility picker, then the "Editing/Posting as" account row, grouped at the header's right. */
 .markdown-panel-identity {
   display: flex;

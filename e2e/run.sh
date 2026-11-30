@@ -10,6 +10,11 @@
 #   E2E_SKIP_BUILD=1     reuse backend/target/debug/rellm
 #   E2E_HOST_BASE=2     last octet of the first server's loopback address (default 2; 1 puts a server on "localhost", the Elm origin)
 #   E2E_BINARY=path      run this prebuilt rellm binary (implies no build; CI passes the release binary from build_rust_binaries)
+#   E2E_VIDEO_SCENARIO=pure_ci|jonlineio_sim|rellmorg_sim   instead of the checks, record a video of that scenario (e2e/video/<scenario>.cjs)
+#                        in a browser. Needs the Elm build; also E2E_VIDEO_VIEWPORT=phone|desktop|wide,
+#                        E2E_VIDEO_THEME=light|dark and E2E_VIDEO_DIR (default e2e-videos).
+#                        Everything else about booting is shared, so the video jobs run the very same servers as the test.
+#   E2E_DATABASE_URL_BASE  Postgres URL prefix of the e2e databases (default postgres://localhost)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -30,12 +35,14 @@ RELLM_BIN="${E2E_BINARY:-./target/debug/rellm}"
 [ -n "${E2E_SKIP_BUILD:-}" ] || [ -n "${E2E_BINARY:-}" ] || cargo build --bin rellm
 
 SERVER_HOSTS=()
+DATABASE_URLS=()
 for ((i = 0; i < SERVERS; i++)); do
   letter="$(printf "\\$(printf '%03o' $((97 + i)))")"
   host="127.0.0.$((i + ${E2E_HOST_BASE:-2}))"
   SERVER_HOSTS+=("$host")
+  DATABASE_URLS+=("${E2E_DATABASE_URL_BASE:-postgres://localhost}/rellm_e2e_${letter}")
   # Per-server settings override whatever backend/.env says (dotenv never overrides the real environment).
-  DATABASE_URL="postgres://localhost/rellm_e2e_${letter}" \
+  DATABASE_URL="${DATABASE_URLS[$i]}" \
   OBJECT_STORAGE_BUCKET="rellm-e2e-${letter}" \
   RELLM_BIND_ADDRESS="$host" \
     "$RELLM_BIN" --no-internal-server >"$LOGS/server_${letter}.log" 2>&1 &
@@ -56,6 +63,27 @@ done
 # silently fall back to their default host list).
 export HOSTS="$(IFS=,; echo "${SERVER_HOSTS[*]}")"
 status=0
+
+# Video mode (see the header): record a scenario instead of running the checks below.
+if [ -n "${E2E_VIDEO_SCENARIO:-}" ]; then
+  # Same Elm build option as the checks below (E2E_BUILD_ELM=1 builds first; E2E_ELM_BUILD_CMD overrides the command).
+  if [ -n "${E2E_BUILD_ELM:-}" ]; then
+    (cd "$ROOT" && eval "${E2E_ELM_BUILD_CMD:-make -C frontends/elm-spa build}") || { echo "the Elm build failed" >&2; exit 1; }
+  fi
+  [ -f "$ROOT/frontends/elm-spa/public/dist/elm.js" ] || { echo "no Elm build at frontends/elm-spa/public/dist (set E2E_BUILD_ELM=1)" >&2; exit 1; }
+  # The SPA is served from the *first server's* address, so that server is the page's own ("main") server -- the way a
+  # real server serves its frontend -- and the scenario starts on it.
+  ELM_PORT="${E2E_ELM_PORT:-1234}"
+  SERVE_HOST="${SERVER_HOSTS[0]}" node "$ROOT/.claude/skills/elm-sandbox/serve.cjs" "$ELM_PORT" >"$LOGS/elm_static.log" 2>&1 &
+  PIDS+=("$!")
+  sleep 1
+  echo "== video: ${E2E_VIDEO_SCENARIO} (${E2E_VIDEO_VIEWPORT:-desktop}), SPA at http://${SERVER_HOSTS[0]}:$ELM_PORT"
+  ELM_URL="http://${SERVER_HOSTS[0]}:$ELM_PORT" E2E_DATABASE_URLS="$(IFS=,; echo "${DATABASE_URLS[*]}")" \
+    node "$ROOT/e2e/video/${E2E_VIDEO_SCENARIO}.cjs" || status=$?
+  [ "$status" -eq 0 ] || { echo "--- server logs (tail, backtraces left out) ---" >&2; for f in "$LOGS"/server_*.log; do echo "== $f" >&2; grep -v "^ *[0-9]*: \|^ *at " "$f" | tail -n 15 >&2; done; }
+  exit "$status"
+fi
+
 echo "== backend: independent servers over gRPC-web"
 node "$ROOT/e2e/multi_server.cjs" || status=$?
 
@@ -80,5 +108,5 @@ else
   fi
 fi
 
-[ "$status" -eq 0 ] || { echo "--- server logs (tail) ---" >&2; for f in "$LOGS"/server_*.log; do echo "== $f" >&2; tail -n 15 "$f" >&2; done; }
+[ "$status" -eq 0 ] || { echo "--- server logs (tail, backtraces left out) ---" >&2; for f in "$LOGS"/server_*.log; do echo "== $f" >&2; grep -v "^ *[0-9]*: \|^ *at " "$f" | tail -n 15 >&2; done; }
 exit "$status"

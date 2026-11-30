@@ -126,10 +126,8 @@ fn delete_cascades_events_posts_media_and_sync_config() {
             },
         );
 
-        // An Event (with one Occasion) -- DeleteEvent only removes the `events`/
-        // `occasions` rows, not their container Posts (PostContext::Event/Occasion),
-        // so those survive as orphaned rows once the user's own row (and thus the `ON DELETE SET
-        // NULL` FK) is gone.
+        // An Event (with one Occasion) -- DeleteEvent removes the `events`/
+        // `occasions` rows and soft-deletes their container Posts (PostContext::Event/Occasion).
         let (event, event_post) = create_event(
             conn,
             &user,
@@ -200,12 +198,11 @@ fn delete_cascades_events_posts_media_and_sync_config() {
             .unwrap();
         assert_eq!(remaining_occasions, 0);
 
-        // DeleteEvent doesn't scrub the Event/Occasion's own container Posts -- they survive
-        // as orphaned rows (ownership severed only by the `users` row's own FK cascade), unlike
-        // Post/Reply above. Documented here since it's the one asymmetry in the cascade.
+        // DeleteEvent soft-deletes the Event/Occasion's own container Posts the same way DeletePost
+        // does: the rows survive, anonymous and without any text.
         let event_post_after = models::get_post(event_post.id, conn).unwrap();
         assert_eq!(event_post_after.user_id, None);
-        assert!(event_post_after.title.is_some());
+        assert!(event_post_after.title.is_none() && event_post_after.content.is_none());
         let occasion_post_after = models::get_post(occasion_post.id, conn).unwrap();
         assert_eq!(occasion_post_after.user_id, None);
 

@@ -823,6 +823,193 @@ jobs:
           E2E_BINARY: ./target/release/rellm
         run: ./e2e/run.sh
 
+  # Videos of the end-to-end run (e2e/README.md, "Videos"): the same servers and Elm build as test_e2e, but a browser
+  # session is *recorded* while a scenario drives the real UI -- "Pure CI" (two branded servers, profiles, posts, events,
+  # comments, tags) and "Jonline.io Simulation" (one CI server plus the real Jonline.io), each at a phone and a small
+  # desktop size: four videos. A separate job (and four parallel matrix legs) so test_e2e -- the actual gate on
+  # deploys -- takes no longer; only the GitHub release waits for these, to link the videos. The Jonline.io legs
+  # are best-effort (`continue-on-error`): they talk to a live server whose protocol version differs from the build under
+  # test, so they can fail without blocking the release -- the video of how far they got is published either way.
+  # Only on main and on the branch that introduced them, so a PR's videos can be reviewed before merging.
+  e2e_videos:
+    name: "E2E Video: ${{ matrix.title }} (${{ matrix.viewport }}, ${{ matrix.theme }})"
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/claude/e2e-video-recording-ci-hkptzr' || github.head_ref == 'claude/e2e-video-recording-ci-hkptzr'
+    runs-on: ubuntu-26.04
+    continue-on-error: ${{ matrix.best_effort }}
+    needs:
+      - build_rust_binaries
+      - build_elm_ui
+    # actions: read -- the PR report lists this run's jobs/artifacts; pull-requests: write -- it edits the PR description.
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+    strategy:
+      fail-fast: false
+      matrix:
+        # One parallel job per video, grouped by scenario (Pure CI, Jonline.io Simulation, Rellm.org Simulation): phone and
+        # desktop -- and `wide`, 1440x810, which shows the Rellm.org theme's side navigation, for Rellm.org only -- each in
+        # light and dark: 4 + 4 + 6 = 14. The `include`s add each scenario's title/server count/best-effort flag.
+        scenario: [pure_ci, jonlineio_sim, rellmorg_sim]
+        viewport: [phone, desktop, wide]
+        theme: [light, dark]
+        exclude:
+          - { scenario: pure_ci, viewport: wide }
+          - { scenario: jonlineio_sim, viewport: wide }
+        include:
+          - { scenario: pure_ci, title: "Pure CI", servers: 2, best_effort: false }
+          - { scenario: jonlineio_sim, title: "Jonline.io Simulation", servers: 1, best_effort: true }
+          - { scenario: rellmorg_sim, title: "Rellm.org Simulation", servers: 1, best_effort: true }
+    services:
+      postgres:
+        image: postgres:17.6
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      # psql/createdb (backend/Makefile's local_e2e_db_create, and the scenarios' admin grant) read these.
+      PGHOST: localhost
+      PGUSER: postgres
+      OBJECT_STORAGE_ENDPOINT: http://localhost:9000
+      OBJECT_STORAGE_REGION: ""
+      OBJECT_STORAGE_ACCESS_KEY: ROOTNAME
+      OBJECT_STORAGE_SECRET_KEY: CHANGEME123
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22.x
+
+      - name: Download rust-binaries
+        uses: actions/download-artifact@v7
+        with:
+          name: rust-binaries
+          path: ${{ runner.temp }}/rust-binaries
+      - name: Unpack Rust binaries
+        run: |
+          mkdir -p backend/target/release
+          tar -xf "$RUNNER_TEMP/rust-binaries/rust-binaries.tar" -C backend/target/release
+      - name: Download elm-web-build
+        uses: actions/download-artifact@v7
+        with:
+          name: elm-web-build
+          path: frontends/elm-spa/public
+
+      - name: Start Object Storage
+        run: |
+          docker run -d -p 9000:9000 --name rellm-e2e-object-storage \
+            -e "MINIO_ROOT_USER=${OBJECT_STORAGE_ACCESS_KEY}" -e "MINIO_ROOT_PASSWORD=${OBJECT_STORAGE_SECRET_KEY}" \
+            pgsty/silo:latest server /data
+          for i in $(seq 1 30); do
+            curl -sf "${OBJECT_STORAGE_ENDPOINT}/minio/health/live" >/dev/null && exit 0
+            sleep 1
+          done
+          echo "Object storage failed to become healthy in time" >&2
+          docker logs rellm-e2e-object-storage
+          exit 1
+
+      - name: Create e2e databases and buckets
+        run: |
+          cp backend/.env-example backend/.env
+          make -C backend local_e2e_db_create local_e2e_buckets_create
+
+      - name: Allow binding port 80
+        run: sudo sysctl -w net.ipv4.ip_unprivileged_port_start=0
+
+      - name: Install Playwright
+        run: |
+          cd e2e
+          npm install --no-save --no-package-lock playwright
+          npx playwright install --with-deps chromium
+
+      # Records the video, uploads it as its own artifact (also when the scenario failed: how far it got is the most useful
+      # thing to look at) and, on a pull request, adds its link to the PR description.
+      - uses: ./.github/actions/record-e2e-video
+        with:
+          scenario: ${{ matrix.scenario }}
+          title: ${{ matrix.title }}
+          servers: ${{ matrix.servers }}
+          viewport: ${{ matrix.viewport }}
+          theme: ${{ matrix.theme }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          pr-number: ${{ github.event.pull_request.number }}
+
+  # Once every video job has finished: animated previews of each video (time-lapse GIFs, kept on the e2e-video-previews
+  # branch so the PR description can embed them -- artifacts can't be embedded) and the final PR description update.
+  e2e_video_report:
+    name: "E2E Videos: PR report"
+    if: always() && github.event_name == 'pull_request' && github.head_ref == 'claude/e2e-video-recording-ci-hkptzr'
+    runs-on: ubuntu-26.04
+    needs:
+      - e2e_videos
+    permissions:
+      contents: write # pushes the e2e-video-previews branch
+      actions: read
+      pull-requests: write
+    concurrency:
+      group: e2e-video-report-${{ github.head_ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          pattern: e2e-video-*
+          path: e2e-videos
+      - name: Make previews
+        id: previews
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          mkdir -p e2e-videos previews
+          sudo apt-get install -y -qq ffmpeg >/dev/null
+          # 8x time-lapse at 4 fps, scaled by video size, 64-color palette: ~1-3 MB each.
+          for dir in e2e-videos/*/; do
+            id="$(basename "$dir")"
+            video="$(find "$dir" -name '*.webm' -print -quit)"
+            [ -n "$video" ] || continue
+            case "$id" in *-phone-*) width=260;; *-wide-*) width=560;; *) width=500;; esac
+            ffmpeg -v error -y -i "$video" \
+              -vf "setpts=PTS/8,fps=4,scale=${width}:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=64[p];[b][p]paletteuse" \
+              "previews/${id}.gif" || echo "no preview for $id"
+          done
+          ls -la previews
+          # Publish: one root commit holding every PR's previews (other PRs' folders are kept), force-pushed.
+          repo_url="https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git clone --quiet --depth 1 --branch e2e-video-previews "$repo_url" preview-repo 2>/dev/null || git init --quiet preview-repo
+          cd preview-repo
+          git checkout --quiet --orphan publish
+          rm -rf "pr-${PR_NUMBER}"; mkdir -p "pr-${PR_NUMBER}"
+          cp ../previews/*.gif "pr-${PR_NUMBER}/"
+          git add -A
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit --quiet -m "E2E video previews for PR #${PR_NUMBER} (run ${GITHUB_RUN_ID})"
+          git push --quiet --force "$repo_url" HEAD:refs/heads/e2e-video-previews
+          cd ..
+          # artifact name -> preview URL, for the report
+          node -e '
+            const fs = require("fs");
+            const map = {};
+            for (const f of fs.readdirSync("previews")) {
+              const id = f.replace(/\.gif$/, "");
+              map[id] = `https://github.com/${process.env.GITHUB_REPOSITORY}/blob/e2e-video-previews/pr-${process.env.PR_NUMBER}/${f}?raw=true&v=${process.env.GITHUB_RUN_ID}`;
+            }
+            fs.writeFileSync("previews.json", JSON.stringify(map));
+          '
+      - name: Update the PR description
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          E2E_PREVIEWS_JSON: ${{ github.workspace }}/previews.json
+        run: node .github/workflows/scripts/e2e_video_report.cjs
+
   push_server:
     name: "DockerHub: Server"
     if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/experiments/elm-spa'
@@ -893,6 +1080,7 @@ jobs:
           mv backend/target/release/calculate_server_media_usage backend/target/release/calculate_server_media_usage__server_release &&
           mv backend/target/release/calculate_server_object_storage_usage backend/target/release/calculate_server_object_storage_usage__server_release &&
           mv backend/target/release/set_permission backend/target/release/set_permission__server_release &&
+          mv backend/target/release/ci_cleanup backend/target/release/ci_cleanup__server_release &&
           mv backend/target/release/free_all_cluster_resources backend/target/release/free_all_cluster_resources__server_release &&
           mv backend/target/release/to_db_id backend/target/release/to_db_id__server_release &&
           mv backend/target/release/to_proto_id backend/target/release/to_proto_id__server_release &&
@@ -1148,6 +1336,7 @@ jobs:
       - test_consistency
       - test_rust_binaries
       - test_e2e
+      - e2e_videos # the release links the videos it records (the best-effort Jonline.io legs finish "successfully" even when they fail)
       - test_flutter_ui
       - test_tamagui_ui
     steps:
@@ -1191,12 +1380,56 @@ jobs:
         run: |
           printf 'The string is: \n%s\n' "$CI_CHANGELOG"
 
+      # The four end-to-end videos (e2e_videos): attached to the release as assets, and listed in its body with links.
+      - name: Download E2E videos
+        uses: actions/download-artifact@v7
+        with:
+          pattern: e2e-video-*
+          path: e2e-videos
+      - name: List E2E videos
+        id: videos
+        env:
+          RELEASE_URL: https://github.com/${{ github.repository }}/releases/download/v${{ steps.vars.outputs.full_version }}
+          RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          mkdir -p e2e-videos # (absent when no video job ran at all)
+          delimiter="$(openssl rand -hex 32)"
+          {
+            echo "videos_md<<${delimiter}"
+            echo "| Video | Size | ☀️ Light | 🌙 Dark |"
+            echo "| --- | --- | --- | --- |"
+            # <file prefix>|<title>|<sizes>   (file names: <prefix>-<size>-<theme>.webm, see e2e/video/)
+            for scenario in "pure-ci|Pure CI|phone desktop" \
+                            "jonlineio-sim|Jonline.io Simulation (best-effort: runs against the live Jonline.io)|phone desktop" \
+                            "rellmorg-sim|Rellm.org Simulation (best-effort: runs against the live Rellm.org; wide shows its side navigation)|phone desktop wide"; do
+              IFS='|' read -r name title viewports <<< "$scenario"
+              for viewport in $viewports; do
+                row="| ${title} | ${viewport} |"
+                for theme in light dark; do
+                  file="${name}-${viewport}-${theme}.webm"
+                  if [ -n "$(find e2e-videos -name "$file" -print -quit)" ]; then
+                    row="${row} [${file}](${RELEASE_URL}/${file}) |"
+                  else
+                    row="${row} _not produced_ |"
+                  fi
+                done
+                echo "$row"
+              done
+            done
+            echo ""
+            echo "The same videos are also build artifacts of [this workflow run](${RUN_URL}#artifacts)."
+            echo "${delimiter}"
+          } >> "$GITHUB_OUTPUT"
+          find e2e-videos -type f | sort
+
       - name: Create release v${{ steps.vars.outputs.full_version }}
         uses: ncipollo/release-action@v1
         with:
           name: "v${{ steps.vars.outputs.full_version }} (CI/CD)"
           tag: "v${{ steps.vars.outputs.full_version }}"
           makeLatest: true
+          artifacts: "e2e-videos/*/*.webm"
+          artifactErrorsFailBuild: false
           body: |-
             # Rellm CI/CD Release
 
@@ -1247,6 +1480,12 @@ jobs:
             | [BullCity.Social ![BullCity.Social](https://BullCity.Social/info_shield?56fdas586)](https://BullCity.Social/) | [About](https://BullCity.Social/about), [Protocol Docs](https://BullCity.Social/docs/protocol/) | Production  |
             | [ATO.Band ![ATO.Band](https://ATO.Band/info_shield?56fdas586)](https://ATO.Band/)     | [About](https://OakCity.Social/about), [Protocol Docs](https://OakCity.Social/docs/protocol/)   | Production  |
             | [Jonline.io ![Jonline.io](https://jonline.io/info_shield?56fdas586)](https://jonline.io)                      | [About](https://jonline.io/about), [Protocol Docs](https://rellm.org/docs/protocol/)           | Development |
+
+            ## End-to-end videos
+
+            Screen recordings of the end-to-end run's browser sessions (real servers, the real Elm UI), at phone and small-desktop sizes (plus a wide one for Rellm.org's side navigation), in light and dark mode:
+
+            ${{ steps.videos.outputs.videos_md }}
 
             ## Changelog
 
@@ -1320,7 +1559,7 @@ jobs:
           for bin in rellm disable_cdn_grpc delete_expired_tokens delete_unowned_media \
                      sync_sources update_user_counts generate_embeddings convert_media_sizes renew_market_subscriptions generate_link_preview_images regenerate_link_preview_images_for_post delete_link_preview_images \
                      calculate_server_media_usage calculate_server_object_storage_usage \
-                     set_permission free_all_cluster_resources to_db_id to_proto_id; do
+                     set_permission ci_cleanup free_all_cluster_resources to_db_id to_proto_id; do
             cp "backend/target/release/${bin}" "$PKG/${bin}"
             chmod +x "$PKG/${bin}"
           done
@@ -1541,7 +1780,7 @@ jobs:
             for bin in rellm disable_cdn_grpc delete_expired_tokens delete_unowned_media \
                        sync_sources update_user_counts generate_embeddings convert_media_sizes renew_market_subscriptions generate_link_preview_images regenerate_link_preview_images_for_post delete_link_preview_images \
                        calculate_server_media_usage calculate_server_object_storage_usage \
-                       set_permission free_all_cluster_resources to_db_id to_proto_id; do
+                       set_permission ci_cleanup free_all_cluster_resources to_db_id to_proto_id; do
               cp "${src}/${bin}" "$PKG/${bin}-${arch}"
               chmod +x "$PKG/${bin}-${arch}"
             done

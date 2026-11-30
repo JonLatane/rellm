@@ -35,6 +35,8 @@ pub use contact_methods::*;
 
 pub mod contact_integrations_status;
 
+pub mod ci_cleanup;
+
 mod users;
 pub use users::*;
 

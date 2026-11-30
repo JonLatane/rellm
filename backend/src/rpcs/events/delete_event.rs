@@ -6,7 +6,7 @@ use crate::{
     models::{self, get_event},
     protos::*,
     rpcs::validate_permission,
-    schema::{events, posts},
+    schema::{events, occasions, post_tags, posts},
 };
 
 use super::event_permissions::event_post_id;
@@ -36,8 +36,32 @@ pub fn delete_event(
 
     let transaction_result: Result<(), diesel::result::Error> = conn
         .transaction::<(), diesel::result::Error, _>(|conn| {
+            // The occasions' own posts, read before the `events` row (and with it the `occasions` rows) goes.
+            let mut container_post_ids: Vec<i64> = occasions::table
+                .filter(occasions::event_id.eq(event.post_id))
+                .select(occasions::post_id)
+                .load(conn)?;
+            container_post_ids.push(event.post_id);
+
             diesel::delete(events::table)
                 .filter(events::post_id.eq(event.post_id))
+                .execute(conn)?;
+
+            // The event's and its occasions' container posts keep their rows (ids, and replies hang off them) but are
+            // soft-deleted exactly as `DeletePost` does it: anonymous, with no title, text, link or media, and no tags (the
+            // tags' foreign-key cleanup only runs when a row goes). Takes the post-row locks before touching `post_tags`,
+            // the same order `logic::tags::set_post_tags` uses, so a delete and a tag edit wait for each other.
+            posts::table.select(posts::id).filter(posts::id.eq_any(&container_post_ids)).for_update().load::<i64>(conn)?;
+            diesel::delete(post_tags::table.filter(post_tags::post_id.eq_any(&container_post_ids))).execute(conn)?;
+            diesel::update(posts::table.filter(posts::id.eq_any(&container_post_ids)))
+                .set((
+                    posts::user_id.eq(None::<i64>),
+                    posts::title.eq(None::<String>),
+                    posts::content.eq(None::<String>),
+                    posts::link.eq(None::<String>),
+                    posts::media.eq(Vec::<Option<i64>>::new()),
+                    posts::updated_at.eq(Some(std::time::SystemTime::now())),
+                ))
                 .execute(conn)?;
 
             if let Some(owner_id) = event_owner_id {

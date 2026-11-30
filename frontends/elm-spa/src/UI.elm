@@ -4834,6 +4834,9 @@ deleteConfirmationModal shared =
                             , "Delete"
                             )
 
+                        Shared.DeleteFailed failedHeading failedMessage ->
+                            ( failedHeading, failedMessage, "OK" )
+
                         Shared.ConfirmEmailDelete contactMethod _ ->
                             ( "Delete Email Address?"
                             , "Delete your email address ("
@@ -4855,9 +4858,15 @@ deleteConfirmationModal shared =
                 , bodyAttrs = []
                 , body = [ p [ class "confirm-delete-message" ] [ text message ] ]
                 , buttons =
-                    [ button [ onClick Shared.CancelDelete ] [ text "Cancel" ]
-                    , button [ onClick Shared.ConfirmDelete, class "confirm-delete-button" ] [ text deleteButtonText ]
-                    ]
+                    case confirmation of
+                        -- A failure notice, not a question: just "OK".
+                        Shared.DeleteFailed _ _ ->
+                            [ button [ onClick Shared.CancelDelete, class "confirm-delete-ok-button" ] [ text deleteButtonText ] ]
+
+                        _ ->
+                            [ button [ onClick Shared.CancelDelete ] [ text "Cancel" ]
+                            , button [ onClick Shared.ConfirmDelete, class "confirm-delete-button" ] [ text deleteButtonText ]
+                            ]
                 }
 
 

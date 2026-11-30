@@ -49,6 +49,8 @@ JOBS=(
   "calculate_server_media_usage 30 180"
   "generate_embeddings 35 300"
   "calculate_server_object_storage_usage random 14400"
+  # Deletes the e2e simulation videos' leftover throwaway users (default: older than 30 minutes -- see bin/ci_cleanup.rs).
+  "ci_cleanup random 1800"
 )
 
 cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"

@@ -364,7 +364,7 @@ pub fn server_embedder(spec: &'static ModelSpec) -> Option<Arc<Mutex<BoxedEmbedd
                 }
                 Ok(_) => log::info!("Semantic search was turned off or the model changed while connecting; dropping the connection."),
                 Err(e) => {
-                    log::error!("Couldn't reach the embedding service; search stays full-text only: {:?}", crate::logic::log_redaction::safe_error(&e));
+                    log::warn!("Couldn't reach the embedding service; search stays full-text only: {}", crate::logic::log_redaction::safe_error_line(&e));
                     *LAST_LOAD_FAILURE.lock().unwrap() = Some((spec.id, Instant::now()));
                 }
             }
@@ -394,7 +394,8 @@ pub fn unload_server_embedder() {
 /// is a deployment mistake, since a server never loads a model of its own.
 pub fn apply_semantic_search_setting(conn: &mut PgPooledConnection) {
     match search_configuration(conn) {
-        (true, _) if !embedding_service_configured() => log::error!("{}", EMBEDDING_SERVICE_NEEDED),
+        // Not an error: the server is fine, search is plain Postgres full-text (a deployment that wants semantic search sets this up).
+        (true, _) if !embedding_service_configured() => log::warn!("{} -- until then search is full-text only.", EMBEDDING_SERVICE_NEEDED),
         (true, spec) => {
             let _ = server_embedder(spec);
         }
@@ -499,7 +500,7 @@ fn embed_search_query(embedder: &Arc<Mutex<BoxedEmbedder>>, text: &str) -> Optio
     let waited = started.elapsed();
     let result = embedder
         .embed_query(text)
-        .map_err(|e| log::error!("Couldn't embed search query: {:?}", crate::logic::log_redaction::safe_error(&e)))
+        .map_err(|e| log::warn!("Couldn't embed a search query (using full-text results only): {}", crate::logic::log_redaction::safe_error_line(&e)))
         .ok();
     search_timing::record_with(search_timing::Stage::Embed, started, format!("{}ms of it waiting for this server's embedder", waited.as_millis()));
     result

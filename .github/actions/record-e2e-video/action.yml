@@ -1,0 +1,70 @@
+name: Record an E2E video
+description: >-
+  Boots the e2e servers, records one scenario at one size and color theme (e2e/video/), uploads the video as
+  its own build artifact and, on a pull request, adds its link to the PR description. Used by the e2e_videos job in
+  server_ci_cd.yml (which has already unpacked the Rust binaries and Elm build and started Postgres and object storage).
+inputs:
+  scenario:
+    description: pure_ci, jonlineio_sim or rellmorg_sim
+    required: true
+  viewport:
+    description: phone, desktop or wide
+    required: true
+  theme:
+    description: light or dark
+    required: true
+  servers:
+    description: How many e2e servers to boot
+    required: true
+  title:
+    description: The scenario's display title (for the job summary)
+    required: true
+  github-token:
+    description: Token for the PR description update
+    required: true
+  pr-number:
+    description: Pull request number (empty outside pull requests)
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: Record ${{ inputs.title }} (${{ inputs.viewport }}, ${{ inputs.theme }})
+      shell: bash
+      env:
+        E2E_BINARY: ./target/release/rellm
+        E2E_SERVERS: ${{ inputs.servers }}
+        E2E_VIDEO_SCENARIO: ${{ inputs.scenario }}
+        E2E_VIDEO_VIEWPORT: ${{ inputs.viewport }}
+        E2E_VIDEO_THEME: ${{ inputs.theme }}
+        E2E_VIDEO_DIR: ${{ github.workspace }}/e2e-videos/${{ inputs.scenario }}-${{ inputs.viewport }}-${{ inputs.theme }}
+      run: ./e2e/run.sh
+
+    # Even when the scenario failed: the video of how far it got is the most useful thing to look at.
+    - name: Upload video
+      id: upload
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: e2e-video-${{ inputs.scenario }}-${{ inputs.viewport }}-${{ inputs.theme }}
+        path: e2e-videos/${{ inputs.scenario }}-${{ inputs.viewport }}-${{ inputs.theme }}/
+        if-no-files-found: warn
+        compression-level: 0 # .webm is compressed already
+        retention-days: 30
+
+    - name: Link the video in the job summary
+      if: always() && steps.upload.outputs.artifact-url != ''
+      shell: bash
+      run: |
+        echo "- 🎥 ${{ inputs.title }} (${{ inputs.viewport }}, ${{ inputs.theme }}): [video artifact](${{ steps.upload.outputs.artifact-url }})" >> "$GITHUB_STEP_SUMMARY"
+
+    # The block is rebuilt from the run's jobs and artifacts each time, so concurrent jobs just correct each other (and
+    # e2e_video_report has the last word).
+    - name: Update the PR description
+      if: always() && inputs.pr-number != ''
+      shell: bash
+      continue-on-error: true
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        PR_NUMBER: ${{ inputs.pr-number }}
+      run: node .github/workflows/scripts/e2e_video_report.cjs

@@ -2,8 +2,8 @@
 //! `delete_event_clears_event_and_occasion_counts` in `user_counts_tests` already covers
 //! the author's own counts; this file covers permissions plus the actual row-level effect: the
 //! `events` row (and its `occasions`, via `ON DELETE CASCADE`) are removed outright, but
-//! the container `Post`(s) are left behind untouched (see `delete_user_tests`' cascade spec for
-//! why that matters for `DeleteUser`).
+//! the container `Post`(s) are soft-deleted exactly as `DeletePost` does it (anonymous, no
+//! title/content/link/media, no tags), so nothing a deleted event said stays in the database.
 
 use diesel::prelude::*;
 use tonic::Code;
@@ -16,7 +16,7 @@ use crate::schema::{occasions, events};
 use crate::tests::factories::*;
 
 #[test]
-fn self_delete_removes_the_event_and_occasions_but_not_the_posts() {
+fn self_delete_removes_the_event_and_occasions_and_soft_deletes_their_posts() {
     let mut conn = test_conn();
     conn.test_transaction::<_, tonic::Status, _>(|conn| {
         let author = create_user(conn, "det_self");
@@ -57,12 +57,13 @@ fn self_delete_removes_the_event_and_occasions_but_not_the_posts() {
             .unwrap();
         assert_eq!(remaining_occasions, 0, "occasions cascade with their event");
 
-        // The container Posts are untouched -- delete_event doesn't scrub them.
+        // The container Posts stay as rows, soft-deleted like `DeletePost` leaves a post: no author, no text.
         let event_post_after = models::get_post(event_post.id, conn).unwrap();
-        assert_eq!(event_post_after.user_id, Some(author.id));
-        assert!(event_post_after.title.is_some());
+        assert_eq!(event_post_after.user_id, None);
+        assert!(event_post_after.title.is_none() && event_post_after.content.is_none() && event_post_after.link.is_none());
+        assert!(event_post_after.media.is_empty());
         let occasion_post_after = models::get_post(occasion_post.id, conn).unwrap();
-        assert_eq!(occasion_post_after.user_id, Some(author.id));
+        assert_eq!(occasion_post_after.user_id, None);
 
         Ok(())
     });
