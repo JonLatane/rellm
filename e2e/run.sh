@@ -76,7 +76,7 @@ if [ -n "${E2E_VIDEO_SCENARIO:-}" ]; then
   echo "== video: ${E2E_VIDEO_SCENARIO} (${E2E_VIDEO_VIEWPORT:-desktop}), SPA at http://${SERVER_HOSTS[0]}:$ELM_PORT"
   ELM_URL="http://${SERVER_HOSTS[0]}:$ELM_PORT" E2E_DATABASE_URLS="$(IFS=,; echo "${DATABASE_URLS[*]}")" \
     node "$ROOT/e2e/video/${E2E_VIDEO_SCENARIO}.cjs" || status=$?
-  [ "$status" -eq 0 ] || { echo "--- server logs (tail) ---" >&2; for f in "$LOGS"/server_*.log; do echo "== $f" >&2; tail -n 15 "$f" >&2; done; }
+  [ "$status" -eq 0 ] || { echo "--- server logs (tail, backtraces left out) ---" >&2; for f in "$LOGS"/server_*.log; do echo "== $f" >&2; grep -v "^ *[0-9]*: \|^ *at " "$f" | tail -n 15 >&2; done; }
   exit "$status"
 fi
 
@@ -104,5 +104,5 @@ else
   fi
 fi
 
-[ "$status" -eq 0 ] || { echo "--- server logs (tail) ---" >&2; for f in "$LOGS"/server_*.log; do echo "== $f" >&2; tail -n 15 "$f" >&2; done; }
+[ "$status" -eq 0 ] || { echo "--- server logs (tail, backtraces left out) ---" >&2; for f in "$LOGS"/server_*.log; do echo "== $f" >&2; grep -v "^ *[0-9]*: \|^ *at " "$f" | tail -n 15 >&2; done; }
 exit "$status"

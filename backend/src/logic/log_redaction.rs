@@ -194,6 +194,12 @@ pub fn safe_error<E: fmt::Debug + ?Sized>(error: &E) -> Safe {
     scrub_urls(&text)
 }
 
+/// Like [`safe_error`], but one line: an `anyhow` error's whole cause chain (`outer: inner: ...`) with no backtrace or
+/// multi-line `Debug` layout. For an *expected* failure (a service that's down) whose log line should read as a sentence.
+pub fn safe_error_line(error: &anyhow::Error) -> Safe {
+    scrub_urls(&format!("{error:#}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

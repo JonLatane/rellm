@@ -1246,6 +1246,20 @@ fn the_cluster_model_is_followed_when_the_service_switches_models() {
 }
 
 #[test]
+fn an_unreachable_embedding_service_just_means_no_known_model_and_is_not_asked_again_at_once() {
+    // Nothing listens on port 9 (discard). A server (or e2e/dev setup) pointed at a service that isn't there must carry on:
+    // no model is known, so every search stays full-text, and asking again is backed off rather than repeated per search.
+    let tracker: &'static embeddings::ClusterModelTracker =
+        Box::leak(Box::new(embeddings::ClusterModelTracker::new(std::time::Duration::from_secs(3600))));
+    let started = std::time::Instant::now();
+    assert!(tracker.refresh_blocking("http://127.0.0.1:9", None).is_none());
+    assert!(started.elapsed().as_secs() < 15, "a dead service must not hold anything up");
+    assert!(tracker.known().is_none());
+    // Just failed: nothing is due, so this neither blocks nor starts another probe.
+    assert!(tracker.current("http://127.0.0.1:9", None).is_none());
+}
+
+#[test]
 fn an_invalidated_cluster_model_is_re_checked_on_the_next_ask_without_blocking_it() {
     let service = SwitchableFake::new(embeddings::default_model());
     let url = start_switchable_model_service(service.clone());

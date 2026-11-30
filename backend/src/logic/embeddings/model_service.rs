@@ -192,10 +192,16 @@ pub struct ClusterModelTracker {
     min_gap: Duration,
     invalidated: std::sync::atomic::AtomicBool,
     asking: std::sync::atomic::AtomicBool,
+    /// The last ask failed. Only the *change* is logged (down, back up), so an outage that lasts for hours is one line,
+    /// and while it lasts the service is asked about every `unavailable_gap` rather than every `min_gap`.
+    unavailable: std::sync::atomic::AtomicBool,
+    unavailable_gap: Duration,
 }
 
 /// Even when invalidated, don't ask the service more often than this.
 const MIN_GAP_BETWEEN_ASKS: Duration = Duration::from_secs(5);
+/// While the service can't be reached (and no model is known), ask this often: searches are plain full-text meanwhile.
+const GAP_WHILE_UNAVAILABLE: Duration = Duration::from_secs(30);
 
 impl ClusterModelTracker {
     pub const fn new(refresh_every: Duration) -> Self {
@@ -206,12 +212,15 @@ impl ClusterModelTracker {
             min_gap: MIN_GAP_BETWEEN_ASKS,
             invalidated: std::sync::atomic::AtomicBool::new(false),
             asking: std::sync::atomic::AtomicBool::new(false),
+            unavailable: std::sync::atomic::AtomicBool::new(false),
+            unavailable_gap: GAP_WHILE_UNAVAILABLE,
         }
     }
 
     /// Overrides the minimum gap between asks (tests use none).
     pub const fn with_min_gap(mut self, min_gap: Duration) -> Self {
         self.min_gap = min_gap;
+        self.unavailable_gap = min_gap;
         self
     }
 
@@ -229,6 +238,9 @@ impl ClusterModelTracker {
         let asked = *self.last_asked.lock().unwrap();
         let since = asked.map(|at| at.elapsed());
         if since.map_or(false, |d| d < self.min_gap) {
+            return false;
+        }
+        if self.unavailable.load(std::sync::atomic::Ordering::SeqCst) && since.map_or(false, |d| d < self.unavailable_gap) {
             return false;
         }
         self.known().is_none()
@@ -269,8 +281,20 @@ impl ClusterModelTracker {
                 }
                 *known = Some(embedder.spec);
                 self.invalidated.store(false, std::sync::atomic::Ordering::SeqCst);
+                if self.unavailable.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                    log::info!("The embedding model service is available again (model {}).", embedder.spec.id);
+                }
             }
-            Err(e) => log::warn!("The embedding model service isn't available: {:?}", crate::logic::log_redaction::safe_error(&e)),
+            Err(e) => {
+                // Expected whenever the service is down or not deployed (every e2e/dev server): not an error, and search just
+                // stays Postgres full-text. One line, once per outage (see `unavailable`).
+                if !self.unavailable.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                    log::warn!(
+                        "The embedding model service isn't available; search stays full-text only until it is: {}",
+                        crate::logic::log_redaction::safe_error_line(&e)
+                    );
+                }
+            }
         }
         self.known()
     }
