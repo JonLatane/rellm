@@ -7,7 +7,7 @@
 // Usage (run.sh does this): E2E_VIDEO_VIEWPORT=phone|desktop E2E_VIDEO_THEME=light|dark E2E_VIDEO_DIR=out HOSTS=127.0.0.2,127.0.0.3 \
 //        E2E_DATABASE_URLS=<db url of server 1>,<db url of server 2> ELM_URL=http://127.0.0.2:1234 node e2e/video/pure_ci.cjs
 const grpc = require("../grpc_web.cjs");
-const { startRecording, stepRunner, grantAdmin } = require("./lib.cjs");
+const { finishRecording, startRecording, stepRunner, grantAdmin } = require("./lib.cjs");
 const f = require("./flows.cjs");
 
 const HOSTS = (process.env.HOSTS || "127.0.0.2,127.0.0.3").split(",");
@@ -48,6 +48,7 @@ async function prepareServers() {
   const { page, h, finish, pageErrors } = await startRecording({ name: `pure-ci-${VIEWPORT}-${THEME}`, viewport: VIEWPORT, theme: THEME, outDir: OUT_DIR });
   const { step, failures } = stepRunner(h, { soft: false });
 
+  let saved = false;
   try {
     await h.goto("/");
     await step("🥇 CI Server 1 is the main server -- its own colors and name", async () => {
@@ -114,9 +115,9 @@ async function prepareServers() {
     await h.pause(2500);
   } finally {
     if (pageErrors.length) console.log(`page errors: ${pageErrors.join(" | ")}`);
-    const saved = await finish();
-    console.log(saved ? `video: ${saved}` : "no video was saved");
+    saved = await finishRecording(finish);
   }
+  if (!saved) failures.push("the video could not be saved");
   if (failures.length) { console.error(`\n${failures.length} step(s) failed:\n- ${failures.join("\n- ")}`); process.exit(1); }
   console.log("\nall steps passed");
 })().catch((e) => { console.error(e); process.exit(2); });

@@ -110,15 +110,22 @@ async function startRecording({ name, viewport: viewportName, theme = "light", o
   const h = makeHelpers(page, { viewport: viewportName, outDir });
   h.netProblems = netProblems;
 
+  /**
+   * Closes the browser (which finalizes the video) and moves the video to `<outDir>/<name>.webm`; returns that path. If the video
+   * can't be saved this throws -- a run without its video has failed -- and the raw recording is kept (`.raw-*` in `outDir`).
+   */
   const finish = async () => {
     const video = page.video();
     await context.close(); // the video is only complete once the page/context is closed...
-    let saved = null;
+    let saveError = null;
+    const saved = path.join(outDir, `${name}.webm`);
     if (video) {
-      saved = path.join(outDir, `${name}.webm`);
-      await video.saveAs(saved).catch((e) => { console.error(`could not save video: ${e.message}`); saved = null; }); // ...and before the browser is
+      await video.saveAs(saved).catch((e) => { saveError = e; }); // ...and before the browser is
+    } else {
+      saveError = new Error("the page had no video (recording was not on)");
     }
     await browser.close();
+    if (saveError) throw new Error(`could not save the video (the raw recording is kept in ${rawDir}): ${saveError.message}`);
     fs.rmSync(rawDir, { recursive: true, force: true });
     return saved;
   };
@@ -236,4 +243,17 @@ const connectedServer = (host, i = 0) => ({
   frontendHost: host, enabled: true, sortOrder: i, lastConnection: { backendHost: host, port: 27707, tls: false },
 });
 
-module.exports = { VIEWPORTS, THEMES, ELM_URL, PACE, sleep, startRecording, stepRunner, grantAdmin, connectedServer };
+/**
+ * Runs `finish`, reports the outcome and returns whether the video was saved (a scenario that can't save its video fails).
+ */
+async function finishRecording(finish) {
+  try {
+    console.log(`video: ${await finish()}`);
+    return true;
+  } catch (e) {
+    console.error(String(e && e.message || e));
+    return false;
+  }
+}
+
+module.exports = { finishRecording, VIEWPORTS, THEMES, ELM_URL, PACE, sleep, startRecording, stepRunner, grantAdmin, connectedServer };

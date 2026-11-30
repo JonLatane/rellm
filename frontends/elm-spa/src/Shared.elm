@@ -435,6 +435,11 @@ type DeleteConfirmation
       -- lets whichever page owns that RSVP form do the (purely local) reset.
     | ConfirmNewAnonymousRsvp String String
     | ConfirmUserDelete User String
+      -- Not a confirmation: the same dialog reporting that a delete the user confirmed *failed* (heading, then message), with
+      -- a single "OK" (`UI.deleteConfirmationModal`). The confirm dialog closes the moment "Delete" is pressed, before the
+      -- request is answered, so without this a failed delete (a network or server error) looked exactly like a successful one.
+      -- `ConfirmDelete` on it just closes it. Set by `GotUserDeleteResult`'s `Err`.
+    | DeleteFailed String String
       -- Un-syncs `instance` from the `SyncDestination` (`String`) whose
       -- display name is the trailing-but-one `String` (for the confirmation
       -- message only -- see `UI.deleteConfirmationModal`), acting on
@@ -3283,6 +3288,9 @@ sharedUpdate req msg model =
                         |> Task.attempt (GotPostSyncDestinationDeleteResult host)
                     )
 
+                Just (DeleteFailed _ _) ->
+                    ( { model | panels = { panels | confirmingDeleteFor = Nothing } }, Cmd.none )
+
                 Nothing ->
                     ( model, Cmd.none )
 
@@ -3445,8 +3453,32 @@ sharedUpdate req msg model =
             , Cmd.batch [ Cmd.map AccountsPanelMsg refreshCmd, Cmd.map AccountsPanelMsg accountsPanelCmd ]
             )
 
-        GotUserDeleteResult _ _ (Err _) ->
-            ( model, Cmd.none )
+        -- Tell the user: the confirmation dialog is already gone, and nothing else on screen would say the account is still there.
+        -- (The server deletes a user's content before the account itself, so a failure can leave a partly emptied account: "try
+        -- again" is right either way.)
+        GotUserDeleteResult deletedUser _ (Err err) ->
+            let
+                panels : Panels
+                panels =
+                    model.panels
+            in
+            ( { model
+                | panels =
+                    { panels
+                        | confirmingDeleteFor =
+                            Just
+                                (DeleteFailed "Couldn't Delete Account"
+                                    ("Couldn't delete "
+                                        ++ Users.titleName deletedUser
+                                        ++ "'s account. "
+                                        ++ endWithPeriod (AccountsPanel.grpcErrorToString err)
+                                        ++ " It may not have been deleted -- please try again."
+                                    )
+                                )
+                    }
+              }
+            , Cmd.none
+            )
 
         GotPhoneDeleteResult host (Ok ( maybeAccountsPanelMsg, updatedUser )) ->
             let
@@ -3921,3 +3953,19 @@ starredPostsRefreshHosts before after =
             )
     in
     hosts |> List.filter (\host -> identity before host /= identity after host)
+
+
+{-| `text` trimmed, with a final period if it doesn't end in sentence punctuation already (error messages come both ways).
+-}
+endWithPeriod : String -> String
+endWithPeriod text =
+    let
+        trimmed : String
+        trimmed =
+            String.trim text
+    in
+    if String.endsWith "." trimmed || String.endsWith "!" trimmed || String.endsWith "?" trimmed then
+        trimmed
+
+    else
+        trimmed ++ "."

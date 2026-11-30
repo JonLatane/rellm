@@ -135,7 +135,18 @@ async function deleteMyAccount(h, username) {
   await openMyProfile(h, username);
   await h.click(h.page.getByRole("button", { name: "Delete User", exact: true }));
   await h.click(h.page.locator(".confirm-delete-modal").getByRole("button", { name: "Delete", exact: true }), { timeout: 30000 });
-  await h.page.locator(".confirm-delete-modal.is-open, .confirm-delete-modal:not(.is-closed)").first().waitFor({ state: "hidden", timeout: 30000 }).catch(() => {});
+  // The confirmation closes the moment "Delete" is pressed, before the server has answered, so a closed dialog proves nothing.
+  // Success removes the account from the Accounts panel; a failure shows the app's own "Couldn't Delete Account" dialog.
+  const failure = h.page.locator(".confirm-delete-modal", { hasText: "Couldn't delete" });
+  let failed = "";
+  await h.waitUntil(async () => {
+    if (await failure.isVisible()) { failed = (await failure.locator(".confirm-delete-message").innerText().catch(() => "")).trim(); return true; }
+    return (await h.page.locator(".account-row-main", { hasText: username }).count()) === 0;
+  }, { timeout: 60000, what: `the account to be deleted (it is still in the Accounts panel)` });
+  if (failed) {
+    await h.pause(2500); // the error is on screen for the video
+    throw new Error(`the app reported that the account was not deleted: ${failed}`);
+  }
   await h.pause(2500);
   return true;
 }

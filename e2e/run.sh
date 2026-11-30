@@ -66,6 +66,10 @@ status=0
 
 # Video mode (see the header): record a scenario instead of running the checks below.
 if [ -n "${E2E_VIDEO_SCENARIO:-}" ]; then
+  # Same Elm build option as the checks below (E2E_BUILD_ELM=1 builds first; E2E_ELM_BUILD_CMD overrides the command).
+  if [ -n "${E2E_BUILD_ELM:-}" ]; then
+    (cd "$ROOT" && eval "${E2E_ELM_BUILD_CMD:-make -C frontends/elm-spa build}") || { echo "the Elm build failed" >&2; exit 1; }
+  fi
   [ -f "$ROOT/frontends/elm-spa/public/dist/elm.js" ] || { echo "no Elm build at frontends/elm-spa/public/dist (set E2E_BUILD_ELM=1)" >&2; exit 1; }
   # The SPA is served from the *first server's* address, so that server is the page's own ("main") server -- the way a
   # real server serves its frontend -- and the scenario starts on it.

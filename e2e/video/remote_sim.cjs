@@ -10,7 +10,7 @@
 //
 // Usage: see pure_ci.cjs; run.sh starts one server for these scenarios (HOSTS=<the CI server>).
 const grpc = require("../grpc_web.cjs");
-const { startRecording, stepRunner, grantAdmin } = require("./lib.cjs");
+const { finishRecording, startRecording, stepRunner, grantAdmin } = require("./lib.cjs");
 const f = require("./flows.cjs");
 
 const CI_HOST = (process.env.HOSTS || "127.0.0.2").split(",")[0];
@@ -66,6 +66,7 @@ async function runSimulation({ id, remote: REMOTE, label: LABEL = REMOTE, tourLa
   const { page, h, finish, pageErrors } = await startRecording({ name: `${id}-${VIEWPORT}-${THEME}`, viewport: VIEWPORT, theme: THEME, outDir: OUT_DIR });
   const { step, failures } = stepRunner(h, { soft: true });
 
+  let saved = false;
   try {
     await h.goto("/");
     await step("👾 CI Server is the main server", async () => {
@@ -154,9 +155,9 @@ async function runSimulation({ id, remote: REMOTE, label: LABEL = REMOTE, tourLa
     await h.pause(2500);
   } finally {
     if (pageErrors.length) console.log(`page errors: ${pageErrors.join(" | ")}`);
-    const saved = await finish();
-    console.log(saved ? `video: ${saved}` : "no video was saved");
+    saved = await finishRecording(finish);
   }
+  if (!saved) failures.push("the video could not be saved");
   if (failures.length) {
     // Non-zero so the job shows red, but the job is `continue-on-error`: this never blocks a release.
     console.error(`\n${failures.length} step(s) did not work (best-effort scenario):\n- ${failures.join("\n- ")}`);
