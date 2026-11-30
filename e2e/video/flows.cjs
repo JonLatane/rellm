@@ -194,19 +194,30 @@ async function browsePosts(h, n) {
 async function openMyProfile(h, username) {
   await openAccountsPanel(h);
   await h.click(accountRow(h, username).locator(".account-avatar-toggle"));
-  // (Only the open menu's link: every signed-in account has its own, closed, "View Profile" link in the panel.)
-  const viewProfile = h.page.locator("a.account-avatar-menu-item", { hasText: "View Profile" }).filter({ visible: true });
+  // This account's own "View Profile" link: every signed-in account has one (and a menu that can be left open).
+  const viewProfile = h.page
+    .locator(".account-row")
+    .filter({ has: h.page.locator(".account-row-main", { hasText: username }) })
+    .locator("a.account-avatar-menu-item", { hasText: "View Profile" });
+  // The link's own href (it names the account's server when that isn't the main one: `/<username>@<host>`), read up front.
+  const href = await viewProfile.first().getAttribute("href").catch(() => null);
   try {
     await h.click(viewProfile, { after: 1800, timeout: 6000 });
   } catch {
     // With several accounts in a short panel the account's own row can sit over its menu's link (clicks land on the row): activate the
     // link itself instead.
-    await viewProfile.first().evaluate((e) => e.click());
+    await viewProfile.first().evaluate((e) => e.click()).catch(() => {});
     await h.pause(1800);
   }
-  // Still not on the profile (the click was swallowed)? Open its URL: the signed-in accounts live in localStorage, so a reload keeps them.
-  const onProfile = await h.waitUntil(async () => new URL(h.page.url()).pathname.split("/").includes(username), { timeout: 6000 }).then(() => true, () => false);
-  if (!onProfile) await h.goto(`/${username}`);
+  const onProfile = () => h.waitUntil(async () => decodeURIComponent(new URL(h.page.url()).pathname).includes(username), { timeout: 6000 }).then(() => true, () => false);
+  if (!(await onProfile()) && href) {
+    // Still not there (the click was swallowed): navigate inside the app to that same link, the way a click would. NOT a page load:
+    // that would reset which server is the main one to the page's own origin, and a bare `/<username>` would then name the wrong server.
+    console.log(`profile link click did not navigate; navigating in-app to ${href}`);
+    await h.page.evaluate((url) => { history.pushState({}, "", url); dispatchEvent(new PopStateEvent("popstate", { state: {} })); }, href);
+    await h.pause(1800);
+  }
+  if (!(await onProfile())) throw new Error("could not open the account's profile page");
 }
 
 async function editProfile(h, { username, realName, bio }) {
