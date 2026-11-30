@@ -184,13 +184,14 @@ function makeHelpers(page, { viewport, outDir }) {
  * Runs a scenario's steps in order, announcing each in the caption bar and in the log.
  * A failing step ends the run (`soft: false`, the default: a real test) or is logged and skipped (`soft: true`: the
  * Jonline.io simulation, which talks to a server we don't control) -- unless the step is `critical`, i.e. everything
- * after it needs it (such as adding the remote server), which ends the run either way. Returns the list of failures.
+ * after it needs it (such as adding the remote server), which ends the run either way. An `always` step (clean-up) runs even
+ * after the run ended. Returns the list of failures.
  */
 function stepRunner(h, { soft }) {
   const failures = [];
   let aborted = false;
-  const step = async (title, fn, { critical = false } = {}) => {
-    if (aborted) { console.log(`skip ${title} (an earlier step failed)`); return; }
+  const step = async (title, fn, { critical = false, always = false } = {}) => {
+    if (aborted && !always) { console.log(`skip ${title} (an earlier step failed)`); return; }
     console.log(`step ${title}`);
     await h.say(title);
     try {

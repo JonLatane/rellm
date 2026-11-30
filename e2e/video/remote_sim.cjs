@@ -135,6 +135,19 @@ async function runSimulation({ id, remote: REMOTE, tourLabel = "top navigation" 
       await f.tagUser(h, TAGEE);
       await h.pause(2500);
     });
+    // Leave nothing behind on the live server: deleting a user deletes their posts, events, replies and tags too. Runs even
+    // if an earlier step failed (the throwaway users may exist anyway); the tagee (who has a reply) first.
+    await step(`Cleaning up: deleting the throwaway users (and with them their posts, events and comments) from ${REMOTE}`, async () => {
+      const problems = [];
+      for (const username of [TAGEE, AUTHOR]) {
+        try {
+          if (!(await f.deleteMyAccount(h, username))) console.log(`(${username} isn't signed in: nothing to delete)`);
+        } catch (e) {
+          problems.push(`${username}: ${String(e.message || e).split("\n")[0]}`);
+        }
+      }
+      if (problems.length) throw new Error(`could not delete ${problems.join("; ")}`);
+    }, { always: true });
     await h.say(failures.length ? `Jonline.io simulation: finished, but ${failures.length} step(s) didn't work` : "✅ Jonline.io simulation: done", { persist: true });
     await h.pause(2500);
   } finally {

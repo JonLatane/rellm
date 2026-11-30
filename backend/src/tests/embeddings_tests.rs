@@ -1245,6 +1245,45 @@ fn the_cluster_model_is_followed_when_the_service_switches_models() {
     assert_eq!(tracker.known().map(|m| m.id), Some(gemma().id));
 }
 
+/// A fake that counts how many times it is asked to embed anything.
+struct CountingFake(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+impl TextEmbedder for CountingFake {
+    fn spec(&self) -> &'static embeddings::ModelSpec {
+        embeddings::default_model()
+    }
+    fn embed_documents(&mut self, texts: &[String]) -> anyhow::Result<Vec<Vec<f32>>> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(texts.iter().map(|t| FakeEmbedder::vector(t)).collect())
+    }
+    fn embed_query(&mut self, text: &str) -> anyhow::Result<Vec<f32>> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(FakeEmbedder::vector(text))
+    }
+}
+
+#[test]
+fn a_blank_search_never_asks_the_embedder() {
+    let _state = EMBEDDER_STATE.lock().unwrap_or_else(|e| e.into_inner());
+    let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    embeddings::install_server_embedder(Box::new(CountingFake(asked.clone())));
+    let mut conn = test_conn();
+    conn.test_transaction::<_, anyhow::Error, _>(|conn| {
+        let author = create_user(conn, "blank_search");
+        let post = title_post(conn, &author, "Adopting a puppy");
+        for blank in ["", "   ", "\n\t"] {
+            assert!(embeddings::semantic_ranking(conn, EmbeddingKind::Post, blank, &[post.id]).is_none(), "{:?}", blank);
+            assert!(embeddings::semantic_ranking_global(conn, EmbeddingKind::Post, blank).is_none(), "{:?}", blank);
+        }
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 0, "a blank query must not be embedded");
+        // (The same goes for the RPCs: a blank `search_text` is refused as `search_text_required` before any ranking.)
+        assert!(embeddings::semantic_ranking(conn, EmbeddingKind::Post, "puppy", &[post.id]).is_some());
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1, "a real query is");
+        Ok(())
+    });
+    embeddings::unload_server_embedder();
+}
+
 #[test]
 fn an_unreachable_embedding_service_just_means_no_known_model_and_is_not_asked_again_at_once() {
     // Nothing listens on port 9 (discard). A server (or e2e/dev setup) pointed at a service that isn't there must carry on:

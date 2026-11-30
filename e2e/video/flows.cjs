@@ -113,6 +113,24 @@ async function switchToAccount(h, username) {
   await closeAccountsPanel(h);
 }
 
+/**
+ * Deletes the signed-in user's own account (profile page > "Delete User" > confirm): the server removes everything they
+ * made -- posts, events, replies, tags, media -- with it. How the simulations clean up after themselves on live servers.
+ * Does nothing (returns false) if the account isn't in the Accounts panel.
+ */
+async function deleteMyAccount(h, username) {
+  await openAccountsPanel(h);
+  if ((await h.page.locator(".account-row-main", { hasText: username }).count()) === 0) { await closeAccountsPanel(h); return false; }
+  await closeAccountsPanel(h);
+  await switchToAccount(h, username);
+  await openMyProfile(h, username);
+  await h.click(h.page.getByRole("button", { name: "Delete User", exact: true }));
+  await h.click(h.page.locator(".confirm-delete-modal").getByRole("button", { name: "Delete", exact: true }), { timeout: 30000 });
+  await h.page.locator(".confirm-delete-modal.is-open, .confirm-delete-modal:not(.is-closed)").first().waitFor({ state: "hidden", timeout: 30000 }).catch(() => {});
+  await h.pause(2500);
+  return true;
+}
+
 // ---- navigation ------------------------------------------------------------------------------------------------
 /** Clicks a top-nav tab ("Posts", "Events", "People", "About"), by its title or (servers can rename tabs) its URL. */
 async function navTo(h, label) {
@@ -267,6 +285,7 @@ module.exports = {
   PASSWORD, EMBLEM,
   openAccountsPanel, closeAccountsPanel, addServer, login, createAccount, switchToAccount, accountRow,
   enableMainServerSwitching, tapServer, tourTopNav, browsePosts,
+  deleteMyAccount,
   navTo, openMyProfile, editProfile,
   createPost, openPostFromList, editPostContent, replyToPost,
   createEvent, openEventFromList, editEventContent, tagUser,
