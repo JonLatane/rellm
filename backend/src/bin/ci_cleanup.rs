@@ -1,13 +1,17 @@
 //! Deletes the throwaway users the end-to-end simulation videos (`e2e/video/`) leave behind on live servers (Jonline.io,
 //! Rellm.org) when a run is cancelled or crashes -- together with their posts, events, replies and tags (`DeleteUser`
 //! cascades). See `logic::ci_cleanup` for exactly which users qualify: `ci_author_<id>` / `ci_tagee_<id>` accounts that
-//! sign in with the CI password and are older than `--older-than-minutes` (default 60, so a run in progress is left alone).
+//! sign in with the CI password and are older than `--older-than-minutes` (default 30, so a run in progress is left alone).
 //!
-//!   ci_cleanup [--dry-run] [--older-than-minutes N]
+//!   ci_cleanup [--dry-run] [--all] [--older-than-minutes N]
 //!
-//! Run it on a server that should be swept: `rellm ci_cleanup` (tarball/Homebrew) or `/opt/ci_cleanup` in the server image.
+//! `--all` deletes every such CI user whatever its age (a CI run in progress loses its users). It does NOT widen *which* accounts
+//! qualify: an account that isn't a CI throwaway (name and CI password) is never deleted.
+//!
+//! Runs periodically (`background_jobs.sh`, every 30 minutes at a random offset) and can be run by hand: `rellm ci_cleanup`
+//! (tarball/Homebrew) or `/opt/ci_cleanup` in the server image.
 //! Needs DATABASE_URL and the OBJECT_STORAGE_* variables (a deleted user's media is removed from object storage).
-//! Not a periodic job (it is not in `background_jobs.sh`). Logs counts and IDs only -- never usernames.
+//! Logs counts and IDs only -- never usernames.
 extern crate diesel;
 extern crate rellm;
 
@@ -17,17 +21,22 @@ use rellm::logic::ci_cleanup::find_ci_users;
 use rellm::marshaling::*;
 use rellm::{db_connection, init_bin_logging, init_crypto, object_storage_connection, rpcs};
 
+/// A CI run that is still going has its users for well under this long.
+const DEFAULT_OLDER_THAN_MINUTES: u64 = 30;
+
 #[tokio::main]
 async fn main() {
     init_crypto();
     init_bin_logging();
 
     let mut dry_run = false;
-    let mut older_than_minutes: u64 = 60;
+    let mut all = false;
+    let mut older_than_minutes: u64 = DEFAULT_OLDER_THAN_MINUTES;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--dry-run" => dry_run = true,
+            "--all" => all = true,
             "--older-than-minutes" => {
                 older_than_minutes = args.next().and_then(|v| v.parse().ok()).unwrap_or_else(|| {
                     eprintln!("--older-than-minutes needs a number");
@@ -35,13 +44,29 @@ async fn main() {
                 })
             }
             _ => {
-                eprintln!("usage: ci_cleanup [--dry-run] [--older-than-minutes N]");
+                eprintln!("usage: ci_cleanup [--dry-run] [--all] [--older-than-minutes N]");
                 std::process::exit(2)
             }
         }
     }
 
-    log::info!("Looking for leftover CI throwaway users (older than {} minutes){}...", older_than_minutes, if dry_run { " [dry run]" } else { "" });
+    // Say what this run does, and how to change it, every time (it also runs unattended as a background job).
+    if all {
+        log::info!(
+            "ci_cleanup --all: deleting ALL CI throwaway users (ci_author_*/ci_tagee_* with the CI password), whatever their age -- a CI run in progress loses its users.{}",
+            if dry_run { " [dry run]" } else { "" }
+        );
+    } else {
+        log::info!(
+            "ci_cleanup: deleting CI throwaway users (ci_author_*/ci_tagee_* with the CI password) older than {} minutes{}. Pass --all to delete all of them regardless of age (--older-than-minutes N changes the cutoff).{}",
+            older_than_minutes,
+            if older_than_minutes == DEFAULT_OLDER_THAN_MINUTES { " (the default)" } else { "" },
+            if dry_run { " [dry run]" } else { "" }
+        );
+    }
+    if all {
+        older_than_minutes = 0;
+    }
     let pool = db_connection::establish_job_pool();
     let mut conn = pool.get().expect("Failed to get a database connection");
     let users = find_ci_users(&mut conn, Duration::from_secs(older_than_minutes * 60), SystemTime::now()).expect("Failed to look up users");

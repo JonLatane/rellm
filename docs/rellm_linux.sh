@@ -209,9 +209,10 @@ Commands:
 
     set_permission           Grant/revoke a global permission for a user by username
                              e.g.: rellm set_permission <my_admin_username> admin on
-    ci_cleanup               Delete leftover throwaway users (ci_author_*/ci_tagee_*, CI password, older than an hour)
-                             from the end-to-end simulation videos, with their posts and events.
-                             Options: --dry-run, --older-than-minutes N
+    ci_cleanup               Delete leftover throwaway users (ci_author_*/ci_tagee_*, CI password, older than 30
+                             minutes) from the end-to-end simulation videos, with their posts and events. Also runs
+                             every 30 minutes as a background job.
+                             Options: --dry-run, --all (any age), --older-than-minutes N
     delete_link_preview_images
                              Delete generated preview images, e.g. to force regeneration
     disable_cdn_grpc         Disable the experimental gRPC CDN settings, as an "escape hatch" in case you

@@ -6,7 +6,7 @@
 //! Deleting accounts on a live server must never hit a real person, so a user is only a candidate when ALL of these hold:
 //!   * the username is exactly `ci_author_<id>` / `ci_tagee_<id>` (`<id>`: 4-16 lowercase letters and digits, a base-36 time);
 //!   * their password is the well-known e2e password (`CI_PASSWORD`, `e2e/grpc_web.cjs`'s `PASSWORD`) -- nobody but CI picks it;
-//!   * they were created more than `older_than` ago, so a run still in progress keeps its users.
+//!   * they were created more than `older_than` ago (default 30 minutes; `--all` makes it zero), so a run still in progress keeps its users.
 use std::time::{Duration, SystemTime};
 
 use diesel::*;
