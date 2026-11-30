@@ -145,6 +145,9 @@ async function deleteMyAccount(h, username) {
   }, { timeout: 60000, what: `the account to be deleted (it is still in the Accounts panel)` });
   if (failed) {
     await h.pause(2500); // the error is on screen for the video
+    // Dismiss it before throwing: while it is open its backdrop blocks the page, and the caller (the clean-up loop) goes on to
+    // delete the next account.
+    await h.click(h.page.locator(".confirm-delete-modal").getByRole("button", { name: "OK", exact: true }), { timeout: 15000 });
     throw new Error(`the app reported that the account was not deleted: ${failed}`);
   }
   await h.pause(2500);
@@ -191,7 +194,19 @@ async function browsePosts(h, n) {
 async function openMyProfile(h, username) {
   await openAccountsPanel(h);
   await h.click(accountRow(h, username).locator(".account-avatar-toggle"));
-  await h.click(h.page.locator("a.account-avatar-menu-item", { hasText: "View Profile" }), { after: 1800 });
+  // (Only the open menu's link: every signed-in account has its own, closed, "View Profile" link in the panel.)
+  const viewProfile = h.page.locator("a.account-avatar-menu-item", { hasText: "View Profile" }).filter({ visible: true });
+  try {
+    await h.click(viewProfile, { after: 1800, timeout: 6000 });
+  } catch {
+    // With several accounts in a short panel the account's own row can sit over its menu's link (clicks land on the row): activate the
+    // link itself instead.
+    await viewProfile.first().evaluate((e) => e.click());
+    await h.pause(1800);
+  }
+  // Still not on the profile (the click was swallowed)? Open its URL: the signed-in accounts live in localStorage, so a reload keeps them.
+  const onProfile = await h.waitUntil(async () => new URL(h.page.url()).pathname.split("/").includes(username), { timeout: 6000 }).then(() => true, () => false);
+  if (!onProfile) await h.goto(`/${username}`);
 }
 
 async function editProfile(h, { username, realName, bio }) {
