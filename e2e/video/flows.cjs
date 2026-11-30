@@ -244,11 +244,25 @@ async function editPostContent(h, newContent) {
   await h.waitText(plainStart(newContent));
 }
 
-async function replyToPost(h, text) {
+/**
+ * Replies to the open post. A live server may not let a brand-new user reply (Jonline.io shows such users no Reply button): with
+ * `optional`, a missing button is noted in the video and the step carries on; without it (the CI server) that is a failure.
+ * Returns whether a reply was made.
+ */
+async function replyToPost(h, text, { optional = false } = {}) {
+  if (optional) {
+    const available = await h.page.locator(".post-reply-button").first().waitFor({ state: "visible", timeout: 10000 }).then(() => true, () => false);
+    if (!available) {
+      await h.say("(This server doesn't offer new users a Reply button: skipping the comment)", { persist: true });
+      await h.pause(3000);
+      return false;
+    }
+  }
   await h.click(".post-reply-button");
   await h.type("#markdown-panel-editor", text);
   await h.click(".markdown-panel-save", { after: 2000 });
   await h.waitText(plainStart(text));
+  return true;
 }
 
 // ---- events ----------------------------------------------------------------------------------------------------
@@ -277,7 +291,12 @@ async function createEvent(h, { title, content }) {
 /** From the Events page (switched to the List layout), opens the card titled `title`. */
 async function openEventFromList(h, title) {
   await navTo(h, "Events");
-  await h.click(".events-mode-button:has-text('List')", { after: 1500 });
+  // The List layout where the server offers that button (some default to another and label it differently).
+  const list = h.page.locator(".events-mode-button:has-text('List')");
+  if (await list.count() > 0) await h.click(list, { after: 1500 });
+  // A busy server (Jonline.io has hundreds of federated events, newest-first) won't show a new event near the top: find it by
+  // its unique title in the page's own search box, as a person would.
+  await h.type(".filter-search-input[placeholder^='Search events']", title, { after: 2500 });
   await h.waitText(title);
   await h.click(h.page.locator(".event-card", { hasText: title }).locator(".event-card-link-overlay"), { after: 1800, ...CARD_CORNER });
   await h.page.getByRole("heading", { name: title }).first().waitFor({ state: "visible" });

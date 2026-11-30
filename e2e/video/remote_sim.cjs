@@ -124,7 +124,7 @@ async function runSimulation({ id, remote: REMOTE, label: LABEL = REMOTE, tourLa
     });
     await step("The tagee finds the author's post and comments on it", async () => {
       await f.openPostFromList(h, POST_TITLE);
-      await f.replyToPost(h, "Nice post from the **CI tagee**!");
+      await f.replyToPost(h, "Nice post from the **CI tagee**!", { optional: true }); // (a live server may not allow it)
     });
     await step("Switching back to the primary author in the Accounts panel", async () => {
       await f.switchToAccount(h, AUTHOR);
