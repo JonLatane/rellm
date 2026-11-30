@@ -55,6 +55,8 @@ COPY backend/background_jobs.sh /opt/background_jobs.sh
 # Admin utility binaries
 COPY backend/target/release/delete_link_preview_images__server_release /opt/delete_link_preview_images
 COPY backend/target/release/set_permission__server_release /opt/set_permission
+# Deletes the e2e simulation videos' leftover throwaway users (ci_author_*/ci_tagee_*) from a live server: see backend/src/bin/ci_cleanup.rs
+COPY backend/target/release/ci_cleanup__server_release /opt/ci_cleanup
 COPY backend/target/release/free_all_cluster_resources__server_release /opt/free_all_cluster_resources
 COPY backend/target/release/to_db_id__server_release /opt/to_db_id
 COPY backend/target/release/to_proto_id__server_release /opt/to_proto_id

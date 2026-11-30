@@ -26,6 +26,7 @@ mod link_preview_tests;
 mod media_metadata_tests;
 mod migration_lock_tests;
 mod delete_post_tests;
+mod ci_cleanup_tests;
 mod delete_user_tests;
 mod occasion_rpc_tests;
 mod rsvp_attendee_limit_tests;
