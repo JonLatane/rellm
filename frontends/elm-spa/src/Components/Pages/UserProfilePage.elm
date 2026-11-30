@@ -6960,6 +6960,10 @@ accountActionsSection canEdit maybePasswordResetEdit user =
                         [ type_ "submit"
                         , classes [ "profile-edit-save", "background-color-primary" ]
                         , disabled (submitting || String.isEmpty pendingPassword)
+
+                        -- The server ends every other session of the account (a leaked refresh token never
+                        -- expires on its own), keeping only the one making the change.
+                        , title "Sets the new password and signs the account out of all its other sessions."
                         ]
                         [ text
                             (if submitting then

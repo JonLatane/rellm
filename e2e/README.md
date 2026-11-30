@@ -12,6 +12,14 @@ real Elm SPA -- against each other. Nothing is stubbed.
   each lists only its own posts, and a user created on one cannot log in on the other.
 - **`browser_multi_server.cjs`** (Playwright): the Elm SPA is told about both servers (the state the Accounts panel persists),
   and the Posts page must show each server's post, with one Countabilibar entry per server.
+- **`auth_session.cjs`** (backend, gRPC-web): the access/refresh token lifecycle as a client lives it -- a non-expiring refresh token
+  is never rotated or shortened however often it is used; one with a requested expiry works until then, is renewed with a
+  replacement (the old one keeps working), and once expired is refused for good along with its access tokens; a bad access token
+  fails `invalid_auth_token` and a bad refresh token `not_authorized`; changing a password signs out every other session but not
+  the one that made the change.
+- **`browser_auth_session.cjs`** (Playwright): the Elm SPA signed in with stored tokens in various states -- an access token the
+  server rejects is refreshed without asking for the password; only a rejected *refresh* token flags the account as needing it;
+  an unreachable server leaves the account alone.
 
 ## Running it
 

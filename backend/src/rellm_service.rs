@@ -304,7 +304,26 @@ impl Rellm for RellmService {
         &self,
         request: Request<ResetPasswordRequest>,
     ) -> Result<Response<()>, Status> {
-        authenticated_rpc!(self, rpcs::reset_password, request)
+        // Like `authenticated_rpc!`, but also resolves the session making the call, which a password
+        // change keeps signed in while ending every other one.
+        let mut conn = get_connection(&self.pool)?;
+        let user = auth::get_auth_user(&request, &mut conn)?.ok_or(Status::new(
+            Code::Unauthenticated,
+            "authentication_required",
+        ))?;
+        let current_session = auth::get_auth_refresh_token_id(&request, &mut conn);
+        let result = rpcs::reset_password_keeping_session(
+            request.into_inner(),
+            &user,
+            current_session,
+            &mut conn,
+        );
+        log::info!(
+            "Authenticated RPC: reset_password user_id={} {}",
+            user.id,
+            rpc_outcome(&result)
+        );
+        result.map(Response::new)
     }
 
     async fn get_current_user(&self, request: Request<()>) -> Result<Response<User>, Status> {

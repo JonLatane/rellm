@@ -13,6 +13,7 @@ import Grpc
 import Proto.Rellm exposing (defaultUser)
 import Shared.AccountsPanel.RellmAccounts as RellmAccounts exposing (RellmAccount)
 import Test exposing (Test, describe, test)
+import Time
 
 
 badStatus : Grpc.GrpcStatus -> String -> Grpc.Error
@@ -76,6 +77,21 @@ suite =
                     ]
                         |> List.filter RellmAccounts.isInvalidAccessTokenError
                         |> Expect.equal []
+            ]
+        , describe "expiresWithin"
+            [ test "a token with more than the margin left is fine" <|
+                \_ ->
+                    RellmAccounts.expiresWithin 60000 (Time.millisToPosix 1000000) { token = "a", expiresAt = Just (Time.millisToPosix 1060001) }
+                        |> Expect.equal False
+            , test "one with exactly the margin left, or less, is due, and so is an expired one" <|
+                \_ ->
+                    [ 1060000, 1030000, 999999 ]
+                        |> List.map (\expiresAt -> RellmAccounts.expiresWithin 60000 (Time.millisToPosix 1000000) { token = "a", expiresAt = Just (Time.millisToPosix expiresAt) })
+                        |> Expect.equal [ True, True, True ]
+            , test "a token that never expires never is" <|
+                \_ ->
+                    RellmAccounts.expiresWithin 999999999 (Time.millisToPosix 1000000) { token = "a", expiresAt = Nothing }
+                        |> Expect.equal False
             ]
         , describe "applyPermissionsRefreshResult"
             [ test "an Unauthenticated failure asks for the password and disables the account" <|

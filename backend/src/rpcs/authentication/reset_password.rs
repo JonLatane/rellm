@@ -7,13 +7,32 @@ use crate::db_connection::PgPooledConnection;
 use crate::marshaling::*;
 use crate::models;
 use crate::protos::*;
+use crate::schema::user_refresh_tokens;
 use crate::schema::users;
 
 use crate::rpcs::validations::*;
 
+/// Sets a password, ending every session of the user it's for -- see
+/// [`reset_password_keeping_session`]. This form has no session to keep.
 pub fn reset_password(
     request: ResetPasswordRequest,
     current_user: &models::User,
+    conn: &mut PgPooledConnection,
+) -> Result<(), Status> {
+    reset_password_keeping_session(request, current_user, None, conn)
+}
+
+/// Sets a password (their own, or -- as an Admin -- someone else's) and *signs the user out
+/// everywhere*: every refresh token of the user is deleted (taking its access tokens with it), so
+/// a copy someone else took of a session -- the whole reason to change a password after a leak --
+/// stops working. Refresh tokens don't expire by default, so without this nothing would ever end
+/// one. The exception is `keep_refresh_token_id`, the session making the request (ignored when an
+/// Admin resets another user's password): changing your own password doesn't sign you out of the
+/// device you're doing it on.
+pub fn reset_password_keeping_session(
+    request: ResetPasswordRequest,
+    current_user: &models::User,
+    keep_refresh_token_id: Option<i64>,
     conn: &mut PgPooledConnection,
 ) -> Result<(), Status> {
     let user_id = match &request.user_id {
@@ -38,21 +57,42 @@ pub fn reset_password(
     validate_password(&request.password)?;
     let hashed_password = hash(&request.password, DEFAULT_COST).unwrap();
 
-    let db_result = update(users::table.find(user_id))
-        .set((
-            users::password_salted_hash.eq(hashed_password),
-            // Setting a password is what makes a passwordless account's sign-in contact methods
-            // removable (see `update_user`).
-            users::has_password.eq(true),
-        ))
-        .execute(conn);
+    // The password change and the sign-out of every other session succeed or fail together.
+    let db_result = conn.transaction::<usize, diesel::result::Error, _>(|conn| {
+        let updated = update(users::table.find(user_id))
+            .set((
+                users::password_salted_hash.eq(hashed_password),
+                // Setting a password is what makes a passwordless account's sign-in contact methods
+                // removable (see `update_user`).
+                users::has_password.eq(true),
+            ))
+            .execute(conn)?;
+        if updated > 0 {
+            let keep = if self_delete { keep_refresh_token_id } else { None };
+            // (Two statements rather than `id <> keep` with a nullable `keep`: `<> NULL` matches nothing.)
+            let revoked = match keep {
+                Some(keep) => delete(
+                    user_refresh_tokens::table
+                        .filter(user_refresh_tokens::user_id.eq(user_id))
+                        .filter(user_refresh_tokens::id.ne(keep)),
+                )
+                .execute(conn)?,
+                None => delete(
+                    user_refresh_tokens::table.filter(user_refresh_tokens::user_id.eq(user_id)),
+                )
+                .execute(conn)?,
+            };
+            log::info!("ResetPassword: signed out {} session(s) of user_id={}", revoked, user_id);
+        }
+        Ok(updated)
+    });
 
     let result = match db_result {
         Ok(size) if size == 0 => Err(Status::new(Code::NotFound, "user_not_found")),
         Ok(_) => Ok(()),
         Err(NotFound) => Err(Status::new(Code::NotFound, "user_not_found")),
         Err(e) => {
-            log::error!("Error deleting user: {:?}", crate::logic::log_redaction::safe_error(&e));
+            log::error!("Error resetting password: {:?}", crate::logic::log_redaction::safe_error(&e));
             Err(Status::new(Code::Internal, "data_error"))
         }
     };

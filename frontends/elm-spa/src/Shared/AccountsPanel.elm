@@ -489,6 +489,8 @@ type Msg
     | GotCreateAccountServerInfo (Result Grpc.Error ( Connection, ServerConfiguration ))
     | GotCreateAccountModalViewport (Result Dom.Error Dom.Viewport)
     | AccessTokenResponseReceived RellmAccount AccessTokenResponse
+    | KeepSessionsFresh Time.Posix
+    | GotSessionKeptFresh String RellmAccount (Result Grpc.Error ( RellmAccount, AccessTokenResponse ))
     | CreateAccountModalScrolled Bool
     | ConfirmCreateAccountClicked
     | GotCreateAccountAcceptedTime Time.Posix
@@ -1724,6 +1726,20 @@ missingBlueskyAvatarCmd account =
         Cmd.none
 
 
+keepSessionsFreshIntervalMillis : Float
+keepSessionsFreshIntervalMillis =
+    5 * 60 * 1000
+
+
+{-| An access token lives 15 minutes; one with less than this left at a tick is renewed, so (with ticks every
+`keepSessionsFreshIntervalMillis`) a signed-in account's stored access token is never more than a few minutes
+from expiring.
+-}
+keepSessionsFreshMarginMillis : Int
+keepSessionsFreshMarginMillis =
+    6 * 60 * 1000
+
+
 {-| Just the accounts' reorder-slide animations (see `moveAnimations`) --
 `Shared.subscriptions` batches this in with everything else.
 -}
@@ -1743,6 +1759,15 @@ subscriptions model =
         , Ports.pushSubscriptionChecked PushSubscriptionCheckReceived
         , Ports.pushSubscriptionChangeReceived PushSubscriptionChangeReceived
         , Ports.facebookLoginResult GotMastodonLoginResult
+
+        -- Keeps signed-in accounts' access tokens fresh while the app sits open and idle: requests refresh a
+        -- token on demand, but a token embedded in a URL (an avatar, private media -- `?authorization=`) is
+        -- only as good as the stored one, and nothing else renews that on a page that makes no requests.
+        , if List.any (\a -> a.enabled && not a.needsPassword) model.accounts then
+            Time.every keepSessionsFreshIntervalMillis KeepSessionsFresh
+
+          else
+            Sub.none
 
         -- Only while a verification code is awaited: ticks the resend/expiry countdowns.
         , if model.contactAuth.loginChallenge /= Nothing || model.contactAuth.createChallenge /= Nothing then
@@ -2607,6 +2632,33 @@ sendUpdate req msg model =
                 , Process.sleep federatedSignInNoticeDuration |> Task.perform (\_ -> DismissFederatedSignInNotice)
                 ]
             )
+
+        KeepSessionsFresh now ->
+            ( model
+            , model.accounts
+                |> List.filter (\a -> a.enabled && not a.needsPassword && RellmAccounts.expiresWithin keepSessionsFreshMarginMillis now a.accessToken)
+                |> List.filterMap
+                    (\account ->
+                        model.servers
+                            |> List.filter (\s -> s.frontendHost == account.server)
+                            |> List.head
+                            |> Maybe.andThen RellmServers.connectionOf
+                            |> Maybe.map
+                                (\connection ->
+                                    RellmAccounts.refreshAccessToken connection account
+                                        |> Task.attempt (GotSessionKeptFresh (rellmAccountId account) account)
+                                )
+                    )
+                |> Cmd.batch
+            )
+
+        GotSessionKeptFresh _ account (Ok ( _, response )) ->
+            update req (AccessTokenResponseReceived account response) model
+
+        -- Same rules as any other refresh: only the server rejecting the refresh token itself (`Unauthenticated`)
+        -- means the account needs its password again; an unreachable server is retried at the next tick.
+        GotSessionKeptFresh accId _ (Err err) ->
+            update req (GotPermissionsRefresh accId (Err err)) model
 
         AccessTokenResponseReceived account accessTokenResponse ->
             let

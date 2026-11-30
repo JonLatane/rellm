@@ -21,10 +21,12 @@ module Shared.AccountsPanel.RellmAccounts exposing
     , enabledRellmAccountForServer
     , encodeRellmAccount
     , encodeRellmAccountAuthTokens
+    , expiresWithin
     , isAdmin
     , isInvalidAccessTokenError
     , performWithRellmAccount
     , performWithRellmAccountNotifying
+    , refreshAccessToken
     , refreshPermissionsTask
     , rellmAccountAuthTokensDecoder
     , rellmAccountAvatarUrl
@@ -728,13 +730,20 @@ margin that it shouldn't expire mid-request). A token with no expiration
 never expires.
 -}
 isExpired : Time.Posix -> Token -> Bool
-isExpired now token =
+isExpired =
+    expiresWithin 60000
+
+
+{-| Whether a token has expired, or will within `marginMillis`. No expiration means never.
+-}
+expiresWithin : Int -> Time.Posix -> Token -> Bool
+expiresWithin marginMillis now token =
     case token.expiresAt of
         Nothing ->
             False
 
         Just expiresAt ->
-            Time.posixToMillis now + 60000 >= Time.posixToMillis expiresAt
+            Time.posixToMillis now + marginMillis >= Time.posixToMillis expiresAt
 
 
 

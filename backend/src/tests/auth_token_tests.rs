@@ -244,3 +244,133 @@ fn an_access_token_minted_from_a_refresh_token_authenticates_its_user() {
         Ok(())
     });
 }
+
+// ---------------------------------------------------------------------------------------------
+// Signing out on a password change
+// ---------------------------------------------------------------------------------------------
+
+/// Whether `refresh_token` still mints access tokens.
+fn session_alive(conn: &mut Conn, refresh_token: &str) -> bool {
+    refresh(conn, refresh_token).is_ok()
+}
+
+fn reset(
+    conn: &mut Conn,
+    caller: &crate::models::User,
+    target: Option<i64>,
+    keep_session: Option<i64>,
+    password: &str,
+) -> Result<(), Status> {
+    use crate::marshaling::ToProtoId;
+    crate::rpcs::reset_password_keeping_session(
+        ResetPasswordRequest {
+            user_id: target.map(|id| id.to_proto_id()),
+            password: password.to_string(),
+        },
+        caller,
+        keep_session,
+        conn,
+    )
+}
+
+fn refresh_token_id(conn: &mut Conn, refresh_token: &str) -> i64 {
+    user_refresh_tokens::table
+        .filter(user_refresh_tokens::token.eq(refresh_token))
+        .select(user_refresh_tokens::id)
+        .first(conn)
+        .unwrap()
+}
+
+#[test]
+fn changing_your_own_password_signs_out_every_other_session_but_not_this_one() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let user = create_user(conn, "pw_self");
+        let bystander = create_user(conn, "pw_self_bystander");
+        let here = login(conn, user.id, None);
+        let stolen = login(conn, user.id, None);
+        let expiring = login(conn, user.id, Some(SystemTime::now() + DAY * 5));
+        let other_users = login(conn, bystander.id, None);
+        let here_id = refresh_token_id(conn, &here.refresh_token.as_ref().unwrap().token);
+
+        reset(conn, &user, None, Some(here_id), "a-brand-new-password").unwrap();
+
+        // The session that asked is still signed in...
+        assert!(session_alive(conn, &here.refresh_token.as_ref().unwrap().token));
+        assert_eq!(authed(conn, &here.access_token.as_ref().unwrap().token).unwrap(), Some(user.id));
+        // ...every other one is gone, refresh tokens and the access tokens they minted alike...
+        for gone in [&stolen, &expiring] {
+            let error = refresh(conn, &gone.refresh_token.as_ref().unwrap().token).unwrap_err();
+            assert_eq!(error.message(), "not_authorized");
+            let error = authed(conn, &gone.access_token.as_ref().unwrap().token).unwrap_err();
+            assert_eq!(error.message(), "invalid_auth_token");
+        }
+        assert_eq!(count_refresh_tokens(conn, user.id), 1);
+        // ...and nobody else's sessions were touched.
+        assert!(session_alive(conn, &other_users.refresh_token.as_ref().unwrap().token));
+        Ok(())
+    });
+}
+
+#[test]
+fn a_password_change_with_no_session_to_keep_signs_out_everything() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let user = create_user(conn, "pw_no_session");
+        login(conn, user.id, None);
+        login(conn, user.id, None);
+
+        // `rpcs::reset_password` (no session known) -- e.g. a caller that isn't a client session.
+        crate::rpcs::reset_password(
+            ResetPasswordRequest { user_id: None, password: "a-brand-new-password".to_string() },
+            &user,
+            conn,
+        )
+        .unwrap();
+        assert_eq!(count_refresh_tokens(conn, user.id), 0);
+        Ok(())
+    });
+}
+
+#[test]
+fn an_admin_resetting_someone_elses_password_signs_that_user_out_everywhere() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let admin = create_user(conn, "pw_admin");
+        let admin = grant_permissions(conn, &admin, vec![Permission::Admin]);
+        let victim = create_user(conn, "pw_victim");
+        let admin_session = login(conn, admin.id, None);
+        let victim_a = login(conn, victim.id, None);
+        let victim_b = login(conn, victim.id, None);
+        // Even if the admin's own session id were (wrongly) passed as the one to keep, it isn't the victim's to keep.
+        let admin_id = refresh_token_id(conn, &admin_session.refresh_token.as_ref().unwrap().token);
+
+        reset(conn, &admin, Some(victim.id), Some(admin_id), "a-brand-new-password").unwrap();
+
+        assert_eq!(count_refresh_tokens(conn, victim.id), 0);
+        assert!(!session_alive(conn, &victim_a.refresh_token.as_ref().unwrap().token));
+        assert!(!session_alive(conn, &victim_b.refresh_token.as_ref().unwrap().token));
+        assert!(session_alive(conn, &admin_session.refresh_token.as_ref().unwrap().token));
+        Ok(())
+    });
+}
+
+#[test]
+fn a_rejected_password_change_signs_nobody_out() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let user = create_user(conn, "pw_rejected");
+        let other = create_user(conn, "pw_rejected_other");
+        let session = login(conn, user.id, None);
+        let target_session = login(conn, other.id, None);
+
+        // Too short to be a password.
+        assert_eq!(reset(conn, &user, None, None, "short").unwrap_err().code(), Code::InvalidArgument);
+        // Not an Admin, so not allowed to reset someone else's.
+        assert!(reset(conn, &user, Some(other.id), None, "a-brand-new-password").is_err());
+
+        assert!(session_alive(conn, &session.refresh_token.as_ref().unwrap().token));
+        assert!(session_alive(conn, &target_session.refresh_token.as_ref().unwrap().token));
+        Ok(())
+    });
+}

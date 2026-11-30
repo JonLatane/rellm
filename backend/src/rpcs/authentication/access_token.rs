@@ -71,17 +71,17 @@ pub fn access_token(
 
     match refresh_action(refresh_token_expires_at, SystemTime::now()) {
         RefreshAction::Reject => {
+            // (No user_id in these: it comes from a lookup keyed by the secret token, and the refresh
+            // token's own id says everything a log reader needs.)
             log::warn!(
-                "Attempt to use expired refresh token. refresh_token_id={}, user_id={}",
-                refresh_token_id,
-                user_id
+                "Attempt to use expired refresh token. refresh_token_id={}",
+                refresh_token_id
             );
             Err(Status::new(Code::Unauthenticated, "not_authorized"))
         }
         RefreshAction::Renew => {
             log::info!(
-                "Generating both refresh token and access token for user_id={}, refresh_token_id={}...",
-                user_id,
+                "Renewing refresh token and generating access token for refresh_token_id={}...",
                 refresh_token_id
             );
             let new_expiry =
@@ -95,8 +95,7 @@ pub fn access_token(
         }
         RefreshAction::AccessTokenOnly => {
             log::debug!(
-                "Generating access token for user_id={}, refresh_token_id={}",
-                user_id,
+                "Generating access token for refresh_token_id={}",
                 refresh_token_id
             );
             Ok(AccessTokenResponse {

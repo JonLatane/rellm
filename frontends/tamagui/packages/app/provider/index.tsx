@@ -1,9 +1,16 @@
 import { CustomToast, TamaguiProvider, TamaguiProviderProps, ToastProvider } from '@rellm/ui';
-import { persistor, store } from "app/store";
+import { persistor, startKeepingAccessTokensFresh, store } from "app/store";
+import { useEffect } from 'react';
 import { Provider as ReduxProvider } from "react-redux";
 import { PersistGate } from 'redux-persist/integration/react';
 import config from '../tamagui.config';
 
+
+/** Renders nothing; keeps signed-in accounts' access tokens from running out while the app sits idle. */
+function AccessTokenKeepAlive() {
+  useEffect(() => startKeepingAccessTokensFresh(), []);
+  return null;
+}
 
 export function Provider({ children, ...rest }: Omit<TamaguiProviderProps, 'config'>) {
   // When/if redux-persist is updated to support React 18, this shim can be removed.
@@ -26,6 +33,7 @@ export function Provider({ children, ...rest }: Omit<TamaguiProviderProps, 'conf
               ]
             }
           >
+            <AccessTokenKeepAlive />
             {children}
 
             <CustomToast />
