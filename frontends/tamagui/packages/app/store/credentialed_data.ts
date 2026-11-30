@@ -1,10 +1,10 @@
-import { AccessTokenResponse, ExpirableToken } from "@rellm/api";
+import { AccessTokenResponse, ExpirableToken, User } from "@rellm/api";
 import { useDebounceValue } from "@rellm/ui";
-import moment from "moment";
 import { Metadata } from "nice-grpc-web";
 import 'react-native-get-random-values';
 import { RellmClientCreationArgs, accountID, accountsSlice, getServerClient, resetEvents, resetGroups, resetMedia, resetPosts, resetUsers, serverID } from ".";
 import { store } from "./store";
+import { accessTokenNeedsRefresh, isInvalidAccessTokenError, isUnauthenticatedError } from "./token_utils";
 import { AccountOrServer, RellmAccount, RellmCredentialClient } from "./types";
 
 const updatedTokenKey = (accountOrServer: AccountOrServer) => `${accountOrServer.account ? accountID(accountOrServer.account) : ""}@${accountOrServer.server ? serverID(accountOrServer.server) : ""}`;
@@ -12,7 +12,20 @@ const updatedAccessTokens = new Map<string, { accessToken: ExpirableToken, refre
 export function resetAccessTokens() {
   updatedAccessTokens.clear();
 }
-export async function getCredentialClient(accountOrServer: AccountOrServer, args?: RellmClientCreationArgs): Promise<RellmCredentialClient> {
+
+/** How many times a transient failure (server unreachable, 5xx, ...) of `AccessToken` is tried before giving up for now. */
+const ACCESS_TOKEN_MAX_ATTEMPTS = 3;
+
+/**
+ * A client for `accountOrServer`, with a valid access token in its `credential` when there's an account.
+ *
+ * If the access token needs replacing (or `forceRefresh` says the server has just refused it), the account's refresh
+ * token is traded for a new one. When that *fails*, the account is only flagged `needsReauthentication` if the server
+ * actually rejected the refresh token (`UNAUTHENTICATED`) -- a network blip or a server error is retried and, if it
+ * persists, leaves the client without a `credential` (so the call fails, and the next one tries again) rather than
+ * making the user type their password in again.
+ */
+export async function getCredentialClient(accountOrServer: AccountOrServer, args?: RellmClientCreationArgs, forceRefresh: boolean = false): Promise<RellmCredentialClient> {
   const { account: account, server } = accountOrServer;
   const client = await getServerClient(server!, args);
   if (!account) {
@@ -20,20 +33,22 @@ export async function getCredentialClient(accountOrServer: AccountOrServer, args
   } else {
     let updatedAccount: RellmAccount = { ...account };
     const metadata = Metadata();
-    const accessExpiresAt = moment.utc(account.accessToken.expiresAt);
-    const now = moment.utc();
-    const expired = accessExpiresAt.subtract(2, 'minutes').isBefore(now);
+    const key = updatedTokenKey(accountOrServer);
 
-    if (expired) {
-      const updatedAccessToken: ExpirableToken | undefined = updatedAccessTokens.get(updatedTokenKey(accountOrServer))?.accessToken;
+    if (forceRefresh || accessTokenNeedsRefresh(account.accessToken)) {
+      if (forceRefresh) updatedAccessTokens.delete(key);
+      let updatedAccessToken: ExpirableToken | undefined = updatedAccessTokens.get(key)?.accessToken;
+      if (updatedAccessToken && accessTokenNeedsRefresh(updatedAccessToken)) {
+        // The token cached by an earlier refresh has itself run out; don't hand it out again.
+        updatedAccessTokens.delete(key);
+        updatedAccessToken = undefined;
+      }
       if (updatedAccessToken) {
         metadata.append('authorization', updatedAccessToken.token);
       } else {
         let accessTokenResult: AccessTokenResponse | undefined = undefined;
-        let retries = 0;
-        const maxAttempts = 1;
-        while (!accessTokenResult && retries < maxAttempts) {
-          retries++;
+        let refreshTokenRejected = false;
+        for (let attempt = 1; !accessTokenResult && !refreshTokenRejected && attempt <= ACCESS_TOKEN_MAX_ATTEMPTS; attempt++) {
           accessTokenResult = await client
             .accessToken({ refreshToken: account.refreshToken.token })
             .then((result) => {
@@ -47,23 +62,28 @@ export async function getCredentialClient(accountOrServer: AccountOrServer, args
               return result;
             })
             .catch(async (e) => {
-              console.log("failed to load access token with refresh token ", { error: e, token: account.refreshToken, tokenKey: updatedTokenKey(accountOrServer) });
-
-              await new Promise((res) => setTimeout(res, 1000));
-
+              console.log("failed to load access token with refresh token ", { error: e, tokenKey: key, attempt });
+              if (isUnauthenticatedError(e)) {
+                // The server refused the refresh token itself; trying again won't change its mind.
+                refreshTokenRejected = true;
+              } else if (attempt < ACCESS_TOKEN_MAX_ATTEMPTS) {
+                await new Promise((res) => setTimeout(res, 1000 * attempt));
+              }
               return undefined;
             });
         }
 
         if (!accessTokenResult) {
-          setTimeout(() => {
-            updatedAccount = { ...account, lastSyncFailed: true, needsReauthentication: true };
-            store.dispatch(accountsSlice.actions.upsertAccount(updatedAccount));
-          }, 1000);
+          if (refreshTokenRejected) {
+            setTimeout(() => {
+              updatedAccount = { ...account, lastSyncFailed: true, needsReauthentication: true };
+              store.dispatch(accountsSlice.actions.upsertAccount(updatedAccount));
+            }, 1000);
+          }
           return client;
         }
 
-        updatedAccessTokens.set(updatedTokenKey(accountOrServer), { accessToken: accessTokenResult.accessToken!, refreshToken: accessTokenResult.refreshToken });
+        updatedAccessTokens.set(key, { accessToken: accessTokenResult.accessToken!, refreshToken: accessTokenResult.refreshToken });
         metadata.append('authorization', accessTokenResult.accessToken!.token);
 
         setTimeout(() => {
@@ -75,6 +95,30 @@ export async function getCredentialClient(accountOrServer: AccountOrServer, args
     }
 
     return { ...client, credential: { metadata } };
+  }
+}
+
+/**
+ * The account's `User`, as `GetCurrentUser` sees it -- the check that an account's tokens still work. If the server
+ * says the access token is no good (`invalid_auth_token`) it is replaced using the refresh token and the call is tried
+ * once more. Throws what the server threw; callers should only treat [isUnauthenticatedError] as "sign in again" (an
+ * unreachable server isn't a reason to).
+ */
+export async function loadAccountUser(account: RellmAccount): Promise<User> {
+  const accountOrServer = { account, server: account.server };
+  const attempt = async (forceRefresh: boolean): Promise<User> => {
+    const client = await getCredentialClient(accountOrServer, undefined, forceRefresh);
+    if (!client.credential) {
+      // Couldn't get an access token (see getCredentialClient); calling without one would only come back UNAUTHENTICATED.
+      throw new Error(`Couldn't get an access token for ${accountID(account)}; the server may be unreachable.`);
+    }
+    return client.getCurrentUser({}, client.credential);
+  };
+  try {
+    return await attempt(false);
+  } catch (e) {
+    if (!isInvalidAccessTokenError(e)) throw e;
+    return await attempt(true);
   }
 }
 

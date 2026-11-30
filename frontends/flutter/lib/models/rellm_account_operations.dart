@@ -44,11 +44,15 @@ extension RellmAccountOperations on RellmAccount {
 
   Future<bool> _updateAccessToken({Function(String)? showMessage}) async {
     ExpirableToken? newAccessToken;
+    ExpirableToken? newRefreshToken;
     try {
       final client = await getClient(showMessage: showMessage);
       final response = await client?.accessToken(
           AccessTokenRequest()..refreshToken = authorizationToken);
       newAccessToken = response?.accessToken;
+      if (response != null && response.hasRefreshToken()) {
+        newRefreshToken = response.refreshToken;
+      }
     } catch (e) {
       showMessage?.call(formatServerError(e));
       return false;
@@ -59,6 +63,11 @@ extension RellmAccountOperations on RellmAccount {
     }
     accessToken = newAccessToken.token;
     accessTokenExpiresAt = newAccessToken.expiresAt.seconds.toInt();
+    // "If a refresh token is returned, it should be stored" (`AccessTokenResponse`): the server
+    // is replacing one that is nearing its expiry.
+    if (newRefreshToken != null && newRefreshToken.token.isNotEmpty) {
+      authorizationToken = newRefreshToken.token;
+    }
     await save();
     return true;
   }

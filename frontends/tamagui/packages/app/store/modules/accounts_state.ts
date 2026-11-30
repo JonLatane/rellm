@@ -8,8 +8,9 @@ import {
   createSlice
 } from "@reduxjs/toolkit";
 import 'react-native-get-random-values';
-import { getCredentialClient, loadUser, loadUsername, loadUsersPage, resetAccessTokens, resetCredentialedData, store } from "..";
+import { loadAccountUser, loadUser, loadUsername, loadUsersPage, resetAccessTokens, resetCredentialedData, store } from "..";
 import { PinnedServer } from '../federation';
+import { isUnauthenticatedError } from '../token_utils';
 import { RellmAccount, RellmServer } from "../types";
 import { createAccount, login } from "./account_actions";
 import { serverID, serverIDHost, upsertServer } from './servers_state';
@@ -114,14 +115,17 @@ export const accountsSlice = createSlice({
       if (account) {
         console.log(`Verifying account ${accountId} auth still works...`);
         setTimeout(async () => {
-          const client = await getCredentialClient({ account, server: account.server })
-          client.getCurrentUser({}, client.credential).then(user => {
+          loadAccountUser(account).then(user => {
             console.log(`Account auth still works!`);
             store.dispatch(accountsSlice.actions.upsertAccount({ ...account, user }));
-          }).catch(() => {
-            console.warn(`Failed to load account user data for ${accountId}; user needs to reauthenticate.`);
-            store.dispatch(accountsSlice.actions.upsertAccount({ ...account, lastSyncFailed: true, needsReauthentication: true }));
-
+          }).catch((e) => {
+            if (isUnauthenticatedError(e)) {
+              console.warn(`The server rejected the credentials for ${accountId}; user needs to reauthenticate.`);
+              store.dispatch(accountsSlice.actions.upsertAccount({ ...account, lastSyncFailed: true, needsReauthentication: true }));
+            } else {
+              // Server unreachable or erroring: that's no reason to ask for a password. Checked again next time.
+              console.warn(`Couldn't verify account ${accountId} right now:`, e);
+            }
           });
         }, 1);
         state.pinnedServers = state.pinnedServers.map(s =>
@@ -222,15 +226,17 @@ export const accountsSlice = createSlice({
         });
 
         setTimeout(async () => {
-          const client = await getCredentialClient({ account, server: account.server })
-          console.log("Loaded client");
-          client.getCurrentUser({}, client.credential).then(user => {
+          loadAccountUser(account).then(user => {
             console.log("Account is still valid");
             store.dispatch(accountsSlice.actions.upsertAccount({ ...account, user }));
             resetCredentialedData(action.payload.server.host);
-          }).catch(() => {
-            console.warn("Failed to load account user data, account may have been deleted.");
-            store.dispatch(accountsSlice.actions.upsertAccount({ ...account, lastSyncFailed: true, needsReauthentication: true }));
+          }).catch((e) => {
+            if (isUnauthenticatedError(e)) {
+              console.warn("The server rejected the account's credentials; it may have been deleted.");
+              store.dispatch(accountsSlice.actions.upsertAccount({ ...account, lastSyncFailed: true, needsReauthentication: true }));
+            } else {
+              console.warn("Couldn't verify the account right now:", e);
+            }
           });
         }, 1);
       }

@@ -147,7 +147,9 @@ class RellmAccount {
 
   final String id;
   final String server;
-  final String authorizationToken;
+  // The refresh token. Not `final`: the server may hand back a replacement alongside a new access
+  // token (`AccessTokenResponse.refresh_token`), which must be stored in its place.
+  String authorizationToken;
   String serviceVersion;
   String accessToken;
   int accessTokenExpiresAt;

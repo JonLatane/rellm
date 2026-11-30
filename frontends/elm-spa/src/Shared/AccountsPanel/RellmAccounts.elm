@@ -22,6 +22,7 @@ module Shared.AccountsPanel.RellmAccounts exposing
     , encodeRellmAccount
     , encodeRellmAccountAuthTokens
     , isAdmin
+    , isInvalidAccessTokenError
     , performWithRellmAccount
     , performWithRellmAccountNotifying
     , refreshPermissionsTask
@@ -503,7 +504,8 @@ apply the exact same rules:
   - On success, merges the refreshed `username`/`permissions`/`avatarMediaId`/
     `realName` and clears `needsPassword`.
   - On an `Unauthenticated` failure, the refresh token itself was rejected
-    (revoked, expired past its own grace period) -- unlike a network blip,
+    (revoked, expired past its own lifetime) -- or a brand-new access token was (see
+    `performWithRellmAccountNotifying`, which already retried a stale one) -- unlike a network blip,
     retrying later won't fix this; the account needs a fresh password (see
     `UI.accountRow`'s "password required" badge, and `PasswordNeededClicked`).
     Also disabled -- it's not actually signed in anymore (every request would
@@ -632,7 +634,40 @@ performWithRellmAccountNotifying connection account req =
             (\( refreshedAccount, refreshResponse ) ->
                 req refreshedAccount.accessToken.token
                     |> Task.map (\result -> ( refreshedAccount, refreshResponse, result ))
+                    |> Task.onError
+                        (\err ->
+                            case ( refreshResponse, isInvalidAccessTokenError err ) of
+                                ( Nothing, True ) ->
+                                    -- The server no longer honors an access token we thought
+                                    -- was good (our clock runs ahead of its, the token was
+                                    -- swept early, ...). That says nothing about the refresh
+                                    -- token, so get a new access token with it and try once
+                                    -- more; only a rejected *refresh* means the session is over.
+                                    refreshAccessToken connection refreshedAccount
+                                        |> Task.andThen
+                                            (\( newAccount, newResponse ) ->
+                                                req newAccount.accessToken.token
+                                                    |> Task.map (\result -> ( newAccount, Just newResponse, result ))
+                                            )
+
+                                _ ->
+                                    Task.fail err
+                        )
             )
+
+
+{-| The server's answer to a request whose access token it doesn't (or no longer) accept: expired,
+swept, or from a refresh token that has since expired. Not the same as the refresh token being
+rejected (`AccessToken` answers that with `not_authorized`) -- a new access token fixes this one.
+-}
+isInvalidAccessTokenError : Grpc.Error -> Bool
+isInvalidAccessTokenError err =
+    case err of
+        Grpc.BadStatus { status, errMessage } ->
+            status == Grpc.Unauthenticated && errMessage == "invalid_auth_token"
+
+        _ ->
+            False
 
 
 refreshIfNeeded :
@@ -645,27 +680,39 @@ refreshIfNeeded connection now account =
         Task.succeed ( account, Nothing )
 
     else
-        Grpc.new Rellm.accessToken { refreshToken = account.refreshToken.token, expiresAt = Nothing }
-            |> Grpc.setHost (RellmServers.connectionUrl connection)
-            |> Grpc.toTask
-            |> Task.andThen
-                (\resp ->
-                    case resp.accessToken of
-                        Just accessToken ->
-                            Task.succeed
-                                ( { account
-                                    | accessToken = tokenFromExpirable accessToken
-                                    , refreshToken =
-                                        resp.refreshToken
-                                            |> Maybe.map tokenFromExpirable
-                                            |> Maybe.withDefault account.refreshToken
-                                  }
-                                , Just resp
-                                )
+        refreshAccessToken connection account
+            |> Task.map (\( refreshedAccount, resp ) -> ( refreshedAccount, Just resp ))
 
-                        Nothing ->
-                            Task.fail Grpc.NetworkError
-                )
+
+{-| Trades `account`'s refresh token for a new access token (and the replacement refresh token, if
+the server sent one), whether or not the current access token looks expired.
+-}
+refreshAccessToken :
+    Connection
+    -> RellmAccount
+    -> Task Grpc.Error ( RellmAccount, AccessTokenResponse )
+refreshAccessToken connection account =
+    Grpc.new Rellm.accessToken { refreshToken = account.refreshToken.token, expiresAt = Nothing }
+        |> Grpc.setHost (RellmServers.connectionUrl connection)
+        |> Grpc.toTask
+        |> Task.andThen
+            (\resp ->
+                case resp.accessToken of
+                    Just accessToken ->
+                        Task.succeed
+                            ( { account
+                                | accessToken = tokenFromExpirable accessToken
+                                , refreshToken =
+                                    resp.refreshToken
+                                        |> Maybe.map tokenFromExpirable
+                                        |> Maybe.withDefault account.refreshToken
+                              }
+                            , resp
+                            )
+
+                    Nothing ->
+                        Task.fail Grpc.NetworkError
+            )
 
 
 tokenFromExpirable : ExpirableToken -> Token
