@@ -7,7 +7,7 @@ use tonic::{Code, Status};
 
 use crate::marshaling::*;
 use crate::protos::*;
-use crate::rpcs::{create_post as create_post_rpc, delete_post, get_events, get_posts, get_tags, get_users, set_post_tags, update_tag, update_user};
+use crate::rpcs::{create_post as create_post_rpc, delete_event, delete_post, get_events, get_posts, get_tags, get_users, set_post_tags, update_tag, update_user};
 use crate::tests::factories::*;
 
 fn tag_request(post_id: i64, user_ids: &[i64]) -> SetPostTagsRequest {
@@ -368,6 +368,24 @@ fn deleting_a_post_removes_its_tags() {
         delete_post(Post { id: post.id.to_proto_id(), ..Default::default() }, &author, conn)?;
 
         // The soft-deleted post is anonymous: nobody stays tagged on it and `tagged_by` can't leak its author.
+        assert!(get_tags(GetTagsRequest::default(), &tagged, conn)?.tags.is_empty());
+        Ok(())
+    });
+}
+
+#[test]
+fn deleting_an_event_removes_its_tags_too() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let author = create_user(conn, "tag_author13");
+        let tagged = create_user(conn, "tag_tagged13");
+        let (event, event_post) = create_event(conn, &author, EventOpts::default());
+        set_post_tags(tag_request(event_post.id, &[tagged.id]), &author, conn)?;
+        assert_eq!(get_tags(GetTagsRequest::default(), &tagged, conn)?.tags.len(), 1);
+
+        delete_event(Event { post: Some(Post { id: event.post_id.to_proto_id(), ..Default::default() }), ..Default::default() }, &author, conn)?;
+
+        // Same as a deleted post: the event's container post is anonymous now, so nobody stays tagged on it.
         assert!(get_tags(GetTagsRequest::default(), &tagged, conn)?.tags.is_empty());
         Ok(())
     });
