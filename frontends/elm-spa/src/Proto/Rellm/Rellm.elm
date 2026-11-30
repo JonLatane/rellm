@@ -2841,8 +2841,10 @@ getCurrentUserRefreshTokens =
 {-| A template for a gRPC call to the method 'ResetPassword' sending a `ResetPasswordRequest` to get back a `Empty`.
 
  Resets the current user's - or, for admins, a given user's - password. *Authenticated.*
- Setting one's own password requires the current one (`current_password`) when the account has one, and signs the user
+ Setting one's own password requires the current one (`current_password`) when the account has one, and then signs the user
  out of every *other* session (see `DeleteRefreshToken`) -- so changing a password after a leak ends the leaker's access.
+ (Setting a first password, with nothing to present, leaves the other sessions alone; an Admin resetting someone else's
+ signs that user out everywhere.)
 
 
 -}

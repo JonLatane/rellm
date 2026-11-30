@@ -519,7 +519,7 @@ fn changing_your_own_password_requires_the_current_one() {
 }
 
 #[test]
-fn an_account_with_no_password_sets_its_first_without_one() {
+fn an_account_with_no_password_sets_its_first_without_one_and_keeps_its_other_sessions() {
     let mut conn = test_conn();
     conn.test_transaction::<_, Status, _>(|conn| {
         let user = create_user(conn, "pw_first");
@@ -528,9 +528,13 @@ fn an_account_with_no_password_sets_its_first_without_one() {
             .returning(crate::models::USER_COLUMNS)
             .get_result::<crate::models::User>(conn)
             .unwrap();
+        let other_session = login(conn, user.id, None);
         let new = new_password();
         reset(conn, &user, None, None, None, &new).unwrap();
         assert!(password_matches(conn, user.id, &new));
+        // Nothing was presented to prove who set it (a leaked access token could have), so the owner's other
+        // devices stay signed in rather than being evicted along with the thief's door staying open.
+        assert!(session_alive(conn, &other_session.refresh_token.as_ref().unwrap().token));
         Ok(())
     });
 }

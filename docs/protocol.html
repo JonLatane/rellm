@@ -2114,7 +2114,7 @@ directory</a> is (<code>{name}</code> denotes a
           <td>ResetPassword</td>
           <td><a href="#rellm-ResetPasswordRequest">ResetPasswordRequest</a></td>
           <td><a href="#google-protobuf-Empty">.google.protobuf.Empty</a></td>
-          <td>Resets the current user's - or, for admins, a given user's - password. <em>Authenticated.</em> Setting one's own password requires the current one (<code>current_password</code>) when the account has one, and signs the user out of every <em>other</em> session (see <code>DeleteRefreshToken</code>) -- so changing a password after a leak ends the leaker's access.</td>
+          <td>Resets the current user's - or, for admins, a given user's - password. <em>Authenticated.</em> Setting one's own password requires the current one (<code>current_password</code>) when the account has one, and then signs the user out of every <em>other</em> session (see <code>DeleteRefreshToken</code>) -- so changing a password after a leak ends the leaker's access. (Setting a first password, with nothing to present, leaves the other sessions alone; an Admin resetting someone else's signs that user out everywhere.)</td>
         </tr>
         <tr>
           <td>GetCurrentUserRefreshTokens</td>

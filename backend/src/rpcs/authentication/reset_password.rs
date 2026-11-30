@@ -26,7 +26,8 @@ pub fn reset_password(
 /// everywhere*: every refresh token of the user is deleted (taking its access tokens with it), so
 /// a copy someone else took of a session -- the whole reason to change a password after a leak --
 /// stops working. Refresh tokens don't expire by default, so without this nothing would ever end
-/// one. Resetting your own password requires the current one (`current_password`) when the account has a password.
+/// one. (Only for a caller who proved who they are: setting a *first* password -- nothing to present --
+/// leaves the other sessions alone.) Resetting your own password requires the current one (`current_password`) when the account has a password.
 /// The exception is `keep_refresh_token_id`, the session making the request (ignored when an
 /// Admin resets another user's password): changing your own password doesn't sign you out of the
 /// device you're doing it on.
@@ -79,6 +80,12 @@ pub fn reset_password_keeping_session(
     validate_password(&request.password)?;
     let hashed_password = hash(&request.password, DEFAULT_COST).unwrap();
 
+    // Ending the account's other sessions is what makes changing a password the remedy for a leaked token -- so it
+    // only follows from a caller who *proved* who they are: the owner presenting their current password, or an Admin
+    // acting on someone else's account. Setting a *first* password (nothing to present) is neither: a leaked access
+    // token could do it, and signing the owner's other devices out too would only help the thief.
+    let proved_ownership = !(self_delete && !current_user.has_password);
+
     // The password change and the sign-out of every other session succeed or fail together.
     let db_result = conn.transaction::<usize, diesel::result::Error, _>(|conn| {
         let updated = update(users::table.find(user_id))
@@ -89,7 +96,7 @@ pub fn reset_password_keeping_session(
                 users::has_password.eq(true),
             ))
             .execute(conn)?;
-        if updated > 0 {
+        if updated > 0 && proved_ownership {
             let keep = if self_delete { keep_refresh_token_id } else { None };
             // (Two statements rather than `id <> keep` with a nullable `keep`: `<> NULL` matches nothing.)
             let revoked = match keep {
