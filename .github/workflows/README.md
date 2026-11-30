@@ -4,7 +4,7 @@ The `server_ci_cd.yml` workflow a multi-phase CI/CD process:
 
 1. Built the Tamagui Web (React), Flutter Web, and Rust server binaries concurrently in different jobs and cache their outputs.
    * Also, start tests here. But do not block step 2.
-   * The `e2e_videos` matrix (main and the `claude/e2e-video-recording-ci-hkptzr` branch only) records four videos of the end-to-end run (Pure CI and Jonline.io Simulation, each at phone and desktop size; see `e2e/README.md`). Nothing deploys on them; only the GitHub release (step 7) waits for them, attaches the videos and links them. The Jonline.io legs are best-effort (`continue-on-error`).
+   * The `e2e_videos` matrix (main and the `claude/e2e-video-recording-ci-hkptzr` branch only) records 14 videos of the end-to-end run (Pure CI, Jonline.io Simulation and Rellm.org Simulation at phone/desktop (+wide) size, each in light and dark mode; see `e2e/README.md`), and keeps a video table with embedded previews up to date in the PR description (`e2e_video_report`). Nothing deploys on them; only the GitHub release (step 7) waits for them, attaches the videos and links them. The Jonline.io and Rellm.org legs are best-effort (`continue-on-error`).
 2. Assemble the Docker image from the cached build products and push to DockerHub.
 3. Wait for any tests to complete.
 4. Deploy to Jonline.io in a canary run.

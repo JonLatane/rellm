@@ -100,6 +100,9 @@ async function navTo(h, label) {
 /** Clicks through every tab in the top nav (whatever this server offers), then back to Posts. */
 async function tourTopNav(h) {
   const tabs = h.page.locator("a.nav-link:not(.nav-link-home)");
+  // (Themes can turn the bar into a side navigation -- a grid -- on wide screens; just note which one this is.)
+  const layout = await h.page.locator(".nav-links").first().evaluate((e) => getComputedStyle(e).display).catch(() => "?");
+  console.log(`navigation layout: ${layout === "grid" ? "side navigation (grid)" : `top bar (${layout})`}`);
   const count = Math.min(await tabs.count(), 6);
   for (let i = 0; i < count; i++) {
     await h.click(h.page.locator("a.nav-link:not(.nav-link-home)").nth(i), { after: 2200 });

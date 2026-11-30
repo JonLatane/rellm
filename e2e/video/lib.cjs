@@ -20,7 +20,11 @@ try {
 const VIEWPORTS = {
   phone: { width: 390, height: 844, isMobile: true, hasTouch: true },
   desktop: { width: 1024, height: 640, isMobile: false, hasTouch: false },
+  // Wide enough for the Rellm.org custom CSS theme's side navigation (the "Standard Side Navigation" template, 1000px and up
+  // -- the desktop size already gets it too; this one has room to show it off).
+  wide: { width: 1440, height: 810, isMobile: false, hasTouch: false },
 };
+const THEMES = ["light", "dark"];
 
 const ELM_URL = process.env.ELM_URL || "http://127.0.0.2:1234";
 /** Multiplies every deliberate pause; `E2E_VIDEO_PACE=0.2` makes a quick local run. */
@@ -66,12 +70,13 @@ const OVERLAY = `(() => {
 })();`;
 
 /**
- * Starts a recording session. Returns `{ page, context, h, finish }`:
+ * Starts a recording session (`theme` is "light" or "dark", for the app and the browser). Returns `{ page, context, h, finish }`:
  *  - `h` is the paced helper kit (below);
  *  - `finish()` closes the browser (which finalizes the video) and moves it to `<outDir>/<name>.webm`.
  * `seed` is the persisted app state written to localStorage before the app starts (see browser_multi_server.cjs).
  */
-async function startRecording({ name, viewport: viewportName, outDir, seed }) {
+async function startRecording({ name, viewport: viewportName, theme = "light", outDir, seed }) {
+  if (!THEMES.includes(theme)) throw new Error(`unknown theme "${theme}" (use ${THEMES.join(" or ")})`);
   const vp = VIEWPORTS[viewportName];
   if (!vp) throw new Error(`unknown viewport "${viewportName}" (use ${Object.keys(VIEWPORTS).join(" or ")})`);
   fs.mkdirSync(outDir, { recursive: true });
@@ -82,11 +87,14 @@ async function startRecording({ name, viewport: viewportName, outDir, seed }) {
     viewport: { width: vp.width, height: vp.height },
     isMobile: vp.isMobile,
     hasTouch: vp.hasTouch,
+    colorScheme: theme,
     locale: "en-US",
     timezoneId: "America/New_York",
     recordVideo: { dir: rawDir, size: { width: vp.width, height: vp.height } },
   });
   await context.addInitScript(OVERLAY);
+  // The app's own light/dark preference (what the Accounts panel's appearance button stores), not just the browser's.
+  await context.addInitScript((t) => { try { localStorage.setItem("rellmThemePreference", t); } catch {} }, theme);
   if (seed) {
     await context.addInitScript((s) => { try { if (!localStorage.getItem("rellmState")) localStorage.setItem("rellmState", JSON.stringify(s)); } catch {} }, seed);
   }
@@ -206,4 +214,4 @@ const connectedServer = (host, i = 0) => ({
   frontendHost: host, enabled: true, sortOrder: i, lastConnection: { backendHost: host, port: 27707, tls: false },
 });
 
-module.exports = { VIEWPORTS, ELM_URL, PACE, sleep, startRecording, stepRunner, grantAdmin, connectedServer };
+module.exports = { VIEWPORTS, THEMES, ELM_URL, PACE, sleep, startRecording, stepRunner, grantAdmin, connectedServer };

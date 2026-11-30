@@ -4,7 +4,7 @@
 // regular user exercise profiles, posts, events, comments and tags on CI Server 1 -- all through the real UI.
 //
 // This is a *test*: a failing step fails the run (the video of how far it got is still saved).
-// Usage (run.sh does this): E2E_VIDEO_VIEWPORT=phone|desktop E2E_VIDEO_DIR=out HOSTS=127.0.0.2,127.0.0.3 \
+// Usage (run.sh does this): E2E_VIDEO_VIEWPORT=phone|desktop E2E_VIDEO_THEME=light|dark E2E_VIDEO_DIR=out HOSTS=127.0.0.2,127.0.0.3 \
 //        E2E_DATABASE_URLS=<db url of server 1>,<db url of server 2> ELM_URL=http://127.0.0.2:1234 node e2e/video/pure_ci.cjs
 const grpc = require("../grpc_web.cjs");
 const { startRecording, stepRunner, grantAdmin } = require("./lib.cjs");
@@ -13,6 +13,7 @@ const f = require("./flows.cjs");
 const HOSTS = (process.env.HOSTS || "127.0.0.2,127.0.0.3").split(",");
 const DATABASE_URLS = (process.env.E2E_DATABASE_URLS || "").split(",");
 const VIEWPORT = process.env.E2E_VIDEO_VIEWPORT || "desktop";
+const THEME = process.env.E2E_VIDEO_THEME || "light";
 const OUT_DIR = process.env.E2E_VIDEO_DIR || "e2e-videos";
 
 // ARGB. Server 1 is orange/gold, server 2 teal/silver, so they are easy to tell apart in the Accounts panel.
@@ -44,7 +45,7 @@ async function prepareServers() {
 
 (async () => {
   await prepareServers();
-  const { page, h, finish, pageErrors } = await startRecording({ name: `pure-ci-${VIEWPORT}`, viewport: VIEWPORT, outDir: OUT_DIR });
+  const { page, h, finish, pageErrors } = await startRecording({ name: `pure-ci-${VIEWPORT}-${THEME}`, viewport: VIEWPORT, theme: THEME, outDir: OUT_DIR });
   const { step, failures } = stepRunner(h, { soft: false });
 
   try {

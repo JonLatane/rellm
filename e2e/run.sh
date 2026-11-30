@@ -10,8 +10,9 @@
 #   E2E_SKIP_BUILD=1     reuse backend/target/debug/rellm
 #   E2E_HOST_BASE=2     last octet of the first server's loopback address (default 2; 1 puts a server on "localhost", the Elm origin)
 #   E2E_BINARY=path      run this prebuilt rellm binary (implies no build; CI passes the release binary from build_rust_binaries)
-#   E2E_VIDEO_SCENARIO=pure_ci|jonlineio_sim   instead of the checks, record a video of that scenario (e2e/video/<scenario>.cjs)
-#                        in a browser. Needs the Elm build; also E2E_VIDEO_VIEWPORT=phone|desktop and E2E_VIDEO_DIR (default e2e-videos).
+#   E2E_VIDEO_SCENARIO=pure_ci|jonlineio_sim|rellmorg_sim   instead of the checks, record a video of that scenario (e2e/video/<scenario>.cjs)
+#                        in a browser. Needs the Elm build; also E2E_VIDEO_VIEWPORT=phone|desktop|wide,
+#                        E2E_VIDEO_THEME=light|dark and E2E_VIDEO_DIR (default e2e-videos).
 #                        Everything else about booting is shared, so the video jobs run the very same servers as the test.
 #   E2E_DATABASE_URL_BASE  Postgres URL prefix of the e2e databases (default postgres://localhost)
 set -euo pipefail

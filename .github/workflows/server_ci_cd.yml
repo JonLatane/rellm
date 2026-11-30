@@ -832,21 +832,33 @@ jobs:
   # test, so they can fail without blocking the release -- the video of how far they got is published either way.
   # Only on main and on the branch that introduced them, so a PR's videos can be reviewed before merging.
   e2e_videos:
-    name: "E2E Video: ${{ matrix.title }} (${{ matrix.viewport }})"
+    name: "E2E Video: ${{ matrix.title }} (${{ matrix.viewport }}, ${{ matrix.theme }})"
     if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/claude/e2e-video-recording-ci-hkptzr' || github.head_ref == 'claude/e2e-video-recording-ci-hkptzr'
     runs-on: ubuntu-26.04
     continue-on-error: ${{ matrix.best_effort }}
     needs:
       - build_rust_binaries
       - build_elm_ui
+    # actions: read -- the PR report below lists this run's jobs/artifacts; pull-requests: write -- it edits the PR description.
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
     strategy:
       fail-fast: false
       matrix:
+        # 14 videos: 3 scenarios x sizes x light/dark. `wide` (1440x810, which shows the Rellm.org theme's side navigation)
+        # is only recorded for the Rellm.org scenario. The `include`s add each scenario's title/server count/best-effort flag.
+        scenario: [pure_ci, jonlineio_sim, rellmorg_sim]
+        viewport: [phone, desktop, wide]
+        theme: [light, dark]
+        exclude:
+          - { scenario: pure_ci, viewport: wide }
+          - { scenario: jonlineio_sim, viewport: wide }
         include:
-          - { scenario: pure_ci, title: "Pure CI", viewport: phone, servers: 2, best_effort: false }
-          - { scenario: pure_ci, title: "Pure CI", viewport: desktop, servers: 2, best_effort: false }
-          - { scenario: jonlineio_sim, title: "Jonline.io Simulation", viewport: phone, servers: 1, best_effort: true }
-          - { scenario: jonlineio_sim, title: "Jonline.io Simulation", viewport: desktop, servers: 1, best_effort: true }
+          - { scenario: pure_ci, title: "Pure CI", servers: 2, best_effort: false }
+          - { scenario: jonlineio_sim, title: "Jonline.io Simulation", servers: 1, best_effort: true }
+          - { scenario: rellmorg_sim, title: "Rellm.org Simulation", servers: 1, best_effort: true }
     services:
       postgres:
         image: postgres:17.6
@@ -915,12 +927,13 @@ jobs:
           npm install --no-save --no-package-lock playwright
           npx playwright install --with-deps chromium
 
-      - name: Record ${{ matrix.title }} (${{ matrix.viewport }})
+      - name: Record ${{ matrix.title }} (${{ matrix.viewport }}, ${{ matrix.theme }})
         env:
           E2E_BINARY: ./target/release/rellm
           E2E_SERVERS: ${{ matrix.servers }}
           E2E_VIDEO_SCENARIO: ${{ matrix.scenario }}
           E2E_VIDEO_VIEWPORT: ${{ matrix.viewport }}
+          E2E_VIDEO_THEME: ${{ matrix.theme }}
           E2E_VIDEO_DIR: ${{ github.workspace }}/e2e-videos
         run: ./e2e/run.sh
 
@@ -930,7 +943,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: e2e-video-${{ matrix.scenario }}-${{ matrix.viewport }}
+          name: e2e-video-${{ matrix.scenario }}-${{ matrix.viewport }}-${{ matrix.theme }}
           path: e2e-videos/
           if-no-files-found: warn
           compression-level: 0 # .webm is compressed already
@@ -939,8 +952,88 @@ jobs:
       - name: Link the video in the job summary
         if: always() && steps.upload.outputs.artifact-url != ''
         run: |
-          echo "### 🎥 ${{ matrix.title }} (${{ matrix.viewport }})" >> "$GITHUB_STEP_SUMMARY"
-          echo "[Download the video artifact](${{ steps.upload.outputs.artifact-url }}) (\`${{ matrix.scenario }}-${{ matrix.viewport }}.webm\`)" >> "$GITHUB_STEP_SUMMARY"
+          echo "### 🎥 ${{ matrix.title }} (${{ matrix.viewport }}, ${{ matrix.theme }})" >> "$GITHUB_STEP_SUMMARY"
+          echo "[Download the video artifact](${{ steps.upload.outputs.artifact-url }})" >> "$GITHUB_STEP_SUMMARY"
+
+      # Pull requests: put this video's link in the PR description right away (the block is rebuilt from the run's jobs and
+      # artifacts each time, so legs racing each other are corrected by the next update and by e2e_video_report).
+      - name: Update the PR description
+        if: always() && github.event_name == 'pull_request'
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: node .github/workflows/scripts/e2e_video_report.cjs
+
+  # Once every video job has finished: animated previews of each video (time-lapse GIFs, kept on the e2e-video-previews
+  # branch so the PR description can embed them -- artifacts can't be embedded) and the final PR description update.
+  e2e_video_report:
+    name: "E2E Videos: PR report"
+    if: always() && github.event_name == 'pull_request' && github.head_ref == 'claude/e2e-video-recording-ci-hkptzr'
+    runs-on: ubuntu-26.04
+    needs:
+      - e2e_videos
+    permissions:
+      contents: write # pushes the e2e-video-previews branch
+      actions: read
+      pull-requests: write
+    concurrency:
+      group: e2e-video-report-${{ github.head_ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          pattern: e2e-video-*
+          path: e2e-videos
+      - name: Make previews
+        id: previews
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          mkdir -p e2e-videos previews
+          sudo apt-get install -y -qq ffmpeg >/dev/null
+          # 8x time-lapse at 4 fps, scaled by video size, 64-color palette: ~1-3 MB each.
+          for dir in e2e-videos/*/; do
+            id="$(basename "$dir")"
+            video="$(find "$dir" -name '*.webm' -print -quit)"
+            [ -n "$video" ] || continue
+            case "$id" in *-phone-*) width=260;; *-wide-*) width=560;; *) width=500;; esac
+            ffmpeg -v error -y -i "$video" \
+              -vf "setpts=PTS/8,fps=4,scale=${width}:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=64[p];[b][p]paletteuse" \
+              "previews/${id}.gif" || echo "no preview for $id"
+          done
+          ls -la previews
+          # Publish: one root commit holding every PR's previews (other PRs' folders are kept), force-pushed.
+          repo_url="https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git clone --quiet --depth 1 --branch e2e-video-previews "$repo_url" preview-repo 2>/dev/null || git init --quiet preview-repo
+          cd preview-repo
+          git checkout --quiet --orphan publish
+          rm -rf "pr-${PR_NUMBER}"; mkdir -p "pr-${PR_NUMBER}"
+          cp ../previews/*.gif "pr-${PR_NUMBER}/"
+          git add -A
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit --quiet -m "E2E video previews for PR #${PR_NUMBER} (run ${GITHUB_RUN_ID})"
+          git push --quiet --force "$repo_url" HEAD:refs/heads/e2e-video-previews
+          cd ..
+          # artifact name -> preview URL, for the report
+          node -e '
+            const fs = require("fs");
+            const map = {};
+            for (const f of fs.readdirSync("previews")) {
+              const id = f.replace(/\.gif$/, "");
+              map[id] = `https://github.com/${process.env.GITHUB_REPOSITORY}/blob/e2e-video-previews/pr-${process.env.PR_NUMBER}/${f}?raw=true&v=${process.env.GITHUB_RUN_ID}`;
+            }
+            fs.writeFileSync("previews.json", JSON.stringify(map));
+          '
+      - name: Update the PR description
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          E2E_PREVIEWS_JSON: ${{ github.workspace }}/previews.json
+        run: node .github/workflows/scripts/e2e_video_report.cjs
 
   push_server:
     name: "DockerHub: Server"
@@ -1327,20 +1420,25 @@ jobs:
           delimiter="$(openssl rand -hex 32)"
           {
             echo "videos_md<<${delimiter}"
-            echo "| Video | Phone | Desktop |"
-            echo "| --- | --- | --- |"
-            for scenario in "pure-ci|Pure CI" "jonlineio-sim|Jonline.io Simulation (best-effort: runs against the live Jonline.io)"; do
-              name="${scenario%%|*}"; title="${scenario#*|}"
-              row="| ${title} |"
-              for viewport in phone desktop; do
-                file="${name}-${viewport}.webm"
-                if [ -n "$(find e2e-videos -name "$file" -print -quit)" ]; then
-                  row="${row} [${file}](${RELEASE_URL}/${file}) |"
-                else
-                  row="${row} _not produced_ |"
-                fi
+            echo "| Video | Size | ☀️ Light | 🌙 Dark |"
+            echo "| --- | --- | --- | --- |"
+            # <file prefix>|<title>|<sizes>   (file names: <prefix>-<size>-<theme>.webm, see e2e/video/)
+            for scenario in "pure-ci|Pure CI|phone desktop" \
+                            "jonlineio-sim|Jonline.io Simulation (best-effort: runs against the live Jonline.io)|phone desktop" \
+                            "rellmorg-sim|Rellm.org Simulation (best-effort: runs against the live Rellm.org; wide shows its side navigation)|phone desktop wide"; do
+              IFS='|' read -r name title viewports <<< "$scenario"
+              for viewport in $viewports; do
+                row="| ${title} | ${viewport} |"
+                for theme in light dark; do
+                  file="${name}-${viewport}-${theme}.webm"
+                  if [ -n "$(find e2e-videos -name "$file" -print -quit)" ]; then
+                    row="${row} [${file}](${RELEASE_URL}/${file}) |"
+                  else
+                    row="${row} _not produced_ |"
+                  fi
+                done
+                echo "$row"
               done
-              echo "$row"
             done
             echo ""
             echo "The same videos are also build artifacts of [this workflow run](${RUN_URL}#artifacts)."
@@ -1409,7 +1507,7 @@ jobs:
 
             ## End-to-end videos
 
-            Screen recordings of the end-to-end run's browser sessions (real servers, the real Elm UI), at phone and small-desktop sizes:
+            Screen recordings of the end-to-end run's browser sessions (real servers, the real Elm UI), at phone and small-desktop sizes (plus a wide one for Rellm.org's side navigation), in light and dark mode:
 
             ${{ steps.videos.outputs.videos_md }}
 

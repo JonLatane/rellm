@@ -44,28 +44,35 @@ Linux treats all of `127.0.0.0/8` as loopback. On macOS only `127.0.0.1` exists 
 
 ## Videos
 
-CI also *records* browser sessions of the same stack, as four videos: two scenarios, each at a phone (390x844) and a small
-desktop (1024x640) size. They live in `e2e/video/` and run through the same `run.sh` (same servers, same Elm build), which
+CI also *records* browser sessions of the same stack, as 14 videos: three scenarios, each at a phone (390x844) and a small
+desktop (1024x640) size (the Rellm.org one also at a wide 1440x810), each in light and dark mode. They live in `e2e/video/` and run through the same `run.sh` (same servers, same Elm build), which
 serves the SPA from the first server's address so that server is the page's own ("main") server:
 
 | Scenario | Servers | What it shows |
 |---|---|---|
 | `pure_ci` -- **Pure CI** | 2 | Both servers branded (colors, "🥇CI Server 1" / "🥈CI Server 2"); on CI Server 1 only: the demo admin logs in, edits their profile (picture `docs/rellm_emblem.png`, real name, bio), creates/finds/opens/edits a post and an event, a regular user is created and comments, then the admin (switched back to via the Accounts panel) tags that user in the post and the event. A *test*: a failing step fails the run. |
 | `jonlineio_sim` -- **Jonline.io Simulation** | 1 CI server + the real jonline.io | The CI admin turns on the debug option "Switch main server by tapping servers", adds Jonline.io, taps it to make it the main server, tours its top nav and some posts, creates two throwaway users *at Jonline.io* (primary author, tagee) and repeats the post/event/comment/tag flow. **Best-effort:** Jonline.io is live and runs another protocol version, so a failing step is logged (and shown in the video) and the job never blocks a release. |
+| `rellmorg_sim` -- **Rellm.org Simulation** | 1 CI server + the real rellm.org | The same as the Jonline.io one against Rellm.org, which runs the "Standard Side Navigation" custom CSS theme: from 1000px wide its top bar becomes a side navigation, which the extra **wide** (1440x810) video shows off while touring the tabs. Best-effort too. |
 
 ```
-E2E_VIDEO_SCENARIO=pure_ci E2E_VIDEO_VIEWPORT=phone E2E_VIDEO_DIR=$PWD/e2e-videos E2E_BUILD_ELM=1 ./e2e/run.sh
+E2E_VIDEO_SCENARIO=pure_ci E2E_VIDEO_VIEWPORT=phone E2E_VIDEO_THEME=dark E2E_VIDEO_DIR=$PWD/e2e-videos E2E_BUILD_ELM=1 ./e2e/run.sh
 ```
 
 `E2E_VIDEO_PACE=0.3` shortens every deliberate pause for a quick local run, `E2E_SIM_REMOTE_HOST=127.0.0.3` (with
-`E2E_SERVERS=2`) rehearses the Jonline.io scenario against the second local server instead of the live one. Videos land in
-`E2E_VIDEO_DIR` as `<scenario>-<viewport>.webm` (`pure-ci-phone.webm`, ..., `jonlineio-sim-desktop.webm`), next to a
+`E2E_SERVERS=2`) rehearses a simulation scenario against the second local server instead of the live one. Videos land in
+`E2E_VIDEO_DIR` as `<scenario>-<viewport>-<theme>.webm` (`pure-ci-phone-light.webm`, ..., `rellmorg-sim-wide-dark.webm`), next to a
 `failed-N.png` screenshot for every step that failed.
 
 In CI (`e2e_videos` in `.github/workflows/server_ci_cd.yml`) the four are a matrix of parallel jobs that only need the
 build artifacts, so `test_e2e` -- what deploys wait for -- is not slowed down. Each uploads an `e2e-video-<scenario>-<viewport>`
 build artifact (linked in the job summary); the GitHub release waits for all four, attaches the `.webm` files as release
 assets and lists them with links. They run on `main` and on the `claude/e2e-video-recording-ci-hkptzr` branch.
+
+On a pull request, every leg also updates a "🎥 End-to-end videos" block in the **PR description** with a link to its artifact
+(`.github/workflows/scripts/e2e_video_report.cjs`, which rebuilds the whole table from the run's jobs and artifacts each time, so
+racing legs just correct each other). When all legs are done, `e2e_video_report` also makes time-lapse GIF previews, publishes
+them on the `e2e-video-previews` branch (artifacts can't be embedded) and embeds them in the table. Without a PR, nothing is
+updated; the release links the videos instead.
 
 `lib.cjs` is the recorder (caption bar and visible cursor drawn into the page, paced `click`/`type`/`say`, the step runner),
 `flows.cjs` the UI flows (selectors are taken from `frontends/elm-spa/src` -- follow UI changes there). Servers are
