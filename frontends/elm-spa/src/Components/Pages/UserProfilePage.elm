@@ -348,6 +348,7 @@ type Msg
     | PasswordResetSaveClicked
     | GotPasswordResetSaveResult (Result Grpc.Error ( Maybe AccountsPanel.Msg, Proto.Google.Protobuf.Empty ))
     | SessionsExpandedToggled
+    | SessionsRetryClicked
     | GotSessions (Result Grpc.Error ( Maybe AccountsPanel.Msg, List RefreshTokenMetadata ))
     | SignOutSessionClicked Protobuf.Types.Int64.Int64
     | SignOutOtherSessionsClicked
@@ -4219,8 +4220,19 @@ updateInner shared msg model =
                 SessionsNotLoaded ->
                     ( { model | sessionsExpanded = True, sessions = SessionsLoading }, loadSessionsEffect shared model )
 
+                -- Opening it again after a failure is another try, not the same error.
+                SessionsFailed _ ->
+                    if model.sessionsExpanded then
+                        ( { model | sessionsExpanded = False }, Effect.none )
+
+                    else
+                        ( { model | sessionsExpanded = True, sessions = SessionsLoading }, loadSessionsEffect shared model )
+
                 _ ->
                     ( { model | sessionsExpanded = not model.sessionsExpanded }, Effect.none )
+
+        SessionsRetryClicked ->
+            ( { model | sessions = SessionsLoading }, loadSessionsEffect shared model )
 
         GotSessions (Ok ( maybeAccountsPanelMsg, tokens )) ->
             ( { model | sessions = SessionsLoaded tokens }, accountsPanelEffect maybeAccountsPanelMsg )
@@ -7143,7 +7155,15 @@ sessionsSection timeZone isOwn expanded state =
                     div [ class "profile-sessions-loading" ] [ text "Loading…" ]
 
                 SessionsFailed err ->
-                    editErrorView (SubmitFailed err)
+                    div [ class "profile-sessions" ]
+                        [ editErrorView (SubmitFailed err)
+                        , button
+                            [ type_ "button"
+                            , classes [ "profile-edit-button", "profile-sessions-others" ]
+                            , onClick SessionsRetryClicked
+                            ]
+                            [ text "Try Again" ]
+                        ]
 
                 SessionsLoaded tokens ->
                     div [ class "profile-sessions" ]

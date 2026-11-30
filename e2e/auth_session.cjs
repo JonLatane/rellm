@@ -4,9 +4,9 @@
 // password again". Covers:
 //   * a non-expiring refresh token (what every normal login gets) keeps minting working access tokens and is never
 //     rotated or shortened, however many times it is used;
-//   * a refresh token that was given an expiry works until then (it used to be rejected outright), is renewed with a
-//     replacement while the old one keeps working, and once expired is refused for good -- along with the access tokens
-//     minted from it;
+//   * a refresh token that was given an expiry works until then (it used to be rejected outright), is renewed in place
+//     (same token, expiry pushed out) when used near its end, and once expired is refused for good -- along with the
+//     access tokens minted from it;
 //   * changing a password signs out every other session (so a leaked refresh token, which never expires on its own, can
 //     be cut off) while the session that made the change stays signed in;
 //   * changing your own password needs the current one (an access token alone isn't proof of the owner);
@@ -64,29 +64,33 @@ async function expiringSession(host, run) {
   const account = await createAccountTokens(host, username);
   if (!account.ok) { check(host, "the account for the expiring session can be created", false, describe(account)); return; }
   const expiresAtSecs = Math.floor(Date.now() / 1000) + SHORT_LIFETIME_SECS;
-  const login = await loginTokens(host, username, PASSWORD, expiresAtSecs);
-  check(host, "login honors a requested refresh-token expiry", login.ok && login.refresh.expiresAt !== undefined, login.ok ? "" : describe(login));
-  if (!login.ok) return;
+  // Two devices with the same short lifetime: one keeps being used (and so renewed), the other is left alone to lapse.
+  const renewing = await loginTokens(host, username, PASSWORD, expiresAtSecs);
+  const lapsing = await loginTokens(host, username, PASSWORD, expiresAtSecs);
+  check(host, "login honors a requested refresh-token expiry", renewing.ok && renewing.refresh.expiresAt !== undefined, renewing.ok ? "" : describe(renewing));
+  if (!renewing.ok || !lapsing.ok) return;
 
   // Used to be rejected with not_authorized (the expiry check was inverted).
-  const renewed = await accessTokenRpc(host, login.refresh.token);
+  const renewed = await accessTokenRpc(host, renewing.refresh.token);
   check(host, "an unexpired expiring refresh token is accepted", renewed.ok, describe(renewed));
   if (!renewed.ok) return;
-  check(host, "one near its end is renewed with a replacement refresh token", !!renewed.refresh);
-  check(host, "the replacement has a fresh, long lifetime", !!renewed.refresh && renewed.refresh.expiresAt > Date.now() / 1000 + 13 * 24 * 3600);
-  check(host, "the old refresh token keeps working until it expires", (await accessTokenRpc(host, login.refresh.token)).ok);
-  check(host, "the old session's access token works for now", (await getCurrentUser(host, login.access.token)).ok);
+  check(host, "one near its end is renewed: the server sends it back with a new expiration", !!renewed.refresh);
+  check(host, "...it is the same token, not a replacement (one token per device)", !!renewed.refresh && renewed.refresh.token === renewing.refresh.token);
+  check(host, "...with a fresh, long lifetime", !!renewed.refresh && renewed.refresh.expiresAt > Date.now() / 1000 + 13 * 24 * 3600);
+  // (Not refreshed here: using the lapsing token would renew it too -- its access token proves it is fine for now.)
+  check(host, "the other device's access token works for now", (await getCurrentUser(host, lapsing.access.token)).ok);
+  check(host, "the session still lists as one device (no second token left behind)", (await listSessions(host, renewed.access.token)).sessions.length === 3);
 
   await sleep((SHORT_LIFETIME_SECS + 1.5) * 1000);
 
-  const expired = await accessTokenRpc(host, login.refresh.token);
+  const expired = await accessTokenRpc(host, lapsing.refresh.token);
   check(host, "an expired refresh token is refused (and not revived)", !expired.ok && expired.status === UNAUTHENTICATED && expired.statusMessage === "not_authorized", describe(expired));
-  const again = await accessTokenRpc(host, login.refresh.token);
+  const again = await accessTokenRpc(host, lapsing.refresh.token);
   check(host, "...still refused on a second try", !again.ok, describe(again));
-  const orphan = await getCurrentUser(host, login.access.token);
+  const orphan = await getCurrentUser(host, lapsing.access.token);
   check(host, "an access token of an expired refresh token is refused", !orphan.ok && orphan.status === UNAUTHENTICATED && orphan.statusMessage === "invalid_auth_token", describe(orphan));
-  check(host, "the renewed refresh token is unaffected", (await accessTokenRpc(host, renewed.refresh.token)).ok);
-  check(host, "and so are its access tokens", (await getCurrentUser(host, renewed.access.token)).ok);
+  check(host, "the renewed session outlived its original expiry", (await accessTokenRpc(host, renewing.refresh.token)).ok);
+  check(host, "...and so do its access tokens", (await getCurrentUser(host, renewed.access.token)).ok && (await getCurrentUser(host, renewing.access.token)).ok);
 }
 
 async function passwordChange(host, run) {

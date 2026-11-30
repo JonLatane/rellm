@@ -104,27 +104,33 @@ fn a_fresh_expiring_refresh_token_works_and_is_not_swapped() {
 }
 
 #[test]
-fn an_expiring_refresh_token_nearing_its_end_is_renewed_and_the_old_one_still_works() {
+fn an_expiring_refresh_token_nearing_its_end_is_renewed_in_place() {
     let mut conn = test_conn();
     conn.test_transaction::<_, Status, _>(|conn| {
         let user = create_user(conn, "renewing");
         let tokens = login(conn, user.id, Some(SystemTime::now() + DAY * 5));
-        let old_refresh_token = tokens.refresh_token.unwrap().token;
+        let token = tokens.refresh_token.unwrap().token;
 
-        let response = refresh(conn, &old_refresh_token).unwrap();
-        let new_refresh_token = response.refresh_token.expect("a replacement refresh token");
-        assert_ne!(new_refresh_token.token, old_refresh_token);
-        // The replacement is good for the full lifetime.
-        let new_expiry: SystemTime = new_refresh_token.expires_at.unwrap().try_into().unwrap();
+        let response = refresh(conn, &token).unwrap();
+        // Same secret, new expiry: the client stores what comes back, and there is still exactly one refresh
+        // token for this device -- nothing for a sign-out to miss.
+        let renewed = response.refresh_token.expect("the refresh token, with its new expiration");
+        assert_eq!(renewed.token, token);
+        let new_expiry: SystemTime = renewed.expires_at.unwrap().try_into().unwrap();
         assert!(new_expiry > SystemTime::now() + DAY * 13);
+        assert_eq!(count_refresh_tokens(conn, user.id), 1);
+        let stored: Option<SystemTime> = user_refresh_tokens::table
+            .filter(user_refresh_tokens::token.eq(&token))
+            .select(user_refresh_tokens::expires_at)
+            .first(conn)
+            .unwrap();
+        assert!(stored.unwrap() > SystemTime::now() + DAY * 13);
         let access = response.access_token.unwrap();
         assert_eq!(authed(conn, &access.token).unwrap(), Some(user.id));
 
-        // A client that never saw that response (lost connection, another tab) keeps working
-        // with the token it has, rather than being signed out...
-        assert!(refresh(conn, &old_refresh_token).is_ok());
-        // ...and so does the new one.
-        assert!(refresh(conn, &new_refresh_token.token).is_ok());
+        // And it keeps working: now with plenty of life, so no further renewal.
+        let again = refresh(conn, &token).unwrap();
+        assert!(again.refresh_token.is_none());
         Ok(())
     });
 }
@@ -646,4 +652,65 @@ fn every_other_session_can_be_ended_at_once() {
         assert!(session_alive(conn, &here.refresh_token.as_ref().unwrap().token));
         Ok(())
     });
+}
+
+#[test]
+fn signing_out_without_knowing_which_session_is_an_error_not_a_silent_no_op() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let user = create_user(conn, "sign_out_unknown");
+        let session = login(conn, user.id, None);
+        let error = delete_tokens(conn, &user, None, None, false).unwrap_err();
+        assert_eq!((error.code(), error.message()), (Code::FailedPrecondition, "current_session_unknown"));
+        assert!(session_alive(conn, &session.refresh_token.as_ref().unwrap().token));
+        Ok(())
+    });
+}
+
+/// Signing out while the same session is being renewed (and used) over and over must end it cleanly: the sign-out
+/// waits for a renewal that is under way, nothing it does can be left behind, and the renewal loop never trips over
+/// a token deleted from under it (which, without the lock, an access token inserted for a vanished refresh token would).
+#[test]
+fn signing_out_while_the_session_is_being_renewed_ends_it_cleanly() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    struct DeleteUserOnDrop(i64);
+    impl Drop for DeleteUserOnDrop {
+        fn drop(&mut self) {
+            let _ = diesel::delete(crate::schema::users::table.find(self.0)).execute(&mut test_conn());
+        }
+    }
+
+    let mut setup = test_conn();
+    let user = create_user(&mut setup, &format!("so_race_{}", uuid::Uuid::new_v4().simple()));
+    let _cleanup = DeleteUserOnDrop(user.id);
+    for _ in 0..25 {
+        let session = login(&mut setup, user.id, Some(SystemTime::now() + DAY * 5));
+        let token = session.refresh_token.unwrap().token;
+        let session_id = refresh_token_id(&mut setup, &token);
+        let done = Arc::new(AtomicBool::new(false));
+
+        let renewals = {
+            let (done, token) = (done.clone(), token.clone());
+            std::thread::spawn(move || {
+                let mut conn = test_conn();
+                let mut renewed = 0;
+                while !done.load(Ordering::SeqCst) {
+                    if refresh(&mut conn, &token).is_ok() {
+                        renewed += 1;
+                    }
+                }
+                renewed
+            })
+        };
+        std::thread::sleep(Duration::from_millis(30));
+        let mut conn = test_conn();
+        delete_tokens(&mut conn, &user, Some(session_id), None, false).unwrap();
+        done.store(true, Ordering::SeqCst);
+        renewals.join().expect("renewing never panicked, even as the session was signed out under it");
+
+        assert_eq!(count_refresh_tokens(&mut setup, user.id), 0, "the session survived its sign-out");
+        assert!(!session_alive(&mut setup, &token));
+    }
 }

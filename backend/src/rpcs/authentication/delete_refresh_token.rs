@@ -5,6 +5,7 @@ use crate::db_connection::PgPooledConnection;
 use crate::models;
 use crate::protos::*;
 use crate::schema::user_refresh_tokens::dsl as user_refresh_tokens;
+use crate::schema::users;
 
 /// Signs out of sessions: deletes refresh tokens of the current user (their access tokens go with
 /// them, by `ON DELETE CASCADE`). By default the *current* session's -- what a client's "Sign Out"
@@ -23,43 +24,57 @@ pub fn delete_refresh_token(
         );
         Status::new(Code::Internal, "data_error")
     };
-    let own = user_refresh_tokens::user_refresh_tokens.filter(user_refresh_tokens::user_id.eq(user.id));
-
-    let deleted = match (request.id, request.others) {
-        (Some(_), true) => {
+    // Which sessions? Settled before touching the database, so a bad request changes nothing.
+    enum Target {
+        One(i64),
+        AllBut(i64),
+    }
+    let target = match (request.id, request.others, current_refresh_token_id) {
+        (Some(_), true, _) => {
             return Err(Status::new(
                 Code::InvalidArgument,
                 "id_and_others_are_mutually_exclusive",
             ))
         }
-        (Some(id), false) => {
-            let id = i64::try_from(id).map_err(|_| Status::new(Code::NotFound, "refresh_token_not_found"))?;
-            delete(own.filter(user_refresh_tokens::id.eq(id)))
-                .execute(conn)
-                .map_err(internal)?
+        (Some(id), false, _) => match i64::try_from(id) {
+            Ok(id) => Target::One(id),
+            Err(_) => return Err(Status::new(Code::NotFound, "refresh_token_not_found")),
+        },
+        (None, true, Some(current)) => Target::AllBut(current),
+        (None, false, Some(current)) => Target::One(current),
+        // The caller's own session couldn't be resolved: say so rather than report a sign-out that
+        // deleted nothing, or sign them out of everything else unasked.
+        (None, _, None) => {
+            return Err(Status::new(
+                Code::FailedPrecondition,
+                "current_session_unknown",
+            ))
         }
-        (None, true) => match current_refresh_token_id {
-            Some(current) => delete(own.filter(user_refresh_tokens::id.ne(current)))
-                .execute(conn)
-                .map_err(internal)?,
-            // No session to keep: refuse rather than sign the caller out unasked.
-            None => {
-                return Err(Status::new(
-                    Code::FailedPrecondition,
-                    "current_session_unknown",
-                ))
-            }
-        },
-        (None, false) => match current_refresh_token_id {
-            Some(current) => delete(own.filter(user_refresh_tokens::id.eq(current)))
-                .execute(conn)
-                .map_err(internal)?,
-            None => 0,
-        },
     };
 
-    // Asked for one specific session that isn't there (or isn't theirs); "others" and "this session" are fine
-    // to find nothing to delete.
+    // Serialized with `AccessToken` (which holds a share lock on the user's row while it checks and
+    // renews a refresh token) and `ResetPassword`: waiting for a renewal that is under way to finish,
+    // so what is deleted below is everything there is, and nothing can slip a session past it.
+    let deleted = conn
+        .transaction::<_, diesel::result::Error, _>(|conn| {
+            users::table
+                .find(user.id)
+                .select(users::id)
+                .for_no_key_update()
+                .first::<i64>(conn)?;
+            let own = user_refresh_tokens::user_refresh_tokens
+                .filter(user_refresh_tokens::user_id.eq(user.id));
+            match target {
+                Target::One(id) => delete(own.filter(user_refresh_tokens::id.eq(id))).execute(conn),
+                Target::AllBut(current) => {
+                    delete(own.filter(user_refresh_tokens::id.ne(current))).execute(conn)
+                }
+            }
+        })
+        .map_err(internal)?;
+
+    // Asked for one specific session that isn't there (or isn't theirs); "everyone else" finding nobody
+    // is fine.
     if request.id.is_some() && deleted == 0 {
         return Err(Status::new(Code::NotFound, "refresh_token_not_found"));
     }

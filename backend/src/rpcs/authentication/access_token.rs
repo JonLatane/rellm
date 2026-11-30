@@ -3,6 +3,7 @@ use std::time::Duration;
 use std::time::SystemTime;
 
 use diesel::*;
+use prost_wkt_types::Timestamp;
 use tonic::{Code, Status};
 
 use crate::auth::*;
@@ -11,9 +12,9 @@ use crate::protos::*;
 use crate::schema::user_refresh_tokens;
 use crate::schema::users;
 
-/// How long a replacement refresh token (see [`RefreshAction::Renew`]) lives.
+/// How far out a renewed refresh token's expiry is pushed (see [`RefreshAction::Renew`]).
 pub const LIFETIME_DAYS: u64 = 14;
-/// An expiring refresh token that has less than this long left is swapped for a fresh one
+/// An expiring refresh token that has less than this long left is renewed when used
 /// (so one that's used at least every `RENEWAL_PERIOD_DAYS` days never lapses).
 pub const RENEWAL_PERIOD_DAYS: u64 = 13;
 
@@ -26,15 +27,17 @@ pub enum RefreshAction {
     Reject,
     /// Mint an access token and leave the refresh token as it is.
     AccessTokenOnly,
-    /// Mint an access token *and* a replacement refresh token -- the client stores the new one.
-    /// The old one keeps working until its own expiry, so a client that misses the response (a
-    /// dropped connection, a second tab, a request already in flight) isn't signed out.
+    /// Mint an access token *and* push the refresh token's expiry out again (a sliding expiry): the same token is
+    /// returned with its new expiration, which the client stores. Renewing in place -- rather than issuing a replacement
+    /// token and leaving the old one valid -- keeps exactly one refresh token per signed-in device, so signing a device
+    /// out (or listing devices) can't leave a second, still-valid token behind.
     Renew,
 }
 
-/// A refresh token with no expiry (the default; clients have to ask for one at login) is never
-/// rotated: rotating it would hand clients a new secret to lose and buy no safety, since the old
-/// one would have to stay valid for the stragglers anyway.
+/// A refresh token with no expiry (the default; clients have to ask for one at login) is left
+/// as it is. Even an expiring one keeps its secret when renewed: a replacement secret would hand
+/// clients one more thing to lose -- and the old one would have to stay valid for the stragglers
+/// anyway, a second live token for the same device that signing out would have to chase.
 pub fn refresh_action(expires_at: Option<SystemTime>, now: SystemTime) -> RefreshAction {
     match expires_at {
         None => RefreshAction::AccessTokenOnly,
@@ -129,11 +132,24 @@ fn access_token_in_transaction(
             );
             let new_expiry =
                 SystemTime::now().add(Duration::from_secs(60 * 60 * 24 * LIFETIME_DAYS));
-            let new_token_pair =
-                generate_refresh_and_access_token(user_id, conn, &Some(new_expiry.into()));
+            // The row can't have gone: this transaction holds a share lock on the user that anything deleting
+            // their tokens needs (see above), and the check right after it saw the token.
+            diesel::update(user_refresh_tokens::table.find(refresh_token_id))
+                .set(user_refresh_tokens::expires_at.eq(new_expiry))
+                .execute(conn)
+                .map_err(|e| {
+                    log::error!(
+                        "Failed to renew refresh token: {:?}",
+                        crate::logic::log_redaction::safe_error(&e)
+                    );
+                    Status::new(Code::Internal, "internal_error")
+                })?;
             Ok(AccessTokenResponse {
-                access_token: new_token_pair.access_token,
-                refresh_token: new_token_pair.refresh_token,
+                access_token: Some(generate_access_token(refresh_token_id, conn)),
+                refresh_token: Some(ExpirableToken {
+                    token: refresh_token.to_owned(),
+                    expires_at: Some(Timestamp::from(new_expiry)),
+                }),
             })
         }
         RefreshAction::AccessTokenOnly => {

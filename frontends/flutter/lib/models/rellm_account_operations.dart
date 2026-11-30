@@ -1,4 +1,5 @@
 // import '../app_state.dart';
+import 'package:grpc/grpc.dart';
 import '../generated/authentication.pb.dart';
 import '../generated/google/protobuf/empty.pb.dart';
 // import '../generated/posts.pb.dart';
@@ -37,12 +38,22 @@ extension RellmAccountOperations on RellmAccount {
   /// Ends this account's session on its server (`DeleteRefreshToken`, no id: the current session) as it is
   /// being deleted from the app, so a copy of its tokens stops working instead of living on forever -- refresh
   /// tokens don't expire by default. Best effort: an unreachable server or an already-dead session simply
-  /// has nothing to end, and the account is deleted locally regardless.
+  /// has nothing to end, and the account is deleted locally regardless (callers bound how long they wait, see
+  /// `deleteAccount`). An expired access token is replaced for this one call *without* being saved
+  /// (`_updateAccessToken` would): a late answer must not write an account that was just deleted back to storage.
   Future<void> signOutOnServer() async {
     try {
-      if (!await ensureAccessToken()) return;
-      await (await getClient())?.deleteRefreshToken(DeleteRefreshTokenRequest(),
-          options: authenticatedCallOptions);
+      final client = await getClient();
+      if (client == null) return;
+      var token = accessToken;
+      final now = DateTime.now().millisecondsSinceEpoch / 1000;
+      if (accessTokenExpiresAt - now < 60) {
+        final response = await client
+            .accessToken(AccessTokenRequest()..refreshToken = authorizationToken);
+        token = response.accessToken.token;
+      }
+      await client.deleteRefreshToken(DeleteRefreshTokenRequest(),
+          options: CallOptions(metadata: {'authorization': token}));
     } catch (_) {}
   }
 

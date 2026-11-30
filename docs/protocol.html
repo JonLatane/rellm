@@ -2723,7 +2723,7 @@ directory</a> is (<code>{name}</code> denotes a
           <td>refresh_token</td>
           <td><a href="#rellm-ExpirableToken">ExpirableToken</a></td>
           <td>optional</td>
-          <td>If a refresh token is returned, it should be stored. Old refresh tokens may expire <em>before</em> their indicated expiration. See: <a href="https://auth0.com/docs/secure/tokens/refresh-tokens/refresh-token-rotation">https://auth0.com/docs/secure/tokens/refresh-tokens/refresh-token-rotation</a></td>
+          <td>If a refresh token is returned, it should be stored: it is the <em>same</em> token that was sent, with a new, later expiration -- a refresh token with an expiration that is nearing it is renewed when used (a sliding expiry), so one used regularly never lapses. A refresh token that never expires (the default) is never returned here.</td>
         </tr>
         <tr>
           <td>access_token</td>

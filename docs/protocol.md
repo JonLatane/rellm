@@ -1466,7 +1466,7 @@ Returned when requesting access tokens.
 
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
-| refresh_token | [ExpirableToken](#rellm-ExpirableToken) | optional | If a refresh token is returned, it should be stored. Old refresh tokens may expire *before* their indicated expiration. See: https://auth0.com/docs/secure/tokens/refresh-tokens/refresh-token-rotation |
+| refresh_token | [ExpirableToken](#rellm-ExpirableToken) | optional | If a refresh token is returned, it should be stored: it is the *same* token that was sent, with a new, later expiration -- a refresh token with an expiration that is nearing it is renewed when used (a sliding expiry), so one used regularly never lapses. A refresh token that never expires (the default) is never returned here. |
 | access_token | [ExpirableToken](#rellm-ExpirableToken) |  | The new access token. |
 
 

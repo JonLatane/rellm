@@ -292,9 +292,9 @@ export interface AccessTokenRequest {
 /** Returned when requesting access tokens. */
 export interface AccessTokenResponse {
   /**
-   * If a refresh token is returned, it should be stored. Old refresh tokens may expire *before*
-   * their indicated expiration.
-   * See: https://auth0.com/docs/secure/tokens/refresh-tokens/refresh-token-rotation
+   * If a refresh token is returned, it should be stored: it is the *same* token that was sent, with a new, later
+   * expiration -- a refresh token with an expiration that is nearing it is renewed when used (a sliding expiry), so one used
+   * regularly never lapses. A refresh token that never expires (the default) is never returned here.
    */
   refreshToken?:
     | ExpirableToken
