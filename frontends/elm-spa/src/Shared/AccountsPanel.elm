@@ -258,6 +258,12 @@ type alias Model =
     -- `mainFrontendHost`'s own CSS -- it's the page's server.
     , customCssOverride : Maybe CustomCSSConfiguration
 
+    -- True while the page's own stylesheet (`index.html`'s `<style>`/`<link>`) is switched off because the
+    -- main server was switched (`MainServerSelected`) to another server, whose CSS `customCssOverride` carries.
+    -- Session-only. Not derivable from `mainFrontendHost /= browsingHost`: opened through a backend host,
+    -- those differ from the start while the page's own stylesheet is the right one.
+    , ownCssSwitchedOff : Bool
+
     -- The Theme tab's Custom CSS editor's "Preview" of an unsaved draft. While `Just`, it is the *only*
     -- custom stylesheet applied -- `SetCustomCssPreview` switches the `<link>` off (see
     -- `Ports.setCustomCssStylesheet`) and `UI.CustomCssStylesheet` renders this instead of
@@ -548,7 +554,8 @@ type Msg
     | GotServerConfigSaveResult String ServerConfiguration
     | SetCustomCssPreview (Maybe CustomCSSConfiguration)
     | CustomCssSaved String CustomCSSConfiguration
-    | GotDevCustomCss (Result Grpc.Error CustomCSSConfiguration)
+    | GotDevCustomCss String (Result Grpc.Error CustomCSSConfiguration)
+    | GotMainServerCustomCss String (Result Grpc.Error CustomCSSConfiguration)
     | FocusInput String
     | ClearFieldClicked String Msg
     | ServerConnected RellmServer
@@ -1645,6 +1652,7 @@ init req flags blueskyAccountsFlags mastodonAccountsAndServersFlags =
       , browsingPort = req.url.port_
       , browsingHostConfigResolved = False
       , customCssOverride = Nothing
+      , ownCssSwitchedOff = False
       , customCssPreview = Nothing
       , mainFrontendHost = browsingHost
       , moveAnimations = Dict.empty
@@ -1797,10 +1805,45 @@ devCustomCssCmd model server =
         Grpc.new Rellm.getCustomCSS {}
             |> Grpc.setHost (RellmServers.rellmServerUrl server)
             |> Grpc.toTask
-            |> Task.attempt GotDevCustomCss
+            |> Task.attempt (GotDevCustomCss server.frontendHost)
 
     else
         Cmd.none
+
+
+{-| Makes the page use `mainFrontendHost`'s custom CSS after the main server was switched (`MainServerSelected`,
+`ResetMainFrontendHost`; the caller has already cleared `customCssOverride`/`customCssPreview`). The `<link>`/`<style>`
+in `index.html` only ever holds the *page's own* server's stylesheet (`browsingHost`), so: back on that server it's
+switched on again (`devCustomCssCmd` covers the Elm dev server, which has none); on any other server it's switched off
+and that server's stylesheet is fetched with `GetCustomCSS` and rendered by `UI.CustomCssStylesheet` via
+`customCssOverride`.
+-}
+mainServerCustomCssCmd : Model -> Cmd Msg
+mainServerCustomCssCmd model =
+    let
+        maybeServer : Maybe RellmServer
+        maybeServer =
+            model.servers |> List.filter (\s -> s.frontendHost == model.mainFrontendHost) |> List.head
+    in
+    if not model.ownCssSwitchedOff then
+        Cmd.batch
+            [ Ports.setCustomCssStylesheet { enabled = True, reload = False }
+            , maybeServer |> Maybe.map (devCustomCssCmd model) |> Maybe.withDefault Cmd.none
+            ]
+
+    else
+        Cmd.batch
+            [ Ports.setCustomCssStylesheet { enabled = False, reload = False }
+            , case maybeServer of
+                Just server ->
+                    Grpc.new Rellm.getCustomCSS {}
+                        |> Grpc.setHost (RellmServers.rellmServerUrl server)
+                        |> Grpc.toTask
+                        |> Task.attempt (GotMainServerCustomCss server.frontendHost)
+
+                Nothing ->
+                    Cmd.none
+            ]
 
 
 {-| `sendUpdate`'s actual per-`Msg` logic, plus `syncItemAnimations`,
@@ -3894,10 +3937,10 @@ sendUpdate req msg model =
                 let
                     newModel : Model
                     newModel =
-                        { model | mainFrontendHost = frontendHost }
+                        { model | mainFrontendHost = frontendHost, customCssOverride = Nothing, customCssPreview = Nothing, ownCssSwitchedOff = frontendHost /= model.browsingHost }
                             |> setServerField frontendHost
                 in
-                ( newModel, persist newModel )
+                ( newModel, Cmd.batch [ persist newModel, mainServerCustomCssCmd newModel ] )
 
             else
                 ( model, Cmd.none )
@@ -3906,9 +3949,22 @@ sendUpdate req msg model =
             let
                 newModel : Model
                 newModel =
-                    { model | mainFrontendHost = model.browsingHost }
+                    { model | mainFrontendHost = model.browsingHost, customCssOverride = Nothing, customCssPreview = Nothing, ownCssSwitchedOff = False }
             in
-            ( newModel, persist newModel )
+            ( newModel, Cmd.batch [ persist newModel, mainServerCustomCssCmd newModel ] )
+
+        GotMainServerCustomCss host result ->
+            -- Ignore a stale answer: the main server may have changed again while this was in flight.
+            case result of
+                Ok config ->
+                    if host == model.mainFrontendHost && model.customCssOverride == Nothing then
+                        ( { model | customCssOverride = Just config }, Cmd.none )
+
+                    else
+                        ( model, Cmd.none )
+
+                Err _ ->
+                    ( model, Cmd.none )
 
         ServerChipClicked frontendHost ->
             -- Also opens the Rellm tab of the add-account/server form, same as "Add Account/Server".
@@ -4070,7 +4126,7 @@ sendUpdate req msg model =
             ( { model | customCssPreview = maybeConfig }
             , if (maybeConfig == Nothing) /= (model.customCssPreview == Nothing) then
                 -- Only on entering/leaving a preview, not every draft change while in one.
-                Ports.setCustomCssStylesheet { enabled = maybeConfig == Nothing, reload = False }
+                Ports.setCustomCssStylesheet { enabled = maybeConfig == Nothing && not model.ownCssSwitchedOff, reload = False }
 
               else
                 Cmd.none
@@ -4109,14 +4165,19 @@ sendUpdate req msg model =
             in
             if host == model.mainFrontendHost then
                 ( { newModel | customCssOverride = Just config, customCssPreview = Nothing }
-                , Cmd.batch [ Ports.setCustomCssStylesheet { enabled = True, reload = True }, persist newModel ]
+                , Cmd.batch
+                    [ -- The page's own `<link>` only holds the browsing host's CSS; when another server is the main one, the override alone applies.
+                      Ports.setCustomCssStylesheet { enabled = not model.ownCssSwitchedOff, reload = not model.ownCssSwitchedOff }
+                    , persist newModel
+                    ]
                 )
 
             else
                 ( newModel, persist newModel )
 
-        GotDevCustomCss (Ok config) ->
-            -- Don't clobber a draft/saved override the Theme tab's editor set while this was in flight.
+        GotDevCustomCss host (Ok config) ->
+            -- Don't clobber a draft/saved override the Theme tab's editor set while this was in flight, and
+            -- drop a reply for a server that has stopped being the main one meanwhile.
             ( { model
                 | customCssOverride =
                     case model.customCssOverride of
@@ -4124,12 +4185,16 @@ sendUpdate req msg model =
                             Just existing
 
                         Nothing ->
-                            Just config
+                            if host == model.mainFrontendHost then
+                                Just config
+
+                            else
+                                Nothing
               }
             , Cmd.none
             )
 
-        GotDevCustomCss (Err _) ->
+        GotDevCustomCss _ (Err _) ->
             ( model, Cmd.none )
 
         GotServerConfigSaveResult host newConfig ->

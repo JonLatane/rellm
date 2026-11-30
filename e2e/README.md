@@ -66,7 +66,7 @@ E2E_VIDEO_SCENARIO=pure_ci E2E_VIDEO_VIEWPORT=phone E2E_VIDEO_THEME=dark E2E_VID
 In CI (`e2e_videos` in `.github/workflows/server_ci_cd.yml`) the 14 videos are parallel jobs (a matrix, grouped by scenario; each
 records one video via `.github/actions/record-e2e-video`) that only need the build artifacts, so `test_e2e` -- what deploys wait for -- is not slowed down. Each uploads an `e2e-video-<scenario>-<viewport>`
 build artifact (linked in the job summary); the GitHub release waits for all four, attaches the `.webm` files as release
-assets and lists them with links. They run on `main` and on the `claude/e2e-video-recording-ci-hkptzr` branch.
+assets and lists them with links. They run on `main` and on the `claude/awesome-maxwell-5wc7z5` branch.
 
 On a pull request, every leg also updates a "🎥 End-to-end videos" block in the **PR description** with a link to its artifact
 (`.github/workflows/scripts/e2e_video_report.cjs`, which rebuilds the whole table from the run's jobs and artifacts each time, so
