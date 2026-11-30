@@ -24,3 +24,6 @@
 # real user data.
 /deploys/backups/
 /backend/src/internal_protos/rellm_internal.rs
+
+# Videos recorded by e2e/run.sh (E2E_VIDEO_SCENARIO)
+e2e-videos/

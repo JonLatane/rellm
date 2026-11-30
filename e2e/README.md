@@ -42,6 +42,36 @@ Linux treats all of `127.0.0.0/8` as loopback. On macOS only `127.0.0.1` exists 
 (`sudo ifconfig lo0 alias 127.0.0.2 up; sudo ifconfig lo0 alias 127.0.0.3 up`). Binding port 80 needs root on Linux
 (as it already does for `make run`); without it the gRPC checks still work.
 
+## Videos
+
+CI also *records* browser sessions of the same stack, as four videos: two scenarios, each at a phone (390x844) and a small
+desktop (1024x640) size. They live in `e2e/video/` and run through the same `run.sh` (same servers, same Elm build), which
+serves the SPA from the first server's address so that server is the page's own ("main") server:
+
+| Scenario | Servers | What it shows |
+|---|---|---|
+| `pure_ci` -- **Pure CI** | 2 | Both servers branded (colors, "🥇CI Server 1" / "🥈CI Server 2"); on CI Server 1 only: the demo admin logs in, edits their profile (picture `docs/rellm_emblem.png`, real name, bio), creates/finds/opens/edits a post and an event, a regular user is created and comments, then the admin (switched back to via the Accounts panel) tags that user in the post and the event. A *test*: a failing step fails the run. |
+| `jonlineio_sim` -- **Jonline.io Simulation** | 1 CI server + the real jonline.io | The CI admin turns on the debug option "Switch main server by tapping servers", adds Jonline.io, taps it to make it the main server, tours its top nav and some posts, creates two throwaway users *at Jonline.io* (primary author, tagee) and repeats the post/event/comment/tag flow. **Best-effort:** Jonline.io is live and runs another protocol version, so a failing step is logged (and shown in the video) and the job never blocks a release. |
+
+```
+E2E_VIDEO_SCENARIO=pure_ci E2E_VIDEO_VIEWPORT=phone E2E_VIDEO_DIR=$PWD/e2e-videos E2E_BUILD_ELM=1 ./e2e/run.sh
+```
+
+`E2E_VIDEO_PACE=0.3` shortens every deliberate pause for a quick local run, `E2E_SIM_REMOTE_HOST=127.0.0.3` (with
+`E2E_SERVERS=2`) rehearses the Jonline.io scenario against the second local server instead of the live one. Videos land in
+`E2E_VIDEO_DIR` as `<scenario>-<viewport>.webm` (`pure-ci-phone.webm`, ..., `jonlineio-sim-desktop.webm`), next to a
+`failed-N.png` screenshot for every step that failed.
+
+In CI (`e2e_videos` in `.github/workflows/server_ci_cd.yml`) the four are a matrix of parallel jobs that only need the
+build artifacts, so `test_e2e` -- what deploys wait for -- is not slowed down. Each uploads an `e2e-video-<scenario>-<viewport>`
+build artifact (linked in the job summary); the GitHub release waits for all four, attaches the `.webm` files as release
+assets and lists them with links. They run on `main` and on the `claude/e2e-video-recording-ci-hkptzr` branch.
+
+`lib.cjs` is the recorder (caption bar and visible cursor drawn into the page, paced `click`/`type`/`say`, the step runner),
+`flows.cjs` the UI flows (selectors are taken from `frontends/elm-spa/src` -- follow UI changes there). Servers are
+prepared outside the recording: the demo admin is created over gRPC-web, granted Admin in the database, and each server is
+branded with `brandServer` (`grpc_web.cjs`).
+
 ## Adding a server
 
 Add its database and bucket to `E2E_DATABASES` / `E2E_BUCKETS` in `backend/Makefile` and run with `E2E_SERVERS=3`

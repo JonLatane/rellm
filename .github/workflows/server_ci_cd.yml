@@ -823,6 +823,125 @@ jobs:
           E2E_BINARY: ./target/release/rellm
         run: ./e2e/run.sh
 
+  # Videos of the end-to-end run (e2e/README.md, "Videos"): the same servers and Elm build as test_e2e, but a browser
+  # session is *recorded* while a scenario drives the real UI -- "Pure CI" (two branded servers, profiles, posts, events,
+  # comments, tags) and "Jonline.io Simulation" (one CI server plus the real Jonline.io), each at a phone and a small
+  # desktop size: four videos. A separate job (and four parallel matrix legs) so test_e2e -- the actual gate on
+  # deploys -- takes no longer; only the GitHub release waits for these, to link the videos. The Jonline.io legs
+  # are best-effort (`continue-on-error`): they talk to a live server whose protocol version differs from the build under
+  # test, so they can fail without blocking the release -- the video of how far they got is published either way.
+  # Only on main and on the branch that introduced them, so a PR's videos can be reviewed before merging.
+  e2e_videos:
+    name: "E2E Video: ${{ matrix.title }} (${{ matrix.viewport }})"
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/claude/e2e-video-recording-ci-hkptzr' || github.head_ref == 'claude/e2e-video-recording-ci-hkptzr'
+    runs-on: ubuntu-26.04
+    continue-on-error: ${{ matrix.best_effort }}
+    needs:
+      - build_rust_binaries
+      - build_elm_ui
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { scenario: pure_ci, title: "Pure CI", viewport: phone, servers: 2, best_effort: false }
+          - { scenario: pure_ci, title: "Pure CI", viewport: desktop, servers: 2, best_effort: false }
+          - { scenario: jonlineio_sim, title: "Jonline.io Simulation", viewport: phone, servers: 1, best_effort: true }
+          - { scenario: jonlineio_sim, title: "Jonline.io Simulation", viewport: desktop, servers: 1, best_effort: true }
+    services:
+      postgres:
+        image: postgres:17.6
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      # psql/createdb (backend/Makefile's local_e2e_db_create, and the scenarios' admin grant) read these.
+      PGHOST: localhost
+      PGUSER: postgres
+      OBJECT_STORAGE_ENDPOINT: http://localhost:9000
+      OBJECT_STORAGE_REGION: ""
+      OBJECT_STORAGE_ACCESS_KEY: ROOTNAME
+      OBJECT_STORAGE_SECRET_KEY: CHANGEME123
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22.x
+
+      - name: Download rust-binaries
+        uses: actions/download-artifact@v7
+        with:
+          name: rust-binaries
+          path: ${{ runner.temp }}/rust-binaries
+      - name: Unpack Rust binaries
+        run: |
+          mkdir -p backend/target/release
+          tar -xf "$RUNNER_TEMP/rust-binaries/rust-binaries.tar" -C backend/target/release
+      - name: Download elm-web-build
+        uses: actions/download-artifact@v7
+        with:
+          name: elm-web-build
+          path: frontends/elm-spa/public
+
+      - name: Start Object Storage
+        run: |
+          docker run -d -p 9000:9000 --name rellm-e2e-object-storage \
+            -e "MINIO_ROOT_USER=${OBJECT_STORAGE_ACCESS_KEY}" -e "MINIO_ROOT_PASSWORD=${OBJECT_STORAGE_SECRET_KEY}" \
+            pgsty/silo:latest server /data
+          for i in $(seq 1 30); do
+            curl -sf "${OBJECT_STORAGE_ENDPOINT}/minio/health/live" >/dev/null && exit 0
+            sleep 1
+          done
+          echo "Object storage failed to become healthy in time" >&2
+          docker logs rellm-e2e-object-storage
+          exit 1
+
+      - name: Create e2e databases and buckets
+        run: |
+          cp backend/.env-example backend/.env
+          make -C backend local_e2e_db_create local_e2e_buckets_create
+
+      - name: Allow binding port 80
+        run: sudo sysctl -w net.ipv4.ip_unprivileged_port_start=0
+
+      - name: Install Playwright
+        run: |
+          cd e2e
+          npm install --no-save --no-package-lock playwright
+          npx playwright install --with-deps chromium
+
+      - name: Record ${{ matrix.title }} (${{ matrix.viewport }})
+        env:
+          E2E_BINARY: ./target/release/rellm
+          E2E_SERVERS: ${{ matrix.servers }}
+          E2E_VIDEO_SCENARIO: ${{ matrix.scenario }}
+          E2E_VIDEO_VIEWPORT: ${{ matrix.viewport }}
+          E2E_VIDEO_DIR: ${{ github.workspace }}/e2e-videos
+        run: ./e2e/run.sh
+
+      # Even when the scenario failed: the video of how far it got is the most useful thing to look at.
+      - name: Upload video
+        id: upload
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-video-${{ matrix.scenario }}-${{ matrix.viewport }}
+          path: e2e-videos/
+          if-no-files-found: warn
+          compression-level: 0 # .webm is compressed already
+          retention-days: 30
+
+      - name: Link the video in the job summary
+        if: always() && steps.upload.outputs.artifact-url != ''
+        run: |
+          echo "### 🎥 ${{ matrix.title }} (${{ matrix.viewport }})" >> "$GITHUB_STEP_SUMMARY"
+          echo "[Download the video artifact](${{ steps.upload.outputs.artifact-url }}) (\`${{ matrix.scenario }}-${{ matrix.viewport }}.webm\`)" >> "$GITHUB_STEP_SUMMARY"
+
   push_server:
     name: "DockerHub: Server"
     if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/experiments/elm-spa'
@@ -1148,6 +1267,7 @@ jobs:
       - test_consistency
       - test_rust_binaries
       - test_e2e
+      - e2e_videos # the release links the videos it records (the best-effort Jonline.io legs finish "successfully" even when they fail)
       - test_flutter_ui
       - test_tamagui_ui
     steps:
@@ -1191,12 +1311,51 @@ jobs:
         run: |
           printf 'The string is: \n%s\n' "$CI_CHANGELOG"
 
+      # The four end-to-end videos (e2e_videos): attached to the release as assets, and listed in its body with links.
+      - name: Download E2E videos
+        uses: actions/download-artifact@v7
+        with:
+          pattern: e2e-video-*
+          path: e2e-videos
+      - name: List E2E videos
+        id: videos
+        env:
+          RELEASE_URL: https://github.com/${{ github.repository }}/releases/download/v${{ steps.vars.outputs.full_version }}
+          RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          mkdir -p e2e-videos # (absent when no video job ran at all)
+          delimiter="$(openssl rand -hex 32)"
+          {
+            echo "videos_md<<${delimiter}"
+            echo "| Video | Phone | Desktop |"
+            echo "| --- | --- | --- |"
+            for scenario in "pure-ci|Pure CI" "jonlineio-sim|Jonline.io Simulation (best-effort: runs against the live Jonline.io)"; do
+              name="${scenario%%|*}"; title="${scenario#*|}"
+              row="| ${title} |"
+              for viewport in phone desktop; do
+                file="${name}-${viewport}.webm"
+                if [ -n "$(find e2e-videos -name "$file" -print -quit)" ]; then
+                  row="${row} [${file}](${RELEASE_URL}/${file}) |"
+                else
+                  row="${row} _not produced_ |"
+                fi
+              done
+              echo "$row"
+            done
+            echo ""
+            echo "The same videos are also build artifacts of [this workflow run](${RUN_URL}#artifacts)."
+            echo "${delimiter}"
+          } >> "$GITHUB_OUTPUT"
+          find e2e-videos -type f | sort
+
       - name: Create release v${{ steps.vars.outputs.full_version }}
         uses: ncipollo/release-action@v1
         with:
           name: "v${{ steps.vars.outputs.full_version }} (CI/CD)"
           tag: "v${{ steps.vars.outputs.full_version }}"
           makeLatest: true
+          artifacts: "e2e-videos/*/*.webm"
+          artifactErrorsFailBuild: false
           body: |-
             # Rellm CI/CD Release
 
@@ -1247,6 +1406,12 @@ jobs:
             | [BullCity.Social ![BullCity.Social](https://BullCity.Social/info_shield?56fdas586)](https://BullCity.Social/) | [About](https://BullCity.Social/about), [Protocol Docs](https://BullCity.Social/docs/protocol/) | Production  |
             | [ATO.Band ![ATO.Band](https://ATO.Band/info_shield?56fdas586)](https://ATO.Band/)     | [About](https://OakCity.Social/about), [Protocol Docs](https://OakCity.Social/docs/protocol/)   | Production  |
             | [Jonline.io ![Jonline.io](https://jonline.io/info_shield?56fdas586)](https://jonline.io)                      | [About](https://jonline.io/about), [Protocol Docs](https://rellm.org/docs/protocol/)           | Development |
+
+            ## End-to-end videos
+
+            Screen recordings of the end-to-end run's browser sessions (real servers, the real Elm UI), at phone and small-desktop sizes:
+
+            ${{ steps.videos.outputs.videos_md }}
 
             ## Changelog
 

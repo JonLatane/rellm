@@ -1,0 +1,247 @@
+// UI flows shared by the video scenarios: each drives the real Elm SPA like a person would (clicking, typing, using the
+// navigation) through the paced helpers in lib.cjs (`h`). Selectors come from frontends/elm-spa/src -- when the UI
+// changes, these are the places to follow it.
+const path = require("path");
+
+const PASSWORD = require("../grpc_web.cjs").PASSWORD;
+const EMBLEM = path.resolve(__dirname, "../../docs/rellm_emblem.png");
+
+/** The start of some Markdown as the page shows it (no `*`/`_` markers, no stray edge whitespace), for `h.waitText`. */
+const plainStart = (markdown, n = 18) => markdown.replace(/[*_`]/g, "").slice(0, n).trim();
+
+// ---- the Accounts panel ----------------------------------------------------------------------------------------
+async function openAccountsPanel(h) {
+  if (await h.page.locator(".accounts-menu-toggle.is-open").count() === 0) await h.click(".accounts-menu-toggle");
+  await h.page.locator(".accounts-panel.nav-panel:not(.is-closed)").first().waitFor({ state: "visible" });
+}
+async function closeAccountsPanel(h) {
+  if (await h.page.locator(".accounts-menu-toggle.is-open").count() > 0) await h.click(".accounts-menu-toggle");
+}
+/**
+ * Opens the panel's "Add Account/Server..." form if it isn't showing already. (A closed form's fields are still in the
+ * DOM -- clipped to nothing -- so "is the input visible?" can't tell; its body's `is-open` class can.)
+ */
+async function openAddAccountForm(h) {
+  await openAccountsPanel(h);
+  const open = h.page.locator(".add-account-server-form-body.is-open");
+  if (await open.count() === 0) await h.click(".show-add-account-form-button", { after: 300 });
+  await open.waitFor({ state: "attached" });
+  await h.pause(700); // it slides open
+}
+
+/** Adds a server to the panel (no account), e.g. a second Rellm server or Jonline.io. */
+async function addServer(h, host) {
+  await openAddAccountForm(h);
+  await h.type("#account-form-server", host);
+  await h.click(".add-server-button", { after: 1500 });
+  // The server shows up as a chip in the servers strip once its configuration has been fetched.
+  await h.page.locator(".accounts-panel .server-chip", { hasText: host }).first().waitFor({ state: "visible", timeout: 45000 });
+}
+
+/** Signs in through the Accounts panel. `host` defaults to the form's current server (the main one). */
+async function login(h, { username, password = PASSWORD, host }) {
+  await openAddAccountForm(h);
+  if (host) await h.type("#account-form-server", host);
+  await h.type("#account-form-username", username);
+  await h.click(h.page.getByRole("button", { name: "Login", exact: true }).and(h.page.locator("button[type=button]")));
+  await h.type("#account-form-password", password);
+  await h.page.locator("#account-form-password").press("Enter");
+  await accountRow(h, username).waitFor({ state: "visible", timeout: 30000 });
+  await h.pause(1200);
+}
+
+/** Creates an account through the Accounts panel (accepting the policy dialog). */
+async function createAccount(h, { username, password = PASSWORD, host }) {
+  await openAddAccountForm(h);
+  if (host) await h.type("#account-form-server", host);
+  await h.type("#account-form-username", username);
+  await h.click(h.page.getByRole("button", { name: "Create Account", exact: true }));
+  await h.click(h.page.getByRole("button", { name: "Accept and Continue" }), { timeout: 30000 });
+  await h.type("#account-form-password", password);
+  await h.page.locator("#account-form-password").press("Enter");
+  await h.page.locator(".account-row-username", { hasText: username }).first().waitFor({ state: "attached", timeout: 45000 });
+  await h.pause(1200);
+}
+
+/** Turns on the admin-only Debug option "Switch main server by tapping servers" (Accounts panel > Debug tab). */
+async function enableMainServerSwitching(h) {
+  await openAccountsPanel(h);
+  await h.click(".accounts-panel-tab[title='Debug']");
+  const row = h.page.locator(".admin-switch-row", { hasText: "Switch main server by tapping servers" });
+  if (!(await row.locator("input[type=checkbox]").isChecked())) await h.click(row, { after: 1200 });
+  if (!(await row.locator("input[type=checkbox]").isChecked())) throw new Error("the switch did not turn on");
+  await h.click(".accounts-panel-tab[title='Accounts & Servers']");
+}
+
+/** Taps a server's chip in the Accounts panel, which (with the option above) makes it the main server. */
+async function tapServer(h, host) {
+  await openAccountsPanel(h);
+  await h.click(h.page.locator(".server-chip", { hasText: host }).locator(".server-chip-top"), { after: 3000 });
+}
+
+const accountRow = (h, username) => h.page.locator(".account-row-main", { hasText: username }).first();
+
+/** Makes `username` the account in use (an account row's switch), if it isn't already. */
+async function switchToAccount(h, username) {
+  await openAccountsPanel(h);
+  const row = accountRow(h, username);
+  await row.waitFor({ state: "visible" });
+  if (!(await row.locator("input[type=checkbox]").isChecked())) await h.click(row.locator("label.switch"), { after: 1800 });
+  await closeAccountsPanel(h);
+}
+
+// ---- navigation ------------------------------------------------------------------------------------------------
+/** Clicks a top-nav tab ("Posts", "Events", "People", "About"), by its title or (servers can rename tabs) its URL. */
+async function navTo(h, label) {
+  const tab = h.page.locator(`a.nav-link[title="${label}"], a.nav-link[href$="/${label.toLowerCase()}"]`).first();
+  await h.click(tab, { after: 1800 });
+}
+
+/** Clicks through every tab in the top nav (whatever this server offers), then back to Posts. */
+async function tourTopNav(h) {
+  const tabs = h.page.locator("a.nav-link:not(.nav-link-home)");
+  const count = Math.min(await tabs.count(), 6);
+  for (let i = 0; i < count; i++) {
+    await h.click(h.page.locator("a.nav-link:not(.nav-link-home)").nth(i), { after: 2200 });
+  }
+}
+
+/** The stretched link that makes a whole post card clickable; its middle is covered by the card's text, so click its corner. */
+const cardLink = (card) => card.locator("a.post-card-link-overlay, a").first();
+const CARD_CORNER = { position: { x: 12, y: 12 } };
+
+/** On the Posts page, opens the first `n` posts one after another (browser back in between). */
+async function browsePosts(h, n) {
+  await navTo(h, "Posts");
+  // A server with no posts (a fresh one) just has none to browse.
+  const any = await h.page.locator("[data-post-key]").first().waitFor({ state: "visible", timeout: 15000 }).then(() => true, () => false);
+  if (!any) { await h.say("(No posts here yet)"); await h.pause(1500); return; }
+  for (let i = 0; i < Math.min(n, await h.page.locator("[data-post-key]").count()); i++) {
+    await h.click(cardLink(h.page.locator("[data-post-key]").nth(i)), { after: 2500, ...CARD_CORNER });
+    await h.page.goBack();
+    await h.pause(1800);
+  }
+}
+
+// ---- profile ---------------------------------------------------------------------------------------------------
+async function openMyProfile(h, username) {
+  await openAccountsPanel(h);
+  await h.click(accountRow(h, username).locator(".account-avatar-toggle"));
+  await h.click(h.page.locator("a.account-avatar-menu-item", { hasText: "View Profile" }), { after: 1800 });
+}
+
+async function editProfile(h, { username, realName, bio }) {
+  await openMyProfile(h, username);
+  const button = (name) => h.page.getByRole("button", { name, exact: true });
+  const mediaChooser = h.page.waitForEvent("filechooser", { timeout: 30000 });
+
+  await h.click(button("Edit Avatar"));
+  const chooser = mediaChooser.catch(() => null);
+  await h.click(".my-media-panel-add", { after: 300 });
+  (await chooser)?.setFiles(EMBLEM);
+  await h.page.locator(".my-media-panel-item-preview").first().waitFor({ state: "visible", timeout: 45000 });
+  await h.pause(1500);
+  await h.click(".my-media-panel-item-preview");
+  await h.click(".profile-edit-save", { after: 1800 });
+
+  await h.click(button("Edit Name"));
+  await h.type(".profile-real-name-input", realName);
+  await h.click(".profile-edit-save", { after: 1500 });
+  await h.waitText(realName);
+
+  await h.click(button("Edit Bio"));
+  await h.type("#markdown-panel-editor", bio);
+  await h.click(".markdown-panel-save", { after: 1800 });
+  await h.waitText(plainStart(bio));
+}
+
+// ---- posts -----------------------------------------------------------------------------------------------------
+async function createPost(h, { title, content }) {
+  await h.click("button[title='Create New']");
+  await h.type(".create-new-panel-title-input", title);
+  await h.click(".create-new-panel-edit-button:has-text('Add Content')");
+  await h.type("#markdown-panel-editor", content);
+  await h.click(".markdown-panel-save");
+  await h.click(".create-new-panel-save", { after: 2000 });
+}
+
+/** From the Posts page, opens the card whose title is `title`. */
+async function openPostFromList(h, title) {
+  await navTo(h, "Posts");
+  await h.waitText(title);
+  await h.click(cardLink(h.page.locator("[data-post-key]", { hasText: title })), { after: 1800, ...CARD_CORNER });
+  await h.page.locator("h1.post-detail-title", { hasText: title }).waitFor({ state: "visible" });
+}
+
+async function editPostContent(h, newContent) {
+  await h.click(".post-edit-button");
+  await h.type("#markdown-panel-editor", newContent);
+  await h.click(".markdown-panel-save", { after: 1800 });
+  await h.waitText(plainStart(newContent));
+}
+
+async function replyToPost(h, text) {
+  await h.click(".post-reply-button");
+  await h.type("#markdown-panel-editor", text);
+  await h.click(".markdown-panel-save", { after: 2000 });
+  await h.waitText(plainStart(text));
+}
+
+// ---- events ----------------------------------------------------------------------------------------------------
+/** `YYYY-MM-DDTHH:00` for `daysAhead` days from now at `hour`, the format of a datetime-local input. */
+function inputTime(daysAhead, hour) {
+  const t = new Date(Date.now() + daysAhead * 86400000);
+  t.setHours(hour, 0, 0, 0);
+  const p = (n) => String(n).padStart(2, "0");
+  return `${t.getFullYear()}-${p(t.getMonth() + 1)}-${p(t.getDate())}T${p(t.getHours())}:00`;
+}
+
+async function createEvent(h, { title, content }) {
+  await h.click("button[title='Create New']");
+  await h.click(".create-new-panel-tab:has-text('New Event')");
+  await h.type(".create-new-panel-title-input", title);
+  const dates = h.page.locator(".create-new-panel-date-input");
+  await dates.nth(0).fill(inputTime(2, 18));
+  await dates.nth(1).fill(inputTime(2, 20));
+  await h.pause(600);
+  await h.click(".create-new-panel-edit-button:has-text('Add Content')");
+  await h.type("#markdown-panel-editor", content);
+  await h.click(".markdown-panel-save");
+  await h.click(".create-new-panel-save", { after: 2000 });
+}
+
+/** From the Events page (switched to the List layout), opens the card titled `title`. */
+async function openEventFromList(h, title) {
+  await navTo(h, "Events");
+  await h.click(".events-mode-button:has-text('List')", { after: 1500 });
+  await h.waitText(title);
+  await h.click(h.page.locator(".event-card", { hasText: title }).locator(".event-card-link-overlay"), { after: 1800, ...CARD_CORNER });
+  await h.page.getByRole("heading", { name: title }).first().waitFor({ state: "visible" });
+}
+
+async function editEventContent(h, newContent) {
+  await h.click(h.page.getByRole("button", { name: "Edit Content", exact: true }));
+  await h.type("#markdown-panel-editor", newContent);
+  await h.click(".markdown-panel-save", { after: 1800 });
+  await h.waitText(plainStart(newContent));
+}
+
+// ---- tags (posts and events) -----------------------------------------------------------------------------------
+async function tagUser(h, username) {
+  await h.click(".post-tags-edit-button");
+  // The search matches whole words, so type the last word of the name ("ab12" of "regular_ab12" -- the run's unique
+  // suffix, so on a busy server only this run's users show up) and pick the exact user from the rows.
+  await h.type("#tag-editor-search-input", username.split("_").pop());
+  await h.click(h.page.locator(".user-picker-row", { hasText: username }), { timeout: 30000 });
+  await h.click(".tag-editor-save", { after: 2000 });
+  await h.page.locator("a, span", { hasText: username }).first().waitFor({ state: "visible" });
+}
+
+module.exports = {
+  PASSWORD, EMBLEM,
+  openAccountsPanel, closeAccountsPanel, addServer, login, createAccount, switchToAccount, accountRow,
+  enableMainServerSwitching, tapServer, tourTopNav, browsePosts,
+  navTo, openMyProfile, editProfile,
+  createPost, openPostFromList, editPostContent, replyToPost,
+  createEvent, openEventFromList, editEventContent, tagUser,
+};
