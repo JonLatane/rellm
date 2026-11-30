@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Keeps a "🎥 End-to-end videos" block in the pull request description up to date with this workflow run's e2e_videos jobs.
-// Called by every e2e_videos matrix leg after it uploads its video, and once more by the e2e_video_report job when they
+// Called by the e2e_videos jobs after each video they upload (the record-e2e-video action), and once more by the e2e_video_report job when they
 // have all finished (which also adds the animated previews). Idempotent and stateless: every call rebuilds the *whole* table
 // from the run's jobs and artifacts, so a call that raced another (and lost) is corrected by the next one.
 //
@@ -9,7 +9,7 @@
 //           E2E_REPORT_DRY_RUN=fixture.json -- no network: read {jobs, artifacts, body} from the file and print the new body.
 const fs = require("fs");
 
-// Keep in step with the e2e_videos matrix in server_ci_cd.yml (artifact name: e2e-video-<scenario>-<viewport>-<theme>).
+// Keep in step with the e2e_videos matrix in server_ci_cd.yml (artifact name: e2e-video-<scenario>-<viewport>-<theme>; the job is named after the scenario's title).
 const SCENARIOS = [
   { key: "pure_ci", title: "Pure CI", viewports: ["phone", "desktop"] },
   { key: "jonlineio_sim", title: "Jonline.io Simulation", viewports: ["phone", "desktop"] },
@@ -49,7 +49,7 @@ async function paginate(path, key) {
 function cell({ artifact, job, previewUrl, viewport }) {
   const artifactUrl = artifact ? `https://github.com/${repo}/actions/runs/${runId}/artifacts/${artifact.id}` : null;
   const failed = job && job.status === "completed" && job.conclusion !== "success";
-  const warn = failed ? ` ⚠️ [step failed](${job.html_url})` : "";
+  const warn = failed ? ` ⚠️ [job had failures](${job.html_url})` : "";
   if (artifactUrl) {
     const preview = previewUrl ? `<a href="${artifactUrl}"><img src="${previewUrl}" width="${PREVIEW_WIDTH[viewport]}" alt="preview"></a><br>` : "";
     return `${preview}[🎥 Download .webm](${artifactUrl})${warn}`;
@@ -62,8 +62,8 @@ function cell({ artifact, job, previewUrl, viewport }) {
 function buildBlock({ jobs, artifacts, previews }) {
   const byTitle = new Map();
   for (const j of jobs) {
-    const m = /^E2E Video: (.+) \((\w+), (\w+)\)$/.exec(j.name);
-    if (m) byTitle.set(`${m[1]}|${m[2]}|${m[3]}`, j);
+    const m = /^E2E Video: (.+)$/.exec(j.name); // one job per scenario, recording all its videos in turn
+    if (m) byTitle.set(m[1], j);
   }
   const rows = [];
   let pending = 0, done = 0, failed = 0;
@@ -71,9 +71,10 @@ function buildBlock({ jobs, artifacts, previews }) {
     for (const viewport of s.viewports) {
       const cells = THEMES.map(([theme]) => {
         const name = `e2e-video-${s.key}-${viewport}-${theme}`;
-        const job = byTitle.get(`${s.title}|${viewport}|${theme}`);
-        if (!job || job.status !== "completed") pending++; else if (job.conclusion !== "success") failed++; else done++;
-        return cell({ artifact: artifacts.find((a) => a.name === name), job, previewUrl: previews[name], viewport });
+        const job = byTitle.get(s.title);
+        const artifact = artifacts.find((a) => a.name === name);
+        if (artifact) done++; else if (job && job.status === "completed") failed++; else pending++;
+        return cell({ artifact, job, previewUrl: previews[name], viewport });
       });
       rows.push(`| ${s.title} | ${viewport} | ${cells.join(" | ")} |`);
     }

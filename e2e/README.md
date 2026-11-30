@@ -63,8 +63,8 @@ E2E_VIDEO_SCENARIO=pure_ci E2E_VIDEO_VIEWPORT=phone E2E_VIDEO_THEME=dark E2E_VID
 `E2E_VIDEO_DIR` as `<scenario>-<viewport>-<theme>.webm` (`pure-ci-phone-light.webm`, ..., `rellmorg-sim-wide-dark.webm`), next to a
 `failed-N.png` screenshot for every step that failed.
 
-In CI (`e2e_videos` in `.github/workflows/server_ci_cd.yml`) the four are a matrix of parallel jobs that only need the
-build artifacts, so `test_e2e` -- what deploys wait for -- is not slowed down. Each uploads an `e2e-video-<scenario>-<viewport>`
+In CI (`e2e_videos` in `.github/workflows/server_ci_cd.yml`) there are three parallel jobs -- one per scenario, each recording all
+its videos in turn on fresh databases (`.github/actions/record-e2e-video`) -- that only need the build artifacts, so `test_e2e` -- what deploys wait for -- is not slowed down. Each uploads an `e2e-video-<scenario>-<viewport>`
 build artifact (linked in the job summary); the GitHub release waits for all four, attaches the `.webm` files as release
 assets and lists them with links. They run on `main` and on the `claude/e2e-video-recording-ci-hkptzr` branch.
 

@@ -832,14 +832,14 @@ jobs:
   # test, so they can fail without blocking the release -- the video of how far they got is published either way.
   # Only on main and on the branch that introduced them, so a PR's videos can be reviewed before merging.
   e2e_videos:
-    name: "E2E Video: ${{ matrix.title }} (${{ matrix.viewport }}, ${{ matrix.theme }})"
+    name: "E2E Video: ${{ matrix.title }}"
     if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/claude/e2e-video-recording-ci-hkptzr' || github.head_ref == 'claude/e2e-video-recording-ci-hkptzr'
     runs-on: ubuntu-26.04
     continue-on-error: ${{ matrix.best_effort }}
     needs:
       - build_rust_binaries
       - build_elm_ui
-    # actions: read -- the PR report below lists this run's jobs/artifacts; pull-requests: write -- it edits the PR description.
+    # actions: read -- the PR report lists this run's jobs/artifacts; pull-requests: write -- it edits the PR description.
     permissions:
       contents: read
       actions: read
@@ -847,18 +847,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 14 videos: 3 scenarios x sizes x light/dark. `wide` (1440x810, which shows the Rellm.org theme's side navigation)
-        # is only recorded for the Rellm.org scenario. The `include`s add each scenario's title/server count/best-effort flag.
-        scenario: [pure_ci, jonlineio_sim, rellmorg_sim]
-        viewport: [phone, desktop, wide]
-        theme: [light, dark]
-        exclude:
-          - { scenario: pure_ci, viewport: wide }
-          - { scenario: jonlineio_sim, viewport: wide }
+        # Three jobs, one per scenario; each records all of its videos in turn (phone and desktop -- and `wide`, 1440x810, which
+        # shows the Rellm.org theme's side navigation, for Rellm.org only -- each in light and dark: 4 + 4 + 6 videos).
         include:
-          - { scenario: pure_ci, title: "Pure CI", servers: 2, best_effort: false }
-          - { scenario: jonlineio_sim, title: "Jonline.io Simulation", servers: 1, best_effort: true }
-          - { scenario: rellmorg_sim, title: "Rellm.org Simulation", servers: 1, best_effort: true }
+          - { scenario: pure_ci, title: "Pure CI", servers: 2, best_effort: false, wide: false }
+          - { scenario: jonlineio_sim, title: "Jonline.io Simulation", servers: 1, best_effort: true, wide: false }
+          - { scenario: rellmorg_sim, title: "Rellm.org Simulation", servers: 1, best_effort: true, wide: true }
     services:
       postgres:
         image: postgres:17.6
@@ -927,43 +921,80 @@ jobs:
           npm install --no-save --no-package-lock playwright
           npx playwright install --with-deps chromium
 
-      - name: Record ${{ matrix.title }} (${{ matrix.viewport }}, ${{ matrix.theme }})
-        env:
-          E2E_BINARY: ./target/release/rellm
-          E2E_SERVERS: ${{ matrix.servers }}
-          E2E_VIDEO_SCENARIO: ${{ matrix.scenario }}
-          E2E_VIDEO_VIEWPORT: ${{ matrix.viewport }}
-          E2E_VIDEO_THEME: ${{ matrix.theme }}
-          E2E_VIDEO_DIR: ${{ github.workspace }}/e2e-videos
-        run: ./e2e/run.sh
-
-      # Even when the scenario failed: the video of how far it got is the most useful thing to look at.
-      - name: Upload video
-        id: upload
-        if: always()
-        uses: actions/upload-artifact@v7
+      # One step per video (each also uploads its own artifact and updates the PR description). Every step runs even if an
+      # earlier one failed, so one bad video doesn't cost the others; the job still fails (Pure CI) or, being best-effort
+      # (`continue-on-error`), doesn't block the release (the simulations).
+      - name: "Phone, light"
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/record-e2e-video
         with:
-          name: e2e-video-${{ matrix.scenario }}-${{ matrix.viewport }}-${{ matrix.theme }}
-          path: e2e-videos/
-          if-no-files-found: warn
-          compression-level: 0 # .webm is compressed already
-          retention-days: 30
+          scenario: ${{ matrix.scenario }}
+          title: ${{ matrix.title }}
+          servers: ${{ matrix.servers }}
+          viewport: phone
+          theme: light
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          pr-number: ${{ github.event.pull_request.number }}
 
-      - name: Link the video in the job summary
-        if: always() && steps.upload.outputs.artifact-url != ''
-        run: |
-          echo "### 🎥 ${{ matrix.title }} (${{ matrix.viewport }}, ${{ matrix.theme }})" >> "$GITHUB_STEP_SUMMARY"
-          echo "[Download the video artifact](${{ steps.upload.outputs.artifact-url }})" >> "$GITHUB_STEP_SUMMARY"
+      - name: "Phone, dark"
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/record-e2e-video
+        with:
+          scenario: ${{ matrix.scenario }}
+          title: ${{ matrix.title }}
+          servers: ${{ matrix.servers }}
+          viewport: phone
+          theme: dark
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          pr-number: ${{ github.event.pull_request.number }}
 
-      # Pull requests: put this video's link in the PR description right away (the block is rebuilt from the run's jobs and
-      # artifacts each time, so legs racing each other are corrected by the next update and by e2e_video_report).
-      - name: Update the PR description
-        if: always() && github.event_name == 'pull_request'
-        continue-on-error: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: node .github/workflows/scripts/e2e_video_report.cjs
+      - name: "Desktop, light"
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/record-e2e-video
+        with:
+          scenario: ${{ matrix.scenario }}
+          title: ${{ matrix.title }}
+          servers: ${{ matrix.servers }}
+          viewport: desktop
+          theme: light
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          pr-number: ${{ github.event.pull_request.number }}
+
+      - name: "Desktop, dark"
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/record-e2e-video
+        with:
+          scenario: ${{ matrix.scenario }}
+          title: ${{ matrix.title }}
+          servers: ${{ matrix.servers }}
+          viewport: desktop
+          theme: dark
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          pr-number: ${{ github.event.pull_request.number }}
+
+      - name: "Wide, light"
+        if: ${{ !cancelled() && matrix.wide }}
+        uses: ./.github/actions/record-e2e-video
+        with:
+          scenario: ${{ matrix.scenario }}
+          title: ${{ matrix.title }}
+          servers: ${{ matrix.servers }}
+          viewport: wide
+          theme: light
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          pr-number: ${{ github.event.pull_request.number }}
+
+      - name: "Wide, dark"
+        if: ${{ !cancelled() && matrix.wide }}
+        uses: ./.github/actions/record-e2e-video
+        with:
+          scenario: ${{ matrix.scenario }}
+          title: ${{ matrix.title }}
+          servers: ${{ matrix.servers }}
+          viewport: wide
+          theme: dark
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          pr-number: ${{ github.event.pull_request.number }}
 
   # Once every video job has finished: animated previews of each video (time-lapse GIFs, kept on the e2e-video-previews
   # branch so the PR description can embed them -- artifacts can't be embedded) and the final PR description update.
