@@ -549,6 +549,7 @@ type Msg
     | SetCustomCssPreview (Maybe CustomCSSConfiguration)
     | CustomCssSaved String CustomCSSConfiguration
     | GotDevCustomCss (Result Grpc.Error CustomCSSConfiguration)
+    | GotMainServerCustomCss String (Result Grpc.Error CustomCSSConfiguration)
     | FocusInput String
     | ClearFieldClicked String Msg
     | ServerConnected RellmServer
@@ -1801,6 +1802,41 @@ devCustomCssCmd model server =
 
     else
         Cmd.none
+
+
+{-| Makes the page use `mainFrontendHost`'s custom CSS after the main server was switched (`MainServerSelected`,
+`ResetMainFrontendHost`; the caller has already cleared `customCssOverride`/`customCssPreview`). The `<link>`/`<style>`
+in `index.html` only ever holds the *page's own* server's stylesheet (`browsingHost`), so: back on that server it's
+switched on again (`devCustomCssCmd` covers the Elm dev server, which has none); on any other server it's switched off
+and that server's stylesheet is fetched with `GetCustomCSS` and rendered by `UI.CustomCssStylesheet` via
+`customCssOverride`.
+-}
+mainServerCustomCssCmd : Model -> Cmd Msg
+mainServerCustomCssCmd model =
+    let
+        maybeServer : Maybe RellmServer
+        maybeServer =
+            model.servers |> List.filter (\s -> s.frontendHost == model.mainFrontendHost) |> List.head
+    in
+    if model.mainFrontendHost == model.browsingHost then
+        Cmd.batch
+            [ Ports.setCustomCssStylesheet { enabled = True, reload = False }
+            , maybeServer |> Maybe.map (devCustomCssCmd model) |> Maybe.withDefault Cmd.none
+            ]
+
+    else
+        Cmd.batch
+            [ Ports.setCustomCssStylesheet { enabled = False, reload = False }
+            , case maybeServer of
+                Just server ->
+                    Grpc.new Rellm.getCustomCSS {}
+                        |> Grpc.setHost (RellmServers.rellmServerUrl server)
+                        |> Grpc.toTask
+                        |> Task.attempt (GotMainServerCustomCss server.frontendHost)
+
+                Nothing ->
+                    Cmd.none
+            ]
 
 
 {-| `sendUpdate`'s actual per-`Msg` logic, plus `syncItemAnimations`,
@@ -3894,10 +3930,10 @@ sendUpdate req msg model =
                 let
                     newModel : Model
                     newModel =
-                        { model | mainFrontendHost = frontendHost }
+                        { model | mainFrontendHost = frontendHost, customCssOverride = Nothing, customCssPreview = Nothing }
                             |> setServerField frontendHost
                 in
-                ( newModel, persist newModel )
+                ( newModel, Cmd.batch [ persist newModel, mainServerCustomCssCmd newModel ] )
 
             else
                 ( model, Cmd.none )
@@ -3906,9 +3942,22 @@ sendUpdate req msg model =
             let
                 newModel : Model
                 newModel =
-                    { model | mainFrontendHost = model.browsingHost }
+                    { model | mainFrontendHost = model.browsingHost, customCssOverride = Nothing, customCssPreview = Nothing }
             in
-            ( newModel, persist newModel )
+            ( newModel, Cmd.batch [ persist newModel, mainServerCustomCssCmd newModel ] )
+
+        GotMainServerCustomCss host result ->
+            -- Ignore a stale answer: the main server may have changed again while this was in flight.
+            case result of
+                Ok config ->
+                    if host == model.mainFrontendHost && model.customCssOverride == Nothing then
+                        ( { model | customCssOverride = Just config }, Cmd.none )
+
+                    else
+                        ( model, Cmd.none )
+
+                Err _ ->
+                    ( model, Cmd.none )
 
         ServerChipClicked frontendHost ->
             -- Also opens the Rellm tab of the add-account/server form, same as "Add Account/Server".
