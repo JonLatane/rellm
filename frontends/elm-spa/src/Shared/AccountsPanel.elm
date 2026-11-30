@@ -258,6 +258,12 @@ type alias Model =
     -- `mainFrontendHost`'s own CSS -- it's the page's server.
     , customCssOverride : Maybe CustomCSSConfiguration
 
+    -- True while the page's own stylesheet (`index.html`'s `<style>`/`<link>`) is switched off because the
+    -- main server was switched (`MainServerSelected`) to another server, whose CSS `customCssOverride` carries.
+    -- Session-only. Not derivable from `mainFrontendHost /= browsingHost`: opened through a backend host,
+    -- those differ from the start while the page's own stylesheet is the right one.
+    , ownCssSwitchedOff : Bool
+
     -- The Theme tab's Custom CSS editor's "Preview" of an unsaved draft. While `Just`, it is the *only*
     -- custom stylesheet applied -- `SetCustomCssPreview` switches the `<link>` off (see
     -- `Ports.setCustomCssStylesheet`) and `UI.CustomCssStylesheet` renders this instead of
@@ -1646,6 +1652,7 @@ init req flags blueskyAccountsFlags mastodonAccountsAndServersFlags =
       , browsingPort = req.url.port_
       , browsingHostConfigResolved = False
       , customCssOverride = Nothing
+      , ownCssSwitchedOff = False
       , customCssPreview = Nothing
       , mainFrontendHost = browsingHost
       , moveAnimations = Dict.empty
@@ -1818,7 +1825,7 @@ mainServerCustomCssCmd model =
         maybeServer =
             model.servers |> List.filter (\s -> s.frontendHost == model.mainFrontendHost) |> List.head
     in
-    if model.mainFrontendHost == model.browsingHost then
+    if not model.ownCssSwitchedOff then
         Cmd.batch
             [ Ports.setCustomCssStylesheet { enabled = True, reload = False }
             , maybeServer |> Maybe.map (devCustomCssCmd model) |> Maybe.withDefault Cmd.none
@@ -3930,7 +3937,7 @@ sendUpdate req msg model =
                 let
                     newModel : Model
                     newModel =
-                        { model | mainFrontendHost = frontendHost, customCssOverride = Nothing, customCssPreview = Nothing }
+                        { model | mainFrontendHost = frontendHost, customCssOverride = Nothing, customCssPreview = Nothing, ownCssSwitchedOff = frontendHost /= model.browsingHost }
                             |> setServerField frontendHost
                 in
                 ( newModel, Cmd.batch [ persist newModel, mainServerCustomCssCmd newModel ] )
@@ -3942,7 +3949,7 @@ sendUpdate req msg model =
             let
                 newModel : Model
                 newModel =
-                    { model | mainFrontendHost = model.browsingHost, customCssOverride = Nothing, customCssPreview = Nothing }
+                    { model | mainFrontendHost = model.browsingHost, customCssOverride = Nothing, customCssPreview = Nothing, ownCssSwitchedOff = False }
             in
             ( newModel, Cmd.batch [ persist newModel, mainServerCustomCssCmd newModel ] )
 
@@ -4119,7 +4126,7 @@ sendUpdate req msg model =
             ( { model | customCssPreview = maybeConfig }
             , if (maybeConfig == Nothing) /= (model.customCssPreview == Nothing) then
                 -- Only on entering/leaving a preview, not every draft change while in one.
-                Ports.setCustomCssStylesheet { enabled = maybeConfig == Nothing && model.mainFrontendHost == model.browsingHost, reload = False }
+                Ports.setCustomCssStylesheet { enabled = maybeConfig == Nothing && not model.ownCssSwitchedOff, reload = False }
 
               else
                 Cmd.none
@@ -4160,7 +4167,7 @@ sendUpdate req msg model =
                 ( { newModel | customCssOverride = Just config, customCssPreview = Nothing }
                 , Cmd.batch
                     [ -- The page's own `<link>` only holds the browsing host's CSS; when another server is the main one, the override alone applies.
-                      Ports.setCustomCssStylesheet { enabled = model.mainFrontendHost == model.browsingHost, reload = model.mainFrontendHost == model.browsingHost }
+                      Ports.setCustomCssStylesheet { enabled = not model.ownCssSwitchedOff, reload = not model.ownCssSwitchedOff }
                     , persist newModel
                     ]
                 )
