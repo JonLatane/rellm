@@ -392,8 +392,18 @@ fn a_renewal_racing_a_password_change_never_survives_it() {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
 
+    // The one spec here that can't run inside `test_transaction`: two connections have to see each other's commits. So
+    // the user (whose deletion takes its tokens with it) is removed by a drop guard, which runs even if an assertion fails.
+    struct DeleteUserOnDrop(i64);
+    impl Drop for DeleteUserOnDrop {
+        fn drop(&mut self) {
+            let _ = diesel::delete(crate::schema::users::table.find(self.0)).execute(&mut test_conn());
+        }
+    }
+
     let mut setup = test_conn();
     let user = create_user(&mut setup, &format!("pw_race_{}", uuid::Uuid::new_v4().simple()));
+    let _cleanup = DeleteUserOnDrop(user.id);
     let mut survivors = 0;
     for _ in 0..6 {
         // Expiring soon enough to be renewed (a replacement is *inserted*, which is what can slip past).
@@ -426,6 +436,5 @@ fn a_renewal_racing_a_password_change_never_survives_it() {
             .execute(&mut setup)
             .unwrap();
     }
-    diesel::delete(crate::schema::users::table.find(user.id)).execute(&mut setup).unwrap();
     assert_eq!(survivors, 0, "{survivors} refresh token(s) survived a concurrent password change");
 }
