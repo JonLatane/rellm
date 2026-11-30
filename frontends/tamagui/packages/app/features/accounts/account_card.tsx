@@ -3,7 +3,7 @@ import { Anchor, Button, Card, Dialog, Heading, Image, Input, Paragraph, Text, T
 import { AlertCircle, Bot, Check, ChevronDown, ChevronUp, Delete, Pin, Shield, User as UserIcon } from "@tamagui/lucide-icons";
 import { Selector, colorMeta, useAppSelector, useCredentialDispatch, useCurrentAccountId, useLocalConfiguration, useMediaUrl } from "app/hooks";
 import { useRequestResult } from "app/hooks/use_request_result";
-import { RellmAccount, RootState, accountID, actionSucceeded, getCredentialClient, login, moveAccountDown, moveAccountUp, pinAccount, removeAccount, selectAccount, selectServer, serverID, store, unpinAccount, useRootSelector, useServerTheme } from "app/store";
+import { RellmAccount, RootState, accountID, actionSucceeded, getCredentialClient, login, moveAccountDown, moveAccountUp, pinAccount, removeAccount, selectAccount, selectServer, serverID, signOutOnServer, store, unpinAccount, useRootSelector, useServerTheme } from "app/store";
 import { hasAdminPermission, hasPermission } from 'app/utils';
 import React, { useCallback, useMemo, useState } from "react";
 import { TextInput } from "react-native";
@@ -423,7 +423,7 @@ const AccountCard: React.FC<Props> = ({ account, totalAccounts, onProfileOpen, o
                 <Button>Cancel</Button>
               </Dialog.Close>
               <Theme inverse>
-                <Button onPress={() => dispatch(removeAccount(accountID(account)!))}>Remove</Button>
+                <Button onPress={() => { signOutOnServer(account); dispatch(removeAccount(accountID(account)!)); }}>Remove</Button>
               </Theme>
             </XStack>
           </YStack>

@@ -226,6 +226,11 @@ message ResetPasswordRequest {
   optional string user_id = 1;
   // The new password to set.
   string password = 3;
+  // The user's *current* password. Required when resetting one's own password on an account that has one -- it proves the
+  // person asking is the account's owner and not merely someone holding a copy of an access token (which also authorizes
+  // this RPC) -- and ignored when an Admin resets someone else's. An account with no password yet (see `User.has_password`)
+  // sets its first one without it.
+  optional string current_password = 4;
 }
 
 // Response for `GetUserRefreshTokens` RPC. Returns all refresh tokens associated with the current user.
@@ -247,4 +252,16 @@ message RefreshTokenMetadata {
   // (based on what user is making the request).
   bool is_this_device = 4;
   bool third_party = 5;
+  // When the refresh token was created, i.e. when this device signed in.
+  optional google.protobuf.Timestamp created_at = 6;
+}
+
+// Request to sign out of one session, or of every other one.
+message DeleteRefreshTokenRequest {
+  // The refresh token (`RefreshTokenMetadata.id`) to delete, signing that device out. If neither this nor `others` is set,
+  // the *current* session's refresh token is deleted: the caller signs themself out.
+  optional uint64 id = 1;
+  // Delete every refresh token of the current user except the one making the request ("sign out of all other devices").
+  // Mutually exclusive with `id`.
+  bool others = 2;
 }

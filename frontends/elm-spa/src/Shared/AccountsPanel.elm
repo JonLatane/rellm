@@ -1726,6 +1726,39 @@ missingBlueskyAvatarCmd account =
         Cmd.none
 
 
+{-| Ends the account's session on its server (`DeleteRefreshToken`, no `id`: this session) as it is removed here,
+so a copy of its tokens -- a browser profile on a shared computer, say -- stops working rather than living
+on forever (refresh tokens don't expire by default). Best effort and in the background: the account is forgotten
+locally either way, and an account whose tokens are already dead (`needsPassword`), whose server is unreachable or
+that no longer exists server-side simply has nothing to end.
+-}
+signOutOnServer : Model -> String -> Cmd Msg
+signOutOnServer model id =
+    model.accounts
+        |> List.filter (\account -> rellmAccountId account == id && not account.needsPassword)
+        |> List.head
+        |> Maybe.andThen
+            (\account ->
+                model.servers
+                    |> List.filter (\s -> s.frontendHost == account.server)
+                    |> List.head
+                    |> Maybe.andThen RellmServers.connectionOf
+                    |> Maybe.map
+                        (\connection ->
+                            RellmAccounts.performWithRellmAccount connection
+                                account
+                                (\token ->
+                                    Grpc.new Rellm.deleteRefreshToken { id = Nothing, others = False }
+                                        |> Grpc.setHost (RellmServers.connectionUrl connection)
+                                        |> RellmServers.withAccessToken (Just token)
+                                        |> Grpc.toTask
+                                )
+                                |> Task.attempt (\_ -> NoOp)
+                        )
+            )
+        |> Maybe.withDefault Cmd.none
+
+
 keepSessionsFreshIntervalMillis : Float
 keepSessionsFreshIntervalMillis =
     5 * 60 * 1000
@@ -3117,7 +3150,9 @@ sendUpdate req msg model =
                         , accountAnimations = Dict.remove ("account:" ++ id) model.accountAnimations
                     }
             in
-            ( newModel, persist newModel )
+            -- Ending the session on the server waits for the account to really go (not the start of its fade-out):
+            -- until then pages are still making requests with it, which would all start failing.
+            ( newModel, Cmd.batch [ persist newModel, signOutOnServer model id ] )
 
         MoveAccountItemUpClicked id ->
             ( model
@@ -5663,6 +5698,16 @@ grpcErrorToString err =
 
                 "facebook_token_expired" ->
                     "This destination's Facebook connection has expired. Reconnect it from your Sync Destinations settings, then try again."
+
+                -- `reset_password`: changing your own password proves it's you first.
+                "current_password_required" ->
+                    "Enter your current password to change it."
+
+                "incorrect_current_password" ->
+                    "That isn't your current password."
+
+                "refresh_token_not_found" ->
+                    "That session has already ended."
 
                 -- `upsert_rsvp`'s `EventInfo`/`OccasionRsvpInfo.max_attendees` enforcement.
                 "attendee_limit_reached" ->

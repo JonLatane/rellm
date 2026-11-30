@@ -368,6 +368,7 @@ class AccountsPageState extends RellmState<AccountsPage> {
         action: SnackBarAction(
           label: 'Delete',
           onPressed: () async {
+            await account.signOutOnServer();
             await account.delete();
             setState(() {
               appState.updateAccountList();

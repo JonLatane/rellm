@@ -19,9 +19,11 @@ import {
   AccessTokenRequest,
   AccessTokenResponse,
   CreateAccountRequest,
+  DeleteRefreshTokenRequest,
   LoginRequest,
   RefreshTokenResponse,
   ResetPasswordRequest,
+  UserRefreshTokensResponse,
 } from "./authentication";
 import { ContactIntegrationsStatus } from "./contact_integrations";
 import {
@@ -1221,10 +1223,39 @@ export const RellmDefinition = {
       responseStream: false,
       options: {},
     },
-    /** Resets the current user's - or, for admins, a given user's - password. *Authenticated.* */
+    /**
+     * Resets the current user's - or, for admins, a given user's - password. *Authenticated.*
+     * Setting one's own password requires the current one (`current_password`) when the account has one, and signs the user
+     * out of every *other* session (see `DeleteRefreshToken`) -- so changing a password after a leak ends the leaker's access.
+     */
     resetPassword: {
       name: "ResetPassword",
       requestType: ResetPasswordRequest,
+      requestStream: false,
+      responseType: Empty,
+      responseStream: false,
+      options: {},
+    },
+    /**
+     * Lists the current user's sessions -- their refresh tokens, one per signed-in device, without the tokens themselves.
+     * *Authenticated.*
+     */
+    getCurrentUserRefreshTokens: {
+      name: "GetCurrentUserRefreshTokens",
+      requestType: Empty,
+      requestStream: false,
+      responseType: UserRefreshTokensResponse,
+      responseStream: false,
+      options: {},
+    },
+    /**
+     * Signs out of a session: deletes one of the current user's refresh tokens (and the access tokens minted from it), the
+     * current session's own by default -- what a client's "Sign Out" should call before it forgets its tokens, so a copy of
+     * them stops working -- or every other session. *Authenticated.*
+     */
+    deleteRefreshToken: {
+      name: "DeleteRefreshToken",
+      requestType: DeleteRefreshTokenRequest,
       requestStream: false,
       responseType: Empty,
       responseStream: false,
@@ -2352,8 +2383,29 @@ export interface RellmServiceImplementation<CallContextExt = {}> {
   ): Promise<DeepPartial<AccessTokenResponse>>;
   /** Gets the current user. *Authenticated.* */
   getCurrentUser(request: Empty, context: CallContext & CallContextExt): Promise<DeepPartial<User>>;
-  /** Resets the current user's - or, for admins, a given user's - password. *Authenticated.* */
+  /**
+   * Resets the current user's - or, for admins, a given user's - password. *Authenticated.*
+   * Setting one's own password requires the current one (`current_password`) when the account has one, and signs the user
+   * out of every *other* session (see `DeleteRefreshToken`) -- so changing a password after a leak ends the leaker's access.
+   */
   resetPassword(request: ResetPasswordRequest, context: CallContext & CallContextExt): Promise<DeepPartial<Empty>>;
+  /**
+   * Lists the current user's sessions -- their refresh tokens, one per signed-in device, without the tokens themselves.
+   * *Authenticated.*
+   */
+  getCurrentUserRefreshTokens(
+    request: Empty,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<UserRefreshTokensResponse>>;
+  /**
+   * Signs out of a session: deletes one of the current user's refresh tokens (and the access tokens minted from it), the
+   * current session's own by default -- what a client's "Sign Out" should call before it forgets its tokens, so a copy of
+   * them stops working -- or every other session. *Authenticated.*
+   */
+  deleteRefreshToken(
+    request: DeleteRefreshTokenRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<Empty>>;
   /** Gets Media (Images, Videos, etc) uploaded/owned by the current user. *Authenticated.* To upload/download actual Media blob/binary data, use the [HTTP Media APIs](#media). */
   getMedia(request: GetMediaRequest, context: CallContext & CallContextExt): Promise<DeepPartial<GetMediaResponse>>;
   /**
@@ -2943,8 +2995,29 @@ export interface RellmClient<CallOptionsExt = {}> {
   ): Promise<AccessTokenResponse>;
   /** Gets the current user. *Authenticated.* */
   getCurrentUser(request: DeepPartial<Empty>, options?: CallOptions & CallOptionsExt): Promise<User>;
-  /** Resets the current user's - or, for admins, a given user's - password. *Authenticated.* */
+  /**
+   * Resets the current user's - or, for admins, a given user's - password. *Authenticated.*
+   * Setting one's own password requires the current one (`current_password`) when the account has one, and signs the user
+   * out of every *other* session (see `DeleteRefreshToken`) -- so changing a password after a leak ends the leaker's access.
+   */
   resetPassword(request: DeepPartial<ResetPasswordRequest>, options?: CallOptions & CallOptionsExt): Promise<Empty>;
+  /**
+   * Lists the current user's sessions -- their refresh tokens, one per signed-in device, without the tokens themselves.
+   * *Authenticated.*
+   */
+  getCurrentUserRefreshTokens(
+    request: DeepPartial<Empty>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<UserRefreshTokensResponse>;
+  /**
+   * Signs out of a session: deletes one of the current user's refresh tokens (and the access tokens minted from it), the
+   * current session's own by default -- what a client's "Sign Out" should call before it forgets its tokens, so a copy of
+   * them stops working -- or every other session. *Authenticated.*
+   */
+  deleteRefreshToken(
+    request: DeepPartial<DeleteRefreshTokenRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<Empty>;
   /** Gets Media (Images, Videos, etc) uploaded/owned by the current user. *Authenticated.* To upload/download actual Media blob/binary data, use the [HTTP Media APIs](#media). */
   getMedia(request: DeepPartial<GetMediaRequest>, options?: CallOptions & CallOptionsExt): Promise<GetMediaResponse>;
   /**

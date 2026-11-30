@@ -2093,7 +2093,7 @@ mod sign_in_method_spec {
             assert!(user.to_proto(&None, &None, None, &Some(&other), None).has_password);
 
             crate::rpcs::reset_password(
-                ResetPasswordRequest { user_id: None, password: test_password() },
+                ResetPasswordRequest { user_id: None, password: test_password(), current_password: None },
                 &user,
                 conn,
             )
@@ -2113,7 +2113,7 @@ mod sign_in_method_spec {
             let user = passwordless_account(conn, "si_badpw");
             for bad in ["", "short"] {
                 let err = crate::rpcs::reset_password(
-                    ResetPasswordRequest { user_id: None, password: bad.to_string() },
+                    ResetPasswordRequest { user_id: None, password: bad.to_string(), current_password: None },
                     &user,
                     conn,
                 )

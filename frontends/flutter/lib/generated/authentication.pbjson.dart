@@ -270,16 +270,19 @@ const ResetPasswordRequest$json = {
   '2': [
     {'1': 'user_id', '3': 1, '4': 1, '5': 9, '9': 0, '10': 'userId', '17': true},
     {'1': 'password', '3': 3, '4': 1, '5': 9, '10': 'password'},
+    {'1': 'current_password', '3': 4, '4': 1, '5': 9, '9': 1, '10': 'currentPassword', '17': true},
   ],
   '8': [
     {'1': '_user_id'},
+    {'1': '_current_password'},
   ],
 };
 
 /// Descriptor for `ResetPasswordRequest`. Decode as a `google.protobuf.DescriptorProto`.
 final $typed_data.Uint8List resetPasswordRequestDescriptor = $convert.base64Decode(
     'ChRSZXNldFBhc3N3b3JkUmVxdWVzdBIcCgd1c2VyX2lkGAEgASgJSABSBnVzZXJJZIgBARIaCg'
-    'hwYXNzd29yZBgDIAEoCVIIcGFzc3dvcmRCCgoIX3VzZXJfaWQ=');
+    'hwYXNzd29yZBgDIAEoCVIIcGFzc3dvcmQSLgoQY3VycmVudF9wYXNzd29yZBgEIAEoCUgBUg9j'
+    'dXJyZW50UGFzc3dvcmSIAQFCCgoIX3VzZXJfaWRCEwoRX2N1cnJlbnRfcGFzc3dvcmQ=');
 
 @$core.Deprecated('Use userRefreshTokensResponseDescriptor instead')
 const UserRefreshTokensResponse$json = {
@@ -303,10 +306,12 @@ const RefreshTokenMetadata$json = {
     {'1': 'device_name', '3': 3, '4': 1, '5': 9, '9': 1, '10': 'deviceName', '17': true},
     {'1': 'is_this_device', '3': 4, '4': 1, '5': 8, '10': 'isThisDevice'},
     {'1': 'third_party', '3': 5, '4': 1, '5': 8, '10': 'thirdParty'},
+    {'1': 'created_at', '3': 6, '4': 1, '5': 11, '6': '.google.protobuf.Timestamp', '9': 2, '10': 'createdAt', '17': true},
   ],
   '8': [
     {'1': '_expires_at'},
     {'1': '_device_name'},
+    {'1': '_created_at'},
   ],
 };
 
@@ -315,6 +320,24 @@ final $typed_data.Uint8List refreshTokenMetadataDescriptor = $convert.base64Deco
     'ChRSZWZyZXNoVG9rZW5NZXRhZGF0YRIOCgJpZBgBIAEoBFICaWQSPgoKZXhwaXJlc19hdBgCIA'
     'EoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXBIAFIJZXhwaXJlc0F0iAEBEiQKC2Rldmlj'
     'ZV9uYW1lGAMgASgJSAFSCmRldmljZU5hbWWIAQESJAoOaXNfdGhpc19kZXZpY2UYBCABKAhSDG'
-    'lzVGhpc0RldmljZRIfCgt0aGlyZF9wYXJ0eRgFIAEoCFIKdGhpcmRQYXJ0eUINCgtfZXhwaXJl'
-    'c19hdEIOCgxfZGV2aWNlX25hbWU=');
+    'lzVGhpc0RldmljZRIfCgt0aGlyZF9wYXJ0eRgFIAEoCFIKdGhpcmRQYXJ0eRI+CgpjcmVhdGVk'
+    'X2F0GAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEgCUgljcmVhdGVkQXSIAQFCDQ'
+    'oLX2V4cGlyZXNfYXRCDgoMX2RldmljZV9uYW1lQg0KC19jcmVhdGVkX2F0');
+
+@$core.Deprecated('Use deleteRefreshTokenRequestDescriptor instead')
+const DeleteRefreshTokenRequest$json = {
+  '1': 'DeleteRefreshTokenRequest',
+  '2': [
+    {'1': 'id', '3': 1, '4': 1, '5': 4, '9': 0, '10': 'id', '17': true},
+    {'1': 'others', '3': 2, '4': 1, '5': 8, '10': 'others'},
+  ],
+  '8': [
+    {'1': '_id'},
+  ],
+};
+
+/// Descriptor for `DeleteRefreshTokenRequest`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List deleteRefreshTokenRequestDescriptor = $convert.base64Decode(
+    'ChlEZWxldGVSZWZyZXNoVG9rZW5SZXF1ZXN0EhMKAmlkGAEgASgESABSAmlkiAEBEhYKBm90aG'
+    'VycxgCIAEoCFIGb3RoZXJzQgUKA19pZA==');
 

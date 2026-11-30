@@ -259,6 +259,7 @@ fn reset(
     caller: &crate::models::User,
     target: Option<i64>,
     keep_session: Option<i64>,
+    current_password: Option<&str>,
     password: &str,
 ) -> Result<(), Status> {
     use crate::marshaling::ToProtoId;
@@ -266,6 +267,7 @@ fn reset(
         ResetPasswordRequest {
             user_id: target.map(|id| id.to_proto_id()),
             password: password.to_string(),
+            current_password: current_password.map(str::to_string),
         },
         caller,
         keep_session,
@@ -276,6 +278,23 @@ fn reset(
 /// A fresh random password for each use -- never a literal (see `sms_email_auth_tests::test_password`).
 fn new_password() -> String {
     uuid::Uuid::new_v4().simple().to_string()
+}
+
+/// A user with a real (bcrypt, minimum cost -- the specs hash a lot) password, and that password: what a self-reset
+/// must present as `current_password`.
+fn user_with_password(conn: &mut Conn, username: &str) -> (crate::models::User, String) {
+    let password = new_password();
+    let hash = bcrypt::hash(&password, 4).unwrap();
+    let user = create_user(conn, username);
+    let user = diesel::update(crate::schema::users::table.find(user.id))
+        .set((
+            crate::schema::users::password_salted_hash.eq(hash),
+            crate::schema::users::has_password.eq(true),
+        ))
+        .returning(crate::models::USER_COLUMNS)
+        .get_result::<crate::models::User>(conn)
+        .unwrap();
+    (user, password)
 }
 
 fn refresh_token_id(conn: &mut Conn, refresh_token: &str) -> i64 {
@@ -290,7 +309,7 @@ fn refresh_token_id(conn: &mut Conn, refresh_token: &str) -> i64 {
 fn changing_your_own_password_signs_out_every_other_session_but_not_this_one() {
     let mut conn = test_conn();
     conn.test_transaction::<_, Status, _>(|conn| {
-        let user = create_user(conn, "pw_self");
+        let (user, password) = user_with_password(conn, "pw_self");
         let bystander = create_user(conn, "pw_self_bystander");
         let here = login(conn, user.id, None);
         let stolen = login(conn, user.id, None);
@@ -298,7 +317,7 @@ fn changing_your_own_password_signs_out_every_other_session_but_not_this_one() {
         let other_users = login(conn, bystander.id, None);
         let here_id = refresh_token_id(conn, &here.refresh_token.as_ref().unwrap().token);
 
-        reset(conn, &user, None, Some(here_id), &new_password()).unwrap();
+        reset(conn, &user, None, Some(here_id), Some(&password), &new_password()).unwrap();
 
         // The session that asked is still signed in...
         assert!(session_alive(conn, &here.refresh_token.as_ref().unwrap().token));
@@ -321,13 +340,13 @@ fn changing_your_own_password_signs_out_every_other_session_but_not_this_one() {
 fn a_password_change_with_no_session_to_keep_signs_out_everything() {
     let mut conn = test_conn();
     conn.test_transaction::<_, Status, _>(|conn| {
-        let user = create_user(conn, "pw_no_session");
+        let (user, password) = user_with_password(conn, "pw_no_session");
         login(conn, user.id, None);
         login(conn, user.id, None);
 
         // `rpcs::reset_password` (no session known) -- e.g. a caller that isn't a client session.
         crate::rpcs::reset_password(
-            ResetPasswordRequest { user_id: None, password: new_password() },
+            ResetPasswordRequest { user_id: None, password: new_password(), current_password: Some(password) },
             &user,
             conn,
         )
@@ -350,7 +369,8 @@ fn an_admin_resetting_someone_elses_password_signs_that_user_out_everywhere() {
         // Even if the admin's own session id were (wrongly) passed as the one to keep, it isn't the victim's to keep.
         let admin_id = refresh_token_id(conn, &admin_session.refresh_token.as_ref().unwrap().token);
 
-        reset(conn, &admin, Some(victim.id), Some(admin_id), &new_password()).unwrap();
+        // (An Admin resetting someone else's password doesn't need to know the old one.)
+        reset(conn, &admin, Some(victim.id), Some(admin_id), None, &new_password()).unwrap();
 
         assert_eq!(count_refresh_tokens(conn, victim.id), 0);
         assert!(!session_alive(conn, &victim_a.refresh_token.as_ref().unwrap().token));
@@ -364,16 +384,16 @@ fn an_admin_resetting_someone_elses_password_signs_that_user_out_everywhere() {
 fn a_rejected_password_change_signs_nobody_out() {
     let mut conn = test_conn();
     conn.test_transaction::<_, Status, _>(|conn| {
-        let user = create_user(conn, "pw_rejected");
+        let (user, password) = user_with_password(conn, "pw_rejected");
         let other = create_user(conn, "pw_rejected_other");
         let session = login(conn, user.id, None);
         let target_session = login(conn, other.id, None);
 
         // Too short to be a password.
         let too_short = "x".repeat(3);
-        assert_eq!(reset(conn, &user, None, None, &too_short).unwrap_err().code(), Code::InvalidArgument);
+        assert_eq!(reset(conn, &user, None, None, Some(&password), &too_short).unwrap_err().code(), Code::InvalidArgument);
         // Not an Admin, so not allowed to reset someone else's.
-        assert!(reset(conn, &user, Some(other.id), None, &new_password()).is_err());
+        assert!(reset(conn, &user, Some(other.id), None, Some(&password), &new_password()).is_err());
 
         assert!(session_alive(conn, &session.refresh_token.as_ref().unwrap().token));
         assert!(session_alive(conn, &target_session.refresh_token.as_ref().unwrap().token));
@@ -402,7 +422,7 @@ fn a_renewal_racing_a_password_change_never_survives_it() {
     }
 
     let mut setup = test_conn();
-    let user = create_user(&mut setup, &format!("pw_race_{}", uuid::Uuid::new_v4().simple()));
+    let (user, mut password) = user_with_password(&mut setup, &format!("pw_race_{}", uuid::Uuid::new_v4().simple()));
     let _cleanup = DeleteUserOnDrop(user.id);
     let mut survivors = 0;
     for _ in 0..6 {
@@ -425,7 +445,15 @@ fn a_renewal_racing_a_password_change_never_survives_it() {
             })
         };
         let mut conn = test_conn();
-        reset(&mut conn, &user, None, None, &new_password()).unwrap();
+        let next_password = new_password();
+        // (Reloaded each round, as the server does per request: the previous round changed the password hash.)
+        let current_user = crate::schema::users::table
+            .find(user.id)
+            .select(crate::models::USER_COLUMNS)
+            .first::<crate::models::User>(&mut conn)
+            .unwrap();
+        reset(&mut conn, &current_user, None, None, Some(&password), &next_password).unwrap();
+        password = next_password;
         done.store(true, Ordering::SeqCst);
         let renewed = renewals.join().unwrap();
         println!("round: {renewed} renewal(s) succeeded");
@@ -437,4 +465,185 @@ fn a_renewal_racing_a_password_change_never_survives_it() {
             .unwrap();
     }
     assert_eq!(survivors, 0, "{survivors} refresh token(s) survived a concurrent password change");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Proving who is changing a password
+// ---------------------------------------------------------------------------------------------
+
+fn password_matches(conn: &mut Conn, user_id: i64, password: &str) -> bool {
+    let hash: String = crate::schema::users::table
+        .find(user_id)
+        .select(crate::schema::users::password_salted_hash)
+        .first(conn)
+        .unwrap();
+    bcrypt::verify(password, &hash).unwrap_or(false)
+}
+
+#[test]
+fn changing_your_own_password_requires_the_current_one() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let (user, password) = user_with_password(conn, "pw_current");
+        let other_session = login(conn, user.id, None);
+        let session = login(conn, user.id, None);
+        let session_id = refresh_token_id(conn, &session.refresh_token.as_ref().unwrap().token);
+
+        // A thief holding only an access token: no current password, or the wrong one.
+        let missing = reset(conn, &user, None, Some(session_id), None, &new_password()).unwrap_err();
+        assert_eq!((missing.code(), missing.message()), (Code::InvalidArgument, "current_password_required"));
+        let blank = String::new();
+        let empty = reset(conn, &user, None, Some(session_id), Some(&blank), &new_password()).unwrap_err();
+        assert_eq!(empty.message(), "current_password_required");
+        let wrong = reset(conn, &user, None, Some(session_id), Some(&new_password()), &new_password()).unwrap_err();
+        assert_eq!((wrong.code(), wrong.message()), (Code::PermissionDenied, "incorrect_current_password"));
+
+        // Nothing changed: the password is the old one, and nobody was signed out.
+        assert!(password_matches(conn, user.id, &password));
+        assert!(session_alive(conn, &other_session.refresh_token.as_ref().unwrap().token));
+        assert_eq!(count_refresh_tokens(conn, user.id), 2);
+
+        // The owner, who knows it, can.
+        let new = new_password();
+        reset(conn, &user, None, Some(session_id), Some(&password), &new).unwrap();
+        assert!(password_matches(conn, user.id, &new));
+        assert!(!session_alive(conn, &other_session.refresh_token.as_ref().unwrap().token));
+        Ok(())
+    });
+}
+
+#[test]
+fn an_account_with_no_password_sets_its_first_without_one() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let user = create_user(conn, "pw_first");
+        let user = diesel::update(crate::schema::users::table.find(user.id))
+            .set(crate::schema::users::has_password.eq(false))
+            .returning(crate::models::USER_COLUMNS)
+            .get_result::<crate::models::User>(conn)
+            .unwrap();
+        let new = new_password();
+        reset(conn, &user, None, None, None, &new).unwrap();
+        assert!(password_matches(conn, user.id, &new));
+        Ok(())
+    });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Listing and ending sessions
+// ---------------------------------------------------------------------------------------------
+
+fn delete_tokens(
+    conn: &mut Conn,
+    user: &crate::models::User,
+    session: Option<i64>,
+    id: Option<i64>,
+    others: bool,
+) -> Result<(), Status> {
+    crate::rpcs::delete_refresh_token(
+        DeleteRefreshTokenRequest { id: id.map(|id| id as u64), others },
+        user,
+        session,
+        conn,
+    )
+}
+
+#[test]
+fn the_sessions_list_shows_your_live_refresh_tokens_and_marks_this_one() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let user = create_user(conn, "list_sessions");
+        let stranger = create_user(conn, "list_sessions_other");
+        let first = login(conn, user.id, None);
+        let second = login(conn, user.id, Some(SystemTime::now() + DAY * 5));
+        let expired = login(conn, user.id, Some(SystemTime::now() + DAY));
+        set_refresh_expiry(conn, &expired.refresh_token.as_ref().unwrap().token, Some(SystemTime::now() - Duration::from_secs(5)));
+        login(conn, stranger.id, None);
+        let first_id = refresh_token_id(conn, &first.refresh_token.as_ref().unwrap().token);
+        let second_id = refresh_token_id(conn, &second.refresh_token.as_ref().unwrap().token);
+
+        let listed = crate::rpcs::get_current_user_refresh_tokens((), &user, Some(first_id), conn).unwrap().refresh_tokens;
+        let mut ids: Vec<u64> = listed.iter().map(|t| t.id).collect();
+        ids.sort();
+        assert_eq!(ids, vec![first_id as u64, second_id as u64], "only this user's unexpired sessions");
+        let this: Vec<_> = listed.iter().filter(|t| t.is_this_device).collect();
+        assert_eq!(this.len(), 1);
+        assert_eq!(this[0].id, first_id as u64);
+        assert!(listed.iter().all(|t| t.created_at.is_some()));
+        assert!(listed.iter().find(|t| t.id == first_id as u64).unwrap().expires_at.is_none());
+        assert!(listed.iter().find(|t| t.id == second_id as u64).unwrap().expires_at.is_some());
+        Ok(())
+    });
+}
+
+#[test]
+fn signing_out_ends_this_session_and_only_this_one() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let user = create_user(conn, "sign_out_self");
+        let here = login(conn, user.id, None);
+        let elsewhere = login(conn, user.id, None);
+        let here_id = refresh_token_id(conn, &here.refresh_token.as_ref().unwrap().token);
+
+        delete_tokens(conn, &user, Some(here_id), None, false).unwrap();
+
+        // The copy of this session's tokens -- the point of signing out -- is dead, refresh and access alike.
+        assert_eq!(refresh(conn, &here.refresh_token.as_ref().unwrap().token).unwrap_err().message(), "not_authorized");
+        assert_eq!(authed(conn, &here.access_token.as_ref().unwrap().token).unwrap_err().message(), "invalid_auth_token");
+        assert!(session_alive(conn, &elsewhere.refresh_token.as_ref().unwrap().token));
+        Ok(())
+    });
+}
+
+#[test]
+fn a_session_can_be_ended_by_id_but_only_your_own() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let user = create_user(conn, "sign_out_by_id");
+        let stranger = create_user(conn, "sign_out_by_id_stranger");
+        let here = login(conn, user.id, None);
+        let target = login(conn, user.id, None);
+        let theirs = login(conn, stranger.id, None);
+        let here_id = refresh_token_id(conn, &here.refresh_token.as_ref().unwrap().token);
+        let target_id = refresh_token_id(conn, &target.refresh_token.as_ref().unwrap().token);
+        let theirs_id = refresh_token_id(conn, &theirs.refresh_token.as_ref().unwrap().token);
+
+        let error = delete_tokens(conn, &user, Some(here_id), Some(theirs_id), false).unwrap_err();
+        assert_eq!((error.code(), error.message()), (Code::NotFound, "refresh_token_not_found"));
+        assert!(session_alive(conn, &theirs.refresh_token.as_ref().unwrap().token));
+        assert_eq!(delete_tokens(conn, &user, Some(here_id), Some(i64::MAX), false).unwrap_err().code(), Code::NotFound);
+
+        delete_tokens(conn, &user, Some(here_id), Some(target_id), false).unwrap();
+        assert!(!session_alive(conn, &target.refresh_token.as_ref().unwrap().token));
+        assert!(session_alive(conn, &here.refresh_token.as_ref().unwrap().token));
+        Ok(())
+    });
+}
+
+#[test]
+fn every_other_session_can_be_ended_at_once() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let user = create_user(conn, "sign_out_others");
+        let stranger = create_user(conn, "sign_out_others_stranger");
+        let here = login(conn, user.id, None);
+        let a = login(conn, user.id, None);
+        let b = login(conn, user.id, Some(SystemTime::now() + DAY * 5));
+        let theirs = login(conn, stranger.id, None);
+        let here_id = refresh_token_id(conn, &here.refresh_token.as_ref().unwrap().token);
+
+        delete_tokens(conn, &user, Some(here_id), None, true).unwrap();
+
+        assert!(session_alive(conn, &here.refresh_token.as_ref().unwrap().token));
+        assert!(!session_alive(conn, &a.refresh_token.as_ref().unwrap().token));
+        assert!(!session_alive(conn, &b.refresh_token.as_ref().unwrap().token));
+        assert!(session_alive(conn, &theirs.refresh_token.as_ref().unwrap().token));
+
+        // Asking for both at once is a mistake, and nothing happens; nor does "others" without knowing which one is "this".
+        let both = delete_tokens(conn, &user, Some(here_id), Some(here_id as i64), true).unwrap_err();
+        assert_eq!((both.code(), both.message()), (Code::InvalidArgument, "id_and_others_are_mutually_exclusive"));
+        assert_eq!(delete_tokens(conn, &user, None, None, true).unwrap_err().code(), Code::FailedPrecondition);
+        assert!(session_alive(conn, &here.refresh_token.as_ref().unwrap().token));
+        Ok(())
+    });
 }

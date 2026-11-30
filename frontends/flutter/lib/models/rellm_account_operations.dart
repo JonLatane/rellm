@@ -34,6 +34,18 @@ extension RellmAccountOperations on RellmAccount {
     return user;
   }
 
+  /// Ends this account's session on its server (`DeleteRefreshToken`, no id: the current session) as it is
+  /// being deleted from the app, so a copy of its tokens stops working instead of living on forever -- refresh
+  /// tokens don't expire by default. Best effort: an unreachable server or an already-dead session simply
+  /// has nothing to end, and the account is deleted locally regardless.
+  Future<void> signOutOnServer() async {
+    try {
+      if (!await ensureAccessToken()) return;
+      await (await getClient())?.deleteRefreshToken(DeleteRefreshTokenRequest(),
+          options: authenticatedCallOptions);
+    } catch (_) {}
+  }
+
   Future<bool> ensureAccessToken({Function(String)? showMessage}) async {
     final now = DateTime.now().millisecondsSinceEpoch / 1000;
     if (accessTokenExpiresAt - now < 60) {

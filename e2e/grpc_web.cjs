@@ -100,8 +100,21 @@ async function loginTokens(host, username, password = PASSWORD, expiresAtSecs) {
 }
 /** `AccessToken` (refresh_token = 1): `refresh` is set only when the server sent a replacement refresh token. */
 const accessTokenRpc = async (host, refreshToken) => tokensOf(await call(host, "AccessToken", str(1, refreshToken)));
-/** `ResetPassword` (password = 3; no user_id = the caller's own) with an access token. */
-const resetPassword = (host, accessToken, password) => call(host, "ResetPassword", str(3, password), accessToken);
+/** `ResetPassword` (password = 3, current_password = 4; no user_id = the caller's own) with an access token. */
+const resetPassword = (host, accessToken, password, currentPassword) =>
+  call(host, "ResetPassword", Buffer.concat([str(3, password), ...(currentPassword === undefined ? [] : [str(4, currentPassword)])]), accessToken);
+/** `DeleteRefreshToken` (id = 1, others = 2): neither = sign out of the session making the call. */
+const deleteRefreshToken = (host, accessToken, { id, others } = {}) =>
+  call(host, "DeleteRefreshToken", Buffer.concat([...(id === undefined ? [] : [varintField(1, id)]), ...(others ? [varintField(2, 1)] : [])]), accessToken);
+/** `GetCurrentUserRefreshTokens`: `sessions` is `[{ id, isThisDevice, hasCreatedAt, expires }]` (RefreshTokenMetadata: id = 1, expires_at = 2, is_this_device = 4, created_at = 6). */
+async function listSessions(host, accessToken) {
+  const r = await call(host, "GetCurrentUserRefreshTokens", Buffer.alloc(0), accessToken);
+  const sessions = (r.fields.get(1) || []).map((buf) => {
+    const f = decode(buf);
+    return { id: f.get(1)?.[0], isThisDevice: !!f.get(4)?.[0], hasCreatedAt: f.has(6), expires: f.has(2) };
+  });
+  return { ...r, sessions };
+}
 /** `GetCurrentUser` with an access token: the cheapest authenticated call. */
 const getCurrentUser = (host, accessToken) => call(host, "GetCurrentUser", Buffer.alloc(0), accessToken);
 
@@ -119,4 +132,4 @@ async function brandServer(host, adminToken, { name, primary, navigation, privac
   if (!r.ok) throw new Error(`ConfigureServer on ${host} failed: ${r.status} ${r.statusMessage}`);
 }
 
-module.exports = { PASSWORD, GRPC_PORT, call, decode, text, version, createAccount, login, createPost, postTitles, brandServer, createAccountTokens, loginTokens, accessTokenRpc, getCurrentUser, resetPassword };
+module.exports = { PASSWORD, GRPC_PORT, call, decode, text, version, createAccount, login, createPost, postTitles, brandServer, createAccountTokens, loginTokens, accessTokenRpc, getCurrentUser, resetPassword, deleteRefreshToken, listSessions };

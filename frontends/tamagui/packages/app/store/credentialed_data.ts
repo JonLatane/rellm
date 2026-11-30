@@ -101,6 +101,23 @@ export async function getCredentialClient(accountOrServer: AccountOrServer, args
 }
 
 /**
+ * Ends `account`'s session on its server (`DeleteRefreshToken`: this session) as it is signed out here, so a copy of its
+ * tokens -- a browser profile on a shared computer, say -- stops working instead of living on forever (refresh tokens
+ * don't expire by default). Best effort: call it *before* removing the account, don't wait for it; an account that needs
+ * to sign in again anyway, or whose server can't be reached, simply has nothing to end.
+ */
+export async function signOutOnServer(account: RellmAccount): Promise<void> {
+  if (account.needsReauthentication) return;
+  try {
+    const client = await getCredentialClient({ account, server: account.server });
+    if (!client.credential) return;
+    await client.deleteRefreshToken({}, client.credential);
+  } catch (e) {
+    console.log('could not end the session on the server', e);
+  }
+}
+
+/**
  * Keeps signed-in accounts' access tokens fresh while the app sits open and idle: requests renew a token on demand, but one
  * embedded in a URL (see use_media_url) is only as good as the stored one. Returns a function that stops it.
  */

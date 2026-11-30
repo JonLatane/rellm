@@ -11,6 +11,7 @@
     - [AccessTokenResponse](#rellm-AccessTokenResponse)
     - [CreateAccountRequest](#rellm-CreateAccountRequest)
     - [CreateThirdPartyRefreshTokenRequest](#rellm-CreateThirdPartyRefreshTokenRequest)
+    - [DeleteRefreshTokenRequest](#rellm-DeleteRefreshTokenRequest)
     - [EmailLoginRequest](#rellm-EmailLoginRequest)
     - [ExpirableToken](#rellm-ExpirableToken)
     - [LoginRequest](#rellm-LoginRequest)
@@ -1335,7 +1336,9 @@ discarded and a fresh keypair generated, so it&#39;s single-use per completed/fa
 | Login | [LoginRequest](#rellm-LoginRequest) | [RefreshTokenResponse](#rellm-RefreshTokenResponse) | Logs in a user and provides a `refresh_token` (along with an `access_token`). *Publicly accessible.* |
 | AccessToken | [AccessTokenRequest](#rellm-AccessTokenRequest) | [AccessTokenResponse](#rellm-AccessTokenResponse) | Gets a new `access_token` (and possibly a new `refresh_token`, which should replace the old one in client storage), given a `refresh_token`. *Publicly accessible.* |
 | GetCurrentUser | [.google.protobuf.Empty](#google-protobuf-Empty) | [User](#rellm-User) | Gets the current user. *Authenticated.* |
-| ResetPassword | [ResetPasswordRequest](#rellm-ResetPasswordRequest) | [.google.protobuf.Empty](#google-protobuf-Empty) | Resets the current user&#39;s - or, for admins, a given user&#39;s - password. *Authenticated.* |
+| ResetPassword | [ResetPasswordRequest](#rellm-ResetPasswordRequest) | [.google.protobuf.Empty](#google-protobuf-Empty) | Resets the current user&#39;s - or, for admins, a given user&#39;s - password. *Authenticated.* Setting one&#39;s own password requires the current one (`current_password`) when the account has one, and signs the user out of every *other* session (see `DeleteRefreshToken`) -- so changing a password after a leak ends the leaker&#39;s access. |
+| GetCurrentUserRefreshTokens | [.google.protobuf.Empty](#google-protobuf-Empty) | [UserRefreshTokensResponse](#rellm-UserRefreshTokensResponse) | Lists the current user&#39;s sessions -- their refresh tokens, one per signed-in device, without the tokens themselves. *Authenticated.* |
+| DeleteRefreshToken | [DeleteRefreshTokenRequest](#rellm-DeleteRefreshTokenRequest) | [.google.protobuf.Empty](#google-protobuf-Empty) | Signs out of a session: deletes one of the current user&#39;s refresh tokens (and the access tokens minted from it), the current session&#39;s own by default -- what a client&#39;s &#34;Sign Out&#34; should call before it forgets its tokens, so a copy of them stops working -- or every other session. *Authenticated.* |
 | GetMedia | [GetMediaRequest](#rellm-GetMediaRequest) | [GetMediaResponse](#rellm-GetMediaResponse) | Gets Media (Images, Videos, etc) uploaded/owned by the current user. *Authenticated.* To upload/download actual Media blob/binary data, use the [HTTP Media APIs](#media). |
 | DeleteMedia | [Media](#rellm-Media) | [.google.protobuf.Empty](#google-protobuf-Empty) | Deletes a media item by ID. *Authenticated.* Note that media may still be accessible for 12 hours after deletes are requested, as separate jobs clean it up from S3/object storage. Deleting other users&#39; media requires `ADMIN` permissions. |
 | UpdateMedia | [Media](#rellm-Media) | [Media](#rellm-Media) | Updates a Media item&#39;s `name`/`description`/`metadata.video_preview_time_ms` by ID. *Authenticated.* Every other field (visibility, moderation, `sizes`, etc.) is ignored -- use other RPCs (or, for `sizes`, `DeleteMediaSizes`) to change them. If `metadata` is set and its `video_preview_time_ms` differs from the item&#39;s current value, any existing `VIDEO_PREVIEW_THUMBNAIL_*` sizes are deleted (both from `sizes` and their backing object storage objects) so `convert_media_sizes` regenerates them at the new time -- see `MediaMetadata` and `MediaConversion`&#39;s own docs. Updating other users&#39; media requires `ADMIN` permissions. |
@@ -1549,6 +1552,22 @@ Note that refresh tokens
 
 
 
+<a name="rellm-DeleteRefreshTokenRequest"></a>
+
+### DeleteRefreshTokenRequest
+Request to sign out of one session, or of every other one.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| id | [uint64](#uint64) | optional | The refresh token (`RefreshTokenMetadata.id`) to delete, signing that device out. If neither this nor `others` is set, the *current* session&#39;s refresh token is deleted: the caller signs themself out. |
+| others | [bool](#bool) |  | Delete every refresh token of the current user except the one making the request (&#34;sign out of all other devices&#34;). Mutually exclusive with `id`. |
+
+
+
+
+
+
 <a name="rellm-EmailLoginRequest"></a>
 
 ### EmailLoginRequest
@@ -1634,6 +1653,7 @@ Does not include the token itself.
 | device_name | [string](#string) | optional | The device name the refresh token is on. User-updateable. |
 | is_this_device | [bool](#bool) |  | Whether the refresh token is associated with the current device (based on what user is making the request). |
 | third_party | [bool](#bool) |  |  |
+| created_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | When the refresh token was created, i.e. when this device signed in. |
 
 
 
@@ -1668,6 +1688,7 @@ Request to reset a password.
 | ----- | ---- | ----- | ----------- |
 | user_id | [string](#string) | optional | If not set, use the current user of the request. |
 | password | [string](#string) |  | The new password to set. |
+| current_password | [string](#string) | optional | The user&#39;s *current* password. Required when resetting one&#39;s own password on an account that has one -- it proves the person asking is the account&#39;s owner and not merely someone holding a copy of an access token (which also authorizes this RPC) -- and ignored when an Admin resets someone else&#39;s. An account with no password yet (see `User.has_password`) sets its first one without it. |
 
 
 

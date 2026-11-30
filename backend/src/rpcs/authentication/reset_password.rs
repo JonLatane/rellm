@@ -26,7 +26,8 @@ pub fn reset_password(
 /// everywhere*: every refresh token of the user is deleted (taking its access tokens with it), so
 /// a copy someone else took of a session -- the whole reason to change a password after a leak --
 /// stops working. Refresh tokens don't expire by default, so without this nothing would ever end
-/// one. The exception is `keep_refresh_token_id`, the session making the request (ignored when an
+/// one. Resetting your own password requires the current one (`current_password`) when the account has a password.
+/// The exception is `keep_refresh_token_id`, the session making the request (ignored when an
 /// Admin resets another user's password): changing your own password doesn't sign you out of the
 /// device you're doing it on.
 pub fn reset_password_keeping_session(
@@ -51,6 +52,27 @@ pub fn reset_password_keeping_session(
         }
     };
     log::info!("self_delete: {}, admin: {}", self_delete, admin);
+
+    // Resetting one's *own* password has to prove who is asking: an access token (which authorizes this
+    // RPC, and travels in media/avatar URLs) isn't proof of the person behind it, and a thief with one could
+    // otherwise set a new password and, with the sign-out below, lock the owner out of every device. An
+    // account with no password yet (passwordless sign-in) has nothing to prove and sets its first one
+    // freely; an Admin resetting someone else's password is vouched for by their permission.
+    if self_delete && current_user.has_password {
+        let current = match request.current_password.as_deref() {
+            None | Some("") => {
+                return Err(Status::new(Code::InvalidArgument, "current_password_required"))
+            }
+            Some(current) => current,
+        };
+        if !matches!(
+            bcrypt::verify(current, &current_user.password_salted_hash),
+            Ok(true)
+        ) {
+            log::info!("ResetPassword: wrong current password");
+            return Err(Status::new(Code::PermissionDenied, "incorrect_current_password"));
+        }
+    }
 
     // A password that sign-in would reject mustn't count as "has a password" -- setting one is what
     // unlocks a passwordless account's sign-in contact methods (see `update_user`).

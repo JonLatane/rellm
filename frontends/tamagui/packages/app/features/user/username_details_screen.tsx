@@ -629,17 +629,34 @@ const UserVisibilityPermissions: React.FC<UserVisibilityPermissionsProps> = ({ u
 
   const [resetUserPassword, setResetUserPassword] = useState('');
   const [confirmUserPassword, setConfirmUserPassword] = useState('');
+  // Changing your *own* password proves it's you first (the server also refuses without it): an access token alone,
+  // which can leak in a media URL, mustn't be enough to take an account over. An Admin resetting someone else's doesn't need it.
+  const [currentUserPassword, setCurrentUserPassword] = useState('');
+  const needsCurrentPassword = !!isCurrentUser && !!user.hasPassword;
   const [showPasswordPlaintext, setShowPasswordPlaintext] = useState(false);
   const toast = useToastController();
-  const resetPasswordValid = resetUserPassword.length >= 8 && resetUserPassword == confirmUserPassword;
+  const resetPasswordValid = resetUserPassword.length >= 8 && resetUserPassword == confirmUserPassword
+    && (!needsCurrentPassword || currentUserPassword.length > 0);
   const confirmPasswordInvalid = resetUserPassword.length >= 8 && resetUserPassword !== confirmUserPassword;
   function doResetPassword() {
-    dispatch(resetPassword({ userId: user.id, password: resetUserPassword, ...accountOrServer }))
+    dispatch(resetPassword({
+      userId: user.id,
+      password: resetUserPassword,
+      currentPassword: needsCurrentPassword ? currentUserPassword : undefined,
+      ...accountOrServer
+    }))
       .then((result) => {
         if (actionSucceeded(result)) {
           toast.show('Password reset.');
+          setResetUserPassword('');
+          setConfirmUserPassword('');
+          setCurrentUserPassword('');
         } else {
-          toast.show('Failed to reset password.');
+          const detail: string = (result as any)?.error?.message ?? '';
+          toast.show(
+            detail.includes('incorrect_current_password') ? "That isn't your current password."
+              : detail.includes('current_password_required') ? 'Enter your current password.'
+                : 'Failed to reset password.');
         }
       });
   }
@@ -744,6 +761,12 @@ const UserVisibilityPermissions: React.FC<UserVisibilityPermissionsProps> = ({ u
                 <Dialog.Title>Reset Password</Dialog.Title>
                 <Dialog.Description>
                   <YStack gap='$2'>
+                    {needsCurrentPassword && <>
+                      <Paragraph size="$2">Current Password:</Paragraph>
+                      <Input textContentType='password' secureTextEntry={!showPasswordPlaintext} placeholder={`Your current password`}
+                        value={currentUserPassword}
+                        onChange={(data) => { setCurrentUserPassword(data.nativeEvent.text) }} />
+                    </>}
                     <Paragraph size="$2">New Password:</Paragraph>
                     <XStack gap='$2'>
                       <Input f={1} textContentType='password' secureTextEntry={!showPasswordPlaintext} placeholder={`Updated password (min 8 characters)`}

@@ -60,6 +60,29 @@ macro_rules! auth_rpc {
     }};
 }
 
+/// Like `authenticated_rpc!`, but also resolves the session making the call -- the refresh token its
+/// access token was minted from -- and hands `$rpc` that `Option<i64>` after the user: for RPCs that act
+/// on "this session" or "every session but this one".
+macro_rules! session_rpc {
+    ($self: expr, $rpc:expr, $request:expr) => {{
+        let mut conn = get_connection(&$self.pool)?;
+        let user = auth::get_auth_user(&$request, &mut conn)?.ok_or(Status::new(
+            Code::Unauthenticated,
+            "authentication_required",
+        ))?;
+        let session = auth::get_auth_refresh_token_id(&$request, &mut conn);
+        let inner = $request.into_inner();
+        let result = $rpc(inner, &user, session, &mut conn);
+        log::info!(
+            "Authenticated RPC: {} user_id={} {}",
+            stringify!($rpc),
+            user.id,
+            rpc_outcome(&result)
+        );
+        result.map(Response::new)
+    }};
+}
+
 /// Like `unauthenticated_rpc!`, but also resolves whether the request addressed a Rellm Subdomain
 /// (`jon.bullcity.social`, via the `RequestHost` extension `servers::tonic::RequestHostLayer` adds) and hands
 /// `$rpc` that `Option<SubdomainContext>` -- see `rpcs::subdomain_rpcs`.
@@ -304,26 +327,21 @@ impl Rellm for RellmService {
         &self,
         request: Request<ResetPasswordRequest>,
     ) -> Result<Response<()>, Status> {
-        // Like `authenticated_rpc!`, but also resolves the session making the call, which a password
-        // change keeps signed in while ending every other one.
-        let mut conn = get_connection(&self.pool)?;
-        let user = auth::get_auth_user(&request, &mut conn)?.ok_or(Status::new(
-            Code::Unauthenticated,
-            "authentication_required",
-        ))?;
-        let current_session = auth::get_auth_refresh_token_id(&request, &mut conn);
-        let result = rpcs::reset_password_keeping_session(
-            request.into_inner(),
-            &user,
-            current_session,
-            &mut conn,
-        );
-        log::info!(
-            "Authenticated RPC: reset_password user_id={} {}",
-            user.id,
-            rpc_outcome(&result)
-        );
-        result.map(Response::new)
+        session_rpc!(self, rpcs::reset_password_keeping_session, request)
+    }
+
+    async fn get_current_user_refresh_tokens(
+        &self,
+        request: Request<()>,
+    ) -> Result<Response<UserRefreshTokensResponse>, Status> {
+        session_rpc!(self, rpcs::get_current_user_refresh_tokens, request)
+    }
+
+    async fn delete_refresh_token(
+        &self,
+        request: Request<DeleteRefreshTokenRequest>,
+    ) -> Result<Response<()>, Status> {
+        session_rpc!(self, rpcs::delete_refresh_token, request)
     }
 
     async fn get_current_user(&self, request: Request<()>) -> Result<Response<User>, Status> {

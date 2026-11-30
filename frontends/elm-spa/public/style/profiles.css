@@ -1196,3 +1196,34 @@ input.ai-model-provider-grant-models {
   opacity: 0.8;
   white-space: normal;
 }
+
+/* "Signed-In Devices" (`Components/Pages/UserProfilePage.elm`'s `sessionsSection`): one row per session, the sign-out
+   button (or the "This device" tag) at its right, wrapping under the text on a narrow screen. */
+.profile-sessions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.profile-session-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 0.8rem;
+}
+
+.profile-session-description {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.profile-session-this-device {
+  font-size: 0.85rem;
+  opacity: 0.7;
+}
+
+.profile-sessions-others {
+  align-self: flex-start;
+  margin-top: 0.3rem;
+}

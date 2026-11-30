@@ -9,12 +9,15 @@
 //     minted from it;
 //   * changing a password signs out every other session (so a leaked refresh token, which never expires on its own, can
 //     be cut off) while the session that made the change stays signed in;
+//   * changing your own password needs the current one (an access token alone isn't proof of the owner);
+//   * the sessions list shows each device, and signing out -- one session, every other, or this one -- really ends them, access
+//     tokens included, and only ever the caller's own;
 //   * a bad access token fails `invalid_auth_token` (the client's cue to refresh and retry) while a bad refresh token
 //     fails `not_authorized` (the only cue that the session is over).
 //
 // Usage: HOSTS=127.0.0.2,127.0.0.3 node e2e/auth_session.cjs   (HOSTS defaults to those two)
 
-const { PASSWORD, call, decode, text, createAccountTokens, loginTokens, accessTokenRpc, getCurrentUser, resetPassword } = require("./grpc_web.cjs");
+const { PASSWORD, call, decode, text, createAccountTokens, loginTokens, accessTokenRpc, getCurrentUser, resetPassword, deleteRefreshToken, listSessions } = require("./grpc_web.cjs");
 
 const HOSTS = (process.env.HOSTS || "127.0.0.2,127.0.0.3").split(",");
 const UNAUTHENTICATED = "16";
@@ -93,8 +96,15 @@ async function passwordChange(host, run) {
   const elsewhere = await loginTokens(host, username); // e.g. another device -- or someone holding a copy of a session
   const newPassword = `${PASSWORD}-changed`;
 
-  const r = await resetPassword(host, here.access.token, newPassword);
-  check(host, "a user can change their own password", r.ok, describe(r));
+  // Proving it's the owner: an access token alone (they leak in media URLs) must not be enough to take the account over.
+  const missing = await resetPassword(host, here.access.token, newPassword);
+  check(host, "changing your own password without the current one is refused", !missing.ok && missing.statusMessage === "current_password_required", describe(missing));
+  const wrong = await resetPassword(host, here.access.token, newPassword, `${PASSWORD}-wrong`);
+  check(host, "...and so is the wrong current password", !wrong.ok && wrong.statusMessage === "incorrect_current_password", describe(wrong));
+  check(host, "a refused change signs nobody out and keeps the old password", (await accessTokenRpc(host, elsewhere.refresh.token)).ok && (await loginTokens(host, username)).ok);
+
+  const r = await resetPassword(host, here.access.token, newPassword, PASSWORD);
+  check(host, "a user can change their own password (given the current one)", r.ok, describe(r));
 
   // The device the change was made on stays signed in...
   check(host, "the session that changed the password stays signed in", (await accessTokenRpc(host, here.refresh.token)).ok);
@@ -108,6 +118,56 @@ async function passwordChange(host, run) {
   }
   check(host, "the old password no longer logs in", !(await loginTokens(host, username)).ok);
   check(host, "the new password does", (await loginTokens(host, username, newPassword)).ok);
+}
+
+async function sessionManagement(host, run) {
+  const username = `auth_session_${run}`;
+  const created = await createAccountTokens(host, username);
+  const second = await loginTokens(host, username);
+  const third = await loginTokens(host, username);
+
+  const listed = await listSessions(host, second.access.token);
+  check(host, "the sessions list shows each signed-in device", listed.ok && listed.sessions.length === 3, listed.ok ? `${listed.sessions.length} sessions` : describe(listed));
+  check(host, "...marking exactly the one making the request as this device", listed.sessions.filter((s) => s.isThisDevice).length === 1);
+  check(host, "...with when each signed in", listed.sessions.every((s) => s.hasCreatedAt));
+  const others = listed.sessions.filter((s) => !s.isThisDevice);
+
+  // Another account can't sign this one's devices out, or even tell they exist.
+  const stranger = await createAccountTokens(host, `${username}_stranger`);
+  const strangerSees = await listSessions(host, stranger.access.token);
+  check(host, "another account's sessions are not listed", strangerSees.sessions.length === 1 && !strangerSees.sessions.some((s) => others.some((o) => o.id === s.id)));
+  const foreign = await deleteRefreshToken(host, stranger.access.token, { id: others[0].id });
+  check(host, "another account can't sign this one's session out", !foreign.ok && foreign.statusMessage === "refresh_token_not_found", describe(foreign));
+  check(host, "...it is still signed in", (await accessTokenRpc(host, created.refresh.token)).ok && (await accessTokenRpc(host, third.refresh.token)).ok);
+
+  const both = await deleteRefreshToken(host, second.access.token, { id: others[0].id, others: true });
+  check(host, "an id together with 'others' is refused", !both.ok && both.statusMessage === "id_and_others_are_mutually_exclusive", describe(both));
+
+  // Sign one device out by id.
+  const byId = await deleteRefreshToken(host, second.access.token, { id: others[0].id });
+  check(host, "a session can be signed out by id", byId.ok, describe(byId));
+  const after = await listSessions(host, second.access.token);
+  check(host, "...and drops off the list", after.sessions.length === 2 && !after.sessions.some((s) => s.id === others[0].id));
+  const aliveAfterById = [created, third].filter((t) => t.ok);
+  let stillSignedIn = 0;
+  for (const t of aliveAfterById) if ((await accessTokenRpc(host, t.refresh.token)).ok) stillSignedIn++;
+  check(host, "...exactly one of the other two devices was signed out", stillSignedIn === 1, `${stillSignedIn} still signed in`);
+
+  // Every other device at once.
+  const rest = await deleteRefreshToken(host, second.access.token, { others: true });
+  check(host, "'sign out other devices' succeeds", rest.ok, describe(rest));
+  check(host, "...leaving only this device", (await listSessions(host, second.access.token)).sessions.length === 1);
+  check(host, "...whose session still works", (await accessTokenRpc(host, second.refresh.token)).ok);
+  check(host, "...while the others' tokens are refused", !(await accessTokenRpc(host, created.refresh.token)).ok && !(await accessTokenRpc(host, third.refresh.token)).ok);
+
+  // Signing out: the copy of the tokens a client had stops working, access token included.
+  const out = await deleteRefreshToken(host, second.access.token);
+  check(host, "signing out succeeds", out.ok, describe(out));
+  const refused = await accessTokenRpc(host, second.refresh.token);
+  check(host, "...and the refresh token is dead", !refused.ok && refused.statusMessage === "not_authorized", describe(refused));
+  const dead = await getCurrentUser(host, second.access.token);
+  check(host, "...and so is its access token", !dead.ok && dead.statusMessage === "invalid_auth_token", describe(dead));
+  check(host, "the account itself is untouched: it can log in again", (await loginTokens(host, username)).ok);
 }
 
 async function badTokens(host) {
@@ -125,6 +185,7 @@ async function badTokens(host) {
     await nonExpiringSession(host, `${run}_${i}_a`);
     await badTokens(host);
     await passwordChange(host, `${run}_${i}_c`);
+    await sessionManagement(host, `${run}_${i}_d`);
   }));
   // Separately (they sleep for the refresh token's short lifetime), and in parallel across servers.
   await Promise.all(HOSTS.map((host, i) => expiringSession(host, `${run}_${i}_b`)));

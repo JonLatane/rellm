@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   dispatch: vi.fn(),
   state: { accounts: { entities: {} as Record<string, any> } },
-  client: { accessToken: vi.fn(), getCurrentUser: vi.fn() },
+  client: { accessToken: vi.fn(), getCurrentUser: vi.fn(), deleteRefreshToken: vi.fn() },
 }));
 vi.mock('./store', () => ({ store: { dispatch: mocks.dispatch, getState: () => mocks.state } }));
 vi.mock('@rellm/ui', () => ({ useDebounceValue: vi.fn() }));
@@ -19,7 +19,7 @@ vi.mock('.', () => ({
   resetEvents: vi.fn(), resetGroups: vi.fn(), resetMedia: vi.fn(), resetPosts: vi.fn(), resetUsers: vi.fn(),
 }));
 
-import { getCredentialClient, loadAccountUser, resetAccessTokens } from './credentialed_data';
+import { getCredentialClient, loadAccountUser, resetAccessTokens, signOutOnServer } from './credentialed_data';
 
 const minutes = (n: number) => new Date(Date.now() + n * 60 * 1000);
 const server: any = { host: 'example.com' };
@@ -43,6 +43,7 @@ beforeEach(() => {
   mocks.dispatch.mockReset();
   mocks.client.accessToken.mockReset();
   mocks.client.getCurrentUser.mockReset();
+  mocks.client.deleteRefreshToken.mockReset();
   mocks.state.accounts.entities = {};
   resetAccessTokens();
 });
@@ -223,5 +224,42 @@ describe('loadAccountUser', () => {
     await expect(loadAccountUser(account)).rejects.toBeInstanceOf(ClientError);
     expect(mocks.client.getCurrentUser).toHaveBeenCalledTimes(1);
     expect(mocks.client.accessToken).not.toHaveBeenCalled();
+  });
+});
+
+describe('signOutOnServer', () => {
+  test("ends this session on the server with the account's own access token", async () => {
+    mocks.client.deleteRefreshToken.mockResolvedValue({});
+    await signOutOnServer(accountWith(15));
+    expect(mocks.client.deleteRefreshToken).toHaveBeenCalledTimes(1);
+    const [request, credential] = mocks.client.deleteRefreshToken.mock.calls[0] as [any, any];
+    expect(request).toEqual({}); // neither id nor others: the current session
+    expect(credential.metadata.get('authorization')).toBe('access-old');
+  });
+
+  test('refreshes an expired access token first, so the sign-out is authorized', async () => {
+    mocks.client.accessToken.mockResolvedValue(newTokens());
+    mocks.client.deleteRefreshToken.mockResolvedValue({});
+    await signOutOnServer(accountWith(-1));
+    expect(mocks.client.accessToken).toHaveBeenCalledTimes(1);
+    expect((mocks.client.deleteRefreshToken.mock.calls[0] as any[])[1].metadata.get('authorization')).toBe('access-new');
+  });
+
+  test('an account that needs to sign in again has no live session to end', async () => {
+    await signOutOnServer({ ...accountWith(15), needsReauthentication: true });
+    expect(mocks.client.deleteRefreshToken).not.toHaveBeenCalled();
+  });
+
+  test('an unreachable server never stops the account being removed locally (no throw)', async () => {
+    mocks.client.deleteRefreshToken.mockRejectedValue(clientError(Status.UNAVAILABLE, 'down'));
+    await expect(signOutOnServer(accountWith(15))).resolves.toBeUndefined();
+  });
+
+  test("without an access token (the refresh failed) it doesn't call the server unauthenticated", async () => {
+    mocks.client.accessToken.mockRejectedValue(clientError(Status.UNAVAILABLE, 'down'));
+    const pending = signOutOnServer(accountWith(-1));
+    await settle();
+    await pending;
+    expect(mocks.client.deleteRefreshToken).not.toHaveBeenCalled();
   });
 });

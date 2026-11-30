@@ -1084,7 +1084,16 @@ service Rellm {
   // Gets the current user. *Authenticated.*
   rpc GetCurrentUser(google.protobuf.Empty) returns (User) {}
   // Resets the current user's - or, for admins, a given user's - password. *Authenticated.*
+  // Setting one's own password requires the current one (`current_password`) when the account has one, and signs the user
+  // out of every *other* session (see `DeleteRefreshToken`) -- so changing a password after a leak ends the leaker's access.
   rpc ResetPassword(ResetPasswordRequest) returns (google.protobuf.Empty) {}
+  // Lists the current user's sessions -- their refresh tokens, one per signed-in device, without the tokens themselves.
+  // *Authenticated.*
+  rpc GetCurrentUserRefreshTokens(google.protobuf.Empty) returns (UserRefreshTokensResponse) {}
+  // Signs out of a session: deletes one of the current user's refresh tokens (and the access tokens minted from it), the
+  // current session's own by default -- what a client's "Sign Out" should call before it forgets its tokens, so a copy of
+  // them stops working -- or every other session. *Authenticated.*
+  rpc DeleteRefreshToken(DeleteRefreshTokenRequest) returns (google.protobuf.Empty) {}
 
   // Gets Media (Images, Videos, etc) uploaded/owned by the current user. *Authenticated.* To upload/download actual Media blob/binary data, use the [HTTP Media APIs](#media).
   rpc GetMedia(GetMediaRequest) returns (GetMediaResponse) {}

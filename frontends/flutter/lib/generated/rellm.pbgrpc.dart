@@ -62,6 +62,14 @@ class RellmClient extends $grpc.Client {
       '/rellm.Rellm/ResetPassword',
       ($3.ResetPasswordRequest value) => value.writeToBuffer(),
       ($core.List<$core.int> value) => $0.Empty.fromBuffer(value));
+  static final _$getCurrentUserRefreshTokens = $grpc.ClientMethod<$0.Empty, $3.UserRefreshTokensResponse>(
+      '/rellm.Rellm/GetCurrentUserRefreshTokens',
+      ($0.Empty value) => value.writeToBuffer(),
+      ($core.List<$core.int> value) => $3.UserRefreshTokensResponse.fromBuffer(value));
+  static final _$deleteRefreshToken = $grpc.ClientMethod<$3.DeleteRefreshTokenRequest, $0.Empty>(
+      '/rellm.Rellm/DeleteRefreshToken',
+      ($3.DeleteRefreshTokenRequest value) => value.writeToBuffer(),
+      ($core.List<$core.int> value) => $0.Empty.fromBuffer(value));
   static final _$getMedia = $grpc.ClientMethod<$5.GetMediaRequest, $5.GetMediaResponse>(
       '/rellm.Rellm/GetMedia',
       ($5.GetMediaRequest value) => value.writeToBuffer(),
@@ -459,6 +467,14 @@ class RellmClient extends $grpc.Client {
 
   $grpc.ResponseFuture<$0.Empty> resetPassword($3.ResetPasswordRequest request, {$grpc.CallOptions? options}) {
     return $createUnaryCall(_$resetPassword, request, options: options);
+  }
+
+  $grpc.ResponseFuture<$3.UserRefreshTokensResponse> getCurrentUserRefreshTokens($0.Empty request, {$grpc.CallOptions? options}) {
+    return $createUnaryCall(_$getCurrentUserRefreshTokens, request, options: options);
+  }
+
+  $grpc.ResponseFuture<$0.Empty> deleteRefreshToken($3.DeleteRefreshTokenRequest request, {$grpc.CallOptions? options}) {
+    return $createUnaryCall(_$deleteRefreshToken, request, options: options);
   }
 
   $grpc.ResponseFuture<$5.GetMediaResponse> getMedia($5.GetMediaRequest request, {$grpc.CallOptions? options}) {
@@ -879,6 +895,20 @@ abstract class RellmServiceBase extends $grpc.Service {
         false,
         false,
         ($core.List<$core.int> value) => $3.ResetPasswordRequest.fromBuffer(value),
+        ($0.Empty value) => value.writeToBuffer()));
+    $addMethod($grpc.ServiceMethod<$0.Empty, $3.UserRefreshTokensResponse>(
+        'GetCurrentUserRefreshTokens',
+        getCurrentUserRefreshTokens_Pre,
+        false,
+        false,
+        ($core.List<$core.int> value) => $0.Empty.fromBuffer(value),
+        ($3.UserRefreshTokensResponse value) => value.writeToBuffer()));
+    $addMethod($grpc.ServiceMethod<$3.DeleteRefreshTokenRequest, $0.Empty>(
+        'DeleteRefreshToken',
+        deleteRefreshToken_Pre,
+        false,
+        false,
+        ($core.List<$core.int> value) => $3.DeleteRefreshTokenRequest.fromBuffer(value),
         ($0.Empty value) => value.writeToBuffer()));
     $addMethod($grpc.ServiceMethod<$5.GetMediaRequest, $5.GetMediaResponse>(
         'GetMedia',
@@ -1547,6 +1577,14 @@ abstract class RellmServiceBase extends $grpc.Service {
     return resetPassword(call, await request);
   }
 
+  $async.Future<$3.UserRefreshTokensResponse> getCurrentUserRefreshTokens_Pre($grpc.ServiceCall call, $async.Future<$0.Empty> request) async {
+    return getCurrentUserRefreshTokens(call, await request);
+  }
+
+  $async.Future<$0.Empty> deleteRefreshToken_Pre($grpc.ServiceCall call, $async.Future<$3.DeleteRefreshTokenRequest> request) async {
+    return deleteRefreshToken(call, await request);
+  }
+
   $async.Future<$5.GetMediaResponse> getMedia_Pre($grpc.ServiceCall call, $async.Future<$5.GetMediaRequest> request) async {
     return getMedia(call, await request);
   }
@@ -1918,6 +1956,8 @@ abstract class RellmServiceBase extends $grpc.Service {
   $async.Future<$3.AccessTokenResponse> accessToken($grpc.ServiceCall call, $3.AccessTokenRequest request);
   $async.Future<$4.User> getCurrentUser($grpc.ServiceCall call, $0.Empty request);
   $async.Future<$0.Empty> resetPassword($grpc.ServiceCall call, $3.ResetPasswordRequest request);
+  $async.Future<$3.UserRefreshTokensResponse> getCurrentUserRefreshTokens($grpc.ServiceCall call, $0.Empty request);
+  $async.Future<$0.Empty> deleteRefreshToken($grpc.ServiceCall call, $3.DeleteRefreshTokenRequest request);
   $async.Future<$5.GetMediaResponse> getMedia($grpc.ServiceCall call, $5.GetMediaRequest request);
   $async.Future<$0.Empty> deleteMedia($grpc.ServiceCall call, $5.Media request);
   $async.Future<$5.Media> updateMedia($grpc.ServiceCall call, $5.Media request);
