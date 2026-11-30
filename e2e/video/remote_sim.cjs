@@ -55,10 +55,12 @@ async function prepareLocalStandIn(host) {
 }
 
 /**
- * `id` names the video (`<id>-<viewport>-<theme>.webm`), `remote` is the live server's host. `tourLabel` says what its
+ * `id` names the video (`<id>-<viewport>-<theme>.webm`), `remote` is the live server's *backend* host (what is added in the
+ * Accounts panel -- a Cloudflare-fronted frontend host can refuse a CI runner's gRPC-web calls), `label` its display name. `tourLabel` says what its
  * navigation is called in the captions (the Rellm.org theme turns the top bar into a side navigation on wide screens).
  */
-async function runSimulation({ id, remote: REMOTE, tourLabel = "top navigation" }) {
+async function runSimulation({ id, remote: REMOTE, label: LABEL = REMOTE, tourLabel = "top navigation" }) {
+  let shown = REMOTE; // the host the server's chip shows once added (a backend host may show its frontend host: see flows.addServer)
   await prepareCiServer();
   if (/^127\./.test(REMOTE)) await prepareLocalStandIn(REMOTE);
   const { page, h, finish, pageErrors } = await startRecording({ name: `${id}-${VIEWPORT}-${THEME}`, viewport: VIEWPORT, theme: THEME, outDir: OUT_DIR });
@@ -76,24 +78,24 @@ async function runSimulation({ id, remote: REMOTE, tourLabel = "top navigation" 
     await step("Admin-only debug option: “Switch main server by tapping servers”", async () => {
       await f.enableMainServerSwitching(h);
     }, { critical: true });
-    await step(`Adding ${REMOTE}`, async () => {
-      await f.addServer(h, REMOTE);
+    await step(`Adding ${LABEL}'s backend server (${REMOTE})`, async () => {
+      shown = await f.addServer(h, REMOTE);
       await h.pause(1500);
     }, { critical: true });
-    await step(`Tapping ${REMOTE} to make it the main server`, async () => {
-      await f.tapServer(h, REMOTE);
+    await step(`Tapping ${LABEL} to make it the main server`, async () => {
+      await f.tapServer(h, shown);
       await f.closeAccountsPanel(h);
       await h.pause(2500);
     }, { critical: true });
-    await step(`Touring ${REMOTE}'s ${tourLabel}`, async () => {
+    await step(`Touring ${LABEL}'s ${tourLabel}`, async () => {
       await f.tourTopNav(h);
     });
-    await step(`Browsing some of ${REMOTE}'s posts`, async () => {
+    await step(`Browsing some of ${LABEL}'s posts`, async () => {
       await f.browsePosts(h, 2);
     });
 
-    await step(`Creating throwaway user 1 at ${REMOTE}: the primary author (${AUTHOR})`, async () => {
-      await f.createAccount(h, { username: AUTHOR, host: REMOTE });
+    await step(`Creating throwaway user 1 at ${LABEL}: the primary author (${AUTHOR})`, async () => {
+      await f.createAccount(h, { username: AUTHOR, host: shown });
       await f.closeAccountsPanel(h);
     }, { critical: true });
     await step("Creating a post", async () => {
@@ -115,8 +117,8 @@ async function runSimulation({ id, remote: REMOTE, tourLabel = "top navigation" 
       await f.editEventContent(h, "A **CI** event -- now *edited*.");
     });
 
-    await step(`Creating throwaway user 2 at ${REMOTE}: the tagee (${TAGEE})`, async () => {
-      await f.createAccount(h, { username: TAGEE, host: REMOTE });
+    await step(`Creating throwaway user 2 at ${LABEL}: the tagee (${TAGEE})`, async () => {
+      await f.createAccount(h, { username: TAGEE, host: shown });
       await f.closeAccountsPanel(h);
     });
     await step("The tagee finds the author's post and comments on it", async () => {
@@ -137,7 +139,7 @@ async function runSimulation({ id, remote: REMOTE, tourLabel = "top navigation" 
     });
     // Leave nothing behind on the live server: deleting a user deletes their posts, events, replies and tags too. Runs even
     // if an earlier step failed (the throwaway users may exist anyway); the tagee (who has a reply) first.
-    await step(`Cleaning up: deleting the throwaway users (and with them their posts, events and comments) from ${REMOTE}`, async () => {
+    await step(`Cleaning up: deleting the throwaway users (and with them their posts, events and comments) from ${LABEL}`, async () => {
       const problems = [];
       for (const username of [TAGEE, AUTHOR]) {
         try {

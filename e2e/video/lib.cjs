@@ -167,6 +167,16 @@ function makeHelpers(page, { viewport, outDir }) {
     await page.getByText(text, { exact: false }).filter({ visible: true }).first().waitFor({ timeout });
   };
 
+  /** Polls `fn` (async, truthy when done) every half second until it is, or throws after `timeout` ms. */
+  const waitUntil = async (fn, { timeout = 20000, what = "the condition" } = {}) => {
+    const deadline = Date.now() + timeout;
+    while (Date.now() < deadline) {
+      if (await fn()) return;
+      await sleep(500);
+    }
+    throw new Error(`timed out waiting for ${what}`);
+  };
+
   const goto = async (urlPath) => {
     await page.goto(`${ELM_URL}${urlPath}`, { waitUntil: "load" });
     await page.evaluate(([t, p, ms]) => window.__videoCaption && window.__videoCaption(t, p, ms), [h.caption || "", h.persist, 5000 * PACE]).catch(() => {});
@@ -175,7 +185,7 @@ function makeHelpers(page, { viewport, outDir }) {
 
   const shot = async (name) => { await page.screenshot({ path: path.join(outDir, `${name}.png`) }).catch(() => {}); };
 
-  const h = { page, viewport, isPhone, pause, say, click, type, waitText, goto, shot, caption: "", persist: false };
+  const h = { page, viewport, isPhone, pause, say, click, type, waitText, waitUntil, goto, shot, caption: "", persist: false };
   return h;
 }
 

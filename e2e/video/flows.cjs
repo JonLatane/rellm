@@ -29,13 +29,22 @@ async function openAddAccountForm(h) {
   await h.pause(700); // it slides open
 }
 
-/** Adds a server to the panel (no account), e.g. a second Rellm server or Jonline.io. */
+/**
+ * Adds a server to the panel (no account), e.g. a second Rellm server or a live one, and returns the host its new chip shows.
+ * `host` may be a *backend* host (`backend.rellm.org`) -- what the app talks gRPC to -- whose chip can show the server's own
+ * frontend host instead (`rellm.org`), so the chip is found by being new, not by its text; use the returned host for the server
+ * from then on (`tapServer`, the account form).
+ */
 async function addServer(h, host) {
+  const chipHosts = () => h.page.locator(".accounts-panel .server-chip .server-chip-host").allInnerTexts().then((t) => t.map((x) => x.trim()));
+  const before = new Set(await chipHosts());
   await openAddAccountForm(h);
   await h.type("#account-form-server", host);
   await h.click(".add-server-button", { after: 1500 });
   // The server shows up as a chip in the servers strip once its configuration has been fetched.
-  await h.page.locator(".accounts-panel .server-chip", { hasText: host }).first().waitFor({ state: "visible", timeout: 45000 });
+  let added;
+  await h.waitUntil(async () => (added = (await chipHosts()).find((x) => x && !before.has(x))), { timeout: 45000, what: `a chip for the added server ${host}` });
+  return added;
 }
 
 /** Signs in through the Accounts panel. `host` defaults to the form's current server (the main one). */
