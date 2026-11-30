@@ -548,7 +548,7 @@ type Msg
     | GotServerConfigSaveResult String ServerConfiguration
     | SetCustomCssPreview (Maybe CustomCSSConfiguration)
     | CustomCssSaved String CustomCSSConfiguration
-    | GotDevCustomCss (Result Grpc.Error CustomCSSConfiguration)
+    | GotDevCustomCss String (Result Grpc.Error CustomCSSConfiguration)
     | GotMainServerCustomCss String (Result Grpc.Error CustomCSSConfiguration)
     | FocusInput String
     | ClearFieldClicked String Msg
@@ -1798,7 +1798,7 @@ devCustomCssCmd model server =
         Grpc.new Rellm.getCustomCSS {}
             |> Grpc.setHost (RellmServers.rellmServerUrl server)
             |> Grpc.toTask
-            |> Task.attempt GotDevCustomCss
+            |> Task.attempt (GotDevCustomCss server.frontendHost)
 
     else
         Cmd.none
@@ -4119,7 +4119,7 @@ sendUpdate req msg model =
             ( { model | customCssPreview = maybeConfig }
             , if (maybeConfig == Nothing) /= (model.customCssPreview == Nothing) then
                 -- Only on entering/leaving a preview, not every draft change while in one.
-                Ports.setCustomCssStylesheet { enabled = maybeConfig == Nothing, reload = False }
+                Ports.setCustomCssStylesheet { enabled = maybeConfig == Nothing && model.mainFrontendHost == model.browsingHost, reload = False }
 
               else
                 Cmd.none
@@ -4158,14 +4158,19 @@ sendUpdate req msg model =
             in
             if host == model.mainFrontendHost then
                 ( { newModel | customCssOverride = Just config, customCssPreview = Nothing }
-                , Cmd.batch [ Ports.setCustomCssStylesheet { enabled = True, reload = True }, persist newModel ]
+                , Cmd.batch
+                    [ -- The page's own `<link>` only holds the browsing host's CSS; when another server is the main one, the override alone applies.
+                      Ports.setCustomCssStylesheet { enabled = model.mainFrontendHost == model.browsingHost, reload = model.mainFrontendHost == model.browsingHost }
+                    , persist newModel
+                    ]
                 )
 
             else
                 ( newModel, persist newModel )
 
-        GotDevCustomCss (Ok config) ->
-            -- Don't clobber a draft/saved override the Theme tab's editor set while this was in flight.
+        GotDevCustomCss host (Ok config) ->
+            -- Don't clobber a draft/saved override the Theme tab's editor set while this was in flight, and
+            -- drop a reply for a server that has stopped being the main one meanwhile.
             ( { model
                 | customCssOverride =
                     case model.customCssOverride of
@@ -4173,12 +4178,16 @@ sendUpdate req msg model =
                             Just existing
 
                         Nothing ->
-                            Just config
+                            if host == model.mainFrontendHost then
+                                Just config
+
+                            else
+                                Nothing
               }
             , Cmd.none
             )
 
-        GotDevCustomCss (Err _) ->
+        GotDevCustomCss _ (Err _) ->
             ( model, Cmd.none )
 
         GotServerConfigSaveResult host newConfig ->
