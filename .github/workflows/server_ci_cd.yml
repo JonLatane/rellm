@@ -832,7 +832,7 @@ jobs:
   # test, so they can fail without blocking the release -- the video of how far they got is published either way.
   # Only on main and on the branch that introduced them, so a PR's videos can be reviewed before merging.
   e2e_videos:
-    name: "E2E Video: ${{ matrix.title }}"
+    name: "E2E Video: ${{ matrix.title }} (${{ matrix.viewport }}, ${{ matrix.theme }})"
     if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/claude/e2e-video-recording-ci-hkptzr' || github.head_ref == 'claude/e2e-video-recording-ci-hkptzr'
     runs-on: ubuntu-26.04
     continue-on-error: ${{ matrix.best_effort }}
@@ -847,12 +847,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Three jobs, one per scenario; each records all of its videos in turn (phone and desktop -- and `wide`, 1440x810, which
-        # shows the Rellm.org theme's side navigation, for Rellm.org only -- each in light and dark: 4 + 4 + 6 videos).
+        # One parallel job per video, grouped by scenario (Pure CI, Jonline.io Simulation, Rellm.org Simulation): phone and
+        # desktop -- and `wide`, 1440x810, which shows the Rellm.org theme's side navigation, for Rellm.org only -- each in
+        # light and dark: 4 + 4 + 6 = 14. The `include`s add each scenario's title/server count/best-effort flag.
+        scenario: [pure_ci, jonlineio_sim, rellmorg_sim]
+        viewport: [phone, desktop, wide]
+        theme: [light, dark]
+        exclude:
+          - { scenario: pure_ci, viewport: wide }
+          - { scenario: jonlineio_sim, viewport: wide }
         include:
-          - { scenario: pure_ci, title: "Pure CI", servers: 2, best_effort: false, wide: false }
-          - { scenario: jonlineio_sim, title: "Jonline.io Simulation", servers: 1, best_effort: true, wide: false }
-          - { scenario: rellmorg_sim, title: "Rellm.org Simulation", servers: 1, best_effort: true, wide: true }
+          - { scenario: pure_ci, title: "Pure CI", servers: 2, best_effort: false }
+          - { scenario: jonlineio_sim, title: "Jonline.io Simulation", servers: 1, best_effort: true }
+          - { scenario: rellmorg_sim, title: "Rellm.org Simulation", servers: 1, best_effort: true }
     services:
       postgres:
         image: postgres:17.6
@@ -921,78 +928,15 @@ jobs:
           npm install --no-save --no-package-lock playwright
           npx playwright install --with-deps chromium
 
-      # One step per video (each also uploads its own artifact and updates the PR description). Every step runs even if an
-      # earlier one failed, so one bad video doesn't cost the others; the job still fails (Pure CI) or, being best-effort
-      # (`continue-on-error`), doesn't block the release (the simulations).
-      - name: "Phone, light"
-        if: ${{ !cancelled() }}
-        uses: ./.github/actions/record-e2e-video
+      # Records the video, uploads it as its own artifact (also when the scenario failed: how far it got is the most useful
+      # thing to look at) and, on a pull request, adds its link to the PR description.
+      - uses: ./.github/actions/record-e2e-video
         with:
           scenario: ${{ matrix.scenario }}
           title: ${{ matrix.title }}
           servers: ${{ matrix.servers }}
-          viewport: phone
-          theme: light
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          pr-number: ${{ github.event.pull_request.number }}
-
-      - name: "Phone, dark"
-        if: ${{ !cancelled() }}
-        uses: ./.github/actions/record-e2e-video
-        with:
-          scenario: ${{ matrix.scenario }}
-          title: ${{ matrix.title }}
-          servers: ${{ matrix.servers }}
-          viewport: phone
-          theme: dark
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          pr-number: ${{ github.event.pull_request.number }}
-
-      - name: "Desktop, light"
-        if: ${{ !cancelled() }}
-        uses: ./.github/actions/record-e2e-video
-        with:
-          scenario: ${{ matrix.scenario }}
-          title: ${{ matrix.title }}
-          servers: ${{ matrix.servers }}
-          viewport: desktop
-          theme: light
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          pr-number: ${{ github.event.pull_request.number }}
-
-      - name: "Desktop, dark"
-        if: ${{ !cancelled() }}
-        uses: ./.github/actions/record-e2e-video
-        with:
-          scenario: ${{ matrix.scenario }}
-          title: ${{ matrix.title }}
-          servers: ${{ matrix.servers }}
-          viewport: desktop
-          theme: dark
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          pr-number: ${{ github.event.pull_request.number }}
-
-      - name: "Wide, light"
-        if: ${{ !cancelled() && matrix.wide }}
-        uses: ./.github/actions/record-e2e-video
-        with:
-          scenario: ${{ matrix.scenario }}
-          title: ${{ matrix.title }}
-          servers: ${{ matrix.servers }}
-          viewport: wide
-          theme: light
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          pr-number: ${{ github.event.pull_request.number }}
-
-      - name: "Wide, dark"
-        if: ${{ !cancelled() && matrix.wide }}
-        uses: ./.github/actions/record-e2e-video
-        with:
-          scenario: ${{ matrix.scenario }}
-          title: ${{ matrix.title }}
-          servers: ${{ matrix.servers }}
-          viewport: wide
-          theme: dark
+          viewport: ${{ matrix.viewport }}
+          theme: ${{ matrix.theme }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
           pr-number: ${{ github.event.pull_request.number }}
 

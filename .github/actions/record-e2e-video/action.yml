@@ -1,6 +1,6 @@
 name: Record an E2E video
 description: >-
-  Boots the e2e servers on fresh databases, records one scenario at one size and color theme (e2e/video/), uploads the video as
+  Boots the e2e servers, records one scenario at one size and color theme (e2e/video/), uploads the video as
   its own build artifact and, on a pull request, adds its link to the PR description. Used by the e2e_videos job in
   server_ci_cd.yml (which has already unpacked the Rust binaries and Elm build and started Postgres and object storage).
 inputs:
@@ -29,11 +29,6 @@ inputs:
 runs:
   using: composite
   steps:
-    # A clean slate per video (the servers from the previous recording are stopped by now): the demo users start from nothing.
-    - name: Reset the e2e databases
-      shell: bash
-      run: make -C backend local_e2e_db_reset
-
     - name: Record ${{ inputs.title }} (${{ inputs.viewport }}, ${{ inputs.theme }})
       shell: bash
       env:
