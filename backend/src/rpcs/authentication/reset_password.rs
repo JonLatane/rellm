@@ -82,7 +82,7 @@ pub fn reset_password_keeping_session(
                 )
                 .execute(conn)?,
             };
-            log::info!("ResetPassword: signed out {} session(s) of user_id={}", revoked, user_id);
+            log::info!("ResetPassword: signed out {} session(s)", revoked);
         }
         Ok(updated)
     });

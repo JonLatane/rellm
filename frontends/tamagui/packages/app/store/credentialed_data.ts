@@ -2,7 +2,7 @@ import { AccessTokenResponse, ExpirableToken, User } from "@rellm/api";
 import { useDebounceValue } from "@rellm/ui";
 import { Metadata } from "nice-grpc-web";
 import 'react-native-get-random-values';
-import { RellmClientCreationArgs, accountID, accountsSlice, selectAllAccounts, getServerClient, resetEvents, resetGroups, resetMedia, resetPosts, resetUsers, serverID } from ".";
+import { RellmClientCreationArgs, accountID, accountsSlice, getServerClient, resetEvents, resetGroups, resetMedia, resetPosts, resetUsers, serverID } from ".";
 import { store } from "./store";
 import { ACCESS_TOKEN_KEEP_ALIVE_INTERVAL_MS, accessTokenDueForKeepAlive, accessTokenNeedsRefresh, refreshWithRetries, retryOnInvalidAccessToken } from "./token_utils";
 import { AccountOrServer, RellmAccount, RellmCredentialClient } from "./types";
@@ -94,8 +94,8 @@ export async function getCredentialClient(accountOrServer: AccountOrServer, args
  */
 export function startKeepingAccessTokensFresh(): () => void {
   const tick = () => {
-    for (const account of selectAllAccounts(store.getState().accounts)) {
-      if (account.needsReauthentication || !accessTokenDueForKeepAlive(account.accessToken)) continue;
+    for (const account of Object.values(store.getState().accounts.entities)) {
+      if (!account || account.needsReauthentication || !accessTokenDueForKeepAlive(account.accessToken)) continue;
       // Forced: the token isn't within getCredentialClient's own (shorter) refresh margin yet. It stores the result; a
       // failure is retried at the next tick.
       getCredentialClient({ account, server: account.server }, undefined, true).catch((e) => console.log('keeping the access token fresh failed', e));

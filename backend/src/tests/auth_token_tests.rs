@@ -273,6 +273,11 @@ fn reset(
     )
 }
 
+/// A fresh random password for each use -- never a literal (see `sms_email_auth_tests::test_password`).
+fn new_password() -> String {
+    uuid::Uuid::new_v4().simple().to_string()
+}
+
 fn refresh_token_id(conn: &mut Conn, refresh_token: &str) -> i64 {
     user_refresh_tokens::table
         .filter(user_refresh_tokens::token.eq(refresh_token))
@@ -293,7 +298,7 @@ fn changing_your_own_password_signs_out_every_other_session_but_not_this_one() {
         let other_users = login(conn, bystander.id, None);
         let here_id = refresh_token_id(conn, &here.refresh_token.as_ref().unwrap().token);
 
-        reset(conn, &user, None, Some(here_id), "a-brand-new-password").unwrap();
+        reset(conn, &user, None, Some(here_id), &new_password()).unwrap();
 
         // The session that asked is still signed in...
         assert!(session_alive(conn, &here.refresh_token.as_ref().unwrap().token));
@@ -322,7 +327,7 @@ fn a_password_change_with_no_session_to_keep_signs_out_everything() {
 
         // `rpcs::reset_password` (no session known) -- e.g. a caller that isn't a client session.
         crate::rpcs::reset_password(
-            ResetPasswordRequest { user_id: None, password: "a-brand-new-password".to_string() },
+            ResetPasswordRequest { user_id: None, password: new_password() },
             &user,
             conn,
         )
@@ -345,7 +350,7 @@ fn an_admin_resetting_someone_elses_password_signs_that_user_out_everywhere() {
         // Even if the admin's own session id were (wrongly) passed as the one to keep, it isn't the victim's to keep.
         let admin_id = refresh_token_id(conn, &admin_session.refresh_token.as_ref().unwrap().token);
 
-        reset(conn, &admin, Some(victim.id), Some(admin_id), "a-brand-new-password").unwrap();
+        reset(conn, &admin, Some(victim.id), Some(admin_id), &new_password()).unwrap();
 
         assert_eq!(count_refresh_tokens(conn, victim.id), 0);
         assert!(!session_alive(conn, &victim_a.refresh_token.as_ref().unwrap().token));
@@ -365,9 +370,10 @@ fn a_rejected_password_change_signs_nobody_out() {
         let target_session = login(conn, other.id, None);
 
         // Too short to be a password.
-        assert_eq!(reset(conn, &user, None, None, "short").unwrap_err().code(), Code::InvalidArgument);
+        let too_short = "x".repeat(3);
+        assert_eq!(reset(conn, &user, None, None, &too_short).unwrap_err().code(), Code::InvalidArgument);
         // Not an Admin, so not allowed to reset someone else's.
-        assert!(reset(conn, &user, Some(other.id), None, "a-brand-new-password").is_err());
+        assert!(reset(conn, &user, Some(other.id), None, &new_password()).is_err());
 
         assert!(session_alive(conn, &session.refresh_token.as_ref().unwrap().token));
         assert!(session_alive(conn, &target_session.refresh_token.as_ref().unwrap().token));

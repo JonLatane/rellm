@@ -1,5 +1,9 @@
 import { CustomToast, TamaguiProvider, TamaguiProviderProps, ToastProvider } from '@rellm/ui';
-import { persistor, startKeepingAccessTokensFresh, store } from "app/store";
+import { persistor, store } from "app/store";
+// Imported from its own module, not through the `app/store` index: one more named export pulled through the index reorders the
+// store's cyclic module graph (index -> store -> modules -> accounts_state -> index) and breaks the production build with
+// "Cannot access 'accountsReducer' before initialization".
+import { startKeepingAccessTokensFresh } from "app/store/credentialed_data";
 import { useEffect } from 'react';
 import { Provider as ReduxProvider } from "react-redux";
 import { PersistGate } from 'redux-persist/integration/react';
