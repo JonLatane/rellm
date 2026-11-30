@@ -380,3 +380,52 @@ fn a_rejected_password_change_signs_nobody_out() {
         Ok(())
     });
 }
+
+/// A renewal racing a password change must not leave a session behind: `AccessToken` reads the old
+/// refresh token and inserts its replacement, while `ResetPassword` deletes the user's tokens. One
+/// thread renews the old token over and over while another changes the password (hashing it takes
+/// about a second -- a lone renewal would always finish first), on separate connections with real
+/// commits (unlike the specs above, so the user is deleted at the end); whichever renewals land
+/// before the reset's transaction or while it waits on them, nothing may survive it.
+#[test]
+fn a_renewal_racing_a_password_change_never_survives_it() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    let mut setup = test_conn();
+    let user = create_user(&mut setup, &format!("pw_race_{}", uuid::Uuid::new_v4().simple()));
+    let mut survivors = 0;
+    for _ in 0..6 {
+        // Expiring soon enough to be renewed (a replacement is *inserted*, which is what can slip past).
+        let old = login(&mut setup, user.id, Some(SystemTime::now() + DAY * 5));
+        let old_token = old.refresh_token.unwrap().token;
+        let done = Arc::new(AtomicBool::new(false));
+
+        let renewals = {
+            let done = done.clone();
+            std::thread::spawn(move || {
+                let mut conn = test_conn();
+                let mut renewed = 0;
+                while !done.load(Ordering::SeqCst) {
+                    if refresh(&mut conn, &old_token).is_ok() {
+                        renewed += 1;
+                    }
+                }
+                renewed
+            })
+        };
+        let mut conn = test_conn();
+        reset(&mut conn, &user, None, None, &new_password()).unwrap();
+        done.store(true, Ordering::SeqCst);
+        let renewed = renewals.join().unwrap();
+        println!("round: {renewed} renewal(s) succeeded");
+
+        survivors += count_refresh_tokens(&mut setup, user.id);
+        // Start the next round from nothing.
+        diesel::delete(user_refresh_tokens::table.filter(user_refresh_tokens::user_id.eq(user.id)))
+            .execute(&mut setup)
+            .unwrap();
+    }
+    diesel::delete(crate::schema::users::table.find(user.id)).execute(&mut setup).unwrap();
+    assert_eq!(survivors, 0, "{survivors} refresh token(s) survived a concurrent password change");
+}

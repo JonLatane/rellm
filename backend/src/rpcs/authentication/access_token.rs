@@ -9,6 +9,7 @@ use crate::auth::*;
 use crate::db_connection::*;
 use crate::protos::*;
 use crate::schema::user_refresh_tokens;
+use crate::schema::users;
 
 /// How long a replacement refresh token (see [`RefreshAction::Renew`]) lives.
 pub const LIFETIME_DAYS: u64 = 14;
@@ -54,7 +55,26 @@ pub fn access_token(
     conn: &mut PgPooledConnection,
 ) -> Result<AccessTokenResponse, Status> {
     log::info!("AccessToken called.");
-    let refresh_token = &request.refresh_token;
+    // One transaction, so the checks and the tokens minted from them can't be separated by a
+    // `ResetPassword` (see `access_token_in_transaction`). The inner `Result` is the RPC's answer;
+    // only the database failing makes the transaction itself fail.
+    conn.transaction::<_, diesel::result::Error, _>(|conn| {
+        Ok(access_token_in_transaction(&request.refresh_token, conn))
+    })
+    .unwrap_or_else(|e| {
+        log::error!(
+            "AccessToken failed: {:?}",
+            crate::logic::log_redaction::safe_error(&e)
+        );
+        Err(Status::new(Code::Internal, "internal_error"))
+    })
+}
+
+fn access_token_in_transaction(
+    refresh_token: &str,
+    conn: &mut PgPooledConnection,
+) -> Result<AccessTokenResponse, Status> {
+    let not_authorized = || Status::new(Code::Unauthenticated, "not_authorized");
     let token_user_expiry: Result<(i64, i64, Option<SystemTime>), _> = user_refresh_tokens::table
         .select((
             user_refresh_tokens::id,
@@ -66,8 +86,31 @@ pub fn access_token(
 
     let Ok((refresh_token_id, user_id, refresh_token_expires_at)) = token_user_expiry else {
         log::warn!("Refresh token not found.");
-        return Err(Status::new(Code::Unauthenticated, "not_authorized"));
+        return Err(not_authorized());
     };
+
+    // `ResetPassword` signs a user out everywhere by deleting their refresh tokens, and updates the
+    // user's row first. A share lock on that row waits out a reset that is already under way (and
+    // makes the next one wait for this transaction), then re-checking the refresh token sees whether
+    // the reset removed it -- without this, a renewal racing the reset could read the old token
+    // just before it is deleted and then insert a fresh replacement just after, leaving the
+    // session the password change was meant to end signed in.
+    let user_locked = users::table
+        .find(user_id)
+        .select(users::id)
+        .for_share()
+        .first::<i64>(conn);
+    let still_there = user_refresh_tokens::table
+        .find(refresh_token_id)
+        .select(user_refresh_tokens::id)
+        .first::<i64>(conn);
+    if user_locked.is_err() || still_there.is_err() {
+        log::warn!(
+            "Refresh token was removed while being used. refresh_token_id={}",
+            refresh_token_id
+        );
+        return Err(not_authorized());
+    }
 
     match refresh_action(refresh_token_expires_at, SystemTime::now()) {
         RefreshAction::Reject => {
@@ -77,7 +120,7 @@ pub fn access_token(
                 "Attempt to use expired refresh token. refresh_token_id={}",
                 refresh_token_id
             );
-            Err(Status::new(Code::Unauthenticated, "not_authorized"))
+            Err(not_authorized())
         }
         RefreshAction::Renew => {
             log::info!(

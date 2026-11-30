@@ -13,6 +13,18 @@ export function resetAccessTokens() {
   updatedAccessTokens.clear();
 }
 
+/**
+ * Saves `updated` -- a refreshed copy of `original` -- unless, in the meantime, the user removed the account or signed in to it
+ * again (a different refresh token): either way what this refresh learned is stale, and `upsertAccount` would bring a removed
+ * account (and its tokens) back.
+ */
+function upsertIfStillSignedIn(original: RellmAccount, updated: RellmAccount) {
+  const id = accountID(original);
+  const current = id ? store.getState().accounts.entities[id] : undefined;
+  if (!current || current.refreshToken.token !== original.refreshToken.token) return;
+  store.dispatch(accountsSlice.actions.upsertAccount(updated));
+}
+
 /** How many times a transient failure (server unreachable, 5xx, ...) of `AccessToken` is tried before giving up for now. */
 const ACCESS_TOKEN_MAX_ATTEMPTS = 3;
 
@@ -59,7 +71,7 @@ export async function getCredentialClient(accountOrServer: AccountOrServer, args
             // The server refused the refresh token itself; this account has to sign in again.
             setTimeout(() => {
               updatedAccount = { ...account, lastSyncFailed: true, needsReauthentication: true };
-              store.dispatch(accountsSlice.actions.upsertAccount(updatedAccount));
+              upsertIfStillSignedIn(account, updatedAccount);
             }, 1000);
           }
           return client;
@@ -77,7 +89,7 @@ export async function getCredentialClient(accountOrServer: AccountOrServer, args
         metadata.append('authorization', accessTokenResult.accessToken!.token);
 
         setTimeout(() => {
-          store.dispatch(accountsSlice.actions.upsertAccount(updatedAccount));
+          upsertIfStillSignedIn(account, updatedAccount);
         }, 1000);
       }
     } else {
