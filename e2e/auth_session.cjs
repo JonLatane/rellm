@@ -12,6 +12,8 @@
 //   * changing your own password needs the current one (an access token alone isn't proof of the owner);
 //   * the sessions list shows each device, and signing out -- one session, every other, or this one -- really ends them, access
 //     tokens included, and only ever the caller's own;
+//   * every session is named for the device it signed in on -- what the client says, else described from the request's
+//     `User-Agent` ("Firefox 127 on Android 14") -- and can be renamed (the current one by default, another by id, but only your own);
 //   * five wrong passwords lock password login for that account -- even against the right one -- and a name nobody has is answered
 //     and limited exactly the same way;
 //   * a bad access token fails `invalid_auth_token` (the client's cue to refresh and retry) while a bad refresh token
@@ -19,7 +21,7 @@
 //
 // Usage: HOSTS=127.0.0.2,127.0.0.3 node e2e/auth_session.cjs   (HOSTS defaults to those two)
 
-const { PASSWORD, call, decode, text, createAccountTokens, loginTokens, accessTokenRpc, getCurrentUser, resetPassword, deleteRefreshToken, listSessions } = require("./grpc_web.cjs");
+const { PASSWORD, call, decode, text, createAccountTokens, loginTokens, accessTokenRpc, getCurrentUser, resetPassword, deleteRefreshToken, updateRefreshToken, listSessions } = require("./grpc_web.cjs");
 
 const HOSTS = (process.env.HOSTS || "127.0.0.2,127.0.0.3").split(",");
 const UNAUTHENTICATED = "16";
@@ -176,6 +178,55 @@ async function sessionManagement(host, run) {
   check(host, "the account itself is untouched: it can log in again", (await loginTokens(host, username)).ok);
 }
 
+const FIREFOX_ON_ANDROID = "Mozilla/5.0 (Android 14; Mobile; rv:127.0) Gecko/127.0 Firefox/127.0";
+const CHROME_ON_WINDOWS = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
+
+async function deviceNames(host, run) {
+  const username = `auth_session_${run}`;
+  // A client that names its device (the Tamagui and Flutter apps do) is believed -- tidied up -- even when it also sends a browser's User-Agent.
+  const named = await createAccountTokens(host, username, { deviceName: "  Rellm Tamagui App on Chrome\u0000 ", userAgent: CHROME_ON_WINDOWS });
+  check(host, "an account created with a device name signs in", named.ok, describe(named));
+  // One that doesn't (the Elm SPA) is described from its User-Agent.
+  const described = await loginTokens(host, username, PASSWORD, undefined, { userAgent: FIREFOX_ON_ANDROID });
+  // ...and one that is neither a browser nor named has no name at all, which is fine.
+  const unnamed = await loginTokens(host, username, PASSWORD, undefined, { userAgent: "curl/8.5.0" });
+  const overlong = await loginTokens(host, username, PASSWORD, undefined, { deviceName: "x".repeat(500) });
+
+  const listed = await listSessions(host, described.access.token);
+  const nameOf = (tokens) => {
+    // (A session is told apart by being the one whose own access token lists it as this device.)
+    return listSessions(host, tokens.access.token).then((l) => l.sessions.find((s) => s.isThisDevice)?.deviceName);
+  };
+  check(host, "a device name sent at sign-up is recorded, tidied", (await nameOf(named)) === "Rellm Tamagui App on Chrome", String(await nameOf(named)));
+  check(host, "an unnamed browser sign-in is described from its User-Agent", (await nameOf(described)) === "Firefox 127 on Android 14", String(await nameOf(described)));
+  check(host, "a sign-in that is neither named nor a browser has no name", (await nameOf(unnamed)) === undefined, String(await nameOf(unnamed)));
+  check(host, "an overlong name is cut to 100 characters, not refused", overlong.ok && (await nameOf(overlong))?.length === 100);
+  check(host, "the list says each device's name", listed.ok && listed.sessions.length === 4 && listed.sessions.filter((s) => s.deviceName).length === 3, describe(listed));
+
+  // Rename: this session by default...
+  const renamedSelf = await updateRefreshToken(host, described.access.token, { deviceName: "  Pixel in my pocket " });
+  check(host, "the current session can be renamed", renamedSelf.ok, describe(renamedSelf));
+  check(host, "...and the name is tidied and shown", (await nameOf(described)) === "Pixel in my pocket");
+  // ...or another of your own by id.
+  const others = (await listSessions(host, described.access.token)).sessions.filter((s) => !s.isThisDevice);
+  const target = others.find((s) => s.deviceName === undefined);
+  const renamedOther = await updateRefreshToken(host, described.access.token, { id: target.id, deviceName: "The old tablet" });
+  check(host, "another of your sessions can be renamed by id", renamedOther.ok && (await nameOf(unnamed)) === "The old tablet", describe(renamedOther));
+
+  // Not someone else's, not too long, and an empty name clears it.
+  const stranger = await createAccountTokens(host, `${username}_stranger`);
+  const foreign = await updateRefreshToken(host, stranger.access.token, { id: target.id, deviceName: "Mine now" });
+  check(host, "another account can't rename this one's session", !foreign.ok && foreign.statusMessage === "refresh_token_not_found", describe(foreign));
+  check(host, "...and it kept its name", (await nameOf(unnamed)) === "The old tablet");
+  const tooLong = await updateRefreshToken(host, described.access.token, { deviceName: "x".repeat(101) });
+  check(host, "a name over 100 characters is refused", !tooLong.ok && tooLong.statusMessage === "device_name_too_long_max_100", describe(tooLong));
+  check(host, "...and changed nothing", (await nameOf(described)) === "Pixel in my pocket");
+  const cleared = await updateRefreshToken(host, described.access.token, { deviceName: "   " });
+  check(host, "an empty name clears it", cleared.ok && (await nameOf(described)) === undefined, describe(cleared));
+  const signedOut = await updateRefreshToken(host, "f".repeat(128), { deviceName: "Nope" });
+  check(host, "renaming needs a signed-in session", !signedOut.ok && signedOut.status === UNAUTHENTICATED, describe(signedOut));
+}
+
 async function loginThrottling(host, run) {
   const username = `auth_session_${run}`;
   await createAccountTokens(host, username);
@@ -218,6 +269,7 @@ async function badTokens(host) {
     await badTokens(host);
     await passwordChange(host, `${run}_${i}_c`);
     await sessionManagement(host, `${run}_${i}_d`);
+    await deviceNames(host, `${run}_${i}_f`);
     await loginThrottling(host, `${run}_${i}_e`);
   }));
   // Separately (they sleep for the refresh token's short lifetime), and in parallel across servers.

@@ -2,6 +2,9 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
+import 'package:web/web.dart' as web;
+
+import 'device_name.dart';
 
 class MyPlatform {
   static const bool isWeb = kIsWeb;
@@ -29,6 +32,21 @@ class MyPlatform {
               : isAndroid
                   ? 'Android'
                   : 'Other OS';
+
+  /// What this app's sessions are called in the user's list of sessions on the Rellm server (its `/sessions` page), so a
+  /// device can be told from another: the app, and the browser and OS on the web, or the OS natively (see
+  /// [flutterDeviceName]). Sent as `device_name` when logging in or creating an account.
+  static String get deviceName => flutterDeviceName(
+        operatingSystem: isWeb
+            ? 'Web'
+            : Platform.isLinux
+                ? 'Linux'
+                : Platform.isWindows
+                    ? 'Windows'
+                    : operatingSystem,
+        operatingSystemVersion: isWeb ? null : Platform.operatingSystemVersion,
+        userAgent: isWeb ? web.window.navigator.userAgent : null,
+      );
 
   static String get userAgent =>
       "$operatingSystem:Rellm:v$appVersion (by Jon Latané)";

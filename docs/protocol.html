@@ -124,6 +124,7 @@ svg { z-index: 99; position: fixed; border: 0px; top: 0px; right: 0; }
           <li><a href="#rellm-RefreshTokenResponse">RefreshTokenResponse</a></li>
           <li><a href="#rellm-ResetPasswordRequest">ResetPasswordRequest</a></li>
           <li><a href="#rellm-SMSLoginRequest">SMSLoginRequest</a></li>
+          <li><a href="#rellm-UpdateRefreshTokenRequest">UpdateRefreshTokenRequest</a></li>
           <li><a href="#rellm-UserRefreshTokensResponse">UserRefreshTokensResponse</a></li>
           <li><a href="#rellm-UsernamePasswordLoginRequest">UsernamePasswordLoginRequest</a></li>
           <li><a href="#rellm-VerificationChallenge">VerificationChallenge</a></li>
@@ -1967,6 +1968,13 @@ directory</a> is (<code>{name}</code> denotes a
     <p>The People listing.</p>
     <h5 id="peoplefollow_requests-follow-requests"><a class="anchor" aria-hidden="true" tabindex="-1" href="#peoplefollow_requests-follow-requests"><span class="octicon octicon-link"></span></a><code>/people/follow_requests</code>: Follow Requests</h5>
     <p>The current user's pending <a href="#rellm-Follow"><code>Follow</code></a> requests.</p>
+    <h4 id="sessions-sessions"><a class="anchor" aria-hidden="true" tabindex="-1" href="#sessions-sessions"><span class="octicon octicon-link"></span></a><code>/sessions</code>: Sessions</h4>
+    <p>
+      Elm-only, for now. The signed-in user's sessions -- one per device they're signed in on, as listed by
+      <a href="#grpc-api-GetCurrentUserRefreshTokens"><code>GetCurrentUserRefreshTokens</code></a> -- with the current one marked. Each can be renamed
+      (<a href="#grpc-api-UpdateRefreshToken"><code>UpdateRefreshToken</code></a>) or signed out (<a href="#grpc-api-DeleteRefreshToken"><code>DeleteRefreshToken</code></a>), as
+      can every other at once. <code>sessions</code> is reserved, so it can't be a username or custom tab path.
+    </p>
     <h5 id="useruserid-profile"><a class="anchor" aria-hidden="true" tabindex="-1" href="#useruserid-profile"><span class="octicon octicon-link"></span></a><code>/user/{userId}</code>: Profile</h5>
     <p>A <a href="#rellm-User"><code>User</code></a> profile looked up by (stable) user ID.</p>
     <h4 id="custom_tab_or_username-user-pages-by-username-or-a-custom-tab"><a class="anchor" aria-hidden="true" tabindex="-1" href="#custom_tab_or_username-user-pages-by-username-or-a-custom-tab"><span class="octicon octicon-link"></span></a><code>/{custom_tab_or_username}</code>: User pages by username, or a custom tab</h4>
@@ -2127,6 +2135,12 @@ directory</a> is (<code>{name}</code> denotes a
           <td><a href="#rellm-DeleteRefreshTokenRequest">DeleteRefreshTokenRequest</a></td>
           <td><a href="#google-protobuf-Empty">.google.protobuf.Empty</a></td>
           <td>Signs out of a session: deletes one of the current user's refresh tokens (and the access tokens minted from it), the current session's own by default -- what a client's "Sign Out" should call before it forgets its tokens, so a copy of them stops working -- or every other session. <em>Authenticated.</em></td>
+        </tr>
+        <tr>
+          <td>UpdateRefreshToken</td>
+          <td><a href="#rellm-UpdateRefreshTokenRequest">UpdateRefreshTokenRequest</a></td>
+          <td><a href="#rellm-RefreshTokenMetadata">RefreshTokenMetadata</a></td>
+          <td>Renames a session's device (<code>RefreshTokenMetadata.device_name</code>): the current session's by default, or another of the caller's own by <code>id</code>. Returns the updated session. <em>Authenticated.</em></td>
         </tr>
         <tr>
           <td>GetMedia</td>
@@ -2812,7 +2826,7 @@ directory</a> is (<code>{name}</code> denotes a
           <td>device_name</td>
           <td><a href="#string">string</a></td>
           <td>optional</td>
-          <td>(Not yet implemented.) The name of the device being used to create the account.</td>
+          <td>The name of the device being used to create the account, shown in the user's list of sessions (<code>GetCurrentUserRefreshTokens</code>) and renameable there (<code>UpdateRefreshToken</code>). See <code>RefreshTokenMetadata.device_name</code> for the rules; if unset, the server describes the device from the request's <code>User-Agent</code> (e.g. "Firefox 127 on Android 14").</td>
         </tr>
         <tr>
           <td>phone_verification_code</td>
@@ -2947,7 +2961,7 @@ directory</a> is (<code>{name}</code> denotes a
           <td>device_name</td>
           <td><a href="#string">string</a></td>
           <td>optional</td>
-          <td>(Not yet implemented.) The name of the device being used to login.</td>
+          <td>The name of the device being used to login, shown in the user's list of sessions (<code>GetCurrentUserRefreshTokens</code>) and renameable there (<code>UpdateRefreshToken</code>). See <code>RefreshTokenMetadata.device_name</code> for the rules; if unset, the server describes the device from the request's <code>User-Agent</code> (e.g. "Firefox 127 on Android 14").</td>
         </tr>
         <tr>
           <td>user_id</td>
@@ -3079,7 +3093,7 @@ directory</a> is (<code>{name}</code> denotes a
           <td>device_name</td>
           <td><a href="#string">string</a></td>
           <td>optional</td>
-          <td>The device name the refresh token is on. User-updateable.</td>
+          <td>The device name the refresh token is on. Set when signing in (<code>device_name</code> on <code>CreateAccountRequest</code>/the login requests, or else derived from the request's <code>User-Agent</code>) and user-updateable (<code>UpdateRefreshToken</code>). Unset if the server could make nothing of the request or the user cleared it. At most 100 characters, with surrounding whitespace and control characters removed.</td>
         </tr>
         <tr>
           <td>is_this_device</td>
@@ -3217,7 +3231,7 @@ directory</a> is (<code>{name}</code> denotes a
           <td>device_name</td>
           <td><a href="#string">string</a></td>
           <td>optional</td>
-          <td>(Not yet implemented.) The name of the device being used to login.</td>
+          <td>The name of the device being used to login, shown in the user's list of sessions (<code>GetCurrentUserRefreshTokens</code>) and renameable there (<code>UpdateRefreshToken</code>). See <code>RefreshTokenMetadata.device_name</code> for the rules; if unset, the server describes the device from the request's <code>User-Agent</code> (e.g. "Firefox 127 on Android 14").</td>
         </tr>
         <tr>
           <td>user_id</td>
@@ -3230,6 +3244,33 @@ directory</a> is (<code>{name}</code> denotes a
           <td><a href="#bool">bool</a></td>
           <td></td>
           <td>The person signing in attests that they consent to being sent one-time sign-in codes by SMS (the sign-in form's consent checkbox). Send it on <strong>both</strong> phases. Only matters when the matched account's phone <code>ContactMethod.consent_state</code> is not <code>CONTACT_CONSENT_GRANTED</code> (they unchecked it, or replied STOP): with it set, phase 1 sends the code anyway, and phase 2 -- once the code proves control of the phone number -- records the consent (<code>CONTACT_CONSENT_GRANTED</code>, with a server-timestamped <code>consent_history</code> entry). Without it, a contact method that doesn't consent is sent nothing (the response is unchanged, see <a href="#rellm-LoginRequest"><code>LoginRequest</code></a>). Never changes consent on its own: an unverified phase 2 changes nothing, so it can't be used to grant consent for a number you don't control.</td>
+        </tr>
+      </tbody>
+    </table>
+    <p><a name="rellm-UpdateRefreshTokenRequest"></a></p>
+    <h3 id="updaterefreshtokenrequest"><a class="anchor" aria-hidden="true" tabindex="-1" href="#updaterefreshtokenrequest"><span class="octicon octicon-link"></span></a>UpdateRefreshTokenRequest</h3>
+    <p>Request to rename a session's device.</p>
+    <table>
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Label</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>id</td>
+          <td><a href="#uint64">uint64</a></td>
+          <td>optional</td>
+          <td>The session to rename (<code>RefreshTokenMetadata.id</code>); it must be one of the caller's own. If unset, the <em>current</em> session (the one making the request) is renamed.</td>
+        </tr>
+        <tr>
+          <td>device_name</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>The new device name. Surrounding whitespace and control characters are removed, and it may be at most 100 characters (<code>device_name_too_long_max_100</code>); empty clears the name.</td>
         </tr>
       </tbody>
     </table>
@@ -3289,7 +3330,7 @@ directory</a> is (<code>{name}</code> denotes a
           <td>device_name</td>
           <td><a href="#string">string</a></td>
           <td>optional</td>
-          <td>(Not yet implemented.) The name of the device being used to login.</td>
+          <td>The name of the device being used to login, shown in the user's list of sessions (<code>GetCurrentUserRefreshTokens</code>) and renameable there (<code>UpdateRefreshToken</code>). See <code>RefreshTokenMetadata.device_name</code> for the rules; if unset, the server describes the device from the request's <code>User-Agent</code> (e.g. "Firefox 127 on Android 14").</td>
         </tr>
         <tr>
           <td>user_id</td>

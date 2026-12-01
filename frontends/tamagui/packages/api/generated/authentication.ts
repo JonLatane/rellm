@@ -58,7 +58,11 @@ export interface CreateAccountRequest {
   expiresAt?:
     | string
     | undefined;
-  /** (Not yet implemented.) The name of the device being used to create the account. */
+  /**
+   * The name of the device being used to create the account, shown in the user's list of sessions
+   * (`GetCurrentUserRefreshTokens`) and renameable there (`UpdateRefreshToken`). See `RefreshTokenMetadata.device_name` for
+   * the rules; if unset, the server describes the device from the request's `User-Agent` (e.g. "Firefox 127 on Android 14").
+   */
   deviceName?:
     | string
     | undefined;
@@ -112,7 +116,11 @@ export interface UsernamePasswordLoginRequest {
   expiresAt?:
     | string
     | undefined;
-  /** (Not yet implemented.) The name of the device being used to login. */
+  /**
+   * The name of the device being used to login, shown in the user's list of sessions (`GetCurrentUserRefreshTokens`) and
+   * renameable there (`UpdateRefreshToken`). See `RefreshTokenMetadata.device_name` for the rules; if unset, the server
+   * describes the device from the request's `User-Agent` (e.g. "Firefox 127 on Android 14").
+   */
   deviceName?:
     | string
     | undefined;
@@ -138,7 +146,11 @@ export interface SMSLoginRequest {
   expiresAt?:
     | string
     | undefined;
-  /** (Not yet implemented.) The name of the device being used to login. */
+  /**
+   * The name of the device being used to login, shown in the user's list of sessions (`GetCurrentUserRefreshTokens`) and
+   * renameable there (`UpdateRefreshToken`). See `RefreshTokenMetadata.device_name` for the rules; if unset, the server
+   * describes the device from the request's `User-Agent` (e.g. "Firefox 127 on Android 14").
+   */
   deviceName?:
     | string
     | undefined;
@@ -181,7 +193,11 @@ export interface EmailLoginRequest {
   expiresAt?:
     | string
     | undefined;
-  /** (Not yet implemented.) The name of the device being used to login. */
+  /**
+   * The name of the device being used to login, shown in the user's list of sessions (`GetCurrentUserRefreshTokens`) and
+   * renameable there (`UpdateRefreshToken`). See `RefreshTokenMetadata.device_name` for the rules; if unset, the server
+   * describes the device from the request's `User-Agent` (e.g. "Firefox 127 on Android 14").
+   */
   deviceName?:
     | string
     | undefined;
@@ -350,7 +366,12 @@ export interface RefreshTokenMetadata {
   expiresAt?:
     | string
     | undefined;
-  /** The device name the refresh token is on. User-updateable. */
+  /**
+   * The device name the refresh token is on. Set when signing in (`device_name` on `CreateAccountRequest`/the login
+   * requests, or else derived from the request's `User-Agent`) and user-updateable (`UpdateRefreshToken`). Unset if the
+   * server could make nothing of the request or the user cleared it. At most 100 characters, with surrounding whitespace
+   * and control characters removed.
+   */
   deviceName?:
     | string
     | undefined;
@@ -378,6 +399,22 @@ export interface DeleteRefreshTokenRequest {
    * Mutually exclusive with `id`.
    */
   others: boolean;
+}
+
+/** Request to rename a session's device. */
+export interface UpdateRefreshTokenRequest {
+  /**
+   * The session to rename (`RefreshTokenMetadata.id`); it must be one of the caller's own. If unset, the *current* session
+   * (the one making the request) is renamed.
+   */
+  id?:
+    | number
+    | undefined;
+  /**
+   * The new device name. Surrounding whitespace and control characters are removed, and it may be at most 100 characters
+   * (`device_name_too_long_max_100`); empty clears the name.
+   */
+  deviceName: string;
 }
 
 function createBaseCreateAccountRequest(): CreateAccountRequest {
@@ -2013,6 +2050,82 @@ export const DeleteRefreshTokenRequest: MessageFns<DeleteRefreshTokenRequest> = 
     const message = createBaseDeleteRefreshTokenRequest();
     message.id = object.id ?? undefined;
     message.others = object.others ?? false;
+    return message;
+  },
+};
+
+function createBaseUpdateRefreshTokenRequest(): UpdateRefreshTokenRequest {
+  return { id: undefined, deviceName: "" };
+}
+
+export const UpdateRefreshTokenRequest: MessageFns<UpdateRefreshTokenRequest> = {
+  encode(message: UpdateRefreshTokenRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.id !== undefined) {
+      writer.uint32(8).uint64(message.id);
+    }
+    if (message.deviceName !== "") {
+      writer.uint32(18).string(message.deviceName);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): UpdateRefreshTokenRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseUpdateRefreshTokenRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.id = longToNumber(reader.uint64());
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.deviceName = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): UpdateRefreshTokenRequest {
+    return {
+      id: isSet(object.id) ? globalThis.Number(object.id) : undefined,
+      deviceName: isSet(object.deviceName) ? globalThis.String(object.deviceName) : "",
+    };
+  },
+
+  toJSON(message: UpdateRefreshTokenRequest): unknown {
+    const obj: any = {};
+    if (message.id !== undefined) {
+      obj.id = Math.round(message.id);
+    }
+    if (message.deviceName !== "") {
+      obj.deviceName = message.deviceName;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<UpdateRefreshTokenRequest>, I>>(base?: I): UpdateRefreshTokenRequest {
+    return UpdateRefreshTokenRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<UpdateRefreshTokenRequest>, I>>(object: I): UpdateRefreshTokenRequest {
+    const message = createBaseUpdateRefreshTokenRequest();
+    message.id = object.id ?? undefined;
+    message.deviceName = object.deviceName ?? "";
     return message;
   },
 };

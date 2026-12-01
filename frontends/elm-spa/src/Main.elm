@@ -83,6 +83,7 @@ import Pages.Media
 import Pages.Video
 import Pages.Videos
 import Pages.Messages
+import Pages.Sessions
 import Pages.People
 import Pages.Post.PostId_
 import Pages.Posts
@@ -502,6 +503,9 @@ sharedMsgForPage sharedMsg page =
 
         Gen.Model.Messages _ _ ->
             Just (Gen.Msg.Messages (Pages.Messages.fromShared sharedMsg))
+
+        Gen.Model.Sessions _ _ ->
+            Just (Gen.Msg.Sessions (Pages.Sessions.fromShared sharedMsg))
 
         Gen.Model.Market _ _ ->
             Just (Gen.Msg.Market (Pages.Market.fromShared sharedMsg))

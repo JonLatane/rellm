@@ -9,6 +9,7 @@ import '../generated/authentication.pb.dart';
 import '../generated/rellm.pbgrpc.dart';
 import '../generated/permissions.pbenum.dart';
 import '../generated/users.pb.dart';
+import '../my_platform.dart';
 import 'rellm_clients.dart';
 import 'server_errors.dart';
 import 'storage.dart';
@@ -43,7 +44,9 @@ class RellmAccount {
     return _authAccount(
         (client) => client.login(LoginRequest(
             usernamePassword: UsernamePasswordLoginRequest(
-                username: username, password: password))),
+                username: username,
+                password: password,
+                deviceName: MyPlatform.deviceName))),
         ['Logging in', 'login', 'Logged in'],
         server,
         username,
@@ -90,7 +93,8 @@ class RellmAccount {
     return _authAccount(
         (client) => client.createAccount(CreateAccountRequest()
           ..username = username
-          ..password = password),
+          ..password = password
+          ..deviceName = MyPlatform.deviceName),
         ['Creating account', 'create account', 'Created account'],
         server,
         username,

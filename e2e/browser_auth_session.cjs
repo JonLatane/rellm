@@ -10,12 +10,14 @@
 //   4. a session left open and idle: the app renews the access token before it runs out (it's embedded in avatar and
 //      private-media URLs, which nothing else would renew) -- checked by jumping a fake clock forward;
 //   5. removing an account in the app ends its session on the server (the copy of its tokens stops working);
-//   6. the profile page lists the owner's devices and signs them out, and changing a password asks for the current one.
+//   6. the profile page lists the owner's devices and signs them out, and changing a password asks for the current one;
+//   7. the /sessions page lists each signed-in account's devices by name, marks this one, renames a device (really: on the server)
+//      and signs the others out.
 //
 // Needs Playwright, like browser_multi_server.cjs.
 // Usage: ELM_URL=http://localhost:1234 HOSTS=127.0.0.2,127.0.0.3 node e2e/browser_auth_session.cjs
 
-const { createAccountTokens, loginTokens, accessTokenRpc, PASSWORD, decode, text, GRPC_PORT } = require("./grpc_web.cjs");
+const { createAccountTokens, loginTokens, accessTokenRpc, listSessions, PASSWORD, decode, text, GRPC_PORT } = require("./grpc_web.cjs");
 
 const HOST = (process.env.HOSTS || "127.0.0.2,127.0.0.3").split(",")[0];
 const ELM_URL = process.env.ELM_URL || "http://localhost:1234";
@@ -187,7 +189,56 @@ async function openSignedIn(browser, account, tokens, options = {}) {
     await context.close();
   }
 
-  // 7. Everything fine: nothing needs refreshing, nothing is flagged.
+  // 7. The /sessions page.
+  {
+    const name = `browser_sessions_${run}`;
+    const mine = await createAccountTokens(HOST, name);
+    const tokens = { refresh: mine.refresh.token, access: mine.access.token, accessExpiresAtMs: inAnHour };
+    const who = { userId: text(decode(mine.fields.get(3)[0]), 1), username: name };
+    const phone = await loginTokens(HOST, name, PASSWORD, undefined, { deviceName: "Rellm Flutter App on Android" });
+    const laptop = await loginTokens(HOST, name, PASSWORD, undefined, { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15" });
+    const { context, page } = await openApp(browser, who, tokens);
+    await page.goto(`${ELM_URL}/sessions`);
+    const rows = page.locator(".sessions-row");
+    await rows.first().waitFor({ timeout: 30000 }).catch(() => {});
+    check("the sessions page lists each signed-in device", (await rows.count()) === 3, `${await rows.count()} rows`);
+    const shown = await rows.locator(".sessions-device-name").allTextContents();
+    check("...each by the name it signed in with (a client's own, else described from the browser)", shown.includes("Rellm Flutter App on Android") && shown.includes("Safari 17 on macOS"), shown.join(" | "));
+    check("...this one first and marked, with no way to sign itself out here", (await rows.first().locator(".sessions-this-device").count()) === 1 && (await rows.first().getByText("Sign Out", { exact: true }).count()) === 0);
+
+    // Rename this device in the page.
+    await rows.first().getByText("Rename", { exact: true }).click();
+    await rows.first().locator(".sessions-rename-input").fill("  The kitchen laptop ");
+    await rows.first().getByText("Save", { exact: true }).click();
+    await rows.first().locator(".sessions-device-name", { hasText: "The kitchen laptop" }).waitFor({ timeout: 15000 }).catch(() => {});
+    check("renaming a device shows the new name", (await rows.first().locator(".sessions-device-name").textContent()) === "The kitchen laptop");
+    const onServer = await listSessions(HOST, tokens.access);
+    check("...and the server has it, tidied", onServer.sessions.find((s) => s.isThisDevice)?.deviceName === "The kitchen laptop");
+
+    // Start renaming another one, then cancel: nothing changes.
+    const other = rows.filter({ hasText: "Rellm Flutter App on Android" });
+    await other.getByText("Rename", { exact: true }).click();
+    await other.locator(".sessions-rename-input").fill("Phone");
+    await other.getByText("Cancel", { exact: true }).click();
+    await other.locator(".sessions-rename-input").waitFor({ state: "detached", timeout: 15000 }).catch(() => {});
+    check("cancelling a rename changes nothing", (await other.locator(".sessions-device-name").textContent()) === "Rellm Flutter App on Android" && (await other.locator(".sessions-rename-input").count()) === 0);
+
+    // Sign one other device out.
+    await other.getByText("Sign Out", { exact: true }).click();
+    await page.waitForFunction(() => document.querySelectorAll(".sessions-row").length === 2, null, { timeout: 15000 }).catch(() => {});
+    check("signing a device out drops it from the page", (await rows.count()) === 2, `${await rows.count()} rows`);
+    check("...and ends that session on the server, not the other", !(await accessTokenRpc(HOST, phone.refresh.token)).ok && (await accessTokenRpc(HOST, laptop.refresh.token)).ok);
+
+    // ...and all the others.
+    await page.getByText("Sign Out All Other Devices", { exact: true }).click();
+    await page.waitForFunction(() => document.querySelectorAll(".sessions-row").length === 1, null, { timeout: 15000 }).catch(() => {});
+    check("'Sign Out All Other Devices' leaves only this one", (await rows.count()) === 1, `${await rows.count()} rows`);
+    check("...and the server agrees: the last other session is dead, this one alive", !(await accessTokenRpc(HOST, laptop.refresh.token)).ok && (await accessTokenRpc(HOST, tokens.refresh)).ok);
+    check("(and the button is gone with nobody left to sign out)", (await page.getByText("Sign Out All Other Devices", { exact: true }).count()) === 0);
+    await context.close();
+  }
+
+  // 8. Everything fine: nothing needs refreshing, nothing is flagged.
   {
     const { stored, calls } = await openSignedIn(browser, account, { ...good, accessExpiresAtMs: inAnHour });
     check("a good session stays signed in", stored && stored.needsPassword === false && stored.enabled === true);

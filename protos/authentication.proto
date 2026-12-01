@@ -42,7 +42,9 @@ message CreateAccountRequest {
   optional ContactMethod phone = 4;
   // Request an expiration time for the Auth Token returned. By default it will not expire.
   optional google.protobuf.Timestamp expires_at = 5;
-  // (Not yet implemented.) The name of the device being used to create the account.
+  // The name of the device being used to create the account, shown in the user's list of sessions
+  // (`GetCurrentUserRefreshTokens`) and renameable there (`UpdateRefreshToken`). See `RefreshTokenMetadata.device_name` for
+  // the rules; if unset, the server describes the device from the request's `User-Agent` (e.g. "Firefox 127 on Android 14").
   optional string device_name = 6;
   // Second-phase code sent to `phone` (via SMS) by the first phase of this request. See this
   // message's own doc.
@@ -86,7 +88,9 @@ message UsernamePasswordLoginRequest {
   string password = 2;
   // Request an expiration time for the Auth Token returned. By default it will not expire.
   optional google.protobuf.Timestamp expires_at = 3;
-  // (Not yet implemented.) The name of the device being used to login.
+  // The name of the device being used to login, shown in the user's list of sessions (`GetCurrentUserRefreshTokens`) and
+  // renameable there (`UpdateRefreshToken`). See `RefreshTokenMetadata.device_name` for the rules; if unset, the server
+  // describes the device from the request's `User-Agent` (e.g. "Firefox 127 on Android 14").
   optional string device_name = 4;
   // (TODO) If provided, username is ignored and login is initiated via user_id instead.
   optional string user_id = 5;
@@ -102,7 +106,9 @@ message SMSLoginRequest {
   optional string code = 2;
   // Request an expiration time for the Auth Token returned. By default it will not expire.
   optional google.protobuf.Timestamp expires_at = 3;
-  // (Not yet implemented.) The name of the device being used to login.
+  // The name of the device being used to login, shown in the user's list of sessions (`GetCurrentUserRefreshTokens`) and
+  // renameable there (`UpdateRefreshToken`). See `RefreshTokenMetadata.device_name` for the rules; if unset, the server
+  // describes the device from the request's `User-Agent` (e.g. "Firefox 127 on Android 14").
   optional string device_name = 4;
   // Only needed if (unusually) more than one account has this contact method verified: picks
   // which account to log into. Otherwise ignored.
@@ -129,7 +135,9 @@ message EmailLoginRequest {
   optional string code = 2;
   // Request an expiration time for the Auth Token returned. By default it will not expire.
   optional google.protobuf.Timestamp expires_at = 3;
-  // (Not yet implemented.) The name of the device being used to login.
+  // The name of the device being used to login, shown in the user's list of sessions (`GetCurrentUserRefreshTokens`) and
+  // renameable there (`UpdateRefreshToken`). See `RefreshTokenMetadata.device_name` for the rules; if unset, the server
+  // describes the device from the request's `User-Agent` (e.g. "Firefox 127 on Android 14").
   optional string device_name = 4;
   // Only needed if (unusually) more than one account has this contact method verified: picks
   // which account to log into. Otherwise ignored.
@@ -255,7 +263,10 @@ message RefreshTokenMetadata {
   uint64 id = 1;
   // Expiration date of the refresh token.
   optional google.protobuf.Timestamp expires_at = 2;
-  // The device name the refresh token is on. User-updateable.
+  // The device name the refresh token is on. Set when signing in (`device_name` on `CreateAccountRequest`/the login
+  // requests, or else derived from the request's `User-Agent`) and user-updateable (`UpdateRefreshToken`). Unset if the
+  // server could make nothing of the request or the user cleared it. At most 100 characters, with surrounding whitespace
+  // and control characters removed.
   optional string device_name = 3;
   // Whether the refresh token is associated with the current device
   // (based on what user is making the request).
@@ -273,4 +284,14 @@ message DeleteRefreshTokenRequest {
   // Delete every refresh token of the current user except the one making the request ("sign out of all other devices").
   // Mutually exclusive with `id`.
   bool others = 2;
+}
+
+// Request to rename a session's device.
+message UpdateRefreshTokenRequest {
+  // The session to rename (`RefreshTokenMetadata.id`); it must be one of the caller's own. If unset, the *current* session
+  // (the one making the request) is renamed.
+  optional uint64 id = 1;
+  // The new device name. Surrounding whitespace and control characters are removed, and it may be at most 100 characters
+  // (`device_name_too_long_max_100`); empty clears the name.
+  string device_name = 2;
 }

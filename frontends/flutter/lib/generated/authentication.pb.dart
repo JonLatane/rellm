@@ -174,7 +174,9 @@ class CreateAccountRequest extends $pb.GeneratedMessage {
   @$pb.TagNumber(5)
   $14.Timestamp ensureExpiresAt() => $_ensure(4);
 
-  /// (Not yet implemented.) The name of the device being used to create the account.
+  /// The name of the device being used to create the account, shown in the user's list of sessions
+  /// (`GetCurrentUserRefreshTokens`) and renameable there (`UpdateRefreshToken`). See `RefreshTokenMetadata.device_name` for
+  /// the rules; if unset, the server describes the device from the request's `User-Agent` (e.g. "Firefox 127 on Android 14").
   @$pb.TagNumber(6)
   $core.String get deviceName => $_getSZ(5);
   @$pb.TagNumber(6)
@@ -419,7 +421,9 @@ class UsernamePasswordLoginRequest extends $pb.GeneratedMessage {
   @$pb.TagNumber(3)
   $14.Timestamp ensureExpiresAt() => $_ensure(2);
 
-  /// (Not yet implemented.) The name of the device being used to login.
+  /// The name of the device being used to login, shown in the user's list of sessions (`GetCurrentUserRefreshTokens`) and
+  /// renameable there (`UpdateRefreshToken`). See `RefreshTokenMetadata.device_name` for the rules; if unset, the server
+  /// describes the device from the request's `User-Agent` (e.g. "Firefox 127 on Android 14").
   @$pb.TagNumber(4)
   $core.String get deviceName => $_getSZ(3);
   @$pb.TagNumber(4)
@@ -540,7 +544,9 @@ class SMSLoginRequest extends $pb.GeneratedMessage {
   @$pb.TagNumber(3)
   $14.Timestamp ensureExpiresAt() => $_ensure(2);
 
-  /// (Not yet implemented.) The name of the device being used to login.
+  /// The name of the device being used to login, shown in the user's list of sessions (`GetCurrentUserRefreshTokens`) and
+  /// renameable there (`UpdateRefreshToken`). See `RefreshTokenMetadata.device_name` for the rules; if unset, the server
+  /// describes the device from the request's `User-Agent` (e.g. "Firefox 127 on Android 14").
   @$pb.TagNumber(4)
   $core.String get deviceName => $_getSZ(3);
   @$pb.TagNumber(4)
@@ -680,7 +686,9 @@ class EmailLoginRequest extends $pb.GeneratedMessage {
   @$pb.TagNumber(3)
   $14.Timestamp ensureExpiresAt() => $_ensure(2);
 
-  /// (Not yet implemented.) The name of the device being used to login.
+  /// The name of the device being used to login, shown in the user's list of sessions (`GetCurrentUserRefreshTokens`) and
+  /// renameable there (`UpdateRefreshToken`). See `RefreshTokenMetadata.device_name` for the rules; if unset, the server
+  /// describes the device from the request's `User-Agent` (e.g. "Firefox 127 on Android 14").
   @$pb.TagNumber(4)
   $core.String get deviceName => $_getSZ(3);
   @$pb.TagNumber(4)
@@ -1457,7 +1465,10 @@ class RefreshTokenMetadata extends $pb.GeneratedMessage {
   @$pb.TagNumber(2)
   $14.Timestamp ensureExpiresAt() => $_ensure(1);
 
-  /// The device name the refresh token is on. User-updateable.
+  /// The device name the refresh token is on. Set when signing in (`device_name` on `CreateAccountRequest`/the login
+  /// requests, or else derived from the request's `User-Agent`) and user-updateable (`UpdateRefreshToken`). Unset if the
+  /// server could make nothing of the request or the user cleared it. At most 100 characters, with surrounding whitespace
+  /// and control characters removed.
   @$pb.TagNumber(3)
   $core.String get deviceName => $_getSZ(2);
   @$pb.TagNumber(3)
@@ -1567,6 +1578,75 @@ class DeleteRefreshTokenRequest extends $pb.GeneratedMessage {
   $core.bool hasOthers() => $_has(1);
   @$pb.TagNumber(2)
   void clearOthers() => clearField(2);
+}
+
+/// Request to rename a session's device.
+class UpdateRefreshTokenRequest extends $pb.GeneratedMessage {
+  factory UpdateRefreshTokenRequest({
+    $fixnum.Int64? id,
+    $core.String? deviceName,
+  }) {
+    final $result = create();
+    if (id != null) {
+      $result.id = id;
+    }
+    if (deviceName != null) {
+      $result.deviceName = deviceName;
+    }
+    return $result;
+  }
+  UpdateRefreshTokenRequest._() : super();
+  factory UpdateRefreshTokenRequest.fromBuffer($core.List<$core.int> i, [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) => create()..mergeFromBuffer(i, r);
+  factory UpdateRefreshTokenRequest.fromJson($core.String i, [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) => create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(_omitMessageNames ? '' : 'UpdateRefreshTokenRequest', package: const $pb.PackageName(_omitMessageNames ? '' : 'rellm'), createEmptyInstance: create)
+    ..a<$fixnum.Int64>(1, _omitFieldNames ? '' : 'id', $pb.PbFieldType.OU6, defaultOrMaker: $fixnum.Int64.ZERO)
+    ..aOS(2, _omitFieldNames ? '' : 'deviceName')
+    ..hasRequiredFields = false
+  ;
+
+  @$core.Deprecated(
+  'Using this can add significant overhead to your binary. '
+  'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+  'Will be removed in next major version')
+  UpdateRefreshTokenRequest clone() => UpdateRefreshTokenRequest()..mergeFromMessage(this);
+  @$core.Deprecated(
+  'Using this can add significant overhead to your binary. '
+  'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+  'Will be removed in next major version')
+  UpdateRefreshTokenRequest copyWith(void Function(UpdateRefreshTokenRequest) updates) => super.copyWith((message) => updates(message as UpdateRefreshTokenRequest)) as UpdateRefreshTokenRequest;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static UpdateRefreshTokenRequest create() => UpdateRefreshTokenRequest._();
+  UpdateRefreshTokenRequest createEmptyInstance() => create();
+  static $pb.PbList<UpdateRefreshTokenRequest> createRepeated() => $pb.PbList<UpdateRefreshTokenRequest>();
+  @$core.pragma('dart2js:noInline')
+  static UpdateRefreshTokenRequest getDefault() => _defaultInstance ??= $pb.GeneratedMessage.$_defaultFor<UpdateRefreshTokenRequest>(create);
+  static UpdateRefreshTokenRequest? _defaultInstance;
+
+  /// The session to rename (`RefreshTokenMetadata.id`); it must be one of the caller's own. If unset, the *current* session
+  /// (the one making the request) is renamed.
+  @$pb.TagNumber(1)
+  $fixnum.Int64 get id => $_getI64(0);
+  @$pb.TagNumber(1)
+  set id($fixnum.Int64 v) { $_setInt64(0, v); }
+  @$pb.TagNumber(1)
+  $core.bool hasId() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearId() => clearField(1);
+
+  /// The new device name. Surrounding whitespace and control characters are removed, and it may be at most 100 characters
+  /// (`device_name_too_long_max_100`); empty clears the name.
+  @$pb.TagNumber(2)
+  $core.String get deviceName => $_getSZ(1);
+  @$pb.TagNumber(2)
+  set deviceName($core.String v) { $_setString(1, v); }
+  @$pb.TagNumber(2)
+  $core.bool hasDeviceName() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearDeviceName() => clearField(2);
 }
 
 

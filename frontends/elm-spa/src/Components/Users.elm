@@ -31,6 +31,7 @@ module Components.Users exposing
     , resetPassword
     , getRefreshTokens
     , deleteRefreshToken
+    , updateRefreshToken
     , startContactMethodVerification
     , startsWithReservedShortUrlCharacter
     , titleName
@@ -60,7 +61,7 @@ import Grpc
 import Html exposing (Html, a, div, img, text)
 import Html.Attributes exposing (alt, attribute, href, src)
 import Proto.Google.Protobuf
-import Proto.Rellm exposing (Author, ContactMethod, DeleteRefreshTokenRequest, FederatedAccount, Follow, GetUsersResponse, User, UserRefreshTokensResponse, VerifyContactMethodRequest, defaultGetUsersRequest, unwrapMediaReference)
+import Proto.Rellm exposing (Author, ContactMethod, DeleteRefreshTokenRequest, FederatedAccount, Follow, GetUsersResponse, RefreshTokenMetadata, UpdateRefreshTokenRequest, User, UserRefreshTokensResponse, VerifyContactMethodRequest, defaultGetUsersRequest, unwrapMediaReference)
 import Proto.Rellm.Moderation exposing (Moderation(..))
 import Proto.Rellm.Permission exposing (Permission(..))
 import Proto.Rellm.Rellm as Rellm
@@ -399,6 +400,26 @@ deleteRefreshToken accountsPanelModel maybeAccountServer request =
         maybeAccountServer
         (\server token ->
             Grpc.new Rellm.deleteRefreshToken request
+                |> Grpc.setHost (RellmServers.rellmServerUrl server)
+                |> withAccessToken (Just token)
+                |> Grpc.toTask
+        )
+
+
+{-| Renames a session's device (`UpdateRefreshToken`): `{ id = Just id }` one of the caller's own, or no `id` for
+the current session itself. An empty `deviceName` clears it. Answers with the updated session.
+-}
+updateRefreshToken :
+    AccountsPanel.Model
+    -> AccountsPanel.MaybeAccountServer
+    -> UpdateRefreshTokenRequest
+    -> Task Grpc.Error ( Maybe AccountsPanel.Msg, RefreshTokenMetadata )
+updateRefreshToken accountsPanelModel maybeAccountServer request =
+    performWithAccountServer
+        accountsPanelModel
+        maybeAccountServer
+        (\server token ->
+            Grpc.new Rellm.updateRefreshToken request
                 |> Grpc.setHost (RellmServers.rellmServerUrl server)
                 |> withAccessToken (Just token)
                 |> Grpc.toTask

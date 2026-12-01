@@ -5502,7 +5502,7 @@ profileDetail shared model server maybeAccount user =
         , subdomainSection shared.accounts.mainFrontendHost (maybeAccount |> Maybe.map .server) (connectedToSubdomain shared (maybeAccount |> Maybe.map .server)) isAdmin (isOwnProfile maybeAccount user) model.subdomainExpanded model.subdomainStatus model.subdomainHostEdit user
         , permissionsSection isAdmin model.permissionsExpanded model.permissionsEdit user
         , accountActionsSection canEdit (requiresCurrentPassword maybeAccount user) model.passwordResetEdit user
-        , sessionsSection shared.time.browserTimeZone (isOwnProfile maybeAccount user) model.sessionsExpanded model.sessions
+        , sessionsSection shared.time.browserTimeZone shared.basePath (isOwnProfile maybeAccount user) model.sessionsExpanded model.sessions
         ]
 
 
@@ -7206,10 +7206,11 @@ accountActionsSection canEdit needsCurrentPassword maybePasswordResetEdit user =
 
 {-| "Signed-In Devices" -- the profile owner's own sessions, one per device that has signed in, so a device
 that shouldn't be (or one they've lost) can be signed out. Collapsed until opened, which is also what loads it.
-Signing out is final for that device: its tokens stop working at once (`DeleteRefreshToken`).
+Signing out is final for that device: its tokens stop working at once (`DeleteRefreshToken`). Naming devices, and
+every other signed-in account's sessions, are on the `/sessions` page (`Pages.Sessions`), which this links to.
 -}
-sessionsSection : SharedTime.BrowserTimeZone -> Bool -> Bool -> SessionsState -> Html Msg
-sessionsSection timeZone isOwn expanded state =
+sessionsSection : SharedTime.BrowserTimeZone -> String -> Bool -> Bool -> SessionsState -> Html Msg
+sessionsSection timeZone basePath isOwn expanded state =
     if not isOwn then
         text ""
 
@@ -7253,6 +7254,9 @@ sessionsSection timeZone isOwn expanded state =
                                 else
                                     []
                                )
+                            ++ [ a [ class "profile-sessions-manage", href (basePath ++ Gen.Route.toHref Gen.Route.Sessions) ]
+                                    [ text "Name devices and manage every account's sessions" ]
+                               ]
                         )
             ]
 

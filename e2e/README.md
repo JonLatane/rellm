@@ -17,12 +17,14 @@ real Elm SPA -- against each other. Nothing is stubbed.
   place when used near its end (same token, expiry pushed out: one token per device), and once expired is refused for good along with its access tokens; a bad access token
   fails `invalid_auth_token` and a bad refresh token `not_authorized`; changing your own password needs the current one and signs out every other session but not
   the one that made the change; the sessions list marks the caller's device, and signing out (one session, every other, or this one) ends
-  exactly those and only the caller's own.
+  exactly those and only the caller's own; each session is named for its device (what the client sent, else described from the request's
+  `User-Agent`) and can be renamed (the current one by default, another by id, never someone else's, at most 100 characters).
 - (`auth_session.cjs` also checks that five wrong passwords lock password login for an account -- even against the right one -- and that a name nobody has is answered and limited the same way.)
 - **`browser_auth_session.cjs`** (Playwright): the Elm SPA signed in with stored tokens in various states -- an access token the
   server rejects is refreshed without asking for the password; only a rejected *refresh* token flags the account as needing it;
   an unreachable server leaves the account alone; an idle app renews tokens before they run out; removing an account in the app ends its session on
-  the server; the profile page lists the owner's devices and signs them out, and Reset Password asks for the current password.
+  the server; the profile page lists the owner's devices and signs them out, and Reset Password asks for the current password; the `/sessions` page lists each
+  device by name with this one marked first, renames a device (checked on the server), and signs out one other device or all of them.
 
 ## Running it
 

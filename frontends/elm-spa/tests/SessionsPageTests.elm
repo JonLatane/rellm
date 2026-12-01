@@ -1,0 +1,59 @@
+module SessionsPageTests exposing (suite)
+
+{-| Tests for `Components.Pages.SessionsPage`'s pure parts -- how a session is labelled and ordered -- and that
+`sessions` (the route) can't be a username (`Components.Users.Username`).
+-}
+
+import Components.Pages.SessionsPage as SessionsPage
+import Components.Users.Username as Username
+import Expect
+import Proto.Rellm exposing (RefreshTokenMetadata, defaultRefreshTokenMetadata)
+import Protobuf.Types.Int64 as Int64
+import Test exposing (Test, describe, test)
+
+
+session : Int -> Maybe String -> Bool -> RefreshTokenMetadata
+session id deviceName isThisDevice =
+    { defaultRefreshTokenMetadata | id = Int64.fromInts 0 id, deviceName = deviceName, isThisDevice = isThisDevice }
+
+
+idsOf : List RefreshTokenMetadata -> List Int
+idsOf =
+    List.map (\s -> Int64.toInts s.id |> Tuple.second)
+
+
+suite : Test
+suite =
+    describe "Sessions page"
+        [ describe "deviceLabel"
+            [ test "is the device's name" <|
+                \_ -> SessionsPage.deviceLabel (session 1 (Just "Kitchen laptop") False) |> Expect.equal "Kitchen laptop"
+            , test "says so when there is no name" <|
+                \_ -> SessionsPage.deviceLabel (session 1 Nothing False) |> Expect.equal "Unnamed device"
+            , test "treats a blank name as none" <|
+                \_ -> SessionsPage.deviceLabel (session 1 (Just "   ") False) |> Expect.equal "Unnamed device"
+            ]
+        , describe "orderedSessions"
+            [ test "puts this device first and keeps the server's order for the rest" <|
+                \_ ->
+                    SessionsPage.orderedSessions
+                        [ session 5 Nothing False, session 4 Nothing False, session 3 Nothing True, session 2 Nothing False ]
+                        |> idsOf
+                        |> Expect.equal [ 3, 5, 4, 2 ]
+            , test "is a no-op when this device is already first" <|
+                \_ ->
+                    SessionsPage.orderedSessions [ session 2 Nothing True, session 1 Nothing False ]
+                        |> idsOf
+                        |> Expect.equal [ 2, 1 ]
+            , test "copes with nothing" <|
+                \_ -> SessionsPage.orderedSessions [] |> Expect.equal []
+            ]
+        , describe "the /sessions route"
+            [ test "is not available as a username" <|
+                \_ -> Username.validate "sessions" |> Expect.equal (Just "That username is reserved.")
+            , test "...in any case, since it is the URL segment that collides" <|
+                \_ -> Username.isReserved "Sessions" |> Expect.equal True
+            , test "but a longer name is fine" <|
+                \_ -> Username.validate "sessions_of_jon" |> Expect.equal Nothing
+            ]
+        ]

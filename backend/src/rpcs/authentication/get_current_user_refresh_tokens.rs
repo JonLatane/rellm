@@ -33,7 +33,7 @@ pub fn get_current_user_refresh_tokens(
             user_refresh_tokens::third_party,
             user_refresh_tokens::created_at,
         ))
-        .load::<(i64, Option<SystemTime>, Option<String>, bool, SystemTime)>(conn)
+        .load::<SessionRow>(conn)
         .map_err(|e| {
             log::error!(
                 "Failed to load refresh tokens: {:?}",
@@ -45,16 +45,24 @@ pub fn get_current_user_refresh_tokens(
     Ok(UserRefreshTokensResponse {
         refresh_tokens: rows
             .into_iter()
-            .map(
-                |(id, expires_at, device_name, third_party, created_at)| RefreshTokenMetadata {
-                    id: id as u64,
-                    expires_at: expires_at.map(Timestamp::from),
-                    device_name,
-                    is_this_device: Some(id) == current_refresh_token_id,
-                    third_party,
-                    created_at: Some(Timestamp::from(created_at)),
-                },
-            )
+            .map(|row| session_metadata(row, current_refresh_token_id))
             .collect(),
     })
+}
+
+/// One `user_refresh_tokens` row (`id`, `expires_at`, `device_name`, `third_party`, `created_at`) as the metadata clients see.
+pub(super) type SessionRow = (i64, Option<SystemTime>, Option<String>, bool, SystemTime);
+
+pub(super) fn session_metadata(
+    (id, expires_at, device_name, third_party, created_at): SessionRow,
+    current_refresh_token_id: Option<i64>,
+) -> RefreshTokenMetadata {
+    RefreshTokenMetadata {
+        id: id as u64,
+        expires_at: expires_at.map(Timestamp::from),
+        device_name,
+        is_this_device: Some(id) == current_refresh_token_id,
+        third_party,
+        created_at: Some(Timestamp::from(created_at)),
+    }
 }

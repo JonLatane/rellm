@@ -60,6 +60,23 @@ macro_rules! auth_rpc {
     }};
 }
 
+/// Like `auth_rpc!` for `Login`/`CreateAccount`, but first gives a request that names no device one described from the request's
+/// `User-Agent` (`logic::device_names`) -- what the Elm SPA's sign-ins are named by. `$fill` is that module's function for the
+/// request's type.
+macro_rules! auth_rpc_naming_device {
+    ($self: expr, $rpc:expr, $fill:expr, $request:expr) => {{
+        let mut conn = get_connection(&$self.pool)?;
+        log::info!(
+            "Auth RPC called: {} (request/result hidden)",
+            stringify!($rpc)
+        );
+        let user_agent = crate::logic::device_names::user_agent(&$request);
+        let mut inner = $request.into_inner();
+        $fill(&mut inner, user_agent.as_deref());
+        $rpc(inner, &mut conn).map(Response::new)
+    }};
+}
+
 /// Like `authenticated_rpc!`, but also resolves the session making the call -- the refresh token its
 /// access token was minted from -- and hands `$rpc` its id (as `Some`, always: the user and the session
 /// come from one lookup, see `auth::get_auth_user_and_session`, so there is no request that has a user but
@@ -307,14 +324,24 @@ impl Rellm for RellmService {
         &self,
         request: Request<CreateAccountRequest>,
     ) -> Result<Response<RefreshTokenResponse>, Status> {
-        auth_rpc!(self, rpcs::create_account, request)
+        auth_rpc_naming_device!(
+            self,
+            rpcs::create_account,
+            crate::logic::device_names::default_create_account_device_name,
+            request
+        )
     }
 
     async fn login(
         &self,
         request: Request<LoginRequest>,
     ) -> Result<Response<RefreshTokenResponse>, Status> {
-        auth_rpc!(self, rpcs::login, request)
+        auth_rpc_naming_device!(
+            self,
+            rpcs::login,
+            crate::logic::device_names::default_login_device_name,
+            request
+        )
     }
 
     async fn access_token(
@@ -343,6 +370,13 @@ impl Rellm for RellmService {
         request: Request<DeleteRefreshTokenRequest>,
     ) -> Result<Response<()>, Status> {
         session_rpc!(self, rpcs::delete_refresh_token, request)
+    }
+
+    async fn update_refresh_token(
+        &self,
+        request: Request<UpdateRefreshTokenRequest>,
+    ) -> Result<Response<RefreshTokenMetadata>, Status> {
+        session_rpc!(self, rpcs::update_refresh_token, request)
     }
 
     async fn get_current_user(&self, request: Request<()>) -> Result<Response<User>, Status> {

@@ -1,0 +1,77 @@
+/* /sessions (Pages/Sessions.elm) -- see Components/Pages/SessionsPage.elm. Buttons reuse profiles.css's
+   `.profile-edit-button`/`-save`/`-cancel`; this file only lays out the list. */
+
+.sessions-intro {
+  color: var(--muted);
+}
+
+.sessions-account {
+  margin: 1.2rem 0;
+}
+
+/* One session: its name and details at the left, its buttons at the right -- wrapping under the text on a narrow
+   screen. `overflow-wrap` because a device name is whatever the client sent (up to 100 characters, no spaces needed). */
+.sessions-row {
+  padding: 0.6rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.sessions-row-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 0.8rem;
+}
+
+.sessions-row-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.sessions-device-name {
+  font-weight: 600;
+}
+
+.sessions-this-device,
+.sessions-third-party {
+  margin-left: 0.5rem;
+  padding: 0.05rem 0.4rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--chip-bg);
+  font-size: 0.75rem;
+}
+
+.sessions-signed-in {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.sessions-row-actions {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.sessions-rename {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.5rem;
+}
+
+.sessions-rename-input {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+
+.sessions-error {
+  flex-basis: 100%;
+  color: var(--danger);
+  font-size: 0.85rem;
+}
+
+.sessions-sign-out-others {
+  margin-top: 0.8rem;
+}

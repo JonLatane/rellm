@@ -39,7 +39,7 @@ validate username =
 
 
 {-| Usernames that can't be routed to via `/:username[@host]` since they'd collide with this app's
-own top-level routes (`Pages.About`, `Pages.People`, elm-spa's builtin `not-found`) or the
+own top-level routes (`Pages.About`, `Pages.People`, `Pages.Sessions`, elm-spa's builtin `not-found`) or the
 `/user`/`/post` prefixes themselves -- e.g. a user named "about" is only ever reachable via
 `/user/:id[@host]`. Compared case-insensitively, since the collision is with the URL segment, not
 the display name.
@@ -51,7 +51,7 @@ isReserved username =
 
 routingReserved : Set String
 routingReserved =
-    Set.fromList [ "about", "not-found", "user", "post", "people" ]
+    Set.fromList [ "about", "not-found", "user", "post", "people", "sessions" ]
 
 
 isWordChar : Char -> Bool
@@ -107,5 +107,5 @@ backendReservedValues =
         , "robots.txt", "favicon.ico", "favicon.png", "sitemap.xml", "sitemap.xml.gz"
         , "media", "video", "videos", "audio", "images", "backend_host", "frontend_host"
         , "docs", "documentation", "event_ai", "third_party_auth", "third_party_auths"
-        , "auth", "auths", "oauth", "calendar.ics", "rss.xml", "atom.xml", "contact_integrations"
+        , "auth", "auths", "oauth", "calendar.ics", "rss.xml", "atom.xml", "contact_integrations", "sessions"
         ]

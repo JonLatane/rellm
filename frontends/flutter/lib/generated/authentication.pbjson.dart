@@ -345,3 +345,20 @@ final $typed_data.Uint8List deleteRefreshTokenRequestDescriptor = $convert.base6
     'ChlEZWxldGVSZWZyZXNoVG9rZW5SZXF1ZXN0EhMKAmlkGAEgASgESABSAmlkiAEBEhYKBm90aG'
     'VycxgCIAEoCFIGb3RoZXJzQgUKA19pZA==');
 
+@$core.Deprecated('Use updateRefreshTokenRequestDescriptor instead')
+const UpdateRefreshTokenRequest$json = {
+  '1': 'UpdateRefreshTokenRequest',
+  '2': [
+    {'1': 'id', '3': 1, '4': 1, '5': 4, '9': 0, '10': 'id', '17': true},
+    {'1': 'device_name', '3': 2, '4': 1, '5': 9, '10': 'deviceName'},
+  ],
+  '8': [
+    {'1': '_id'},
+  ],
+};
+
+/// Descriptor for `UpdateRefreshTokenRequest`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List updateRefreshTokenRequestDescriptor = $convert.base64Decode(
+    'ChlVcGRhdGVSZWZyZXNoVG9rZW5SZXF1ZXN0EhMKAmlkGAEgASgESABSAmlkiAEBEh8KC2Rldm'
+    'ljZV9uYW1lGAIgASgJUgpkZXZpY2VOYW1lQgUKA19pZA==');
+

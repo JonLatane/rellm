@@ -36,10 +36,11 @@ function decode(buf) {
 const text = (fields, n) => (fields.get(n) || [])[0]?.toString("utf8");
 
 // ---- gRPC-web --------------------------------------------------------------------------------------------------
-async function call(host, rpc, message = Buffer.alloc(0), accessToken) {
+async function call(host, rpc, message = Buffer.alloc(0), accessToken, extraHeaders = {}) {
   const frame = Buffer.concat([Buffer.from([0]), (() => { const b = Buffer.alloc(4); b.writeUInt32BE(message.length); return b; })(), message]);
   const headers = { "content-type": "application/grpc-web+proto", "x-grpc-web": "1", accept: "application/grpc-web+proto" };
   if (accessToken) headers.authorization = accessToken;
+  Object.assign(headers, extraHeaders);
   const res = await fetch(`http://${host}:${GRPC_PORT}/rellm.Rellm/${rpc}`, { method: "POST", headers, body: frame });
   const body = Buffer.from(await res.arrayBuffer());
   let data = null, status = res.headers.get("grpc-status"), statusMessage = res.headers.get("grpc-message");
@@ -90,13 +91,21 @@ function expirableToken(buf) {
 const expiresAtField = (field, epochSeconds) => (epochSeconds === undefined ? Buffer.alloc(0) : bytesField(field, varintField(1, epochSeconds)));
 /** `RefreshTokenResponse` / `AccessTokenResponse` (refresh_token = 1, access_token = 2) as `{ ok, status, statusMessage, refresh, access }`. */
 const tokensOf = (r) => ({ ...r, refresh: expirableToken(r.fields.get(1)?.[0]), access: expirableToken(r.fields.get(2)?.[0]) });
-async function createAccountTokens(host, username) {
-  return tokensOf(await call(host, "CreateAccount", Buffer.concat([str(1, username), str(2, PASSWORD)])));
+/**
+ * `options.deviceName` names the device being signed in (`device_name` = 6 on `CreateAccountRequest`, 4 on the login requests);
+ * `options.userAgent` sets the request's `User-Agent` (Node's own, "node", isn't a browser's, so the server can't describe it).
+ */
+async function createAccountTokens(host, username, { deviceName, userAgent } = {}) {
+  const request = Buffer.concat([str(1, username), str(2, PASSWORD), ...(deviceName === undefined ? [] : [str(6, deviceName)])]);
+  return tokensOf(await call(host, "CreateAccount", request, undefined, userAgent ? { "user-agent": userAgent } : {}));
 }
 /** Logs in with a username and password, optionally asking for the refresh token to expire at `expiresAtSecs` (epoch seconds). */
-async function loginTokens(host, username, password = PASSWORD, expiresAtSecs) {
-  const request = Buffer.concat([str(1, username), str(2, password), expiresAtField(3, expiresAtSecs)]); // UsernamePasswordLoginRequest.expires_at = 3
-  return tokensOf(await call(host, "Login", bytesField(1, request)));
+async function loginTokens(host, username, password = PASSWORD, expiresAtSecs, { deviceName, userAgent } = {}) {
+  const request = Buffer.concat([
+    str(1, username), str(2, password), expiresAtField(3, expiresAtSecs), // UsernamePasswordLoginRequest.expires_at = 3
+    ...(deviceName === undefined ? [] : [str(4, deviceName)]),
+  ]);
+  return tokensOf(await call(host, "Login", bytesField(1, request), undefined, userAgent ? { "user-agent": userAgent } : {}));
 }
 /** `AccessToken` (refresh_token = 1): `refresh` is set only when the server sent a replacement refresh token. */
 const accessTokenRpc = async (host, refreshToken) => tokensOf(await call(host, "AccessToken", str(1, refreshToken)));
@@ -106,12 +115,15 @@ const resetPassword = (host, accessToken, password, currentPassword) =>
 /** `DeleteRefreshToken` (id = 1, others = 2): neither = sign out of the session making the call. */
 const deleteRefreshToken = (host, accessToken, { id, others } = {}) =>
   call(host, "DeleteRefreshToken", Buffer.concat([...(id === undefined ? [] : [varintField(1, id)]), ...(others ? [varintField(2, 1)] : [])]), accessToken);
-/** `GetCurrentUserRefreshTokens`: `sessions` is `[{ id, isThisDevice, hasCreatedAt, expires }]` (RefreshTokenMetadata: id = 1, expires_at = 2, is_this_device = 4, created_at = 6). */
+/** `UpdateRefreshToken` (id = 1, device_name = 2; no id = the session making the call): renames a session's device. */
+const updateRefreshToken = (host, accessToken, { id, deviceName }) =>
+  call(host, "UpdateRefreshToken", Buffer.concat([...(id === undefined ? [] : [varintField(1, id)]), str(2, deviceName)]), accessToken);
+/** `GetCurrentUserRefreshTokens`: `sessions` is `[{ id, isThisDevice, hasCreatedAt, expires, deviceName }]` (RefreshTokenMetadata: id = 1, expires_at = 2, device_name = 3, is_this_device = 4, created_at = 6). */
 async function listSessions(host, accessToken) {
   const r = await call(host, "GetCurrentUserRefreshTokens", Buffer.alloc(0), accessToken);
   const sessions = (r.fields.get(1) || []).map((buf) => {
     const f = decode(buf);
-    return { id: f.get(1)?.[0], isThisDevice: !!f.get(4)?.[0], hasCreatedAt: f.has(6), expires: f.has(2) };
+    return { id: f.get(1)?.[0], isThisDevice: !!f.get(4)?.[0], hasCreatedAt: f.has(6), expires: f.has(2), deviceName: text(f, 3) };
   });
   return { ...r, sessions };
 }
@@ -132,4 +144,4 @@ async function brandServer(host, adminToken, { name, primary, navigation, privac
   if (!r.ok) throw new Error(`ConfigureServer on ${host} failed: ${r.status} ${r.statusMessage}`);
 }
 
-module.exports = { PASSWORD, GRPC_PORT, call, decode, text, version, createAccount, login, createPost, postTitles, brandServer, createAccountTokens, loginTokens, accessTokenRpc, getCurrentUser, resetPassword, deleteRefreshToken, listSessions };
+module.exports = { PASSWORD, GRPC_PORT, call, decode, text, version, createAccount, login, createPost, postTitles, brandServer, createAccountTokens, loginTokens, accessTokenRpc, getCurrentUser, resetPassword, deleteRefreshToken, updateRefreshToken, listSessions };

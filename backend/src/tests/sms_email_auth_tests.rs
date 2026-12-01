@@ -2230,7 +2230,7 @@ mod sign_in_method_spec {
         conn.test_transaction::<_, tonic::Status, _>(|conn| {
             setup(conn, &ALL_FEATURES);
             let user = passwordless_account(conn, "si_first_pw_sessions");
-            let tokens = crate::auth::generate_refresh_and_access_token(user.id, conn, &None);
+            let tokens = crate::auth::generate_refresh_and_access_token(user.id, conn, &None, None);
             set_first_password(conn, &user, &test_password());
             let alive: i64 = crate::schema::user_refresh_tokens::table
                 .filter(crate::schema::user_refresh_tokens::token.eq(&tokens.refresh_token.as_ref().unwrap().token))
@@ -2265,7 +2265,7 @@ mod sign_in_method_spec {
 
     /// A session that began `age` ago for `user`, and its id.
     fn session_aged(conn: &mut crate::db_connection::PgPooledConnection, user: &models::User, age: Duration) -> i64 {
-        let tokens = crate::auth::generate_refresh_and_access_token(user.id, conn, &None);
+        let tokens = crate::auth::generate_refresh_and_access_token(user.id, conn, &None, None);
         let token = tokens.refresh_token.unwrap().token;
         diesel::update(crate::schema::user_refresh_tokens::table.filter(crate::schema::user_refresh_tokens::token.eq(&token)))
             .set(crate::schema::user_refresh_tokens::created_at.eq(SystemTime::now() - age))

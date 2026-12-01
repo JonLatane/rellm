@@ -4,6 +4,8 @@ import {
   createAsyncThunk
 } from "@reduxjs/toolkit";
 import 'react-native-get-random-values';
+import { Platform } from "react-native";
+import { tamaguiDeviceName } from "../../utils/device_name";
 import { AccountOrServer, RellmAccount, RellmServer, getCredentialClient, getServerClient } from "..";
 export type SkipSelection = { skipSelection?: boolean; }
 export type CreateAccount = RellmServer & CreateAccountRequest & SkipSelection;
@@ -57,26 +59,13 @@ export const login = createAsyncThunk<RellmAccount, Login>(
   }
 );
 
-const getDeviceName = () => {
-  let device = "Unknown Device";
-  const ua = {
-    "Generic Linux": /Linux/i,
-    "Android": /Android/i,
-    "BlackBerry": /BlackBerry/i,
-    "Bluebird": /EF500/i,
-    "Chrome OS": /CrOS/i,
-    "Datalogic": /DL-AXIS/i,
-    "Honeywell": /CT50/i,
-    "iPad": /iPad/i,
-    "iPhone": /iPhone/i,
-    "iPod": /iPod/i,
-    "macOS": /Macintosh/i,
-    "Windows": /IEMobile|Windows/i,
-    "Zebra": /TC70|TC55/i,
-  }
-  Object.keys(ua).map(v => navigator.userAgent.match(ua[v]) && (device = v));
-  return device;
-};
+// What this session is called in the user's list of sessions on the server (`/sessions`): the app, and the browser/OS it runs in.
+const getDeviceName = () =>
+  tamaguiDeviceName({
+    os: Platform.OS,
+    version: Platform.Version,
+    userAgent: typeof navigator !== "undefined" ? navigator.userAgent : undefined,
+  });
 
 export type FederateAccounts = { account1: AccountOrServer, account2: AccountOrServer };
 export const federateAccounts: AsyncThunk<void, FederateAccounts, any> = createAsyncThunk<void, FederateAccounts>(
