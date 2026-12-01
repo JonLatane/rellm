@@ -257,7 +257,7 @@ async function openSignedIn(browser, account, tokens, options = {}) {
   }
 
   // 8. A *disabled* account still has sessions (it is just not in use): the page lists them, under its avatar, username and real name,
-  //    and the Accounts panel's link is there with or without accounts.
+  //    and the Accounts panel's link is there for it (but not at all with no accounts).
   {
     const name = `browser_disabled_${run}`;
     const mine = await createAccountTokens(HOST, name);
@@ -287,17 +287,16 @@ async function openSignedIn(browser, account, tokens, options = {}) {
     check("the panel's link shows with only a disabled account", (await page.locator(".accounts-manage-sessions-link").count()) === 1);
     await context.close();
 
-    // No accounts at all: the link is still there, and the page says what to do.
+    // No accounts at all: no link (there is nothing to manage), and the page says what to do.
     const bare = await browser.newContext({ viewport: { width: 1200, height: 900 } });
     const barePage = await bare.newPage();
     await barePage.goto(`${ELM_URL}/posts`);
     await barePage.waitForTimeout(3000);
     await barePage.locator(".accounts-menu-row button").first().click();
-    await barePage.locator(".accounts-manage-sessions-link").waitFor({ timeout: 15000 }).catch(() => {});
-    check("the panel's link shows with no accounts at all", (await barePage.locator(".accounts-manage-sessions-link").count()) === 1);
-    await barePage.locator(".accounts-manage-sessions-link").click();
-    await barePage.waitForURL(/\/sessions$/, { timeout: 15000 }).catch(() => {});
-    check("...and the page then says to sign in", await barePage.getByText("Sign in to an account", { exact: false }).isVisible());
+    await barePage.locator(".accounts-list, .accounts-empty").first().waitFor({ timeout: 15000 }).catch(() => {});
+    check("the panel has no 'Manage Sessions...' link with no accounts at all", (await barePage.locator(".accounts-empty").count()) === 1 && (await barePage.locator(".accounts-manage-sessions-link").count()) === 0);
+    await barePage.goto(`${ELM_URL}/sessions`);
+    check("...and the sessions page says to sign in", await barePage.getByText("Sign in to an account", { exact: false }).waitFor({ timeout: 15000 }).then(() => true, () => false));
     await bare.close();
   }
 

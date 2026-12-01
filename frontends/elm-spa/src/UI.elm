@@ -2351,10 +2351,7 @@ accountsList shared =
             AccountsPanel.combinedAccountItems shared.accounts
     in
     if List.isEmpty items then
-        div []
-            [ div [ class "accounts-empty" ] [ text "No accounts yet." ]
-            , manageSessionsLink shared
-            ]
+        div [ class "accounts-empty" ] [ text "No accounts yet." ]
 
     else
         let
@@ -2387,9 +2384,9 @@ accountsList shared =
 
 {-| The "Manage Sessions..." link at the foot of the (scrollable) accounts list, centered: to `/sessions`
 (`Pages.Sessions`), where each Rellm account's sessions -- the devices it is signed in on -- are listed, renamed and signed
-out. Always there, whatever the accounts' state: disabled ones still have sessions, and the page itself says what to do with
-none. A keyed child like the rows, but not one of them (no `.flip-animated-item`), so it takes no part in their reorder
-animation.
+out. Shown whenever there is any Rellm account (`accountsList` only renders it then) -- enabled or not: a disabled account
+still has sessions, it is just not in use -- and whatever else the panel is doing (the Add Account form included). A keyed
+child like the rows, but not one of them (no `.flip-animated-item`), so it takes no part in their reorder animation.
 -}
 manageSessionsLink : Shared.Model -> Html Shared.Msg
 manageSessionsLink shared =
