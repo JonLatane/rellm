@@ -285,3 +285,37 @@ fn attempts_older_than_the_retention_are_pruned_and_recent_ones_kept() {
         Ok(())
     });
 }
+
+#[test]
+fn pruning_works_in_bounded_batches_until_nothing_old_is_left() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let subject = format!("batch-{}", uuid::Uuid::new_v4().simple());
+        for _ in 0..5 {
+            diesel::insert_into(auth_attempts::table)
+                .values((
+                    auth_attempts::kind.eq("code"),
+                    auth_attempts::subject_key.eq(&subject),
+                    auth_attempts::attempted_at.eq(SystemTime::now() - Duration::from_secs(3 * 24 * 3600)),
+                ))
+                .execute(conn)
+                .unwrap();
+        }
+        let remaining = |conn: &mut Conn| -> i64 {
+            auth_attempts::table.filter(auth_attempts::subject_key.eq(&subject)).count().get_result(conn).unwrap()
+        };
+        // `delete_expired_tokens` loops this until it returns 0; each pass takes no more than its limit.
+        let mut passes = 0;
+        loop {
+            let took = auth_throttle::prune_old_attempts(conn, 2);
+            assert!(took <= 2, "a pass takes at most its limit ({took})");
+            // (Other old rows in the database may be taken first; they just make it take more passes.)
+            passes += 1;
+            if remaining(conn) == 0 || passes > 10_000 {
+                break;
+            }
+        }
+        assert_eq!(remaining(conn), 0);
+        Ok(())
+    });
+}
