@@ -643,6 +643,23 @@ const UserVisibilityPermissions: React.FC<UserVisibilityPermissionsProps> = ({ u
     && (!needsCurrentPassword || currentUserPassword.length > 0)
     && (!codeSent || verificationCode.length > 0);
   const confirmPasswordInvalid = resetUserPassword.length >= 8 && resetUserPassword !== confirmUserPassword;
+  // Starts the code challenge over (cancelling, or the code expired / was used up): the next submit asks for a fresh one.
+  function resetCodeChallenge() {
+    setCodeSent(false);
+    setVerificationCode('');
+  }
+  // Asks for another code (the old one expired, or five wrong guesses used it up). The server holds a fresh one back for
+  // a minute after sending one, so this can answer "sent" without sending: the earlier code is still the one to use.
+  function requestNewCode() {
+    setVerificationCode('');
+    dispatch(resetPassword({ userId: user.id, password: resetUserPassword, ...accountOrServer }))
+      .then((result) => {
+        const detail: string = (result as any)?.error?.message ?? '';
+        toast.show(detail.includes('verification_required')
+          ? "We sent a code to this account's verified phone number or email (if you asked a moment ago, use that one)."
+          : "We couldn't send a code right now. Try again in a few minutes.");
+      });
+  }
   function doResetPassword() {
     dispatch(resetPassword({
       userId: user.id,
@@ -667,6 +684,7 @@ const UserVisibilityPermissions: React.FC<UserVisibilityPermissionsProps> = ({ u
           toast.show(
             detail.includes('verification_required') ? "We sent a code to this account's verified phone number or email. Reopen Reset Password, enter the code, and submit again."
               : detail.includes('incorrect_code') ? "That code isn't right, or it has expired."
+                : detail.includes('verification_could_not_be_sent') ? "We couldn't send a confirmation code right now. Try again in a few minutes."
                 : detail.includes('no_verified_contact_to_confirm') ? 'This account has no verified phone number or email to send a confirmation code to.'
                   : detail.includes('incorrect_current_password') ? "That isn't your current password."
                     : detail.includes('current_password_required') ? 'Enter your current password.'
@@ -786,6 +804,7 @@ const UserVisibilityPermissions: React.FC<UserVisibilityPermissionsProps> = ({ u
                       <Input textContentType='oneTimeCode' keyboardType='number-pad' placeholder={`Verification code`}
                         value={verificationCode}
                         onChange={(data) => { setVerificationCode(data.nativeEvent.text) }} />
+                      <Button size="$2" onPress={requestNewCode} disabled={resetUserPassword.length < 8}>Send a new code</Button>
                     </>}
                     <Paragraph size="$2">New Password:</Paragraph>
                     <XStack gap='$2'>
@@ -820,7 +839,7 @@ const UserVisibilityPermissions: React.FC<UserVisibilityPermissionsProps> = ({ u
 
                 <XStack gap="$3" jc="flex-end">
                   <Dialog.Close asChild>
-                    <Button>Cancel</Button>
+                    <Button onPress={resetCodeChallenge}>Cancel</Button>
                   </Dialog.Close>
                   {/* <Theme inverse> */}
                   <Dialog.Close asChild>

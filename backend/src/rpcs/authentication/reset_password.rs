@@ -27,8 +27,9 @@ pub fn reset_password(
 /// everywhere*: every refresh token of the user is deleted (taking its access tokens with it), so
 /// a copy someone else took of a session -- the whole reason to change a password after a leak --
 /// stops working. Refresh tokens don't expire by default, so without this nothing would ever end
-/// one. (Only for a caller who proved who they are: setting a *first* password -- nothing to present --
-/// leaves the other sessions alone.) Resetting your own password requires the current one (`current_password`) when the account has a password.
+/// one. Resetting your own password requires proof first -- the current one (`current_password`), or, for an
+/// account setting its first password, a code sent to a verified sign-in contact (`verification_code`) -- so a
+/// copied access token can't take an account over.
 /// The exception is `keep_refresh_token_id`, the session making the request (ignored when an
 /// Admin resets another user's password): changing your own password doesn't sign you out of the
 /// device you're doing it on.
@@ -98,12 +99,6 @@ pub fn reset_password_at(
     }
     let hashed_password = hash(&request.password, DEFAULT_COST).unwrap();
 
-    // Ending the account's other sessions is what makes changing a password the remedy for a leaked token -- so it
-    // only follows from a caller who *proved* who they are: the owner presenting their current password, or an Admin
-    // acting on someone else's account. Setting a *first* password (nothing to present) is neither: a leaked access
-    // token could do it, and signing the owner's other devices out too would only help the thief.
-    let proved_ownership = !(self_delete && !current_user.has_password);
-
     // The password change and the sign-out of every other session succeed or fail together.
     let db_result = conn.transaction::<usize, diesel::result::Error, _>(|conn| {
         let updated = update(users::table.find(user_id))
@@ -114,7 +109,7 @@ pub fn reset_password_at(
                 users::has_password.eq(true),
             ))
             .execute(conn)?;
-        if updated > 0 && proved_ownership {
+        if updated > 0 {
             let keep = if self_delete { keep_refresh_token_id } else { None };
             // (Two statements rather than `id <> keep` with a nullable `keep`: `<> NULL` matches nothing.)
             let revoked = match keep {
@@ -143,7 +138,7 @@ pub fn reset_password_at(
             Err(Status::new(Code::Internal, "data_error"))
         }
     };
-    log::info!("ResetPassword: user_id={}, ok={}", user_id, result.is_ok());
+    log::info!("ResetPassword: ok={}", result.is_ok());
 
     result
 }
@@ -178,24 +173,37 @@ fn confirm_contact_control(
 
     match code.filter(|c| !c.is_empty()) {
         None => {
+            // Whether a code is now (or already was, within the resend cooldown) on its way to someone -- so the
+            // caller is only told to expect one when that's true.
+            let mut code_on_its_way = false;
             for (kind, contact) in &contacts {
                 let Some(value) = contact.value.clone() else { continue };
-                if !consent_granted(contact) || cooldown_active(contact) {
+                if cooldown_active(contact) {
+                    code_on_its_way = true;
+                    continue;
+                }
+                if !consent_granted(contact) {
                     continue;
                 }
                 if !matches!(contact_send_cap_reached(conn, &value), Ok(false)) {
                     continue;
                 }
-                if let Err(e) = begin_user_contact_verification(base_url, conn, user.id, *kind, &value, false) {
-                    log::warn!(
-                        "ResetPassword: {:?} code could not be sent for user_id={}: {}",
+                match begin_user_contact_verification(base_url, conn, user.id, *kind, &value, false) {
+                    Ok(_) => code_on_its_way = true,
+                    Err(e) => log::warn!(
+                        "ResetPassword: {:?} code could not be sent: {}",
                         kind,
-                        user.id,
                         e.message()
-                    );
+                    ),
                 }
             }
-            Err(Status::new(Code::FailedPrecondition, "verification_required"))
+            if code_on_its_way {
+                Err(Status::new(Code::FailedPrecondition, "verification_required"))
+            } else {
+                // Nothing was (or could be) sent -- no consent to message, a send limit, or the provider failing:
+                // not "check your phone", and not something retrying this instant will fix.
+                Err(Status::new(Code::FailedPrecondition, "verification_could_not_be_sent"))
+            }
         }
         Some(code) => {
             for (kind, contact) in &contacts {
@@ -214,7 +222,7 @@ fn confirm_contact_control(
                     return Ok(());
                 }
             }
-            log::info!("ResetPassword: first-password code rejected for user_id={}", user.id);
+            log::info!("ResetPassword: first-password code rejected");
             Err(Status::new(Code::InvalidArgument, "incorrect_code"))
         }
     }

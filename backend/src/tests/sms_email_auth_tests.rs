@@ -2218,7 +2218,7 @@ mod sign_in_method_spec {
     }
 
     #[test]
-    fn setting_a_first_password_leaves_the_owners_other_sessions_alone() {
+    fn setting_a_first_password_signs_out_the_other_sessions() {
         let mut conn = test_conn();
         conn.test_transaction::<_, tonic::Status, _>(|conn| {
             setup(conn, &ALL_FEATURES);
@@ -2230,7 +2230,28 @@ mod sign_in_method_spec {
                 .count()
                 .get_result(conn)
                 .unwrap();
-            assert_eq!(alive, 1, "nothing was presented that proves who is asking beyond the code, so the sign-out doesn't follow");
+            // The code could only have been read by the owner, so this is as good a proof as a current password
+            // is: setting a first password after a suspected leak ends the leaker's session.
+            assert_eq!(alive, 0);
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn nobody_is_told_to_expect_a_code_that_could_not_be_sent() {
+        let mut conn = test_conn();
+        conn.test_transaction::<_, tonic::Status, _>(|conn| {
+            setup(conn, &ALL_FEATURES);
+            let user = passwordless_account(conn, "si_first_pw_noconsent");
+            // The owner has withdrawn consent to be messaged: nothing may be sent.
+            let mut phone = crate::logic::user_contact(&user, crate::logic::ContactKind::Phone).unwrap();
+            phone.consent_state = ContactConsentState::ContactConsentRevoked as i32;
+            crate::logic::persist_user_contact(conn, user.id, crate::logic::ContactKind::Phone, &phone).unwrap();
+            let (base_url, sms) = sms_mock();
+            let e = crate::rpcs::reset_password_at(Some(&base_url), first_password_request(&test_password(), None), &reload(conn, &user), None, conn).unwrap_err();
+            assert_eq!((e.code(), e.message()), (tonic::Code::FailedPrecondition, "verification_could_not_be_sent"));
+            assert_eq!(sms_count(&sms), 0);
+            assert!(!reload(conn, &user).has_password);
             Ok(())
         });
     }

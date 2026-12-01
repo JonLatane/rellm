@@ -5710,6 +5710,9 @@ grpcErrorToString err =
                 "incorrect_code" ->
                     "That code isn't right, or it has expired."
 
+                "verification_could_not_be_sent" ->
+                    "We couldn't send a confirmation code right now. Try again in a few minutes."
+
                 "no_verified_contact_to_confirm" ->
                     "This account has no verified phone number or email to send a confirmation code to."
 
