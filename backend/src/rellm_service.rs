@@ -314,12 +314,7 @@ impl Rellm for RellmService {
         &self,
         request: Request<LoginRequest>,
     ) -> Result<Response<RefreshTokenResponse>, Status> {
-        // Like `auth_rpc!`, plus who is asking (when the deployment can tell -- `auth::client_key`), for the limits on
-        // guessing passwords and codes.
-        let mut conn = get_connection(&self.pool)?;
-        log::info!("Auth RPC called: rpcs :: login (request/result hidden)");
-        let client_key = auth::client_key(&request);
-        rpcs::login_from(None, client_key.as_deref(), request.into_inner(), &mut conn).map(Response::new)
+        auth_rpc!(self, rpcs::login, request)
     }
 
     async fn access_token(

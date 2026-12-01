@@ -3169,7 +3169,6 @@ mod code_guess_limit_spec {
                     crate::logic::auth_throttle::AttemptKind::Code,
                     &crate::logic::auth_throttle::contact_subject(&phone),
                     None,
-                    None,
                 )
                 .unwrap();
             }
@@ -3202,7 +3201,6 @@ mod code_guess_limit_spec {
                     conn,
                     crate::logic::auth_throttle::AttemptKind::Code,
                     &crate::logic::auth_throttle::contact_subject(&phone),
-                    None,
                     None,
                 )
                 .unwrap();

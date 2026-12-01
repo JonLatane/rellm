@@ -89,7 +89,6 @@ pub fn reset_password_at(
             AttemptKind::CurrentPassword,
             &auth_throttle::account_subject(Some(current_user.id), ""),
             Some(current_user.id),
-            None,
         )?;
         if !matches!(
             bcrypt::verify(current, &current_user.password_salted_hash),
@@ -247,7 +246,6 @@ fn confirm_contact_control(
                     AttemptKind::Code,
                     &auth_throttle::contact_subject(&normalized),
                     Some(user.id),
-                    None,
                 ) {
                     Ok(attempt) => attempt,
                     Err(e) if e.code() == Code::ResourceExhausted => {

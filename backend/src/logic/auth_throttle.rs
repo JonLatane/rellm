@@ -7,21 +7,20 @@
 //! [`succeeded`] once it passes; failures from before the last success no longer count. Recording first, under the lock, is what
 //! stops many concurrent guesses all slipping through on the same count.
 //!
-//! What is limited:
-//! - **per subject** ([`account_subject`], [`contact_subject`]): one account's passwords (the `Login` password and
-//!   `ResetPassword`'s `current_password` are two ways at the same secret, so they share a budget), or one contact method's codes
-//!   (SMS/email `Login` and the first-password confirmation share one). A username that doesn't exist is throttled exactly like
-//!   one that does, so the limit reveals nothing about which names are taken;
-//! - **per client** ([`crate::auth::client_key`]), but only where the deployment says client addresses can be trusted
-//!   (`RELLM_CLIENT_IP_SOURCE`): password spraying -- one guess at many accounts -- never trips a per-account limit.
+//! What is limited is what is being guessed *at* ([`account_subject`], [`contact_subject`]): one account's passwords (the `Login`
+//! password and `ResetPassword`'s `current_password` are two ways at the same secret, so they share a budget), or one contact
+//! method's codes (SMS/email `Login` and the first-password confirmation share one). A username that doesn't exist is throttled
+//! exactly like one that does, so the limit reveals nothing about which names are taken. Who is guessing is deliberately not
+//! looked at: a client's address (or a header claiming it) can't be trusted behind a proxy that passes TLS through, and anything
+//! keyed on it is either forgeable or shared by every user.
 //!
 //! Limiting guesses lets someone who only knows a username or a phone number keep its owner from signing in *that way* for a
 //! while by guessing wrongly on purpose. That is the usual trade, and it is bounded: the windows are short, passwords and codes are
 //! limited separately (so an account locked out of one still has the other), and a successful sign-in is never what is refused.
 //!
-//! Keys are SHA-256 hashes, so the table holds no usernames, phone numbers, emails or addresses of people who never signed up.
-//! (For addresses that is pseudonymization, not anonymity -- the space is small enough to brute-force -- which is why failed attempts
-//! are removed after two days, by `delete_expired_tokens` and, as attempts come in, by `begin` itself; successful ones after 30.)
+//! Keys are SHA-256 hashes, so the table holds no usernames, phone numbers or emails of people who never signed up. (That is
+//! pseudonymization, not anonymity -- the space of phone numbers is small enough to brute-force -- which is why nothing is kept
+//! longer than it can count: every row goes after [`RETENTION`], by `delete_expired_tokens` and, as attempts come in, by `begin`.)
 
 use std::time::{Duration, SystemTime};
 
@@ -68,14 +67,6 @@ impl AttemptKind {
         match self {
             AttemptKind::Password | AttemptKind::CurrentPassword => PASSWORD_LIMITS,
             AttemptKind::Code => CODE_LIMITS,
-        }
-    }
-
-    /// `(window, failures allowed within it)` for one client, across all the subjects it tries.
-    pub fn client_limit(self) -> (Duration, i64) {
-        match self {
-            AttemptKind::Password | AttemptKind::CurrentPassword => (Duration::from_secs(15 * 60), 20),
-            AttemptKind::Code => (Duration::from_secs(15 * 60), 30),
         }
     }
 }
@@ -131,11 +122,6 @@ pub fn contact_subject(normalized_contact: &str) -> Subject {
     Subject { key: sha256_hex(&format!("rellm:auth-attempts:contact:{contact}")), lock: format!("contact:{contact}") }
 }
 
-/// The key under which a client address is recorded (see `crate::auth::client_key`).
-pub fn client_subject(address: &str) -> String {
-    sha256_hex(&format!("rellm:auth-attempts:client:{address}"))
-}
-
 fn too_many_attempts() -> Status {
     Status::new(Code::ResourceExhausted, "too_many_attempts")
 }
@@ -145,14 +131,13 @@ fn data_error(what: &str, e: &diesel::result::Error) -> Status {
     Status::new(Code::Internal, "data_error")
 }
 
-/// Records an attempt of `kind` at `subject` (made from `client_key`, if known) and returns it -- or refuses with
-/// `too_many_attempts`, recording nothing, if that subject or client has used up its allowance.
+/// Records an attempt of `kind` at `subject` and returns it -- or refuses with `too_many_attempts`, recording nothing, if that
+/// subject has used up its allowance. `user_id` is the account the attempt is at, when there is one (the row goes with the account).
 pub fn begin(
     conn: &mut PgPooledConnection,
     kind: AttemptKind,
     subject: &Subject,
     user_id: Option<i64>,
-    client_key: Option<&str>,
 ) -> Result<Attempt, Status> {
     let allowed: Result<Option<i64>, diesel::result::Error> = conn.transaction(|conn| {
         // One guess at a time per subject, whatever its kind: serializes the count below with the insert.
@@ -160,13 +145,6 @@ pub fn begin(
             .bind::<Text, _>(&subject.lock)
             .execute(conn)?;
         let subject_key = subject.key.as_str();
-        // And, where clients are told apart, one at a time per client as well -- or concurrent guesses at *different* accounts from
-        // one client would each read the same client count. Always taken after the subject's lock, so lock order is the same everywhere.
-        if let Some(client_key) = client_key {
-            sql_query("SELECT pg_advisory_xact_lock(hashtext($1))")
-                .bind::<Text, _>(format!("auth-attempts:client:{client_key}"))
-                .execute(conn)?;
-        }
         let now = SystemTime::now();
         let kinds = kind.counted_together();
 
@@ -190,24 +168,10 @@ pub fn begin(
                 return Ok(None);
             }
         }
-        if let Some(client_key) = client_key {
-            let (window, allowed) = kind.client_limit();
-            let failures: i64 = auth_attempts::table
-                .filter(auth_attempts::kind.eq_any(kinds))
-                .filter(auth_attempts::client_key.eq(client_key))
-                .filter(auth_attempts::succeeded.eq(false))
-                .filter(auth_attempts::attempted_at.gt(now - window))
-                .count()
-                .get_result(conn)?;
-            if failures >= allowed {
-                return Ok(None);
-            }
-        }
         let id = insert_into(auth_attempts::table)
             .values((
                 auth_attempts::kind.eq(kind.as_str()),
                 auth_attempts::subject_key.eq(subject_key),
-                auth_attempts::client_key.eq(client_key),
                 auth_attempts::user_id.eq(user_id),
             ))
             .returning(auth_attempts::id)
@@ -216,7 +180,7 @@ pub fn begin(
     });
     // About one attempt in a hundred also tidies up (outside the transaction, best effort, bounded).
     if rand::rng().random_range(0..100) == 0 {
-        prune_old_failures(conn, 1000);
+        prune_old_attempts(conn, 1000);
     }
     match allowed.map_err(|e| data_error("record an authentication attempt", &e))? {
         Some(id) => Ok(Attempt { id }),
@@ -240,20 +204,19 @@ pub fn succeeded(conn: &mut PgPooledConnection, attempt: &Attempt) {
     }
 }
 
-/// How long a *failed* attempt is kept: the longest window anything counts over is a day, so a failure older than this is of no use.
-pub const FAILURE_RETENTION: Duration = Duration::from_secs(2 * 24 * 60 * 60);
-/// How long a *successful* attempt is kept (for the owner to review their account's sign-ins; bounded by real sign-ins).
-pub const SUCCESS_RETENTION: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// How long any attempt is kept. The longest window anything counts over is a day, and a success only matters for forgiving failures
+/// that are still inside one, so a row older than this -- failure or success -- can't change an answer.
+pub const RETENTION: Duration = Duration::from_secs(2 * 24 * 60 * 60);
 
-/// Removes up to `limit` failed attempts older than [`FAILURE_RETENTION`]; returns how many went. Called by the `delete_expired_tokens`
-/// job, and by [`begin`] now and then so the table stays bounded even where that job isn't running -- every attempt at an
-/// account that doesn't exist is a row, and `Login` is public.
-pub fn prune_old_failures(conn: &mut PgConnection, limit: i64) -> usize {
+/// Removes up to `limit` attempts older than [`RETENTION`]; returns how many went. Called by the `delete_expired_tokens` job, and by
+/// [`begin`] now and then so the table stays bounded even where that job isn't running -- every attempt at an account that doesn't
+/// exist is a row, and `Login` is public.
+pub fn prune_old_attempts(conn: &mut PgConnection, limit: i64) -> usize {
     sql_query(
         "DELETE FROM auth_attempts WHERE id IN \
-         (SELECT id FROM auth_attempts WHERE NOT succeeded AND attempted_at < $1 LIMIT $2)",
+         (SELECT id FROM auth_attempts WHERE attempted_at < $1 LIMIT $2)",
     )
-    .bind::<diesel::sql_types::Timestamp, _>(SystemTime::now() - FAILURE_RETENTION)
+    .bind::<diesel::sql_types::Timestamp, _>(SystemTime::now() - RETENTION)
     .bind::<diesel::sql_types::BigInt, _>(limit)
     .execute(conn)
     .unwrap_or(0)

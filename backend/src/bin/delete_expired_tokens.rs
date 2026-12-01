@@ -2,7 +2,6 @@ extern crate diesel;
 extern crate rellm;
 use diesel::*;
 use rellm::schema::contact_verification_sends::dsl as contact_verification_sends;
-use rellm::schema::auth_attempts::dsl as auth_attempts;
 use rellm::schema::pending_contact_verifications::dsl as pending_contact_verifications;
 use rellm::schema::user_access_tokens::dsl as user_access_tokens;
 use rellm::schema::user_refresh_tokens::dsl as user_refresh_tokens;
@@ -48,15 +47,8 @@ pub fn main() {
     )
     .execute(&mut conn)
     .unwrap_or(0);
-    // The ledger of attempts at passwords and codes (`logic::auth_throttle`): failures only matter for the longest window it counts over,
-    // successes are kept longer for the account's owner to review.
+    // The ledger of attempts at passwords and codes (`logic::auth_throttle`): nothing in it counts for longer than a couple of days.
     log::info!("Deleting Old Authentication Attempts...");
-    while rellm::logic::auth_throttle::prune_old_failures(&mut conn, 10_000) > 0 {}
-    delete(
-        auth_attempts::auth_attempts
-            .filter(auth_attempts::attempted_at.lt(std::time::SystemTime::now() - rellm::logic::auth_throttle::SUCCESS_RETENTION)),
-    )
-    .execute(&mut conn)
-    .unwrap_or(0);
+    while rellm::logic::auth_throttle::prune_old_attempts(&mut conn, 10_000) > 0 {}
     log::info!("Done Cleaning Expired Tokens.");
 }

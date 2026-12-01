@@ -40,7 +40,6 @@ diesel::table! {
         id -> Int8,
         kind -> Varchar,
         subject_key -> Varchar,
-        client_key -> Nullable<Varchar>,
         user_id -> Nullable<Int8>,
         succeeded -> Bool,
         attempted_at -> Timestamp,
