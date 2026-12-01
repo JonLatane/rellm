@@ -160,10 +160,6 @@ pub fn reset_password_at(
     result
 }
 
-/// How long after a session began a contact method may have been verified and still count as established before it: the
-/// sign-up that creates a session verifies the contact an instant before the session's own row is stamped.
-const SESSION_START_GRACE: Duration = Duration::from_secs(60);
-
 /// Proof, for an account setting its first password, that the person asking controls one of its verified sign-in
 /// contact methods (phone/email) -- an access token alone is not that: they travel in media URLs, and without this
 /// whoever finds one could set a password only they know, then remove the owner's sign-in methods.
@@ -182,16 +178,11 @@ fn confirm_contact_control(
     session_started_at: Option<SystemTime>,
     conn: &mut PgPooledConnection,
 ) -> Result<(), Status> {
-    let verified_before_the_session = |contact: &ContactMethod| match (contact.verified_at.as_ref(), session_started_at) {
-        (None, _) => false,
-        (Some(_), None) => true,
-        (Some(verified_at), Some(started)) => verified_at.to_db() <= started + SESSION_START_GRACE,
-    };
     let contacts: Vec<(ContactKind, ContactMethod)> = [ContactKind::Phone, ContactKind::Email]
         .into_iter()
         .filter_map(|kind| {
             user_contact(user, kind)
-                .filter(|c| verified_before_the_session(c) && c.use_for_sign_in == Some(true))
+                .filter(|c| verified_before_session(c, session_started_at) && c.use_for_sign_in == Some(true))
                 .map(|c| (kind, c))
         })
         .collect();

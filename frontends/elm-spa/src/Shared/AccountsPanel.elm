@@ -5710,6 +5710,10 @@ grpcErrorToString err =
                 "incorrect_code" ->
                     "That code isn't right, or it has expired."
 
+                -- `update_user`: a contact verified during this sign-in can't be switched on for signing in until you sign in again.
+                "sign_in_contact_needs_fresh_session" ->
+                    "To use this for signing in, sign out and back in first (this number or email was verified during your current sign-in)."
+
                 "too_many_attempts" ->
                     "Too many wrong passwords. Wait a few minutes and try again."
 

@@ -2326,6 +2326,82 @@ mod sign_in_method_spec {
         });
     }
 
+    /// A verified phone that is not (yet) a sign-in method, on an account that has a password -- what the owner has before
+    /// switching sign-in on for it -- and `update_user_for_session`'s request to turn it on, made from `session`.
+    fn enable_sign_in_from_session(
+        conn: &mut crate::db_connection::PgPooledConnection,
+        user: &models::User,
+        session: i64,
+    ) -> Result<User, tonic::Status> {
+        let user = reload(conn, user);
+        let mut request = user.to_proto(&None, &None, None, &Some(&user), None);
+        request.phone.as_mut().unwrap().use_for_sign_in = Some(true);
+        crate::rpcs::update_user_for_session(request, &user, Some(session), conn)
+    }
+
+    fn passwordful_account_with_verified_non_sign_in_phone(
+        conn: &mut crate::db_connection::PgPooledConnection,
+        username: &str,
+    ) -> models::User {
+        let user = passwordless_account(conn, username);
+        set_first_password(conn, &user, &test_password());
+        let user = reload(conn, &user);
+        let mut phone = crate::logic::user_contact(&user, crate::logic::ContactKind::Phone).unwrap();
+        phone.use_for_sign_in = Some(false);
+        crate::logic::persist_user_contact(conn, user.id, crate::logic::ContactKind::Phone, &phone).unwrap();
+        reload(conn, &user)
+    }
+
+    #[test]
+    fn a_contact_a_session_added_cannot_become_a_sign_in_method_in_that_session() {
+        let mut conn = test_conn();
+        conn.test_transaction::<_, tonic::Status, _>(|conn| {
+            setup(conn, &ALL_FEATURES);
+            let user = passwordful_account_with_verified_non_sign_in_phone(conn, "si_enable_new");
+            // The session began an hour ago; the phone was (re)verified just now, with that session's access token -- the way a
+            // copied token adds and verifies a number of its own. It must not become a way to log in as the account.
+            let session = session_aged(conn, &user, Duration::from_secs(60 * 60));
+            verified_at(conn, &user, SystemTime::now());
+            let e = enable_sign_in_from_session(conn, &user, session).unwrap_err();
+            assert_eq!((e.code(), e.message()), (tonic::Code::FailedPrecondition, "sign_in_contact_needs_fresh_session"));
+            let phone = stored_phone(conn, &user);
+            assert_ne!(phone.use_for_sign_in, Some(true));
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn a_contact_verified_before_the_session_can_be_switched_on_for_sign_in() {
+        let mut conn = test_conn();
+        conn.test_transaction::<_, tonic::Status, _>(|conn| {
+            setup(conn, &ALL_FEATURES);
+            let user = passwordful_account_with_verified_non_sign_in_phone(conn, "si_enable_old");
+            verified_at(conn, &user, SystemTime::now() - Duration::from_secs(2 * 60 * 60));
+            let session = session_aged(conn, &user, Duration::from_secs(60));
+            enable_sign_in_from_session(conn, &user, session).unwrap();
+            assert_eq!(stored_phone(conn, &user).use_for_sign_in, Some(true));
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn saving_an_existing_sign_in_contact_unchanged_is_not_a_new_sign_in_method() {
+        let mut conn = test_conn();
+        conn.test_transaction::<_, tonic::Status, _>(|conn| {
+            setup(conn, &ALL_FEATURES);
+            let user = passwordless_account(conn, "si_enable_unchanged");
+            // Verified long after this session began, but already a sign-in method: re-saving the profile mustn't trip the rule.
+            let session = session_aged(conn, &user, Duration::from_secs(60 * 60));
+            verified_at(conn, &user, SystemTime::now());
+            let user = reload(conn, &user);
+            let request = user.to_proto(&None, &None, None, &Some(&user), None);
+            assert_eq!(request.phone.as_ref().unwrap().use_for_sign_in, Some(true));
+            crate::rpcs::update_user_for_session(request, &user, Some(session), conn).unwrap();
+            assert_eq!(stored_phone(conn, &user).use_for_sign_in, Some(true));
+            Ok(())
+        });
+    }
+
     #[test]
     fn an_account_with_no_verified_sign_in_contact_cannot_prove_it_is_the_owner() {
         let mut conn = test_conn();

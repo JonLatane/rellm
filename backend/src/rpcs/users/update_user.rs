@@ -8,7 +8,7 @@ use diesel::*;
 use tonic::{Code, Status};
 
 use crate::db_connection::PgPooledConnection;
-use crate::logic::contact_protocol_supported;
+use crate::logic::{contact_protocol_supported, verified_before_session};
 use crate::marshaling::*;
 use crate::models;
 use crate::protos::*;
@@ -54,6 +54,7 @@ fn apply_contact_method_update(
     existing: Option<serde_json::Value>,
     incoming: Option<&ContactMethod>,
     has_password: bool,
+    session_started_at: Option<SystemTime>,
     is_supported: impl Fn(&str) -> bool,
 ) -> Result<Option<serde_json::Value>, Status> {
     let existing_cm: Option<ContactMethod> =
@@ -93,6 +94,20 @@ fn apply_contact_method_update(
         if was_sign_in && !requested && !has_password {
             return Err(password_required());
         }
+        // Becoming a sign-in method hands out a way to log in as this account for good (`Login` by code), so it takes more
+        // than the access token making the request: the contact must have been verified before this session began.
+        // Otherwise a copied token could add a number or email of its own, verify it, and sign in with it.
+        if requested && !was_sign_in {
+            let predates_session = existing_cm
+                .as_ref()
+                .is_some_and(|cm| verified_before_session(cm, session_started_at));
+            if !predates_session {
+                return Err(Status::new(
+                    Code::FailedPrecondition,
+                    "sign_in_contact_needs_fresh_session",
+                ));
+            }
+        }
         requested
     };
 
@@ -131,6 +146,36 @@ fn apply_contact_method_update(
 pub fn update_user(
     request: User,
     current_user: &models::User,
+    conn: &mut PgPooledConnection,
+) -> Result<User, Status> {
+    update_user_at(request, current_user, None, conn)
+}
+
+/// `update_user` as called over RPC: `session` is the refresh token the request's access token was minted from, whose
+/// creation time is when the session began (see `verified_before_session` for what depends on it).
+pub fn update_user_for_session(
+    request: User,
+    current_user: &models::User,
+    session: Option<i64>,
+    conn: &mut PgPooledConnection,
+) -> Result<User, Status> {
+    let session_started_at = match session {
+        None => None,
+        Some(id) => Some(
+            crate::schema::user_refresh_tokens::table
+                .find(id)
+                .select(crate::schema::user_refresh_tokens::created_at)
+                .first::<SystemTime>(conn)
+                .map_err(|_| Status::new(Code::Unauthenticated, "invalid_auth_token"))?,
+        ),
+    };
+    update_user_at(request, current_user, session_started_at, conn)
+}
+
+fn update_user_at(
+    request: User,
+    current_user: &models::User,
+    session_started_at: Option<SystemTime>,
     conn: &mut PgPooledConnection,
 ) -> Result<User, Status> {
     validate_user(&request)?;
@@ -221,6 +266,7 @@ pub fn update_user(
                     existing_user.phone.to_owned(),
                     request.phone.as_ref(),
                     existing_user.has_password,
+                    session_started_at,
                     |value| value.starts_with("tel:") && tel_supported,
                 ) {
                     Ok(v) => v,
@@ -233,6 +279,7 @@ pub fn update_user(
                     existing_user.email.to_owned(),
                     request.email.as_ref(),
                     existing_user.has_password,
+                    session_started_at,
                     |value| value.starts_with("mailto:") && mailto_supported,
                 ) {
                     Ok(v) => v,

@@ -283,7 +283,9 @@ message ContactMethod {
 
   // Whether this contact method can be used to sign in (the SMS/email codes of
   // [`LoginRequest`](#rellm-LoginRequest)). Only ever `true` for a *verified* contact method:
-  // [`UpdateUser`](#grpc-api-UpdateUser) can switch it on only once `verified_at` is set, and editing
+  // [`UpdateUser`](#grpc-api-UpdateUser) can switch it on only once `verified_at` is set -- and only if that was
+  // *before the session making the request began* (`sign_in_contact_needs_fresh_session` otherwise: sign in again first), so
+  // a copied access token can't add a contact method of its own, verify it and sign in with it -- and editing
   // `value` (which un-verifies) switches it off. A contact method verified at
   // [`CreateAccount`](#grpc-api-CreateAccount) is made a sign-in method implicitly. Turning it off, or
   // removing/changing the contact method while it is on, is refused with
