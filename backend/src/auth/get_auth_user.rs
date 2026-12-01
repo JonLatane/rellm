@@ -38,16 +38,29 @@ pub fn user_id_for_access_token(
     session_for_access_token(access_token, conn).map(|(user_id, _)| user_id)
 }
 
-/// The refresh token (session) a request's `authorization` access token was minted from, if there
-/// is one and it is still good. For RPCs that act on "every session but this one".
-pub fn get_auth_refresh_token_id<T>(
+/// The user making a request *and* the session (refresh token) its access token was minted from, resolved together in
+/// one lookup. For RPCs whose behavior depends on the session (`session_rpc!`): resolving it by a second query would
+/// leave a gap in which a session being deleted turns "no session" into a request that skips the checks that depend on
+/// it -- so there is no second query, and no `Option` to fall back to.
+pub fn get_auth_user_and_session<T>(
     request: &Request<T>,
     conn: &mut PgPooledConnection,
-) -> Option<i64> {
-    let access_token = request.metadata().get("authorization")?.to_str().ok()?;
-    session_for_access_token(access_token, conn)
+) -> Result<Option<(models::User, i64)>, Status> {
+    let access_token = match request.metadata().get("authorization") {
+        Some(token) => match token.to_str() {
+            Ok(token) => token.to_owned(),
+            Err(_) => return Err(Status::new(Code::Unauthenticated, "invalid_auth_token")),
+        },
+        None => return Ok(None),
+    };
+    let (user_id, session) = session_for_access_token(&access_token, conn)
+        .map_err(|_| Status::new(Code::Unauthenticated, "invalid_auth_token"))?;
+    Ok(schema::users::table
+        .select(models::USER_COLUMNS)
+        .filter(users::id.eq(user_id))
+        .first::<models::User>(conn)
         .ok()
-        .map(|(_, refresh_token_id)| refresh_token_id)
+        .map(|user| (user, session)))
 }
 
 pub fn get_auth_user_id<T>(

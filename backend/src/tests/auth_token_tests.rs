@@ -8,7 +8,7 @@ use diesel::prelude::*;
 use diesel::Connection;
 use tonic::{Code, Request, Status};
 
-use crate::auth::{generate_access_token, generate_refresh_and_access_token, get_auth_user_id};
+use crate::auth::{generate_access_token, generate_refresh_and_access_token, get_auth_user_and_session, get_auth_user_id};
 use crate::protos::*;
 use crate::rpcs::access_token;
 use crate::schema::{user_access_tokens, user_refresh_tokens};
@@ -247,6 +247,32 @@ fn an_access_token_minted_from_a_refresh_token_authenticates_its_user() {
         assert_eq!(authed(conn, &access.token).unwrap(), Some(user.id));
         assert_ne!(authed(conn, &access.token).unwrap(), Some(other.id));
         drop(tokens);
+        Ok(())
+    });
+}
+
+#[test]
+fn the_user_and_their_session_come_from_one_lookup_and_a_vanished_session_is_an_error() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let user = create_user(conn, "one_lookup");
+        let tokens = login(conn, user.id, None);
+        let session_id = refresh_token_id(conn, &tokens.refresh_token.as_ref().unwrap().token);
+        let request_with = |token: &str| {
+            let mut request = Request::new(());
+            request.metadata_mut().insert("authorization", token.parse().unwrap());
+            request
+        };
+
+        let (found, session) = get_auth_user_and_session(&request_with(&tokens.access_token.as_ref().unwrap().token), conn).unwrap().unwrap();
+        assert_eq!((found.id, session), (user.id, session_id));
+        assert!(get_auth_user_and_session(&Request::new(()), conn).unwrap().is_none(), "anonymous");
+
+        // The session ends: the request is refused outright. There is no "a user, but no session" for the checks that depend
+        // on the session to be skipped for.
+        diesel::delete(user_refresh_tokens::table.find(session_id)).execute(conn).unwrap();
+        let error = get_auth_user_and_session(&request_with(&tokens.access_token.as_ref().unwrap().token), conn).unwrap_err();
+        assert_eq!((error.code(), error.message()), (Code::Unauthenticated, "invalid_auth_token"));
         Ok(())
     });
 }

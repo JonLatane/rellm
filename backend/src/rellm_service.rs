@@ -61,18 +61,19 @@ macro_rules! auth_rpc {
 }
 
 /// Like `authenticated_rpc!`, but also resolves the session making the call -- the refresh token its
-/// access token was minted from -- and hands `$rpc` that `Option<i64>` after the user: for RPCs that act
-/// on "this session" or "every session but this one".
+/// access token was minted from -- and hands `$rpc` its id (as `Some`, always: the user and the session
+/// come from one lookup, see `auth::get_auth_user_and_session`, so there is no request that has a user but
+/// "no session" and so skips what depends on one) after the user: for RPCs that act on "this session" or
+/// "every session but this one", or that trust a contact method only if it predates the session.
 macro_rules! session_rpc {
     ($self: expr, $rpc:expr, $request:expr) => {{
         let mut conn = get_connection(&$self.pool)?;
-        let user = auth::get_auth_user(&$request, &mut conn)?.ok_or(Status::new(
+        let (user, session) = auth::get_auth_user_and_session(&$request, &mut conn)?.ok_or(Status::new(
             Code::Unauthenticated,
             "authentication_required",
         ))?;
-        let session = auth::get_auth_refresh_token_id(&$request, &mut conn);
         let inner = $request.into_inner();
-        let result = $rpc(inner, &user, session, &mut conn);
+        let result = $rpc(inner, &user, Some(session), &mut conn);
         log::info!(
             "Authenticated RPC: {} user_id={} {}",
             stringify!($rpc),
