@@ -128,6 +128,15 @@ async function listSessions(host, accessToken) {
   });
   return { ...r, sessions };
 }
+/**
+ * `UpdateUser` as the user themself, setting their real name (`User.real_name` = 3): the current user with that one field
+ * *appended* -- for a scalar protobuf takes the last value, so everything else (the validated username, visibility) stays as it was.
+ */
+async function setRealName(host, accessToken, realName) {
+  const current = await call(host, "GetCurrentUser", Buffer.alloc(0), accessToken);
+  if (!current.ok) return current;
+  return call(host, "UpdateUser", Buffer.concat([current.raw, str(3, realName)]), accessToken);
+}
 /** `GetCurrentUser` with an access token: the cheapest authenticated call. */
 const getCurrentUser = (host, accessToken) => call(host, "GetCurrentUser", Buffer.alloc(0), accessToken);
 
@@ -145,4 +154,4 @@ async function brandServer(host, adminToken, { name, primary, navigation, privac
   if (!r.ok) throw new Error(`ConfigureServer on ${host} failed: ${r.status} ${r.statusMessage}`);
 }
 
-module.exports = { PASSWORD, GRPC_PORT, call, decode, text, version, createAccount, login, createPost, postTitles, brandServer, createAccountTokens, loginTokens, accessTokenRpc, getCurrentUser, resetPassword, deleteRefreshToken, updateRefreshToken, listSessions };
+module.exports = { PASSWORD, GRPC_PORT, call, decode, text, version, createAccount, login, createPost, postTitles, brandServer, createAccountTokens, loginTokens, accessTokenRpc, getCurrentUser, resetPassword, deleteRefreshToken, updateRefreshToken, listSessions, setRealName };

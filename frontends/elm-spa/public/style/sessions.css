@@ -9,6 +9,18 @@
   margin: 1.2rem 0;
 }
 
+/* The section header: the arrow, then the account's avatar and names laid out as atop a profile (profiles.css's
+   `.profile-header`, `.profile-avatar`, `.profile-username`, `.profile-real-name`). */
+.sessions-account-title {
+  margin-bottom: 0.4rem;
+}
+
+.sessions-account-server {
+  color: var(--muted);
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
 /* One session: its name and details at the left, its buttons at the right -- wrapping under the text on a narrow
    screen. `overflow-wrap` because a device name is whatever the client sent (up to 100 characters, no spaces needed). */
 .sessions-row {

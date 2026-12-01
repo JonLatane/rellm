@@ -34,7 +34,7 @@ and is dropped; `fetchMissing` discards such cards and fetches the new session's
 import Dict exposing (Dict)
 import Effect exposing (Effect)
 import Grpc
-import Html exposing (Html, button, div, form, h1, h2, input, p, span, text)
+import Html exposing (Html, button, div, form, h1, input, p, span, text)
 import Html.Attributes exposing (class, disabled, maxlength, placeholder, type_, value)
 import Html.Events exposing (onClick, onInput, onSubmit)
 import Components.Users as Users
@@ -43,10 +43,11 @@ import Proto.Rellm exposing (RefreshTokenMetadata)
 import Protobuf.Types.Int64 exposing (Int64)
 import Shared
 import Shared.AccountsPanel as AccountsPanel
-import Shared.AccountsPanel.RellmAccounts exposing (RellmAccount)
+import Shared.AccountsPanel.RellmAccounts as RellmAccounts exposing (RellmAccount)
 import Shared.AccountsPanel.RellmServers as RellmServers
 import Shared.Conversions exposing (int64ToInt, timestampToPosix)
 import Shared.Time as SharedTime
+import UI
 import UI.Classes exposing (classes, openClosedClass)
 import Task
 
@@ -157,20 +158,21 @@ request made against one fails at once and for good (see `RellmServers.knownConn
 fetchMissing : Shared.Model -> Model -> ( Model, Effect Msg )
 fetchMissing shared model =
     let
-        enabled : List RellmAccount
-        enabled =
-            AccountsPanel.enabledAccounts shared.accounts
+        accounts : List RellmAccount
+        accounts =
+            sessionAccounts shared
 
         kept : Dict String AccountSessions
         kept =
-            keepCurrent (List.map accountKey enabled) model.accounts
+            keepCurrent (List.map accountKey accounts) model.accounts
 
         missing : List RellmAccount
         missing =
-            enabled
+            accounts
                 |> List.filter
                     (\account ->
-                        not (Dict.member (accountKey account) kept)
+                        not account.needsPassword
+                            && not (Dict.member (accountKey account) kept)
                             && (RellmServers.knownConnectedRellmServer shared.accounts.servers account.server /= Nothing)
                     )
     in
@@ -195,12 +197,31 @@ accountServer account =
     ( Just account.userId, account.server )
 
 
-{-| The account behind a card -- only while it is still signed in and enabled.
+{-| Every account the app has, in the Accounts panel's order (the main server's first) -- *disabled* ones too: disabling an
+account only stops the app using it, its sessions are still signed in on the server, and one that has gone unnoticed there is
+just what this page is for. (Only an account whose session has ended, `needsPassword`, has nothing to list.)
+-}
+sessionAccounts : Shared.Model -> List RellmAccount
+sessionAccounts shared =
+    shared.accounts.accounts
+        |> List.sortBy
+            (\account ->
+                ( if account.server == shared.accounts.mainFrontendHost then
+                    0
+
+                  else
+                    1
+                , account.sortOrder
+                )
+            )
+
+
+{-| The account behind a card -- only while it is still signed in (enabled or not, see `sessionAccounts`).
 -}
 findAccount : Shared.Model -> String -> Maybe RellmAccount
 findAccount shared key =
-    AccountsPanel.enabledAccounts shared.accounts
-        |> List.filter (\account -> accountKey account == key)
+    sessionAccounts shared
+        |> List.filter (\account -> not account.needsPassword && accountKey account == key)
         |> List.head
 
 
@@ -426,14 +447,14 @@ view shared model =
     let
         accounts : List RellmAccount
         accounts =
-            AccountsPanel.enabledAccounts shared.accounts
+            sessionAccounts shared
     in
     div [ class "sessions-page" ]
         (h1 [] [ text "Sessions" ]
             :: p [ class "sessions-intro" ]
                 [ text "Everywhere you're signed in. If you don't recognize a device, sign it out -- it stops working at once -- and change your password. Give a device a name you'll recognize by renaming it." ]
             :: (if List.isEmpty accounts then
-                    [ p [ class "sessions-empty" ] [ text "Sign in to an account to see its sessions." ] ]
+                    [ p [ class "sessions-empty" ] [ text "Sign in to an account to see where it's signed in." ] ]
 
                 else
                     List.map (accountView shared model) accounts
@@ -441,10 +462,12 @@ view shared model =
         )
 
 
-{-| One account's section: a header (its username and server, with the open/closed arrow) that toggles its list of sessions.
-Open to start with. The body is always in the DOM and opens/closes with the same `grid-template-rows` 0fr/1fr transition every
-other collapsible section uses (`expandable-section-*` in profiles.css, see `Components.Pages.UserProfilePage`'s
-`expandableProfileSection`), rather than appearing and disappearing outright.
+{-| One account's section: a header -- its avatar, username and real name, laid out as atop its profile page (`profile-header`
+and friends in profiles.css, as `Components.Users.ProfileHeading.nameHeader` does), plus the server it is on and whether it
+is in use -- with the open/closed arrow, which toggles its list of sessions. Open to start with. The body is always in the DOM
+and opens/closes with the same `grid-template-rows` 0fr/1fr transition every other collapsible section uses
+(`expandable-section-*` in profiles.css, see `Components.Pages.UserProfilePage`'s `expandableProfileSection`), rather than
+appearing and disappearing outright.
 -}
 accountView : Shared.Model -> Model -> RellmAccount -> Html Msg
 accountView shared model account =
@@ -462,12 +485,48 @@ accountView shared model account =
             maybeCard |> Maybe.map .expanded |> Maybe.withDefault True
     in
     div [ class "sessions-account" ]
-        [ h2 [ classes [ "section-title", "expandable-section-title" ], onClick (SectionToggled key) ]
+        [ div [ classes [ "expandable-section-title", "sessions-account-title" ], onClick (SectionToggled key) ]
             [ span [ classes [ "expandable-section-arrow", openClosedClass expanded ] ] [ text "▼" ]
-            , text (account.username ++ " on " ++ account.server)
+            , accountHeader shared account
             ]
         , div [ classes [ "expandable-section-content", openClosedClass expanded, "border-color-primary-anchor-50" ] ]
-            [ div [ class "expandable-section-content-inner" ] (accountBody shared key maybeCard) ]
+            [ div [ class "expandable-section-content-inner" ]
+                (if account.needsPassword then
+                    [ p [ class "sessions-error" ] [ text "This account's session has ended. Sign in to it again, from the Accounts panel, to manage its sessions." ] ]
+
+                 else
+                    accountBody shared key maybeCard
+                )
+            ]
+        ]
+
+
+accountHeader : Shared.Model -> RellmAccount -> Html Msg
+accountHeader shared account =
+    div [ class "profile-header" ]
+        [ UI.imageOrInitial [ "profile-avatar" ] account.username (RellmAccounts.rellmAccountAvatarUrl shared.accounts.servers account)
+        , div [ class "profile-header-names" ]
+            [ h1 [ class "profile-username" ] [ text account.username ]
+            , if String.isEmpty (String.trim account.realName) then
+                text ""
+
+              else
+                div [ class "profile-real-name-display" ] [ span [ class "profile-real-name" ] [ text account.realName ] ]
+            , div [ class "sessions-account-server" ]
+                [ text
+                    (account.server
+                        ++ (if account.needsPassword then
+                                " · signed out"
+
+                            else if account.enabled then
+                                ""
+
+                            else
+                                " · disabled (not in use, but still signed in)"
+                           )
+                    )
+                ]
+            ]
         ]
 
 

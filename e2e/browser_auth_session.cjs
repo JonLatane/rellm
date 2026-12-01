@@ -17,7 +17,7 @@
 // Needs Playwright, like browser_multi_server.cjs.
 // Usage: ELM_URL=http://localhost:1234 HOSTS=127.0.0.2,127.0.0.3 node e2e/browser_auth_session.cjs
 
-const { createAccountTokens, loginTokens, accessTokenRpc, listSessions, PASSWORD, decode, text, GRPC_PORT } = require("./grpc_web.cjs");
+const { createAccountTokens, loginTokens, accessTokenRpc, listSessions, setRealName, PASSWORD, decode, text, GRPC_PORT } = require("./grpc_web.cjs");
 
 const HOST = (process.env.HOSTS || "127.0.0.2,127.0.0.3").split(",")[0];
 const ELM_URL = process.env.ELM_URL || "http://localhost:1234";
@@ -41,11 +41,11 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const storedState = (page) => page.evaluate(() => JSON.parse(localStorage.getItem("rellmState") || "{}"));
 
 /** Opens the app (a new browser context) with `account` signed in using `tokens`; returns the page and what it calls. */
-async function openApp(browser, account, tokens, { blockAccessToken = false, idleMs = 0 } = {}) {
+async function openApp(browser, account, tokens, { blockAccessToken = false, idleMs = 0, enabled = true, realName = "" } = {}) {
   const state = {
     accounts: [{
-      server: HOST, userId: account.userId, username: account.username, enabled: true, needsPassword: false, sortOrder: 0,
-      avatarMediaId: null, permissions: [], realName: "", mediaStorageBytesUsed: 0, mediaStorageLimitBytes: null,
+      server: HOST, userId: account.userId, username: account.username, enabled, needsPassword: false, sortOrder: 0,
+      avatarMediaId: null, permissions: [], realName, mediaStorageBytesUsed: 0, mediaStorageLimitBytes: null,
       refreshToken: { token: tokens.refresh, expiresAt: null },
       accessToken: { token: tokens.access, expiresAt: tokens.accessExpiresAtMs },
     }],
@@ -256,7 +256,52 @@ async function openSignedIn(browser, account, tokens, options = {}) {
     await context.close();
   }
 
-  // 8. Everything fine: nothing needs refreshing, nothing is flagged.
+  // 8. A *disabled* account still has sessions (it is just not in use): the page lists them, under its avatar, username and real name,
+  //    and the Accounts panel's link is there with or without accounts.
+  {
+    const name = `browser_disabled_${run}`;
+    const mine = await createAccountTokens(HOST, name);
+    const tokens = { refresh: mine.refresh.token, access: mine.access.token, accessExpiresAtMs: inAnHour };
+    const who = { userId: text(decode(mine.fields.get(3)[0]), 1), username: name };
+    await loginTokens(HOST, name, PASSWORD, undefined, { deviceName: "Rellm Flutter App (Android)" });
+    const named = await setRealName(HOST, mine.access.token, "Disabled Dana");
+    check("(the account's real name is set)", named.ok, `${named.status} ${named.statusMessage}`);
+    const { context, page } = await openApp(browser, who, tokens, { enabled: false, realName: "Disabled Dana" });
+    await page.goto(`${ELM_URL}/sessions`);
+    const rows = page.locator(".sessions-row");
+    await rows.first().waitFor({ timeout: 30000 }).catch(() => {});
+    check("a disabled account's sessions are listed too", (await rows.count()) === 2, `${await rows.count()} rows`);
+    check("...under its avatar (here the initial), username and real name, styled as on a profile",
+      (await page.locator(".sessions-account-title .profile-avatar").count()) === 1 && (await page.locator(".sessions-account-title .profile-username").textContent()) === name
+      && (await page.locator(".sessions-account-title .profile-real-name").textContent()) === "Disabled Dana");
+    check("...and says it is disabled", /disabled/.test(await page.locator(".sessions-account-server").textContent()));
+    check("a disabled account's session can still be renamed", await (async () => {
+      await rows.first().getByText("Rename", { exact: true }).click();
+      await rows.first().locator(".sessions-rename-input").fill("Parked laptop");
+      await rows.first().getByText("Save", { exact: true }).click();
+      await rows.first().locator(".sessions-device-name", { hasText: "Parked laptop" }).waitFor({ timeout: 15000 }).catch(() => {});
+      return (await listSessions(HOST, tokens.access)).sessions.some((s) => s.deviceName === "Parked laptop");
+    })());
+    await page.goto(`${ELM_URL}/posts`);
+    await page.locator(".accounts-menu-row button").first().click();
+    check("the panel's link shows with only a disabled account", (await page.locator(".accounts-manage-sessions-link").count()) === 1);
+    await context.close();
+
+    // No accounts at all: the link is still there, and the page says what to do.
+    const bare = await browser.newContext({ viewport: { width: 1200, height: 900 } });
+    const barePage = await bare.newPage();
+    await barePage.goto(`${ELM_URL}/posts`);
+    await barePage.waitForTimeout(3000);
+    await barePage.locator(".accounts-menu-row button").first().click();
+    await barePage.locator(".accounts-manage-sessions-link").waitFor({ timeout: 15000 }).catch(() => {});
+    check("the panel's link shows with no accounts at all", (await barePage.locator(".accounts-manage-sessions-link").count()) === 1);
+    await barePage.locator(".accounts-manage-sessions-link").click();
+    await barePage.waitForURL(/\/sessions$/, { timeout: 15000 }).catch(() => {});
+    check("...and the page then says to sign in", await barePage.getByText("Sign in to an account", { exact: false }).isVisible());
+    await bare.close();
+  }
+
+  // 9. Everything fine: nothing needs refreshing, nothing is flagged.
   {
     const { stored, calls } = await openSignedIn(browser, account, { ...good, accessExpiresAtMs: inAnHour });
     check("a good session stays signed in", stored && stored.needsPassword === false && stored.enabled === true);

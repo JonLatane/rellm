@@ -2351,7 +2351,10 @@ accountsList shared =
             AccountsPanel.combinedAccountItems shared.accounts
     in
     if List.isEmpty items then
-        div [ class "accounts-empty" ] [ text "No accounts yet." ]
+        div []
+            [ div [ class "accounts-empty" ] [ text "No accounts yet." ]
+            , manageSessionsLink shared
+            ]
 
     else
         let
@@ -2374,7 +2377,7 @@ accountsList shared =
             (List.indexedMap
                 (\index item -> ( AccountsPanel.combinedAccountItemKey item, combinedAccountItemRowFlip shared count mainCount index item ))
                 items
-                ++ manageSessionsLink shared
+                ++ [ ( "manage-sessions", manageSessionsLink shared ) ]
                 -- A fixed-position child, so it's out of the list's flow (see `UI.Drag.overlay`).
                 ++ (UI.Drag.overlay (Shared.AccountsPanelMsg << AccountsPanel.AccountDragMsg) UI.Flip.Vertical shared.accounts.accountDrag
                         |> List.map (Tuple.pair "drag-overlay")
@@ -2383,23 +2386,16 @@ accountsList shared =
 
 
 {-| The "Manage Sessions..." link at the foot of the (scrollable) accounts list, centered: to `/sessions`
-(`Pages.Sessions`), where each signed-in Rellm account's sessions -- the devices it is signed in on -- are listed, renamed
-and signed out. Only with a Rellm account signed in (enabled: a disabled one has no session to manage), and not while the
-list's rows are folded away for the Add Account/Server form. A keyed child like the rows, but not one of them (no
-`.flip-animated-item`), so it takes no part in their reorder animation.
+(`Pages.Sessions`), where each Rellm account's sessions -- the devices it is signed in on -- are listed, renamed and signed
+out. Always there, whatever the accounts' state: disabled ones still have sessions, and the page itself says what to do with
+none. A keyed child like the rows, but not one of them (no `.flip-animated-item`), so it takes no part in their reorder
+animation.
 -}
-manageSessionsLink : Shared.Model -> List ( String, Html Shared.Msg )
+manageSessionsLink : Shared.Model -> Html Shared.Msg
 manageSessionsLink shared =
-    if List.isEmpty (AccountsPanel.enabledAccounts shared.accounts) || accountsListFullyHidden shared then
-        []
-
-    else
-        [ ( "manage-sessions"
-          , div [ class "accounts-manage-sessions" ]
-                [ a [ class "accounts-manage-sessions-link", href (shared.basePath ++ Route.toHref Route.Sessions) ]
-                    [ text "Manage Sessions..." ]
-                ]
-          )
+    div [ class "accounts-manage-sessions" ]
+        [ a [ class "accounts-manage-sessions-link", href (shared.basePath ++ Route.toHref Route.Sessions) ]
+            [ text "Manage Sessions..." ]
         ]
 
 
