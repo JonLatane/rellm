@@ -4,6 +4,7 @@ module Components.Pages.SessionsPage exposing
     , deviceLabel
     , fromShared
     , init
+    , keepCurrent
     , orderedSessions
     , update
     , view
@@ -24,8 +25,9 @@ and so on; one the server couldn't make anything of shows as "Unnamed device" un
 Each account's sessions are a collapsible section, open to start with, animated like every other one in the app (see
 `accountView`). The Accounts panel's "Manage Sessions..." link (`UI.manageSessionsLink`) leads here.
 
-State is kept per account (`accountKey`), so an answer that lands after the account list has changed (signing in or
-out elsewhere) still goes to the right account's card, and one for an account that has gone is simply never shown.
+State is kept per account *and session* (`accountKey`), so an answer that lands after the account list has changed (signing
+in or out elsewhere) goes to the right card, and one for an account that has gone, or been signed in again, finds no card
+and is dropped; `fetchMissing` discards such cards and fetches the new session's.
 
 -}
 
@@ -111,11 +113,22 @@ type Msg
     | SharedMsgReceived Shared.Msg
 
 
-{-| Identifies an account's card: the server it signed in on, and its user there.
+{-| Identifies an account's card: the server it signed in on, its user there, and the refresh token -- the session -- it
+is signed in with. The last matters: signing out and back in to the same account (without leaving the page) is a *new*
+session, so a card showing the old session's list, with the old one marked "This device", must not be kept for it. A
+refresh token is renewed in place (same token, see `access_token.rs`), so this only changes when the sign-in does.
 -}
 accountKey : RellmAccount -> String
 accountKey account =
-    account.server ++ "/" ++ account.userId
+    account.server ++ "/" ++ account.userId ++ "/" ++ account.refreshToken.token
+
+
+{-| Drops the cards whose key isn't in `currentKeys` -- an account that has been removed or disabled, or signed in again
+under a new session (see `accountKey`). The latter's replacement is then fetched like any account the page hasn't seen.
+-}
+keepCurrent : List String -> Dict String v -> Dict String v
+keepCurrent currentKeys cards =
+    Dict.filter (\key _ -> List.member key currentKeys) cards
 
 
 {-| A session's id as a `Dict` key (an `Int64` isn't `comparable`).
@@ -136,25 +149,34 @@ init shared =
 
 
 {-| Starts loading every enabled account's sessions that isn't known to the page yet -- all of them at `init`, and
-whichever signed in (or whose server finished connecting) since on every message from `Shared`. A no-op for the rest.
+whichever signed in (or whose server finished connecting) since on every message from `Shared` -- while dropping the cards
+of accounts that have gone or been signed in again (`keepCurrent`). A no-op for the rest.
 An account whose server isn't connected yet waits: at startup the app only has placeholders for its servers, and a
 request made against one fails at once and for good (see `RellmServers.knownConnectedRellmServer`).
 -}
 fetchMissing : Shared.Model -> Model -> ( Model, Effect Msg )
 fetchMissing shared model =
     let
+        enabled : List RellmAccount
+        enabled =
+            AccountsPanel.enabledAccounts shared.accounts
+
+        kept : Dict String AccountSessions
+        kept =
+            keepCurrent (List.map accountKey enabled) model.accounts
+
         missing : List RellmAccount
         missing =
-            AccountsPanel.enabledAccounts shared.accounts
+            enabled
                 |> List.filter
                     (\account ->
-                        not (Dict.member (accountKey account) model.accounts)
+                        not (Dict.member (accountKey account) kept)
                             && (RellmServers.knownConnectedRellmServer shared.accounts.servers account.server /= Nothing)
                     )
     in
     ( { model
         | accounts =
-            List.foldl (\account -> Dict.insert (accountKey account) emptyAccountSessions) model.accounts missing
+            List.foldl (\account -> Dict.insert (accountKey account) emptyAccountSessions) kept missing
       }
     , Effect.batch (List.map (loadEffect shared) missing)
     )

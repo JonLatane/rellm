@@ -6,6 +6,7 @@ module SessionsPageTests exposing (suite)
 
 import Components.Pages.SessionsPage as SessionsPage
 import Components.Users.Username as Username
+import Dict
 import Expect
 import Proto.Rellm exposing (RefreshTokenMetadata, defaultRefreshTokenMetadata)
 import Protobuf.Types.Int64 as Int64
@@ -47,6 +48,19 @@ suite =
                         |> Expect.equal [ 2, 1 ]
             , test "copes with nothing" <|
                 \_ -> SessionsPage.orderedSessions [] |> Expect.equal []
+            ]
+        , describe "keepCurrent"
+            [ test "drops the cards of accounts that are gone, and of a session that has been replaced" <|
+                \_ ->
+                    Dict.fromList [ ( "host/1/old-token", "stale" ), ( "host/2/token", "kept" ), ( "host/3/token", "removed" ) ]
+                        |> SessionsPage.keepCurrent [ "host/1/new-token", "host/2/token" ]
+                        |> Dict.toList
+                        |> Expect.equal [ ( "host/2/token", "kept" ) ]
+            , test "keeps everything while nothing has changed" <|
+                \_ ->
+                    Dict.fromList [ ( "a", 1 ), ( "b", 2 ) ]
+                        |> SessionsPage.keepCurrent [ "b", "a" ]
+                        |> Expect.equal (Dict.fromList [ ( "a", 1 ), ( "b", 2 ) ])
             ]
         , describe "the /sessions route"
             [ test "is not available as a username" <|
