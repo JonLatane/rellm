@@ -3181,6 +3181,40 @@ mod code_guess_limit_spec {
     }
 
     #[test]
+    fn a_first_password_is_refused_as_too_many_attempts_when_every_contacts_budget_is_spent() {
+        let mut conn = test_conn();
+        conn.test_transaction::<_, tonic::Status, _>(|conn| {
+            setup(conn, &ALL_FEATURES);
+            let user = sign_in_method_spec::passwordless_phone_account(conn, "cg_all_spent");
+            let (base_url, _sms) = sms_mock();
+            let password = test_password();
+            let request = |code: Option<String>| ResetPasswordRequest {
+                user_id: None,
+                password: password.clone(),
+                current_password: None,
+                verification_code: code,
+            };
+            let asked = crate::rpcs::reset_password_at(Some(&base_url), request(None), &reload(conn, &user), None, conn).unwrap_err();
+            assert_eq!(asked.message(), "verification_required");
+            let phone = crate::logic::normalize_contact_value(crate::logic::ContactKind::Phone, PHONE).unwrap();
+            for _ in 0..10 {
+                crate::logic::auth_throttle::begin(
+                    conn,
+                    crate::logic::auth_throttle::AttemptKind::Code,
+                    &crate::logic::auth_throttle::contact_subject(&phone),
+                    None,
+                    None,
+                )
+                .unwrap();
+            }
+            let refused = crate::rpcs::reset_password_at(Some(&base_url), request(Some("000000".into())), &reload(conn, &user), None, conn).unwrap_err();
+            assert_eq!(refused.message(), "too_many_attempts");
+            assert!(!reload(conn, &user).has_password);
+            Ok(())
+        });
+    }
+
+    #[test]
     fn confirming_a_first_password_draws_on_the_same_budget_as_code_login() {
         let mut conn = test_conn();
         conn.test_transaction::<_, tonic::Status, _>(|conn| {
