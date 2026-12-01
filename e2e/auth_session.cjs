@@ -14,6 +14,7 @@
 //     tokens included, and only ever the caller's own;
 //   * every session is named for the device it signed in on -- what the client says, else described from the request's
 //     `User-Agent` ("Firefox 127 on Android 14") -- and can be renamed (the current one by default, another by id, but only your own);
+//     until it is, `AccessToken` keeps the name current (a browser or OS update), and once it has been, it doesn't;
 //   * five wrong passwords lock password login for that account -- even against the right one -- and a name nobody has is answered
 //     and limited exactly the same way;
 //   * a bad access token fails `invalid_auth_token` (the client's cue to refresh and retry) while a bad refresh token
@@ -223,6 +224,20 @@ async function deviceNames(host, run) {
   check(host, "...and changed nothing", (await nameOf(described)) === "Pixel in my pocket");
   const cleared = await updateRefreshToken(host, described.access.token, { deviceName: "   " });
   check(host, "an empty name clears it", cleared.ok && (await nameOf(described)) === undefined, describe(cleared));
+  // Until renamed by the user, the name follows the device: the next AccessToken says what it is now.
+  const updated = await loginTokens(host, username, PASSWORD, undefined, { userAgent: FIREFOX_ON_ANDROID });
+  const FIREFOX_128 = FIREFOX_ON_ANDROID.replaceAll("127", "128");
+  check(host, "(a fresh session is named from its browser)", (await nameOf(updated)) === "Firefox 127 on Android 14");
+  const refreshed = await accessTokenRpc(host, updated.refresh.token, { userAgent: FIREFOX_128 });
+  check(host, "an AccessToken request from an updated browser renames the session", refreshed.ok && (await nameOf({ access: refreshed.access })) === "Firefox 128 on Android 14", describe(refreshed));
+  const sentName = await accessTokenRpc(host, updated.refresh.token, { deviceName: " Rellm Tamagui App (Firefox 129 on Android 14) ", userAgent: FIREFOX_128 });
+  check(host, "...and a name the client sends wins over its User-Agent, tidied", sentName.ok && (await nameOf({ access: sentName.access })) === "Rellm Tamagui App (Firefox 129 on Android 14)");
+  const silent = await accessTokenRpc(host, updated.refresh.token, { userAgent: "curl/8.5.0" });
+  check(host, "...but one that says nothing doesn't un-name it", silent.ok && (await nameOf({ access: silent.access })) === "Rellm Tamagui App (Firefox 129 on Android 14)");
+  await updateRefreshToken(host, updated.access.token, { deviceName: "Jon's phone" });
+  const afterRename = await accessTokenRpc(host, updated.refresh.token, { userAgent: FIREFOX_ON_ANDROID.replaceAll("127", "130") });
+  check(host, "once the user renames the session, a refresh no longer changes its name", afterRename.ok && (await nameOf({ access: afterRename.access })) === "Jon's phone");
+
   const signedOut = await updateRefreshToken(host, "f".repeat(128), { deviceName: "Nope" });
   check(host, "renaming needs a signed-in session", !signedOut.ok && signedOut.status === UNAUTHENTICATED, describe(signedOut));
 }

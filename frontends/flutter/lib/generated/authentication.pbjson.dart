@@ -234,9 +234,11 @@ const AccessTokenRequest$json = {
   '2': [
     {'1': 'refresh_token', '3': 1, '4': 1, '5': 9, '10': 'refreshToken'},
     {'1': 'expires_at', '3': 2, '4': 1, '5': 11, '6': '.google.protobuf.Timestamp', '9': 0, '10': 'expiresAt', '17': true},
+    {'1': 'device_name', '3': 3, '4': 1, '5': 9, '9': 1, '10': 'deviceName', '17': true},
   ],
   '8': [
     {'1': '_expires_at'},
+    {'1': '_device_name'},
   ],
 };
 
@@ -244,7 +246,8 @@ const AccessTokenRequest$json = {
 final $typed_data.Uint8List accessTokenRequestDescriptor = $convert.base64Decode(
     'ChJBY2Nlc3NUb2tlblJlcXVlc3QSIwoNcmVmcmVzaF90b2tlbhgBIAEoCVIMcmVmcmVzaFRva2'
     'VuEj4KCmV4cGlyZXNfYXQYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wSABSCWV4'
-    'cGlyZXNBdIgBAUINCgtfZXhwaXJlc19hdA==');
+    'cGlyZXNBdIgBARIkCgtkZXZpY2VfbmFtZRgDIAEoCUgBUgpkZXZpY2VOYW1liAEBQg0KC19leH'
+    'BpcmVzX2F0Qg4KDF9kZXZpY2VfbmFtZQ==');
 
 @$core.Deprecated('Use accessTokenResponseDescriptor instead')
 const AccessTokenResponse$json = {

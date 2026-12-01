@@ -1460,6 +1460,7 @@ Request for a new access token using a refresh token.
 | ----- | ---- | ----- | ----------- |
 | refresh_token | [string](#string) |  | The refresh token to use to request a new access token. |
 | expires_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | Optional *requested* expiration time for the token. Server may ignore this. |
+| device_name | [string](#string) | optional | The name of the device now using this refresh token, so the session&#39;s name follows its device (e.g. a browser or OS that has updated): recorded, replacing the session&#39;s current `RefreshTokenMetadata.device_name`, unless the user has renamed the session themself (`UpdateRefreshToken`). See `RefreshTokenMetadata.device_name` for the rules. If unset, the server describes the device from the request&#39;s `User-Agent`, as for a login; if that says nothing either, the current name is left as it is. |
 
 
 
@@ -1658,7 +1659,7 @@ Does not include the token itself.
 | ----- | ---- | ----- | ----------- |
 | id | [uint64](#uint64) |  | The DB ID of the refresh token. Used when deleting the token or updating the device_name. |
 | expires_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | Expiration date of the refresh token. |
-| device_name | [string](#string) | optional | The device name the refresh token is on. Set when signing in (`device_name` on `CreateAccountRequest`/the login requests, or else derived from the request&#39;s `User-Agent`) and user-updateable (`UpdateRefreshToken`). Unset if the server could make nothing of the request or the user cleared it. At most 100 characters, with surrounding whitespace and control characters removed. |
+| device_name | [string](#string) | optional | The device name the refresh token is on. Set when signing in (`device_name` on `CreateAccountRequest`/the login requests, or else derived from the request&#39;s `User-Agent`), kept current by `AccessToken` (which takes a `device_name` too) until the user renames the session (`UpdateRefreshToken`), after which it stays as they set it. Unset if the server could make nothing of the request or the user cleared it. At most 100 characters, with surrounding whitespace and control characters removed. |
 | is_this_device | [bool](#bool) |  | Whether the refresh token is associated with the current device (based on what user is making the request). |
 | third_party | [bool](#bool) |  |  |
 | created_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | When the refresh token was created, i.e. when this device signed in. |

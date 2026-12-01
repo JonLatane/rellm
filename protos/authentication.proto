@@ -216,6 +216,11 @@ message AccessTokenRequest {
   string refresh_token = 1;
   // Optional *requested* expiration time for the token. Server may ignore this.
   optional google.protobuf.Timestamp expires_at = 2;
+  // The name of the device now using this refresh token, so the session's name follows its device (e.g. a browser or OS that has
+  // updated): recorded, replacing the session's current `RefreshTokenMetadata.device_name`, unless the user has renamed the session
+  // themself (`UpdateRefreshToken`). See `RefreshTokenMetadata.device_name` for the rules. If unset, the server describes the device from
+  // the request's `User-Agent`, as for a login; if that says nothing either, the current name is left as it is.
+  optional string device_name = 3;
 }
 
 // Returned when requesting access tokens.
@@ -264,7 +269,8 @@ message RefreshTokenMetadata {
   // Expiration date of the refresh token.
   optional google.protobuf.Timestamp expires_at = 2;
   // The device name the refresh token is on. Set when signing in (`device_name` on `CreateAccountRequest`/the login
-  // requests, or else derived from the request's `User-Agent`) and user-updateable (`UpdateRefreshToken`). Unset if the
+  // requests, or else derived from the request's `User-Agent`), kept current by `AccessToken` (which takes a `device_name` too)
+  // until the user renames the session (`UpdateRefreshToken`), after which it stays as they set it. Unset if the
   // server could make nothing of the request or the user cleared it. At most 100 characters, with surrounding whitespace
   // and control characters removed.
   optional string device_name = 3;

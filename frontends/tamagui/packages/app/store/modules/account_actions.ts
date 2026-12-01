@@ -4,8 +4,7 @@ import {
   createAsyncThunk
 } from "@reduxjs/toolkit";
 import 'react-native-get-random-values';
-import { Platform } from "react-native";
-import { tamaguiDeviceName } from "../../utils/device_name";
+import { currentDeviceName } from "../../utils/current_device_name";
 import { AccountOrServer, RellmAccount, RellmServer, getCredentialClient, getServerClient } from "..";
 export type SkipSelection = { skipSelection?: boolean; }
 export type CreateAccount = RellmServer & CreateAccountRequest & SkipSelection;
@@ -15,7 +14,7 @@ export const createAccount = createAsyncThunk<RellmAccount, CreateAccount>(
     const client = await getServerClient(createAccountRequest);
     const { refreshToken, accessToken, user } = await client.createAccount({
       ...createAccountRequest,
-      deviceName: getDeviceName()
+      deviceName: currentDeviceName()
     });
     // A server may answer with a `verificationChallenge` instead of tokens (SMS/email sign-up is
     // two-phase). This client only supports password sign-up, so that's an unfinished sign-up.
@@ -44,7 +43,7 @@ export const login = createAsyncThunk<RellmAccount, Login>(
         password: loginRequest.password,
         expiresAt: loginRequest.expiresAt,
         userId: loginRequest.userId,
-        deviceName: getDeviceName()
+        deviceName: currentDeviceName()
       }
     });
     if (!user || !refreshToken || !accessToken) {
@@ -58,14 +57,6 @@ export const login = createAsyncThunk<RellmAccount, Login>(
     };
   }
 );
-
-// What this session is called in the user's list of sessions on the server (`/sessions`): the app, and the browser/OS it runs in.
-const getDeviceName = () =>
-  tamaguiDeviceName({
-    os: Platform.OS,
-    version: Platform.Version,
-    userAgent: typeof navigator !== "undefined" ? navigator.userAgent : undefined,
-  });
 
 export type FederateAccounts = { account1: AccountOrServer, account2: AccountOrServer };
 export const federateAccounts: AsyncThunk<void, FederateAccounts, any> = createAsyncThunk<void, FederateAccounts>(

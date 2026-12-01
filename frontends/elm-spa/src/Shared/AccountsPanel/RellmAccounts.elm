@@ -694,7 +694,9 @@ refreshAccessToken :
     -> RellmAccount
     -> Task Grpc.Error ( RellmAccount, AccessTokenResponse )
 refreshAccessToken connection account =
-    Grpc.new Rellm.accessToken { refreshToken = account.refreshToken.token, expiresAt = Nothing }
+    -- No `deviceName`: the server describes this browser from the request's `User-Agent` and keeps the session's name current with
+    -- it (unless the user renamed it on /sessions), so a browser or OS update shows up there.
+    Grpc.new Rellm.accessToken { refreshToken = account.refreshToken.token, expiresAt = Nothing, deviceName = Nothing }
         |> Grpc.setHost (RellmServers.connectionUrl connection)
         |> Grpc.toTask
         |> Task.andThen

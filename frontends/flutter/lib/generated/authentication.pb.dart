@@ -1086,6 +1086,7 @@ class AccessTokenRequest extends $pb.GeneratedMessage {
   factory AccessTokenRequest({
     $core.String? refreshToken,
     $14.Timestamp? expiresAt,
+    $core.String? deviceName,
   }) {
     final $result = create();
     if (refreshToken != null) {
@@ -1093,6 +1094,9 @@ class AccessTokenRequest extends $pb.GeneratedMessage {
     }
     if (expiresAt != null) {
       $result.expiresAt = expiresAt;
+    }
+    if (deviceName != null) {
+      $result.deviceName = deviceName;
     }
     return $result;
   }
@@ -1103,6 +1107,7 @@ class AccessTokenRequest extends $pb.GeneratedMessage {
   static final $pb.BuilderInfo _i = $pb.BuilderInfo(_omitMessageNames ? '' : 'AccessTokenRequest', package: const $pb.PackageName(_omitMessageNames ? '' : 'rellm'), createEmptyInstance: create)
     ..aOS(1, _omitFieldNames ? '' : 'refreshToken')
     ..aOM<$14.Timestamp>(2, _omitFieldNames ? '' : 'expiresAt', subBuilder: $14.Timestamp.create)
+    ..aOS(3, _omitFieldNames ? '' : 'deviceName')
     ..hasRequiredFields = false
   ;
 
@@ -1148,6 +1153,19 @@ class AccessTokenRequest extends $pb.GeneratedMessage {
   void clearExpiresAt() => clearField(2);
   @$pb.TagNumber(2)
   $14.Timestamp ensureExpiresAt() => $_ensure(1);
+
+  /// The name of the device now using this refresh token, so the session's name follows its device (e.g. a browser or OS that has
+  /// updated): recorded, replacing the session's current `RefreshTokenMetadata.device_name`, unless the user has renamed the session
+  /// themself (`UpdateRefreshToken`). See `RefreshTokenMetadata.device_name` for the rules. If unset, the server describes the device from
+  /// the request's `User-Agent`, as for a login; if that says nothing either, the current name is left as it is.
+  @$pb.TagNumber(3)
+  $core.String get deviceName => $_getSZ(2);
+  @$pb.TagNumber(3)
+  set deviceName($core.String v) { $_setString(2, v); }
+  @$pb.TagNumber(3)
+  $core.bool hasDeviceName() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearDeviceName() => clearField(3);
 }
 
 /// Returned when requesting access tokens.
@@ -1466,7 +1484,8 @@ class RefreshTokenMetadata extends $pb.GeneratedMessage {
   $14.Timestamp ensureExpiresAt() => $_ensure(1);
 
   /// The device name the refresh token is on. Set when signing in (`device_name` on `CreateAccountRequest`/the login
-  /// requests, or else derived from the request's `User-Agent`) and user-updateable (`UpdateRefreshToken`). Unset if the
+  /// requests, or else derived from the request's `User-Agent`), kept current by `AccessToken` (which takes a `device_name` too)
+  /// until the user renames the session (`UpdateRefreshToken`), after which it stays as they set it. Unset if the
   /// server could make nothing of the request or the user cleared it. At most 100 characters, with surrounding whitespace
   /// and control characters removed.
   @$pb.TagNumber(3)

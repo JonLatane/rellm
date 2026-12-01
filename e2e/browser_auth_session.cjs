@@ -198,13 +198,31 @@ async function openSignedIn(browser, account, tokens, options = {}) {
     const phone = await loginTokens(HOST, name, PASSWORD, undefined, { deviceName: "Rellm Flutter App on Android" });
     const laptop = await loginTokens(HOST, name, PASSWORD, undefined, { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15" });
     const { context, page } = await openApp(browser, who, tokens);
-    await page.goto(`${ELM_URL}/sessions`);
+    // The Accounts panel links to the page (centered, at the foot of the account list), and following it opens the page and closes the panel.
+    await page.goto(`${ELM_URL}/posts`);
+    await page.locator(".accounts-menu-row button").first().click();
+    const manage = page.locator(".accounts-manage-sessions-link");
+    await manage.waitFor({ timeout: 15000 }).catch(() => {});
+    check("the Accounts panel has a 'Manage Sessions...' link while signed in", (await manage.count()) === 1 && (await manage.textContent()) === "Manage Sessions...");
+    await manage.click();
+    await page.waitForURL(/\/sessions$/, { timeout: 15000 }).catch(() => {});
+    check("...which leads to the sessions page", /\/sessions$/.test(page.url()));
     const rows = page.locator(".sessions-row");
     await rows.first().waitFor({ timeout: 30000 }).catch(() => {});
     check("the sessions page lists each signed-in device", (await rows.count()) === 3, `${await rows.count()} rows`);
     const shown = await rows.locator(".sessions-device-name").allTextContents();
     check("...each by the name it signed in with (a client's own, else described from the browser)", shown.includes("Rellm Flutter App on Android") && shown.includes("Safari 17 on macOS"), shown.join(" | "));
     check("...this one first and marked, with no way to sign itself out here", (await rows.first().locator(".sessions-this-device").count()) === 1 && (await rows.first().getByText("Sign Out", { exact: true }).count()) === 0);
+
+    // The account's section is open to start with, and collapses and reopens (animated: the body stays in the page).
+    const section = page.locator(".sessions-account .expandable-section-content").first();
+    check("the account's sessions section starts open", (await section.getAttribute("class")).includes("is-open"));
+    await page.locator(".sessions-account .expandable-section-title").first().click();
+    await page.waitForFunction(() => document.querySelector(".sessions-account .expandable-section-content.is-closed"), null, { timeout: 5000 }).catch(() => {});
+    check("clicking its header collapses it (the rows stay in the page, for the animation)", (await section.getAttribute("class")).includes("is-closed") && (await rows.count()) === 3);
+    await page.locator(".sessions-account .expandable-section-title").first().click();
+    await page.waitForFunction(() => document.querySelector(".sessions-account .expandable-section-content.is-open"), null, { timeout: 5000 }).catch(() => {});
+    check("...and clicking it again reopens it", (await section.getAttribute("class")).includes("is-open"));
 
     // Rename this device in the page.
     await rows.first().getByText("Rename", { exact: true }).click();

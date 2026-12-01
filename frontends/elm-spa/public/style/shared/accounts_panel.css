@@ -792,6 +792,20 @@
   width: 0px;
 }
 
+/* "Manage Sessions..." (`UI.manageSessionsLink`): the last child of the scrollable `.accounts-list`, centered. */
+.accounts-manage-sessions {
+  display: flex;
+  justify-content: center;
+  padding: 0.5rem 0 0.25rem;
+}
+
+.accounts-manage-sessions-link {
+  font-size: 0.85rem;
+  color: var(--muted);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 .accounts-empty {
   color: var(--muted);
   font-size: 0.9rem;

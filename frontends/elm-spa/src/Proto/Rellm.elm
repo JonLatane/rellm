@@ -4098,7 +4098,7 @@ type alias AccessTokenResponse =
 {-| The field numbers for the fields of `AccessTokenRequest`. This is mostly useful for internals, like documentation generation.
 
 -}
-fieldNumbersAccessTokenRequest : { refreshToken : Int, expiresAt : Int }
+fieldNumbersAccessTokenRequest : { refreshToken : Int, expiresAt : Int, deviceName : Int }
 fieldNumbersAccessTokenRequest =
     Proto.Rellm.Internals_.fieldNumbersProto__Rellm__AccessTokenRequest
 

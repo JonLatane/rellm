@@ -2718,6 +2718,12 @@ directory</a> is (<code>{name}</code> denotes a
           <td>optional</td>
           <td>Optional <em>requested</em> expiration time for the token. Server may ignore this.</td>
         </tr>
+        <tr>
+          <td>device_name</td>
+          <td><a href="#string">string</a></td>
+          <td>optional</td>
+          <td>The name of the device now using this refresh token, so the session's name follows its device (e.g. a browser or OS that has updated): recorded, replacing the session's current <code>RefreshTokenMetadata.device_name</code>, unless the user has renamed the session themself (<code>UpdateRefreshToken</code>). See <code>RefreshTokenMetadata.device_name</code> for the rules. If unset, the server describes the device from the request's <code>User-Agent</code>, as for a login; if that says nothing either, the current name is left as it is.</td>
+        </tr>
       </tbody>
     </table>
     <p><a name="rellm-AccessTokenResponse"></a></p>
@@ -3093,7 +3099,7 @@ directory</a> is (<code>{name}</code> denotes a
           <td>device_name</td>
           <td><a href="#string">string</a></td>
           <td>optional</td>
-          <td>The device name the refresh token is on. Set when signing in (<code>device_name</code> on <code>CreateAccountRequest</code>/the login requests, or else derived from the request's <code>User-Agent</code>) and user-updateable (<code>UpdateRefreshToken</code>). Unset if the server could make nothing of the request or the user cleared it. At most 100 characters, with surrounding whitespace and control characters removed.</td>
+          <td>The device name the refresh token is on. Set when signing in (<code>device_name</code> on <code>CreateAccountRequest</code>/the login requests, or else derived from the request's <code>User-Agent</code>), kept current by <code>AccessToken</code> (which takes a <code>device_name</code> too) until the user renames the session (<code>UpdateRefreshToken</code>), after which it stays as they set it. Unset if the server could make nothing of the request or the user cleared it. At most 100 characters, with surrounding whitespace and control characters removed.</td>
         </tr>
         <tr>
           <td>is_this_device</td>

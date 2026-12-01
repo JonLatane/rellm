@@ -609,6 +609,7 @@ diesel::table! {
         expires_at -> Nullable<Timestamp>,
         device_name -> Nullable<Varchar>,
         third_party -> Bool,
+        device_name_customized -> Bool,
     }
 }
 

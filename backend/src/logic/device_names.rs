@@ -87,6 +87,15 @@ pub fn default_login_device_name(request: &mut LoginRequest, user_agent: Option<
     }
 }
 
+/// Gives an `AccessTokenRequest` that names no device one described from `user_agent` (see `describe_user_agent`). `AccessToken` uses
+/// the name to keep an un-renamed session's current (see `rpcs::access_token`), so one the server can make nothing of stays `None` and
+/// changes nothing.
+pub fn default_access_token_device_name(request: &mut AccessTokenRequest, user_agent: Option<&str>) {
+    if needs_default(&request.device_name) {
+        request.device_name = user_agent.and_then(describe_user_agent);
+    }
+}
+
 /// Gives a `CreateAccountRequest` that names no device one described from `user_agent` (see `describe_user_agent`).
 pub fn default_create_account_device_name(request: &mut CreateAccountRequest, user_agent: Option<&str>) {
     if needs_default(&request.device_name) {
@@ -298,6 +307,13 @@ mod tests {
         let mut no_browser = login(None);
         default_login_device_name(&mut no_browser, Some("curl/8.5.0"));
         assert_eq!(name_of(&no_browser), None);
+
+        let mut refresh = AccessTokenRequest::default();
+        default_access_token_device_name(&mut refresh, Some(CHROME));
+        assert_eq!(refresh.device_name.as_deref(), Some("Chrome 126 on Windows"));
+        let mut refresh_without_browser = AccessTokenRequest::default();
+        default_access_token_device_name(&mut refresh_without_browser, Some("curl/8.5.0"));
+        assert_eq!(refresh_without_browser.device_name, None);
 
         let mut create = CreateAccountRequest::default();
         default_create_account_device_name(&mut create, Some(CHROME));

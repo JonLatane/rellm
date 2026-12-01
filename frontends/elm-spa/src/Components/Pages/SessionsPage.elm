@@ -21,6 +21,9 @@ itself (the server describes it from the request's `User-Agent`, see `logic/devi
 for the Tamagui and Flutter apps -- so a list of them reads "Firefox 127 on Android 14", "Rellm Tamagui App ...",
 and so on; one the server couldn't make anything of shows as "Unnamed device" until renamed.
 
+Each account's sessions are a collapsible section, open to start with, animated like every other one in the app (see
+`accountView`). The Accounts panel's "Manage Sessions..." link (`UI.manageSessionsLink`) leads here.
+
 State is kept per account (`accountKey`), so an answer that lands after the account list has changed (signing in or
 out elsewhere) still goes to the right account's card, and one for an account that has gone is simply never shown.
 
@@ -42,6 +45,7 @@ import Shared.AccountsPanel.RellmAccounts exposing (RellmAccount)
 import Shared.AccountsPanel.RellmServers as RellmServers
 import Shared.Conversions exposing (int64ToInt, timestampToPosix)
 import Shared.Time as SharedTime
+import UI.Classes exposing (classes, openClosedClass)
 import Task
 
 
@@ -64,6 +68,9 @@ type alias Model =
 -}
 type alias AccountSessions =
     { load : Load
+
+    -- The account's section is open (it starts open: the page is for looking at these).
+    , expanded : Bool
 
     -- Open rename forms, by session id (`sessionKey`).
     , renames : Dict String Rename
@@ -92,6 +99,7 @@ type alias Rename =
 type Msg
     = GotSessions String (Result Grpc.Error ( Maybe AccountsPanel.Msg, List RefreshTokenMetadata ))
     | RetryClicked String
+    | SectionToggled String
     | RenameClicked String RefreshTokenMetadata
     | RenameInputChanged String Int64 String
     | RenameCancelled String Int64
@@ -119,7 +127,7 @@ sessionKey id =
 
 emptyAccountSessions : AccountSessions
 emptyAccountSessions =
-    { load = Loading, renames = Dict.empty, signingOut = False, error = Nothing }
+    { load = Loading, expanded = True, renames = Dict.empty, signingOut = False, error = Nothing }
 
 
 init : Shared.Model -> ( Model, Effect Msg )
@@ -224,6 +232,9 @@ update shared msg model =
 
                 Nothing ->
                     ( model, Effect.none )
+
+        SectionToggled key ->
+            ( updateAccount key (\card -> { card | expanded = not card.expanded }) model, Effect.none )
 
         RenameClicked key session ->
             ( updateAccount key
@@ -403,25 +414,39 @@ view shared model =
                     [ p [ class "sessions-empty" ] [ text "Sign in to an account to see its sessions." ] ]
 
                 else
-                    List.map (accountView shared (List.length accounts > 1) model) accounts
+                    List.map (accountView shared model) accounts
                )
         )
 
 
-accountView : Shared.Model -> Bool -> Model -> RellmAccount -> Html Msg
-accountView shared showAccountName model account =
+{-| One account's section: a header (its username and server, with the open/closed arrow) that toggles its list of sessions.
+Open to start with. The body is always in the DOM and opens/closes with the same `grid-template-rows` 0fr/1fr transition every
+other collapsible section uses (`expandable-section-*` in profiles.css, see `Components.Pages.UserProfilePage`'s
+`expandableProfileSection`), rather than appearing and disappearing outright.
+-}
+accountView : Shared.Model -> Model -> RellmAccount -> Html Msg
+accountView shared model account =
     let
         key : String
         key =
             accountKey account
+
+        maybeCard : Maybe AccountSessions
+        maybeCard =
+            Dict.get key model.accounts
+
+        expanded : Bool
+        expanded =
+            maybeCard |> Maybe.map .expanded |> Maybe.withDefault True
     in
     div [ class "sessions-account" ]
-        (if showAccountName then
-            h2 [ class "section-title sessions-account-name" ] [ text (account.username ++ " on " ++ account.server) ] :: accountBody shared key (Dict.get key model.accounts)
-
-         else
-            accountBody shared key (Dict.get key model.accounts)
-        )
+        [ h2 [ classes [ "section-title", "expandable-section-title" ], onClick (SectionToggled key) ]
+            [ span [ classes [ "expandable-section-arrow", openClosedClass expanded ] ] [ text "▼" ]
+            , text (account.username ++ " on " ++ account.server)
+            ]
+        , div [ classes [ "expandable-section-content", openClosedClass expanded, "border-color-primary-anchor-50" ] ]
+            [ div [ class "expandable-section-content-inner" ] (accountBody shared key maybeCard) ]
+        ]
 
 
 accountBody : Shared.Model -> String -> Maybe AccountSessions -> List (Html Msg)

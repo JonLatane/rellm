@@ -39,7 +39,11 @@ pub fn update_refresh_token(
                     .or(user_refresh_tokens::expires_at.gt(diesel::dsl::now.nullable())),
             ),
     )
-    .set(user_refresh_tokens::device_name.eq(device_name))
+    // From now on the name is theirs: `AccessToken` stops keeping it current (an empty name is a choice too).
+    .set((
+        user_refresh_tokens::device_name.eq(device_name),
+        user_refresh_tokens::device_name_customized.eq(true),
+    ))
     .returning((
         user_refresh_tokens::id,
         user_refresh_tokens::expires_at,

@@ -37,6 +37,7 @@ fn refresh(conn: &mut Conn, refresh_token: &str) -> Result<AccessTokenResponse, 
         AccessTokenRequest {
             refresh_token: refresh_token.to_string(),
             expires_at: None,
+            device_name: None,
         },
         conn,
     )
@@ -411,6 +412,89 @@ fn the_current_session_is_renamed_by_default_and_the_list_shows_it() {
         // An empty name clears it again.
         assert_eq!(rename_session(conn, &user, Some(here_id), None, "   ").unwrap().device_name, None);
         assert_eq!(listed_device_name(conn, &user, here_id), None);
+        Ok(())
+    });
+}
+
+/// `AccessToken` as a client that now says what device it is.
+fn refresh_as(conn: &mut Conn, refresh_token: &str, device_name: Option<&str>) -> Result<AccessTokenResponse, Status> {
+    access_token(
+        AccessTokenRequest {
+            refresh_token: refresh_token.to_string(),
+            expires_at: None,
+            device_name: device_name.map(str::to_string),
+        },
+        conn,
+    )
+}
+
+#[test]
+fn getting_an_access_token_keeps_the_device_name_current() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let user = create_user(conn, "refresh_names_device");
+        let tokens = generate_refresh_and_access_token(user.id, conn, &None, Some("Safari 17 on iOS 17"));
+        let refresh_token = tokens.refresh_token.as_ref().unwrap().token.clone();
+        let id = refresh_token_id(conn, &refresh_token);
+
+        // The device updated: the next refresh says so, and the session's name follows.
+        refresh_as(conn, &refresh_token, Some("Safari 18 on iOS 18"))?;
+        assert_eq!(listed_device_name(conn, &user, id).as_deref(), Some("Safari 18 on iOS 18"));
+        // Saying the same thing again, or nothing at all, changes nothing -- a client that can't say never un-names its session.
+        refresh_as(conn, &refresh_token, Some("Safari 18 on iOS 18"))?;
+        refresh_as(conn, &refresh_token, None)?;
+        refresh_as(conn, &refresh_token, Some("   "))?;
+        assert_eq!(listed_device_name(conn, &user, id).as_deref(), Some("Safari 18 on iOS 18"));
+        // A session that started with no name is named by the first refresh that has one.
+        let unnamed = generate_refresh_and_access_token(user.id, conn, &None, None);
+        let unnamed_id = refresh_token_id(conn, &unnamed.refresh_token.as_ref().unwrap().token);
+        assert_eq!(listed_device_name(conn, &user, unnamed_id), None);
+        refresh_as(conn, &unnamed.refresh_token.as_ref().unwrap().token, Some("  Firefox 128 on Linux "))?;
+        assert_eq!(listed_device_name(conn, &user, unnamed_id).as_deref(), Some("Firefox 128 on Linux"));
+        Ok(())
+    });
+}
+
+#[test]
+fn a_name_the_user_chose_is_not_overwritten_by_a_refresh() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let user = create_user(conn, "refresh_keeps_chosen_name");
+        let tokens = generate_refresh_and_access_token(user.id, conn, &None, Some("Safari 17 on iOS 17"));
+        let refresh_token = tokens.refresh_token.as_ref().unwrap().token.clone();
+        let id = refresh_token_id(conn, &refresh_token);
+
+        rename_session(conn, &user, Some(id), None, "Jon's phone")?;
+        refresh_as(conn, &refresh_token, Some("Safari 18 on iOS 18"))?;
+        assert_eq!(listed_device_name(conn, &user, id).as_deref(), Some("Jon's phone"));
+
+        // Clearing the name is a choice too: the session stays unnamed rather than being named again.
+        rename_session(conn, &user, Some(id), None, "")?;
+        refresh_as(conn, &refresh_token, Some("Safari 18 on iOS 18"))?;
+        assert_eq!(listed_device_name(conn, &user, id), None);
+
+        // Only that session: another of the same user's still follows its device.
+        let other = generate_refresh_and_access_token(user.id, conn, &None, Some("Chrome 126 on Windows"));
+        let other_id = refresh_token_id(conn, &other.refresh_token.as_ref().unwrap().token);
+        refresh_as(conn, &other.refresh_token.as_ref().unwrap().token, Some("Chrome 127 on Windows"))?;
+        assert_eq!(listed_device_name(conn, &user, other_id).as_deref(), Some("Chrome 127 on Windows"));
+        Ok(())
+    });
+}
+
+#[test]
+fn a_refresh_that_is_refused_changes_no_name() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let user = create_user(conn, "refresh_refused_names_nothing");
+        let tokens = generate_refresh_and_access_token(user.id, conn, &None, Some("Before"));
+        let refresh_token = tokens.refresh_token.as_ref().unwrap().token.clone();
+        let id = refresh_token_id(conn, &refresh_token);
+        set_refresh_expiry(conn, &refresh_token, Some(SystemTime::now() - Duration::from_secs(5)));
+
+        assert_eq!(refresh_as(conn, &refresh_token, Some("After")).unwrap_err().message(), "not_authorized");
+        let name: Option<String> = user_refresh_tokens::table.find(id).select(user_refresh_tokens::device_name).first(conn).unwrap();
+        assert_eq!(name.as_deref(), Some("Before"), "an expired token can't be used to rename its session");
         Ok(())
     });
 }

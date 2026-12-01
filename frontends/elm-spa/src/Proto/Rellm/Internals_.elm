@@ -6010,9 +6010,9 @@ type alias Proto__Rellm__AccessTokenResponse =
 {-| The field numbers for the fields of `Proto__Rellm__AccessTokenRequest`. This is mostly useful for internals, like documentation generation.
 
 -}
-fieldNumbersProto__Rellm__AccessTokenRequest : { refreshToken : Int, expiresAt : Int }
+fieldNumbersProto__Rellm__AccessTokenRequest : { refreshToken : Int, expiresAt : Int, deviceName : Int }
 fieldNumbersProto__Rellm__AccessTokenRequest =
-    { refreshToken = 1, expiresAt = 2 }
+    { refreshToken = 1, expiresAt = 2, deviceName = 3 }
 
 
 {-| Default for Proto__Rellm__AccessTokenRequest. Should only be used for 'required' decoders as an initial value.
@@ -6020,7 +6020,7 @@ fieldNumbersProto__Rellm__AccessTokenRequest =
 -}
 defaultProto__Rellm__AccessTokenRequest : Proto__Rellm__AccessTokenRequest
 defaultProto__Rellm__AccessTokenRequest =
-    { refreshToken = "", expiresAt = Nothing }
+    { refreshToken = "", expiresAt = Nothing, deviceName = Nothing }
 
 
 {-| Declares how to decode a `Proto__Rellm__AccessTokenRequest` from Bytes. To actually perform the conversion from Bytes, you need to use Protobuf.Decode.decode from eriktim/elm-protocol-buffers.
@@ -6035,6 +6035,7 @@ decodeProto__Rellm__AccessTokenRequest =
             2
             (Protobuf.Decode.map Just Proto.Google.Protobuf.Internals_.decodeProto__Google__Protobuf__Timestamp)
             (\a r -> { r | expiresAt = a })
+        , Protobuf.Decode.optional 3 (Protobuf.Decode.map Just Protobuf.Decode.string) (\a r -> { r | deviceName = a })
         ]
 
 
@@ -6051,6 +6052,7 @@ encodeProto__Rellm__AccessTokenRequest value =
             )
                 value.expiresAt
           )
+        , ( 3, (Maybe.map Protobuf.Encode.string >> Maybe.withDefault Protobuf.Encode.none) value.deviceName )
         ]
 
 
@@ -6058,7 +6060,10 @@ encodeProto__Rellm__AccessTokenRequest value =
 
 -}
 type alias Proto__Rellm__AccessTokenRequest =
-    { refreshToken : String, expiresAt : Maybe Proto.Google.Protobuf.Internals_.Proto__Google__Protobuf__Timestamp }
+    { refreshToken : String
+    , expiresAt : Maybe Proto.Google.Protobuf.Internals_.Proto__Google__Protobuf__Timestamp
+    , deviceName : Maybe String
+    }
 
 
 {-| The field numbers for the fields of `Proto__Rellm__ExpirableToken`. This is mostly useful for internals, like documentation generation.

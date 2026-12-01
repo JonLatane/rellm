@@ -348,7 +348,12 @@ impl Rellm for RellmService {
         &self,
         request: Request<AccessTokenRequest>,
     ) -> Result<Response<AccessTokenResponse>, Status> {
-        auth_rpc!(self, rpcs::access_token, request)
+        auth_rpc_naming_device!(
+            self,
+            rpcs::access_token,
+            crate::logic::device_names::default_access_token_device_name,
+            request
+        )
     }
 
     async fn reset_password(

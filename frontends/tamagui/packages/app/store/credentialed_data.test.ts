@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('./store', () => ({ store: { dispatch: mocks.dispatch, getState: () => mocks.state } }));
 vi.mock('@rellm/ui', () => ({ useDebounceValue: vi.fn() }));
 vi.mock('react-native-get-random-values', () => ({}));
+vi.mock('react-native', () => ({ Platform: { OS: 'web', Version: 0 } }));
 vi.mock('.', () => ({
   accountID: (account: any) => `${account.user.id}@${account.server.host}`,
   serverID: (server: any) => server.host,
@@ -69,7 +70,7 @@ describe('getCredentialClient', () => {
     mocks.client.accessToken.mockResolvedValue(newTokens());
 
     const client = await getCredentialClient({ account, server });
-    expect(mocks.client.accessToken).toHaveBeenCalledWith({ refreshToken: 'refresh-1' });
+    expect(mocks.client.accessToken).toHaveBeenCalledWith({ refreshToken: 'refresh-1', deviceName: expect.stringContaining('Rellm Tamagui App') });
     expect(authorizationOf(client)).toBe('access-new');
 
     await settle();

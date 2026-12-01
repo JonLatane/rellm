@@ -108,7 +108,8 @@ async function loginTokens(host, username, password = PASSWORD, expiresAtSecs, {
   return tokensOf(await call(host, "Login", bytesField(1, request), undefined, userAgent ? { "user-agent": userAgent } : {}));
 }
 /** `AccessToken` (refresh_token = 1): `refresh` is set only when the server sent a replacement refresh token. */
-const accessTokenRpc = async (host, refreshToken) => tokensOf(await call(host, "AccessToken", str(1, refreshToken)));
+const accessTokenRpc = async (host, refreshToken, { deviceName, userAgent } = {}) =>
+  tokensOf(await call(host, "AccessToken", Buffer.concat([str(1, refreshToken), ...(deviceName === undefined ? [] : [str(3, deviceName)])]), undefined, userAgent ? { "user-agent": userAgent } : {})); // device_name = 3
 /** `ResetPassword` (password = 3, current_password = 4; no user_id = the caller's own) with an access token. */
 const resetPassword = (host, accessToken, password, currentPassword) =>
   call(host, "ResetPassword", Buffer.concat([str(3, password), ...(currentPassword === undefined ? [] : [str(4, currentPassword)])]), accessToken);

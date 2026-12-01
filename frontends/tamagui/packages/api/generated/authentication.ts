@@ -302,7 +302,16 @@ export interface AccessTokenRequest {
   /** The refresh token to use to request a new access token. */
   refreshToken: string;
   /** Optional *requested* expiration time for the token. Server may ignore this. */
-  expiresAt?: string | undefined;
+  expiresAt?:
+    | string
+    | undefined;
+  /**
+   * The name of the device now using this refresh token, so the session's name follows its device (e.g. a browser or OS that has
+   * updated): recorded, replacing the session's current `RefreshTokenMetadata.device_name`, unless the user has renamed the session
+   * themself (`UpdateRefreshToken`). See `RefreshTokenMetadata.device_name` for the rules. If unset, the server describes the device from
+   * the request's `User-Agent`, as for a login; if that says nothing either, the current name is left as it is.
+   */
+  deviceName?: string | undefined;
 }
 
 /** Returned when requesting access tokens. */
@@ -368,7 +377,8 @@ export interface RefreshTokenMetadata {
     | undefined;
   /**
    * The device name the refresh token is on. Set when signing in (`device_name` on `CreateAccountRequest`/the login
-   * requests, or else derived from the request's `User-Agent`) and user-updateable (`UpdateRefreshToken`). Unset if the
+   * requests, or else derived from the request's `User-Agent`), kept current by `AccessToken` (which takes a `device_name` too)
+   * until the user renames the session (`UpdateRefreshToken`), after which it stays as they set it. Unset if the
    * server could make nothing of the request or the user cleared it. At most 100 characters, with surrounding whitespace
    * and control characters removed.
    */
@@ -1506,7 +1516,7 @@ export const ExpirableToken: MessageFns<ExpirableToken> = {
 };
 
 function createBaseAccessTokenRequest(): AccessTokenRequest {
-  return { refreshToken: "", expiresAt: undefined };
+  return { refreshToken: "", expiresAt: undefined, deviceName: undefined };
 }
 
 export const AccessTokenRequest: MessageFns<AccessTokenRequest> = {
@@ -1516,6 +1526,9 @@ export const AccessTokenRequest: MessageFns<AccessTokenRequest> = {
     }
     if (message.expiresAt !== undefined) {
       Timestamp.encode(toTimestamp(message.expiresAt), writer.uint32(18).fork()).join();
+    }
+    if (message.deviceName !== undefined) {
+      writer.uint32(26).string(message.deviceName);
     }
     return writer;
   },
@@ -1543,6 +1556,14 @@ export const AccessTokenRequest: MessageFns<AccessTokenRequest> = {
           message.expiresAt = fromTimestamp(Timestamp.decode(reader, reader.uint32()));
           continue;
         }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.deviceName = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -1556,6 +1577,7 @@ export const AccessTokenRequest: MessageFns<AccessTokenRequest> = {
     return {
       refreshToken: isSet(object.refreshToken) ? globalThis.String(object.refreshToken) : "",
       expiresAt: isSet(object.expiresAt) ? globalThis.String(object.expiresAt) : undefined,
+      deviceName: isSet(object.deviceName) ? globalThis.String(object.deviceName) : undefined,
     };
   },
 
@@ -1567,6 +1589,9 @@ export const AccessTokenRequest: MessageFns<AccessTokenRequest> = {
     if (message.expiresAt !== undefined) {
       obj.expiresAt = message.expiresAt;
     }
+    if (message.deviceName !== undefined) {
+      obj.deviceName = message.deviceName;
+    }
     return obj;
   },
 
@@ -1577,6 +1602,7 @@ export const AccessTokenRequest: MessageFns<AccessTokenRequest> = {
     const message = createBaseAccessTokenRequest();
     message.refreshToken = object.refreshToken ?? "";
     message.expiresAt = object.expiresAt ?? undefined;
+    message.deviceName = object.deviceName ?? undefined;
     return message;
   },
 };
