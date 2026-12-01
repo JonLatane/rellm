@@ -60,6 +60,30 @@ macro_rules! auth_rpc {
     }};
 }
 
+/// Like `authenticated_rpc!`, but also resolves the session making the call -- the refresh token its
+/// access token was minted from -- and hands `$rpc` its id (as `Some`, always: the user and the session
+/// come from one lookup, see `auth::get_auth_user_and_session`, so there is no request that has a user but
+/// "no session" and so skips what depends on one) after the user: for RPCs that act on "this session" or
+/// "every session but this one", or that trust a contact method only if it predates the session.
+macro_rules! session_rpc {
+    ($self: expr, $rpc:expr, $request:expr) => {{
+        let mut conn = get_connection(&$self.pool)?;
+        let (user, session) = auth::get_auth_user_and_session(&$request, &mut conn)?.ok_or(Status::new(
+            Code::Unauthenticated,
+            "authentication_required",
+        ))?;
+        let inner = $request.into_inner();
+        let result = $rpc(inner, &user, Some(session), &mut conn);
+        log::info!(
+            "Authenticated RPC: {} user_id={} {}",
+            stringify!($rpc),
+            user.id,
+            rpc_outcome(&result)
+        );
+        result.map(Response::new)
+    }};
+}
+
 /// Like `unauthenticated_rpc!`, but also resolves whether the request addressed a Rellm Subdomain
 /// (`jon.bullcity.social`, via the `RequestHost` extension `servers::tonic::RequestHostLayer` adds) and hands
 /// `$rpc` that `Option<SubdomainContext>` -- see `rpcs::subdomain_rpcs`.
@@ -304,7 +328,21 @@ impl Rellm for RellmService {
         &self,
         request: Request<ResetPasswordRequest>,
     ) -> Result<Response<()>, Status> {
-        authenticated_rpc!(self, rpcs::reset_password, request)
+        session_rpc!(self, rpcs::reset_password_keeping_session, request)
+    }
+
+    async fn get_current_user_refresh_tokens(
+        &self,
+        request: Request<()>,
+    ) -> Result<Response<UserRefreshTokensResponse>, Status> {
+        session_rpc!(self, rpcs::get_current_user_refresh_tokens, request)
+    }
+
+    async fn delete_refresh_token(
+        &self,
+        request: Request<DeleteRefreshTokenRequest>,
+    ) -> Result<Response<()>, Status> {
+        session_rpc!(self, rpcs::delete_refresh_token, request)
     }
 
     async fn get_current_user(&self, request: Request<()>) -> Result<Response<User>, Status> {
@@ -312,7 +350,7 @@ impl Rellm for RellmService {
     }
 
     async fn update_user(&self, request: Request<User>) -> Result<Response<User>, Status> {
-        authenticated_rpc!(self, rpcs::update_user, request)
+        session_rpc!(self, rpcs::update_user_for_session, request)
     }
 
     async fn save_subdomain_settings(

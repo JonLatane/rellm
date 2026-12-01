@@ -292,9 +292,9 @@ export interface AccessTokenRequest {
 /** Returned when requesting access tokens. */
 export interface AccessTokenResponse {
   /**
-   * If a refresh token is returned, it should be stored. Old refresh tokens may expire *before*
-   * their indicated expiration.
-   * See: https://auth0.com/docs/secure/tokens/refresh-tokens/refresh-token-rotation
+   * If a refresh token is returned, it should be stored: it is the *same* token that was sent, with a new, later
+   * expiration -- a refresh token with an expiration that is nearing it is renewed when used (a sliding expiry), so one used
+   * regularly never lapses. A refresh token that never expires (the default) is never returned here.
    */
   refreshToken?:
     | ExpirableToken
@@ -311,6 +311,26 @@ export interface ResetPasswordRequest {
     | undefined;
   /** The new password to set. */
   password: string;
+  /**
+   * The user's *current* password. Required when resetting one's own password on an account that has one -- it proves the
+   * person asking is the account's owner and not merely someone holding a copy of an access token (which also authorizes
+   * this RPC) -- and ignored when an Admin resets someone else's. Wrong guesses are limited: after a few within about fifteen
+   * minutes the account answers `too_many_attempts` (even to the right password) until that passes. An account with no password yet (see `User.has_password`)
+   * sets its first one without it.
+   */
+  currentPassword?:
+    | string
+    | undefined;
+  /**
+   * Setting a *first* password on an account that has none (see `User.has_password`) has no current password to present, so
+   * it requires proof of control of one of the account's verified sign-in contact methods instead -- an access token alone
+   * (they can leak in media URLs) must not be enough to claim an account. Two-phase, like SMS/email `Login`: call without
+   * this and the server texts/emails a code to those contact methods and fails with `verification_required` (or
+   * `verification_could_not_be_sent`, if nothing could be sent); call again with the code. Only contact methods verified
+   * *before the session making the request began* count, so one added and verified with a copied access token doesn't.
+   * Ignored when the account has a password (`current_password` applies) and for an Admin resetting someone else's.
+   */
+  verificationCode?: string | undefined;
 }
 
 /** Response for `GetUserRefreshTokens` RPC. Returns all refresh tokens associated with the current user. */
@@ -340,6 +360,24 @@ export interface RefreshTokenMetadata {
    */
   isThisDevice: boolean;
   thirdParty: boolean;
+  /** When the refresh token was created, i.e. when this device signed in. */
+  createdAt?: string | undefined;
+}
+
+/** Request to sign out of one session, or of every other one. */
+export interface DeleteRefreshTokenRequest {
+  /**
+   * The refresh token (`RefreshTokenMetadata.id`) to delete, signing that device out. If neither this nor `others` is set,
+   * the *current* session's refresh token is deleted: the caller signs themself out.
+   */
+  id?:
+    | number
+    | undefined;
+  /**
+   * Delete every refresh token of the current user except the one making the request ("sign out of all other devices").
+   * Mutually exclusive with `id`.
+   */
+  others: boolean;
 }
 
 function createBaseCreateAccountRequest(): CreateAccountRequest {
@@ -1587,7 +1625,7 @@ export const AccessTokenResponse: MessageFns<AccessTokenResponse> = {
 };
 
 function createBaseResetPasswordRequest(): ResetPasswordRequest {
-  return { userId: undefined, password: "" };
+  return { userId: undefined, password: "", currentPassword: undefined, verificationCode: undefined };
 }
 
 export const ResetPasswordRequest: MessageFns<ResetPasswordRequest> = {
@@ -1597,6 +1635,12 @@ export const ResetPasswordRequest: MessageFns<ResetPasswordRequest> = {
     }
     if (message.password !== "") {
       writer.uint32(26).string(message.password);
+    }
+    if (message.currentPassword !== undefined) {
+      writer.uint32(34).string(message.currentPassword);
+    }
+    if (message.verificationCode !== undefined) {
+      writer.uint32(42).string(message.verificationCode);
     }
     return writer;
   },
@@ -1624,6 +1668,22 @@ export const ResetPasswordRequest: MessageFns<ResetPasswordRequest> = {
           message.password = reader.string();
           continue;
         }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.currentPassword = reader.string();
+          continue;
+        }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.verificationCode = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -1637,6 +1697,8 @@ export const ResetPasswordRequest: MessageFns<ResetPasswordRequest> = {
     return {
       userId: isSet(object.userId) ? globalThis.String(object.userId) : undefined,
       password: isSet(object.password) ? globalThis.String(object.password) : "",
+      currentPassword: isSet(object.currentPassword) ? globalThis.String(object.currentPassword) : undefined,
+      verificationCode: isSet(object.verificationCode) ? globalThis.String(object.verificationCode) : undefined,
     };
   },
 
@@ -1648,6 +1710,12 @@ export const ResetPasswordRequest: MessageFns<ResetPasswordRequest> = {
     if (message.password !== "") {
       obj.password = message.password;
     }
+    if (message.currentPassword !== undefined) {
+      obj.currentPassword = message.currentPassword;
+    }
+    if (message.verificationCode !== undefined) {
+      obj.verificationCode = message.verificationCode;
+    }
     return obj;
   },
 
@@ -1658,6 +1726,8 @@ export const ResetPasswordRequest: MessageFns<ResetPasswordRequest> = {
     const message = createBaseResetPasswordRequest();
     message.userId = object.userId ?? undefined;
     message.password = object.password ?? "";
+    message.currentPassword = object.currentPassword ?? undefined;
+    message.verificationCode = object.verificationCode ?? undefined;
     return message;
   },
 };
@@ -1725,7 +1795,14 @@ export const UserRefreshTokensResponse: MessageFns<UserRefreshTokensResponse> = 
 };
 
 function createBaseRefreshTokenMetadata(): RefreshTokenMetadata {
-  return { id: 0, expiresAt: undefined, deviceName: undefined, isThisDevice: false, thirdParty: false };
+  return {
+    id: 0,
+    expiresAt: undefined,
+    deviceName: undefined,
+    isThisDevice: false,
+    thirdParty: false,
+    createdAt: undefined,
+  };
 }
 
 export const RefreshTokenMetadata: MessageFns<RefreshTokenMetadata> = {
@@ -1744,6 +1821,9 @@ export const RefreshTokenMetadata: MessageFns<RefreshTokenMetadata> = {
     }
     if (message.thirdParty !== false) {
       writer.uint32(40).bool(message.thirdParty);
+    }
+    if (message.createdAt !== undefined) {
+      Timestamp.encode(toTimestamp(message.createdAt), writer.uint32(50).fork()).join();
     }
     return writer;
   },
@@ -1795,6 +1875,14 @@ export const RefreshTokenMetadata: MessageFns<RefreshTokenMetadata> = {
           message.thirdParty = reader.bool();
           continue;
         }
+        case 6: {
+          if (tag !== 50) {
+            break;
+          }
+
+          message.createdAt = fromTimestamp(Timestamp.decode(reader, reader.uint32()));
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -1811,6 +1899,7 @@ export const RefreshTokenMetadata: MessageFns<RefreshTokenMetadata> = {
       deviceName: isSet(object.deviceName) ? globalThis.String(object.deviceName) : undefined,
       isThisDevice: isSet(object.isThisDevice) ? globalThis.Boolean(object.isThisDevice) : false,
       thirdParty: isSet(object.thirdParty) ? globalThis.Boolean(object.thirdParty) : false,
+      createdAt: isSet(object.createdAt) ? globalThis.String(object.createdAt) : undefined,
     };
   },
 
@@ -1831,6 +1920,9 @@ export const RefreshTokenMetadata: MessageFns<RefreshTokenMetadata> = {
     if (message.thirdParty !== false) {
       obj.thirdParty = message.thirdParty;
     }
+    if (message.createdAt !== undefined) {
+      obj.createdAt = message.createdAt;
+    }
     return obj;
   },
 
@@ -1844,6 +1936,83 @@ export const RefreshTokenMetadata: MessageFns<RefreshTokenMetadata> = {
     message.deviceName = object.deviceName ?? undefined;
     message.isThisDevice = object.isThisDevice ?? false;
     message.thirdParty = object.thirdParty ?? false;
+    message.createdAt = object.createdAt ?? undefined;
+    return message;
+  },
+};
+
+function createBaseDeleteRefreshTokenRequest(): DeleteRefreshTokenRequest {
+  return { id: undefined, others: false };
+}
+
+export const DeleteRefreshTokenRequest: MessageFns<DeleteRefreshTokenRequest> = {
+  encode(message: DeleteRefreshTokenRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.id !== undefined) {
+      writer.uint32(8).uint64(message.id);
+    }
+    if (message.others !== false) {
+      writer.uint32(16).bool(message.others);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): DeleteRefreshTokenRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseDeleteRefreshTokenRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.id = longToNumber(reader.uint64());
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.others = reader.bool();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): DeleteRefreshTokenRequest {
+    return {
+      id: isSet(object.id) ? globalThis.Number(object.id) : undefined,
+      others: isSet(object.others) ? globalThis.Boolean(object.others) : false,
+    };
+  },
+
+  toJSON(message: DeleteRefreshTokenRequest): unknown {
+    const obj: any = {};
+    if (message.id !== undefined) {
+      obj.id = Math.round(message.id);
+    }
+    if (message.others !== false) {
+      obj.others = message.others;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<DeleteRefreshTokenRequest>, I>>(base?: I): DeleteRefreshTokenRequest {
+    return DeleteRefreshTokenRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<DeleteRefreshTokenRequest>, I>>(object: I): DeleteRefreshTokenRequest {
+    const message = createBaseDeleteRefreshTokenRequest();
+    message.id = object.id ?? undefined;
+    message.others = object.others ?? false;
     return message;
   },
 };

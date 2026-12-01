@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Boots N real Rellm servers (default 2), each with its own database on the shared Postgres and its own bucket on the
 # shared Silo, on its own loopback address (127.0.0.2, 127.0.0.3, ...; 127.0.0.1 stays free for the Elm origin, "localhost") so they all keep the standard ports, then runs
-# e2e/multi_server.cjs against them and shuts everything down.
+# e2e/multi_server.cjs and e2e/auth_session.cjs against them and shuts everything down.
 #
 # Prerequisites (the `make -C backend test_e2e` target sets these up): Postgres and Silo running, backend/.env present,
 # databases rellm_e2e_a/_b and buckets rellm-e2e-a/-b created (`make -C backend local_e2e_create`).
@@ -87,6 +87,9 @@ fi
 echo "== backend: independent servers over gRPC-web"
 node "$ROOT/e2e/multi_server.cjs" || status=$?
 
+echo "== backend: auth sessions (access/refresh token lifecycle) over gRPC-web"
+node "$ROOT/e2e/auth_session.cjs" || status=$?
+
 # Browser half: the real Elm SPA against both servers. Uses the production build in frontends/elm-spa/public/dist
 # (E2E_BUILD_ELM=1 builds it first; in the Claude cloud sandbox set E2E_ELM_BUILD_CMD=".claude/skills/elm-sandbox/check.sh build").
 ELM_DIST="$ROOT/frontends/elm-spa/public/dist/elm.js"
@@ -103,6 +106,8 @@ else
     sleep 1
     echo "== browser: Elm SPA (http://localhost:$ELM_PORT) against ${HOSTS}"
     ELM_URL="http://localhost:$ELM_PORT" node "$ROOT/e2e/browser_multi_server.cjs" || status=$?
+    echo "== browser: Elm SPA sign-in/session handling (needs-password only when the refresh token is rejected)"
+    ELM_URL="http://localhost:$ELM_PORT" node "$ROOT/e2e/browser_auth_session.cjs" || status=$?
   else
     echo "== browser: skipped, no Elm build at frontends/elm-spa/public/dist (set E2E_BUILD_ELM=1)"
   fi

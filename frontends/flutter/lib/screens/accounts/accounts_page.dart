@@ -368,6 +368,10 @@ class AccountsPageState extends RellmState<AccountsPage> {
         action: SnackBarAction(
           label: 'Delete',
           onPressed: () async {
+            // Bounded: a server that accepts the connection and never answers mustn't keep the account from being removed.
+            await account
+                .signOutOnServer()
+                .timeout(const Duration(seconds: 5), onTimeout: () {});
             await account.delete();
             setState(() {
               appState.updateAccountList();

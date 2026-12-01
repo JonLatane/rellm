@@ -1,4 +1,5 @@
 // import '../app_state.dart';
+import 'package:grpc/grpc.dart';
 import '../generated/authentication.pb.dart';
 import '../generated/google/protobuf/empty.pb.dart';
 // import '../generated/posts.pb.dart';
@@ -34,6 +35,28 @@ extension RellmAccountOperations on RellmAccount {
     return user;
   }
 
+  /// Ends this account's session on its server (`DeleteRefreshToken`, no id: the current session) as it is
+  /// being deleted from the app, so a copy of its tokens stops working instead of living on forever -- refresh
+  /// tokens don't expire by default. Best effort: an unreachable server or an already-dead session simply
+  /// has nothing to end, and the account is deleted locally regardless (callers bound how long they wait, see
+  /// `deleteAccount`). An expired access token is replaced for this one call *without* being saved
+  /// (`_updateAccessToken` would): a late answer must not write an account that was just deleted back to storage.
+  Future<void> signOutOnServer() async {
+    try {
+      final client = await getClient();
+      if (client == null) return;
+      var token = accessToken;
+      final now = DateTime.now().millisecondsSinceEpoch / 1000;
+      if (accessTokenExpiresAt - now < 60) {
+        final response = await client
+            .accessToken(AccessTokenRequest()..refreshToken = authorizationToken);
+        token = response.accessToken.token;
+      }
+      await client.deleteRefreshToken(DeleteRefreshTokenRequest(),
+          options: CallOptions(metadata: {'authorization': token}));
+    } catch (_) {}
+  }
+
   Future<bool> ensureAccessToken({Function(String)? showMessage}) async {
     final now = DateTime.now().millisecondsSinceEpoch / 1000;
     if (accessTokenExpiresAt - now < 60) {
@@ -44,11 +67,15 @@ extension RellmAccountOperations on RellmAccount {
 
   Future<bool> _updateAccessToken({Function(String)? showMessage}) async {
     ExpirableToken? newAccessToken;
+    ExpirableToken? newRefreshToken;
     try {
       final client = await getClient(showMessage: showMessage);
       final response = await client?.accessToken(
           AccessTokenRequest()..refreshToken = authorizationToken);
       newAccessToken = response?.accessToken;
+      if (response != null && response.hasRefreshToken()) {
+        newRefreshToken = response.refreshToken;
+      }
     } catch (e) {
       showMessage?.call(formatServerError(e));
       return false;
@@ -59,6 +86,11 @@ extension RellmAccountOperations on RellmAccount {
     }
     accessToken = newAccessToken.token;
     accessTokenExpiresAt = newAccessToken.expiresAt.seconds.toInt();
+    // "If a refresh token is returned, it should be stored" (`AccessTokenResponse`): the server
+    // is replacing one that is nearing its expiry.
+    if (newRefreshToken != null && newRefreshToken.token.isNotEmpty) {
+      authorizationToken = newRefreshToken.token;
+    }
     await save();
     return true;
   }

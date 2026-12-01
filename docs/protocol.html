@@ -116,6 +116,7 @@ svg { z-index: 99; position: fixed; border: 0px; top: 0px; right: 0; }
           <li><a href="#rellm-AccessTokenResponse">AccessTokenResponse</a></li>
           <li><a href="#rellm-CreateAccountRequest">CreateAccountRequest</a></li>
           <li><a href="#rellm-CreateThirdPartyRefreshTokenRequest">CreateThirdPartyRefreshTokenRequest</a></li>
+          <li><a href="#rellm-DeleteRefreshTokenRequest">DeleteRefreshTokenRequest</a></li>
           <li><a href="#rellm-EmailLoginRequest">EmailLoginRequest</a></li>
           <li><a href="#rellm-ExpirableToken">ExpirableToken</a></li>
           <li><a href="#rellm-LoginRequest">LoginRequest</a></li>
@@ -2095,7 +2096,7 @@ directory</a> is (<code>{name}</code> denotes a
           <td>Login</td>
           <td><a href="#rellm-LoginRequest">LoginRequest</a></td>
           <td><a href="#rellm-RefreshTokenResponse">RefreshTokenResponse</a></td>
-          <td>Logs in a user and provides a <code>refresh_token</code> (along with an <code>access_token</code>). <em>Publicly accessible.</em></td>
+          <td>Logs in a user and provides a <code>refresh_token</code> (along with an <code>access_token</code>). <em>Publicly accessible.</em> Guessing is limited: after a few wrong passwords (or, for SMS/email logins, wrong codes) within a window an account -- or contact method -- answers <code>too_many_attempts</code> (even to what would have been right) until it passes. A username that doesn't exist is limited and answered exactly like one that does.</td>
         </tr>
         <tr>
           <td>AccessToken</td>
@@ -2113,7 +2114,19 @@ directory</a> is (<code>{name}</code> denotes a
           <td>ResetPassword</td>
           <td><a href="#rellm-ResetPasswordRequest">ResetPasswordRequest</a></td>
           <td><a href="#google-protobuf-Empty">.google.protobuf.Empty</a></td>
-          <td>Resets the current user's - or, for admins, a given user's - password. <em>Authenticated.</em></td>
+          <td>Resets the current user's - or, for admins, a given user's - password. <em>Authenticated.</em> Setting one's own password requires the current one (<code>current_password</code>) when the account has one, and then signs the user out of every <em>other</em> session (see <code>DeleteRefreshToken</code>) -- so changing a password after a leak ends the leaker's access. Setting a <em>first</em> password (no current one to present) needs a code sent to a verified sign-in contact method instead (<code>verification_code</code>). An Admin resetting someone else's signs that user out everywhere.</td>
+        </tr>
+        <tr>
+          <td>GetCurrentUserRefreshTokens</td>
+          <td><a href="#google-protobuf-Empty">.google.protobuf.Empty</a></td>
+          <td><a href="#rellm-UserRefreshTokensResponse">UserRefreshTokensResponse</a></td>
+          <td>Lists the current user's sessions -- their refresh tokens, one per signed-in device, without the tokens themselves. <em>Authenticated.</em></td>
+        </tr>
+        <tr>
+          <td>DeleteRefreshToken</td>
+          <td><a href="#rellm-DeleteRefreshTokenRequest">DeleteRefreshTokenRequest</a></td>
+          <td><a href="#google-protobuf-Empty">.google.protobuf.Empty</a></td>
+          <td>Signs out of a session: deletes one of the current user's refresh tokens (and the access tokens minted from it), the current session's own by default -- what a client's "Sign Out" should call before it forgets its tokens, so a copy of them stops working -- or every other session. <em>Authenticated.</em></td>
         </tr>
         <tr>
           <td>GetMedia</td>
@@ -2710,7 +2723,7 @@ directory</a> is (<code>{name}</code> denotes a
           <td>refresh_token</td>
           <td><a href="#rellm-ExpirableToken">ExpirableToken</a></td>
           <td>optional</td>
-          <td>If a refresh token is returned, it should be stored. Old refresh tokens may expire <em>before</em> their indicated expiration. See: <a href="https://auth0.com/docs/secure/tokens/refresh-tokens/refresh-token-rotation">https://auth0.com/docs/secure/tokens/refresh-tokens/refresh-token-rotation</a></td>
+          <td>If a refresh token is returned, it should be stored: it is the <em>same</em> token that was sent, with a new, later expiration -- a refresh token with an expiration that is nearing it is renewed when used (a sliding expiry), so one used regularly never lapses. A refresh token that never expires (the default) is never returned here.</td>
         </tr>
         <tr>
           <td>access_token</td>
@@ -2866,6 +2879,33 @@ directory</a> is (<code>{name}</code> denotes a
           <td><a href="#string">string</a></td>
           <td></td>
           <td>The third-party refresh token's device name.</td>
+        </tr>
+      </tbody>
+    </table>
+    <p><a name="rellm-DeleteRefreshTokenRequest"></a></p>
+    <h3 id="deleterefreshtokenrequest"><a class="anchor" aria-hidden="true" tabindex="-1" href="#deleterefreshtokenrequest"><span class="octicon octicon-link"></span></a>DeleteRefreshTokenRequest</h3>
+    <p>Request to sign out of one session, or of every other one.</p>
+    <table>
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Label</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>id</td>
+          <td><a href="#uint64">uint64</a></td>
+          <td>optional</td>
+          <td>The refresh token (<code>RefreshTokenMetadata.id</code>) to delete, signing that device out. If neither this nor <code>others</code> is set, the <em>current</em> session's refresh token is deleted: the caller signs themself out.</td>
+        </tr>
+        <tr>
+          <td>others</td>
+          <td><a href="#bool">bool</a></td>
+          <td></td>
+          <td>Delete every refresh token of the current user except the one making the request ("sign out of all other devices"). Mutually exclusive with <code>id</code>.</td>
         </tr>
       </tbody>
     </table>
@@ -3053,6 +3093,12 @@ directory</a> is (<code>{name}</code> denotes a
           <td></td>
           <td></td>
         </tr>
+        <tr>
+          <td>created_at</td>
+          <td><a href="#google-protobuf-Timestamp">google.protobuf.Timestamp</a></td>
+          <td>optional</td>
+          <td>When the refresh token was created, i.e. when this device signed in.</td>
+        </tr>
       </tbody>
     </table>
     <p><a name="rellm-RefreshTokenResponse"></a></p>
@@ -3118,6 +3164,18 @@ directory</a> is (<code>{name}</code> denotes a
           <td><a href="#string">string</a></td>
           <td></td>
           <td>The new password to set.</td>
+        </tr>
+        <tr>
+          <td>current_password</td>
+          <td><a href="#string">string</a></td>
+          <td>optional</td>
+          <td>The user's <em>current</em> password. Required when resetting one's own password on an account that has one -- it proves the person asking is the account's owner and not merely someone holding a copy of an access token (which also authorizes this RPC) -- and ignored when an Admin resets someone else's. Wrong guesses are limited: after a few within about fifteen minutes the account answers <code>too_many_attempts</code> (even to the right password) until that passes. An account with no password yet (see <code>User.has_password</code>) sets its first one without it.</td>
+        </tr>
+        <tr>
+          <td>verification_code</td>
+          <td><a href="#string">string</a></td>
+          <td>optional</td>
+          <td>Setting a <em>first</em> password on an account that has none (see <code>User.has_password</code>) has no current password to present, so it requires proof of control of one of the account's verified sign-in contact methods instead -- an access token alone (they can leak in media URLs) must not be enough to claim an account. Two-phase, like SMS/email <code>Login</code>: call without this and the server texts/emails a code to those contact methods and fails with <code>verification_required</code> (or <code>verification_could_not_be_sent</code>, if nothing could be sent); call again with the code. Only contact methods verified <em>before the session making the request began</em> count, so one added and verified with a copied access token doesn't. Ignored when the account has a password (<code>current_password</code> applies) and for an Admin resetting someone else's.</td>
         </tr>
       </tbody>
     </table>
@@ -3856,7 +3914,7 @@ directory</a> is (<code>{name}</code> denotes a
           <td>use_for_sign_in</td>
           <td><a href="#bool">bool</a></td>
           <td>optional</td>
-          <td>Whether this contact method can be used to sign in (the SMS/email codes of <a href="#rellm-LoginRequest"><code>LoginRequest</code></a>). Only ever <code>true</code> for a <em>verified</em> contact method: <a href="#grpc-api-UpdateUser"><code>UpdateUser</code></a> can switch it on only once <code>verified_at</code> is set, and editing <code>value</code> (which un-verifies) switches it off. A contact method verified at <a href="#grpc-api-CreateAccount"><code>CreateAccount</code></a> is made a sign-in method implicitly. Turning it off, or removing/changing the contact method while it is on, is refused with <code>password_required_for_sign_in</code> unless the account has a password (<a href="#rellm-User"><code>User.has_password</code></a>) -- otherwise the account could be left with no way in. Unset (as sent by clients that predate this field) means "leave it as it is" in an <code>UpdateUser</code>.</td>
+          <td>Whether this contact method can be used to sign in (the SMS/email codes of <a href="#rellm-LoginRequest"><code>LoginRequest</code></a>). Only ever <code>true</code> for a <em>verified</em> contact method: <a href="#grpc-api-UpdateUser"><code>UpdateUser</code></a> can switch it on only once <code>verified_at</code> is set -- and only if that was <em>before the session making the request began</em> (<code>sign_in_contact_needs_fresh_session</code> otherwise: sign in again first), so a copied access token can't add a contact method of its own, verify it and sign in with it -- and editing <code>value</code> (which un-verifies) switches it off. A contact method verified at <a href="#grpc-api-CreateAccount"><code>CreateAccount</code></a> is made a sign-in method implicitly. Turning it off, or removing/changing the contact method while it is on, is refused with <code>password_required_for_sign_in</code> unless the account has a password (<a href="#rellm-User"><code>User.has_password</code></a>) -- otherwise the account could be left with no way in. Unset (as sent by clients that predate this field) means "leave it as it is" in an <code>UpdateUser</code>.</td>
         </tr>
       </tbody>
     </table>

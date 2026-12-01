@@ -11,6 +11,7 @@
     - [AccessTokenResponse](#rellm-AccessTokenResponse)
     - [CreateAccountRequest](#rellm-CreateAccountRequest)
     - [CreateThirdPartyRefreshTokenRequest](#rellm-CreateThirdPartyRefreshTokenRequest)
+    - [DeleteRefreshTokenRequest](#rellm-DeleteRefreshTokenRequest)
     - [EmailLoginRequest](#rellm-EmailLoginRequest)
     - [ExpirableToken](#rellm-ExpirableToken)
     - [LoginRequest](#rellm-LoginRequest)
@@ -1332,10 +1333,12 @@ discarded and a fresh keypair generated, so it&#39;s single-use per completed/fa
 | GetServiceVersion | [.google.protobuf.Empty](#google-protobuf-Empty) | [GetServiceVersionResponse](#rellm-GetServiceVersionResponse) | Get the version (from Cargo) of the Rellm service. *Publicly accessible.* |
 | GetServerConfiguration | [.google.protobuf.Empty](#google-protobuf-Empty) | [ServerConfiguration](#rellm-ServerConfiguration) | Gets the Rellm server&#39;s [`ServerConfiguration`](#rellm-ServerConfiguration). *Publicly accessible* -- some fields (e.g. `twilio_config`, `preferred_verification_apis`) are stripped for a non-admin caller, see that message&#39;s own field docs. |
 | CreateAccount | [CreateAccountRequest](#rellm-CreateAccountRequest) | [RefreshTokenResponse](#rellm-RefreshTokenResponse) | Creates a user account and provides a `refresh_token` (along with an `access_token`). *Publicly accessible.* |
-| Login | [LoginRequest](#rellm-LoginRequest) | [RefreshTokenResponse](#rellm-RefreshTokenResponse) | Logs in a user and provides a `refresh_token` (along with an `access_token`). *Publicly accessible.* |
+| Login | [LoginRequest](#rellm-LoginRequest) | [RefreshTokenResponse](#rellm-RefreshTokenResponse) | Logs in a user and provides a `refresh_token` (along with an `access_token`). *Publicly accessible.* Guessing is limited: after a few wrong passwords (or, for SMS/email logins, wrong codes) within a window an account -- or contact method -- answers `too_many_attempts` (even to what would have been right) until it passes. A username that doesn&#39;t exist is limited and answered exactly like one that does. |
 | AccessToken | [AccessTokenRequest](#rellm-AccessTokenRequest) | [AccessTokenResponse](#rellm-AccessTokenResponse) | Gets a new `access_token` (and possibly a new `refresh_token`, which should replace the old one in client storage), given a `refresh_token`. *Publicly accessible.* |
 | GetCurrentUser | [.google.protobuf.Empty](#google-protobuf-Empty) | [User](#rellm-User) | Gets the current user. *Authenticated.* |
-| ResetPassword | [ResetPasswordRequest](#rellm-ResetPasswordRequest) | [.google.protobuf.Empty](#google-protobuf-Empty) | Resets the current user&#39;s - or, for admins, a given user&#39;s - password. *Authenticated.* |
+| ResetPassword | [ResetPasswordRequest](#rellm-ResetPasswordRequest) | [.google.protobuf.Empty](#google-protobuf-Empty) | Resets the current user&#39;s - or, for admins, a given user&#39;s - password. *Authenticated.* Setting one&#39;s own password requires the current one (`current_password`) when the account has one, and then signs the user out of every *other* session (see `DeleteRefreshToken`) -- so changing a password after a leak ends the leaker&#39;s access. Setting a *first* password (no current one to present) needs a code sent to a verified sign-in contact method instead (`verification_code`). An Admin resetting someone else&#39;s signs that user out everywhere. |
+| GetCurrentUserRefreshTokens | [.google.protobuf.Empty](#google-protobuf-Empty) | [UserRefreshTokensResponse](#rellm-UserRefreshTokensResponse) | Lists the current user&#39;s sessions -- their refresh tokens, one per signed-in device, without the tokens themselves. *Authenticated.* |
+| DeleteRefreshToken | [DeleteRefreshTokenRequest](#rellm-DeleteRefreshTokenRequest) | [.google.protobuf.Empty](#google-protobuf-Empty) | Signs out of a session: deletes one of the current user&#39;s refresh tokens (and the access tokens minted from it), the current session&#39;s own by default -- what a client&#39;s &#34;Sign Out&#34; should call before it forgets its tokens, so a copy of them stops working -- or every other session. *Authenticated.* |
 | GetMedia | [GetMediaRequest](#rellm-GetMediaRequest) | [GetMediaResponse](#rellm-GetMediaResponse) | Gets Media (Images, Videos, etc) uploaded/owned by the current user. *Authenticated.* To upload/download actual Media blob/binary data, use the [HTTP Media APIs](#media). |
 | DeleteMedia | [Media](#rellm-Media) | [.google.protobuf.Empty](#google-protobuf-Empty) | Deletes a media item by ID. *Authenticated.* Note that media may still be accessible for 12 hours after deletes are requested, as separate jobs clean it up from S3/object storage. Deleting other users&#39; media requires `ADMIN` permissions. |
 | UpdateMedia | [Media](#rellm-Media) | [Media](#rellm-Media) | Updates a Media item&#39;s `name`/`description`/`metadata.video_preview_time_ms` by ID. *Authenticated.* Every other field (visibility, moderation, `sizes`, etc.) is ignored -- use other RPCs (or, for `sizes`, `DeleteMediaSizes`) to change them. If `metadata` is set and its `video_preview_time_ms` differs from the item&#39;s current value, any existing `VIDEO_PREVIEW_THUMBNAIL_*` sizes are deleted (both from `sizes` and their backing object storage objects) so `convert_media_sizes` regenerates them at the new time -- see `MediaMetadata` and `MediaConversion`&#39;s own docs. Updating other users&#39; media requires `ADMIN` permissions. |
@@ -1463,7 +1466,7 @@ Returned when requesting access tokens.
 
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
-| refresh_token | [ExpirableToken](#rellm-ExpirableToken) | optional | If a refresh token is returned, it should be stored. Old refresh tokens may expire *before* their indicated expiration. See: https://auth0.com/docs/secure/tokens/refresh-tokens/refresh-token-rotation |
+| refresh_token | [ExpirableToken](#rellm-ExpirableToken) | optional | If a refresh token is returned, it should be stored: it is the *same* token that was sent, with a new, later expiration -- a refresh token with an expiration that is nearing it is renewed when used (a sliding expiry), so one used regularly never lapses. A refresh token that never expires (the default) is never returned here. |
 | access_token | [ExpirableToken](#rellm-ExpirableToken) |  | The new access token. |
 
 
@@ -1543,6 +1546,22 @@ Note that refresh tokens
 | expires_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | The third-party refresh token&#39;s expiration time. |
 | user_id | [string](#string) |  | The third-party refresh token&#39;s user ID. |
 | device_name | [string](#string) |  | The third-party refresh token&#39;s device name. |
+
+
+
+
+
+
+<a name="rellm-DeleteRefreshTokenRequest"></a>
+
+### DeleteRefreshTokenRequest
+Request to sign out of one session, or of every other one.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| id | [uint64](#uint64) | optional | The refresh token (`RefreshTokenMetadata.id`) to delete, signing that device out. If neither this nor `others` is set, the *current* session&#39;s refresh token is deleted: the caller signs themself out. |
+| others | [bool](#bool) |  | Delete every refresh token of the current user except the one making the request (&#34;sign out of all other devices&#34;). Mutually exclusive with `id`. |
 
 
 
@@ -1634,6 +1653,7 @@ Does not include the token itself.
 | device_name | [string](#string) | optional | The device name the refresh token is on. User-updateable. |
 | is_this_device | [bool](#bool) |  | Whether the refresh token is associated with the current device (based on what user is making the request). |
 | third_party | [bool](#bool) |  |  |
+| created_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | When the refresh token was created, i.e. when this device signed in. |
 
 
 
@@ -1668,6 +1688,8 @@ Request to reset a password.
 | ----- | ---- | ----- | ----------- |
 | user_id | [string](#string) | optional | If not set, use the current user of the request. |
 | password | [string](#string) |  | The new password to set. |
+| current_password | [string](#string) | optional | The user&#39;s *current* password. Required when resetting one&#39;s own password on an account that has one -- it proves the person asking is the account&#39;s owner and not merely someone holding a copy of an access token (which also authorizes this RPC) -- and ignored when an Admin resets someone else&#39;s. Wrong guesses are limited: after a few within about fifteen minutes the account answers `too_many_attempts` (even to the right password) until that passes. An account with no password yet (see `User.has_password`) sets its first one without it. |
+| verification_code | [string](#string) | optional | Setting a *first* password on an account that has none (see `User.has_password`) has no current password to present, so it requires proof of control of one of the account&#39;s verified sign-in contact methods instead -- an access token alone (they can leak in media URLs) must not be enough to claim an account. Two-phase, like SMS/email `Login`: call without this and the server texts/emails a code to those contact methods and fails with `verification_required` (or `verification_could_not_be_sent`, if nothing could be sent); call again with the code. Only contact methods verified *before the session making the request began* count, so one added and verified with a copied access token doesn&#39;t. Ignored when the account has a password (`current_password` applies) and for an Admin resetting someone else&#39;s. |
 
 
 
@@ -1981,7 +2003,7 @@ and [`ContactProtocol`](#rellm-ContactProtocol) for the corresponding server-wid
 | verification_in_progress | [ContactMethodVerification](#rellm-ContactMethodVerification) | optional | Set while an SMS verification code has been sent and not yet confirmed, expired, or exhausted -- populated by [`StartContactMethodVerification`](#grpc-api-StartContactMethodVerification) and cleared by a successful [`VerifyContactMethod`](#grpc-api-VerifyContactMethod) (which sets `verified_at` instead) or by expiry/too-many-attempts. See [`ContactMethodVerification`](#rellm-ContactMethodVerification) for its own fields. |
 | consent_state | [ContactConsentState](#rellm-ContactConsentState) |  | Whether the user currently consents to being contacted via this `ContactMethod` (e.g. by SMS, for `tel:` values) by external services -- see `docs/contact_integrations.md`. External services (Twilio/Bird/Telnyx) may not contact the user unless this is `CONTACT_CONSENT_GRANTED` -- this includes [`StartContactMethodVerification`](#grpc-api-StartContactMethodVerification)&#39;s own outbound verification SMS, which fails with `contact_consent_not_granted` until consent is granted, even though the user is the one requesting the send. Defaults to `CONTACT_CONSENT_REVOKED` (proto3&#39;s zero value) so a `ContactMethod` with no explicit consent action is treated as not-consented. Settable via the [`UpdateUser`](#grpc-api-UpdateUser) RPC -- same self-or-`ADMIN` gate as `value`/ `visibility` (see `update_user.rs`&#39;s `admin || self_update` check), not restricted further; every change appends a new entry to `consent_history` (server-timestamped, never trusted from client input). Only ever sent to the `ContactMethod`&#39;s own owner or an `ADMIN` -- unlike `value`, never relaxed by `VIEW_PRIVATE_CONTACT_METHODS`; every other viewer sees this blanked to `CONTACT_CONSENT_REVOKED` regardless of the `ContactMethod`&#39;s own `visibility`. |
 | consent_history | [ContactConsentChange](#rellm-ContactConsentChange) | repeated | Append-only history of every `consent_state` change, oldest first. Not directly modifiable -- the server appends to it whenever [`UpdateUser`](#grpc-api-UpdateUser) changes `consent_state`, using the server&#39;s own time for [`ContactConsentChange.changed_at`](#rellm-ContactConsentChange) regardless of what the client sends. Same owner-or-`ADMIN`-only visibility as `consent_state` (blanked to empty for every other viewer). |
-| use_for_sign_in | [bool](#bool) | optional | Whether this contact method can be used to sign in (the SMS/email codes of [`LoginRequest`](#rellm-LoginRequest)). Only ever `true` for a *verified* contact method: [`UpdateUser`](#grpc-api-UpdateUser) can switch it on only once `verified_at` is set, and editing `value` (which un-verifies) switches it off. A contact method verified at [`CreateAccount`](#grpc-api-CreateAccount) is made a sign-in method implicitly. Turning it off, or removing/changing the contact method while it is on, is refused with `password_required_for_sign_in` unless the account has a password ([`User.has_password`](#rellm-User)) -- otherwise the account could be left with no way in. Unset (as sent by clients that predate this field) means &#34;leave it as it is&#34; in an `UpdateUser`. |
+| use_for_sign_in | [bool](#bool) | optional | Whether this contact method can be used to sign in (the SMS/email codes of [`LoginRequest`](#rellm-LoginRequest)). Only ever `true` for a *verified* contact method: [`UpdateUser`](#grpc-api-UpdateUser) can switch it on only once `verified_at` is set -- and only if that was *before the session making the request began* (`sign_in_contact_needs_fresh_session` otherwise: sign in again first), so a copied access token can&#39;t add a contact method of its own, verify it and sign in with it -- and editing `value` (which un-verifies) switches it off. A contact method verified at [`CreateAccount`](#grpc-api-CreateAccount) is made a sign-in method implicitly. Turning it off, or removing/changing the contact method while it is on, is refused with `password_required_for_sign_in` unless the account has a password ([`User.has_password`](#rellm-User)) -- otherwise the account could be left with no way in. Unset (as sent by clients that predate this field) means &#34;leave it as it is&#34; in an `UpdateUser`. |
 
 
 

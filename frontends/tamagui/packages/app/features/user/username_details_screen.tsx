@@ -629,17 +629,67 @@ const UserVisibilityPermissions: React.FC<UserVisibilityPermissionsProps> = ({ u
 
   const [resetUserPassword, setResetUserPassword] = useState('');
   const [confirmUserPassword, setConfirmUserPassword] = useState('');
+  // Changing your *own* password proves it's you first (the server also refuses without it): an access token alone,
+  // which can leak in a media URL, mustn't be enough to take an account over. An Admin resetting someone else's doesn't need it.
+  const [currentUserPassword, setCurrentUserPassword] = useState('');
+  const needsCurrentPassword = !!isCurrentUser && !!user.hasPassword;
+  // An account with no password yet sets its first one by confirming a code the server texts/emails to a verified sign-in
+  // contact: the first try (no code) makes it send one and answers `verification_required`; the next carries the code.
+  const [verificationCode, setVerificationCode] = useState('');
+  const [codeSent, setCodeSent] = useState(false);
   const [showPasswordPlaintext, setShowPasswordPlaintext] = useState(false);
   const toast = useToastController();
-  const resetPasswordValid = resetUserPassword.length >= 8 && resetUserPassword == confirmUserPassword;
+  const resetPasswordValid = resetUserPassword.length >= 8 && resetUserPassword == confirmUserPassword
+    && (!needsCurrentPassword || currentUserPassword.length > 0)
+    && (!codeSent || verificationCode.length > 0);
   const confirmPasswordInvalid = resetUserPassword.length >= 8 && resetUserPassword !== confirmUserPassword;
-  function doResetPassword() {
+  // Starts the code challenge over (cancelling, or the code expired / was used up): the next submit asks for a fresh one.
+  function resetCodeChallenge() {
+    setCodeSent(false);
+    setVerificationCode('');
+  }
+  // Asks for another code (the old one expired, or five wrong guesses used it up). The server holds a fresh one back for
+  // a minute after sending one, so this can answer "sent" without sending: the earlier code is still the one to use.
+  function requestNewCode() {
+    setVerificationCode('');
     dispatch(resetPassword({ userId: user.id, password: resetUserPassword, ...accountOrServer }))
+      .then((result) => {
+        const detail: string = (result as any)?.error?.message ?? '';
+        toast.show(detail.includes('verification_required')
+          ? "We sent a code to this account's verified phone number or email (if you asked a moment ago, use that one)."
+          : "We couldn't send a code right now. Try again in a few minutes.");
+      });
+  }
+  function doResetPassword() {
+    dispatch(resetPassword({
+      userId: user.id,
+      password: resetUserPassword,
+      currentPassword: needsCurrentPassword ? currentUserPassword : undefined,
+      verificationCode: codeSent && verificationCode ? verificationCode : undefined,
+      ...accountOrServer
+    }))
       .then((result) => {
         if (actionSucceeded(result)) {
           toast.show('Password reset.');
+          setResetUserPassword('');
+          setConfirmUserPassword('');
+          setCurrentUserPassword('');
+          setVerificationCode('');
+          setCodeSent(false);
         } else {
-          toast.show('Failed to reset password.');
+          const detail: string = (result as any)?.error?.message ?? '';
+          if (detail.includes('verification_required')) {
+            setCodeSent(true);
+          }
+          toast.show(
+            detail.includes('verification_required') ? "We sent a code to this account's verified phone number or email. Reopen Reset Password, enter the code, and submit again."
+              : detail.includes('incorrect_code') ? "That code isn't right, or it has expired."
+                : detail.includes('too_many_attempts') ? 'Too many wrong attempts. Wait a while and try again.'
+                : detail.includes('verification_could_not_be_sent') ? "We couldn't send a confirmation code right now. Try again in a few minutes."
+                : detail.includes('no_verified_contact_to_confirm') ? "No verified phone number or email on this account can confirm it's you. (One added or verified during this sign-in doesn't count: sign out and back in first.)"
+                  : detail.includes('incorrect_current_password') ? "That isn't your current password."
+                    : detail.includes('current_password_required') ? 'Enter your current password.'
+                      : 'Failed to reset password.');
         }
       });
   }
@@ -744,6 +794,19 @@ const UserVisibilityPermissions: React.FC<UserVisibilityPermissionsProps> = ({ u
                 <Dialog.Title>Reset Password</Dialog.Title>
                 <Dialog.Description>
                   <YStack gap='$2'>
+                    {needsCurrentPassword && <>
+                      <Paragraph size="$2">Current Password:</Paragraph>
+                      <Input textContentType='password' secureTextEntry={!showPasswordPlaintext} placeholder={`Your current password`}
+                        value={currentUserPassword}
+                        onChange={(data) => { setCurrentUserPassword(data.nativeEvent.text) }} />
+                    </>}
+                    {codeSent && <>
+                      <Paragraph size="$2">Code We Sent You:</Paragraph>
+                      <Input textContentType='oneTimeCode' keyboardType='number-pad' placeholder={`Verification code`}
+                        value={verificationCode}
+                        onChange={(data) => { setVerificationCode(data.nativeEvent.text) }} />
+                      <Button size="$2" onPress={requestNewCode} disabled={resetUserPassword.length < 8}>Send a new code</Button>
+                    </>}
                     <Paragraph size="$2">New Password:</Paragraph>
                     <XStack gap='$2'>
                       <Input f={1} textContentType='password' secureTextEntry={!showPasswordPlaintext} placeholder={`Updated password (min 8 characters)`}
@@ -777,7 +840,7 @@ const UserVisibilityPermissions: React.FC<UserVisibilityPermissionsProps> = ({ u
 
                 <XStack gap="$3" jc="flex-end">
                   <Dialog.Close asChild>
-                    <Button>Cancel</Button>
+                    <Button onPress={resetCodeChallenge}>Cancel</Button>
                   </Dialog.Close>
                   {/* <Theme inverse> */}
                   <Dialog.Close asChild>

@@ -59,7 +59,8 @@ import Json.Decode as Decode
 import Ports
 import Process
 import Proto.Google.Protobuf
-import Proto.Rellm exposing (AIProvider, AIProviderGrant, ContactConsentChange, ContactMethod, FederatedAccount, MarketPurchase, MarketPurchase_, MarketSubscription, SubdomainSettings, SyncDestination, SyncSource, User, UserSubdomain, defaultAIProvider, defaultSubdomainSettings, defaultDigitalOceanCredentials, defaultGeminiCredentials, defaultMediaReference, defaultOpenAICredentials, defaultSyncDestination, defaultSyncSource, unwrapMarketPurchase)
+import Protobuf.Types.Int64
+import Proto.Rellm exposing (AIProvider, AIProviderGrant, ContactConsentChange, ContactMethod, DeleteRefreshTokenRequest, FederatedAccount, MarketPurchase, MarketPurchase_, MarketSubscription, RefreshTokenMetadata, SubdomainSettings, SyncDestination, SyncSource, User, UserSubdomain, defaultAIProvider, defaultDigitalOceanCredentials, defaultGeminiCredentials, defaultMediaReference, defaultOpenAICredentials, defaultSubdomainSettings, defaultSyncDestination, defaultSyncSource, unwrapMarketPurchase)
 import Proto.Rellm.AIProvider.Provider as AIProviderProvider
 import Proto.Rellm.ContactConsentState exposing (ContactConsentState(..))
 import Proto.Rellm.MarketSubscriptionState exposing (MarketSubscriptionState(..))
@@ -124,6 +125,8 @@ type alias Model =
     , permissionsExpanded : Bool
     , federatedProfilesEdit : Maybe FederatedProfilesEdit
     , passwordResetEdit : Maybe PasswordResetEdit
+    , sessions : SessionsState
+    , sessionsExpanded : Bool
     , syncSources : SyncSourcesState
     , syncSourcesExpanded : Bool
     , syncDestinations : SyncDestinationsState
@@ -340,9 +343,17 @@ type Msg
     | AIProviderGrantsSectionToggled
     | PasswordResetEditClicked
     | PasswordResetInputChanged String
+    | PasswordResetCurrentInputChanged String
+    | PasswordResetCodeInputChanged String
     | PasswordResetCancelClicked
     | PasswordResetSaveClicked
     | GotPasswordResetSaveResult (Result Grpc.Error ( Maybe AccountsPanel.Msg, Proto.Google.Protobuf.Empty ))
+    | SessionsExpandedToggled
+    | SessionsRetryClicked
+    | GotSessions (Result Grpc.Error ( Maybe AccountsPanel.Msg, List RefreshTokenMetadata ))
+    | SignOutSessionClicked Protobuf.Types.Int64.Int64
+    | SignOutOtherSessionsClicked
+    | GotSessionSignedOut (Result Grpc.Error ( Maybe AccountsPanel.Msg, Proto.Google.Protobuf.Empty ))
     | DeleteUserClicked
     | ScrollToProfileSectionAttempted
 
@@ -396,8 +407,24 @@ back from the server) so it always starts empty, same as `AccountsPanel`'s own p
 -}
 type alias PasswordResetEdit =
     { input : String
+    , currentInput : String
+
+    -- A first password (an account with none) is confirmed with a code the server texts/emails to a verified
+    -- sign-in contact: `codeSent` once it has said so (`verification_required`), `codeInput` what the user typed.
+    , codeSent : Bool
+    , codeInput : String
     , status : SubmitStatus
     }
+
+
+{-| The profile owner's own sessions (`GetCurrentUserRefreshTokens`, see `sessionsSection`): loaded the first time
+the section is opened, and again after each sign-out.
+-}
+type SessionsState
+    = SessionsNotLoaded
+    | SessionsLoading
+    | SessionsLoaded (List RefreshTokenMetadata)
+    | SessionsFailed String
 
 
 {-| Live only while the Phone field (see `Model.phoneEdit`) is being edited -- mirrors
@@ -1188,6 +1215,8 @@ init shared pageIsSecure targetHost lookup navKey path query fragment =
             , permissionsExpanded = False
             , federatedProfilesEdit = Nothing
             , passwordResetEdit = Nothing
+            , sessions = SessionsNotLoaded
+            , sessionsExpanded = False
             , syncSources = initSyncSources
             , syncSourcesExpanded = fragment == Just "sync-sources"
             , syncDestinations = initSyncDestinations
@@ -4192,11 +4221,60 @@ updateInner shared msg model =
             , Effect.none
             )
 
+        SessionsExpandedToggled ->
+            case model.sessions of
+                SessionsNotLoaded ->
+                    ( { model | sessionsExpanded = True, sessions = SessionsLoading }, loadSessionsEffect shared model )
+
+                -- Opening it again after a failure is another try, not the same error.
+                SessionsFailed _ ->
+                    if model.sessionsExpanded then
+                        ( { model | sessionsExpanded = False }, Effect.none )
+
+                    else
+                        ( { model | sessionsExpanded = True, sessions = SessionsLoading }, loadSessionsEffect shared model )
+
+                _ ->
+                    ( { model | sessionsExpanded = not model.sessionsExpanded }, Effect.none )
+
+        SessionsRetryClicked ->
+            ( { model | sessions = SessionsLoading }, loadSessionsEffect shared model )
+
+        GotSessions (Ok ( maybeAccountsPanelMsg, tokens )) ->
+            ( { model | sessions = SessionsLoaded tokens }, accountsPanelEffect maybeAccountsPanelMsg )
+
+        GotSessions (Err err) ->
+            ( { model | sessions = SessionsFailed (AccountsPanel.grpcErrorToString err) }, Effect.none )
+
+        SignOutSessionClicked id ->
+            signOutSessions shared model { id = Just id, others = False }
+
+        SignOutOtherSessionsClicked ->
+            signOutSessions shared model { id = Nothing, others = True }
+
+        GotSessionSignedOut (Ok ( maybeAccountsPanelMsg, _ )) ->
+            ( { model | sessions = SessionsLoading }
+            , Effect.batch [ accountsPanelEffect maybeAccountsPanelMsg, loadSessionsEffect shared model ]
+            )
+
+        GotSessionSignedOut (Err err) ->
+            ( { model | sessions = SessionsFailed (AccountsPanel.grpcErrorToString err) }, Effect.none )
+
         PasswordResetEditClicked ->
-            ( { model | passwordResetEdit = Just { input = "", status = Idle } }, Effect.none )
+            ( { model | passwordResetEdit = Just { input = "", currentInput = "", codeSent = False, codeInput = "", status = Idle } }, Effect.none )
 
         PasswordResetInputChanged input ->
             ( { model | passwordResetEdit = model.passwordResetEdit |> Maybe.map (\edit -> { edit | input = input }) }
+            , Effect.none
+            )
+
+        PasswordResetCurrentInputChanged input ->
+            ( { model | passwordResetEdit = model.passwordResetEdit |> Maybe.map (\edit -> { edit | currentInput = input }) }
+            , Effect.none
+            )
+
+        PasswordResetCodeInputChanged input ->
+            ( { model | passwordResetEdit = model.passwordResetEdit |> Maybe.map (\edit -> { edit | codeInput = input }) }
             , Effect.none
             )
 
@@ -4207,7 +4285,23 @@ updateInner shared msg model =
             case ( model.resolver.status, model.passwordResetEdit, serverAndAccount shared model ) of
                 ( Resolver.Loaded user, Just edit, Just ( server, account ) ) ->
                     ( { model | passwordResetEdit = Just { edit | status = Submitting } }
-                    , Users.resetPassword shared.accounts ( Just account.userId, server.frontendHost ) user edit.input
+                    , Users.resetPassword shared.accounts
+                        ( Just account.userId, server.frontendHost )
+                        user
+                        { currentPassword =
+                            if requiresCurrentPassword (Just account) user then
+                                Just edit.currentInput
+
+                            else
+                                Nothing
+                        , verificationCode =
+                            if edit.codeSent && not (String.isEmpty edit.codeInput) then
+                                Just edit.codeInput
+
+                            else
+                                Nothing
+                        }
+                        edit.input
                         |> attemptInActingEpoch model GotPasswordResetSaveResult
                         |> Effect.fromCmd
                     )
@@ -4235,7 +4329,16 @@ updateInner shared msg model =
         GotPasswordResetSaveResult (Err err) ->
             ( { model
                 | passwordResetEdit =
-                    model.passwordResetEdit |> Maybe.map (\edit -> { edit | status = SubmitFailed (AccountsPanel.grpcErrorToString err) })
+                    model.passwordResetEdit
+                        |> Maybe.map
+                            (\edit ->
+                                if isVerificationRequired err then
+                                    -- Not a failure: the server has sent the code (the first, code-less try always asks).
+                                    { edit | codeSent = True, status = Idle }
+
+                                else
+                                    { edit | status = SubmitFailed (AccountsPanel.grpcErrorToString err) }
+                            )
               }
             , Effect.none
             )
@@ -4323,6 +4426,57 @@ serverAndAccount shared model =
     Maybe.map2 Tuple.pair
         (RellmServers.rellmServerForHost shared.accounts.servers model.resolver.targetHost)
         (RellmAccounts.enabledRellmAccountForServer shared.accounts.accounts model.resolver.targetHost)
+
+
+{-| Loads the acting account's own sessions (`GetCurrentUserRefreshTokens`); nothing happens without one.
+-}
+loadSessionsEffect : Shared.Model -> Model -> Effect Msg
+loadSessionsEffect shared model =
+    case serverAndAccount shared model of
+        Just ( server, account ) ->
+            Users.getRefreshTokens shared.accounts ( Just account.userId, server.frontendHost )
+                |> Task.map (Tuple.mapSecond .refreshTokens)
+                |> attemptInActingEpoch model GotSessions
+                |> Effect.fromCmd
+
+        Nothing ->
+            Effect.none
+
+
+signOutSessions : Shared.Model -> Model -> DeleteRefreshTokenRequest -> ( Model, Effect Msg )
+signOutSessions shared model request =
+    case serverAndAccount shared model of
+        Just ( server, account ) ->
+            ( { model | sessions = SessionsLoading }
+            , Users.deleteRefreshToken shared.accounts ( Just account.userId, server.frontendHost ) request
+                |> attemptInActingEpoch model GotSessionSignedOut
+                |> Effect.fromCmd
+            )
+
+        Nothing ->
+            ( model, Effect.none )
+
+
+{-| The server's answer to the first, code-less try at setting an account's first password: it has texted/emailed a code
+to the account's verified sign-in contact, and wants it back (`ResetPasswordRequest.verificationCode`).
+-}
+isVerificationRequired : Grpc.Error -> Bool
+isVerificationRequired err =
+    case err of
+        Grpc.BadStatus { errMessage } ->
+            errMessage == "verification_required"
+
+        _ ->
+            False
+
+
+{-| Whether changing `user`'s password has to present the *current* one -- it's the account's own
+password, and it has one (`ResetPassword` also asks for it server-side; an Admin resetting someone else's
+doesn't need it, nor does an account setting its very first password).
+-}
+requiresCurrentPassword : Maybe RellmAccount -> User -> Bool
+requiresCurrentPassword maybeAccount user =
+    isOwnProfile maybeAccount user && user.hasPassword
 
 
 {-| Starts a `PermissionsEdit` off `currentPermissions` (the user's own, as
@@ -4712,6 +4866,8 @@ clearViewerSpecificState model =
         , permissionsEdit = Nothing
         , federatedProfilesEdit = Nothing
         , passwordResetEdit = Nothing
+        , sessions = SessionsNotLoaded
+        , sessionsExpanded = False
         , syncSources = initSyncSources
         , syncDestinations = initSyncDestinations
         , aiProviders = initAIProviders
@@ -5345,7 +5501,8 @@ profileDetail shared model server maybeAccount user =
         , subscriptionsSection shared.time.browserTimeZone shared.basePath shared.accounts.mainFrontendHost (maybeAccount |> Maybe.map .server) isAdmin (isOwnProfile maybeAccount user) model.subscriptionsExpanded model.cancelingSubscriptions user
         , subdomainSection shared.accounts.mainFrontendHost (maybeAccount |> Maybe.map .server) (connectedToSubdomain shared (maybeAccount |> Maybe.map .server)) isAdmin (isOwnProfile maybeAccount user) model.subdomainExpanded model.subdomainStatus model.subdomainHostEdit user
         , permissionsSection isAdmin model.permissionsExpanded model.permissionsEdit user
-        , accountActionsSection canEdit model.passwordResetEdit user
+        , accountActionsSection canEdit (requiresCurrentPassword maybeAccount user) model.passwordResetEdit user
+        , sessionsSection shared.time.browserTimeZone (isOwnProfile maybeAccount user) model.sessionsExpanded model.sessions
         ]
 
 
@@ -6885,8 +7042,8 @@ form. `PasswordResetSaveClicked` itself is a no-op while `model.passwordResetEdi
 form's other (non-editing) state also technically contains a `type_ "submit"` button -- it's
 `pointer-events: none`/zero-width then, so it's never actually reachable to trigger one.
 -}
-accountActionsSection : Bool -> Maybe PasswordResetEdit -> User -> Html Msg
-accountActionsSection canEdit maybePasswordResetEdit user =
+accountActionsSection : Bool -> Bool -> Maybe PasswordResetEdit -> User -> Html Msg
+accountActionsSection canEdit needsCurrentPassword maybePasswordResetEdit user =
     if not canEdit then
         text ""
 
@@ -6903,6 +7060,18 @@ accountActionsSection canEdit maybePasswordResetEdit user =
             pendingPassword : String
             pendingPassword =
                 maybePasswordResetEdit |> Maybe.map .input |> Maybe.withDefault ""
+
+            pendingCurrentPassword : String
+            pendingCurrentPassword =
+                maybePasswordResetEdit |> Maybe.map .currentInput |> Maybe.withDefault ""
+
+            codeSent : Bool
+            codeSent =
+                maybePasswordResetEdit |> Maybe.map .codeSent |> Maybe.withDefault False
+
+            pendingCode : String
+            pendingCode =
+                maybePasswordResetEdit |> Maybe.map .codeInput |> Maybe.withDefault ""
 
             submitting : Bool
             submitting =
@@ -6942,6 +7111,43 @@ accountActionsSection canEdit maybePasswordResetEdit user =
                     , class "profile-account-actions-username"
                     ]
                     []
+                , if needsCurrentPassword then
+                    -- Proves it's the owner at the keyboard and not just someone holding an access token.
+                    div [ classes [ "profile-account-action", "profile-account-actions-password-field" ] ]
+                        [ input
+                            [ type_ "password"
+                            , name "current-password"
+                            , attribute "autocomplete" "current-password"
+                            , placeholder "Current Password"
+                            , value pendingCurrentPassword
+                            , onInput PasswordResetCurrentInputChanged
+                            , disabled submitting
+                            , class "profile-account-actions-password-input"
+                            ]
+                            []
+                        ]
+
+                  else
+                    text ""
+                , if codeSent then
+                    -- The code the server just texted/emailed to the account's verified sign-in contact.
+                    div [ classes [ "profile-account-action", "profile-account-actions-password-field" ] ]
+                        [ input
+                            [ type_ "text"
+                            , name "verification-code"
+                            , attribute "autocomplete" "one-time-code"
+                            , attribute "inputmode" "numeric"
+                            , placeholder "Code We Sent You"
+                            , value pendingCode
+                            , onInput PasswordResetCodeInputChanged
+                            , disabled submitting
+                            , class "profile-account-actions-password-input"
+                            ]
+                            []
+                        ]
+
+                  else
+                    text ""
                 , div [ classes [ "profile-account-action", "profile-account-actions-password-field" ] ]
                     [ input
                         [ type_ "password"
@@ -6959,7 +7165,11 @@ accountActionsSection canEdit maybePasswordResetEdit user =
                     [ button
                         [ type_ "submit"
                         , classes [ "profile-edit-save", "background-color-primary" ]
-                        , disabled (submitting || String.isEmpty pendingPassword)
+                        , disabled (submitting || String.isEmpty pendingPassword || (needsCurrentPassword && String.isEmpty pendingCurrentPassword) || (codeSent && String.isEmpty pendingCode))
+
+                        -- The server ends every other session of the account when an existing password is changed (a
+                        -- leaked refresh token never expires on its own), keeping only the one making the change.
+                        , title "Sets the new password. Changing an existing password also signs the account out of all its other sessions."
                         ]
                         [ text
                             (if submitting then
@@ -6984,8 +7194,94 @@ accountActionsSection canEdit maybePasswordResetEdit user =
                     ]
                     [ text "Delete User" ]
                 ]
+            , if codeSent then
+                div [ class "profile-edit-note" ]
+                    [ text "To make sure it's you, we sent a code to this account's verified phone number or email. Enter it, then Set Password again." ]
+
+              else
+                text ""
             , editErrorView status
             ]
+
+
+{-| "Signed-In Devices" -- the profile owner's own sessions, one per device that has signed in, so a device
+that shouldn't be (or one they've lost) can be signed out. Collapsed until opened, which is also what loads it.
+Signing out is final for that device: its tokens stop working at once (`DeleteRefreshToken`).
+-}
+sessionsSection : SharedTime.BrowserTimeZone -> Bool -> Bool -> SessionsState -> Html Msg
+sessionsSection timeZone isOwn expanded state =
+    if not isOwn then
+        text ""
+
+    else
+        expandableProfileSection "profile-sessions-section"
+            "profile-sessions-section"
+            "Signed-In Devices"
+            Nothing
+            expanded
+            SessionsExpandedToggled
+            [ case state of
+                SessionsNotLoaded ->
+                    text ""
+
+                SessionsLoading ->
+                    div [ class "profile-sessions-loading" ] [ text "Loading…" ]
+
+                SessionsFailed err ->
+                    div [ class "profile-sessions" ]
+                        [ editErrorView (SubmitFailed err)
+                        , button
+                            [ type_ "button"
+                            , classes [ "profile-edit-button", "profile-sessions-others" ]
+                            , onClick SessionsRetryClicked
+                            ]
+                            [ text "Try Again" ]
+                        ]
+
+                SessionsLoaded tokens ->
+                    div [ class "profile-sessions" ]
+                        (List.map (sessionRow timeZone) tokens
+                            ++ (if List.length tokens > 1 then
+                                    [ button
+                                        [ type_ "button"
+                                        , classes [ "profile-edit-button", "profile-sessions-others" ]
+                                        , onClick SignOutOtherSessionsClicked
+                                        ]
+                                        [ text "Sign Out Other Devices" ]
+                                    ]
+
+                                else
+                                    []
+                               )
+                        )
+            ]
+
+
+sessionRow : SharedTime.BrowserTimeZone -> RefreshTokenMetadata -> Html Msg
+sessionRow timeZone token =
+    div [ class "profile-session-row" ]
+        [ span [ class "profile-session-description" ]
+            [ text (Maybe.withDefault "Signed in" (Maybe.map (\name -> name ++ " · signed in") token.deviceName))
+            , text
+                (case token.createdAt of
+                    Just createdAt ->
+                        " " ++ SharedTime.formatDateTime timeZone (timestampToPosix createdAt)
+
+                    Nothing ->
+                        ""
+                )
+            ]
+        , if token.isThisDevice then
+            span [ class "profile-session-this-device" ] [ text "This device" ]
+
+          else
+            button
+                [ type_ "button"
+                , classes [ "profile-edit-cancel", "profile-session-sign-out" ]
+                , onClick (SignOutSessionClicked token.id)
+                ]
+                [ text "Sign Out" ]
+        ]
 
 
 permissionEditBadge : Permission -> Html Msg

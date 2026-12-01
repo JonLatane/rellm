@@ -1,0 +1,200 @@
+#!/usr/bin/env node
+// Browser half of the auth-session end-to-end test: the real Elm SPA, signed in as an account whose stored tokens are in
+// various states, against a real Rellm server (nothing stubbed; started by run.sh). What matters is when the app decides
+// the account "needs its password again" -- it must do that only when the server rejects the *refresh* token:
+//
+//   1. an access token the server doesn't accept although the app thinks it is fresh (clock skew, swept early): the app
+//      refreshes it with the refresh token and carries on -- it used to flag the account, i.e. ask for the password;
+//   2. a refresh token the server doesn't know (revoked, expired): the account is flagged and disabled;
+//   3. an expired access token while the server can't be reached: the account is left alone, to retry later;
+//   4. a session left open and idle: the app renews the access token before it runs out (it's embedded in avatar and
+//      private-media URLs, which nothing else would renew) -- checked by jumping a fake clock forward;
+//   5. removing an account in the app ends its session on the server (the copy of its tokens stops working);
+//   6. the profile page lists the owner's devices and signs them out, and changing a password asks for the current one.
+//
+// Needs Playwright, like browser_multi_server.cjs.
+// Usage: ELM_URL=http://localhost:1234 HOSTS=127.0.0.2,127.0.0.3 node e2e/browser_auth_session.cjs
+
+const { createAccountTokens, loginTokens, accessTokenRpc, PASSWORD, decode, text, GRPC_PORT } = require("./grpc_web.cjs");
+
+const HOST = (process.env.HOSTS || "127.0.0.2,127.0.0.3").split(",")[0];
+const ELM_URL = process.env.ELM_URL || "http://localhost:1234";
+
+let chromium;
+try {
+  ({ chromium } = require("playwright"));
+} catch {
+  console.error('Playwright is not installed: run `npm i playwright && npx playwright install chromium`, or set E2E_SKIP_BROWSER=1');
+  process.exit(2);
+}
+
+let failures = 0;
+function check(name, cond, detail = "") {
+  console.log(`${cond ? "ok  " : "FAIL"} ${name}${!cond && detail ? ` -- ${detail}` : ""}`);
+  if (!cond) failures++;
+}
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** The persisted `rellmState` (what AccountsPanel writes on every change), as the page currently has it. */
+const storedState = (page) => page.evaluate(() => JSON.parse(localStorage.getItem("rellmState") || "{}"));
+
+/** Opens the app (a new browser context) with `account` signed in using `tokens`; returns the page and what it calls. */
+async function openApp(browser, account, tokens, { blockAccessToken = false, idleMs = 0 } = {}) {
+  const state = {
+    accounts: [{
+      server: HOST, userId: account.userId, username: account.username, enabled: true, needsPassword: false, sortOrder: 0,
+      avatarMediaId: null, permissions: [], realName: "", mediaStorageBytesUsed: 0, mediaStorageLimitBytes: null,
+      refreshToken: { token: tokens.refresh, expiresAt: null },
+      accessToken: { token: tokens.access, expiresAt: tokens.accessExpiresAtMs },
+    }],
+    servers: [{ frontendHost: HOST, enabled: true, sortOrder: 0, lastConnection: { backendHost: HOST, port: Number(GRPC_PORT), tls: false } }],
+  };
+  const context = await browser.newContext({ viewport: { width: 1200, height: 900 } });
+  await context.addInitScript((s) => { try { if (!localStorage.getItem("rellmState")) localStorage.setItem("rellmState", JSON.stringify(s)); } catch {} }, state);
+  const page = await context.newPage();
+  const calls = [];
+  page.on("request", (r) => { const m = r.url().match(/\/rellm\.Rellm\/(\w+)$/); if (m) calls.push(m[1]); });
+  if (blockAccessToken) await page.route("**/rellm.Rellm/AccessToken", (route) => route.abort());
+  if (idleMs) await page.clock.install(); // the page's timers can now be jumped forward (real time keeps flowing too)
+  await page.goto(`${ELM_URL}/posts`);
+  // Startup re-checks every account (GetCurrentUser, refreshing the access token first if needed); give it time to finish.
+  await page.waitForResponse((r) => r.url().endsWith("/rellm.Rellm/GetCurrentUser") || r.url().endsWith("/rellm.Rellm/AccessToken"), { timeout: 30000 }).catch(() => {});
+  await sleep(4000);
+  return { context, page, calls };
+}
+
+/**
+ * Opens the app signed in as `account` (its tokens replaced by `tokens`), waits until it has settled and returns what it
+ * did: the stored account afterwards and the `AccessToken` calls it made.
+ */
+async function openSignedIn(browser, account, tokens, options = {}) {
+  const { context, page, calls } = await openApp(browser, account, tokens, options);
+  if (options.idleMs) {
+    calls.length = 0; // only what the idle app does by itself from here on
+    await page.clock.fastForward(options.idleMs);
+    await sleep(4000);
+  }
+  const stored = (await storedState(page)).accounts?.[0];
+  await context.close();
+  return { stored, calls };
+}
+
+(async () => {
+  const run = Date.now().toString(36);
+  const created = await createAccountTokens(HOST, `browser_auth_${run}`);
+  const account = { userId: text(decode(created.fields.get(3)[0]), 1), username: `browser_auth_${run}` };
+  const good = { refresh: created.refresh.token, access: created.access.token };
+  const inAnHour = Date.now() + 3600 * 1000;
+  const browser = await chromium.launch();
+
+  // 1. The app believes its access token is good for an hour; the server doesn't know it.
+  {
+    const bogus = "f".repeat(256);
+    const { stored, calls } = await openSignedIn(browser, account, { ...good, access: bogus, accessExpiresAtMs: inAnHour });
+    check("a rejected access token is replaced using the refresh token (AccessToken was called)", calls.includes("AccessToken"), calls.join(","));
+    check("...and the account is NOT asked for its password", stored && stored.needsPassword === false && stored.enabled === true, JSON.stringify(stored && { needsPassword: stored.needsPassword, enabled: stored.enabled }));
+    check("...with the new access token stored", stored && stored.accessToken.token !== bogus && stored.accessToken.token !== good.access);
+    check("...and the refresh token untouched", stored && stored.refreshToken.token === good.refresh);
+  }
+
+  // 2. The server doesn't know the refresh token: that, and only that, ends the session.
+  {
+    const { stored } = await openSignedIn(browser, account, { refresh: "e".repeat(1024), access: "f".repeat(256), accessExpiresAtMs: inAnHour });
+    check("a rejected refresh token flags the account as needing its password", stored && stored.needsPassword === true, JSON.stringify(stored && { needsPassword: stored.needsPassword }));
+    check("...and disables it", stored && stored.enabled === false);
+  }
+
+  // 3. An expired access token, and the server can't be asked for a new one right now.
+  {
+    const { stored, calls } = await openSignedIn(browser, account, { ...good, accessExpiresAtMs: Date.now() - 60 * 1000 }, { blockAccessToken: true });
+    check("(the AccessToken call was attempted)", calls.includes("AccessToken"), calls.join(","));
+    check("a network failure while refreshing does not ask for the password", stored && stored.needsPassword === false && stored.enabled === true, JSON.stringify(stored && { needsPassword: stored.needsPassword, enabled: stored.enabled }));
+  }
+
+  // 4. Idle: the access token is fine for now (8 minutes left) but won't be by the time the app next looks.
+  {
+    const soon = Date.now() + 8 * 60 * 1000;
+    const { stored, calls } = await openSignedIn(browser, account, { ...good, accessExpiresAtMs: soon }, { idleMs: 5 * 60 * 1000 + 5000 });
+    check("an idle app renews an access token that is about to run out", calls.includes("AccessToken"), calls.join(","));
+    check("...storing the new one, and staying signed in", stored && stored.accessToken.token !== good.access && stored.accessToken.expiresAt > soon && stored.needsPassword === false, JSON.stringify(stored && stored.accessToken && { expiresAt: stored.accessToken.expiresAt, soon }));
+  }
+
+  // 5. Signing out: removing the account in the UI ends its session on the server too, so a copy of its tokens
+  //    (a browser profile on a shared computer) stops working.
+  {
+    const mine = await createAccountTokens(HOST, `browser_signout_${run}`);
+    const tokens = { refresh: mine.refresh.token, access: mine.access.token, accessExpiresAtMs: inAnHour };
+    const who = { userId: text(decode(mine.fields.get(3)[0]), 1), username: `browser_signout_${run}` };
+    const { context, page, calls } = await openApp(browser, who, tokens);
+    check("(before signing out) the session works", (await accessTokenRpc(HOST, tokens.refresh)).ok);
+    const callsBefore = calls.length;
+    await page.locator(".accounts-menu-row button").first().click();
+    await page.locator(".remove-btn:not([disabled])").first().click(); // (a server with accounts on it has a disabled one)
+    await page.locator(".confirm-delete-button").click();
+    // (The request goes out the moment the dialog is confirmed, so watch the list of calls rather than wait for a request.)
+    for (let i = 0; i < 30 && !calls.includes("DeleteRefreshToken"); i++) await sleep(500);
+    check("removing an account in the app calls DeleteRefreshToken", calls.includes("DeleteRefreshToken"), calls.slice(callsBefore).join(","));
+    await sleep(2000);
+    const refused = await accessTokenRpc(HOST, tokens.refresh);
+    check("...so the removed account's refresh token no longer works on the server", !refused.ok && refused.statusMessage === "not_authorized", `${refused.status} ${refused.statusMessage}`);
+    check("...and the app forgot the account", ((await storedState(page)).accounts || []).length === 0);
+    await context.close();
+  }
+
+  // 6. The profile page: the owner's signed-in devices, and the current-password rule on "Reset Password".
+  {
+    const name = `browser_profile_${run}`;
+    const mine = await createAccountTokens(HOST, name);
+    const tokens = { refresh: mine.refresh.token, access: mine.access.token, accessExpiresAtMs: inAnHour };
+    const who = { userId: text(decode(mine.fields.get(3)[0]), 1), username: name };
+    const otherA = await loginTokens(HOST, name); // two more devices
+    const otherB = await loginTokens(HOST, name);
+    const { context, page } = await openApp(browser, who, tokens);
+    await page.goto(`${ELM_URL}/${name}@${HOST}`);
+
+    // Signed-in devices.
+    await page.locator("h2", { hasText: "Signed-In Devices" }).click({ timeout: 30000 });
+    const rows = page.locator(".profile-session-row");
+    await rows.first().waitFor({ timeout: 15000 }).catch(() => {});
+    check("the profile lists each signed-in device", (await rows.count()) === 3, `${await rows.count()} rows`);
+    check("...marking this one", (await page.locator(".profile-session-this-device").count()) === 1);
+    await page.locator(".profile-session-sign-out").first().click();
+    await page.waitForFunction(() => document.querySelectorAll(".profile-session-row").length === 2, null, { timeout: 15000 }).catch(() => {});
+    check("signing a device out drops it from the list", (await rows.count()) === 2, `${await rows.count()} rows`);
+    const aAlive = (await accessTokenRpc(HOST, otherA.refresh.token)).ok;
+    const bAlive = (await accessTokenRpc(HOST, otherB.refresh.token)).ok;
+    check("...and ends exactly that device's session on the server", aAlive !== bAlive, `a alive: ${aAlive}, b alive: ${bAlive}`);
+
+    // Changing the password needs the current one.
+    await page.locator(".profile-account-actions-reset-toggle").click();
+    const current = page.locator('input[name="current-password"]');
+    const fresh = page.locator('input[name="new-password"]');
+    const submit = page.locator('.profile-account-actions button[type="submit"]');
+    check("Reset Password asks for the current password", await current.isVisible());
+    await fresh.fill(`${PASSWORD}-changed`);
+    check("...and won't submit without it", await submit.isDisabled());
+    await current.fill(`${PASSWORD}-wrong`);
+    await submit.click();
+    const wrongShown = await page.getByText("That isn't your current password.").waitFor({ timeout: 15000 }).then(() => true, () => false);
+    check("a wrong current password is explained, not silently refused", wrongShown);
+    check("...and changed nothing: this session still works", (await accessTokenRpc(HOST, tokens.refresh)).ok);
+    await current.fill(PASSWORD);
+    await submit.click();
+    await page.locator(".profile-account-actions.is-closed").waitFor({ timeout: 20000 }).catch(() => {});
+    check("the right current password changes it", (await page.locator(".profile-account-actions.is-closed").count()) === 1);
+    check("...and this device stays signed in", (await accessTokenRpc(HOST, tokens.refresh)).ok);
+    check("...while the other devices were signed out", !(await accessTokenRpc(HOST, otherA.refresh.token)).ok && !(await accessTokenRpc(HOST, otherB.refresh.token)).ok);
+    await context.close();
+  }
+
+  // 7. Everything fine: nothing needs refreshing, nothing is flagged.
+  {
+    const { stored, calls } = await openSignedIn(browser, account, { ...good, accessExpiresAtMs: inAnHour });
+    check("a good session stays signed in", stored && stored.needsPassword === false && stored.enabled === true);
+    check("...without a needless token refresh", !calls.includes("AccessToken"), calls.join(","));
+  }
+
+  await browser.close();
+  console.log(failures ? `\n${failures} browser auth check(s) failed` : "\nall browser auth checks passed");
+  process.exit(failures ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(2); });

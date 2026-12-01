@@ -79,6 +79,45 @@ async function postTitles(host, accessToken) {
   return (r.fields.get(1) || []).map((p) => text(decode(p), 4)).sort();
 }
 
+// ---- token helpers (the auth-session test) -----------------------------------------------------------------------
+/** An `ExpirableToken` (token = 1, expires_at = 2: a `Timestamp`, seconds = 1) as `{ token, expiresAt }` (epoch seconds, or undefined). */
+function expirableToken(buf) {
+  if (!buf) return undefined;
+  const f = decode(buf);
+  const expiresAt = f.get(2) ? decode(f.get(2)[0]).get(1)?.[0] ?? 0 : undefined;
+  return { token: text(f, 1), expiresAt };
+}
+const expiresAtField = (field, epochSeconds) => (epochSeconds === undefined ? Buffer.alloc(0) : bytesField(field, varintField(1, epochSeconds)));
+/** `RefreshTokenResponse` / `AccessTokenResponse` (refresh_token = 1, access_token = 2) as `{ ok, status, statusMessage, refresh, access }`. */
+const tokensOf = (r) => ({ ...r, refresh: expirableToken(r.fields.get(1)?.[0]), access: expirableToken(r.fields.get(2)?.[0]) });
+async function createAccountTokens(host, username) {
+  return tokensOf(await call(host, "CreateAccount", Buffer.concat([str(1, username), str(2, PASSWORD)])));
+}
+/** Logs in with a username and password, optionally asking for the refresh token to expire at `expiresAtSecs` (epoch seconds). */
+async function loginTokens(host, username, password = PASSWORD, expiresAtSecs) {
+  const request = Buffer.concat([str(1, username), str(2, password), expiresAtField(3, expiresAtSecs)]); // UsernamePasswordLoginRequest.expires_at = 3
+  return tokensOf(await call(host, "Login", bytesField(1, request)));
+}
+/** `AccessToken` (refresh_token = 1): `refresh` is set only when the server sent a replacement refresh token. */
+const accessTokenRpc = async (host, refreshToken) => tokensOf(await call(host, "AccessToken", str(1, refreshToken)));
+/** `ResetPassword` (password = 3, current_password = 4; no user_id = the caller's own) with an access token. */
+const resetPassword = (host, accessToken, password, currentPassword) =>
+  call(host, "ResetPassword", Buffer.concat([str(3, password), ...(currentPassword === undefined ? [] : [str(4, currentPassword)])]), accessToken);
+/** `DeleteRefreshToken` (id = 1, others = 2): neither = sign out of the session making the call. */
+const deleteRefreshToken = (host, accessToken, { id, others } = {}) =>
+  call(host, "DeleteRefreshToken", Buffer.concat([...(id === undefined ? [] : [varintField(1, id)]), ...(others ? [varintField(2, 1)] : [])]), accessToken);
+/** `GetCurrentUserRefreshTokens`: `sessions` is `[{ id, isThisDevice, hasCreatedAt, expires }]` (RefreshTokenMetadata: id = 1, expires_at = 2, is_this_device = 4, created_at = 6). */
+async function listSessions(host, accessToken) {
+  const r = await call(host, "GetCurrentUserRefreshTokens", Buffer.alloc(0), accessToken);
+  const sessions = (r.fields.get(1) || []).map((buf) => {
+    const f = decode(buf);
+    return { id: f.get(1)?.[0], isThisDevice: !!f.get(4)?.[0], hasCreatedAt: f.has(6), expires: f.has(2) };
+  });
+  return { ...r, sessions };
+}
+/** `GetCurrentUser` with an access token: the cheapest authenticated call. */
+const getCurrentUser = (host, accessToken) => call(host, "GetCurrentUser", Buffer.alloc(0), accessToken);
+
 /**
  * Gives a server a name and colors (ARGB `uint32`s) as its admin. `ConfigureServer` replaces the whole configuration, so
  * this fetches the current one and *appends* a `server_info` (field 1) holding just the new values: protobuf merges a
@@ -93,4 +132,4 @@ async function brandServer(host, adminToken, { name, primary, navigation, privac
   if (!r.ok) throw new Error(`ConfigureServer on ${host} failed: ${r.status} ${r.statusMessage}`);
 }
 
-module.exports = { PASSWORD, GRPC_PORT, call, decode, text, version, createAccount, login, createPost, postTitles, brandServer };
+module.exports = { PASSWORD, GRPC_PORT, call, decode, text, version, createAccount, login, createPost, postTitles, brandServer, createAccountTokens, loginTokens, accessTokenRpc, getCurrentUser, resetPassword, deleteRefreshToken, listSessions };

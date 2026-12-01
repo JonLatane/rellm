@@ -1188,9 +1188,9 @@ class AccessTokenResponse extends $pb.GeneratedMessage {
   static AccessTokenResponse getDefault() => _defaultInstance ??= $pb.GeneratedMessage.$_defaultFor<AccessTokenResponse>(create);
   static AccessTokenResponse? _defaultInstance;
 
-  /// If a refresh token is returned, it should be stored. Old refresh tokens may expire *before*
-  /// their indicated expiration.
-  /// See: https://auth0.com/docs/secure/tokens/refresh-tokens/refresh-token-rotation
+  /// If a refresh token is returned, it should be stored: it is the *same* token that was sent, with a new, later
+  /// expiration -- a refresh token with an expiration that is nearing it is renewed when used (a sliding expiry), so one used
+  /// regularly never lapses. A refresh token that never expires (the default) is never returned here.
   @$pb.TagNumber(1)
   ExpirableToken get refreshToken => $_getN(0);
   @$pb.TagNumber(1)
@@ -1220,6 +1220,8 @@ class ResetPasswordRequest extends $pb.GeneratedMessage {
   factory ResetPasswordRequest({
     $core.String? userId,
     $core.String? password,
+    $core.String? currentPassword,
+    $core.String? verificationCode,
   }) {
     final $result = create();
     if (userId != null) {
@@ -1227,6 +1229,12 @@ class ResetPasswordRequest extends $pb.GeneratedMessage {
     }
     if (password != null) {
       $result.password = password;
+    }
+    if (currentPassword != null) {
+      $result.currentPassword = currentPassword;
+    }
+    if (verificationCode != null) {
+      $result.verificationCode = verificationCode;
     }
     return $result;
   }
@@ -1237,6 +1245,8 @@ class ResetPasswordRequest extends $pb.GeneratedMessage {
   static final $pb.BuilderInfo _i = $pb.BuilderInfo(_omitMessageNames ? '' : 'ResetPasswordRequest', package: const $pb.PackageName(_omitMessageNames ? '' : 'rellm'), createEmptyInstance: create)
     ..aOS(1, _omitFieldNames ? '' : 'userId')
     ..aOS(3, _omitFieldNames ? '' : 'password')
+    ..aOS(4, _omitFieldNames ? '' : 'currentPassword')
+    ..aOS(5, _omitFieldNames ? '' : 'verificationCode')
     ..hasRequiredFields = false
   ;
 
@@ -1280,6 +1290,36 @@ class ResetPasswordRequest extends $pb.GeneratedMessage {
   $core.bool hasPassword() => $_has(1);
   @$pb.TagNumber(3)
   void clearPassword() => clearField(3);
+
+  /// The user's *current* password. Required when resetting one's own password on an account that has one -- it proves the
+  /// person asking is the account's owner and not merely someone holding a copy of an access token (which also authorizes
+  /// this RPC) -- and ignored when an Admin resets someone else's. Wrong guesses are limited: after a few within about fifteen
+  /// minutes the account answers `too_many_attempts` (even to the right password) until that passes. An account with no password yet (see `User.has_password`)
+  /// sets its first one without it.
+  @$pb.TagNumber(4)
+  $core.String get currentPassword => $_getSZ(2);
+  @$pb.TagNumber(4)
+  set currentPassword($core.String v) { $_setString(2, v); }
+  @$pb.TagNumber(4)
+  $core.bool hasCurrentPassword() => $_has(2);
+  @$pb.TagNumber(4)
+  void clearCurrentPassword() => clearField(4);
+
+  /// Setting a *first* password on an account that has none (see `User.has_password`) has no current password to present, so
+  /// it requires proof of control of one of the account's verified sign-in contact methods instead -- an access token alone
+  /// (they can leak in media URLs) must not be enough to claim an account. Two-phase, like SMS/email `Login`: call without
+  /// this and the server texts/emails a code to those contact methods and fails with `verification_required` (or
+  /// `verification_could_not_be_sent`, if nothing could be sent); call again with the code. Only contact methods verified
+  /// *before the session making the request began* count, so one added and verified with a copied access token doesn't.
+  /// Ignored when the account has a password (`current_password` applies) and for an Admin resetting someone else's.
+  @$pb.TagNumber(5)
+  $core.String get verificationCode => $_getSZ(3);
+  @$pb.TagNumber(5)
+  set verificationCode($core.String v) { $_setString(3, v); }
+  @$pb.TagNumber(5)
+  $core.bool hasVerificationCode() => $_has(3);
+  @$pb.TagNumber(5)
+  void clearVerificationCode() => clearField(5);
 }
 
 /// Response for `GetUserRefreshTokens` RPC. Returns all refresh tokens associated with the current user.
@@ -1337,6 +1377,7 @@ class RefreshTokenMetadata extends $pb.GeneratedMessage {
     $core.String? deviceName,
     $core.bool? isThisDevice,
     $core.bool? thirdParty,
+    $14.Timestamp? createdAt,
   }) {
     final $result = create();
     if (id != null) {
@@ -1354,6 +1395,9 @@ class RefreshTokenMetadata extends $pb.GeneratedMessage {
     if (thirdParty != null) {
       $result.thirdParty = thirdParty;
     }
+    if (createdAt != null) {
+      $result.createdAt = createdAt;
+    }
     return $result;
   }
   RefreshTokenMetadata._() : super();
@@ -1366,6 +1410,7 @@ class RefreshTokenMetadata extends $pb.GeneratedMessage {
     ..aOS(3, _omitFieldNames ? '' : 'deviceName')
     ..aOB(4, _omitFieldNames ? '' : 'isThisDevice')
     ..aOB(5, _omitFieldNames ? '' : 'thirdParty')
+    ..aOM<$14.Timestamp>(6, _omitFieldNames ? '' : 'createdAt', subBuilder: $14.Timestamp.create)
     ..hasRequiredFields = false
   ;
 
@@ -1441,6 +1486,87 @@ class RefreshTokenMetadata extends $pb.GeneratedMessage {
   $core.bool hasThirdParty() => $_has(4);
   @$pb.TagNumber(5)
   void clearThirdParty() => clearField(5);
+
+  /// When the refresh token was created, i.e. when this device signed in.
+  @$pb.TagNumber(6)
+  $14.Timestamp get createdAt => $_getN(5);
+  @$pb.TagNumber(6)
+  set createdAt($14.Timestamp v) { setField(6, v); }
+  @$pb.TagNumber(6)
+  $core.bool hasCreatedAt() => $_has(5);
+  @$pb.TagNumber(6)
+  void clearCreatedAt() => clearField(6);
+  @$pb.TagNumber(6)
+  $14.Timestamp ensureCreatedAt() => $_ensure(5);
+}
+
+/// Request to sign out of one session, or of every other one.
+class DeleteRefreshTokenRequest extends $pb.GeneratedMessage {
+  factory DeleteRefreshTokenRequest({
+    $fixnum.Int64? id,
+    $core.bool? others,
+  }) {
+    final $result = create();
+    if (id != null) {
+      $result.id = id;
+    }
+    if (others != null) {
+      $result.others = others;
+    }
+    return $result;
+  }
+  DeleteRefreshTokenRequest._() : super();
+  factory DeleteRefreshTokenRequest.fromBuffer($core.List<$core.int> i, [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) => create()..mergeFromBuffer(i, r);
+  factory DeleteRefreshTokenRequest.fromJson($core.String i, [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) => create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(_omitMessageNames ? '' : 'DeleteRefreshTokenRequest', package: const $pb.PackageName(_omitMessageNames ? '' : 'rellm'), createEmptyInstance: create)
+    ..a<$fixnum.Int64>(1, _omitFieldNames ? '' : 'id', $pb.PbFieldType.OU6, defaultOrMaker: $fixnum.Int64.ZERO)
+    ..aOB(2, _omitFieldNames ? '' : 'others')
+    ..hasRequiredFields = false
+  ;
+
+  @$core.Deprecated(
+  'Using this can add significant overhead to your binary. '
+  'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+  'Will be removed in next major version')
+  DeleteRefreshTokenRequest clone() => DeleteRefreshTokenRequest()..mergeFromMessage(this);
+  @$core.Deprecated(
+  'Using this can add significant overhead to your binary. '
+  'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+  'Will be removed in next major version')
+  DeleteRefreshTokenRequest copyWith(void Function(DeleteRefreshTokenRequest) updates) => super.copyWith((message) => updates(message as DeleteRefreshTokenRequest)) as DeleteRefreshTokenRequest;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static DeleteRefreshTokenRequest create() => DeleteRefreshTokenRequest._();
+  DeleteRefreshTokenRequest createEmptyInstance() => create();
+  static $pb.PbList<DeleteRefreshTokenRequest> createRepeated() => $pb.PbList<DeleteRefreshTokenRequest>();
+  @$core.pragma('dart2js:noInline')
+  static DeleteRefreshTokenRequest getDefault() => _defaultInstance ??= $pb.GeneratedMessage.$_defaultFor<DeleteRefreshTokenRequest>(create);
+  static DeleteRefreshTokenRequest? _defaultInstance;
+
+  /// The refresh token (`RefreshTokenMetadata.id`) to delete, signing that device out. If neither this nor `others` is set,
+  /// the *current* session's refresh token is deleted: the caller signs themself out.
+  @$pb.TagNumber(1)
+  $fixnum.Int64 get id => $_getI64(0);
+  @$pb.TagNumber(1)
+  set id($fixnum.Int64 v) { $_setInt64(0, v); }
+  @$pb.TagNumber(1)
+  $core.bool hasId() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearId() => clearField(1);
+
+  /// Delete every refresh token of the current user except the one making the request ("sign out of all other devices").
+  /// Mutually exclusive with `id`.
+  @$pb.TagNumber(2)
+  $core.bool get others => $_getBF(1);
+  @$pb.TagNumber(2)
+  set others($core.bool v) { $_setBool(1, v); }
+  @$pb.TagNumber(2)
+  $core.bool hasOthers() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearOthers() => clearField(2);
 }
 
 

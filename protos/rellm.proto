@@ -1078,13 +1078,27 @@ service Rellm {
   // Creates a user account and provides a `refresh_token` (along with an `access_token`). *Publicly accessible.*
   rpc CreateAccount(CreateAccountRequest) returns (RefreshTokenResponse) {}
   // Logs in a user and provides a `refresh_token` (along with an `access_token`). *Publicly accessible.*
+  // Guessing is limited: after a few wrong passwords (or, for SMS/email logins, wrong codes) within a window an account -- or
+  // contact method -- answers `too_many_attempts` (even to what would have been right) until it passes. A username that
+  // doesn't exist is limited and answered exactly like one that does.
   rpc Login(LoginRequest) returns (RefreshTokenResponse) {}
   // Gets a new `access_token` (and possibly a new `refresh_token`, which should replace the old one in client storage), given a `refresh_token`. *Publicly accessible.*
   rpc AccessToken(AccessTokenRequest) returns (AccessTokenResponse) {}
   // Gets the current user. *Authenticated.*
   rpc GetCurrentUser(google.protobuf.Empty) returns (User) {}
   // Resets the current user's - or, for admins, a given user's - password. *Authenticated.*
+  // Setting one's own password requires the current one (`current_password`) when the account has one, and then signs the user
+  // out of every *other* session (see `DeleteRefreshToken`) -- so changing a password after a leak ends the leaker's access.
+  // Setting a *first* password (no current one to present) needs a code sent to a verified sign-in contact method instead
+  // (`verification_code`). An Admin resetting someone else's signs that user out everywhere.
   rpc ResetPassword(ResetPasswordRequest) returns (google.protobuf.Empty) {}
+  // Lists the current user's sessions -- their refresh tokens, one per signed-in device, without the tokens themselves.
+  // *Authenticated.*
+  rpc GetCurrentUserRefreshTokens(google.protobuf.Empty) returns (UserRefreshTokensResponse) {}
+  // Signs out of a session: deletes one of the current user's refresh tokens (and the access tokens minted from it), the
+  // current session's own by default -- what a client's "Sign Out" should call before it forgets its tokens, so a copy of
+  // them stops working -- or every other session. *Authenticated.*
+  rpc DeleteRefreshToken(DeleteRefreshTokenRequest) returns (google.protobuf.Empty) {}
 
   // Gets Media (Images, Videos, etc) uploaded/owned by the current user. *Authenticated.* To upload/download actual Media blob/binary data, use the [HTTP Media APIs](#media).
   rpc GetMedia(GetMediaRequest) returns (GetMediaResponse) {}

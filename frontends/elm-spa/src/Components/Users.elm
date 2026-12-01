@@ -29,6 +29,8 @@ module Components.Users exposing
     , permissionText
     , profileHref
     , resetPassword
+    , getRefreshTokens
+    , deleteRefreshToken
     , startContactMethodVerification
     , startsWithReservedShortUrlCharacter
     , titleName
@@ -58,7 +60,7 @@ import Grpc
 import Html exposing (Html, a, div, img, text)
 import Html.Attributes exposing (alt, attribute, href, src)
 import Proto.Google.Protobuf
-import Proto.Rellm exposing (Author, ContactMethod, FederatedAccount, Follow, GetUsersResponse, User, VerifyContactMethodRequest, defaultGetUsersRequest, unwrapMediaReference)
+import Proto.Rellm exposing (Author, ContactMethod, DeleteRefreshTokenRequest, FederatedAccount, Follow, GetUsersResponse, User, UserRefreshTokensResponse, VerifyContactMethodRequest, defaultGetUsersRequest, unwrapMediaReference)
 import Proto.Rellm.Moderation exposing (Moderation(..))
 import Proto.Rellm.Permission exposing (Permission(..))
 import Proto.Rellm.Rellm as Rellm
@@ -340,20 +342,63 @@ deleteUser accountsPanelModel maybeAccountServer user =
 `backend/src/rpcs/authentication/reset_password.rs`) -- always passes `userId = Just user.id`
 explicitly (rather than `Nothing`, which the RPC would otherwise resolve to "the caller"), so this
 works identically whether the caller is resetting their own password or, as an Admin, someone
-else's. Used by `Components.Pages.UserProfilePage`'s own Reset Password button.
+else's. `proof` is what the server wants from someone changing their *own* password: the current password
+when the account has one, or -- for an account setting its very first password -- the code the server
+texts/emails to a verified sign-in contact (`verification_required` on the first, code-less try); an
+Admin resetting someone else's needs neither. Used by `Components.Pages.UserProfilePage`'s own Reset Password button.
 -}
 resetPassword :
     AccountsPanel.Model
     -> AccountsPanel.MaybeAccountServer
     -> User
+    -> { currentPassword : Maybe String, verificationCode : Maybe String }
     -> String
     -> Task Grpc.Error ( Maybe AccountsPanel.Msg, Proto.Google.Protobuf.Empty )
-resetPassword accountsPanelModel maybeAccountServer user password =
+resetPassword accountsPanelModel maybeAccountServer user proof password =
     performWithAccountServer
         accountsPanelModel
         maybeAccountServer
         (\server token ->
-            Grpc.new Rellm.resetPassword { userId = Just user.id, password = password }
+            Grpc.new Rellm.resetPassword { userId = Just user.id, password = password, currentPassword = proof.currentPassword, verificationCode = proof.verificationCode }
+                |> Grpc.setHost (RellmServers.rellmServerUrl server)
+                |> withAccessToken (Just token)
+                |> Grpc.toTask
+        )
+
+
+{-| The caller's own sessions (`GetCurrentUserRefreshTokens`): one per signed-in device, newest first, the
+current one flagged `isThisDevice`. The tokens themselves are never sent.
+-}
+getRefreshTokens :
+    AccountsPanel.Model
+    -> AccountsPanel.MaybeAccountServer
+    -> Task Grpc.Error ( Maybe AccountsPanel.Msg, UserRefreshTokensResponse )
+getRefreshTokens accountsPanelModel maybeAccountServer =
+    performWithAccountServer
+        accountsPanelModel
+        maybeAccountServer
+        (\server token ->
+            Grpc.new Rellm.getCurrentUserRefreshTokens {}
+                |> Grpc.setHost (RellmServers.rellmServerUrl server)
+                |> withAccessToken (Just token)
+                |> Grpc.toTask
+        )
+
+
+{-| Signs out of a session (`DeleteRefreshToken`): `{ id = Just id }` one of the caller's own, `{ others =
+True }` every one but the current, or neither for the current session itself.
+-}
+deleteRefreshToken :
+    AccountsPanel.Model
+    -> AccountsPanel.MaybeAccountServer
+    -> DeleteRefreshTokenRequest
+    -> Task Grpc.Error ( Maybe AccountsPanel.Msg, Proto.Google.Protobuf.Empty )
+deleteRefreshToken accountsPanelModel maybeAccountServer request =
+    performWithAccountServer
+        accountsPanelModel
+        maybeAccountServer
+        (\server token ->
+            Grpc.new Rellm.deleteRefreshToken request
                 |> Grpc.setHost (RellmServers.rellmServerUrl server)
                 |> withAccessToken (Just token)
                 |> Grpc.toTask

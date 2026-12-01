@@ -419,6 +419,25 @@ pub fn check_contact_code(contact: &mut ContactMethod, submitted: &str) -> CodeV
     verdict
 }
 
+/// How long after a session began a contact method may have been verified and still count as established before it. Not
+/// for the sign-up that makes the session (it verifies the contact first and stamps the session after, see
+/// `generate_refresh_and_access_token`), but for the rounding of the database's microsecond timestamps against the
+/// contact's nanosecond ones, and for clock skew between the servers of a deployment. Anything an attacker could do inside
+/// it -- obtain the token, add a contact of their own, and read and enter its code -- takes longer than this.
+pub const SESSION_START_GRACE: Duration = Duration::from_secs(2);
+
+/// Whether `contact` was verified *before the session making the request began* (`session_started_at`; no session -- not an
+/// RPC, a spec say -- means no such condition). Whoever holds a session's access token can add a phone number or email of
+/// their own to the account and verify it; what they can't do is have verified it before that session existed. So anything
+/// that lets a contact method vouch for the account -- confirming a first password, becoming a sign-in method -- asks this.
+pub fn verified_before_session(contact: &ContactMethod, session_started_at: Option<SystemTime>) -> bool {
+    match (contact.verified_at.as_ref(), session_started_at) {
+        (None, _) => false,
+        (Some(_), None) => true,
+        (Some(verified_at), Some(started)) => verified_at.to_db() <= started + SESSION_START_GRACE,
+    }
+}
+
 /// Whether `contact` was sent a code less than `RESEND_COOLDOWN` ago.
 pub fn cooldown_active(contact: &ContactMethod) -> bool {
     contact

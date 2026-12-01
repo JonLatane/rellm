@@ -3,6 +3,8 @@ pub mod factories;
 mod stripe_refund_tests;
 mod subdomain_tests;
 
+mod auth_token_tests;
+mod login_throttle_tests;
 mod backfill_audio_metadata_tests;
 mod bluesky_sync_tests;
 mod configure_server_cluster_resources_tests;

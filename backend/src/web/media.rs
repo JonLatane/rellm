@@ -12,8 +12,6 @@ use crate::protos::{MediaConversion, Permission, Visibility};
 use crate::rpcs::get_server_configuration_proto;
 use crate::schema;
 use crate::schema::media;
-use crate::schema::user_access_tokens::dsl as user_access_tokens;
-use crate::schema::user_refresh_tokens::dsl as user_refresh_tokens;
 use crate::schema::users::dsl as users;
 use crate::web::headers::{AuthHeader, ContentTypeHeader, FilenameHeader};
 use crate::web::RocketState;
@@ -825,24 +823,9 @@ fn get_auth_user(
 }
 
 fn get_auth_user_id(access_token: String, conn: &mut PgPooledConnection) -> Result<i64, Status> {
-    delete(
-        user_access_tokens::user_access_tokens
-            .filter(user_access_tokens::token.eq(access_token.to_owned()))
-            .filter(user_access_tokens::expires_at.lt(diesel::dsl::now)),
-    )
-    .execute(conn)
-    .unwrap_or(0);
-
-    let user_id: Result<i64, _> = schema::user_access_tokens::table
-        .inner_join(schema::user_refresh_tokens::table)
-        .select(user_refresh_tokens::user_id)
-        .filter(user_access_tokens::token.eq(access_token))
-        .first::<i64>(conn);
-
-    match user_id {
-        Ok(user_id) => Ok(user_id),
-        Err(_) => Err(Status::Unauthorized),
-    }
+    // Expired access tokens (and those of expired refresh tokens) are rejected by the shared
+    // lookup itself; the `delete_expired_tokens` job sweeps the rows up later.
+    crate::auth::user_id_for_access_token(&access_token, conn).map_err(|_| Status::Unauthorized)
 }
 
 #[cfg(test)]

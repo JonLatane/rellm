@@ -1,0 +1,228 @@
+#!/usr/bin/env node
+// Auth-session end-to-end test: real gRPC-web against already-running Rellm servers (started by run.sh), checking the
+// access/refresh token lifecycle the way a client lives it -- the flow behind "my session timed out and I had to type my
+// password again". Covers:
+//   * a non-expiring refresh token (what every normal login gets) keeps minting working access tokens and is never
+//     rotated or shortened, however many times it is used;
+//   * a refresh token that was given an expiry works until then (it used to be rejected outright), is renewed in place
+//     (same token, expiry pushed out) when used near its end, and once expired is refused for good -- along with the
+//     access tokens minted from it;
+//   * changing a password signs out every other session (so a leaked refresh token, which never expires on its own, can
+//     be cut off) while the session that made the change stays signed in;
+//   * changing your own password needs the current one (an access token alone isn't proof of the owner);
+//   * the sessions list shows each device, and signing out -- one session, every other, or this one -- really ends them, access
+//     tokens included, and only ever the caller's own;
+//   * five wrong passwords lock password login for that account -- even against the right one -- and a name nobody has is answered
+//     and limited exactly the same way;
+//   * a bad access token fails `invalid_auth_token` (the client's cue to refresh and retry) while a bad refresh token
+//     fails `not_authorized` (the only cue that the session is over).
+//
+// Usage: HOSTS=127.0.0.2,127.0.0.3 node e2e/auth_session.cjs   (HOSTS defaults to those two)
+
+const { PASSWORD, call, decode, text, createAccountTokens, loginTokens, accessTokenRpc, getCurrentUser, resetPassword, deleteRefreshToken, listSessions } = require("./grpc_web.cjs");
+
+const HOSTS = (process.env.HOSTS || "127.0.0.2,127.0.0.3").split(",");
+const UNAUTHENTICATED = "16";
+const SHORT_LIFETIME_SECS = 4;
+
+let failures = 0;
+function check(host, name, cond, detail = "") {
+  console.log(`${cond ? "ok  " : "FAIL"} ${host}: ${name}${!cond && detail ? ` -- ${detail}` : ""}`);
+  if (!cond) failures++;
+}
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const describe = (r) => `${r.status} ${r.statusMessage}`;
+
+async function nonExpiringSession(host, run) {
+  const username = `auth_session_${run}`;
+  const created = await createAccountTokens(host, username);
+  check(host, "a new account's refresh token has no expiry", created.refresh.expiresAt === undefined);
+  check(host, "a new account's access token expires", created.access.expiresAt !== undefined);
+  check(host, "the access token from CreateAccount works", (await getCurrentUser(host, created.access.token)).ok);
+
+  // The old server rotated a non-expiring token on ~1 call in 21 and cut the old one's life to six minutes: a few dozen
+  // calls would have caught it.
+  const refreshToken = created.refresh.token;
+  let allOk = true, noRotation = true, allWork = true;
+  for (let i = 0; i < 40; i++) {
+    const r = await accessTokenRpc(host, refreshToken);
+    if (!r.ok) { allOk = false; console.log(`  AccessToken #${i} failed: ${describe(r)}`); break; }
+    if (r.refresh) noRotation = false;
+    if (!(await getCurrentUser(host, r.access.token)).ok) allWork = false;
+  }
+  check(host, "40 AccessToken calls all succeed", allOk);
+  check(host, "a non-expiring refresh token is never rotated", noRotation);
+  check(host, "every minted access token authenticates", allWork);
+
+  const again = await loginTokens(host, username);
+  check(host, "the original refresh token still works afterwards", (await accessTokenRpc(host, refreshToken)).ok);
+  check(host, "a second login is an independent session", again.ok && again.refresh.token !== refreshToken);
+  check(host, "logging in again didn't end the first session", (await accessTokenRpc(host, refreshToken)).ok);
+  return again;
+}
+
+async function expiringSession(host, run) {
+  const username = `auth_session_${run}`;
+  const account = await createAccountTokens(host, username);
+  if (!account.ok) { check(host, "the account for the expiring session can be created", false, describe(account)); return; }
+  const expiresAtSecs = Math.floor(Date.now() / 1000) + SHORT_LIFETIME_SECS;
+  // Two devices with the same short lifetime: one keeps being used (and so renewed), the other is left alone to lapse.
+  const renewing = await loginTokens(host, username, PASSWORD, expiresAtSecs);
+  const lapsing = await loginTokens(host, username, PASSWORD, expiresAtSecs);
+  check(host, "login honors a requested refresh-token expiry", renewing.ok && renewing.refresh.expiresAt !== undefined, renewing.ok ? "" : describe(renewing));
+  if (!renewing.ok || !lapsing.ok) return;
+
+  // Used to be rejected with not_authorized (the expiry check was inverted).
+  const renewed = await accessTokenRpc(host, renewing.refresh.token);
+  check(host, "an unexpired expiring refresh token is accepted", renewed.ok, describe(renewed));
+  if (!renewed.ok) return;
+  check(host, "one near its end is renewed: the server sends it back with a new expiration", !!renewed.refresh);
+  check(host, "...it is the same token, not a replacement (one token per device)", !!renewed.refresh && renewed.refresh.token === renewing.refresh.token);
+  check(host, "...with a fresh, long lifetime", !!renewed.refresh && renewed.refresh.expiresAt > Date.now() / 1000 + 13 * 24 * 3600);
+  // (Not refreshed here: using the lapsing token would renew it too -- its access token proves it is fine for now.)
+  check(host, "the other device's access token works for now", (await getCurrentUser(host, lapsing.access.token)).ok);
+  check(host, "the session still lists as one device (no second token left behind)", (await listSessions(host, renewed.access.token)).sessions.length === 3);
+
+  await sleep((SHORT_LIFETIME_SECS + 1.5) * 1000);
+
+  const expired = await accessTokenRpc(host, lapsing.refresh.token);
+  check(host, "an expired refresh token is refused (and not revived)", !expired.ok && expired.status === UNAUTHENTICATED && expired.statusMessage === "not_authorized", describe(expired));
+  const again = await accessTokenRpc(host, lapsing.refresh.token);
+  check(host, "...still refused on a second try", !again.ok, describe(again));
+  const orphan = await getCurrentUser(host, lapsing.access.token);
+  check(host, "an access token of an expired refresh token is refused", !orphan.ok && orphan.status === UNAUTHENTICATED && orphan.statusMessage === "invalid_auth_token", describe(orphan));
+  check(host, "the renewed session outlived its original expiry", (await accessTokenRpc(host, renewing.refresh.token)).ok);
+  check(host, "...and so do its access tokens", (await getCurrentUser(host, renewed.access.token)).ok && (await getCurrentUser(host, renewing.access.token)).ok);
+}
+
+async function passwordChange(host, run) {
+  const username = `auth_session_${run}`;
+  const created = await createAccountTokens(host, username);
+  const here = await loginTokens(host, username);
+  const elsewhere = await loginTokens(host, username); // e.g. another device -- or someone holding a copy of a session
+  const newPassword = `${PASSWORD}-changed`;
+
+  // Proving it's the owner: an access token alone (they leak in media URLs) must not be enough to take the account over.
+  const missing = await resetPassword(host, here.access.token, newPassword);
+  check(host, "changing your own password without the current one is refused", !missing.ok && missing.statusMessage === "current_password_required", describe(missing));
+  const wrong = await resetPassword(host, here.access.token, newPassword, `${PASSWORD}-wrong`);
+  check(host, "...and so is the wrong current password", !wrong.ok && wrong.statusMessage === "incorrect_current_password", describe(wrong));
+  check(host, "a refused change signs nobody out and keeps the old password", (await accessTokenRpc(host, elsewhere.refresh.token)).ok && (await loginTokens(host, username)).ok);
+
+  const r = await resetPassword(host, here.access.token, newPassword, PASSWORD);
+  check(host, "a user can change their own password (given the current one)", r.ok, describe(r));
+
+  // The device the change was made on stays signed in...
+  check(host, "the session that changed the password stays signed in", (await accessTokenRpc(host, here.refresh.token)).ok);
+  check(host, "...and its access token keeps working", (await getCurrentUser(host, here.access.token)).ok);
+  // ...every other session is signed out, however it got its tokens.
+  for (const [name, session] of [["another login", elsewhere], ["the account's first session", created]]) {
+    const refresh = await accessTokenRpc(host, session.refresh.token);
+    check(host, `${name} is signed out: its refresh token is refused`, !refresh.ok && refresh.statusMessage === "not_authorized", describe(refresh));
+    const access = await getCurrentUser(host, session.access.token);
+    check(host, `${name} is signed out: its access token is refused`, !access.ok && access.statusMessage === "invalid_auth_token", describe(access));
+  }
+  check(host, "the old password no longer logs in", !(await loginTokens(host, username)).ok);
+  check(host, "the new password does", (await loginTokens(host, username, newPassword)).ok);
+}
+
+async function sessionManagement(host, run) {
+  const username = `auth_session_${run}`;
+  const created = await createAccountTokens(host, username);
+  const second = await loginTokens(host, username);
+  const third = await loginTokens(host, username);
+
+  const listed = await listSessions(host, second.access.token);
+  check(host, "the sessions list shows each signed-in device", listed.ok && listed.sessions.length === 3, listed.ok ? `${listed.sessions.length} sessions` : describe(listed));
+  check(host, "...marking exactly the one making the request as this device", listed.sessions.filter((s) => s.isThisDevice).length === 1);
+  check(host, "...with when each signed in", listed.sessions.every((s) => s.hasCreatedAt));
+  const others = listed.sessions.filter((s) => !s.isThisDevice);
+
+  // Another account can't sign this one's devices out, or even tell they exist.
+  const stranger = await createAccountTokens(host, `${username}_stranger`);
+  const strangerSees = await listSessions(host, stranger.access.token);
+  check(host, "another account's sessions are not listed", strangerSees.sessions.length === 1 && !strangerSees.sessions.some((s) => others.some((o) => o.id === s.id)));
+  const foreign = await deleteRefreshToken(host, stranger.access.token, { id: others[0].id });
+  check(host, "another account can't sign this one's session out", !foreign.ok && foreign.statusMessage === "refresh_token_not_found", describe(foreign));
+  check(host, "...it is still signed in", (await accessTokenRpc(host, created.refresh.token)).ok && (await accessTokenRpc(host, third.refresh.token)).ok);
+
+  const both = await deleteRefreshToken(host, second.access.token, { id: others[0].id, others: true });
+  check(host, "an id together with 'others' is refused", !both.ok && both.statusMessage === "id_and_others_are_mutually_exclusive", describe(both));
+
+  // Sign one device out by id.
+  const byId = await deleteRefreshToken(host, second.access.token, { id: others[0].id });
+  check(host, "a session can be signed out by id", byId.ok, describe(byId));
+  const after = await listSessions(host, second.access.token);
+  check(host, "...and drops off the list", after.sessions.length === 2 && !after.sessions.some((s) => s.id === others[0].id));
+  const aliveAfterById = [created, third].filter((t) => t.ok);
+  let stillSignedIn = 0;
+  for (const t of aliveAfterById) if ((await accessTokenRpc(host, t.refresh.token)).ok) stillSignedIn++;
+  check(host, "...exactly one of the other two devices was signed out", stillSignedIn === 1, `${stillSignedIn} still signed in`);
+
+  // Every other device at once.
+  const rest = await deleteRefreshToken(host, second.access.token, { others: true });
+  check(host, "'sign out other devices' succeeds", rest.ok, describe(rest));
+  check(host, "...leaving only this device", (await listSessions(host, second.access.token)).sessions.length === 1);
+  check(host, "...whose session still works", (await accessTokenRpc(host, second.refresh.token)).ok);
+  check(host, "...while the others' tokens are refused", !(await accessTokenRpc(host, created.refresh.token)).ok && !(await accessTokenRpc(host, third.refresh.token)).ok);
+
+  // Signing out: the copy of the tokens a client had stops working, access token included.
+  const out = await deleteRefreshToken(host, second.access.token);
+  check(host, "signing out succeeds", out.ok, describe(out));
+  const refused = await accessTokenRpc(host, second.refresh.token);
+  check(host, "...and the refresh token is dead", !refused.ok && refused.statusMessage === "not_authorized", describe(refused));
+  const dead = await getCurrentUser(host, second.access.token);
+  check(host, "...and so is its access token", !dead.ok && dead.statusMessage === "invalid_auth_token", describe(dead));
+  check(host, "the account itself is untouched: it can log in again", (await loginTokens(host, username)).ok);
+}
+
+async function loginThrottling(host, run) {
+  const username = `auth_session_${run}`;
+  await createAccountTokens(host, username);
+  const bystander = `auth_session_${run}_bystander`;
+  await createAccountTokens(host, bystander);
+  const ghost = `auth_session_${run}_nobody`;
+  const THROTTLED = "8"; // gRPC RESOURCE_EXHAUSTED
+
+  // Wrong passwords are answered as such five times...
+  for (let i = 0; i < 5; i++) {
+    const r = await loginTokens(host, username, `${PASSWORD}-wrong-${i}`);
+    if (r.ok || r.statusMessage !== "invalid_username_or_password") { check(host, "a wrong password is refused as one", false, describe(r)); return; }
+  }
+  // ...then the account stops answering -- even to the right password.
+  const locked = await loginTokens(host, username, PASSWORD);
+  check(host, "five wrong passwords lock password login, even against the right one", !locked.ok && locked.status === THROTTLED && locked.statusMessage === "too_many_attempts", describe(locked));
+  check(host, "...but only for that account", (await loginTokens(host, bystander, PASSWORD)).ok);
+
+  // A name nobody has is limited just the same, and answered the same until then (so the limit tells nothing about who exists).
+  const answers = [];
+  for (let i = 0; i < 5; i++) answers.push((await loginTokens(host, ghost, `${PASSWORD}-wrong-${i}`)).statusMessage);
+  check(host, "a name nobody has is answered exactly like a wrong password", answers.every((m) => m === "invalid_username_or_password"), answers.join(","));
+  const ghostLocked = await loginTokens(host, ghost, `${PASSWORD}-wrong-again`);
+  check(host, "...and locked out after the same five", !ghostLocked.ok && ghostLocked.statusMessage === "too_many_attempts", describe(ghostLocked));
+}
+
+async function badTokens(host) {
+  const bogusAccess = await getCurrentUser(host, "0".repeat(256));
+  check(host, "an unknown access token fails invalid_auth_token", !bogusAccess.ok && bogusAccess.status === UNAUTHENTICATED && bogusAccess.statusMessage === "invalid_auth_token", describe(bogusAccess));
+  const bogusRefresh = await accessTokenRpc(host, "0".repeat(1024));
+  check(host, "an unknown refresh token fails not_authorized", !bogusRefresh.ok && bogusRefresh.status === UNAUTHENTICATED && bogusRefresh.statusMessage === "not_authorized", describe(bogusRefresh));
+  const anonymous = await call(host, "GetServiceVersion");
+  check(host, "anonymous calls still work", anonymous.ok);
+}
+
+(async () => {
+  const run = Date.now().toString(36); // unique names, so a rerun against un-reset databases still passes
+  await Promise.all(HOSTS.map(async (host, i) => {
+    await nonExpiringSession(host, `${run}_${i}_a`);
+    await badTokens(host);
+    await passwordChange(host, `${run}_${i}_c`);
+    await sessionManagement(host, `${run}_${i}_d`);
+    await loginThrottling(host, `${run}_${i}_e`);
+  }));
+  // Separately (they sleep for the refresh token's short lifetime), and in parallel across servers.
+  await Promise.all(HOSTS.map((host, i) => expiringSession(host, `${run}_${i}_b`)));
+
+  console.log(failures ? `\n${failures} check(s) failed` : "\nall auth-session checks passed");
+  process.exit(failures ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(2); });

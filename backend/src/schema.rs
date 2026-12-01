@@ -36,6 +36,17 @@ diesel::table! {
 }
 
 diesel::table! {
+    auth_attempts (id) {
+        id -> Int8,
+        kind -> Varchar,
+        subject_key -> Varchar,
+        user_id -> Nullable<Int8>,
+        succeeded -> Bool,
+        attempted_at -> Timestamp,
+    }
+}
+
+diesel::table! {
     contact_consents (id) {
         id -> Int8,
         contact_value -> Varchar,
@@ -657,6 +668,7 @@ diesel::joinable!(occasion_sync_destinations -> occasions (occasion_id));
 diesel::joinable!(occasion_sync_destinations -> sync_destinations (sync_destination_id));
 diesel::joinable!(occasions -> events (event_id));
 diesel::joinable!(occasions -> posts (post_id));
+diesel::joinable!(auth_attempts -> users (user_id));
 diesel::joinable!(contact_consents -> users (user_id));
 diesel::joinable!(event_embeddings -> events (event_id));
 diesel::joinable!(events -> posts (post_id));
@@ -706,6 +718,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     rsvps,
     occasion_sync_destinations,
     occasions,
+    auth_attempts,
     contact_consents,
     contact_verification_sends,
     event_embeddings,

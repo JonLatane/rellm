@@ -47,5 +47,8 @@ pub fn main() {
     )
     .execute(&mut conn)
     .unwrap_or(0);
+    // The ledger of attempts at passwords and codes (`logic::auth_throttle`): nothing in it counts for longer than a couple of days.
+    log::info!("Deleting Old Authentication Attempts...");
+    while rellm::logic::auth_throttle::prune_old_attempts(&mut conn, 10_000) > 0 {}
     log::info!("Done Cleaning Expired Tokens.");
 }

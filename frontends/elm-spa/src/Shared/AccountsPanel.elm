@@ -489,6 +489,8 @@ type Msg
     | GotCreateAccountServerInfo (Result Grpc.Error ( Connection, ServerConfiguration ))
     | GotCreateAccountModalViewport (Result Dom.Error Dom.Viewport)
     | AccessTokenResponseReceived RellmAccount AccessTokenResponse
+    | KeepSessionsFresh Time.Posix
+    | GotSessionKeptFresh String RellmAccount (Result Grpc.Error ( RellmAccount, AccessTokenResponse ))
     | CreateAccountModalScrolled Bool
     | ConfirmCreateAccountClicked
     | GotCreateAccountAcceptedTime Time.Posix
@@ -1724,6 +1726,53 @@ missingBlueskyAvatarCmd account =
         Cmd.none
 
 
+{-| Ends the account's session on its server (`DeleteRefreshToken`, no `id`: this session) as it is removed here,
+so a copy of its tokens -- a browser profile on a shared computer, say -- stops working rather than living
+on forever (refresh tokens don't expire by default). Best effort and in the background: the account is forgotten
+locally either way, and an account whose tokens are already dead (`needsPassword`), whose server is unreachable or
+that no longer exists server-side simply has nothing to end.
+-}
+signOutOnServer : Model -> String -> Cmd Msg
+signOutOnServer model id =
+    model.accounts
+        |> List.filter (\account -> rellmAccountId account == id && not account.needsPassword)
+        |> List.head
+        |> Maybe.andThen
+            (\account ->
+                model.servers
+                    |> List.filter (\s -> s.frontendHost == account.server)
+                    |> List.head
+                    |> Maybe.andThen RellmServers.connectionOf
+                    |> Maybe.map
+                        (\connection ->
+                            RellmAccounts.performWithRellmAccount connection
+                                account
+                                (\token ->
+                                    Grpc.new Rellm.deleteRefreshToken { id = Nothing, others = False }
+                                        |> Grpc.setHost (RellmServers.connectionUrl connection)
+                                        |> RellmServers.withAccessToken (Just token)
+                                        |> Grpc.toTask
+                                )
+                                |> Task.attempt (\_ -> NoOp)
+                        )
+            )
+        |> Maybe.withDefault Cmd.none
+
+
+keepSessionsFreshIntervalMillis : Float
+keepSessionsFreshIntervalMillis =
+    5 * 60 * 1000
+
+
+{-| An access token lives 15 minutes; one with less than this left at a tick is renewed, so (with ticks every
+`keepSessionsFreshIntervalMillis`) a signed-in account's stored access token is never more than a few minutes
+from expiring.
+-}
+keepSessionsFreshMarginMillis : Int
+keepSessionsFreshMarginMillis =
+    6 * 60 * 1000
+
+
 {-| Just the accounts' reorder-slide animations (see `moveAnimations`) --
 `Shared.subscriptions` batches this in with everything else.
 -}
@@ -1743,6 +1792,15 @@ subscriptions model =
         , Ports.pushSubscriptionChecked PushSubscriptionCheckReceived
         , Ports.pushSubscriptionChangeReceived PushSubscriptionChangeReceived
         , Ports.facebookLoginResult GotMastodonLoginResult
+
+        -- Keeps signed-in accounts' access tokens fresh while the app sits open and idle: requests refresh a
+        -- token on demand, but a token embedded in a URL (an avatar, private media -- `?authorization=`) is
+        -- only as good as the stored one, and nothing else renews that on a page that makes no requests.
+        , if List.any (\a -> a.enabled && not a.needsPassword) model.accounts then
+            Time.every keepSessionsFreshIntervalMillis KeepSessionsFresh
+
+          else
+            Sub.none
 
         -- Only while a verification code is awaited: ticks the resend/expiry countdowns.
         , if model.contactAuth.loginChallenge /= Nothing || model.contactAuth.createChallenge /= Nothing then
@@ -2608,6 +2666,33 @@ sendUpdate req msg model =
                 ]
             )
 
+        KeepSessionsFresh now ->
+            ( model
+            , model.accounts
+                |> List.filter (\a -> a.enabled && not a.needsPassword && RellmAccounts.expiresWithin keepSessionsFreshMarginMillis now a.accessToken)
+                |> List.filterMap
+                    (\account ->
+                        model.servers
+                            |> List.filter (\s -> s.frontendHost == account.server)
+                            |> List.head
+                            |> Maybe.andThen RellmServers.connectionOf
+                            |> Maybe.map
+                                (\connection ->
+                                    RellmAccounts.refreshAccessToken connection account
+                                        |> Task.attempt (GotSessionKeptFresh (rellmAccountId account) account)
+                                )
+                    )
+                |> Cmd.batch
+            )
+
+        GotSessionKeptFresh _ account (Ok ( _, response )) ->
+            update req (AccessTokenResponseReceived account response) model
+
+        -- Same rules as any other refresh: only the server rejecting the refresh token itself (`Unauthenticated`)
+        -- means the account needs its password again; an unreachable server is retried at the next tick.
+        GotSessionKeptFresh accId _ (Err err) ->
+            update req (GotPermissionsRefresh accId (Err err)) model
+
         AccessTokenResponseReceived account accessTokenResponse ->
             let
                 newModel : Model
@@ -3065,7 +3150,9 @@ sendUpdate req msg model =
                         , accountAnimations = Dict.remove ("account:" ++ id) model.accountAnimations
                     }
             in
-            ( newModel, persist newModel )
+            -- Ending the session on the server waits for the account to really go (not the start of its fade-out):
+            -- until then pages are still making requests with it, which would all start failing.
+            ( newModel, Cmd.batch [ persist newModel, signOutOnServer model id ] )
 
         MoveAccountItemUpClicked id ->
             ( model
@@ -5611,6 +5698,33 @@ grpcErrorToString err =
 
                 "facebook_token_expired" ->
                     "This destination's Facebook connection has expired. Reconnect it from your Sync Destinations settings, then try again."
+
+                -- `reset_password`: changing your own password proves it's you first.
+                "current_password_required" ->
+                    "Enter your current password to change it."
+
+                "incorrect_current_password" ->
+                    "That isn't your current password."
+
+                -- A first password also needs a code sent to a verified sign-in contact (`reset_password`).
+                "incorrect_code" ->
+                    "That code isn't right, or it has expired."
+
+                -- `update_user`: a contact verified during this sign-in can't be switched on for signing in until you sign in again.
+                "sign_in_contact_needs_fresh_session" ->
+                    "To use this for signing in, sign out and back in first (this number or email was verified during your current sign-in)."
+
+                "too_many_attempts" ->
+                    "Too many wrong attempts. Wait a while and try again."
+
+                "verification_could_not_be_sent" ->
+                    "We couldn't send a confirmation code right now. Try again in a few minutes."
+
+                "no_verified_contact_to_confirm" ->
+                    "No verified phone number or email on this account can confirm it's you. (One added or verified during this sign-in doesn't count: sign out and back in first.)"
+
+                "refresh_token_not_found" ->
+                    "That session has already ended."
 
                 -- `upsert_rsvp`'s `EventInfo`/`OccasionRsvpInfo.max_attendees` enforcement.
                 "attendee_limit_reached" ->

@@ -1,5 +1,5 @@
 mod update_user;
-pub use update_user::update_user;
+pub use update_user::{update_user, update_user_for_session};
 
 mod start_contact_method_verification;
 pub use start_contact_method_verification::{
