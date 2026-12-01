@@ -1955,6 +1955,21 @@ mod sign_in_method_spec {
             .unwrap()
     }
 
+    /// Sets `user`'s first password the way a client must: ask (a code is texted to their verified sign-in phone), then
+    /// answer with that code.
+    fn set_first_password(conn: &mut crate::db_connection::PgPooledConnection, user: &models::User, password: &str) {
+        let (base_url, sms) = sms_mock();
+        let request = |code: Option<String>| ResetPasswordRequest {
+            user_id: None,
+            password: password.to_string(),
+            current_password: None,
+            verification_code: code,
+        };
+        let asked = crate::rpcs::reset_password_at(Some(&base_url), request(None), &reload(conn, user), None, conn).unwrap_err();
+        assert_eq!(asked.message(), "verification_required");
+        crate::rpcs::reset_password_at(Some(&base_url), request(Some(sms_code(&sms, 0))), &reload(conn, user), None, conn).unwrap();
+    }
+
     fn update_phone(
         conn: &mut crate::db_connection::PgPooledConnection,
         user: &models::User,
@@ -2092,12 +2107,7 @@ mod sign_in_method_spec {
             let other = create_user(conn, "si_other");
             assert!(user.to_proto(&None, &None, None, &Some(&other), None).has_password);
 
-            crate::rpcs::reset_password(
-                ResetPasswordRequest { user_id: None, password: test_password(), current_password: None },
-                &user,
-                conn,
-            )
-            .unwrap();
+            set_first_password(conn, &user, &test_password());
             assert!(reload(conn, &user).has_password);
             update_phone(conn, &user, |u| u.phone.as_mut().unwrap().use_for_sign_in = Some(false)).unwrap();
             update_phone(conn, &user, |u| u.phone = None).unwrap();
@@ -2113,7 +2123,7 @@ mod sign_in_method_spec {
             let user = passwordless_account(conn, "si_badpw");
             for bad in ["", "short"] {
                 let err = crate::rpcs::reset_password(
-                    ResetPasswordRequest { user_id: None, password: bad.to_string(), current_password: None },
+                    ResetPasswordRequest { user_id: None, password: bad.to_string(), current_password: None, verification_code: None },
                     &user,
                     conn,
                 )
@@ -2123,6 +2133,123 @@ mod sign_in_method_spec {
             assert!(!reload(conn, &user).has_password);
             let remove = update_phone(conn, &user, |u| u.phone = None);
             assert_eq!(remove.unwrap_err().message(), "password_required_for_sign_in");
+            Ok(())
+        });
+    }
+
+    fn first_password_request(password: &str, code: Option<String>) -> ResetPasswordRequest {
+        ResetPasswordRequest {
+            user_id: None,
+            password: password.to_string(),
+            current_password: None,
+            verification_code: code,
+        }
+    }
+
+    #[test]
+    fn a_first_password_needs_a_code_sent_to_a_verified_sign_in_contact() {
+        let mut conn = test_conn();
+        conn.test_transaction::<_, tonic::Status, _>(|conn| {
+            setup(conn, &ALL_FEATURES);
+            let user = passwordless_account(conn, "si_first_pw");
+            let (base_url, sms) = sms_mock();
+            let password = test_password();
+
+            // Holding the account's access token isn't enough: the request is refused and the code goes to the owner's phone.
+            let asked = crate::rpcs::reset_password_at(Some(&base_url), first_password_request(&password, None), &reload(conn, &user), None, conn).unwrap_err();
+            assert_eq!((asked.code(), asked.message()), (tonic::Code::FailedPrecondition, "verification_required"));
+            assert_eq!(sms_count(&sms), 1);
+            assert!(!reload(conn, &user).has_password, "nothing was set");
+
+            // A wrong code sets nothing either.
+            let wrong = crate::rpcs::reset_password_at(Some(&base_url), first_password_request(&password, Some("000000".to_string())), &reload(conn, &user), None, conn);
+            let right_code = sms_code(&sms, 0);
+            if right_code != "000000" {
+                assert_eq!(wrong.unwrap_err().message(), "incorrect_code");
+            }
+            assert!(!reload(conn, &user).has_password);
+
+            // The code does.
+            crate::rpcs::reset_password_at(Some(&base_url), first_password_request(&password, Some(right_code.clone())), &reload(conn, &user), None, conn).unwrap();
+            assert!(reload(conn, &user).has_password);
+            // ...once: the code was spent.
+            let again = crate::rpcs::reset_password_at(Some(&base_url), first_password_request(&test_password(), Some(right_code)), &reload(conn, &user), None, conn);
+            assert!(again.is_err(), "from here on it is a normal password change, needing the current password");
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn asking_again_straight_away_does_not_send_another_code() {
+        let mut conn = test_conn();
+        conn.test_transaction::<_, tonic::Status, _>(|conn| {
+            setup(conn, &ALL_FEATURES);
+            let user = passwordless_account(conn, "si_first_pw_cooldown");
+            let (base_url, sms) = sms_mock();
+            for _ in 0..3 {
+                let asked = crate::rpcs::reset_password_at(Some(&base_url), first_password_request(&test_password(), None), &reload(conn, &user), None, conn).unwrap_err();
+                assert_eq!(asked.message(), "verification_required");
+            }
+            assert_eq!(sms_count(&sms), 1, "the resend cooldown applies");
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn wrong_codes_burn_the_code_after_the_attempt_cap() {
+        let mut conn = test_conn();
+        conn.test_transaction::<_, tonic::Status, _>(|conn| {
+            setup(conn, &ALL_FEATURES);
+            let user = passwordless_account(conn, "si_first_pw_cap");
+            let (base_url, sms) = sms_mock();
+            crate::rpcs::reset_password_at(Some(&base_url), first_password_request(&test_password(), None), &reload(conn, &user), None, conn).unwrap_err();
+            let code = sms_code(&sms, 0);
+            let wrong = if code == "111111" { "222222" } else { "111111" };
+            for _ in 0..5 {
+                let e = crate::rpcs::reset_password_at(Some(&base_url), first_password_request(&test_password(), Some(wrong.to_string())), &reload(conn, &user), None, conn).unwrap_err();
+                assert_eq!(e.message(), "incorrect_code");
+            }
+            // Five wrong guesses used the code up: even the right one is refused now.
+            let e = crate::rpcs::reset_password_at(Some(&base_url), first_password_request(&test_password(), Some(code)), &reload(conn, &user), None, conn).unwrap_err();
+            assert_eq!(e.message(), "incorrect_code");
+            assert!(!reload(conn, &user).has_password);
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn setting_a_first_password_leaves_the_owners_other_sessions_alone() {
+        let mut conn = test_conn();
+        conn.test_transaction::<_, tonic::Status, _>(|conn| {
+            setup(conn, &ALL_FEATURES);
+            let user = passwordless_account(conn, "si_first_pw_sessions");
+            let tokens = crate::auth::generate_refresh_and_access_token(user.id, conn, &None);
+            set_first_password(conn, &user, &test_password());
+            let alive: i64 = crate::schema::user_refresh_tokens::table
+                .filter(crate::schema::user_refresh_tokens::token.eq(&tokens.refresh_token.as_ref().unwrap().token))
+                .count()
+                .get_result(conn)
+                .unwrap();
+            assert_eq!(alive, 1, "nothing was presented that proves who is asking beyond the code, so the sign-out doesn't follow");
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn an_account_with_no_verified_sign_in_contact_cannot_prove_it_is_the_owner() {
+        let mut conn = test_conn();
+        conn.test_transaction::<_, tonic::Status, _>(|conn| {
+            setup(conn, &ALL_FEATURES);
+            // No contact methods at all, and no password.
+            let user = create_user(conn, "si_first_pw_nocontact");
+            let user = diesel::update(users::table.find(user.id))
+                .set(users::has_password.eq(false))
+                .returning(models::USER_COLUMNS)
+                .get_result::<models::User>(conn)
+                .unwrap();
+            let e = crate::rpcs::reset_password_at(None, first_password_request(&test_password(), None), &user, None, conn).unwrap_err();
+            assert_eq!((e.code(), e.message()), (tonic::Code::FailedPrecondition, "no_verified_contact_to_confirm"));
+            assert!(!reload(conn, &user).has_password);
             Ok(())
         });
     }

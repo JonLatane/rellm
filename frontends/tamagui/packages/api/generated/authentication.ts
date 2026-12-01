@@ -317,7 +317,18 @@ export interface ResetPasswordRequest {
    * this RPC) -- and ignored when an Admin resets someone else's. An account with no password yet (see `User.has_password`)
    * sets its first one without it.
    */
-  currentPassword?: string | undefined;
+  currentPassword?:
+    | string
+    | undefined;
+  /**
+   * Setting a *first* password on an account that has none (see `User.has_password`) has no current password to present, so
+   * it requires proof of control of one of the account's verified sign-in contact methods instead -- an access token alone
+   * (they can leak in media URLs) must not be enough to claim an account. Two-phase, like SMS/email `Login`: call without
+   * this and the server texts/emails a code to those contact methods and fails with `verification_required`; call again
+   * with the code. Ignored when the account has a password (`current_password` applies) and for an Admin resetting
+   * someone else's.
+   */
+  verificationCode?: string | undefined;
 }
 
 /** Response for `GetUserRefreshTokens` RPC. Returns all refresh tokens associated with the current user. */
@@ -1612,7 +1623,7 @@ export const AccessTokenResponse: MessageFns<AccessTokenResponse> = {
 };
 
 function createBaseResetPasswordRequest(): ResetPasswordRequest {
-  return { userId: undefined, password: "", currentPassword: undefined };
+  return { userId: undefined, password: "", currentPassword: undefined, verificationCode: undefined };
 }
 
 export const ResetPasswordRequest: MessageFns<ResetPasswordRequest> = {
@@ -1625,6 +1636,9 @@ export const ResetPasswordRequest: MessageFns<ResetPasswordRequest> = {
     }
     if (message.currentPassword !== undefined) {
       writer.uint32(34).string(message.currentPassword);
+    }
+    if (message.verificationCode !== undefined) {
+      writer.uint32(42).string(message.verificationCode);
     }
     return writer;
   },
@@ -1660,6 +1674,14 @@ export const ResetPasswordRequest: MessageFns<ResetPasswordRequest> = {
           message.currentPassword = reader.string();
           continue;
         }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.verificationCode = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -1674,6 +1696,7 @@ export const ResetPasswordRequest: MessageFns<ResetPasswordRequest> = {
       userId: isSet(object.userId) ? globalThis.String(object.userId) : undefined,
       password: isSet(object.password) ? globalThis.String(object.password) : "",
       currentPassword: isSet(object.currentPassword) ? globalThis.String(object.currentPassword) : undefined,
+      verificationCode: isSet(object.verificationCode) ? globalThis.String(object.verificationCode) : undefined,
     };
   },
 
@@ -1688,6 +1711,9 @@ export const ResetPasswordRequest: MessageFns<ResetPasswordRequest> = {
     if (message.currentPassword !== undefined) {
       obj.currentPassword = message.currentPassword;
     }
+    if (message.verificationCode !== undefined) {
+      obj.verificationCode = message.verificationCode;
+    }
     return obj;
   },
 
@@ -1699,6 +1725,7 @@ export const ResetPasswordRequest: MessageFns<ResetPasswordRequest> = {
     message.userId = object.userId ?? undefined;
     message.password = object.password ?? "";
     message.currentPassword = object.currentPassword ?? undefined;
+    message.verificationCode = object.verificationCode ?? undefined;
     return message;
   },
 };

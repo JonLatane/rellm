@@ -342,23 +342,24 @@ deleteUser accountsPanelModel maybeAccountServer user =
 `backend/src/rpcs/authentication/reset_password.rs`) -- always passes `userId = Just user.id`
 explicitly (rather than `Nothing`, which the RPC would otherwise resolve to "the caller"), so this
 works identically whether the caller is resetting their own password or, as an Admin, someone
-else's. `currentPassword` is the caller's own current password: required by the server when it's
-their own password (and the account has one), ignored for an Admin resetting someone else's -- pass
-`Nothing` there. Used by `Components.Pages.UserProfilePage`'s own Reset Password button.
+else's. `proof` is what the server wants from someone changing their *own* password: the current password
+when the account has one, or -- for an account setting its very first password -- the code the server
+texts/emails to a verified sign-in contact (`verification_required` on the first, code-less try); an
+Admin resetting someone else's needs neither. Used by `Components.Pages.UserProfilePage`'s own Reset Password button.
 -}
 resetPassword :
     AccountsPanel.Model
     -> AccountsPanel.MaybeAccountServer
     -> User
-    -> Maybe String
+    -> { currentPassword : Maybe String, verificationCode : Maybe String }
     -> String
     -> Task Grpc.Error ( Maybe AccountsPanel.Msg, Proto.Google.Protobuf.Empty )
-resetPassword accountsPanelModel maybeAccountServer user currentPassword password =
+resetPassword accountsPanelModel maybeAccountServer user proof password =
     performWithAccountServer
         accountsPanelModel
         maybeAccountServer
         (\server token ->
-            Grpc.new Rellm.resetPassword { userId = Just user.id, password = password, currentPassword = currentPassword }
+            Grpc.new Rellm.resetPassword { userId = Just user.id, password = password, currentPassword = proof.currentPassword, verificationCode = proof.verificationCode }
                 |> Grpc.setHost (RellmServers.rellmServerUrl server)
                 |> withAccessToken (Just token)
                 |> Grpc.toTask

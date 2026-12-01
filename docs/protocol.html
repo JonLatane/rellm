@@ -2114,7 +2114,7 @@ directory</a> is (<code>{name}</code> denotes a
           <td>ResetPassword</td>
           <td><a href="#rellm-ResetPasswordRequest">ResetPasswordRequest</a></td>
           <td><a href="#google-protobuf-Empty">.google.protobuf.Empty</a></td>
-          <td>Resets the current user's - or, for admins, a given user's - password. <em>Authenticated.</em> Setting one's own password requires the current one (<code>current_password</code>) when the account has one, and then signs the user out of every <em>other</em> session (see <code>DeleteRefreshToken</code>) -- so changing a password after a leak ends the leaker's access. (Setting a first password, with nothing to present, leaves the other sessions alone; an Admin resetting someone else's signs that user out everywhere.)</td>
+          <td>Resets the current user's - or, for admins, a given user's - password. <em>Authenticated.</em> Setting one's own password requires the current one (<code>current_password</code>) when the account has one, and then signs the user out of every <em>other</em> session (see <code>DeleteRefreshToken</code>) -- so changing a password after a leak ends the leaker's access. Setting a <em>first</em> password (no current one to present) needs a code sent to a verified sign-in contact method instead (<code>verification_code</code>), and, having no password to prove, leaves the other sessions alone; an Admin resetting someone else's signs that user out everywhere.</td>
         </tr>
         <tr>
           <td>GetCurrentUserRefreshTokens</td>
@@ -3170,6 +3170,12 @@ directory</a> is (<code>{name}</code> denotes a
           <td><a href="#string">string</a></td>
           <td>optional</td>
           <td>The user's <em>current</em> password. Required when resetting one's own password on an account that has one -- it proves the person asking is the account's owner and not merely someone holding a copy of an access token (which also authorizes this RPC) -- and ignored when an Admin resets someone else's. An account with no password yet (see <code>User.has_password</code>) sets its first one without it.</td>
+        </tr>
+        <tr>
+          <td>verification_code</td>
+          <td><a href="#string">string</a></td>
+          <td>optional</td>
+          <td>Setting a <em>first</em> password on an account that has none (see <code>User.has_password</code>) has no current password to present, so it requires proof of control of one of the account's verified sign-in contact methods instead -- an access token alone (they can leak in media URLs) must not be enough to claim an account. Two-phase, like SMS/email <code>Login</code>: call without this and the server texts/emails a code to those contact methods and fails with <code>verification_required</code>; call again with the code. Ignored when the account has a password (<code>current_password</code> applies) and for an Admin resetting someone else's.</td>
         </tr>
       </tbody>
     </table>

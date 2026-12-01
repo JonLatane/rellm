@@ -1227,3 +1227,10 @@ input.ai-model-provider-grant-models {
   align-self: flex-start;
   margin-top: 0.3rem;
 }
+
+/* A line of plain explanation under an edit form (not an error): e.g. "we sent a code to your phone" when setting a first password. */
+.profile-edit-note {
+  margin-top: 0.4rem;
+  font-size: 0.85rem;
+  opacity: 0.8;
+}

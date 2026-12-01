@@ -231,6 +231,13 @@ message ResetPasswordRequest {
   // this RPC) -- and ignored when an Admin resets someone else's. An account with no password yet (see `User.has_password`)
   // sets its first one without it.
   optional string current_password = 4;
+  // Setting a *first* password on an account that has none (see `User.has_password`) has no current password to present, so
+  // it requires proof of control of one of the account's verified sign-in contact methods instead -- an access token alone
+  // (they can leak in media URLs) must not be enough to claim an account. Two-phase, like SMS/email `Login`: call without
+  // this and the server texts/emails a code to those contact methods and fails with `verification_required`; call again
+  // with the code. Ignored when the account has a password (`current_password` applies) and for an Admin resetting
+  // someone else's.
+  optional string verification_code = 5;
 }
 
 // Response for `GetUserRefreshTokens` RPC. Returns all refresh tokens associated with the current user.

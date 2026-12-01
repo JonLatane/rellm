@@ -3952,7 +3952,7 @@ type alias UserRefreshTokensResponse =
 {-| The field numbers for the fields of `ResetPasswordRequest`. This is mostly useful for internals, like documentation generation.
 
 -}
-fieldNumbersResetPasswordRequest : { userId : Int, password : Int, currentPassword : Int }
+fieldNumbersResetPasswordRequest : { userId : Int, password : Int, currentPassword : Int, verificationCode : Int }
 fieldNumbersResetPasswordRequest =
     Proto.Rellm.Internals_.fieldNumbersProto__Rellm__ResetPasswordRequest
 

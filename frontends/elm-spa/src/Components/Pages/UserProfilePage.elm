@@ -344,6 +344,7 @@ type Msg
     | PasswordResetEditClicked
     | PasswordResetInputChanged String
     | PasswordResetCurrentInputChanged String
+    | PasswordResetCodeInputChanged String
     | PasswordResetCancelClicked
     | PasswordResetSaveClicked
     | GotPasswordResetSaveResult (Result Grpc.Error ( Maybe AccountsPanel.Msg, Proto.Google.Protobuf.Empty ))
@@ -407,6 +408,11 @@ back from the server) so it always starts empty, same as `AccountsPanel`'s own p
 type alias PasswordResetEdit =
     { input : String
     , currentInput : String
+
+    -- A first password (an account with none) is confirmed with a code the server texts/emails to a verified
+    -- sign-in contact: `codeSent` once it has said so (`verification_required`), `codeInput` what the user typed.
+    , codeSent : Bool
+    , codeInput : String
     , status : SubmitStatus
     }
 
@@ -4255,7 +4261,7 @@ updateInner shared msg model =
             ( { model | sessions = SessionsFailed (AccountsPanel.grpcErrorToString err) }, Effect.none )
 
         PasswordResetEditClicked ->
-            ( { model | passwordResetEdit = Just { input = "", currentInput = "", status = Idle } }, Effect.none )
+            ( { model | passwordResetEdit = Just { input = "", currentInput = "", codeSent = False, codeInput = "", status = Idle } }, Effect.none )
 
         PasswordResetInputChanged input ->
             ( { model | passwordResetEdit = model.passwordResetEdit |> Maybe.map (\edit -> { edit | input = input }) }
@@ -4264,6 +4270,11 @@ updateInner shared msg model =
 
         PasswordResetCurrentInputChanged input ->
             ( { model | passwordResetEdit = model.passwordResetEdit |> Maybe.map (\edit -> { edit | currentInput = input }) }
+            , Effect.none
+            )
+
+        PasswordResetCodeInputChanged input ->
+            ( { model | passwordResetEdit = model.passwordResetEdit |> Maybe.map (\edit -> { edit | codeInput = input }) }
             , Effect.none
             )
 
@@ -4277,12 +4288,19 @@ updateInner shared msg model =
                     , Users.resetPassword shared.accounts
                         ( Just account.userId, server.frontendHost )
                         user
-                        (if requiresCurrentPassword (Just account) user then
-                            Just edit.currentInput
+                        { currentPassword =
+                            if requiresCurrentPassword (Just account) user then
+                                Just edit.currentInput
 
-                         else
-                            Nothing
-                        )
+                            else
+                                Nothing
+                        , verificationCode =
+                            if edit.codeSent && not (String.isEmpty edit.codeInput) then
+                                Just edit.codeInput
+
+                            else
+                                Nothing
+                        }
                         edit.input
                         |> attemptInActingEpoch model GotPasswordResetSaveResult
                         |> Effect.fromCmd
@@ -4311,7 +4329,16 @@ updateInner shared msg model =
         GotPasswordResetSaveResult (Err err) ->
             ( { model
                 | passwordResetEdit =
-                    model.passwordResetEdit |> Maybe.map (\edit -> { edit | status = SubmitFailed (AccountsPanel.grpcErrorToString err) })
+                    model.passwordResetEdit
+                        |> Maybe.map
+                            (\edit ->
+                                if isVerificationRequired err then
+                                    -- Not a failure: the server has sent the code (the first, code-less try always asks).
+                                    { edit | codeSent = True, status = Idle }
+
+                                else
+                                    { edit | status = SubmitFailed (AccountsPanel.grpcErrorToString err) }
+                            )
               }
             , Effect.none
             )
@@ -4428,6 +4455,19 @@ signOutSessions shared model request =
 
         Nothing ->
             ( model, Effect.none )
+
+
+{-| The server's answer to the first, code-less try at setting an account's first password: it has texted/emailed a code
+to the account's verified sign-in contact, and wants it back (`ResetPasswordRequest.verificationCode`).
+-}
+isVerificationRequired : Grpc.Error -> Bool
+isVerificationRequired err =
+    case err of
+        Grpc.BadStatus { errMessage } ->
+            errMessage == "verification_required"
+
+        _ ->
+            False
 
 
 {-| Whether changing `user`'s password has to present the *current* one -- it's the account's own
@@ -7025,6 +7065,14 @@ accountActionsSection canEdit needsCurrentPassword maybePasswordResetEdit user =
             pendingCurrentPassword =
                 maybePasswordResetEdit |> Maybe.map .currentInput |> Maybe.withDefault ""
 
+            codeSent : Bool
+            codeSent =
+                maybePasswordResetEdit |> Maybe.map .codeSent |> Maybe.withDefault False
+
+            pendingCode : String
+            pendingCode =
+                maybePasswordResetEdit |> Maybe.map .codeInput |> Maybe.withDefault ""
+
             submitting : Bool
             submitting =
                 status == Submitting
@@ -7081,6 +7129,25 @@ accountActionsSection canEdit needsCurrentPassword maybePasswordResetEdit user =
 
                   else
                     text ""
+                , if codeSent then
+                    -- The code the server just texted/emailed to the account's verified sign-in contact.
+                    div [ classes [ "profile-account-action", "profile-account-actions-password-field" ] ]
+                        [ input
+                            [ type_ "text"
+                            , name "verification-code"
+                            , attribute "autocomplete" "one-time-code"
+                            , attribute "inputmode" "numeric"
+                            , placeholder "Code We Sent You"
+                            , value pendingCode
+                            , onInput PasswordResetCodeInputChanged
+                            , disabled submitting
+                            , class "profile-account-actions-password-input"
+                            ]
+                            []
+                        ]
+
+                  else
+                    text ""
                 , div [ classes [ "profile-account-action", "profile-account-actions-password-field" ] ]
                     [ input
                         [ type_ "password"
@@ -7098,7 +7165,7 @@ accountActionsSection canEdit needsCurrentPassword maybePasswordResetEdit user =
                     [ button
                         [ type_ "submit"
                         , classes [ "profile-edit-save", "background-color-primary" ]
-                        , disabled (submitting || String.isEmpty pendingPassword || (needsCurrentPassword && String.isEmpty pendingCurrentPassword))
+                        , disabled (submitting || String.isEmpty pendingPassword || (needsCurrentPassword && String.isEmpty pendingCurrentPassword) || (codeSent && String.isEmpty pendingCode))
 
                         -- The server ends every other session of the account when an existing password is changed (a
                         -- leaked refresh token never expires on its own), keeping only the one making the change.
@@ -7127,6 +7194,12 @@ accountActionsSection canEdit needsCurrentPassword maybePasswordResetEdit user =
                     ]
                     [ text "Delete User" ]
                 ]
+            , if codeSent then
+                div [ class "profile-edit-note" ]
+                    [ text "To make sure it's you, we sent a code to this account's verified phone number or email. Enter it, then Set Password again." ]
+
+              else
+                text ""
             , editErrorView status
             ]
 

@@ -1227,8 +1227,9 @@ export const RellmDefinition = {
      * Resets the current user's - or, for admins, a given user's - password. *Authenticated.*
      * Setting one's own password requires the current one (`current_password`) when the account has one, and then signs the user
      * out of every *other* session (see `DeleteRefreshToken`) -- so changing a password after a leak ends the leaker's access.
-     * (Setting a first password, with nothing to present, leaves the other sessions alone; an Admin resetting someone else's
-     * signs that user out everywhere.)
+     * Setting a *first* password (no current one to present) needs a code sent to a verified sign-in contact method instead
+     * (`verification_code`), and, having no password to prove, leaves the other sessions alone; an Admin resetting someone
+     * else's signs that user out everywhere.
      */
     resetPassword: {
       name: "ResetPassword",
@@ -2389,8 +2390,9 @@ export interface RellmServiceImplementation<CallContextExt = {}> {
    * Resets the current user's - or, for admins, a given user's - password. *Authenticated.*
    * Setting one's own password requires the current one (`current_password`) when the account has one, and then signs the user
    * out of every *other* session (see `DeleteRefreshToken`) -- so changing a password after a leak ends the leaker's access.
-   * (Setting a first password, with nothing to present, leaves the other sessions alone; an Admin resetting someone else's
-   * signs that user out everywhere.)
+   * Setting a *first* password (no current one to present) needs a code sent to a verified sign-in contact method instead
+   * (`verification_code`), and, having no password to prove, leaves the other sessions alone; an Admin resetting someone
+   * else's signs that user out everywhere.
    */
   resetPassword(request: ResetPasswordRequest, context: CallContext & CallContextExt): Promise<DeepPartial<Empty>>;
   /**
@@ -3003,8 +3005,9 @@ export interface RellmClient<CallOptionsExt = {}> {
    * Resets the current user's - or, for admins, a given user's - password. *Authenticated.*
    * Setting one's own password requires the current one (`current_password`) when the account has one, and then signs the user
    * out of every *other* session (see `DeleteRefreshToken`) -- so changing a password after a leak ends the leaker's access.
-   * (Setting a first password, with nothing to present, leaves the other sessions alone; an Admin resetting someone else's
-   * signs that user out everywhere.)
+   * Setting a *first* password (no current one to present) needs a code sent to a verified sign-in contact method instead
+   * (`verification_code`), and, having no password to prove, leaves the other sessions alone; an Admin resetting someone
+   * else's signs that user out everywhere.
    */
   resetPassword(request: DeepPartial<ResetPasswordRequest>, options?: CallOptions & CallOptionsExt): Promise<Empty>;
   /**

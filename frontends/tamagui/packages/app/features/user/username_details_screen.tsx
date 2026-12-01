@@ -633,16 +633,22 @@ const UserVisibilityPermissions: React.FC<UserVisibilityPermissionsProps> = ({ u
   // which can leak in a media URL, mustn't be enough to take an account over. An Admin resetting someone else's doesn't need it.
   const [currentUserPassword, setCurrentUserPassword] = useState('');
   const needsCurrentPassword = !!isCurrentUser && !!user.hasPassword;
+  // An account with no password yet sets its first one by confirming a code the server texts/emails to a verified sign-in
+  // contact: the first try (no code) makes it send one and answers `verification_required`; the next carries the code.
+  const [verificationCode, setVerificationCode] = useState('');
+  const [codeSent, setCodeSent] = useState(false);
   const [showPasswordPlaintext, setShowPasswordPlaintext] = useState(false);
   const toast = useToastController();
   const resetPasswordValid = resetUserPassword.length >= 8 && resetUserPassword == confirmUserPassword
-    && (!needsCurrentPassword || currentUserPassword.length > 0);
+    && (!needsCurrentPassword || currentUserPassword.length > 0)
+    && (!codeSent || verificationCode.length > 0);
   const confirmPasswordInvalid = resetUserPassword.length >= 8 && resetUserPassword !== confirmUserPassword;
   function doResetPassword() {
     dispatch(resetPassword({
       userId: user.id,
       password: resetUserPassword,
       currentPassword: needsCurrentPassword ? currentUserPassword : undefined,
+      verificationCode: codeSent && verificationCode ? verificationCode : undefined,
       ...accountOrServer
     }))
       .then((result) => {
@@ -651,12 +657,20 @@ const UserVisibilityPermissions: React.FC<UserVisibilityPermissionsProps> = ({ u
           setResetUserPassword('');
           setConfirmUserPassword('');
           setCurrentUserPassword('');
+          setVerificationCode('');
+          setCodeSent(false);
         } else {
           const detail: string = (result as any)?.error?.message ?? '';
+          if (detail.includes('verification_required')) {
+            setCodeSent(true);
+          }
           toast.show(
-            detail.includes('incorrect_current_password') ? "That isn't your current password."
-              : detail.includes('current_password_required') ? 'Enter your current password.'
-                : 'Failed to reset password.');
+            detail.includes('verification_required') ? "We sent a code to this account's verified phone number or email. Reopen Reset Password, enter the code, and submit again."
+              : detail.includes('incorrect_code') ? "That code isn't right, or it has expired."
+                : detail.includes('no_verified_contact_to_confirm') ? 'This account has no verified phone number or email to send a confirmation code to.'
+                  : detail.includes('incorrect_current_password') ? "That isn't your current password."
+                    : detail.includes('current_password_required') ? 'Enter your current password.'
+                      : 'Failed to reset password.');
         }
       });
   }
@@ -766,6 +780,12 @@ const UserVisibilityPermissions: React.FC<UserVisibilityPermissionsProps> = ({ u
                       <Input textContentType='password' secureTextEntry={!showPasswordPlaintext} placeholder={`Your current password`}
                         value={currentUserPassword}
                         onChange={(data) => { setCurrentUserPassword(data.nativeEvent.text) }} />
+                    </>}
+                    {codeSent && <>
+                      <Paragraph size="$2">Code We Sent You:</Paragraph>
+                      <Input textContentType='oneTimeCode' keyboardType='number-pad' placeholder={`Verification code`}
+                        value={verificationCode}
+                        onChange={(data) => { setVerificationCode(data.nativeEvent.text) }} />
                     </>}
                     <Paragraph size="$2">New Password:</Paragraph>
                     <XStack gap='$2'>

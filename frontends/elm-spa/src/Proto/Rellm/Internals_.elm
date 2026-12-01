@@ -5843,9 +5843,10 @@ type alias Proto__Rellm__UserRefreshTokensResponse =
 {-| The field numbers for the fields of `Proto__Rellm__ResetPasswordRequest`. This is mostly useful for internals, like documentation generation.
 
 -}
-fieldNumbersProto__Rellm__ResetPasswordRequest : { userId : Int, password : Int, currentPassword : Int }
+fieldNumbersProto__Rellm__ResetPasswordRequest :
+    { userId : Int, password : Int, currentPassword : Int, verificationCode : Int }
 fieldNumbersProto__Rellm__ResetPasswordRequest =
-    { userId = 1, password = 3, currentPassword = 4 }
+    { userId = 1, password = 3, currentPassword = 4, verificationCode = 5 }
 
 
 {-| Default for Proto__Rellm__ResetPasswordRequest. Should only be used for 'required' decoders as an initial value.
@@ -5853,7 +5854,7 @@ fieldNumbersProto__Rellm__ResetPasswordRequest =
 -}
 defaultProto__Rellm__ResetPasswordRequest : Proto__Rellm__ResetPasswordRequest
 defaultProto__Rellm__ResetPasswordRequest =
-    { userId = Nothing, password = "", currentPassword = Nothing }
+    { userId = Nothing, password = "", currentPassword = Nothing, verificationCode = Nothing }
 
 
 {-| Declares how to decode a `Proto__Rellm__ResetPasswordRequest` from Bytes. To actually perform the conversion from Bytes, you need to use Protobuf.Decode.decode from eriktim/elm-protocol-buffers.
@@ -5869,6 +5870,10 @@ decodeProto__Rellm__ResetPasswordRequest =
             4
             (Protobuf.Decode.map Just Protobuf.Decode.string)
             (\a r -> { r | currentPassword = a })
+        , Protobuf.Decode.optional
+            5
+            (Protobuf.Decode.map Just Protobuf.Decode.string)
+            (\a r -> { r | verificationCode = a })
         ]
 
 
@@ -5881,6 +5886,7 @@ encodeProto__Rellm__ResetPasswordRequest value =
         [ ( 1, (Maybe.map Protobuf.Encode.string >> Maybe.withDefault Protobuf.Encode.none) value.userId )
         , ( 3, Protobuf.Encode.string value.password )
         , ( 4, (Maybe.map Protobuf.Encode.string >> Maybe.withDefault Protobuf.Encode.none) value.currentPassword )
+        , ( 5, (Maybe.map Protobuf.Encode.string >> Maybe.withDefault Protobuf.Encode.none) value.verificationCode )
         ]
 
 
@@ -5888,7 +5894,7 @@ encodeProto__Rellm__ResetPasswordRequest value =
 
 -}
 type alias Proto__Rellm__ResetPasswordRequest =
-    { userId : Maybe String, password : String, currentPassword : Maybe String }
+    { userId : Maybe String, password : String, currentPassword : Maybe String, verificationCode : Maybe String }
 
 
 {-| The field numbers for the fields of `Proto__Rellm__AccessTokenResponse`. This is mostly useful for internals, like documentation generation.

@@ -271,10 +271,12 @@ const ResetPasswordRequest$json = {
     {'1': 'user_id', '3': 1, '4': 1, '5': 9, '9': 0, '10': 'userId', '17': true},
     {'1': 'password', '3': 3, '4': 1, '5': 9, '10': 'password'},
     {'1': 'current_password', '3': 4, '4': 1, '5': 9, '9': 1, '10': 'currentPassword', '17': true},
+    {'1': 'verification_code', '3': 5, '4': 1, '5': 9, '9': 2, '10': 'verificationCode', '17': true},
   ],
   '8': [
     {'1': '_user_id'},
     {'1': '_current_password'},
+    {'1': '_verification_code'},
   ],
 };
 
@@ -282,7 +284,9 @@ const ResetPasswordRequest$json = {
 final $typed_data.Uint8List resetPasswordRequestDescriptor = $convert.base64Decode(
     'ChRSZXNldFBhc3N3b3JkUmVxdWVzdBIcCgd1c2VyX2lkGAEgASgJSABSBnVzZXJJZIgBARIaCg'
     'hwYXNzd29yZBgDIAEoCVIIcGFzc3dvcmQSLgoQY3VycmVudF9wYXNzd29yZBgEIAEoCUgBUg9j'
-    'dXJyZW50UGFzc3dvcmSIAQFCCgoIX3VzZXJfaWRCEwoRX2N1cnJlbnRfcGFzc3dvcmQ=');
+    'dXJyZW50UGFzc3dvcmSIAQESMAoRdmVyaWZpY2F0aW9uX2NvZGUYBSABKAlIAlIQdmVyaWZpY2'
+    'F0aW9uQ29kZYgBAUIKCghfdXNlcl9pZEITChFfY3VycmVudF9wYXNzd29yZEIUChJfdmVyaWZp'
+    'Y2F0aW9uX2NvZGU=');
 
 @$core.Deprecated('Use userRefreshTokensResponseDescriptor instead')
 const UserRefreshTokensResponse$json = {

@@ -4,6 +4,7 @@ use diesel::*;
 use tonic::{Code, Status};
 
 use crate::db_connection::PgPooledConnection;
+use crate::logic::*;
 use crate::marshaling::*;
 use crate::models;
 use crate::protos::*;
@@ -32,6 +33,18 @@ pub fn reset_password(
 /// Admin resets another user's password): changing your own password doesn't sign you out of the
 /// device you're doing it on.
 pub fn reset_password_keeping_session(
+    request: ResetPasswordRequest,
+    current_user: &models::User,
+    keep_refresh_token_id: Option<i64>,
+    conn: &mut PgPooledConnection,
+) -> Result<(), Status> {
+    reset_password_at(None, request, current_user, keep_refresh_token_id, conn)
+}
+
+/// Same as `reset_password_keeping_session`, but sends the first-password SMS/email code via an arbitrary
+/// provider API `base_url` (see `send_verification_code`) -- lets specs point at a local mock server.
+pub fn reset_password_at(
+    base_url: Option<&str>,
     request: ResetPasswordRequest,
     current_user: &models::User,
     keep_refresh_token_id: Option<i64>,
@@ -78,6 +91,11 @@ pub fn reset_password_keeping_session(
     // A password that sign-in would reject mustn't count as "has a password" -- setting one is what
     // unlocks a passwordless account's sign-in contact methods (see `update_user`).
     validate_password(&request.password)?;
+    // A *first* password has no current one to present, so the proof is control of a verified sign-in contact
+    // method: a code sent to it (the same one-time codes SMS/email sign-in uses).
+    if self_delete && !current_user.has_password {
+        confirm_contact_control(base_url, request.verification_code.as_deref(), current_user, conn)?;
+    }
     let hashed_password = hash(&request.password, DEFAULT_COST).unwrap();
 
     // Ending the account's other sessions is what makes changing a password the remedy for a leaked token -- so it
@@ -128,4 +146,76 @@ pub fn reset_password_keeping_session(
     log::info!("ResetPassword: user_id={}, ok={}", user_id, result.is_ok());
 
     result
+}
+
+/// Proof, for an account setting its first password, that the person asking controls one of its verified sign-in
+/// contact methods (phone/email) -- an access token alone is not that: they travel in media URLs, and without this
+/// whoever finds one could set a password only they know, then remove the owner's sign-in methods.
+///
+/// Two phases, like SMS/email `Login`: without a code, one is sent to each such contact method (subject to the usual
+/// consent, resend-cooldown and hourly-send limits) and `verification_required` is returned; with a code, it is
+/// checked (wrong guesses are counted against the code's attempt cap) and, if right, the caller may go on.
+fn confirm_contact_control(
+    base_url: Option<&str>,
+    code: Option<&str>,
+    user: &models::User,
+    conn: &mut PgPooledConnection,
+) -> Result<(), Status> {
+    let contacts: Vec<(ContactKind, ContactMethod)> = [ContactKind::Phone, ContactKind::Email]
+        .into_iter()
+        .filter_map(|kind| {
+            user_contact(user, kind)
+                .filter(|c| c.verified_at.is_some() && c.use_for_sign_in == Some(true))
+                .map(|c| (kind, c))
+        })
+        .collect();
+    if contacts.is_empty() {
+        return Err(Status::new(
+            Code::FailedPrecondition,
+            "no_verified_contact_to_confirm",
+        ));
+    }
+
+    match code.filter(|c| !c.is_empty()) {
+        None => {
+            for (kind, contact) in &contacts {
+                let Some(value) = contact.value.clone() else { continue };
+                if !consent_granted(contact) || cooldown_active(contact) {
+                    continue;
+                }
+                if !matches!(contact_send_cap_reached(conn, &value), Ok(false)) {
+                    continue;
+                }
+                if let Err(e) = begin_user_contact_verification(base_url, conn, user.id, *kind, &value, false) {
+                    log::warn!(
+                        "ResetPassword: {:?} code could not be sent for user_id={}: {}",
+                        kind,
+                        user.id,
+                        e.message()
+                    );
+                }
+            }
+            Err(Status::new(Code::FailedPrecondition, "verification_required"))
+        }
+        Some(code) => {
+            for (kind, contact) in &contacts {
+                let Some(value) = contact.value.clone() else { continue };
+                // Judged and recorded under a lock on the freshly reloaded contact, so two guesses can't both
+                // redeem one code or lose attempt counts.
+                let verdict = with_locked_user_contact(conn, user.id, *kind, &value, |_conn, contact| {
+                    // Sign-in may have been switched off since: a disabled contact mustn't redeem a code.
+                    if contact.use_for_sign_in != Some(true) {
+                        return Ok(CodeVerdict::NotStarted);
+                    }
+                    Ok(check_contact_code(contact, code))
+                })?
+                .unwrap_or(CodeVerdict::NotStarted);
+                if verdict == CodeVerdict::Valid {
+                    return Ok(());
+                }
+            }
+            log::info!("ResetPassword: first-password code rejected for user_id={}", user.id);
+            Err(Status::new(Code::InvalidArgument, "incorrect_code"))
+        }
+    }
 }

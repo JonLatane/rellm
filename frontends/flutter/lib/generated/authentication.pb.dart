@@ -1221,6 +1221,7 @@ class ResetPasswordRequest extends $pb.GeneratedMessage {
     $core.String? userId,
     $core.String? password,
     $core.String? currentPassword,
+    $core.String? verificationCode,
   }) {
     final $result = create();
     if (userId != null) {
@@ -1232,6 +1233,9 @@ class ResetPasswordRequest extends $pb.GeneratedMessage {
     if (currentPassword != null) {
       $result.currentPassword = currentPassword;
     }
+    if (verificationCode != null) {
+      $result.verificationCode = verificationCode;
+    }
     return $result;
   }
   ResetPasswordRequest._() : super();
@@ -1242,6 +1246,7 @@ class ResetPasswordRequest extends $pb.GeneratedMessage {
     ..aOS(1, _omitFieldNames ? '' : 'userId')
     ..aOS(3, _omitFieldNames ? '' : 'password')
     ..aOS(4, _omitFieldNames ? '' : 'currentPassword')
+    ..aOS(5, _omitFieldNames ? '' : 'verificationCode')
     ..hasRequiredFields = false
   ;
 
@@ -1298,6 +1303,21 @@ class ResetPasswordRequest extends $pb.GeneratedMessage {
   $core.bool hasCurrentPassword() => $_has(2);
   @$pb.TagNumber(4)
   void clearCurrentPassword() => clearField(4);
+
+  /// Setting a *first* password on an account that has none (see `User.has_password`) has no current password to present, so
+  /// it requires proof of control of one of the account's verified sign-in contact methods instead -- an access token alone
+  /// (they can leak in media URLs) must not be enough to claim an account. Two-phase, like SMS/email `Login`: call without
+  /// this and the server texts/emails a code to those contact methods and fails with `verification_required`; call again
+  /// with the code. Ignored when the account has a password (`current_password` applies) and for an Admin resetting
+  /// someone else's.
+  @$pb.TagNumber(5)
+  $core.String get verificationCode => $_getSZ(3);
+  @$pb.TagNumber(5)
+  set verificationCode($core.String v) { $_setString(3, v); }
+  @$pb.TagNumber(5)
+  $core.bool hasVerificationCode() => $_has(3);
+  @$pb.TagNumber(5)
+  void clearVerificationCode() => clearField(5);
 }
 
 /// Response for `GetUserRefreshTokens` RPC. Returns all refresh tokens associated with the current user.

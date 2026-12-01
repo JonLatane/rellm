@@ -5706,6 +5706,13 @@ grpcErrorToString err =
                 "incorrect_current_password" ->
                     "That isn't your current password."
 
+                -- A first password also needs a code sent to a verified sign-in contact (`reset_password`).
+                "incorrect_code" ->
+                    "That code isn't right, or it has expired."
+
+                "no_verified_contact_to_confirm" ->
+                    "This account has no verified phone number or email to send a confirmation code to."
+
                 "refresh_token_not_found" ->
                     "That session has already ended."
 
