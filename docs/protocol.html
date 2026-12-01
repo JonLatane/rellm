@@ -3175,7 +3175,7 @@ directory</a> is (<code>{name}</code> denotes a
           <td>verification_code</td>
           <td><a href="#string">string</a></td>
           <td>optional</td>
-          <td>Setting a <em>first</em> password on an account that has none (see <code>User.has_password</code>) has no current password to present, so it requires proof of control of one of the account's verified sign-in contact methods instead -- an access token alone (they can leak in media URLs) must not be enough to claim an account. Two-phase, like SMS/email <code>Login</code>: call without this and the server texts/emails a code to those contact methods and fails with <code>verification_required</code>; call again with the code. Ignored when the account has a password (<code>current_password</code> applies) and for an Admin resetting someone else's.</td>
+          <td>Setting a <em>first</em> password on an account that has none (see <code>User.has_password</code>) has no current password to present, so it requires proof of control of one of the account's verified sign-in contact methods instead -- an access token alone (they can leak in media URLs) must not be enough to claim an account. Two-phase, like SMS/email <code>Login</code>: call without this and the server texts/emails a code to those contact methods and fails with <code>verification_required</code> (or <code>verification_could_not_be_sent</code>, if nothing could be sent); call again with the code. Only contact methods verified <em>before the session making the request began</em> count, so one added and verified with a copied access token doesn't. Ignored when the account has a password (<code>current_password</code> applies) and for an Admin resetting someone else's.</td>
         </tr>
       </tbody>
     </table>

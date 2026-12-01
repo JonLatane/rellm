@@ -1308,9 +1308,10 @@ class ResetPasswordRequest extends $pb.GeneratedMessage {
   /// Setting a *first* password on an account that has none (see `User.has_password`) has no current password to present, so
   /// it requires proof of control of one of the account's verified sign-in contact methods instead -- an access token alone
   /// (they can leak in media URLs) must not be enough to claim an account. Two-phase, like SMS/email `Login`: call without
-  /// this and the server texts/emails a code to those contact methods and fails with `verification_required`; call again
-  /// with the code. Ignored when the account has a password (`current_password` applies) and for an Admin resetting
-  /// someone else's.
+  /// this and the server texts/emails a code to those contact methods and fails with `verification_required` (or
+  /// `verification_could_not_be_sent`, if nothing could be sent); call again with the code. Only contact methods verified
+  /// *before the session making the request began* count, so one added and verified with a copied access token doesn't.
+  /// Ignored when the account has a password (`current_password` applies) and for an Admin resetting someone else's.
   @$pb.TagNumber(5)
   $core.String get verificationCode => $_getSZ(3);
   @$pb.TagNumber(5)

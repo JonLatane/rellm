@@ -389,6 +389,14 @@ diesel::table! {
 }
 
 diesel::table! {
+    password_guesses (id) {
+        id -> Int8,
+        user_id -> Int8,
+        guessed_at -> Timestamp,
+    }
+}
+
+diesel::table! {
     pending_contact_verifications (id) {
         id -> Int8,
         contact_value -> Varchar,
@@ -683,6 +691,7 @@ diesel::joinable!(message_recipients -> messages (message_id));
 diesel::joinable!(message_recipients -> users (user_id));
 diesel::joinable!(messages -> messaging_groups (messaging_group_id));
 diesel::joinable!(messages -> users (from_user_id));
+diesel::joinable!(password_guesses -> users (user_id));
 diesel::joinable!(post_embeddings -> posts (post_id));
 diesel::joinable!(post_sync_destinations -> posts (post_id));
 diesel::joinable!(post_sync_destinations -> sync_destinations (sync_destination_id));
@@ -731,6 +740,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     message_recipients,
     messages,
     messaging_groups,
+    password_guesses,
     pending_contact_verifications,
     post_embeddings,
     post_sync_destinations,

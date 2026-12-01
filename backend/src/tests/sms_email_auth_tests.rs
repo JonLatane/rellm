@@ -2256,6 +2256,76 @@ mod sign_in_method_spec {
         });
     }
 
+    /// A session that began `age` ago for `user`, and its id.
+    fn session_aged(conn: &mut crate::db_connection::PgPooledConnection, user: &models::User, age: Duration) -> i64 {
+        let tokens = crate::auth::generate_refresh_and_access_token(user.id, conn, &None);
+        let token = tokens.refresh_token.unwrap().token;
+        diesel::update(crate::schema::user_refresh_tokens::table.filter(crate::schema::user_refresh_tokens::token.eq(&token)))
+            .set(crate::schema::user_refresh_tokens::created_at.eq(SystemTime::now() - age))
+            .returning(crate::schema::user_refresh_tokens::id)
+            .get_result(conn)
+            .unwrap()
+    }
+
+    fn verified_at(conn: &mut crate::db_connection::PgPooledConnection, user: &models::User, at: SystemTime) {
+        let mut phone = crate::logic::user_contact(user, crate::logic::ContactKind::Phone).unwrap();
+        phone.verified_at = Some(prost_wkt_types::Timestamp::from(at));
+        crate::logic::persist_user_contact(conn, user.id, crate::logic::ContactKind::Phone, &phone).unwrap();
+    }
+
+    #[test]
+    fn a_contact_verified_after_the_session_began_cannot_confirm_a_first_password() {
+        let mut conn = test_conn();
+        conn.test_transaction::<_, tonic::Status, _>(|conn| {
+            setup(conn, &ALL_FEATURES);
+            let user = passwordless_account(conn, "si_first_pw_newcontact");
+            // Someone holding this session's access token adds a number of their own and verifies it: that contact was
+            // verified an hour into the session, so it can't be the one that vouches for a first password.
+            let session = session_aged(conn, &user, Duration::from_secs(60 * 60));
+            verified_at(conn, &user, SystemTime::now());
+            let (base_url, sms) = sms_mock();
+            let e = crate::rpcs::reset_password_at(Some(&base_url), first_password_request(&test_password(), None), &reload(conn, &user), Some(session), conn).unwrap_err();
+            assert_eq!((e.code(), e.message()), (tonic::Code::FailedPrecondition, "no_verified_contact_to_confirm"));
+            assert_eq!(sms_count(&sms), 0, "no code goes to a contact the session itself added");
+            assert!(!reload(conn, &user).has_password);
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn a_contact_verified_before_the_session_began_still_confirms_it() {
+        let mut conn = test_conn();
+        conn.test_transaction::<_, tonic::Status, _>(|conn| {
+            setup(conn, &ALL_FEATURES);
+            let user = passwordless_account(conn, "si_first_pw_oldcontact");
+            verified_at(conn, &user, SystemTime::now() - Duration::from_secs(2 * 60 * 60));
+            let session = session_aged(conn, &user, Duration::from_secs(60));
+            let (base_url, sms) = sms_mock();
+            let password = test_password();
+            let asked = crate::rpcs::reset_password_at(Some(&base_url), first_password_request(&password, None), &reload(conn, &user), Some(session), conn).unwrap_err();
+            assert_eq!(asked.message(), "verification_required");
+            crate::rpcs::reset_password_at(Some(&base_url), first_password_request(&password, Some(sms_code(&sms, 0))), &reload(conn, &user), Some(session), conn).unwrap();
+            assert!(reload(conn, &user).has_password);
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn a_contact_verified_by_the_signup_that_made_the_session_counts() {
+        let mut conn = test_conn();
+        conn.test_transaction::<_, tonic::Status, _>(|conn| {
+            setup(conn, &ALL_FEATURES);
+            let user = passwordless_account(conn, "si_first_pw_signup");
+            // Verified a few seconds after the session's row was stamped, as a sign-up does.
+            let session = session_aged(conn, &user, Duration::from_secs(10));
+            verified_at(conn, &user, SystemTime::now());
+            let (base_url, _sms) = sms_mock();
+            let asked = crate::rpcs::reset_password_at(Some(&base_url), first_password_request(&test_password(), None), &reload(conn, &user), Some(session), conn).unwrap_err();
+            assert_eq!(asked.message(), "verification_required");
+            Ok(())
+        });
+    }
+
     #[test]
     fn an_account_with_no_verified_sign_in_contact_cannot_prove_it_is_the_owner() {
         let mut conn = test_conn();

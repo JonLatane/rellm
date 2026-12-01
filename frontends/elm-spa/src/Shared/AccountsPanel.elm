@@ -5717,7 +5717,7 @@ grpcErrorToString err =
                     "We couldn't send a confirmation code right now. Try again in a few minutes."
 
                 "no_verified_contact_to_confirm" ->
-                    "This account has no verified phone number or email to send a confirmation code to."
+                    "No verified phone number or email on this account can confirm it's you. (One added or verified during this sign-in doesn't count: sign out and back in first.)"
 
                 "refresh_token_not_found" ->
                     "That session has already ended."

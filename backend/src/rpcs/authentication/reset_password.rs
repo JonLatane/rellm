@@ -3,15 +3,14 @@ use diesel::NotFound;
 use diesel::*;
 use tonic::{Code, Status};
 
-use std::collections::HashMap;
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::{Duration, SystemTime};
 
 use crate::db_connection::PgPooledConnection;
 use crate::logic::*;
 use crate::marshaling::*;
 use crate::models;
 use crate::protos::*;
+use crate::schema::password_guesses;
 use crate::schema::user_refresh_tokens;
 use crate::schema::users;
 
@@ -84,19 +83,15 @@ pub fn reset_password_at(
             }
             Some(current) => current,
         };
-        if guesses_exhausted(current_user.id, Instant::now()) {
-            log::warn!("ResetPassword: too many wrong current passwords");
-            return Err(Status::new(Code::ResourceExhausted, "too_many_attempts"));
-        }
+        reserve_guess(current_user.id, conn)?;
         if !matches!(
             bcrypt::verify(current, &current_user.password_salted_hash),
             Ok(true)
         ) {
-            record_wrong_guess(current_user.id, Instant::now());
             log::info!("ResetPassword: wrong current password");
             return Err(Status::new(Code::PermissionDenied, "incorrect_current_password"));
         }
-        clear_wrong_guesses(current_user.id);
+        clear_guesses(current_user.id, conn);
     }
 
     // A password that sign-in would reject mustn't count as "has a password" -- setting one is what
@@ -105,7 +100,19 @@ pub fn reset_password_at(
     // A *first* password has no current one to present, so the proof is control of a verified sign-in contact
     // method: a code sent to it (the same one-time codes SMS/email sign-in uses).
     if self_delete && !current_user.has_password {
-        confirm_contact_control(base_url, request.verification_code.as_deref(), current_user, conn)?;
+        // The session making the request: only a contact method verified *before it began* can confirm the password
+        // (see `confirm_contact_control`). No session (not an RPC -- a spec, say) means no such condition.
+        let session_started_at = match keep_refresh_token_id {
+            None => None,
+            Some(session) => Some(
+                user_refresh_tokens::table
+                    .find(session)
+                    .select(user_refresh_tokens::created_at)
+                    .first::<SystemTime>(conn)
+                    .map_err(|_| Status::new(Code::Unauthenticated, "invalid_auth_token"))?,
+            ),
+        };
+        confirm_contact_control(base_url, request.verification_code.as_deref(), current_user, session_started_at, conn)?;
     }
     let hashed_password = hash(&request.password, DEFAULT_COST).unwrap();
 
@@ -153,6 +160,10 @@ pub fn reset_password_at(
     result
 }
 
+/// How long after a session began a contact method may have been verified and still count as established before it: the
+/// sign-up that creates a session verifies the contact an instant before the session's own row is stamped.
+const SESSION_START_GRACE: Duration = Duration::from_secs(60);
+
 /// Proof, for an account setting its first password, that the person asking controls one of its verified sign-in
 /// contact methods (phone/email) -- an access token alone is not that: they travel in media URLs, and without this
 /// whoever finds one could set a password only they know, then remove the owner's sign-in methods.
@@ -160,17 +171,27 @@ pub fn reset_password_at(
 /// Two phases, like SMS/email `Login`: without a code, one is sent to each such contact method (subject to the usual
 /// consent, resend-cooldown and hourly-send limits) and `verification_required` is returned; with a code, it is
 /// checked (wrong guesses are counted against the code's attempt cap) and, if right, the caller may go on.
+///
+/// Only contact methods verified *before the requesting session began* count (`session_started_at`, with a short grace
+/// for a contact verified by the very sign-up that created the session). Otherwise whoever holds the session's access
+/// token could add a phone number or email of their own to the account, verify it, and have the code sent there.
 fn confirm_contact_control(
     base_url: Option<&str>,
     code: Option<&str>,
     user: &models::User,
+    session_started_at: Option<SystemTime>,
     conn: &mut PgPooledConnection,
 ) -> Result<(), Status> {
+    let verified_before_the_session = |contact: &ContactMethod| match (contact.verified_at.as_ref(), session_started_at) {
+        (None, _) => false,
+        (Some(_), None) => true,
+        (Some(verified_at), Some(started)) => verified_at.to_db() <= started + SESSION_START_GRACE,
+    };
     let contacts: Vec<(ContactKind, ContactMethod)> = [ContactKind::Phone, ContactKind::Email]
         .into_iter()
         .filter_map(|kind| {
             user_contact(user, kind)
-                .filter(|c| c.verified_at.is_some() && c.use_for_sign_in == Some(true))
+                .filter(|c| verified_before_the_session(c) && c.use_for_sign_in == Some(true))
                 .map(|c| (kind, c))
         })
         .collect();
@@ -242,60 +263,58 @@ fn confirm_contact_control(
 // Limiting guesses at the current password
 // ---------------------------------------------------------------------------------------------------------------
 
-/// Wrong `current_password`s tolerated per account within [`GUESS_WINDOW`]. Checking one is a guessing oracle for
-/// anyone holding a copy of the account's access token, so it must not be free to hammer: after this many the
-/// account refuses further tries (even a right one) until the window passes. Per server process -- a restart, or
-/// another replica, has its own count -- which still turns "unlimited" into "a handful per replica per window".
-const MAX_WRONG_GUESSES: u32 = 5;
+/// Attempts at `current_password` allowed per account within [`GUESS_WINDOW`]. Checking one is a guessing oracle for
+/// anyone holding a copy of the account's access token, so it must not be free to hammer: after this many the account
+/// refuses further tries -- even a right one -- until the window passes. Kept in the database (`password_guesses`), so the
+/// limit holds across replicas and restarts.
+const MAX_GUESSES: i64 = 5;
 const GUESS_WINDOW: Duration = Duration::from_secs(15 * 60);
 
-lazy_static! {
-    /// user id -> (wrong guesses so far, when the first of them was made)
-    static ref WRONG_GUESSES: Mutex<HashMap<i64, (u32, Instant)>> = Mutex::new(HashMap::new());
-}
-
-/// Whether `user_id` has used up its guesses at `now`. (Also drops entries whose window has passed, so the map stays small.)
-fn guesses_exhausted(user_id: i64, now: Instant) -> bool {
-    let mut guesses = WRONG_GUESSES.lock().unwrap_or_else(|e| e.into_inner());
-    guesses.retain(|_, (_, first)| now.saturating_duration_since(*first) < GUESS_WINDOW);
-    guesses.get(&user_id).is_some_and(|(count, _)| *count >= MAX_WRONG_GUESSES)
-}
-
-fn record_wrong_guess(user_id: i64, now: Instant) {
-    let mut guesses = WRONG_GUESSES.lock().unwrap_or_else(|e| e.into_inner());
-    guesses.entry(user_id).or_insert((0, now)).0 += 1;
-}
-
-fn clear_wrong_guesses(user_id: i64) {
-    WRONG_GUESSES.lock().unwrap_or_else(|e| e.into_inner()).remove(&user_id);
-}
-
-#[cfg(test)]
-mod guess_limit_tests {
-    use super::*;
-
-    // (Each uses its own user id: the map is process-wide and specs run in parallel.)
-    #[test]
-    fn the_sixth_wrong_guess_in_a_window_is_refused_until_it_passes() {
-        let (user, start) = (-1_000_001, Instant::now());
-        for _ in 0..MAX_WRONG_GUESSES {
-            assert!(!guesses_exhausted(user, start));
-            record_wrong_guess(user, start);
-        }
-        assert!(guesses_exhausted(user, start));
-        assert!(guesses_exhausted(user, start + GUESS_WINDOW - Duration::from_secs(1)));
-        assert!(!guesses_exhausted(user, start + GUESS_WINDOW), "the window has passed");
+/// Counts an attempt against `user_id`'s allowance, or says there are none left (`too_many_attempts`). The attempt is
+/// recorded *before* the password is checked, under a lock on the user's row, so concurrent requests can't all slip
+/// through on the same count; a right password then clears the account's attempts ([`clear_guesses`]).
+fn reserve_guess(user_id: i64, conn: &mut PgPooledConnection) -> Result<(), Status> {
+    let allowed = conn
+        .transaction::<bool, diesel::result::Error, _>(|conn| {
+            users::table
+                .find(user_id)
+                .select(users::id)
+                .for_no_key_update()
+                .first::<i64>(conn)?;
+            let recent: i64 = password_guesses::table
+                .filter(password_guesses::user_id.eq(user_id))
+                .filter(password_guesses::guessed_at.gt(SystemTime::now() - GUESS_WINDOW))
+                .count()
+                .get_result(conn)?;
+            if recent >= MAX_GUESSES {
+                return Ok(false);
+            }
+            insert_into(password_guesses::table)
+                .values(password_guesses::user_id.eq(user_id))
+                .execute(conn)?;
+            Ok(true)
+        })
+        .map_err(|e| {
+            log::error!(
+                "Failed to count a password guess: {:?}",
+                crate::logic::log_redaction::safe_error(&e)
+            );
+            Status::new(Code::Internal, "data_error")
+        })?;
+    if allowed {
+        Ok(())
+    } else {
+        log::warn!("ResetPassword: too many current-password attempts");
+        Err(Status::new(Code::ResourceExhausted, "too_many_attempts"))
     }
+}
 
-    #[test]
-    fn other_accounts_and_a_correct_guess_are_unaffected() {
-        let (user, other, start) = (-1_000_002, -1_000_003, Instant::now());
-        for _ in 0..MAX_WRONG_GUESSES {
-            record_wrong_guess(user, start);
-        }
-        assert!(guesses_exhausted(user, start));
-        assert!(!guesses_exhausted(other, start));
-        clear_wrong_guesses(user);
-        assert!(!guesses_exhausted(user, start));
+/// The right password was given: start the account's count again.
+fn clear_guesses(user_id: i64, conn: &mut PgPooledConnection) {
+    if let Err(e) = delete(password_guesses::table.filter(password_guesses::user_id.eq(user_id))).execute(conn) {
+        log::warn!(
+            "Failed to clear password guesses: {:?}",
+            crate::logic::log_redaction::safe_error(&e)
+        );
     }
 }
