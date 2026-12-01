@@ -48,10 +48,13 @@ pub fn main() {
     )
     .execute(&mut conn)
     .unwrap_or(0);
-    // The ledger of attempts at passwords and codes (`logic::auth_throttle`): the limits look back a day at most.
+    // The ledger of attempts at passwords and codes (`logic::auth_throttle`): failures only matter for the longest window it counts over,
+    // successes are kept longer for the account's owner to review.
+    log::info!("Deleting Old Authentication Attempts...");
+    while rellm::logic::auth_throttle::prune_old_failures(&mut conn, 10_000) > 0 {}
     delete(
         auth_attempts::auth_attempts
-            .filter(auth_attempts::attempted_at.lt(std::time::SystemTime::now() - rellm::logic::auth_throttle::RETENTION)),
+            .filter(auth_attempts::attempted_at.lt(std::time::SystemTime::now() - rellm::logic::auth_throttle::SUCCESS_RETENTION)),
     )
     .execute(&mut conn)
     .unwrap_or(0);

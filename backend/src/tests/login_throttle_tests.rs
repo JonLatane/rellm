@@ -273,3 +273,75 @@ fn passwords_and_codes_are_separate_budgets() {
         Ok(())
     });
 }
+
+#[test]
+fn concurrent_guesses_from_one_client_at_different_accounts_cannot_beat_the_client_limit() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    // Real commits on several connections (a spec in a transaction can't show a race), cleaned up whatever happens.
+    struct ForgetClient(String);
+    impl Drop for ForgetClient {
+        fn drop(&mut self) {
+            let _ = diesel::delete(auth_attempts::table.filter(auth_attempts::client_key.eq(&self.0))).execute(&mut test_conn());
+        }
+    }
+    let client = format!("client-race-{}", uuid::Uuid::new_v4().simple());
+    let _cleanup = ForgetClient(client.clone());
+    let allowed = Arc::new(AtomicUsize::new(0));
+    let threads: Vec<_> = (0..8)
+        .map(|t| {
+            let (client, allowed) = (client.clone(), allowed.clone());
+            std::thread::spawn(move || {
+                let mut conn = test_conn();
+                for i in 0..6 {
+                    // A different account every time: no per-account limit is anywhere near.
+                    let subject = auth_throttle::account_subject(None, &format!("race-{t}-{i}-{client}"));
+                    if auth_throttle::begin(&mut conn, AttemptKind::Password, &subject, None, Some(&client)).is_ok() {
+                        allowed.fetch_add(1, Ordering::SeqCst);
+                    }
+                }
+            })
+        })
+        .collect();
+    for thread in threads {
+        thread.join().unwrap();
+    }
+    // Forty-eight tries; the client may make twenty.
+    assert_eq!(allowed.load(Ordering::SeqCst), 20);
+}
+
+#[test]
+fn old_failed_attempts_are_pruned_and_old_successes_kept() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let user = create_user(conn, "lt_prune");
+        let row = |conn: &mut Conn, succeeded: bool, age_hours: u64| {
+            diesel::insert_into(auth_attempts::table)
+                .values((
+                    auth_attempts::kind.eq("password"),
+                    auth_attempts::subject_key.eq("prune-test"),
+                    auth_attempts::user_id.eq(user.id),
+                    auth_attempts::succeeded.eq(succeeded),
+                    auth_attempts::attempted_at.eq(SystemTime::now() - Duration::from_secs(age_hours * 3600)),
+                ))
+                .execute(conn)
+                .unwrap();
+        };
+        for _ in 0..5 {
+            row(conn, false, 72); // three days old failures: no window looks that far back
+        }
+        row(conn, true, 72); // a success of the same age: kept, it's the account's sign-in history
+        row(conn, false, 1); // a recent failure: still counts
+        let pruned = auth_throttle::prune_old_failures(conn, 1000);
+        assert!(pruned >= 5, "the old failures went ({pruned})");
+        let left: Vec<(bool, bool)> = auth_attempts::table
+            .filter(auth_attempts::user_id.eq(user.id))
+            .order(auth_attempts::id.asc())
+            .select((auth_attempts::succeeded, auth_attempts::attempted_at.gt(SystemTime::now() - Duration::from_secs(2 * 3600))))
+            .load(conn)
+            .unwrap();
+        assert_eq!(left, vec![(true, false), (false, true)]);
+        Ok(())
+    });
+}

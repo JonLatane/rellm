@@ -235,18 +235,27 @@ fn confirm_contact_control(
             }
         }
         Some(code) => {
+            let mut throttled = false;
             for (kind, contact) in &contacts {
                 let Some(value) = contact.value.clone() else { continue };
                 // Counted against this contact method's allowance of wrong codes -- the same budget SMS/email `Login` draws on, so
                 // guessing here is no way round it (see `logic::auth_throttle`).
                 let normalized = normalize_contact_value(*kind, &value).unwrap_or_else(|_| value.clone());
-                let attempt = auth_throttle::begin(
+                // A contact method that has used up its allowance is skipped, not fatal: the account's other one may still be good.
+                let attempt = match auth_throttle::begin(
                     conn,
                     AttemptKind::Code,
                     &auth_throttle::contact_subject(&normalized),
                     Some(user.id),
                     None,
-                )?;
+                ) {
+                    Ok(attempt) => attempt,
+                    Err(e) if e.code() == Code::ResourceExhausted => {
+                        throttled = true;
+                        continue;
+                    }
+                    Err(e) => return Err(e),
+                };
                 // Judged and recorded under a lock on the freshly reloaded contact, so two guesses can't both
                 // redeem one code or lose attempt counts.
                 let verdict = with_locked_user_contact(conn, user.id, *kind, &value, |_conn, contact| {
@@ -263,7 +272,11 @@ fn confirm_contact_control(
                 }
             }
             log::info!("ResetPassword: first-password code rejected");
-            Err(Status::new(Code::InvalidArgument, "incorrect_code"))
+            if throttled {
+                Err(Status::new(Code::ResourceExhausted, "too_many_attempts"))
+            } else {
+                Err(Status::new(Code::InvalidArgument, "incorrect_code"))
+            }
         }
     }
 }
