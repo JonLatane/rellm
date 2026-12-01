@@ -3,6 +3,10 @@ use diesel::NotFound;
 use diesel::*;
 use tonic::{Code, Status};
 
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
 use crate::db_connection::PgPooledConnection;
 use crate::logic::*;
 use crate::marshaling::*;
@@ -80,13 +84,19 @@ pub fn reset_password_at(
             }
             Some(current) => current,
         };
+        if guesses_exhausted(current_user.id, Instant::now()) {
+            log::warn!("ResetPassword: too many wrong current passwords");
+            return Err(Status::new(Code::ResourceExhausted, "too_many_attempts"));
+        }
         if !matches!(
             bcrypt::verify(current, &current_user.password_salted_hash),
             Ok(true)
         ) {
+            record_wrong_guess(current_user.id, Instant::now());
             log::info!("ResetPassword: wrong current password");
             return Err(Status::new(Code::PermissionDenied, "incorrect_current_password"));
         }
+        clear_wrong_guesses(current_user.id);
     }
 
     // A password that sign-in would reject mustn't count as "has a password" -- setting one is what
@@ -193,7 +203,7 @@ fn confirm_contact_control(
                     Err(e) => log::warn!(
                         "ResetPassword: {:?} code could not be sent: {}",
                         kind,
-                        e.message()
+                        crate::logic::log_redaction::safe_error(&e.message())
                     ),
                 }
             }
@@ -225,5 +235,67 @@ fn confirm_contact_control(
             log::info!("ResetPassword: first-password code rejected");
             Err(Status::new(Code::InvalidArgument, "incorrect_code"))
         }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Limiting guesses at the current password
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Wrong `current_password`s tolerated per account within [`GUESS_WINDOW`]. Checking one is a guessing oracle for
+/// anyone holding a copy of the account's access token, so it must not be free to hammer: after this many the
+/// account refuses further tries (even a right one) until the window passes. Per server process -- a restart, or
+/// another replica, has its own count -- which still turns "unlimited" into "a handful per replica per window".
+const MAX_WRONG_GUESSES: u32 = 5;
+const GUESS_WINDOW: Duration = Duration::from_secs(15 * 60);
+
+lazy_static! {
+    /// user id -> (wrong guesses so far, when the first of them was made)
+    static ref WRONG_GUESSES: Mutex<HashMap<i64, (u32, Instant)>> = Mutex::new(HashMap::new());
+}
+
+/// Whether `user_id` has used up its guesses at `now`. (Also drops entries whose window has passed, so the map stays small.)
+fn guesses_exhausted(user_id: i64, now: Instant) -> bool {
+    let mut guesses = WRONG_GUESSES.lock().unwrap_or_else(|e| e.into_inner());
+    guesses.retain(|_, (_, first)| now.saturating_duration_since(*first) < GUESS_WINDOW);
+    guesses.get(&user_id).is_some_and(|(count, _)| *count >= MAX_WRONG_GUESSES)
+}
+
+fn record_wrong_guess(user_id: i64, now: Instant) {
+    let mut guesses = WRONG_GUESSES.lock().unwrap_or_else(|e| e.into_inner());
+    guesses.entry(user_id).or_insert((0, now)).0 += 1;
+}
+
+fn clear_wrong_guesses(user_id: i64) {
+    WRONG_GUESSES.lock().unwrap_or_else(|e| e.into_inner()).remove(&user_id);
+}
+
+#[cfg(test)]
+mod guess_limit_tests {
+    use super::*;
+
+    // (Each uses its own user id: the map is process-wide and specs run in parallel.)
+    #[test]
+    fn the_sixth_wrong_guess_in_a_window_is_refused_until_it_passes() {
+        let (user, start) = (-1_000_001, Instant::now());
+        for _ in 0..MAX_WRONG_GUESSES {
+            assert!(!guesses_exhausted(user, start));
+            record_wrong_guess(user, start);
+        }
+        assert!(guesses_exhausted(user, start));
+        assert!(guesses_exhausted(user, start + GUESS_WINDOW - Duration::from_secs(1)));
+        assert!(!guesses_exhausted(user, start + GUESS_WINDOW), "the window has passed");
+    }
+
+    #[test]
+    fn other_accounts_and_a_correct_guess_are_unaffected() {
+        let (user, other, start) = (-1_000_002, -1_000_003, Instant::now());
+        for _ in 0..MAX_WRONG_GUESSES {
+            record_wrong_guess(user, start);
+        }
+        assert!(guesses_exhausted(user, start));
+        assert!(!guesses_exhausted(other, start));
+        clear_wrong_guesses(user);
+        assert!(!guesses_exhausted(user, start));
     }
 }

@@ -519,6 +519,55 @@ fn changing_your_own_password_requires_the_current_one() {
     });
 }
 
+#[test]
+fn guessing_the_current_password_is_limited() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let (user, password) = user_with_password(conn, "pw_guessing");
+        let other_session = login(conn, user.id, None);
+        let session = login(conn, user.id, None);
+        let session_id = refresh_token_id(conn, &session.refresh_token.as_ref().unwrap().token);
+
+        // Five wrong guesses are answered as such...
+        for _ in 0..5 {
+            let wrong = reset(conn, &user, None, Some(session_id), Some(&new_password()), &new_password()).unwrap_err();
+            assert_eq!(wrong.message(), "incorrect_current_password");
+        }
+        // ...then the account stops answering, and even the right password is refused for a while -- someone holding a
+        // copied access token can't just keep guessing.
+        let refused = reset(conn, &user, None, Some(session_id), Some(&password), &new_password()).unwrap_err();
+        assert_eq!((refused.code(), refused.message()), (Code::ResourceExhausted, "too_many_attempts"));
+        assert!(password_matches(conn, user.id, &password), "nothing changed");
+        assert!(session_alive(conn, &other_session.refresh_token.as_ref().unwrap().token));
+        Ok(())
+    });
+}
+
+#[test]
+fn a_right_password_starts_the_count_again() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let (user, mut password) = user_with_password(conn, "pw_guessing_reset");
+        for _ in 0..4 {
+            reset(conn, &user, None, None, Some(&new_password()), &new_password()).unwrap_err();
+        }
+        // The owner gets it right on the fifth try; that clears the count, so a typo later isn't held against them.
+        let next = new_password();
+        reset(conn, &user, None, None, Some(&password), &next).unwrap();
+        password = next;
+        let user = crate::schema::users::table
+            .find(user.id)
+            .select(crate::models::USER_COLUMNS)
+            .first::<crate::models::User>(conn)
+            .unwrap();
+        for _ in 0..4 {
+            assert_eq!(reset(conn, &user, None, None, Some(&new_password()), &new_password()).unwrap_err().message(), "incorrect_current_password");
+        }
+        assert!(reset(conn, &user, None, None, Some(&password), &new_password()).is_ok());
+        Ok(())
+    });
+}
+
 // ---------------------------------------------------------------------------------------------
 // Listing and ending sessions
 // ---------------------------------------------------------------------------------------------

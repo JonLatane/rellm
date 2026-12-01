@@ -314,7 +314,8 @@ export interface ResetPasswordRequest {
   /**
    * The user's *current* password. Required when resetting one's own password on an account that has one -- it proves the
    * person asking is the account's owner and not merely someone holding a copy of an access token (which also authorizes
-   * this RPC) -- and ignored when an Admin resets someone else's. An account with no password yet (see `User.has_password`)
+   * this RPC) -- and ignored when an Admin resets someone else's. Wrong guesses are limited: after a few within about fifteen
+   * minutes the account answers `too_many_attempts` (even to the right password) until that passes. An account with no password yet (see `User.has_password`)
    * sets its first one without it.
    */
   currentPassword?:

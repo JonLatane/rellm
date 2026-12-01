@@ -3169,7 +3169,7 @@ directory</a> is (<code>{name}</code> denotes a
           <td>current_password</td>
           <td><a href="#string">string</a></td>
           <td>optional</td>
-          <td>The user's <em>current</em> password. Required when resetting one's own password on an account that has one -- it proves the person asking is the account's owner and not merely someone holding a copy of an access token (which also authorizes this RPC) -- and ignored when an Admin resets someone else's. An account with no password yet (see <code>User.has_password</code>) sets its first one without it.</td>
+          <td>The user's <em>current</em> password. Required when resetting one's own password on an account that has one -- it proves the person asking is the account's owner and not merely someone holding a copy of an access token (which also authorizes this RPC) -- and ignored when an Admin resets someone else's. Wrong guesses are limited: after a few within about fifteen minutes the account answers <code>too_many_attempts</code> (even to the right password) until that passes. An account with no password yet (see <code>User.has_password</code>) sets its first one without it.</td>
         </tr>
         <tr>
           <td>verification_code</td>
