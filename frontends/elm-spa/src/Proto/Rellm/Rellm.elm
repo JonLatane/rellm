@@ -2896,6 +2896,9 @@ accessToken =
 {-| A template for a gRPC call to the method 'Login' sending a `LoginRequest` to get back a `RefreshTokenResponse`.
 
  Logs in a user and provides a `refresh_token` (along with an `access_token`). *Publicly accessible.*
+ Guessing is limited: after a few wrong passwords (or, for SMS/email logins, wrong codes) within a window an account -- or
+ contact method, or client -- answers `too_many_attempts` (even to what would have been right) until it passes. A username that
+ doesn't exist is limited and answered exactly like one that does.
 
 
 -}

@@ -2,7 +2,7 @@ extern crate diesel;
 extern crate rellm;
 use diesel::*;
 use rellm::schema::contact_verification_sends::dsl as contact_verification_sends;
-use rellm::schema::password_guesses::dsl as password_guesses;
+use rellm::schema::auth_attempts::dsl as auth_attempts;
 use rellm::schema::pending_contact_verifications::dsl as pending_contact_verifications;
 use rellm::schema::user_access_tokens::dsl as user_access_tokens;
 use rellm::schema::user_refresh_tokens::dsl as user_refresh_tokens;
@@ -48,12 +48,10 @@ pub fn main() {
     )
     .execute(&mut conn)
     .unwrap_or(0);
-    // Attempts at `ResetPassword`'s current password only count for minutes; an hour's worth is plenty to keep.
+    // The ledger of attempts at passwords and codes (`logic::auth_throttle`): the limits look back a day at most.
     delete(
-        password_guesses::password_guesses.filter(
-            password_guesses::guessed_at
-                .lt(std::time::SystemTime::now() - std::time::Duration::from_secs(60 * 60)),
-        ),
+        auth_attempts::auth_attempts
+            .filter(auth_attempts::attempted_at.lt(std::time::SystemTime::now() - rellm::logic::auth_throttle::RETENTION)),
     )
     .execute(&mut conn)
     .unwrap_or(0);

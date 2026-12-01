@@ -30,6 +30,8 @@ pub use cluster_lock::*;
 mod sync_destinations;
 pub use sync_destinations::*;
 
+pub mod auth_throttle;
+
 mod contact_methods;
 pub use contact_methods::*;
 

@@ -3,14 +3,14 @@ use diesel::NotFound;
 use diesel::*;
 use tonic::{Code, Status};
 
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use crate::db_connection::PgPooledConnection;
+use crate::logic::auth_throttle::{self, AttemptKind};
 use crate::logic::*;
 use crate::marshaling::*;
 use crate::models;
 use crate::protos::*;
-use crate::schema::password_guesses;
 use crate::schema::user_refresh_tokens;
 use crate::schema::users;
 
@@ -83,7 +83,14 @@ pub fn reset_password_at(
             }
             Some(current) => current,
         };
-        reserve_guess(current_user.id, conn)?;
+        // Counted against the account's password budget (shared with `Login`'s): see `logic::auth_throttle`.
+        let attempt = auth_throttle::begin(
+            conn,
+            AttemptKind::CurrentPassword,
+            &auth_throttle::account_subject(Some(current_user.id), ""),
+            Some(current_user.id),
+            None,
+        )?;
         if !matches!(
             bcrypt::verify(current, &current_user.password_salted_hash),
             Ok(true)
@@ -91,7 +98,7 @@ pub fn reset_password_at(
             log::info!("ResetPassword: wrong current password");
             return Err(Status::new(Code::PermissionDenied, "incorrect_current_password"));
         }
-        clear_guesses(current_user.id, conn);
+        auth_throttle::succeeded(conn, &attempt);
     }
 
     // A password that sign-in would reject mustn't count as "has a password" -- setting one is what
@@ -230,6 +237,16 @@ fn confirm_contact_control(
         Some(code) => {
             for (kind, contact) in &contacts {
                 let Some(value) = contact.value.clone() else { continue };
+                // Counted against this contact method's allowance of wrong codes -- the same budget SMS/email `Login` draws on, so
+                // guessing here is no way round it (see `logic::auth_throttle`).
+                let normalized = normalize_contact_value(*kind, &value).unwrap_or_else(|_| value.clone());
+                let attempt = auth_throttle::begin(
+                    conn,
+                    AttemptKind::Code,
+                    &auth_throttle::contact_subject(&normalized),
+                    Some(user.id),
+                    None,
+                )?;
                 // Judged and recorded under a lock on the freshly reloaded contact, so two guesses can't both
                 // redeem one code or lose attempt counts.
                 let verdict = with_locked_user_contact(conn, user.id, *kind, &value, |_conn, contact| {
@@ -241,71 +258,12 @@ fn confirm_contact_control(
                 })?
                 .unwrap_or(CodeVerdict::NotStarted);
                 if verdict == CodeVerdict::Valid {
+                    auth_throttle::succeeded(conn, &attempt);
                     return Ok(());
                 }
             }
             log::info!("ResetPassword: first-password code rejected");
             Err(Status::new(Code::InvalidArgument, "incorrect_code"))
         }
-    }
-}
-
-// ---------------------------------------------------------------------------------------------------------------
-// Limiting guesses at the current password
-// ---------------------------------------------------------------------------------------------------------------
-
-/// Attempts at `current_password` allowed per account within [`GUESS_WINDOW`]. Checking one is a guessing oracle for
-/// anyone holding a copy of the account's access token, so it must not be free to hammer: after this many the account
-/// refuses further tries -- even a right one -- until the window passes. Kept in the database (`password_guesses`), so the
-/// limit holds across replicas and restarts.
-const MAX_GUESSES: i64 = 5;
-const GUESS_WINDOW: Duration = Duration::from_secs(15 * 60);
-
-/// Counts an attempt against `user_id`'s allowance, or says there are none left (`too_many_attempts`). The attempt is
-/// recorded *before* the password is checked, under a lock on the user's row, so concurrent requests can't all slip
-/// through on the same count; a right password then clears the account's attempts ([`clear_guesses`]).
-fn reserve_guess(user_id: i64, conn: &mut PgPooledConnection) -> Result<(), Status> {
-    let allowed = conn
-        .transaction::<bool, diesel::result::Error, _>(|conn| {
-            users::table
-                .find(user_id)
-                .select(users::id)
-                .for_no_key_update()
-                .first::<i64>(conn)?;
-            let recent: i64 = password_guesses::table
-                .filter(password_guesses::user_id.eq(user_id))
-                .filter(password_guesses::guessed_at.gt(SystemTime::now() - GUESS_WINDOW))
-                .count()
-                .get_result(conn)?;
-            if recent >= MAX_GUESSES {
-                return Ok(false);
-            }
-            insert_into(password_guesses::table)
-                .values(password_guesses::user_id.eq(user_id))
-                .execute(conn)?;
-            Ok(true)
-        })
-        .map_err(|e| {
-            log::error!(
-                "Failed to count a password guess: {:?}",
-                crate::logic::log_redaction::safe_error(&e)
-            );
-            Status::new(Code::Internal, "data_error")
-        })?;
-    if allowed {
-        Ok(())
-    } else {
-        log::warn!("ResetPassword: too many current-password attempts");
-        Err(Status::new(Code::ResourceExhausted, "too_many_attempts"))
-    }
-}
-
-/// The right password was given: start the account's count again.
-fn clear_guesses(user_id: i64, conn: &mut PgPooledConnection) {
-    if let Err(e) = delete(password_guesses::table.filter(password_guesses::user_id.eq(user_id))).execute(conn) {
-        log::warn!(
-            "Failed to clear password guesses: {:?}",
-            crate::logic::log_redaction::safe_error(&e)
-        );
     }
 }

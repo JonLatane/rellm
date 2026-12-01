@@ -18,6 +18,7 @@ real Elm SPA -- against each other. Nothing is stubbed.
   fails `invalid_auth_token` and a bad refresh token `not_authorized`; changing your own password needs the current one and signs out every other session but not
   the one that made the change; the sessions list marks the caller's device, and signing out (one session, every other, or this one) ends
   exactly those and only the caller's own.
+- (`auth_session.cjs` also checks that five wrong passwords lock password login for an account -- even against the right one -- and that a name nobody has is answered and limited the same way.)
 - **`browser_auth_session.cjs`** (Playwright): the Elm SPA signed in with stored tokens in various states -- an access token the
   server rejects is refreshed without asking for the password; only a rejected *refresh* token flags the account as needing it;
   an unreachable server leaves the account alone; an idle app renews tokens before they run out; removing an account in the app ends its session on

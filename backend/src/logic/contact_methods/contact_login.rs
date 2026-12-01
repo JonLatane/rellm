@@ -419,9 +419,12 @@ pub fn check_contact_code(contact: &mut ContactMethod, submitted: &str) -> CodeV
     verdict
 }
 
-/// How long after a session began a contact method may have been verified and still count as established before it: the
-/// sign-up that creates a session verifies the contact an instant before the session's own row is stamped.
-pub const SESSION_START_GRACE: Duration = Duration::from_secs(60);
+/// How long after a session began a contact method may have been verified and still count as established before it. Not
+/// for the sign-up that makes the session (it verifies the contact first and stamps the session after, see
+/// `generate_refresh_and_access_token`), but for the rounding of the database's microsecond timestamps against the
+/// contact's nanosecond ones, and for clock skew between the servers of a deployment. Anything an attacker could do inside
+/// it -- obtain the token, add a contact of their own, and read and enter its code -- takes longer than this.
+pub const SESSION_START_GRACE: Duration = Duration::from_secs(2);
 
 /// Whether `contact` was verified *before the session making the request began* (`session_started_at`; no session -- not an
 /// RPC, a spec say -- means no such condition). Whoever holds a session's access token can add a phone number or email of

@@ -684,7 +684,7 @@ const UserVisibilityPermissions: React.FC<UserVisibilityPermissionsProps> = ({ u
           toast.show(
             detail.includes('verification_required') ? "We sent a code to this account's verified phone number or email. Reopen Reset Password, enter the code, and submit again."
               : detail.includes('incorrect_code') ? "That code isn't right, or it has expired."
-                : detail.includes('too_many_attempts') ? 'Too many wrong passwords. Wait a few minutes and try again.'
+                : detail.includes('too_many_attempts') ? 'Too many wrong attempts. Wait a while and try again.'
                 : detail.includes('verification_could_not_be_sent') ? "We couldn't send a confirmation code right now. Try again in a few minutes."
                 : detail.includes('no_verified_contact_to_confirm') ? "No verified phone number or email on this account can confirm it's you. (One added or verified during this sign-in doesn't count: sign out and back in first.)"
                   : detail.includes('incorrect_current_password') ? "That isn't your current password."

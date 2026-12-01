@@ -1196,7 +1196,12 @@ export const RellmDefinition = {
       responseStream: false,
       options: {},
     },
-    /** Logs in a user and provides a `refresh_token` (along with an `access_token`). *Publicly accessible.* */
+    /**
+     * Logs in a user and provides a `refresh_token` (along with an `access_token`). *Publicly accessible.*
+     * Guessing is limited: after a few wrong passwords (or, for SMS/email logins, wrong codes) within a window an account -- or
+     * contact method, or client -- answers `too_many_attempts` (even to what would have been right) until it passes. A username that
+     * doesn't exist is limited and answered exactly like one that does.
+     */
     login: {
       name: "Login",
       requestType: LoginRequest,
@@ -2376,7 +2381,12 @@ export interface RellmServiceImplementation<CallContextExt = {}> {
     request: CreateAccountRequest,
     context: CallContext & CallContextExt,
   ): Promise<DeepPartial<RefreshTokenResponse>>;
-  /** Logs in a user and provides a `refresh_token` (along with an `access_token`). *Publicly accessible.* */
+  /**
+   * Logs in a user and provides a `refresh_token` (along with an `access_token`). *Publicly accessible.*
+   * Guessing is limited: after a few wrong passwords (or, for SMS/email logins, wrong codes) within a window an account -- or
+   * contact method, or client -- answers `too_many_attempts` (even to what would have been right) until it passes. A username that
+   * doesn't exist is limited and answered exactly like one that does.
+   */
   login(request: LoginRequest, context: CallContext & CallContextExt): Promise<DeepPartial<RefreshTokenResponse>>;
   /** Gets a new `access_token` (and possibly a new `refresh_token`, which should replace the old one in client storage), given a `refresh_token`. *Publicly accessible.* */
   accessToken(
@@ -2990,7 +3000,12 @@ export interface RellmClient<CallOptionsExt = {}> {
     request: DeepPartial<CreateAccountRequest>,
     options?: CallOptions & CallOptionsExt,
   ): Promise<RefreshTokenResponse>;
-  /** Logs in a user and provides a `refresh_token` (along with an `access_token`). *Publicly accessible.* */
+  /**
+   * Logs in a user and provides a `refresh_token` (along with an `access_token`). *Publicly accessible.*
+   * Guessing is limited: after a few wrong passwords (or, for SMS/email logins, wrong codes) within a window an account -- or
+   * contact method, or client -- answers `too_many_attempts` (even to what would have been right) until it passes. A username that
+   * doesn't exist is limited and answered exactly like one that does.
+   */
   login(request: DeepPartial<LoginRequest>, options?: CallOptions & CallOptionsExt): Promise<RefreshTokenResponse>;
   /** Gets a new `access_token` (and possibly a new `refresh_token`, which should replace the old one in client storage), given a `refresh_token`. *Publicly accessible.* */
   accessToken(

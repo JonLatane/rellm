@@ -571,24 +571,26 @@ fn guessing_the_current_password_is_limited() {
 
 #[test]
 fn the_guess_limit_lifts_once_its_window_has_passed_and_is_kept_in_the_database() {
+    use crate::schema::auth_attempts;
     let mut conn = test_conn();
     conn.test_transaction::<_, Status, _>(|conn| {
         let (user, password) = user_with_password(conn, "pw_guess_window");
         for _ in 0..5 {
             reset(conn, &user, None, None, Some(&new_password()), &new_password()).unwrap_err();
         }
-        // The count lives in `password_guesses` (so it holds across replicas and restarts), one row per attempt.
-        let recorded: i64 = crate::schema::password_guesses::table
-            .filter(crate::schema::password_guesses::user_id.eq(user.id))
+        // The count lives in `auth_attempts` (so it holds across replicas and restarts), one row per attempt.
+        let recorded: i64 = auth_attempts::table
+            .filter(auth_attempts::user_id.eq(user.id))
+            .filter(auth_attempts::kind.eq("current_password"))
             .count()
             .get_result(conn)
             .unwrap();
         assert_eq!(recorded, 5);
         assert_eq!(reset(conn, &user, None, None, Some(&password), &new_password()).unwrap_err().message(), "too_many_attempts");
 
-        // Fifteen minutes on, those attempts no longer count.
-        diesel::update(crate::schema::password_guesses::table.filter(crate::schema::password_guesses::user_id.eq(user.id)))
-            .set(crate::schema::password_guesses::guessed_at.eq(SystemTime::now() - Duration::from_secs(16 * 60)))
+        // Fifteen minutes on, the short window no longer counts them (the day-long one allows twenty).
+        diesel::update(auth_attempts::table.filter(auth_attempts::user_id.eq(user.id)))
+            .set(auth_attempts::attempted_at.eq(SystemTime::now() - Duration::from_secs(16 * 60)))
             .execute(conn)
             .unwrap();
         assert_eq!(

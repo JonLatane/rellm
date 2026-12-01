@@ -46,6 +46,12 @@ pub fn generate_refresh_and_access_token(
                 user_refresh_tokens::user_id.eq(user_id),
                 user_refresh_tokens::token.eq(refresh_token.to_owned()),
                 user_refresh_tokens::expires_at.eq(requested_expiration),
+                // Stamped here, from the process clock at the moment of insertion, rather than left to the column's
+                // `DEFAULT now()` -- which is the start of the enclosing *transaction*. A sign-up verifies the contact it
+                // was given and then creates this session, so the session must be stamped after the verification: that
+                // ordering is what lets "verified before the session began" (`verified_before_session`) hold for the
+                // contact that made the account with next to no allowance for error.
+                user_refresh_tokens::created_at.eq(SystemTime::now()),
             ))
             .returning((user_refresh_tokens::id, user_refresh_tokens::expires_at))
             .get_result::<(i64, Option<SystemTime>)>(&mut *conn)

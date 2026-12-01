@@ -5715,7 +5715,7 @@ grpcErrorToString err =
                     "To use this for signing in, sign out and back in first (this number or email was verified during your current sign-in)."
 
                 "too_many_attempts" ->
-                    "Too many wrong passwords. Wait a few minutes and try again."
+                    "Too many wrong attempts. Wait a while and try again."
 
                 "verification_could_not_be_sent" ->
                     "We couldn't send a confirmation code right now. Try again in a few minutes."

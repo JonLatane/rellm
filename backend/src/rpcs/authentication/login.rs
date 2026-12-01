@@ -7,6 +7,7 @@ use tonic::{Code, Status};
 
 use crate::auth;
 use crate::db_connection::PgPooledConnection;
+use crate::logic::auth_throttle::{self, AttemptKind};
 use crate::logic::*;
 use crate::marshaling::*;
 use crate::models;
@@ -28,12 +29,24 @@ pub fn login_at(
     request: LoginRequest,
     conn: &mut PgPooledConnection,
 ) -> Result<RefreshTokenResponse, Status> {
+    login_from(base_url, None, request, conn)
+}
+
+/// Same as `login_at`, for a request made from `client_key` (see `auth::client_key`): attempts at passwords and codes are limited
+/// per account / contact method and, when the client is known, per client -- see `logic::auth_throttle`.
+pub fn login_from(
+    base_url: Option<&str>,
+    client_key: Option<&str>,
+    request: LoginRequest,
+    conn: &mut PgPooledConnection,
+) -> Result<RefreshTokenResponse, Status> {
     match request.request {
         Some(login_request::Request::UsernamePassword(request)) => {
-            username_password_login(request, conn)
+            username_password_login(client_key, request, conn)
         }
         Some(login_request::Request::Sms(request)) => contact_login(
             base_url,
+            client_key,
             conn,
             ContactKind::Phone,
             request.phone_number,
@@ -44,6 +57,7 @@ pub fn login_at(
         ),
         Some(login_request::Request::Email(request)) => contact_login(
             base_url,
+            client_key,
             conn,
             ContactKind::Email,
             request.email,
@@ -80,7 +94,20 @@ fn login_response(
     }
 }
 
+/// A password hash nobody has the password to, verified against when the username doesn't exist so that a request for a name that
+/// isn't taken takes as long as one for a name that is (otherwise the timing says which names are real).
+fn dummy_password_hash() -> &'static str {
+    lazy_static! {
+        static ref HASH: String = bcrypt::hash(uuid::Uuid::new_v4().to_string(), bcrypt::DEFAULT_COST).unwrap();
+    }
+    &HASH
+}
+
+/// Password login. Every attempt is recorded before the password is looked at and refused outright (`too_many_attempts`) once the
+/// account -- or, where clients can be told apart, the client -- has failed too often, even for the right password: see
+/// `logic::auth_throttle`. A name that doesn't exist is treated exactly like one that does.
 fn username_password_login(
+    client_key: Option<&str>,
     request: UsernamePasswordLoginRequest,
     conn: &mut PgPooledConnection,
 ) -> Result<RefreshTokenResponse, Status> {
@@ -104,18 +131,24 @@ fn username_password_login(
             .filter(username.eq(&request.username))
             .first::<models::User>(conn),
     };
-    let user: models::User = match user_result {
-        Err(_) => return Err(permission_denied),
-        Ok(user) => user,
-    };
+    let user: Option<models::User> = user_result.ok();
+
+    let attempt = auth_throttle::begin(
+        conn,
+        AttemptKind::Password,
+        &auth_throttle::account_subject(user.as_ref().map(|u| u.id), &request.username),
+        user.as_ref().map(|u| u.id),
+        client_key,
+    )?;
 
     // Passwordless accounts (created via SMS/email only) store a bcrypt hash of random bytes nobody
     // knows, so this never matches for them.
-    match verify(request.password, &user.password_salted_hash) {
-        Err(_) => return Err(permission_denied),
-        Ok(false) => return Err(permission_denied),
-        Ok(true) => {}
+    let hash = user.as_ref().map(|u| u.password_salted_hash.as_str()).unwrap_or_else(|| dummy_password_hash());
+    let password_ok = matches!(verify(request.password, hash), Ok(true));
+    let Some(user) = user.filter(|_| password_ok) else {
+        return Err(permission_denied);
     };
+    auth_throttle::succeeded(conn, &attempt);
     let response = login_response(&user, &request.expires_at, conn);
 
     log::info!("Logged in via password, user_id={}", user.id);
@@ -137,6 +170,7 @@ fn incorrect_code() -> Status {
 /// records it -- only then, since a valid code is the proof the requester controls the contact.
 fn contact_login(
     base_url: Option<&str>,
+    client_key: Option<&str>,
     conn: &mut PgPooledConnection,
     kind: ContactKind,
     raw_contact: String,
@@ -194,6 +228,15 @@ fn contact_login(
             })
         }
         Some(code) => {
+            // Counted against this contact method's allowance of wrong codes (shared with the first-password confirmation), whether or
+            // not an account has it: see `logic::auth_throttle`.
+            let attempt = auth_throttle::begin(
+                conn,
+                AttemptKind::Code,
+                &auth_throttle::contact_subject(&value),
+                matched.as_ref().map(|(user, _)| user.id),
+                client_key,
+            )?;
             let Some((user, contact)) = matched else {
                 log::info!("{:?} login code submitted for a contact with no verified account", kind);
                 return Err(incorrect_code());
@@ -235,6 +278,7 @@ fn contact_login(
                 );
                 return Err(incorrect_code());
             }
+            auth_throttle::succeeded(conn, &attempt);
             // Re-read the account: redeeming may have recorded consent, and the response's contact
             // methods come from this value.
             let user = users

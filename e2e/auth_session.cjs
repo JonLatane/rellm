@@ -12,6 +12,8 @@
 //   * changing your own password needs the current one (an access token alone isn't proof of the owner);
 //   * the sessions list shows each device, and signing out -- one session, every other, or this one -- really ends them, access
 //     tokens included, and only ever the caller's own;
+//   * five wrong passwords lock password login for that account -- even against the right one -- and a name nobody has is answered
+//     and limited exactly the same way;
 //   * a bad access token fails `invalid_auth_token` (the client's cue to refresh and retry) while a bad refresh token
 //     fails `not_authorized` (the only cue that the session is over).
 //
@@ -174,6 +176,32 @@ async function sessionManagement(host, run) {
   check(host, "the account itself is untouched: it can log in again", (await loginTokens(host, username)).ok);
 }
 
+async function loginThrottling(host, run) {
+  const username = `auth_session_${run}`;
+  await createAccountTokens(host, username);
+  const bystander = `auth_session_${run}_bystander`;
+  await createAccountTokens(host, bystander);
+  const ghost = `auth_session_${run}_nobody`;
+  const THROTTLED = "8"; // gRPC RESOURCE_EXHAUSTED
+
+  // Wrong passwords are answered as such five times...
+  for (let i = 0; i < 5; i++) {
+    const r = await loginTokens(host, username, `${PASSWORD}-wrong-${i}`);
+    if (r.ok || r.statusMessage !== "invalid_username_or_password") { check(host, "a wrong password is refused as one", false, describe(r)); return; }
+  }
+  // ...then the account stops answering -- even to the right password.
+  const locked = await loginTokens(host, username, PASSWORD);
+  check(host, "five wrong passwords lock password login, even against the right one", !locked.ok && locked.status === THROTTLED && locked.statusMessage === "too_many_attempts", describe(locked));
+  check(host, "...but only for that account", (await loginTokens(host, bystander, PASSWORD)).ok);
+
+  // A name nobody has is limited just the same, and answered the same until then (so the limit tells nothing about who exists).
+  const answers = [];
+  for (let i = 0; i < 5; i++) answers.push((await loginTokens(host, ghost, `${PASSWORD}-wrong-${i}`)).statusMessage);
+  check(host, "a name nobody has is answered exactly like a wrong password", answers.every((m) => m === "invalid_username_or_password"), answers.join(","));
+  const ghostLocked = await loginTokens(host, ghost, `${PASSWORD}-wrong-again`);
+  check(host, "...and locked out after the same five", !ghostLocked.ok && ghostLocked.statusMessage === "too_many_attempts", describe(ghostLocked));
+}
+
 async function badTokens(host) {
   const bogusAccess = await getCurrentUser(host, "0".repeat(256));
   check(host, "an unknown access token fails invalid_auth_token", !bogusAccess.ok && bogusAccess.status === UNAUTHENTICATED && bogusAccess.statusMessage === "invalid_auth_token", describe(bogusAccess));
@@ -190,6 +218,7 @@ async function badTokens(host) {
     await badTokens(host);
     await passwordChange(host, `${run}_${i}_c`);
     await sessionManagement(host, `${run}_${i}_d`);
+    await loginThrottling(host, `${run}_${i}_e`);
   }));
   // Separately (they sleep for the refresh token's short lifetime), and in parallel across servers.
   await Promise.all(HOSTS.map((host, i) => expiringSession(host, `${run}_${i}_b`)));

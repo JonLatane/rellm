@@ -2096,7 +2096,7 @@ directory</a> is (<code>{name}</code> denotes a
           <td>Login</td>
           <td><a href="#rellm-LoginRequest">LoginRequest</a></td>
           <td><a href="#rellm-RefreshTokenResponse">RefreshTokenResponse</a></td>
-          <td>Logs in a user and provides a <code>refresh_token</code> (along with an <code>access_token</code>). <em>Publicly accessible.</em></td>
+          <td>Logs in a user and provides a <code>refresh_token</code> (along with an <code>access_token</code>). <em>Publicly accessible.</em> Guessing is limited: after a few wrong passwords (or, for SMS/email logins, wrong codes) within a window an account -- or contact method, or client -- answers <code>too_many_attempts</code> (even to what would have been right) until it passes. A username that doesn't exist is limited and answered exactly like one that does.</td>
         </tr>
         <tr>
           <td>AccessToken</td>
