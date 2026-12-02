@@ -319,8 +319,9 @@ async function openSignedIn(browser, account, tokens, options = {}) {
       const { context, page } = await openApp(browser, who, { refresh: admin.refresh.token, access: admin.access.token, accessExpiresAtMs: inAnHour });
       await page.goto(`${ELM_URL}/sessions`);
       await page.locator(".sessions-tab", { hasText: "Admin" }).waitFor({ timeout: 30000 }).catch(() => {});
-      check("an admin gets Personal and Admin tabs", (await page.locator(".sessions-tab").count()) === 2);
-      check("...and the Personal tab is the one open", (await page.locator(".sessions-tab.selected").textContent()) === "Personal");
+      check("an admin gets Personal Sessions and Admin tabs", (await page.locator(".sessions-tab").allTextContents()).join() === "Personal Sessions,Admin");
+      check("...and the Personal Sessions tab is the one open", (await page.locator(".sessions-tab.selected").textContent()) === "Personal Sessions");
+      check("...and no \"Sessions\" title (the tabs are the header)", (await page.locator(".sessions-title, .sessions-title-small").count()) === 0 && (await page.getByRole("heading", { name: "Sessions", exact: true }).count()) === 0);
       await page.locator(".sessions-tab", { hasText: "Admin" }).click();
       await page.locator(".sessions-accounts .sessions-account").nth(2).waitFor({ timeout: 30000 }).catch(() => {});
       const names = () => page.locator(".sessions-accounts > .flip-animated-item .sessions-account-title .profile-username").allTextContents();

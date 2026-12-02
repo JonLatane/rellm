@@ -67,7 +67,7 @@ import Shared.Time as SharedTime
 import Task
 import Time
 import UI
-import UI.Classes exposing (classes, openClosedClass)
+import UI.Classes exposing (classes, hostnameToCSSClass, openClosedClass)
 import UI.Glyph as Glyph
 import UI.FlipTracker as Flip
 
@@ -1174,17 +1174,16 @@ view shared model =
         ]
 
 
-{-| The title (big on its own; smaller for an admin, with the tabs beside it -- and gone on a phone, leaving just the tabs,
-see sessions.css), and at the right the refresh controls.
+{-| The title row. Someone who isn't an admin gets the page's title; an admin gets the "Personal Sessions" and "Admin" tabs *instead*
+-- no "Sessions" title, on a phone or anywhere else, the tabs saying what the page is -- and at the right the refresh controls.
 -}
 headerView : Bool -> Tab -> Model -> Html Msg
 headerView isAdmin tab model =
     div [ classes [ "sessions-header", "sessions-header-" ++ (if isAdmin then "admin" else "plain") ] ]
         [ if isAdmin then
             div [ class "sessions-heading-and-tabs" ]
-                [ h2 [ class "sessions-title-small" ] [ text "Sessions" ]
-                , div [ class "sessions-tabs", attribute "role" "tablist" ]
-                    [ tabButton tab Personal "Personal"
+                [ div [ class "sessions-tabs", attribute "role" "tablist" ]
+                    [ tabButton tab Personal "Personal Sessions"
                     , tabButton tab Admin "Admin"
                     ]
                 ]
@@ -1407,7 +1406,9 @@ accountView shared model tab config tracker entry row =
         [ -- Classless: `flip.css` clips and pads it.
           div []
             [ div (Flip.innerAttributes config entry)
-                [ div [ class "sessions-account" ]
+                [ -- The server's host class: what the "This device" badge's `background-color-nav` takes its server's colors from
+                  -- (the emitted per-host stylesheet, see `UI.EmittedStylesheet`).
+                  div [ classes [ "sessions-account", hostnameToCSSClass row.server ] ]
                     [ div [ classes [ "expandable-section-title", "sessions-account-title" ], onClick (SectionToggled key) ]
                         [ span [ classes [ "expandable-section-arrow", openClosedClass expanded ] ] [ text "▼" ]
                         , accountHeader model.now row
@@ -1557,7 +1558,7 @@ sessionView timeZone now tab maybeCard row =
             [ div [ class "sessions-row-text" ]
                 [ span [ class "sessions-device-name" ] [ text (deviceLabel session) ]
                 , if session.isThisDevice then
-                    span [ class "sessions-this-device" ] [ text "This device" ]
+                    span [ classes [ "sessions-this-device", "background-color-nav" ] ] [ text "This device" ]
 
                   else
                     text ""

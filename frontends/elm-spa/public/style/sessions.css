@@ -1,18 +1,19 @@
 /* /sessions (Pages/Sessions.elm) -- see Components/Pages/SessionsPage.elm. Buttons reuse profiles.css's
    `.profile-edit-button`/`-save`/`-cancel`; this file only lays out the list. */
 
-/* The title row: the title (big on its own; smaller with the Personal/Admin tabs beside it, which only an admin has) at the
-   left, the refresh controls at the right. On a phone an admin's title goes, leaving just the tabs. */
+/* The title row: the title at the left (an admin has the Personal Sessions/Admin tabs there instead), the refresh controls at the
+   right. */
 .sessions-header {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem 1rem;
+  margin: 0.8rem 0;
 }
 
 .sessions-title {
-  margin: 0.67em 0;
+  margin: 0;
 }
 
 .sessions-heading-and-tabs {
@@ -20,17 +21,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 0.4rem 1rem;
-}
-
-.sessions-title-small {
-  margin: 0;
-  font-size: 1.15rem;
-}
-
-@media (max-width: 639px) {
-  .sessions-title-small {
-    display: none;
-  }
 }
 
 .sessions-tabs {
@@ -138,7 +128,17 @@
   font-weight: 600;
 }
 
-.sessions-this-device,
+/* "This device": a pill (fully rounded ends) in its server's navigation colors -- the background and text come from
+   `.background-color-nav` under the account's host class (see the emitted per-host stylesheet), so nothing here sets them. */
+.sessions-this-device {
+  margin-left: 0.5rem;
+  padding: 0.1rem 0.65rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 .sessions-third-party {
   margin-left: 0.5rem;
   padding: 0.05rem 0.4rem;
