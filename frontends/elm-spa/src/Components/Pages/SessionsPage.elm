@@ -1458,7 +1458,7 @@ view shared model =
         ]
 
 
-{-| The title row. Someone who isn't an admin gets the page's title; an admin gets the "Personal Sessions" and "Admin" tabs *instead*
+{-| The title row. Someone who isn't an admin gets the page's title; an admin gets the "My Sessions" and "Admin" tabs *instead*
 -- no "Sessions" title, on a phone or anywhere else, the tabs saying what the page is -- and at the right the refresh controls.
 -}
 headerView : Bool -> Tab -> Model -> Html Msg
@@ -1467,7 +1467,7 @@ headerView isAdmin tab model =
         [ if isAdmin then
             div [ class "sessions-heading-and-tabs" ]
                 [ div [ class "sessions-tabs", attribute "role" "tablist" ]
-                    [ tabButton tab Personal "Personal Sessions"
+                    [ tabButton tab Personal "My Sessions"
                     , tabButton tab Admin "Admin"
                     ]
                 ]

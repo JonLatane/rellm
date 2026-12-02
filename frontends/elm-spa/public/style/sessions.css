@@ -1,7 +1,7 @@
 /* /sessions (Pages/Sessions.elm) -- see Components/Pages/SessionsPage.elm. Buttons reuse profiles.css's
    `.profile-edit-button`/`-save`/`-cancel`; this file only lays out the list. */
 
-/* The title row: the title at the left (an admin has the Personal Sessions/Admin tabs there instead), the refresh controls at the
+/* The title row: the title at the left (an admin has the My Sessions/Admin tabs there instead), the refresh controls at the
    right. */
 .sessions-header {
   display: flex;

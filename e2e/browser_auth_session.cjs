@@ -319,8 +319,8 @@ async function openSignedIn(browser, account, tokens, options = {}) {
       const { context, page } = await openApp(browser, who, { refresh: admin.refresh.token, access: admin.access.token, accessExpiresAtMs: inAnHour });
       await page.goto(`${ELM_URL}/sessions`);
       await page.locator(".sessions-tab", { hasText: "Admin" }).waitFor({ timeout: 30000 }).catch(() => {});
-      check("an admin gets Personal Sessions and Admin tabs", (await page.locator(".sessions-tab").allTextContents()).join() === "Personal Sessions,Admin");
-      check("...and the Personal Sessions tab is the one open", (await page.locator(".sessions-tab.selected").textContent()) === "Personal Sessions");
+      check("an admin gets My Sessions and Admin tabs", (await page.locator(".sessions-tab").allTextContents()).join() === "My Sessions,Admin");
+      check("...and the My Sessions tab is the one open", (await page.locator(".sessions-tab.selected").textContent()) === "My Sessions");
       check("...and no \"Sessions\" title (the tabs are the header)", (await page.locator(".sessions-title, .sessions-title-small").count()) === 0 && (await page.getByRole("heading", { name: "Sessions", exact: true }).count()) === 0);
       check("the plain /sessions URL has no query", new URL(page.url()).search === "", page.url());
       // The refresh spinner is always there (it only fades), so the controls beside it never move when a refresh starts.
@@ -339,7 +339,7 @@ async function openSignedIn(browser, account, tokens, options = {}) {
       check("an opened account lists its sessions, read-only, each with when it was last active", (await page.locator(".sessions-account .sessions-row .sessions-last-active").count()) >= 1 && (await page.locator(".sessions-account .sessions-row button").count()) === 0);
       await page.locator(".sessions-account-title").first().click();
 
-      // The tab is in the URL: it survives a reload, and a link to it opens it; Personal is the plain page again.
+      // The tab is in the URL: it survives a reload, and a link to it opens it; My Sessions is the plain page again.
       await page.reload();
       await page.locator(".sessions-tab.selected").waitFor({ timeout: 30000 }).catch(() => {});
       check("a reload of /sessions?tab=admin keeps the Admin tab", (await page.locator(".sessions-tab.selected").textContent()) === "Admin");
@@ -348,8 +348,8 @@ async function openSignedIn(browser, account, tokens, options = {}) {
       await page.locator(".sessions-accounts .sessions-account").nth(2).waitFor({ timeout: 30000 }).catch(() => {});
       check("a server this admin isn't an admin on is ignored (the default shows)", (await page.locator(".sessions-tab.selected").textContent()) === "Admin" && (await page.locator(".sessions-accounts .sessions-account").count()) >= 3);
       check("...and with one admin server there is no server selector", (await page.locator(".sessions-admin-server-select").count()) === 0);
-      await page.locator(".sessions-tab", { hasText: "Personal" }).click();
-      check("going back to Personal drops the query", new URL(page.url()).search === "", page.url());
+      await page.locator(".sessions-tab", { hasText: "My Sessions" }).click();
+      check("going back to My Sessions drops the query", new URL(page.url()).search === "", page.url());
 
       // The list follows the server: the least recently active account becomes the most, and slides to the top.
       await page.locator(".sessions-tab", { hasText: "Admin" }).click();
