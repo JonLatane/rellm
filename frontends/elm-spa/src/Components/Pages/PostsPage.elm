@@ -3381,19 +3381,28 @@ exportButtonView shared model =
 
 {-| A circular "⛶" link just left of an embedded copy's export button, to the full Posts page --
 `/{username}/posts` for an author-scoped copy, else the main server's own Posts tab (`/posts`, or
-whatever path `customTabs` gives it, see `CustomNav.tabHref`).
+whatever path `customTabs` gives it, see `CustomNav.tabHref`). A non-empty `model.searchText` rides
+along as `?search_text=` (the same param `init` reads back), so the full page opens already
+filtered.
 -}
 fullscreenButtonView : Shared.Model -> Model -> Html msg
 fullscreenButtonView shared model =
     a
         [ classes [ "filter-icon-button", "fullscreen-button" ]
         , href
-            (case model.author of
+            ((case model.author of
                 Just ( host, author ) ->
                     usernameHref shared.basePath shared.accounts.mainFrontendHost host author.username ++ "/posts"
 
                 Nothing ->
                     CustomNav.tabHref shared POSTSTAB
+             )
+                ++ (if String.isEmpty (String.trim model.searchText) then
+                        ""
+
+                    else
+                        Url.Builder.toQuery [ Url.Builder.string "search_text" model.searchText ]
+                   )
             )
         , title "Open full Posts page"
         ]
