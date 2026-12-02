@@ -1084,30 +1084,49 @@ updateData shared msg model =
                     ( model, Effect.none )
 
         GotRename key id result ->
-            ( (case result of
-                Ok ( _, renamed ) ->
-                    updateCard key
-                        (\card ->
-                            { card
-                                | renames = Dict.remove (sessionKey id) card.renames
-                                , load =
-                                    case card.load of
-                                        Loaded sessions ->
-                                            Loaded (List.map (\session -> replaceIfSame renamed session) sessions)
+            let
+                renamed : Model
+                renamed =
+                    (case result of
+                        Ok ( _, renamedSession ) ->
+                            updateCard key
+                                (\card ->
+                                    { card
+                                        | renames = Dict.remove (sessionKey id) card.renames
+                                        , load =
+                                            case card.load of
+                                                Loaded sessions ->
+                                                    Loaded (List.map (\session -> replaceIfSame renamedSession session) sessions)
 
-                                        other ->
-                                            other
-                            }
-                        )
-                        model
+                                                other ->
+                                                    other
+                                    }
+                                )
+                                model
 
-                Err err ->
-                    updateRename key id (\rename -> { rename | saving = False, error = Just (AccountsPanel.grpcErrorToString err) }) model
-              )
-                -- (A poll sent while it was in flight may have read the old name.)
-                |> updateCard key bumpGeneration
-            , accountsPanelEffect (AccountsPanel.tokenRefreshOf result)
-            )
+                        Err err ->
+                            updateRename key id (\rename -> { rename | saving = False, error = Just (AccountsPanel.grpcErrorToString err) }) model
+                    )
+                        -- (A poll sent while it was in flight may have read the old name.)
+                        |> updateCard key bumpGeneration
+
+                -- The bump above drops the answer of any reload already on its way -- including the one `GotSignOut` sent, whose answer
+                -- is what ends `signingOut`. So while a sign-out is waiting on its reload, ask again at the new generation (also when
+                -- polling is paused, which would otherwise leave nothing to ask).
+                reload : ( Model, Effect Msg )
+                reload =
+                    case ( Dict.get key renamed.cards |> Maybe.map .signingOut, findAccount shared key ) of
+                        ( Just True, Just account ) ->
+                            ( { renamed | refreshing = renamed.refreshing + 1 }
+                            , fetchCard shared account (generationOf renamed account)
+                            )
+
+                        _ ->
+                            ( renamed, Effect.none )
+            in
+            Tuple.mapSecond
+                (\reloadEffect -> Effect.batch [ accountsPanelEffect (AccountsPanel.tokenRefreshOf result), reloadEffect ])
+                reload
 
         SignOutClicked key id ->
             signOut shared key { id = Just id, others = False } model
