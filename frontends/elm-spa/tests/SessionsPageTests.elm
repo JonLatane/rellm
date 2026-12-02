@@ -4,7 +4,7 @@ module SessionsPageTests exposing (suite)
 `sessions` (the route) can't be a username (`Components.Users.Username`).
 -}
 
-import Components.Pages.SessionsPage as SessionsPage
+import Components.Pages.SessionsPage as SessionsPage exposing (Load(..), Tab(..))
 import Components.Users.Username as Username
 import Dict
 import Expect
@@ -20,6 +20,12 @@ activeAt id seconds =
         | id = Int64.fromInts 0 id
         , lastActiveAt = Just { seconds = Int64.fromInts 0 seconds, nanos = 0 }
     }
+
+
+loadedCard : SessionsPage.Card
+loadedCard =
+    SessionsPage.freshCard "token"
+        |> SessionsPage.applyListReply "token" 0 (Ok [ session 1 Nothing False ])
 
 
 thisDevice : RefreshTokenMetadata -> RefreshTokenMetadata
@@ -86,6 +92,70 @@ suite =
                         |> Expect.equal (Just 300000)
             , test "...and nothing for an account with no sessions" <|
                 \_ -> SessionsPage.latestActivity [] |> Expect.equal Nothing
+            ]
+        , describe "list replies (a poll can arrive after the change it predates)"
+            [ test "a reply for the current generation is applied" <|
+                \_ ->
+                    SessionsPage.freshCard "token"
+                        |> SessionsPage.applyListReply "token" 0 (Ok [ session 1 (Just "Laptop") False ])
+                        |> .load
+                        |> Expect.equal (Loaded [ session 1 (Just "Laptop") False ])
+            , test "one sent before a change started (an older generation) is dropped" <|
+                \_ ->
+                    let
+                        renaming : SessionsPage.Card
+                        renaming =
+                            SessionsPage.freshCard "token"
+                                |> SessionsPage.applyListReply "token" 0 (Ok [ session 1 (Just "New name") False ])
+                                |> SessionsPage.bumpGeneration
+                    in
+                    renaming
+                        |> SessionsPage.applyListReply "token" 0 (Ok [ session 1 (Just "Old name") False ])
+                        |> .load
+                        |> Expect.equal (Loaded [ session 1 (Just "New name") False ])
+            , test "...and does not clear a sign-out in flight" <|
+                \_ ->
+                    let
+                        signingOut : SessionsPage.Card
+                        signingOut =
+                            SessionsPage.bumpGeneration { loadedCard | signingOut = True }
+                    in
+                    (SessionsPage.applyListReply "token" 0 (Ok [ session 1 Nothing False, session 2 Nothing False ]) signingOut).signingOut
+                        |> Expect.equal True
+            , test "one sent after it is applied (and ends the sign-out)" <|
+                \_ ->
+                    let
+                        signingOut : SessionsPage.Card
+                        signingOut =
+                            SessionsPage.bumpGeneration { loadedCard | signingOut = True }
+                    in
+                    SessionsPage.applyListReply "token" 1 (Ok [ session 1 Nothing False ]) signingOut
+                        |> (\card -> ( card.signingOut, card.load ))
+                        |> Expect.equal ( False, Loaded [ session 1 Nothing False ] )
+            , test "one for another session of the account (another token) is dropped" <|
+                \_ ->
+                    loadedCard
+                        |> SessionsPage.applyListReply "other token" 0 (Ok [])
+                        |> .load
+                        |> Expect.equal loadedCard.load
+            , test "a failed reply keeps what is on screen, and says what went wrong" <|
+                \_ ->
+                    loadedCard
+                        |> SessionsPage.applyListReply "token" 0 (Err "Couldn't reach the server.")
+                        |> (\card -> ( card.load, card.error ))
+                        |> Expect.equal ( loadedCard.load, Just "Couldn't reach the server." )
+            , test "a failed first load is a failed load" <|
+                \_ ->
+                    SessionsPage.freshCard "token"
+                        |> SessionsPage.applyListReply "token" 0 (Err "Nope")
+                        |> .load
+                        |> Expect.equal (LoadFailed "Nope")
+            ]
+        , describe "visibleTab"
+            [ test "an admin sees the tab they picked" <|
+                \_ -> SessionsPage.visibleTab True Admin |> Expect.equal Admin
+            , test "someone who isn't an admin (any more) is on Personal, whatever tab was open" <|
+                \_ -> SessionsPage.visibleTab False Admin |> Expect.equal Personal
             ]
         , describe "keepCurrent"
             [ test "drops the cards of accounts that are gone, and of a session that has been replaced" <|

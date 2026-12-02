@@ -1,7 +1,13 @@
 module Components.Pages.SessionsPage exposing
-    ( Model
+    ( Card
+    , Load(..)
+    , Model
     , Msg
+    , Tab(..)
+    , applyListReply
+    , bumpGeneration
     , deviceLabel
+    , freshCard
     , fromShared
     , init
     , keepCurrent
@@ -11,6 +17,7 @@ module Components.Pages.SessionsPage exposing
     , subscriptions
     , update
     , view
+    , visibleTab
     )
 
 {-| `/sessions` -- manage where you're signed in, and (for an admin) see where everyone is.
@@ -148,6 +155,11 @@ type alias Card =
     -- A sign-out (and the reload after it) is in flight: the buttons that would start another wait.
     , signingOut : Bool
 
+    -- Bumped whenever a change to the account's sessions (a rename, a sign-out) starts and again when it ends. Every list request
+    -- carries the generation it was sent in, and an answer from an older one is dropped: a poll sent before a change can arrive
+    -- after it, and would otherwise put the old names, or the device just signed out, back until the next refresh.
+    , generation : Int
+
     -- The last thing that went wrong for this account that isn't a rename form's own error (a sign-out, or a refresh).
     , error : Maybe String
     }
@@ -223,7 +235,7 @@ type Msg
     | PauseToggled
     | PollTick Time.Posix
     | ClockTick Time.Posix
-    | GotSessions String String (Result Grpc.Error ( Maybe AccountsPanel.Msg, List RefreshTokenMetadata ))
+    | GotSessions String String Int (Result Grpc.Error ( Maybe AccountsPanel.Msg, List RefreshTokenMetadata ))
     | GotAdminSessions String String (Result Grpc.Error ( Maybe AccountsPanel.Msg, GetAccountSessionsResponse ))
     | RetryClicked String
     | AdminRetryClicked String
@@ -274,7 +286,56 @@ sessionKey id =
 
 freshCard : String -> Card
 freshCard token =
-    { forToken = token, load = Loading, renames = Dict.empty, signingOut = False, error = Nothing }
+    { forToken = token, load = Loading, renames = Dict.empty, signingOut = False, generation = 0, error = Nothing }
+
+
+{-| Marks a change to the account's sessions as started (or finished): list requests sent before now are out of date.
+-}
+bumpGeneration : Card -> Card
+bumpGeneration card =
+    { card | generation = card.generation + 1 }
+
+
+{-| What a list reply does to a card. One for another session of the account (`token`), or sent before the latest change to its
+sessions (`generation`, see `Card`), is out of date and changes nothing.
+-}
+applyListReply : String -> Int -> Result String (List RefreshTokenMetadata) -> Card -> Card
+applyListReply token generation reply card =
+    if card.forToken /= token || card.generation /= generation then
+        card
+
+    else
+        case reply of
+            Ok sessions ->
+                { card
+                    | load = Loaded sessions
+                    , signingOut = False
+                    , error = Nothing
+
+                    -- A rename form for a session that has since gone has nothing left to rename.
+                    , renames = Dict.filter (\id _ -> List.any (\session -> sessionKey session.id == id) sessions) card.renames
+                }
+
+            Err err ->
+                case card.load of
+                    -- Keep what was already known on screen, and say what went wrong.
+                    Loaded _ ->
+                        { card | signingOut = False, error = Just err }
+
+                    _ ->
+                        { card | load = LoadFailed err, signingOut = False }
+
+
+{-| The tab to show: only an admin has the Admin tab, so Personal for anyone else -- including someone who was an admin a moment ago
+(signed out of, or disabled, the admin account while the Admin tab was open).
+-}
+visibleTab : Bool -> Tab -> Tab
+visibleTab isAdmin tab =
+    if isAdmin then
+        tab
+
+    else
+        Personal
 
 
 {-| Whether an account's section is open: as the reader left it, else open on the Personal tab (keys start `p:`, see
@@ -371,20 +432,25 @@ syncCards shared model =
         | cards = List.foldl (\account -> Dict.insert (cardKey account) (freshCard account.refreshToken.token)) kept toLoad
         , refreshing = model.refreshing + List.length toLoad
       }
-    , Effect.batch (List.map (fetchCard shared) toLoad)
+    , Effect.batch (List.map (\account -> fetchCard shared account 0) toLoad)
     )
 
 
-fetchCard : Shared.Model -> RellmAccount -> Effect Msg
-fetchCard shared account =
+fetchCard : Shared.Model -> RellmAccount -> Int -> Effect Msg
+fetchCard shared account generation =
     Users.getRefreshTokens shared.accounts (accountServer account)
         |> Task.map (Tuple.mapSecond .refreshTokens)
-        |> Task.attempt (GotSessions (cardKey account) account.refreshToken.token)
+        |> Task.attempt (GotSessions (cardKey account) account.refreshToken.token generation)
         |> Effect.fromCmd
 
 
 {-| Your accounts' cards, refreshed quietly: no "Loading…", the lists stay up and animate to what comes back.
 -}
+generationOf : Model -> RellmAccount -> Int
+generationOf model account =
+    Dict.get (cardKey account) model.cards |> Maybe.map .generation |> Maybe.withDefault 0
+
+
 pollCards : Shared.Model -> Model -> ( Model, Effect Msg )
 pollCards shared model =
     let
@@ -404,7 +470,9 @@ pollCards shared model =
                                )
                     )
     in
-    ( { model | refreshing = model.refreshing + List.length due }, Effect.batch (List.map (fetchCard shared) due) )
+    ( { model | refreshing = model.refreshing + List.length due }
+    , Effect.batch (List.map (\account -> fetchCard shared account (generationOf model account)) due)
+    )
 
 
 {-| The first admin account of each server the reader is signed in to as an admin (the one that makes the request there).
@@ -848,7 +916,7 @@ update shared msg model =
         _ ->
             let
                 ( changed, effect ) =
-                    updateData shared msg model
+                    updateData shared msg { model | tab = visibleTab (isAdminAnywhere shared) model.tab }
             in
             withFlip shared changed effect
 
@@ -900,43 +968,13 @@ updateData shared msg model =
         ClockTick now ->
             ( { model | now = now }, Effect.none )
 
-        GotSessions key token result ->
-            let
-                counted : Model
-                counted =
-                    { model | refreshing = max 0 (model.refreshing - 1) }
-
-                current : Bool
-                current =
-                    (Dict.get key counted.cards |> Maybe.map .forToken) == Just token
-            in
-            ( if current then
-                updateCard key
-                    (\card ->
-                        case result of
-                            Ok ( _, sessions ) ->
-                                { card
-                                    | load = Loaded sessions
-                                    , signingOut = False
-                                    , error = Nothing
-
-                                    -- A rename form for a session that has since gone has nothing left to rename.
-                                    , renames = Dict.filter (\id _ -> List.any (\session -> sessionKey session.id == id) sessions) card.renames
-                                }
-
-                            Err err ->
-                                case card.load of
-                                    -- Keep what was already known on screen, and say what went wrong.
-                                    Loaded _ ->
-                                        { card | signingOut = False, error = Just (AccountsPanel.grpcErrorToString err) }
-
-                                    _ ->
-                                        { card | load = LoadFailed (AccountsPanel.grpcErrorToString err), signingOut = False }
+        GotSessions key token generation result ->
+            ( { model | refreshing = max 0 (model.refreshing - 1) }
+                |> updateCard key
+                    (applyListReply token
+                        generation
+                        (result |> Result.map Tuple.second |> Result.mapError AccountsPanel.grpcErrorToString)
                     )
-                    counted
-
-              else
-                counted
             , accountsPanelEffect (AccountsPanel.tokenRefreshOf result)
             )
 
@@ -978,7 +1016,7 @@ updateData shared msg model =
             case findAccount shared key of
                 Just account ->
                     ( { model | refreshing = model.refreshing + 1 } |> updateCard key (\card -> { card | load = Loading, error = Nothing })
-                    , fetchCard shared account
+                    , fetchCard shared account (generationOf model account)
                     )
 
                 Nothing ->
@@ -1032,7 +1070,9 @@ updateData shared msg model =
                         )
 
                     else
-                        ( updateRename key id (\r -> { r | saving = True, error = Nothing }) model
+                        ( model
+                            |> updateRename key id (\r -> { r | saving = True, error = Nothing })
+                            |> updateCard key bumpGeneration
                         , Users.updateRefreshToken shared.accounts
                             (accountServer account)
                             { id = Just id, deviceName = String.trim rename.input }
@@ -1044,7 +1084,7 @@ updateData shared msg model =
                     ( model, Effect.none )
 
         GotRename key id result ->
-            ( case result of
+            ( (case result of
                 Ok ( _, renamed ) ->
                     updateCard key
                         (\card ->
@@ -1063,6 +1103,9 @@ updateData shared msg model =
 
                 Err err ->
                     updateRename key id (\rename -> { rename | saving = False, error = Just (AccountsPanel.grpcErrorToString err) }) model
+              )
+                -- (A poll sent while it was in flight may have read the old name.)
+                |> updateCard key bumpGeneration
             , accountsPanelEffect (AccountsPanel.tokenRefreshOf result)
             )
 
@@ -1076,15 +1119,22 @@ updateData shared msg model =
             case ( result, findAccount shared key ) of
                 -- Reload to see what is left (the list is the server's to say, not a guess of ours).
                 ( Ok _, Just account ) ->
-                    ( { model | refreshing = model.refreshing + 1 }
-                    , Effect.batch [ accountsPanelEffect (AccountsPanel.tokenRefreshOf result), fetchCard shared account ]
+                    let
+                        bumped : Model
+                        bumped =
+                            updateCard key bumpGeneration { model | refreshing = model.refreshing + 1 }
+                    in
+                    ( bumped
+                    , Effect.batch [ accountsPanelEffect (AccountsPanel.tokenRefreshOf result), fetchCard shared account (generationOf bumped account) ]
                     )
 
                 ( Ok _, Nothing ) ->
                     ( model, accountsPanelEffect (AccountsPanel.tokenRefreshOf result) )
 
                 ( Err err, _ ) ->
-                    ( updateCard key (\card -> { card | signingOut = False, error = Just (AccountsPanel.grpcErrorToString err) }) model
+                    ( model
+                        |> updateCard key (\card -> { card | signingOut = False, error = Just (AccountsPanel.grpcErrorToString err) })
+                        |> updateCard key bumpGeneration
                     , Effect.none
                     )
 
@@ -1100,7 +1150,9 @@ signOut : Shared.Model -> String -> { id : Maybe Int64, others : Bool } -> Model
 signOut shared key request model =
     case findAccount shared key of
         Just account ->
-            ( updateCard key (\card -> { card | signingOut = True, error = Nothing }) model
+            ( model
+                |> updateCard key (\card -> { card | signingOut = True, error = Nothing })
+                |> updateCard key bumpGeneration
             , Users.deleteRefreshToken shared.accounts (accountServer account) request
                 |> Task.attempt (GotSignOut key)
                 |> Effect.fromCmd
@@ -1157,11 +1209,7 @@ view shared model =
 
         tab : Tab
         tab =
-            if isAdmin then
-                model.tab
-
-            else
-                Personal
+            visibleTab isAdmin model.tab
     in
     div [ class "sessions-page" ]
         [ headerView isAdmin tab model
