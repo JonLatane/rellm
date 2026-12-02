@@ -583,10 +583,21 @@ resolveFederatedRellmAccountTokens pageIsSecure servers tokens =
                     |> Grpc.setHost (RellmServers.connectionUrl connection)
                     |> RellmServers.withAccessToken (Just tokens.accessToken.token)
                     |> Grpc.toTask
-                    |> Task.map Just
+                    |> Task.andThen (\user -> nameSessionVia connection |> Task.map (\() -> Just user))
 
             else
                 Task.succeed Nothing
+
+        -- The session was made by `/auth/to` on the *other* frontend, so it's named for that one. This request comes from
+        -- this page, whose `Origin` the server names the session "via" (unless it is the server's own frontend) -- so
+        -- "... via rellm.org" says where the account is actually used. Best-effort: a failure here only leaves the name as it was.
+        nameSessionVia : Connection -> Task Grpc.Error ()
+        nameSessionVia connection =
+            Grpc.new Rellm.accessToken { refreshToken = tokens.refreshToken.token, expiresAt = Nothing, deviceName = Nothing }
+                |> Grpc.setHost (RellmServers.connectionUrl connection)
+                |> Grpc.toTask
+                |> Task.map (\_ -> ())
+                |> Task.onError (\_ -> Task.succeed ())
     in
     case servers |> List.filter (\s -> s.frontendHost == tokens.server && s.connected /= Nothing) |> List.head of
         Just server ->

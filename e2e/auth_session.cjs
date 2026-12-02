@@ -24,7 +24,7 @@
 //
 // Usage: HOSTS=127.0.0.2,127.0.0.3 node e2e/auth_session.cjs   (HOSTS defaults to those two)
 
-const { PASSWORD, call, decode, text, createAccountTokens, loginTokens, accessTokenRpc, getCurrentUser, resetPassword, deleteRefreshToken, updateRefreshToken, listSessions, getAccountSessions, grantAdmin } = require("./grpc_web.cjs");
+const { PASSWORD, GRPC_PORT, call, decode, text, createAccountTokens, loginTokens, accessTokenRpc, getCurrentUser, resetPassword, deleteRefreshToken, updateRefreshToken, listSessions, getAccountSessions, grantAdmin } = require("./grpc_web.cjs");
 
 const HOSTS = (process.env.HOSTS || "127.0.0.2,127.0.0.3").split(",");
 const UNAUTHENTICATED = "16";
@@ -239,6 +239,20 @@ async function deviceNames(host, run) {
   await updateRefreshToken(host, updated.access.token, { deviceName: "Jon's phone" });
   const afterRename = await accessTokenRpc(host, updated.refresh.token, { userAgent: FIREFOX_ON_ANDROID.replaceAll("127", "130") });
   check(host, "once the user renames the session, a refresh no longer changes its name", afterRename.ok && (await nameOf({ access: afterRename.access })) === "Jon's phone");
+
+  // Through another site's frontend: the browser's `Origin` says which, and the name says "via" it -- unless it is this server's own frontend.
+  const ownOrigin = `http://${host}:${GRPC_PORT}`;
+  const viaOther = await loginTokens(host, username, PASSWORD, undefined, { userAgent: FIREFOX_ON_ANDROID, origin: "https://rellm.org" });
+  check(host, "a sign-in through another frontend is named via it", (await nameOf(viaOther)) === "Firefox 127 on Android 14 via rellm.org", String(await nameOf(viaOther)));
+  const viaOwn = await loginTokens(host, username, PASSWORD, undefined, { userAgent: FIREFOX_ON_ANDROID, origin: ownOrigin });
+  check(host, "...but one through this server's own frontend is not", (await nameOf(viaOwn)) === "Firefox 127 on Android 14", String(await nameOf(viaOwn)));
+  const viaBackend = await loginTokens(host, username, PASSWORD, undefined, { userAgent: FIREFOX_ON_ANDROID, origin: "https://not a host" });
+  check(host, "an Origin that isn't a plain host is ignored", (await nameOf(viaBackend)) === "Firefox 127 on Android 14", String(await nameOf(viaBackend)));
+  // `/auth/from` on the receiving frontend refreshes the token the other frontend's page made, so the name follows where it is used.
+  const moved = await accessTokenRpc(host, viaOwn.refresh.token, { userAgent: FIREFOX_ON_ANDROID, origin: "https://jonline.io" });
+  check(host, "an AccessToken request from another frontend renames the session to be via it", moved.ok && (await nameOf({ access: moved.access })) === "Firefox 127 on Android 14 via jonline.io", describe(moved));
+  const sentViaName = await loginTokens(host, username, PASSWORD, undefined, { deviceName: "Rellm Flutter App", userAgent: FIREFOX_ON_ANDROID, origin: "https://rellm.org" });
+  check(host, "a name the client sends gets no via", (await nameOf(sentViaName)) === "Rellm Flutter App");
 
   const signedOut = await updateRefreshToken(host, "f".repeat(128), { deviceName: "Nope" });
   check(host, "renaming needs a signed-in session", !signedOut.ok && signedOut.status === UNAUTHENTICATED, describe(signedOut));

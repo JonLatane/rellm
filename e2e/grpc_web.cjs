@@ -58,6 +58,9 @@ async function call(host, rpc, message = Buffer.alloc(0), accessToken, extraHead
   return { ok: (status ?? "0") === "0" && res.ok, status, statusMessage, fields: data ? decode(data) : new Map(), raw: data || Buffer.alloc(0) };
 }
 
+/** The headers a browser adds to a request: its `User-Agent` and, for a page served from `origin` ("https://rellm.org"), `Origin`. (Node's own aren't a browser's.) */
+const browserHeaders = ({ userAgent, origin }) => ({ ...(userAgent ? { "user-agent": userAgent } : {}), ...(origin ? { origin } : {}) });
+
 // ---- RPC helpers -----------------------------------------------------------------------------------------------
 const version = async (host) => text((await call(host, "GetServiceVersion")).fields, 1);
 async function createAccount(host, username) {
@@ -93,23 +96,23 @@ const expiresAtField = (field, epochSeconds) => (epochSeconds === undefined ? Bu
 const tokensOf = (r) => ({ ...r, refresh: expirableToken(r.fields.get(1)?.[0]), access: expirableToken(r.fields.get(2)?.[0]) });
 /**
  * `options.deviceName` names the device being signed in (`device_name` = 6 on `CreateAccountRequest`, 4 on the login requests);
- * `options.userAgent` sets the request's `User-Agent` (Node's own, "node", isn't a browser's, so the server can't describe it).
+ * `options.userAgent` sets the request's `User-Agent` (Node's own, "node", isn't a browser's, so the server can't describe it); `options.origin` its `Origin` (the frontend a browser page was served from).
  */
-async function createAccountTokens(host, username, { deviceName, userAgent } = {}) {
+async function createAccountTokens(host, username, { deviceName, userAgent, origin } = {}) {
   const request = Buffer.concat([str(1, username), str(2, PASSWORD), ...(deviceName === undefined ? [] : [str(6, deviceName)])]);
-  return tokensOf(await call(host, "CreateAccount", request, undefined, userAgent ? { "user-agent": userAgent } : {}));
+  return tokensOf(await call(host, "CreateAccount", request, undefined, browserHeaders({ userAgent, origin })));
 }
 /** Logs in with a username and password, optionally asking for the refresh token to expire at `expiresAtSecs` (epoch seconds). */
-async function loginTokens(host, username, password = PASSWORD, expiresAtSecs, { deviceName, userAgent } = {}) {
+async function loginTokens(host, username, password = PASSWORD, expiresAtSecs, { deviceName, userAgent, origin } = {}) {
   const request = Buffer.concat([
     str(1, username), str(2, password), expiresAtField(3, expiresAtSecs), // UsernamePasswordLoginRequest.expires_at = 3
     ...(deviceName === undefined ? [] : [str(4, deviceName)]),
   ]);
-  return tokensOf(await call(host, "Login", bytesField(1, request), undefined, userAgent ? { "user-agent": userAgent } : {}));
+  return tokensOf(await call(host, "Login", bytesField(1, request), undefined, browserHeaders({ userAgent, origin })));
 }
 /** `AccessToken` (refresh_token = 1): `refresh` is set only when the server sent a replacement refresh token. */
-const accessTokenRpc = async (host, refreshToken, { deviceName, userAgent } = {}) =>
-  tokensOf(await call(host, "AccessToken", Buffer.concat([str(1, refreshToken), ...(deviceName === undefined ? [] : [str(3, deviceName)])]), undefined, userAgent ? { "user-agent": userAgent } : {})); // device_name = 3
+const accessTokenRpc = async (host, refreshToken, { deviceName, userAgent, origin } = {}) =>
+  tokensOf(await call(host, "AccessToken", Buffer.concat([str(1, refreshToken), ...(deviceName === undefined ? [] : [str(3, deviceName)])]), undefined, browserHeaders({ userAgent, origin }))); // device_name = 3
 /** `ResetPassword` (password = 3, current_password = 4; no user_id = the caller's own) with an access token. */
 const resetPassword = (host, accessToken, password, currentPassword) =>
   call(host, "ResetPassword", Buffer.concat([str(3, password), ...(currentPassword === undefined ? [] : [str(4, currentPassword)])]), accessToken);

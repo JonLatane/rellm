@@ -50,7 +50,8 @@ fn rpc_outcome<T>(result: &Result<T, Status>) -> String {
 }
 
 /// The macro for `Login`/`CreateAccount`/`AccessToken` -- the RPCs that need no authentication -- which first gives a request that
-/// names no device one described from the request's `User-Agent` (`logic::device_names`): what the Elm SPA's sign-ins are named by.
+/// names no device one described from the request's `User-Agent` -- and `Origin`, when that isn't this server's own frontend (`logic::device_names`):
+/// what the Elm SPA's sign-ins are named by.
 /// `$fill` is that module's function for the request's type.
 macro_rules! auth_rpc_naming_device {
     ($self: expr, $rpc:expr, $fill:expr, $request:expr) => {{
@@ -60,8 +61,9 @@ macro_rules! auth_rpc_naming_device {
             stringify!($rpc)
         );
         let user_agent = crate::logic::device_names::user_agent(&$request);
+        let via_host = crate::logic::device_names::request_via_host(&$request, &mut conn);
         let mut inner = $request.into_inner();
-        $fill(&mut inner, user_agent.as_deref());
+        $fill(&mut inner, user_agent.as_deref(), via_host.as_deref());
         $rpc(inner, &mut conn).map(Response::new)
     }};
 }

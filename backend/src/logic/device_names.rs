@@ -3,12 +3,15 @@
 //!
 //! A client may say what to call the device it is signing in on (`device_name` on the login/create-account requests --
 //! the Tamagui and Flutter apps do, naming themselves). One that doesn't (the Elm SPA, `curl`) gets a description made from
-//! the request's `User-Agent`, when that looks like a browser: "Firefox 127 on Android 14". Whatever the source, a name is
+//! the request's `User-Agent`, when that looks like a browser: "Firefox 127 on Android 14" -- plus " via rellm.org" when the
+//! request's `Origin` (which a browser sets itself, whatever the page's script does) shows it came through another frontend than this
+//! server's own (`via_host_of`). Whatever the source, a name is
 //! cleaned up (`clean_device_name`) before it is stored: it is user-controlled text that is shown back to the user, in
 //! lists, so it is kept short and free of control and bidirectional-override characters. It is never logged.
 
 use tonic::{Code, Request, Status};
 
+use crate::db_connection::PgPooledConnection;
 use crate::protos::*;
 
 /// The longest a device name may be, in characters. Longer ones are cut short when they come from a login (a label isn't worth
@@ -74,8 +77,77 @@ fn needs_default(device_name: &Option<String>) -> bool {
         .is_none()
 }
 
-/// Gives a `LoginRequest` that names no device one described from `user_agent` (see `describe_user_agent`).
-pub fn default_login_device_name(request: &mut LoginRequest, user_agent: Option<&str>) {
+/// The host (and `:port`, when not the default) of the request's `Origin` header -- the site whose page made the request, which a browser
+/// sets itself on every cross-origin and `POST` request. `None` when there is none (not a browser), it is `null`, or it isn't a plain host.
+pub fn origin_host<T>(request: &Request<T>) -> Option<String> {
+    let origin = request.metadata().get("origin")?.to_str().ok()?;
+    let authority = origin.split_once("://")?.1;
+    clean_via_host(authority)
+}
+
+/// The frontend host this server calls its own: its configured public `frontend_host` when it sits behind a CDN with a separate backend
+/// (`external_cdn_config`), else the host the request was addressed to (it serves its frontend itself, so those are one and the same).
+pub fn own_frontend_host(cdn_config: Option<&ExternalCdnConfig>, request_host: Option<&str>) -> Option<String> {
+    cdn_config
+        .filter(|c| !c.cdn_grpc && !c.frontend_host.is_empty())
+        .map(|c| c.frontend_host.as_str())
+        .or(request_host)
+        .and_then(clean_via_host)
+}
+
+/// What to say a session was made "via": `origin_host`, unless it is `own_frontend` -- signing in at rellm.org's own frontend needs no
+/// "via", but signing in through backend.rellm.org (another frontend for the same server) or another Rellm server's does.
+pub fn via_host_of(origin_host: Option<String>, own_frontend: Option<&str>) -> Option<String> {
+    origin_host.filter(|origin| Some(origin.as_str()) != own_frontend)
+}
+
+/// `via_host_of` for `request`. Reads the server configuration (for the CDN settings) only if the request has an `Origin` at all.
+pub fn request_via_host<T>(request: &Request<T>, conn: &mut PgPooledConnection) -> Option<String> {
+    let origin = origin_host(request)?;
+    let cdn_config = crate::rpcs::get_server_configuration_proto(conn).ok().and_then(|c| c.external_cdn_config);
+    let request_host = request.extensions().get::<crate::logic::subdomains::RequestHost>().map(|h| h.0.as_str());
+    via_host_of(Some(origin), own_frontend_host(cdn_config.as_ref(), request_host).as_deref())
+}
+
+/// The longest host accepted for a session's "via", in characters.
+const MAX_VIA_HOST_CHARS: usize = 80;
+
+/// `raw` as a host to name a session after ("rellm.org", "backend.rellm.org", "localhost:1234"): lower-cased, and only if it is a
+/// plain host name -- letters, digits, `-` and `.` (not leading or trailing), then optionally `:` and a port -- of at most
+/// `MAX_VIA_HOST_CHARS` characters. Anything else is `None`: it is text from the client that will be shown back, so it isn't taken on trust.
+pub fn clean_via_host(raw: &str) -> Option<String> {
+    let host = raw.trim().to_ascii_lowercase();
+    let (name, port) = match host.split_once(':') {
+        Some((name, port)) => (name, Some(port)),
+        None => (host.as_str(), None),
+    };
+    let name_ok = !name.is_empty()
+        && !name.starts_with(['.', '-'])
+        && !name.ends_with(['.', '-'])
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.');
+    let port_ok = port.is_none_or(|p| !p.is_empty() && p.len() <= 5 && p.chars().all(|c| c.is_ascii_digit()));
+    if name_ok && port_ok && host.chars().count() <= MAX_VIA_HOST_CHARS {
+        Some(host)
+    } else {
+        None
+    }
+}
+
+/// The name a session gets when its client didn't name it: the browser and OS described from `user_agent` (`describe_user_agent`),
+/// then " via <host>" if `via_host` (see `clean_via_host`) is a host to name -- "Chrome 126 on macOS via rellm.org". With a
+/// `via_host` but no browser in the `User-Agent` it is "Browser via rellm.org" (only a browser app sends one); with neither, `None`.
+pub fn automatic_device_name(user_agent: Option<&str>, via_host: Option<&str>) -> Option<String> {
+    let described = user_agent.and_then(describe_user_agent);
+    match (described, via_host.and_then(clean_via_host)) {
+        (Some(device), Some(via)) => Some(format!("{device} via {via}")),
+        (Some(device), None) => Some(device),
+        (None, Some(via)) => Some(format!("Browser via {via}")),
+        (None, None) => None,
+    }
+}
+
+/// Gives a `LoginRequest` that names no device its automatic name (see `automatic_device_name`). One that names its device is left alone.
+pub fn default_login_device_name(request: &mut LoginRequest, user_agent: Option<&str>, via_host: Option<&str>) {
     let slot = match &mut request.request {
         Some(login_request::Request::UsernamePassword(r)) => &mut r.device_name,
         Some(login_request::Request::Sms(r)) => &mut r.device_name,
@@ -83,23 +155,22 @@ pub fn default_login_device_name(request: &mut LoginRequest, user_agent: Option<
         None => return,
     };
     if needs_default(slot) {
-        *slot = user_agent.and_then(describe_user_agent);
+        *slot = automatic_device_name(user_agent, via_host);
     }
 }
 
-/// Gives an `AccessTokenRequest` that names no device one described from `user_agent` (see `describe_user_agent`). `AccessToken` uses
-/// the name to keep an un-renamed session's current (see `rpcs::access_token`), so one the server can make nothing of stays `None` and
-/// changes nothing.
-pub fn default_access_token_device_name(request: &mut AccessTokenRequest, user_agent: Option<&str>) {
+/// Gives an `AccessTokenRequest` that names no device its automatic name (see `automatic_device_name`). `AccessToken` uses the name to
+/// keep an un-renamed session's current (see `rpcs::access_token`), so one the server can make nothing of stays `None` and changes nothing.
+pub fn default_access_token_device_name(request: &mut AccessTokenRequest, user_agent: Option<&str>, via_host: Option<&str>) {
     if needs_default(&request.device_name) {
-        request.device_name = user_agent.and_then(describe_user_agent);
+        request.device_name = automatic_device_name(user_agent, via_host);
     }
 }
 
-/// Gives a `CreateAccountRequest` that names no device one described from `user_agent` (see `describe_user_agent`).
-pub fn default_create_account_device_name(request: &mut CreateAccountRequest, user_agent: Option<&str>) {
+/// Gives a `CreateAccountRequest` that names no device its automatic name (see `automatic_device_name`).
+pub fn default_create_account_device_name(request: &mut CreateAccountRequest, user_agent: Option<&str>, via_host: Option<&str>) {
     if needs_default(&request.device_name) {
-        request.device_name = user_agent.and_then(describe_user_agent);
+        request.device_name = automatic_device_name(user_agent, via_host);
     }
 }
 
@@ -256,6 +327,120 @@ mod tests {
     }
 
     #[test]
+    fn via_hosts_are_plain_host_names_only() {
+        for (raw, expected) in [
+            ("rellm.org", Some("rellm.org")),
+            ("  Backend.Rellm.ORG ", Some("backend.rellm.org")),
+            ("localhost:1234", Some("localhost:1234")),
+            ("127.0.0.2", Some("127.0.0.2")),
+            ("", None),
+            (".rellm.org", None),
+            ("rellm.org.", None),
+            ("-rellm.org", None),
+            ("rellm.org:", None),
+            ("rellm.org:80a", None),
+            ("rellm.org:123456", None),
+            ("evil.org/path", None),
+            ("evil.org, admin", None),
+            ("rellm.org\u{202E}", None),
+            ("a b", None),
+            ("http://rellm.org", None),
+        ] {
+            assert_eq!(clean_via_host(raw).as_deref(), expected, "{raw:?}");
+        }
+        assert!(clean_via_host(&"a".repeat(MAX_VIA_HOST_CHARS)).is_some());
+        assert!(clean_via_host(&"a".repeat(MAX_VIA_HOST_CHARS + 1)).is_none());
+    }
+
+    #[test]
+    fn the_automatic_name_says_which_frontend_it_was_used_through() {
+        const CHROME: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
+        assert_eq!(automatic_device_name(Some(CHROME), None).as_deref(), Some("Chrome 126 on Windows"));
+        assert_eq!(automatic_device_name(Some(CHROME), Some("rellm.org")).as_deref(), Some("Chrome 126 on Windows via rellm.org"));
+        assert_eq!(automatic_device_name(Some(CHROME), Some("not a host")).as_deref(), Some("Chrome 126 on Windows"));
+        assert_eq!(automatic_device_name(Some("curl/8.5.0"), Some("rellm.org")).as_deref(), Some("Browser via rellm.org"));
+        assert_eq!(automatic_device_name(Some("curl/8.5.0"), None), None);
+        assert_eq!(automatic_device_name(None, Some("bad host")), None);
+    }
+
+    #[test]
+    fn a_name_the_client_sets_is_not_given_a_via() {
+        const CHROME: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
+        let mut login = LoginRequest {
+            request: Some(login_request::Request::UsernamePassword(UsernamePasswordLoginRequest {
+                device_name: Some("Rellm Flutter App".to_string()),
+                ..Default::default()
+            })),
+        };
+        default_login_device_name(&mut login, Some(CHROME), Some("rellm.org"));
+        match &login.request {
+            Some(login_request::Request::UsernamePassword(r)) => assert_eq!(r.device_name.as_deref(), Some("Rellm Flutter App")),
+            _ => unreachable!(),
+        }
+        let mut unnamed = LoginRequest {
+            request: Some(login_request::Request::UsernamePassword(UsernamePasswordLoginRequest::default())),
+        };
+        default_login_device_name(&mut unnamed, Some(CHROME), Some("rellm.org"));
+        match &unnamed.request {
+            Some(login_request::Request::UsernamePassword(r)) => assert_eq!(r.device_name.as_deref(), Some("Chrome 126 on Windows via rellm.org")),
+            _ => unreachable!(),
+        }
+        let mut create = CreateAccountRequest::default();
+        default_create_account_device_name(&mut create, Some(CHROME), Some("rellm.org"));
+        assert_eq!(create.device_name.as_deref(), Some("Chrome 126 on Windows via rellm.org"));
+        let mut refresh = AccessTokenRequest::default();
+        default_access_token_device_name(&mut refresh, Some(CHROME), Some("rellm.org"));
+        assert_eq!(refresh.device_name.as_deref(), Some("Chrome 126 on Windows via rellm.org"));
+    }
+
+    fn request_with_origin(origin: Option<&str>) -> Request<()> {
+        let mut request = Request::new(());
+        if let Some(origin) = origin {
+            request.metadata_mut().insert("origin", origin.parse().unwrap());
+        }
+        request
+    }
+
+    #[test]
+    fn the_origin_header_is_the_frontend_a_request_came_through() {
+        let host_of = |origin: Option<&str>| origin_host(&request_with_origin(origin));
+        assert_eq!(host_of(Some("https://rellm.org")).as_deref(), Some("rellm.org"));
+        assert_eq!(host_of(Some("https://Backend.Rellm.org")).as_deref(), Some("backend.rellm.org"));
+        assert_eq!(host_of(Some("http://localhost:1234")).as_deref(), Some("localhost:1234"));
+        assert_eq!(host_of(Some("null")), None);
+        assert_eq!(host_of(Some("https://evil.org/path?x")), None);
+        assert_eq!(host_of(Some("https://user@evil.org")), None);
+        assert_eq!(host_of(None), None);
+    }
+
+    #[test]
+    fn a_session_is_via_a_frontend_only_when_that_is_not_the_servers_own() {
+        let behind_cdn = ExternalCdnConfig {
+            frontend_host: "rellm.org".to_string(),
+            backend_host: "backend.rellm.org".to_string(),
+            cdn_grpc: false,
+            ..Default::default()
+        };
+        let via = |cdn: Option<&ExternalCdnConfig>, request_host: Option<&str>, origin: Option<&str>| {
+            via_host_of(origin.and_then(clean_via_host), own_frontend_host(cdn, request_host).as_deref())
+        };
+        // Behind a CDN: the configured frontend host is the server's own, whatever host the gRPC request was addressed to.
+        assert_eq!(via(Some(&behind_cdn), Some("backend.rellm.org"), Some("rellm.org")), None);
+        assert_eq!(via(Some(&behind_cdn), Some("backend.rellm.org"), Some("jonline.io")).as_deref(), Some("jonline.io"));
+        // The backend host is a frontend too -- not the server's own.
+        assert_eq!(via(Some(&behind_cdn), Some("backend.rellm.org"), Some("backend.rellm.org")).as_deref(), Some("backend.rellm.org"));
+        // No CDN settings (or gRPC through the CDN): the request's own host is the frontend, port included.
+        assert_eq!(via(None, Some("rellm.org"), Some("rellm.org")), None);
+        assert_eq!(via(None, Some("rellm.org"), Some("jonline.io")).as_deref(), Some("jonline.io"));
+        assert_eq!(via(None, Some("localhost:8000"), Some("localhost:1234")).as_deref(), Some("localhost:1234"));
+        assert_eq!(via(None, Some("localhost:8000"), Some("localhost:8000")), None);
+        let cdn_grpc = ExternalCdnConfig { cdn_grpc: true, ..behind_cdn };
+        assert_eq!(via(Some(&cdn_grpc), Some("rellm.org"), Some("rellm.org")), None);
+        // Not a browser (no Origin): no "via".
+        assert_eq!(via(None, Some("rellm.org"), None), None);
+    }
+
+    #[test]
     fn a_browser_on_an_unrecognized_system_is_named_alone() {
         assert_eq!(
             describe_user_agent("Mozilla/5.0 (PlayStation) AppleWebKit/605.1.15 Version/16.0 Safari/605.1.15").as_deref(),
@@ -296,27 +481,27 @@ mod tests {
             _ => unreachable!(),
         };
         let mut unnamed = login(None);
-        default_login_device_name(&mut unnamed, Some(CHROME));
+        default_login_device_name(&mut unnamed, Some(CHROME), None);
         assert_eq!(name_of(&unnamed).as_deref(), Some("Chrome 126 on Windows"));
         let mut blank = login(Some("  "));
-        default_login_device_name(&mut blank, Some(CHROME));
+        default_login_device_name(&mut blank, Some(CHROME), None);
         assert_eq!(name_of(&blank).as_deref(), Some("Chrome 126 on Windows"));
         let mut named = login(Some("Rellm Flutter App"));
-        default_login_device_name(&mut named, Some(CHROME));
+        default_login_device_name(&mut named, Some(CHROME), None);
         assert_eq!(name_of(&named).as_deref(), Some("Rellm Flutter App"));
         let mut no_browser = login(None);
-        default_login_device_name(&mut no_browser, Some("curl/8.5.0"));
+        default_login_device_name(&mut no_browser, Some("curl/8.5.0"), None);
         assert_eq!(name_of(&no_browser), None);
 
         let mut refresh = AccessTokenRequest::default();
-        default_access_token_device_name(&mut refresh, Some(CHROME));
+        default_access_token_device_name(&mut refresh, Some(CHROME), None);
         assert_eq!(refresh.device_name.as_deref(), Some("Chrome 126 on Windows"));
         let mut refresh_without_browser = AccessTokenRequest::default();
-        default_access_token_device_name(&mut refresh_without_browser, Some("curl/8.5.0"));
+        default_access_token_device_name(&mut refresh_without_browser, Some("curl/8.5.0"), None);
         assert_eq!(refresh_without_browser.device_name, None);
 
         let mut create = CreateAccountRequest::default();
-        default_create_account_device_name(&mut create, Some(CHROME));
+        default_create_account_device_name(&mut create, Some(CHROME), None);
         assert_eq!(create.device_name.as_deref(), Some("Chrome 126 on Windows"));
     }
 }

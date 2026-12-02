@@ -18,7 +18,7 @@ real Elm SPA -- against each other. Nothing is stubbed.
   fails `invalid_auth_token` and a bad refresh token `not_authorized`; changing your own password needs the current one and signs out every other session but not
   the one that made the change; the sessions list marks the caller's device, and signing out (one session, every other, or this one) ends
   exactly those and only the caller's own; each session is named for its device (what the client sent, else described from the request's
-  `User-Agent`) and can be renamed (the current one by default, another by id, never someone else's, at most 100 characters); every session
+  `User-Agent`, plus " via <host>" when the browser's `Origin` is another frontend than the server's own; a refresh from another frontend moves it) and can be renamed (the current one by default, another by id, never someone else's, at most 100 characters); every session
   has a last active time that advances when an access token is minted for it, and an admin (made with `E2E_DATABASE_URLS`, which `run.sh`
   exports) can list every account's sessions most recently active first -- no one else can.
 - (`auth_session.cjs` also checks that five wrong passwords lock password login for an account -- even against the right one -- and that a name nobody has is answered and limited the same way.)
