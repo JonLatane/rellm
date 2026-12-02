@@ -146,6 +146,9 @@ type alias Model =
     -- Each admin server's accounts-with-sessions, by server host.
     , adminLoads : Dict String AdminLoad
 
+    -- How many admin list requests have been sent (each is numbered; see `AdminLoad.request`).
+    , adminRequests : Int
+
     -- Accounts' sections opened or closed by hand, by animation key (see `isExpanded` for what the rest are).
     , expanded : Dict String Bool
     , interval : Interval
@@ -192,6 +195,10 @@ type Load
 
 type alias AdminLoad =
     { forToken : String
+
+    -- The number of the latest request sent for this server. Only its answer is used: switching the Admin server from A to B and back
+    -- to A starts a second request while the first is still in flight (same token), and the older answer can arrive last.
+    , request : Int
     , state : AdminState
     }
 
@@ -256,7 +263,7 @@ type Msg
     | PollTick Time.Posix
     | ClockTick Time.Posix
     | GotSessions String String Int (Result Grpc.Error ( Maybe AccountsPanel.Msg, List RefreshTokenMetadata ))
-    | GotAdminSessions String String (Result Grpc.Error ( Maybe AccountsPanel.Msg, GetAccountSessionsResponse ))
+    | GotAdminSessions String String Int (Result Grpc.Error ( Maybe AccountsPanel.Msg, GetAccountSessionsResponse ))
     | RetryClicked String
     | AdminRetryClicked String
     | SectionToggled String
@@ -382,6 +389,7 @@ init shared query navKey path =
             , path = shared.basePath ++ path
             , cards = Dict.empty
             , adminLoads = Dict.empty
+            , adminRequests = 0
             , expanded = Dict.empty
             , interval = Seconds10
             , paused = False
@@ -674,20 +682,25 @@ syncAdmin shared model =
         toLoad : List ( String, RellmAccount )
         toLoad =
             List.filter (\( host, account ) -> (Dict.get host kept |> Maybe.map .forToken) /= Just account.refreshToken.token) sources
+
+        numbered : List ( Int, ( String, RellmAccount ) )
+        numbered =
+            List.indexedMap (\i source -> ( model.adminRequests + 1 + i, source )) toLoad
     in
     ( { model
         | adminLoads =
-            List.foldl (\( host, account ) -> Dict.insert host { forToken = account.refreshToken.token, state = AdminLoading }) kept toLoad
+            List.foldl (\( request, ( host, account ) ) -> Dict.insert host { forToken = account.refreshToken.token, request = request, state = AdminLoading }) kept numbered
+        , adminRequests = model.adminRequests + List.length toLoad
         , refreshing = model.refreshing + List.length toLoad
       }
-    , Effect.batch (List.map (\( host, account ) -> fetchAdmin shared host account) toLoad)
+    , Effect.batch (List.map (\( request, ( host, account ) ) -> fetchAdmin shared host request account) numbered)
     )
 
 
-fetchAdmin : Shared.Model -> String -> RellmAccount -> Effect Msg
-fetchAdmin shared host account =
+fetchAdmin : Shared.Model -> String -> Int -> RellmAccount -> Effect Msg
+fetchAdmin shared host request account =
     Users.getAccountSessions shared.accounts (accountServer account) { limit = Nothing }
-        |> Task.attempt (GotAdminSessions host account.refreshToken.token)
+        |> Task.attempt (GotAdminSessions host account.refreshToken.token request)
         |> Effect.fromCmd
 
 
@@ -706,9 +719,18 @@ pollAdmin shared model =
                             Nothing ->
                                 False
                     )
+
+        numbered : List ( Int, ( String, RellmAccount ) )
+        numbered =
+            List.indexedMap (\i source -> ( model.adminRequests + 1 + i, source )) due
     in
-    ( { model | refreshing = model.refreshing + List.length due }
-    , Effect.batch (List.map (\( host, account ) -> fetchAdmin shared host account) due)
+    ( { model
+        | refreshing = model.refreshing + List.length due
+        , adminRequests = model.adminRequests + List.length due
+        , adminLoads =
+            List.foldl (\( request, ( host, _ ) ) -> Dict.update host (Maybe.map (\load -> { load | request = request }))) model.adminLoads numbered
+      }
+    , Effect.batch (List.map (\( request, ( host, account ) ) -> fetchAdmin shared host request account) numbered)
     )
 
 
@@ -1172,13 +1194,13 @@ updateData shared msg model =
             , accountsPanelEffect (AccountsPanel.tokenRefreshOf result)
             )
 
-        GotAdminSessions host token result ->
+        GotAdminSessions host token request result ->
             let
                 counted : Model
                 counted =
                     { model | refreshing = max 0 (model.refreshing - 1) }
             in
-            ( if (Dict.get host counted.adminLoads |> Maybe.map .forToken) == Just token then
+            ( if (Dict.get host counted.adminLoads |> Maybe.map (\load -> ( load.forToken, load.request ))) == Just ( token, request ) then
                 { counted
                     | adminLoads =
                         Dict.update host
@@ -1221,9 +1243,10 @@ updateData shared msg model =
                 Just ( _, account ) ->
                     ( { model
                         | refreshing = model.refreshing + 1
-                        , adminLoads = Dict.insert host { forToken = account.refreshToken.token, state = AdminLoading } model.adminLoads
+                        , adminRequests = model.adminRequests + 1
+                        , adminLoads = Dict.insert host { forToken = account.refreshToken.token, request = model.adminRequests + 1, state = AdminLoading } model.adminLoads
                       }
-                    , fetchAdmin shared host account
+                    , fetchAdmin shared host (model.adminRequests + 1) account
                     )
 
                 Nothing ->
