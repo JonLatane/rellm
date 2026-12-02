@@ -225,6 +225,11 @@ fn browser(ua: &str) -> Option<String> {
 /// The operating system, with its major version only where the user agent gives a real one: macOS, Windows and Linux
 /// browsers all send frozen or absent versions these days ("Mac OS X 10_15_7", "Windows NT 10.0"), so they're named bare.
 fn operating_system(ua: &str) -> Option<String> {
+    // Chromium browsers on Android send a *reduced* User-Agent, "Linux; Android 10; K", whatever the real version and device are, so
+    // "10" there says nothing: name the OS bare, as for the frozen iOS version below.
+    if ua.contains("Android 10; K)") {
+        return Some("Android".to_string());
+    }
     if let Some(version) = version_after(ua, "Android ") {
         return Some(format!("Android {version}"));
     }
@@ -330,6 +335,19 @@ mod tests {
             (
                 "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/127.0 Mobile/15E148 Safari/605.1.15",
                 "Firefox 127 on iOS 17",
+            ),
+            // Chromium on Android reports a reduced User-Agent ("Android 10; K") whatever the real version is, so it is named without one.
+            (
+                "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36",
+                "Chrome 126 on Android",
+            ),
+            (
+                "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36 EdgA/126.0.0.0",
+                "Edge 126 on Android",
+            ),
+            (
+                "Mozilla/5.0 (Linux; Android 10; SM-G960F) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/108.0.0.0 Mobile Safari/537.36",
+                "Chrome 108 on Android 10",
             ),
             // iOS 26+ freezes the OS version in the User-Agent at 18_6. Safari's own version tracks iOS and says the truth; other
             // browsers can't, so they get no version (a real iOS 18.6 Safari still says 18).

@@ -22,6 +22,13 @@ void main() {
           'Safari 17 on iOS 17',
       'Mozilla/5.0 (iPad; CPU OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/126.0.6478.153 Mobile/15E148 Safari/604.1':
           'Chrome 126 on iOS 16',
+      // Chromium on Android reports a reduced User-Agent ("Android 10; K") whatever the real version is, so it is named without one.
+      'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36':
+          'Chrome 126 on Android',
+      'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36 EdgA/126.0.0.0':
+          'Edge 126 on Android',
+      'Mozilla/5.0 (Linux; Android 10; SM-G960F) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/108.0.0.0 Mobile Safari/537.36':
+          'Chrome 108 on Android 10',
       // iOS 26+ freezes the OS version in the User-Agent at 18_6: Safari's own version says the truth, other browsers can't.
       'Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Mobile/15E148 Safari/604.1':
           'Safari 27 on iOS 27',

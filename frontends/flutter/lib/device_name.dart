@@ -49,6 +49,9 @@ String? _browserOf(String ua) {
 
 /// The operating system, with its major version only where the user agent gives a real one (macOS, Windows and Linux don't).
 String? _operatingSystemOf(String ua) {
+  // Chromium browsers on Android send a reduced User-Agent, "Linux; Android 10; K", whatever the real version and device are, so "10"
+  // there says nothing: name the OS bare.
+  if (ua.contains('Android 10; K)')) return 'Android';
   final android = _versionAfter(ua, 'Android ');
   if (android != null) return 'Android $android';
   if (ua.contains('Android')) return 'Android';

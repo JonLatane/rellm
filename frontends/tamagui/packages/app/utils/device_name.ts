@@ -49,6 +49,9 @@ function browserOf(ua: string): string | undefined {
 
 /** The operating system, with its major version only where the user agent gives a real one (macOS, Windows and Linux don't). */
 function operatingSystemOf(ua: string): string | undefined {
+  // Chromium browsers on Android send a reduced User-Agent, "Linux; Android 10; K", whatever the real version and device are, so "10"
+  // there says nothing: name the OS bare.
+  if (ua.includes('Android 10; K)')) return 'Android';
   const android = versionAfter(ua, 'Android ');
   if (android) return `Android ${android}`;
   if (ua.includes('Android')) return 'Android';
