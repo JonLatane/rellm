@@ -19,7 +19,7 @@ import View exposing (View)
 page : Shared.Model -> Request.With Params -> Page.With Model Msg
 page shared req =
     Page.advanced
-        { init = init shared
+        { init = init shared req
         , update = SessionsPage.update shared
         , view = view shared req
         , subscriptions = SessionsPage.subscriptions
@@ -37,11 +37,11 @@ type alias Msg =
 {-| Closes any open panel on arrival: this is where the Accounts panel's "Manage Sessions..." link goes (see
 `UI.manageSessionsLink`), and the panel would otherwise stay open over the page it led to.
 -}
-init : Shared.Model -> ( Model, Effect Msg )
-init shared =
+init : Shared.Model -> Request.With Params -> ( Model, Effect Msg )
+init shared req =
     let
         ( model, effect ) =
-            SessionsPage.init shared
+            SessionsPage.init shared req.query req.key req.url.path
     in
     ( model, Effect.batch [ effect, Effect.fromShared Shared.CloseAllPanels ] )
 

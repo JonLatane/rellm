@@ -4,6 +4,7 @@ module Components.Pages.SessionsPage exposing
     , Model
     , Msg
     , Tab(..)
+    , adminHostToShow
     , applyListReply
     , bumpGeneration
     , deviceLabel
@@ -14,7 +15,9 @@ module Components.Pages.SessionsPage exposing
     , latestActivity
     , orderedSessions
     , sessionsByActivity
+    , sessionsQuery
     , subscriptions
+    , tabFromQuery
     , update
     , view
     , visibleTab
@@ -32,6 +35,12 @@ no "Sign Out" here -- signing out of an account is the Accounts panel's job, whi
 **Admin** (only for someone signed in as an admin). The same view of *every* account on the server that has sessions
 (`GetAccountSessions`, see `Components.Users.getAccountSessions`), most recently active first, collapsed to start with, and
 read-only: it says who is signed in where and when they were last active, and changes nothing.
+
+The open tab and the server the Admin tab shows are in the URL, so a view can be bookmarked or shared: `/sessions` is the
+Personal tab, `/sessions?tab=admin` the Admin tab on the host the page is served from (or the first server the reader is an
+admin on, when that isn't one), and `/sessions?tab=admin&server=otherhost.com` another server's. Someone who is an admin on
+more than one server gets a selector for it. The URL is *mirrored* by the page (`Browser.Navigation.replaceUrl`, so it
+adds no history entries) and read once, at `init`: a change to only the query string doesn't re-run `init`, see `Main`.
 
 Both tabs show when each account and each session was last active (`RefreshTokenMetadata.last_active_at`: when an access token
 was last minted for it, so accurate to about a quarter of an hour), and both **keep themselves current**: the page polls
@@ -54,10 +63,11 @@ account is fetched afresh. Tokens never go in a DOM `id` (the animation keys are
 
 import Components.Pages.ServerInformationPage.SignInAndContact.Status as Status
 import Components.Users as Users
+import Browser.Navigation as Nav
 import Dict exposing (Dict)
 import Effect exposing (Effect)
 import Grpc
-import Html exposing (Html, button, div, form, h1, h2, input, option, p, select, span, text)
+import Html exposing (Html, button, div, form, h1, input, option, p, select, span, text)
 import Html.Attributes exposing (attribute, class, disabled, maxlength, placeholder, selected, title, type_, value)
 import Html.Events exposing (onClick, onInput, onSubmit)
 import Html.Keyed
@@ -74,6 +84,7 @@ import Shared.Time as SharedTime
 import Task
 import Time
 import UI
+import Url.Builder
 import UI.Classes exposing (classes, hostnameToCSSClass, openClosedClass)
 import UI.Glyph as Glyph
 import UI.FlipTracker as Flip
@@ -120,6 +131,14 @@ intervalSeconds interval =
 
 type alias Model =
     { tab : Tab
+
+    -- The server the Admin tab was asked to show (`?server=`), if it was asked: `Nothing` is the default, the host the page is served
+    -- from (see `adminHostToShow`).
+    , adminServer : Maybe String
+
+    -- To mirror the tab and server in the URL (`path` includes the app's base path).
+    , navKey : Nav.Key
+    , path : String
 
     -- Your accounts' sessions, by `cardKey`.
     , cards : Dict String Card
@@ -231,6 +250,7 @@ type alias SessionRowData =
 
 type Msg
     = TabSelected Tab
+    | AdminServerSelected String
     | IntervalChanged String
     | PauseToggled
     | PollTick Time.Posix
@@ -351,12 +371,15 @@ personalKey key =
     "p:" ++ key
 
 
-init : Shared.Model -> ( Model, Effect Msg )
-init shared =
+init : Shared.Model -> Dict String String -> Nav.Key -> String -> ( Model, Effect Msg )
+init shared query navKey path =
     let
         model : Model
         model =
-            { tab = Personal
+            { tab = tabFromQuery query
+            , adminServer = Dict.get "server" query |> Maybe.map (String.trim >> String.toLower) |> Maybe.andThen nonEmpty
+            , navKey = navKey
+            , path = shared.basePath ++ path
             , cards = Dict.empty
             , adminLoads = Dict.empty
             , expanded = Dict.empty
@@ -375,6 +398,81 @@ init shared =
 
 
 
+nonEmpty : String -> Maybe String
+nonEmpty value =
+    if String.isEmpty value then
+        Nothing
+
+    else
+        Just value
+
+
+{-| The tab a URL's query asks for: `tab=admin` is the Admin tab, anything else (or nothing) the Personal one.
+-}
+tabFromQuery : Dict String String -> Tab
+tabFromQuery query =
+    case Dict.get "tab" query of
+        Just "admin" ->
+            Admin
+
+        _ ->
+            Personal
+
+
+{-| The query string (with its `?`, or nothing at all) that says which view this is: only the Admin tab is spelled out, and only a
+`server` other than the default is. So the plain page is `/sessions`.
+-}
+sessionsQuery : Tab -> Maybe String -> String
+sessionsQuery tab adminServer =
+    case ( tab, adminServer ) of
+        ( Personal, _ ) ->
+            ""
+
+        ( Admin, Nothing ) ->
+            Url.Builder.toQuery [ Url.Builder.string "tab" "admin" ]
+
+        ( Admin, Just host ) ->
+            Url.Builder.toQuery [ Url.Builder.string "tab" "admin", Url.Builder.string "server" host ]
+
+
+{-| Which of the servers the reader is an admin on the Admin tab shows: the one asked for (`?server=`) if they are an admin there, else
+the host the page is served from if they are, else the first. `Nothing` only when they are an admin nowhere.
+-}
+adminHostToShow : { asked : Maybe String, current : String, adminOn : List String } -> Maybe String
+adminHostToShow { asked, current, adminOn } =
+    [ asked, Just current ]
+        |> List.filterMap identity
+        |> List.filter (\host -> List.member host adminOn)
+        |> List.head
+        |> (\found ->
+                case found of
+                    Just host ->
+                        Just host
+
+                    Nothing ->
+                        List.head adminOn
+           )
+
+
+{-| Mirrors the open tab and chosen server in the URL.
+-}
+mirrorUrl : Model -> Effect Msg
+mirrorUrl model =
+    Nav.replaceUrl model.navKey (model.path ++ sessionsQuery model.tab model.adminServer)
+        |> Effect.fromCmd
+
+
+
+{-| The tab that is open: the one asked for (by the URL, or a click), unless the reader isn't an admin (`visibleTab`). The model keeps
+what was asked for, not this: at startup, while the accounts' permissions are still being fetched, nobody is an admin yet, and
+`?tab=admin` has to survive that.
+-}
+openTab : Shared.Model -> Model -> Tab
+openTab shared model =
+    visibleTab (isAdminAnywhere shared) model.tab
+
+
+
 -- LOADING
 
 
@@ -390,7 +488,7 @@ syncAll shared model =
         ( withCards, cardEffect ) =
             syncCards shared model
     in
-    case model.tab of
+    case openTab shared model of
         Admin ->
             let
                 ( withAdmin, adminEffect ) =
@@ -475,12 +573,19 @@ pollCards shared model =
     )
 
 
-{-| The first admin account of each server the reader is signed in to as an admin (the one that makes the request there).
+{-| The accounts the reader is signed in to as an admin, in the Accounts panel's order.
 -}
-adminSources : Shared.Model -> List ( String, RellmAccount )
-adminSources shared =
+adminAccounts : Shared.Model -> List RellmAccount
+adminAccounts shared =
     sessionAccounts shared
-        |> List.filter (\account -> account.enabled && not account.needsPassword && RellmAccounts.isAdmin account && connected shared account)
+        |> List.filter (\account -> account.enabled && not account.needsPassword && RellmAccounts.isAdmin account)
+
+
+{-| The first of each server's accounts (the one that makes the request there), with its server.
+-}
+firstPerServer : List RellmAccount -> List ( String, RellmAccount )
+firstPerServer accounts =
+    accounts
         |> List.foldl
             (\account ( seen, found ) ->
                 if Set.member account.server seen then
@@ -493,12 +598,74 @@ adminSources shared =
         |> Tuple.second
 
 
+{-| Every server the reader is signed in to as an admin, connected yet or not.
+-}
+adminHosts : Shared.Model -> List String
+adminHosts shared =
+    adminAccounts shared |> firstPerServer |> List.map Tuple.first
+
+
+{-| The ones of those that can be asked now (`connected`).
+-}
+adminSources : Shared.Model -> List ( String, RellmAccount )
+adminSources shared =
+    adminAccounts shared |> List.filter (connected shared) |> firstPerServer
+
+
+{-| The server the page is being served from, as one of the app's servers (a CDN's backend host counts as the server it fronts), else
+just the host. Deliberately not `mainFrontendHost`: a debug setting can switch that to any server.
+-}
+currentHost : Shared.Model -> String
+currentHost shared =
+    let
+        browsing : String
+        browsing =
+            shared.accounts.browsingHost
+
+        withPort : String
+        withPort =
+            RellmServers.returnHost browsing shared.accounts.browsingPort
+    in
+    shared.accounts.servers
+        |> List.filter
+            (\server ->
+                server.frontendHost
+                    == withPort
+                    || server.frontendHost
+                    == browsing
+                    || (server.connected |> Maybe.map (\c -> c.backendHost == browsing) |> Maybe.withDefault False)
+            )
+        |> List.head
+        |> Maybe.map .frontendHost
+        |> Maybe.withDefault withPort
+
+
+{-| The server the Admin tab shows now (`adminHostToShow`).
+-}
+selectedAdminHost : Shared.Model -> Model -> Maybe String
+selectedAdminHost shared model =
+    adminHostToShow { asked = model.adminServer, current = currentHost shared, adminOn = adminHosts shared }
+
+
+{-| What the Admin tab loads and shows: the selected server's first admin account -- none until that server is connected (it isn't
+swapped for another meanwhile, which would load, and drop, the wrong server's list).
+-}
+shownAdminSources : Shared.Model -> Model -> List ( String, RellmAccount )
+shownAdminSources shared model =
+    case selectedAdminHost shared model of
+        Just host ->
+            List.filter (\( h, _ ) -> h == host) (adminSources shared)
+
+        Nothing ->
+            []
+
+
 syncAdmin : Shared.Model -> Model -> ( Model, Effect Msg )
 syncAdmin shared model =
     let
         sources : List ( String, RellmAccount )
         sources =
-            adminSources shared
+            shownAdminSources shared model
 
         kept : Dict String AdminLoad
         kept =
@@ -529,7 +696,7 @@ pollAdmin shared model =
     let
         due : List ( String, RellmAccount )
         due =
-            adminSources shared
+            shownAdminSources shared model
                 |> List.filter
                     (\( host, account ) ->
                         case Dict.get host model.adminLoads of
@@ -554,7 +721,7 @@ refreshTab shared model =
             syncAll shared model
 
         ( polled, pollEffect ) =
-            case model.tab of
+            case openTab shared model of
                 Personal ->
                     pollCards shared synced
 
@@ -814,7 +981,7 @@ sessionItem parentKey ck session =
 
 adminItems : Shared.Model -> Model -> List (Flip.Item Row)
 adminItems shared model =
-    adminSources shared
+    shownAdminSources shared model
         |> List.concatMap
             (\( host, admin ) ->
                 case Dict.get host model.adminLoads of
@@ -916,7 +1083,7 @@ update shared msg model =
         _ ->
             let
                 ( changed, effect ) =
-                    updateData shared msg { model | tab = visibleTab (isAdminAnywhere shared) model.tab }
+                    updateData shared msg model
             in
             withFlip shared changed effect
 
@@ -928,7 +1095,34 @@ updateData shared msg model =
             ( model, Effect.none )
 
         TabSelected tab ->
-            refreshTab shared { model | tab = tab }
+            let
+                ( changed, effect ) =
+                    refreshTab shared { model | tab = tab }
+            in
+            ( changed, Effect.batch [ effect, mirrorUrl changed ] )
+
+        AdminServerSelected host ->
+            let
+                -- The default needs no `?server=`.
+                defaultHost : Maybe String
+                defaultHost =
+                    adminHostToShow { asked = Nothing, current = currentHost shared, adminOn = adminHosts shared }
+
+                chosen : Model
+                chosen =
+                    { model
+                        | adminServer =
+                            if Just host == defaultHost then
+                                Nothing
+
+                            else
+                                Just host
+                    }
+
+                ( changed, effect ) =
+                    refreshTab shared chosen
+            in
+            ( changed, Effect.batch [ effect, mirrorUrl changed ] )
 
         IntervalChanged value ->
             ( { model
@@ -1023,7 +1217,7 @@ updateData shared msg model =
                     ( model, Effect.none )
 
         AdminRetryClicked host ->
-            case List.filter (\( h, _ ) -> h == host) (adminSources shared) |> List.head of
+            case List.filter (\( h, _ ) -> h == host) (shownAdminSources shared model) |> List.head of
                 Just ( _, account ) ->
                     ( { model
                         | refreshing = model.refreshing + 1
@@ -1228,7 +1422,7 @@ view shared model =
 
         tab : Tab
         tab =
-            visibleTab isAdmin model.tab
+            openTab shared model
     in
     div [ class "sessions-page" ]
         [ headerView isAdmin tab model
@@ -1360,23 +1554,49 @@ personalView shared model =
 adminView : Shared.Model -> Model -> Html Msg
 adminView shared model =
     let
+        hosts : List String
+        hosts =
+            adminHosts shared
+
         sources : List ( String, RellmAccount )
         sources =
-            adminSources shared
+            shownAdminSources shared model
     in
     div []
         [ p [ class "sessions-intro" ]
             [ text "Every account on the server that is signed in anywhere, most recently active first. This is a view only: it signs no one out and changes nothing." ]
+        , if List.length hosts > 1 then
+            adminServerSelector (selectedAdminHost shared model) hosts
+
+          else
+            text ""
         , if List.isEmpty sources then
             p [ class "sessions-loading" ] [ text "Loading…" ]
 
           else
-            div [] (List.map (adminServerView shared model (List.length sources > 1)) sources)
+            div [] (List.map (adminServerView shared model) sources)
         ]
 
 
-adminServerView : Shared.Model -> Model -> Bool -> ( String, RellmAccount ) -> Html Msg
-adminServerView shared model showHost ( host, admin ) =
+{-| For an admin on more than one server: which one the Admin tab shows.
+-}
+adminServerSelector : Maybe String -> List String -> Html Msg
+adminServerSelector shown hosts =
+    div [ class "sessions-admin-server-picker" ]
+        [ Html.label [ class "sessions-admin-server-label" ]
+            [ text "Server "
+            , select
+                [ class "sessions-admin-server-select"
+                , onInput AdminServerSelected
+                , attribute "aria-label" "Server to show"
+                ]
+                (List.map (\host -> option [ value host, selected (Just host == shown) ] [ text host ]) hosts)
+            ]
+        ]
+
+
+adminServerView : Shared.Model -> Model -> ( String, RellmAccount ) -> Html Msg
+adminServerView shared model ( host, admin ) =
     let
         load : Maybe AdminLoad
         load =
@@ -1387,51 +1607,44 @@ adminServerView shared model showHost ( host, admin ) =
             Flip.levelEntries (adminLevel host) model.admin
     in
     div [ class "sessions-admin-server" ]
-        ((if showHost then
-            [ h2 [ class "section-title" ] [ text host ] ]
+        (case load |> Maybe.map .state of
+            Nothing ->
+                [ p [ class "sessions-loading" ] [ text "Loading…" ] ]
 
-          else
-            []
-         )
-            ++ (case load |> Maybe.map .state of
-                    Nothing ->
-                        [ p [ class "sessions-loading" ] [ text "Loading…" ] ]
+            Just AdminLoading ->
+                if List.isEmpty accounts then
+                    [ p [ class "sessions-loading" ] [ text "Loading…" ] ]
 
-                    Just AdminLoading ->
-                        if List.isEmpty accounts then
-                            [ p [ class "sessions-loading" ] [ text "Loading…" ] ]
+                else
+                    [ accountsColumn shared model Admin adminConfig model.admin accounts ]
 
-                        else
-                            [ accountsColumn shared model Admin adminConfig model.admin accounts ]
+            Just (AdminFailed err) ->
+                [ p [ class "sessions-error" ] [ text ("Couldn't load the server's sessions: " ++ err) ]
+                , button [ type_ "button", class "profile-edit-button", onClick (AdminRetryClicked host) ] [ text "Try Again" ]
+                ]
 
-                    Just (AdminFailed err) ->
-                        [ p [ class "sessions-error" ] [ text ("Couldn't load the server's sessions: " ++ err) ]
-                        , button [ type_ "button", class "profile-edit-button", onClick (AdminRetryClicked host) ] [ text "Try Again" ]
+            Just (AdminLoaded loaded) ->
+                (if List.isEmpty accounts then
+                    [ p [ class "sessions-empty" ] [ text "No account is signed in anywhere." ] ]
+
+                 else
+                    [ accountsColumn shared model Admin adminConfig model.admin accounts ]
+                )
+                    ++ (case loaded.error of
+                            Just err ->
+                                [ p [ class "sessions-error" ] [ text ("Couldn't refresh: " ++ err) ] ]
+
+                            Nothing ->
+                                []
+                       )
+                    ++ (if loaded.response.hasMore then
+                            [ p [ class "sessions-note" ]
+                                [ text ("Showing the " ++ String.fromInt (List.length loaded.response.accounts) ++ " most recently active accounts.") ]
                         ]
 
-                    Just (AdminLoaded loaded) ->
-                        (if List.isEmpty accounts then
-                            [ p [ class "sessions-empty" ] [ text "No account is signed in anywhere." ] ]
-
-                         else
-                            [ accountsColumn shared model Admin adminConfig model.admin accounts ]
-                        )
-                            ++ (case loaded.error of
-                                    Just err ->
-                                        [ p [ class "sessions-error" ] [ text ("Couldn't refresh: " ++ err) ] ]
-
-                                    Nothing ->
-                                        []
-                               )
-                            ++ (if loaded.response.hasMore then
-                                    [ p [ class "sessions-note" ]
-                                        [ text ("Showing the " ++ String.fromInt (List.length loaded.response.accounts) ++ " most recently active accounts.") ]
-                                    ]
-
-                                else
-                                    []
-                               )
-               )
+                        else
+                            []
+                       )
         )
 
 

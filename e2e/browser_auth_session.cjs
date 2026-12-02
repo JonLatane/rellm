@@ -322,7 +322,12 @@ async function openSignedIn(browser, account, tokens, options = {}) {
       check("an admin gets Personal Sessions and Admin tabs", (await page.locator(".sessions-tab").allTextContents()).join() === "Personal Sessions,Admin");
       check("...and the Personal Sessions tab is the one open", (await page.locator(".sessions-tab.selected").textContent()) === "Personal Sessions");
       check("...and no \"Sessions\" title (the tabs are the header)", (await page.locator(".sessions-title, .sessions-title-small").count()) === 0 && (await page.getByRole("heading", { name: "Sessions", exact: true }).count()) === 0);
+      check("the plain /sessions URL has no query", new URL(page.url()).search === "", page.url());
+      // The refresh spinner is always there (it only fades), so the controls beside it never move when a refresh starts.
+      const spinner = await page.locator(".sessions-refreshing").boundingBox();
+      check("the refresh spinner is always laid out", spinner !== null && spinner.width > 4, JSON.stringify(spinner));
       await page.locator(".sessions-tab", { hasText: "Admin" }).click();
+      check("opening the Admin tab puts ?tab=admin in the URL", new URL(page.url()).search === "?tab=admin", page.url());
       await page.locator(".sessions-accounts .sessions-account").nth(2).waitFor({ timeout: 30000 }).catch(() => {});
       const names = () => page.locator(".sessions-accounts > .flip-animated-item .sessions-account-title .profile-username").allTextContents();
       const listed = (await names()).filter((n) => n.startsWith("browser_admin_") && n.endsWith(`_${run}`));
@@ -334,8 +339,29 @@ async function openSignedIn(browser, account, tokens, options = {}) {
       check("an opened account lists its sessions, read-only, each with when it was last active", (await page.locator(".sessions-account .sessions-row .sessions-last-active").count()) >= 1 && (await page.locator(".sessions-account .sessions-row button").count()) === 0);
       await page.locator(".sessions-account-title").first().click();
 
+      // The tab is in the URL: it survives a reload, and a link to it opens it; Personal is the plain page again.
+      await page.reload();
+      await page.locator(".sessions-tab.selected").waitFor({ timeout: 30000 }).catch(() => {});
+      check("a reload of /sessions?tab=admin keeps the Admin tab", (await page.locator(".sessions-tab.selected").textContent()) === "Admin");
+      await page.goto(`${ELM_URL}/sessions?tab=admin&server=not-a-server.example`);
+      await page.locator(".sessions-tab.selected").waitFor({ timeout: 30000 }).catch(() => {});
+      await page.locator(".sessions-accounts .sessions-account").nth(2).waitFor({ timeout: 30000 }).catch(() => {});
+      check("a server this admin isn't an admin on is ignored (the default shows)", (await page.locator(".sessions-tab.selected").textContent()) === "Admin" && (await page.locator(".sessions-accounts .sessions-account").count()) >= 3);
+      check("...and with one admin server there is no server selector", (await page.locator(".sessions-admin-server-select").count()) === 0);
+      await page.locator(".sessions-tab", { hasText: "Personal" }).click();
+      check("going back to Personal drops the query", new URL(page.url()).search === "", page.url());
+
       // The list follows the server: the least recently active account becomes the most, and slides to the top.
+      await page.locator(".sessions-tab", { hasText: "Admin" }).click();
+      await page.locator(".sessions-accounts .sessions-account").nth(2).waitFor({ timeout: 30000 }).catch(() => {});
       await page.selectOption(".sessions-interval", "5");
+      // While it polls (every 5 seconds), nothing next to the spinner moves.
+      const pauseLeft = await page.evaluate(() => new Promise((resolve) => {
+        const lefts = []; const start = performance.now();
+        const tick = () => { lefts.push(document.querySelector(".sessions-pause")?.getBoundingClientRect().left); if (performance.now() - start < 6500) requestAnimationFrame(tick); else resolve(lefts); };
+        tick();
+      }));
+      check("the controls beside the spinner don't move as it refreshes", Math.max(...pauseLeft) - Math.min(...pauseLeft) < 0.5, `${Math.min(...pauseLeft)}..${Math.max(...pauseLeft)}`);
       const mover = adminName;
       await page.evaluate((name) => {
         window.__samples = []; window.__t0 = performance.now();
@@ -364,6 +390,53 @@ async function openSignedIn(browser, account, tokens, options = {}) {
         await page.locator(".sessions-account-title", { hasText: adminName }).first().click();
         return await page.getByText("Rellm Tamagui App (Firefox 127 on Linux)").first().waitFor({ timeout: 15000 }).then(() => true, () => false);
       })());
+      await context.close();
+    }
+  }
+
+  // 9b. An admin on two servers picks which one the Admin tab shows; the choice is in the URL.
+  {
+    const urls = (process.env.E2E_DATABASE_URLS || "").split(",");
+    const HOST_B = (process.env.HOSTS || "127.0.0.2,127.0.0.3").split(",")[1];
+    if (!urls[0] || !urls[1] || !HOST_B) {
+      console.log("(needs two servers and their database URLs: skipping the Admin server selector)");
+    } else {
+      const nameA = `browser_pick_a_${run}`, nameB = `browser_pick_b_${run}`;
+      const a = await createAccountTokens(HOST, nameA);
+      const b = await createAccountTokens(HOST_B, nameB);
+      grantAdmin(urls[0], nameA);
+      grantAdmin(urls[1], nameB);
+      const accountOn = (server, name, tokens, sortOrder) => ({
+        server, userId: text(decode(tokens.fields.get(3)[0]), 1), username: name, enabled: true, needsPassword: false, sortOrder,
+        avatarMediaId: null, permissions: [], realName: "", mediaStorageBytesUsed: 0, mediaStorageLimitBytes: null,
+        refreshToken: { token: tokens.refresh.token, expiresAt: null }, accessToken: { token: tokens.access.token, expiresAt: inAnHour },
+      });
+      const state = {
+        accounts: [accountOn(HOST, nameA, a, 0), accountOn(HOST_B, nameB, b, 1)],
+        servers: [HOST, HOST_B].map((h, i) => ({ frontendHost: h, enabled: true, sortOrder: i, lastConnection: { backendHost: h, port: Number(GRPC_PORT), tls: false } })),
+      };
+      const context = await browser.newContext({ viewport: { width: 1200, height: 900 } });
+      await context.addInitScript((st) => { try { if (!localStorage.getItem("rellmState")) localStorage.setItem("rellmState", JSON.stringify(st)); } catch {} }, state);
+      const page = await context.newPage();
+      const usernames = () => page.locator(".sessions-accounts > .flip-animated-item .sessions-account-title .profile-username").allTextContents();
+      const waitFor = (name) => page.waitForFunction((n) => [...document.querySelectorAll(".sessions-account-title .profile-username")].some((e) => e.textContent === n), name, { timeout: 30000 }).then(() => true, () => false);
+      await page.goto(`${ELM_URL}/sessions?tab=admin`);
+      const select = page.locator(".sessions-admin-server-select");
+      await select.waitFor({ timeout: 60000 }).catch(() => {});
+      check("an admin on two servers gets a server selector", (await select.locator("option").allTextContents()).join() === [HOST, HOST_B].join());
+      check("...showing the first server to start with (this page isn't served from either)", (await select.inputValue()) === HOST && (await waitFor(nameA)));
+      check("...and only that server's accounts", !(await usernames()).includes(nameB));
+      await select.selectOption(HOST_B);
+      check("picking the other server shows its accounts", await waitFor(nameB) && !(await usernames()).includes(nameA));
+      check("...and puts it in the URL", new URL(page.url()).search === `?tab=admin&server=${encodeURIComponent(HOST_B)}`, page.url());
+      await page.reload();
+      await select.waitFor({ timeout: 60000 }).catch(() => {});
+      check("a reload keeps the chosen server", (await select.inputValue()) === HOST_B && (await waitFor(nameB)));
+      await select.selectOption(HOST);
+      check("picking the default server again drops it from the URL", new URL(page.url()).search === "?tab=admin" && (await waitFor(nameA)), page.url());
+      await page.goto(`${ELM_URL}/sessions?tab=admin&server=${HOST_B}`);
+      await select.waitFor({ timeout: 60000 }).catch(() => {});
+      check("a link with ?server= opens that server", (await select.inputValue()) === HOST_B && (await waitFor(nameB)));
       await context.close();
     }
   }

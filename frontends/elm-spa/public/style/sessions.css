@@ -56,9 +56,29 @@
   margin-left: auto;
 }
 
-.sessions-refreshing {
+/* The refresh spinner is always there, at its full width, and only fades: a spinner that grew in (the nav buttons' own behavior,
+   `.starred-count-spinner` in starred_panel.css) would move the controls beside it every time a refresh started. */
+.starred-count-spinner.sessions-refreshing {
+  width: 0.9em;
+  max-width: 0.9em;
+  margin-right: 0;
   color: var(--muted);
   font-size: 1rem;
+  transition: opacity 0.25s ease;
+}
+
+.starred-count-spinner.sessions-refreshing.loading:not(:last-child) {
+  margin-right: 0;
+}
+
+/* The Admin tab's server picker, for an admin on more than one server. */
+.sessions-admin-server-picker {
+  margin: 0 0 0.8rem;
+}
+
+.sessions-admin-server-select {
+  font-size: 0.85rem;
+  margin-left: 0.3rem;
 }
 
 .sessions-interval {

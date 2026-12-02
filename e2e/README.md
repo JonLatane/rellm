@@ -27,7 +27,8 @@ real Elm SPA -- against each other. Nothing is stubbed.
   an unreachable server leaves the account alone; an idle app renews tokens before they run out; removing an account in the app ends its session on
   the server; the profile page lists the owner's devices and signs them out, and Reset Password asks for the current password; the `/sessions` page lists each
   device by name with this one marked first, renames a device (checked on the server), and signs out one other device or all of them, also for a *disabled* account (under its avatar, username and real name); the Accounts panel's "Manage Sessions..." link is there with any account, even only a disabled one, and absent with none; an admin's Admin tab lists every account by last activity, folded and read-only, follows the server as accounts
-  become active (the account *slides* to its new place, checked by sampling its position frame by frame), and the Pure CI video has a
+  become active (the account *slides* to its new place, checked by sampling its position frame by frame); the tab and server are in the URL
+  (`?tab=admin`, `&server=host`, kept over a reload, ignored when the reader isn't an admin there) with a server selector for an admin on two servers, and the refresh spinner never shifts the controls beside it; and the Pure CI video has a
   session-navigation section (Personal Sessions and Admin tabs, renaming, polling controls, devices signing in while the page is open).
 
 ## Running it
