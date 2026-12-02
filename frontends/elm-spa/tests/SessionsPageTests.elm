@@ -157,6 +157,51 @@ suite =
             , test "someone who isn't an admin (any more) is on Personal, whatever tab was open" <|
                 \_ -> SessionsPage.visibleTab False Admin |> Expect.equal Personal
             ]
+        , describe "the tab and server in the URL"
+            [ test "no query is the Personal tab" <|
+                \_ -> SessionsPage.tabFromQuery Dict.empty |> Expect.equal Personal
+            , test "tab=admin is the Admin tab" <|
+                \_ -> SessionsPage.tabFromQuery (Dict.fromList [ ( "tab", "admin" ) ]) |> Expect.equal Admin
+            , test "anything else is Personal, and a server alone doesn't open the Admin tab" <|
+                \_ ->
+                    [ SessionsPage.tabFromQuery (Dict.fromList [ ( "tab", "personal" ) ])
+                    , SessionsPage.tabFromQuery (Dict.fromList [ ( "tab", "Admin" ) ])
+                    , SessionsPage.tabFromQuery (Dict.fromList [ ( "server", "other.com" ) ])
+                    ]
+                        |> Expect.equal [ Personal, Personal, Personal ]
+            , test "the plain page is /sessions: Personal has no query, whatever server was chosen" <|
+                \_ ->
+                    [ SessionsPage.sessionsQuery Personal Nothing, SessionsPage.sessionsQuery Personal (Just "other.com") ]
+                        |> Expect.equal [ "", "" ]
+            , test "the Admin tab on the default server is ?tab=admin" <|
+                \_ -> SessionsPage.sessionsQuery Admin Nothing |> Expect.equal "?tab=admin"
+            , test "another server is ?tab=admin&server=host" <|
+                \_ -> SessionsPage.sessionsQuery Admin (Just "otherhost.com") |> Expect.equal "?tab=admin&server=otherhost.com"
+            , test "a host with a port is escaped" <|
+                \_ -> SessionsPage.sessionsQuery Admin (Just "localhost:8000") |> Expect.equal "?tab=admin&server=localhost%3A8000"
+            ]
+        , describe "adminHostToShow"
+            [ test "the server asked for, when the reader is an admin there" <|
+                \_ ->
+                    SessionsPage.adminHostToShow { asked = Just "b.com", current = "a.com", adminOn = [ "a.com", "b.com" ] }
+                        |> Expect.equal (Just "b.com")
+            , test "else the host the page is served from" <|
+                \_ ->
+                    SessionsPage.adminHostToShow { asked = Nothing, current = "b.com", adminOn = [ "a.com", "b.com" ] }
+                        |> Expect.equal (Just "b.com")
+            , test "a server asked for that the reader isn't an admin on falls back to the current host" <|
+                \_ ->
+                    SessionsPage.adminHostToShow { asked = Just "nope.com", current = "b.com", adminOn = [ "a.com", "b.com" ] }
+                        |> Expect.equal (Just "b.com")
+            , test "when the current host isn't one either, the first" <|
+                \_ ->
+                    SessionsPage.adminHostToShow { asked = Nothing, current = "c.com", adminOn = [ "a.com", "b.com" ] }
+                        |> Expect.equal (Just "a.com")
+            , test "none when the reader is an admin nowhere" <|
+                \_ ->
+                    SessionsPage.adminHostToShow { asked = Just "a.com", current = "a.com", adminOn = [] }
+                        |> Expect.equal Nothing
+            ]
         , describe "keepCurrent"
             [ test "drops the cards of accounts that are gone, and of a session that has been replaced" <|
                 \_ ->

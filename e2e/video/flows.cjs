@@ -18,7 +18,7 @@ async function openSessions(h) {
   await h.page.locator(".sessions-row").first().waitFor({ timeout: 30000 });
   await h.pause(2500);
 }
-/** Clicks the "Personal Sessions"/"Admin" tab whose text contains `label` (only an admin has them). */
+/** Clicks the "My Sessions"/"Admin" tab whose text contains `label` (only an admin has them). */
 async function sessionsTab(h, label) {
   await h.click(h.page.locator(".sessions-tab", { hasText: label }));
   await h.pause(1500);

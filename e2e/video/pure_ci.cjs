@@ -162,8 +162,8 @@ async function prepareServers() {
       await h.waitUntil(async () => (await f.sessionsAccountNames(h))[0] === ADMIN, { timeout: 30000, what: `${ADMIN} to move to the top` });
       await h.pause(3000);
     });
-    await step("Back on the Personal tab", async () => {
-      await f.sessionsTab(h, "Personal");
+    await step("Back on the My Sessions tab", async () => {
+      await f.sessionsTab(h, "My Sessions");
       await h.pause(2000);
     });
     await h.say("✅ Pure CI: done", { persist: true });
