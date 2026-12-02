@@ -18,13 +18,17 @@ real Elm SPA -- against each other. Nothing is stubbed.
   fails `invalid_auth_token` and a bad refresh token `not_authorized`; changing your own password needs the current one and signs out every other session but not
   the one that made the change; the sessions list marks the caller's device, and signing out (one session, every other, or this one) ends
   exactly those and only the caller's own; each session is named for its device (what the client sent, else described from the request's
-  `User-Agent`) and can be renamed (the current one by default, another by id, never someone else's, at most 100 characters).
+  `User-Agent`) and can be renamed (the current one by default, another by id, never someone else's, at most 100 characters); every session
+  has a last active time that advances when an access token is minted for it, and an admin (made with `E2E_DATABASE_URLS`, which `run.sh`
+  exports) can list every account's sessions most recently active first -- no one else can.
 - (`auth_session.cjs` also checks that five wrong passwords lock password login for an account -- even against the right one -- and that a name nobody has is answered and limited the same way.)
 - **`browser_auth_session.cjs`** (Playwright): the Elm SPA signed in with stored tokens in various states -- an access token the
   server rejects is refreshed without asking for the password; only a rejected *refresh* token flags the account as needing it;
   an unreachable server leaves the account alone; an idle app renews tokens before they run out; removing an account in the app ends its session on
   the server; the profile page lists the owner's devices and signs them out, and Reset Password asks for the current password; the `/sessions` page lists each
-  device by name with this one marked first, renames a device (checked on the server), and signs out one other device or all of them, also for a *disabled* account (under its avatar, username and real name); the Accounts panel's "Manage Sessions..." link is there with any account, even only a disabled one, and absent with none.
+  device by name with this one marked first, renames a device (checked on the server), and signs out one other device or all of them, also for a *disabled* account (under its avatar, username and real name); the Accounts panel's "Manage Sessions..." link is there with any account, even only a disabled one, and absent with none; an admin's Admin tab lists every account by last activity, folded and read-only, follows the server as accounts
+  become active (the account *slides* to its new place, checked by sampling its position frame by frame), and the Pure CI video has a
+  session-navigation section (Personal and Admin tabs, renaming, polling controls, devices signing in while the page is open).
 
 ## Running it
 
@@ -79,7 +83,7 @@ E2E_VIDEO_SCENARIO=pure_ci E2E_VIDEO_VIEWPORT=phone E2E_VIDEO_THEME=dark E2E_VID
 In CI (`e2e_videos` in `.github/workflows/server_ci_cd.yml`) the 14 videos are parallel jobs (a matrix, grouped by scenario; each
 records one video via `.github/actions/record-e2e-video`) that only need the build artifacts, so `test_e2e` -- what deploys wait for -- is not slowed down. Each uploads an `e2e-video-<scenario>-<viewport>`
 build artifact (linked in the job summary); the GitHub release waits for all four, attaches the `.webm` files as release
-assets and lists them with links. They run on `main` and on the `claude/awesome-maxwell-5wc7z5` branch.
+assets and lists them with links. They run on `main` and on the `claude/awesome-maxwell-5wc7z5` and `claude/charming-keller-fh3cu9` branches.
 
 On a pull request, every leg also updates a "🎥 End-to-end videos" block in the **PR description** with a link to its artifact
 (`.github/workflows/scripts/e2e_video_report.cjs`, which rebuilds the whole table from the run's jobs and artifacts each time, so

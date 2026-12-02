@@ -1,12 +1,105 @@
 /* /sessions (Pages/Sessions.elm) -- see Components/Pages/SessionsPage.elm. Buttons reuse profiles.css's
    `.profile-edit-button`/`-save`/`-cancel`; this file only lays out the list. */
 
+/* The title row: the title (big on its own; smaller with the Personal/Admin tabs beside it, which only an admin has) at the
+   left, the refresh controls at the right. On a phone an admin's title goes, leaving just the tabs. */
+.sessions-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+
+.sessions-title {
+  margin: 0.67em 0;
+}
+
+.sessions-heading-and-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 1rem;
+}
+
+.sessions-title-small {
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+@media (max-width: 639px) {
+  .sessions-title-small {
+    display: none;
+  }
+}
+
+.sessions-tabs {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+/* The same pills as the Accounts panel's tabs. */
+.sessions-tab {
+  padding: 0.3rem 0.8rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--chip-bg);
+  color: var(--fg);
+  font-size: 0.85rem;
+  opacity: 0.7;
+  cursor: pointer;
+}
+
+.sessions-tab.selected {
+  background: var(--panel-bg);
+  border-color: var(--fg);
+  opacity: 1;
+}
+
+/* Refresh controls, right-aligned: the spinner (it grows in leftwards, so nothing to its right moves), how often, and
+   pause/resume. */
+.sessions-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-left: auto;
+}
+
+.sessions-refreshing {
+  color: var(--muted);
+  font-size: 1rem;
+}
+
+.sessions-interval {
+  font-size: 0.85rem;
+}
+
+.sessions-pause {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2rem;
+  height: 1.7rem;
+  padding: 0 0.4rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--chip-bg);
+  color: var(--fg);
+  cursor: pointer;
+}
+
 .sessions-intro {
   color: var(--muted);
 }
 
-.sessions-account {
-  margin: 1.2rem 0;
+.sessions-note {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.sessions-admin-server {
+  margin-bottom: 1.2rem;
 }
 
 /* The section header: the arrow, then the account's avatar and names laid out as atop a profile (profiles.css's
@@ -56,6 +149,11 @@
 }
 
 .sessions-signed-in {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.sessions-last-active {
   color: var(--muted);
   font-size: 0.85rem;
 }

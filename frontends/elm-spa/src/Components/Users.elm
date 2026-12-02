@@ -32,6 +32,7 @@ module Components.Users exposing
     , getRefreshTokens
     , deleteRefreshToken
     , updateRefreshToken
+    , getAccountSessions
     , startContactMethodVerification
     , startsWithReservedShortUrlCharacter
     , titleName
@@ -61,7 +62,7 @@ import Grpc
 import Html exposing (Html, a, div, img, text)
 import Html.Attributes exposing (alt, attribute, href, src)
 import Proto.Google.Protobuf
-import Proto.Rellm exposing (Author, ContactMethod, DeleteRefreshTokenRequest, FederatedAccount, Follow, GetUsersResponse, RefreshTokenMetadata, UpdateRefreshTokenRequest, User, UserRefreshTokensResponse, VerifyContactMethodRequest, defaultGetUsersRequest, unwrapMediaReference)
+import Proto.Rellm exposing (Author, ContactMethod, DeleteRefreshTokenRequest, FederatedAccount, Follow, GetUsersResponse, GetAccountSessionsRequest, GetAccountSessionsResponse, RefreshTokenMetadata, UpdateRefreshTokenRequest, User, UserRefreshTokensResponse, VerifyContactMethodRequest, defaultGetUsersRequest, unwrapMediaReference)
 import Proto.Rellm.Moderation exposing (Moderation(..))
 import Proto.Rellm.Permission exposing (Permission(..))
 import Proto.Rellm.Rellm as Rellm
@@ -400,6 +401,26 @@ deleteRefreshToken accountsPanelModel maybeAccountServer request =
         maybeAccountServer
         (\server token ->
             Grpc.new Rellm.deleteRefreshToken request
+                |> Grpc.setHost (RellmServers.rellmServerUrl server)
+                |> withAccessToken (Just token)
+                |> Grpc.toTask
+        )
+
+
+{-| Every account on the server that has sessions, with them, most recently active first (`GetAccountSessions`) -- an admin's view
+of the server (the `/sessions` page's Admin tab); `Nothing` for `limit` is the server's default. Read-only.
+-}
+getAccountSessions :
+    AccountsPanel.Model
+    -> AccountsPanel.MaybeAccountServer
+    -> GetAccountSessionsRequest
+    -> Task Grpc.Error ( Maybe AccountsPanel.Msg, GetAccountSessionsResponse )
+getAccountSessions accountsPanelModel maybeAccountServer request =
+    performWithAccountServer
+        accountsPanelModel
+        maybeAccountServer
+        (\server token ->
+            Grpc.new Rellm.getAccountSessions request
                 |> Grpc.setHost (RellmServers.rellmServerUrl server)
                 |> withAccessToken (Just token)
                 |> Grpc.toTask

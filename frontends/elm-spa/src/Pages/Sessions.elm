@@ -22,7 +22,7 @@ page shared req =
         { init = init shared
         , update = SessionsPage.update shared
         , view = view shared req
-        , subscriptions = \_ -> Sub.none
+        , subscriptions = SessionsPage.subscriptions
         }
 
 

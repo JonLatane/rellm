@@ -1,7 +1,7 @@
 use diesel::*;
 use tonic::{Code, Status};
 
-use super::get_current_user_refresh_tokens::{session_metadata, SessionRow};
+use super::get_current_user_refresh_tokens::{session_metadata, SessionRow, SESSION_COLUMNS};
 use crate::db_connection::PgPooledConnection;
 use crate::logic::device_names::validate_device_name;
 use crate::models;
@@ -44,13 +44,7 @@ pub fn update_refresh_token(
         user_refresh_tokens::device_name.eq(device_name),
         user_refresh_tokens::device_name_customized.eq(true),
     ))
-    .returning((
-        user_refresh_tokens::id,
-        user_refresh_tokens::expires_at,
-        user_refresh_tokens::device_name,
-        user_refresh_tokens::third_party,
-        user_refresh_tokens::created_at,
-    ))
+    .returning(SESSION_COLUMNS)
     .get_result::<SessionRow>(conn)
     .optional()
     .map_err(|e| {

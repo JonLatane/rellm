@@ -74,6 +74,10 @@ class RellmClient extends $grpc.Client {
       '/rellm.Rellm/UpdateRefreshToken',
       ($3.UpdateRefreshTokenRequest value) => value.writeToBuffer(),
       ($core.List<$core.int> value) => $3.RefreshTokenMetadata.fromBuffer(value));
+  static final _$getAccountSessions = $grpc.ClientMethod<$3.GetAccountSessionsRequest, $3.GetAccountSessionsResponse>(
+      '/rellm.Rellm/GetAccountSessions',
+      ($3.GetAccountSessionsRequest value) => value.writeToBuffer(),
+      ($core.List<$core.int> value) => $3.GetAccountSessionsResponse.fromBuffer(value));
   static final _$getMedia = $grpc.ClientMethod<$5.GetMediaRequest, $5.GetMediaResponse>(
       '/rellm.Rellm/GetMedia',
       ($5.GetMediaRequest value) => value.writeToBuffer(),
@@ -483,6 +487,10 @@ class RellmClient extends $grpc.Client {
 
   $grpc.ResponseFuture<$3.RefreshTokenMetadata> updateRefreshToken($3.UpdateRefreshTokenRequest request, {$grpc.CallOptions? options}) {
     return $createUnaryCall(_$updateRefreshToken, request, options: options);
+  }
+
+  $grpc.ResponseFuture<$3.GetAccountSessionsResponse> getAccountSessions($3.GetAccountSessionsRequest request, {$grpc.CallOptions? options}) {
+    return $createUnaryCall(_$getAccountSessions, request, options: options);
   }
 
   $grpc.ResponseFuture<$5.GetMediaResponse> getMedia($5.GetMediaRequest request, {$grpc.CallOptions? options}) {
@@ -925,6 +933,13 @@ abstract class RellmServiceBase extends $grpc.Service {
         false,
         ($core.List<$core.int> value) => $3.UpdateRefreshTokenRequest.fromBuffer(value),
         ($3.RefreshTokenMetadata value) => value.writeToBuffer()));
+    $addMethod($grpc.ServiceMethod<$3.GetAccountSessionsRequest, $3.GetAccountSessionsResponse>(
+        'GetAccountSessions',
+        getAccountSessions_Pre,
+        false,
+        false,
+        ($core.List<$core.int> value) => $3.GetAccountSessionsRequest.fromBuffer(value),
+        ($3.GetAccountSessionsResponse value) => value.writeToBuffer()));
     $addMethod($grpc.ServiceMethod<$5.GetMediaRequest, $5.GetMediaResponse>(
         'GetMedia',
         getMedia_Pre,
@@ -1604,6 +1619,10 @@ abstract class RellmServiceBase extends $grpc.Service {
     return updateRefreshToken(call, await request);
   }
 
+  $async.Future<$3.GetAccountSessionsResponse> getAccountSessions_Pre($grpc.ServiceCall call, $async.Future<$3.GetAccountSessionsRequest> request) async {
+    return getAccountSessions(call, await request);
+  }
+
   $async.Future<$5.GetMediaResponse> getMedia_Pre($grpc.ServiceCall call, $async.Future<$5.GetMediaRequest> request) async {
     return getMedia(call, await request);
   }
@@ -1978,6 +1997,7 @@ abstract class RellmServiceBase extends $grpc.Service {
   $async.Future<$3.UserRefreshTokensResponse> getCurrentUserRefreshTokens($grpc.ServiceCall call, $0.Empty request);
   $async.Future<$0.Empty> deleteRefreshToken($grpc.ServiceCall call, $3.DeleteRefreshTokenRequest request);
   $async.Future<$3.RefreshTokenMetadata> updateRefreshToken($grpc.ServiceCall call, $3.UpdateRefreshTokenRequest request);
+  $async.Future<$3.GetAccountSessionsResponse> getAccountSessions($grpc.ServiceCall call, $3.GetAccountSessionsRequest request);
   $async.Future<$5.GetMediaResponse> getMedia($grpc.ServiceCall call, $5.GetMediaRequest request);
   $async.Future<$0.Empty> deleteMedia($grpc.ServiceCall call, $5.Media request);
   $async.Future<$5.Media> updateMedia($grpc.ServiceCall call, $5.Media request);

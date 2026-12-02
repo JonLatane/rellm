@@ -94,6 +94,12 @@ pub fn generate_access_token(
         .returning(user_access_tokens::expires_at)
         .get_result::<SystemTime>(conn)
         .unwrap();
+    // The session is active as of now: what `/sessions` shows as when it was last used. (On the refresh token, not read back from the
+    // access tokens, which are swept once expired.)
+    update(user_refresh_tokens::user_refresh_tokens.find(refresh_token_id))
+        .set(user_refresh_tokens::last_active_at.eq(SystemTime::now()))
+        .execute(conn)
+        .unwrap();
     log::info!(
         "Generated access token for refresh_token_id={}, expires_at={:#?}",
         refresh_token_id,

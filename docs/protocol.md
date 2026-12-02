@@ -9,11 +9,14 @@
 - [authentication.proto](#authentication-proto)
     - [AccessTokenRequest](#rellm-AccessTokenRequest)
     - [AccessTokenResponse](#rellm-AccessTokenResponse)
+    - [AccountSessions](#rellm-AccountSessions)
     - [CreateAccountRequest](#rellm-CreateAccountRequest)
     - [CreateThirdPartyRefreshTokenRequest](#rellm-CreateThirdPartyRefreshTokenRequest)
     - [DeleteRefreshTokenRequest](#rellm-DeleteRefreshTokenRequest)
     - [EmailLoginRequest](#rellm-EmailLoginRequest)
     - [ExpirableToken](#rellm-ExpirableToken)
+    - [GetAccountSessionsRequest](#rellm-GetAccountSessionsRequest)
+    - [GetAccountSessionsResponse](#rellm-GetAccountSessionsResponse)
     - [LoginRequest](#rellm-LoginRequest)
     - [RefreshTokenMetadata](#rellm-RefreshTokenMetadata)
     - [RefreshTokenResponse](#rellm-RefreshTokenResponse)
@@ -1248,7 +1251,9 @@ The current user&#39;s pending [`Follow`](#rellm-Follow) requests.
 Elm-only, for now. The signed-in user&#39;s sessions -- one per device they&#39;re signed in on, as listed by
 [`GetCurrentUserRefreshTokens`](#grpc-api-GetCurrentUserRefreshTokens) -- with the current one marked. Each can be renamed
 ([`UpdateRefreshToken`](#grpc-api-UpdateRefreshToken)) or signed out ([`DeleteRefreshToken`](#grpc-api-DeleteRefreshToken)), as
-can every other at once. `sessions` is reserved, so it can&#39;t be a username or custom tab path.
+can every other at once; each shows when it was last active. An admin also gets an Admin tab listing every account&#39;s sessions
+([`GetAccountSessions`](#grpc-api-GetAccountSessions)), most recently active first. `sessions` is reserved, so it can&#39;t be a
+username or custom tab path.
 
 ##### `/user/{userId}`: Profile
 A [`User`](#rellm-User) profile looked up by (stable) user ID.
@@ -1347,6 +1352,7 @@ discarded and a fresh keypair generated, so it&#39;s single-use per completed/fa
 | GetCurrentUserRefreshTokens | [.google.protobuf.Empty](#google-protobuf-Empty) | [UserRefreshTokensResponse](#rellm-UserRefreshTokensResponse) | Lists the current user&#39;s sessions -- their refresh tokens, one per signed-in device, without the tokens themselves. *Authenticated.* |
 | DeleteRefreshToken | [DeleteRefreshTokenRequest](#rellm-DeleteRefreshTokenRequest) | [.google.protobuf.Empty](#google-protobuf-Empty) | Signs out of a session: deletes one of the current user&#39;s refresh tokens (and the access tokens minted from it), the current session&#39;s own by default -- what a client&#39;s &#34;Sign Out&#34; should call before it forgets its tokens, so a copy of them stops working -- or every other session. *Authenticated.* |
 | UpdateRefreshToken | [UpdateRefreshTokenRequest](#rellm-UpdateRefreshTokenRequest) | [RefreshTokenMetadata](#rellm-RefreshTokenMetadata) | Renames a session&#39;s device (`RefreshTokenMetadata.device_name`): the current session&#39;s by default, or another of the caller&#39;s own by `id`. Returns the updated session. *Authenticated.* |
+| GetAccountSessions | [GetAccountSessionsRequest](#rellm-GetAccountSessionsRequest) | [GetAccountSessionsResponse](#rellm-GetAccountSessionsResponse) | Lists every account on the server that has sessions, with those sessions, most recently active account first (see `RefreshTokenMetadata.last_active_at`) -- what an admin sees on the `/sessions` page&#39;s Admin tab. Read-only: it signs no one out and renames nothing. *Authenticated; requires `ADMIN`.* |
 | GetMedia | [GetMediaRequest](#rellm-GetMediaRequest) | [GetMediaResponse](#rellm-GetMediaResponse) | Gets Media (Images, Videos, etc) uploaded/owned by the current user. *Authenticated.* To upload/download actual Media blob/binary data, use the [HTTP Media APIs](#media). |
 | DeleteMedia | [Media](#rellm-Media) | [.google.protobuf.Empty](#google-protobuf-Empty) | Deletes a media item by ID. *Authenticated.* Note that media may still be accessible for 12 hours after deletes are requested, as separate jobs clean it up from S3/object storage. Deleting other users&#39; media requires `ADMIN` permissions. |
 | UpdateMedia | [Media](#rellm-Media) | [Media](#rellm-Media) | Updates a Media item&#39;s `name`/`description`/`metadata.video_preview_time_ms` by ID. *Authenticated.* Every other field (visibility, moderation, `sizes`, etc.) is ignored -- use other RPCs (or, for `sizes`, `DeleteMediaSizes`) to change them. If `metadata` is set and its `video_preview_time_ms` differs from the item&#39;s current value, any existing `VIDEO_PREVIEW_THUMBNAIL_*` sizes are deleted (both from `sizes` and their backing object storage objects) so `convert_media_sizes` regenerates them at the new time -- see `MediaMetadata` and `MediaConversion`&#39;s own docs. Updating other users&#39; media requires `ADMIN` permissions. |
@@ -1477,6 +1483,23 @@ Returned when requesting access tokens.
 | ----- | ---- | ----- | ----------- |
 | refresh_token | [ExpirableToken](#rellm-ExpirableToken) | optional | If a refresh token is returned, it should be stored: it is the *same* token that was sent, with a new, later expiration -- a refresh token with an expiration that is nearing it is renewed when used (a sliding expiry), so one used regularly never lapses. A refresh token that never expires (the default) is never returned here. |
 | access_token | [ExpirableToken](#rellm-ExpirableToken) |  | The new access token. |
+
+
+
+
+
+
+<a name="rellm-AccountSessions"></a>
+
+### AccountSessions
+One account and its sessions, as listed to an admin by `GetAccountSessions`.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| user | [Author](#rellm-Author) |  | The account: its ID, username, avatar and real name. |
+| last_active_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | When the account was last active: the latest `last_active_at` of its sessions. |
+| sessions | [RefreshTokenMetadata](#rellm-RefreshTokenMetadata) | repeated | The account&#39;s sessions (unexpired refresh tokens, without the tokens themselves), most recently active first. `is_this_device` marks the caller&#39;s own session when the account is theirs. |
 
 
 
@@ -1614,6 +1637,37 @@ Generic type for refresh and access tokens.
 
 
 
+<a name="rellm-GetAccountSessionsRequest"></a>
+
+### GetAccountSessionsRequest
+Request for `GetAccountSessions`.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| limit | [uint32](#uint32) | optional | At most how many accounts to return, most recently active first. Default 100; at most 500. |
+
+
+
+
+
+
+<a name="rellm-GetAccountSessionsResponse"></a>
+
+### GetAccountSessionsResponse
+Response for `GetAccountSessions`.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| accounts | [AccountSessions](#rellm-AccountSessions) | repeated | The accounts with sessions on this server, most recently active first. |
+| has_more | [bool](#bool) |  | Whether more accounts have sessions than `limit` allowed (the least recently active are left out). |
+
+
+
+
+
+
 <a name="rellm-LoginRequest"></a>
 
 ### LoginRequest
@@ -1663,6 +1717,7 @@ Does not include the token itself.
 | is_this_device | [bool](#bool) |  | Whether the refresh token is associated with the current device (based on what user is making the request). |
 | third_party | [bool](#bool) |  |  |
 | created_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | When the refresh token was created, i.e. when this device signed in. |
+| last_active_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | When the session was last active: the last time an access token was minted from its refresh token (a signed-in client does so whenever its short-lived access token runs out, so this is accurate to roughly the access token&#39;s own lifetime, 15 minutes). Equals `created_at` for a session that has only ever had its sign-in&#39;s access token. |
 
 
 

@@ -610,6 +610,7 @@ diesel::table! {
         device_name -> Nullable<Varchar>,
         third_party -> Bool,
         device_name_customized -> Bool,
+        last_active_at -> Timestamp,
     }
 }
 

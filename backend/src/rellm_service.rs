@@ -49,20 +49,9 @@ fn rpc_outcome<T>(result: &Result<T, Status>) -> String {
     }
 }
 
-macro_rules! auth_rpc {
-    ($self: expr, $rpc:expr, $request:expr) => {{
-        let mut conn = get_connection(&$self.pool)?;
-        log::info!(
-            "Auth RPC called: {} (request/result hidden)",
-            stringify!($rpc)
-        );
-        $rpc($request.into_inner(), &mut conn).map(Response::new)
-    }};
-}
-
-/// Like `auth_rpc!` for `Login`/`CreateAccount`, but first gives a request that names no device one described from the request's
-/// `User-Agent` (`logic::device_names`) -- what the Elm SPA's sign-ins are named by. `$fill` is that module's function for the
-/// request's type.
+/// The macro for `Login`/`CreateAccount`/`AccessToken` -- the RPCs that need no authentication -- which first gives a request that
+/// names no device one described from the request's `User-Agent` (`logic::device_names`): what the Elm SPA's sign-ins are named by.
+/// `$fill` is that module's function for the request's type.
 macro_rules! auth_rpc_naming_device {
     ($self: expr, $rpc:expr, $fill:expr, $request:expr) => {{
         let mut conn = get_connection(&$self.pool)?;
@@ -375,6 +364,13 @@ impl Rellm for RellmService {
         request: Request<DeleteRefreshTokenRequest>,
     ) -> Result<Response<()>, Status> {
         session_rpc!(self, rpcs::delete_refresh_token, request)
+    }
+
+    async fn get_account_sessions(
+        &self,
+        request: Request<GetAccountSessionsRequest>,
+    ) -> Result<Response<GetAccountSessionsResponse>, Status> {
+        session_rpc!(self, rpcs::get_account_sessions, request)
     }
 
     async fn update_refresh_token(

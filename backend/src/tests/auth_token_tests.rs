@@ -499,6 +499,169 @@ fn a_refresh_that_is_refused_changes_no_name() {
     });
 }
 
+fn set_last_active(conn: &mut Conn, token: &str, at: SystemTime) {
+    diesel::update(user_refresh_tokens::table.filter(user_refresh_tokens::token.eq(token)))
+        .set(user_refresh_tokens::last_active_at.eq(at))
+        .execute(conn)
+        .unwrap();
+}
+
+fn last_active(conn: &mut Conn, user: &crate::models::User, id: i64) -> SystemTime {
+    let session = crate::rpcs::get_current_user_refresh_tokens((), user, None, conn)
+        .unwrap()
+        .refresh_tokens
+        .into_iter()
+        .find(|t| t.id == id as u64)
+        .unwrap();
+    SystemTime::try_from(session.last_active_at.expect("every session has a last active time")).unwrap()
+}
+
+#[test]
+fn a_session_is_active_when_an_access_token_is_minted_for_it() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let user = create_user(conn, "last_active_minted");
+        let tokens = login(conn, user.id, None);
+        let refresh_token = tokens.refresh_token.as_ref().unwrap().token.clone();
+        let id = refresh_token_id(conn, &refresh_token);
+        let a_day_ago = SystemTime::now() - DAY;
+        set_last_active(conn, &refresh_token, a_day_ago);
+        let before = last_active(conn, &user, id);
+        assert!(a_day_ago.duration_since(before).unwrap_or_default() < Duration::from_secs(1) && before <= a_day_ago + Duration::from_secs(1));
+
+        refresh(conn, &refresh_token)?;
+        let after = last_active(conn, &user, id);
+        assert!(after > SystemTime::now() - Duration::from_secs(60), "refreshing the session made it active now");
+        Ok(())
+    });
+}
+
+#[test]
+fn a_new_session_is_active_from_the_moment_it_signs_in() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let user = create_user(conn, "last_active_new");
+        let tokens = login(conn, user.id, None);
+        let id = refresh_token_id(conn, &tokens.refresh_token.as_ref().unwrap().token);
+        let listed = crate::rpcs::get_current_user_refresh_tokens((), &user, Some(id), conn).unwrap().refresh_tokens;
+        let session = &listed[0];
+        let (created, active) = (SystemTime::try_from(session.created_at.clone().unwrap()).unwrap(), SystemTime::try_from(session.last_active_at.clone().unwrap()).unwrap());
+        assert!(active >= created - Duration::from_secs(1), "{created:?} vs {active:?}");
+        assert!(active <= SystemTime::now() + Duration::from_secs(1));
+        Ok(())
+    });
+}
+
+#[test]
+fn the_sessions_list_is_most_recently_active_first() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let user = create_user(conn, "list_by_activity");
+        let oldest = login(conn, user.id, None);
+        let newest = login(conn, user.id, None);
+        let middle = login(conn, user.id, None);
+        let now = SystemTime::now();
+        set_last_active(conn, &oldest.refresh_token.as_ref().unwrap().token, now - DAY * 3);
+        set_last_active(conn, &middle.refresh_token.as_ref().unwrap().token, now - DAY);
+        set_last_active(conn, &newest.refresh_token.as_ref().unwrap().token, now - Duration::from_secs(60));
+        let ids: Vec<u64> = crate::rpcs::get_current_user_refresh_tokens((), &user, None, conn).unwrap().refresh_tokens.iter().map(|t| t.id).collect();
+        let expected: Vec<u64> = [&newest, &middle, &oldest].iter().map(|t| refresh_token_id(conn, &t.refresh_token.as_ref().unwrap().token) as u64).collect();
+        assert_eq!(ids, expected);
+        Ok(())
+    });
+}
+
+fn account_sessions(conn: &mut Conn, admin: &crate::models::User, session: Option<i64>, limit: Option<u32>) -> Result<GetAccountSessionsResponse, Status> {
+    crate::rpcs::get_account_sessions(GetAccountSessionsRequest { limit }, admin, session, conn)
+}
+
+#[test]
+fn only_an_admin_can_list_every_accounts_sessions() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let user = create_user(conn, "list_all_not_admin");
+        let tokens = login(conn, user.id, None);
+        let id = refresh_token_id(conn, &tokens.refresh_token.as_ref().unwrap().token);
+        let error = account_sessions(conn, &user, Some(id), None).unwrap_err();
+        assert_eq!((error.code(), error.message()), (Code::InvalidArgument, "permission_ADMIN_required"));
+        Ok(())
+    });
+}
+
+#[test]
+fn an_admin_sees_every_account_with_sessions_most_recently_active_first() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let admin = create_user(conn, "list_all_admin");
+        let admin = grant_permissions(conn, &admin, vec![Permission::Admin]);
+        let quiet = create_user(conn, "list_all_quiet");
+        let busy = create_user(conn, "list_all_busy");
+        let _never_signed_in = create_user(conn, "list_all_never");
+        // (Specs share the database and a few commit real rows, so everything here is made the most recently active there is, and
+        // only this spec's own accounts are looked at.)
+        let now = SystemTime::now() + DAY * 3650;
+
+        let admin_session = login(conn, admin.id, None);
+        let quiet_old = login(conn, quiet.id, None);
+        let quiet_new = login(conn, quiet.id, None);
+        let busy_session = login(conn, busy.id, None);
+        let expired = login(conn, busy.id, Some(SystemTime::now() + DAY));
+        set_refresh_expiry(conn, &expired.refresh_token.as_ref().unwrap().token, Some(SystemTime::now() - Duration::from_secs(5)));
+        // Pin down when everyone was last active (everything above was minted just now).
+        set_last_active(conn, &admin_session.refresh_token.as_ref().unwrap().token, now - Duration::from_secs(10));
+        set_last_active(conn, &busy_session.refresh_token.as_ref().unwrap().token, now - Duration::from_secs(2 * 60));
+        set_last_active(conn, &quiet_new.refresh_token.as_ref().unwrap().token, now - DAY);
+        set_last_active(conn, &quiet_old.refresh_token.as_ref().unwrap().token, now - DAY * 9);
+        let admin_session_id = refresh_token_id(conn, &admin_session.refresh_token.as_ref().unwrap().token);
+
+        let response = account_sessions(conn, &admin, Some(admin_session_id), None)?;
+        let names: Vec<_> = response.accounts.iter().filter_map(|a| a.user.as_ref().unwrap().username.clone()).filter(|n| n.starts_with("list_all_")).collect();
+        assert_eq!(names, vec!["list_all_admin", "list_all_busy", "list_all_quiet"], "never-signed-in and expired-only accounts have nothing to list");
+
+        let quiet_listing = &response.accounts[2];
+        assert_eq!(quiet_listing.sessions.len(), 2);
+        assert!(quiet_listing.sessions[0].last_active_at.as_ref().unwrap().seconds > quiet_listing.sessions[1].last_active_at.as_ref().unwrap().seconds, "an account's sessions are most recently active first");
+        assert_eq!(quiet_listing.last_active_at, quiet_listing.sessions[0].last_active_at, "an account is as active as its most recently active session");
+        assert_eq!(response.accounts[1].sessions.len(), 1, "an expired session isn't listed");
+        // The admin's own session is marked; no one else's is.
+        let marked: Vec<u64> = response.accounts.iter().flat_map(|a| a.sessions.iter().filter(|s| s.is_this_device).map(|s| s.id)).collect();
+        assert_eq!(marked, vec![admin_session_id as u64]);
+        // Everything an admin needs to show an account.
+        let author = response.accounts[1].user.as_ref().unwrap();
+        assert_eq!(author.real_name.as_deref(), Some("list_all_busy"));
+        assert!(!author.user_id.is_empty());
+        Ok(())
+    });
+}
+
+#[test]
+fn listing_every_accounts_sessions_is_capped_and_says_when_it_left_some_out() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let admin = create_user(conn, "list_cap_admin");
+        let admin = grant_permissions(conn, &admin, vec![Permission::Admin]);
+        let now = SystemTime::now() + DAY * 3650; // (see the spec above)
+        for (i, name) in ["list_cap_a", "list_cap_b", "list_cap_c"].iter().enumerate() {
+            let user = create_user(conn, name);
+            let tokens = login(conn, user.id, None);
+            set_last_active(conn, &tokens.refresh_token.as_ref().unwrap().token, now - Duration::from_secs(60 * (i as u64 + 1)));
+        }
+        let own = login(conn, admin.id, None);
+        set_last_active(conn, &own.refresh_token.as_ref().unwrap().token, now);
+        let own_id = refresh_token_id(conn, &own.refresh_token.as_ref().unwrap().token);
+        let two = account_sessions(conn, &admin, Some(own_id), Some(2))?;
+        let names: Vec<_> = two.accounts.iter().map(|a| a.user.as_ref().unwrap().username.clone().unwrap()).collect();
+        assert_eq!(names, vec!["list_cap_admin", "list_cap_a"]);
+        assert!(two.has_more);
+        let all = account_sessions(conn, &admin, Some(own_id), Some(500))?;
+        assert!(all.accounts.len() >= 4);
+        assert_eq!(all.has_more, false);
+        // A limit of 0 isn't "none": at least one account is returned.
+        assert_eq!(account_sessions(conn, &admin, Some(own_id), Some(0))?.accounts.len(), 1);
+        Ok(())
+    });
+}
+
 #[test]
 fn another_session_can_be_renamed_by_id_but_only_your_own() {
     let mut conn = test_conn();

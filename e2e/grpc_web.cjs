@@ -124,9 +124,25 @@ async function listSessions(host, accessToken) {
   const r = await call(host, "GetCurrentUserRefreshTokens", Buffer.alloc(0), accessToken);
   const sessions = (r.fields.get(1) || []).map((buf) => {
     const f = decode(buf);
-    return { id: f.get(1)?.[0], isThisDevice: !!f.get(4)?.[0], hasCreatedAt: f.has(6), expires: f.has(2), deviceName: text(f, 3) };
+    return { id: f.get(1)?.[0], isThisDevice: !!f.get(4)?.[0], hasCreatedAt: f.has(6), expires: f.has(2), deviceName: text(f, 3), lastActive: f.has(7) ? decode(f.get(7)[0]).get(1)?.[0] ?? 0 : undefined };
   });
   return { ...r, sessions };
+}
+/**
+ * `GetAccountSessions` (admin only; `limit` = 1): `accounts` is `[{ userId, username, lastActive, sessions }]` (`AccountSessions`: user (an `Author`: user_id = 1,
+ * username = 2) = 1, last_active_at = 2, sessions = 3, each as in `listSessions`), most recently active first; `hasMore` = field 2.
+ */
+async function getAccountSessions(host, accessToken, { limit } = {}) {
+  const r = await call(host, "GetAccountSessions", limit === undefined ? Buffer.alloc(0) : varintField(1, limit), accessToken);
+  const accounts = (r.fields.get(1) || []).map((buf) => {
+    const f = decode(buf);
+    const author = f.has(1) ? decode(f.get(1)[0]) : new Map();
+    return {
+      userId: text(author, 1), username: text(author, 2), lastActive: f.has(2) ? decode(f.get(2)[0]).get(1)?.[0] ?? 0 : undefined,
+      sessions: (f.get(3) || []).map((s) => { const sf = decode(s); return { id: sf.get(1)?.[0], isThisDevice: !!sf.get(4)?.[0], deviceName: text(sf, 3), lastActive: sf.has(7) ? decode(sf.get(7)[0]).get(1)?.[0] ?? 0 : undefined }; }),
+    };
+  });
+  return { ...r, accounts, hasMore: !!r.fields.get(2)?.[0] };
 }
 /**
  * `UpdateUser` as the user themself, setting their real name (`User.real_name` = 3): the current user with that one field
@@ -154,4 +170,10 @@ async function brandServer(host, adminToken, { name, primary, navigation, privac
   if (!r.ok) throw new Error(`ConfigureServer on ${host} failed: ${r.status} ${r.statusMessage}`);
 }
 
-module.exports = { PASSWORD, GRPC_PORT, call, decode, text, version, createAccount, login, createPost, postTitles, brandServer, createAccountTokens, loginTokens, accessTokenRpc, getCurrentUser, resetPassword, deleteRefreshToken, updateRefreshToken, listSessions, setRealName };
+/** Makes `username` an Admin straight in the server's database (what `rellm set_permission <user> admin on` does). */
+function grantAdmin(databaseUrl, username) {
+  require("child_process").execFileSync("psql", [databaseUrl, "-v", "ON_ERROR_STOP=1", "-q", "-c",
+    `UPDATE users SET permissions = permissions || '["ADMIN"]'::jsonb WHERE username = '${username.replace(/'/g, "''")}' AND NOT permissions ? 'ADMIN'`], { stdio: "inherit" });
+}
+
+module.exports = { PASSWORD, GRPC_PORT, call, decode, text, version, createAccount, login, createPost, postTitles, brandServer, createAccountTokens, loginTokens, accessTokenRpc, getCurrentUser, resetPassword, deleteRefreshToken, updateRefreshToken, listSessions, getAccountSessions, setRealName, grantAdmin };

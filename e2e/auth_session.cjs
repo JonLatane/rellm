@@ -15,6 +15,8 @@
 //   * every session is named for the device it signed in on -- what the client says, else described from the request's
 //     `User-Agent` ("Firefox 127 on Android 14") -- and can be renamed (the current one by default, another by id, but only your own);
 //     until it is, `AccessToken` keeps the name current (a browser or OS update), and once it has been, it doesn't;
+//   * every session says when it was last active (the last time an access token was minted for it), and an admin can list every account's
+//     sessions, most recently active first (`GetAccountSessions`) -- nobody else can; needs E2E_DATABASE_URLS (run.sh sets it) to make an admin;
 //   * five wrong passwords lock password login for that account -- even against the right one -- and a name nobody has is answered
 //     and limited exactly the same way;
 //   * a bad access token fails `invalid_auth_token` (the client's cue to refresh and retry) while a bad refresh token
@@ -22,7 +24,7 @@
 //
 // Usage: HOSTS=127.0.0.2,127.0.0.3 node e2e/auth_session.cjs   (HOSTS defaults to those two)
 
-const { PASSWORD, call, decode, text, createAccountTokens, loginTokens, accessTokenRpc, getCurrentUser, resetPassword, deleteRefreshToken, updateRefreshToken, listSessions } = require("./grpc_web.cjs");
+const { PASSWORD, call, decode, text, createAccountTokens, loginTokens, accessTokenRpc, getCurrentUser, resetPassword, deleteRefreshToken, updateRefreshToken, listSessions, getAccountSessions, grantAdmin } = require("./grpc_web.cjs");
 
 const HOSTS = (process.env.HOSTS || "127.0.0.2,127.0.0.3").split(",");
 const UNAUTHENTICATED = "16";
@@ -242,6 +244,46 @@ async function deviceNames(host, run) {
   check(host, "renaming needs a signed-in session", !signedOut.ok && signedOut.status === UNAUTHENTICATED, describe(signedOut));
 }
 
+async function lastActive(host, hostIndex, run) {
+  const username = `auth_session_${run}`;
+  const first = await createAccountTokens(host, username);
+  const sessionOf = async (tokens) => (await listSessions(host, tokens.access.token)).sessions.find((s) => s.isThisDevice);
+  const before = await sessionOf(first);
+  check(host, "a session has a last active time from the moment it signs in", before.lastActive !== undefined && before.lastActive > 0);
+  await sleep(1300);
+  const refreshed = await accessTokenRpc(host, first.refresh.token);
+  const after = await sessionOf(refreshed);
+  check(host, "minting an access token for it makes it more recently active", after.lastActive > before.lastActive, `${before.lastActive} -> ${after.lastActive}`);
+  const second = await loginTokens(host, username);
+  const sessions = (await listSessions(host, second.access.token)).sessions;
+  check(host, "the list has the most recently active session first", sessions[0].lastActive >= sessions[1].lastActive && sessions[0].isThisDevice);
+
+  // Admin view: every account with sessions.
+  const stranger = await createAccountTokens(host, `${username}_stranger`);
+  const refused = await getAccountSessions(host, stranger.access.token);
+  check(host, "an account that isn't an admin can't list everyone's sessions", !refused.ok && refused.statusMessage === "permission_ADMIN_required", describe(refused));
+  const anonymous = await getAccountSessions(host, undefined);
+  check(host, "nor can an anonymous caller", !anonymous.ok && anonymous.status === UNAUTHENTICATED, describe(anonymous));
+  const databaseUrl = (process.env.E2E_DATABASE_URLS || "").split(",")[hostIndex];
+  if (!databaseUrl) { console.log(`(no database URL for ${host}: skipping the admin checks)`); return; }
+  const adminName = `${username}_admin`;
+  const admin = await createAccountTokens(host, adminName);
+  grantAdmin(databaseUrl, adminName);
+  await sleep(1200);
+  const bump = await accessTokenRpc(host, first.refresh.token); // the first account is the most recently active of ours
+  const listed = await getAccountSessions(host, admin.access.token);
+  check(host, "an admin can list every account's sessions", listed.ok && listed.accounts.length >= 3, describe(listed));
+  const names = listed.accounts.map((a) => a.username);
+  check(host, "...most recently active account first", names.indexOf(username) < names.indexOf(adminName) && names.indexOf(adminName) < names.indexOf(`${username}_stranger`), names.slice(0, 6).join());
+  const mine = listed.accounts.find((a) => a.username === username);
+  check(host, "...each with its sessions", mine.sessions.length === 2 && mine.lastActive >= Math.max(...mine.sessions.map((s) => s.lastActive)), JSON.stringify(mine.sessions));
+  const ownAccount = listed.accounts.find((a) => a.username === adminName);
+  check(host, "...marking only the admin's own session as this device", ownAccount.sessions.filter((s) => s.isThisDevice).length === 1 && listed.accounts.flatMap((a) => a.sessions).filter((s) => s.isThisDevice).length === 1);
+  const capped = await getAccountSessions(host, admin.access.token, { limit: 2 });
+  check(host, "a limit caps the list and says there is more", capped.ok && capped.accounts.length === 2 && capped.hasMore, `${capped.accounts.length} accounts, hasMore=${capped.hasMore}`);
+  check(host, "(the bump)", bump.ok);
+}
+
 async function loginThrottling(host, run) {
   const username = `auth_session_${run}`;
   await createAccountTokens(host, username);
@@ -285,6 +327,7 @@ async function badTokens(host) {
     await passwordChange(host, `${run}_${i}_c`);
     await sessionManagement(host, `${run}_${i}_d`);
     await deviceNames(host, `${run}_${i}_f`);
+    await lastActive(host, i, `${run}_${i}_g`);
     await loginThrottling(host, `${run}_${i}_e`);
   }));
   // Separately (they sleep for the refresh token's short lifetime), and in parallel across servers.

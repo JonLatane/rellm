@@ -17,7 +17,7 @@
 // Needs Playwright, like browser_multi_server.cjs.
 // Usage: ELM_URL=http://localhost:1234 HOSTS=127.0.0.2,127.0.0.3 node e2e/browser_auth_session.cjs
 
-const { createAccountTokens, loginTokens, accessTokenRpc, listSessions, setRealName, PASSWORD, decode, text, GRPC_PORT } = require("./grpc_web.cjs");
+const { createAccountTokens, loginTokens, accessTokenRpc, listSessions, setRealName, grantAdmin, PASSWORD, decode, text, GRPC_PORT } = require("./grpc_web.cjs");
 
 const HOST = (process.env.HOSTS || "127.0.0.2,127.0.0.3").split(",")[0];
 const ELM_URL = process.env.ELM_URL || "http://localhost:1234";
@@ -300,7 +300,74 @@ async function openSignedIn(browser, account, tokens, options = {}) {
     await bare.close();
   }
 
-  // 9. Everything fine: nothing needs refreshing, nothing is flagged.
+  // 9. An admin's Admin tab: every account on the server by when it was last active, folded to start with, read-only, and kept current --
+  //    when an account becomes the most recently active, the list reorders and the account *slides* to the top.
+  {
+    const databaseUrl = (process.env.E2E_DATABASE_URLS || "").split(",")[0];
+    if (!databaseUrl) {
+      console.log("(no database URL: skipping the Admin tab)");
+    } else {
+      const adminName = `browser_admin_${run}`;
+      const admin = await createAccountTokens(HOST, adminName);
+      grantAdmin(databaseUrl, adminName);
+      const others = [];
+      for (const n of ["a", "b"]) {
+        others.push({ name: `browser_admin_${n}_${run}`, tokens: await createAccountTokens(HOST, `browser_admin_${n}_${run}`, { deviceName: `Device ${n}` }) });
+        await sleep(1100); // distinct last-active seconds
+      }
+      const who = { userId: text(decode(admin.fields.get(3)[0]), 1), username: adminName };
+      const { context, page } = await openApp(browser, who, { refresh: admin.refresh.token, access: admin.access.token, accessExpiresAtMs: inAnHour });
+      await page.goto(`${ELM_URL}/sessions`);
+      await page.locator(".sessions-tab", { hasText: "Admin" }).waitFor({ timeout: 30000 }).catch(() => {});
+      check("an admin gets Personal and Admin tabs", (await page.locator(".sessions-tab").count()) === 2);
+      check("...and the Personal tab is the one open", (await page.locator(".sessions-tab.selected").textContent()) === "Personal");
+      await page.locator(".sessions-tab", { hasText: "Admin" }).click();
+      await page.locator(".sessions-accounts .sessions-account").nth(2).waitFor({ timeout: 30000 }).catch(() => {});
+      const names = () => page.locator(".sessions-accounts > .flip-animated-item .sessions-account-title .profile-username").allTextContents();
+      const listed = (await names()).filter((n) => n.startsWith("browser_admin_") && n.endsWith(`_${run}`));
+      check("the Admin tab lists every account, most recently active first", listed.join() === [others[1].name, others[0].name, adminName].join(), listed.join());
+      check("...folded to start with", (await page.locator(".sessions-account .expandable-section-content.is-open").count()) === 0);
+      check("...each saying when it was last active", (await page.locator(".sessions-account-title .sessions-last-active").count()) >= 3);
+      await page.locator(".sessions-account-title").first().click();
+      await page.waitForTimeout(500);
+      check("an opened account lists its sessions, read-only, each with when it was last active", (await page.locator(".sessions-account .sessions-row .sessions-last-active").count()) >= 1 && (await page.locator(".sessions-account .sessions-row button").count()) === 0);
+      await page.locator(".sessions-account-title").first().click();
+
+      // The list follows the server: the least recently active account becomes the most, and slides to the top.
+      await page.selectOption(".sessions-interval", "5");
+      const mover = adminName;
+      await page.evaluate((name) => {
+        window.__samples = []; window.__t0 = performance.now();
+        const tick = () => {
+          let top;
+          document.querySelectorAll(".sessions-accounts > .flip-animated-item .sessions-account").forEach((el) => { if (el.querySelector(".profile-username")?.textContent === name) top = el.getBoundingClientRect().top; });
+          window.__samples.push({ t: performance.now() - window.__t0, top });
+          window.__raf = requestAnimationFrame(tick);
+        };
+        tick();
+      }, mover);
+      await sleep(300);
+      const mark = await page.evaluate(() => performance.now() - window.__t0);
+      await sleep(1100);
+      await loginTokens(HOST, adminName, PASSWORD, undefined, { deviceName: "Rellm Tamagui App (Firefox 127 on Linux)" });
+      const movedToTop = await page.waitForFunction((n) => [...document.querySelectorAll(".sessions-accounts > .flip-animated-item .profile-username")].map((e) => e.textContent).filter((t) => t.startsWith("browser_admin_"))[0] === n, mover, { timeout: 30000 }).then(() => true, () => false);
+      await sleep(1200);
+      const samples = await page.evaluate(() => { cancelAnimationFrame(window.__raf); return window.__samples; });
+      check("when an account becomes the most recently active, the list follows the server", movedToTop);
+      const tops = samples.filter((s) => s.top !== undefined);
+      const before = tops.filter((s) => s.t <= mark).map((s) => s.top).pop();
+      const finalTop = tops[tops.length - 1].top;
+      const between = tops.filter((s) => s.t > mark && s.top > Math.min(before, finalTop) + 3 && s.top < Math.max(before, finalTop) - 3);
+      check("...and the account slides to its new place rather than jumping", between.length >= 2, `${before} -> ${finalTop}, ${between.length} frames in between`);
+      check("...its new session shown on opening it", await (async () => {
+        await page.locator(".sessions-account-title", { hasText: adminName }).first().click();
+        return await page.getByText("Rellm Tamagui App (Firefox 127 on Linux)").first().waitFor({ timeout: 15000 }).then(() => true, () => false);
+      })());
+      await context.close();
+    }
+  }
+
+  // 10. Everything fine: nothing needs refreshing, nothing is flagged.
   {
     const { stored, calls } = await openSignedIn(browser, account, { ...good, accessExpiresAtMs: inAnHour });
     check("a good session stays signed in", stored && stored.needsPassword === false && stored.enabled === true);

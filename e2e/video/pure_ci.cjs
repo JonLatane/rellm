@@ -111,6 +111,61 @@ async function prepareServers() {
       await f.tagUser(h, REGULAR);
       await h.pause(2500);
     });
+
+    // ---- Sessions: where each account is signed in, and (for an admin) where everyone is ----
+    await step("Opening Manage Sessions... from the Accounts panel", async () => {
+      await f.openSessions(h);
+    });
+    await step("Each account's sessions: this browser's first, with when they were last active", async () => {
+      await h.waitText("This device");
+      await h.waitText("Last active");
+      await h.pause(3000);
+    });
+    await step("Renaming this browser's session", async () => {
+      const row = h.page.locator(".sessions-account").first().locator(".sessions-row").first();
+      await h.click(row.getByText("Rename", { exact: true }));
+      await h.type(row.locator(".sessions-rename-input"), "Demo browser");
+      await h.click(row.getByText("Save", { exact: true }));
+      await h.waitText("Demo browser");
+      await h.pause(1500);
+    });
+    await step("Folding an account's sessions away, and opening them again", async () => {
+      const title = h.page.locator(".sessions-account-title").first();
+      await h.click(title, { after: 1500 });
+      await h.click(title, { after: 1500 });
+    });
+    await step("Refreshing every 5 seconds, and pausing", async () => {
+      await h.page.selectOption(".sessions-interval", "5");
+      await h.pause(1500);
+      await h.click(".sessions-pause", { after: 1800 });
+      await h.click(".sessions-pause", { after: 1500 });
+    });
+    await step("Another device signs in as the regular user: the page notices, and the session fades in", async () => {
+      const other = await grpc.loginTokens(HOSTS[0], REGULAR, grpc.PASSWORD, undefined, { deviceName: "Rellm Flutter App (iOS 17.5)" });
+      if (!other.ok) throw new Error(`the other device couldn't sign in: ${other.status} ${other.statusMessage}`);
+      await h.waitText("Rellm Flutter App (iOS 17.5)", { timeout: 30000 });
+      await h.pause(2500);
+    });
+    await step("An admin also gets an Admin tab: every account on the server, most recently active first", async () => {
+      await f.sessionsTab(h, "Admin");
+      await h.page.locator(".sessions-accounts .sessions-account").first().waitFor({ timeout: 30000 });
+      await h.pause(3000);
+    });
+    await step("Admin accounts start folded: opening one shows its sessions", async () => {
+      await h.click(h.page.locator(".sessions-account-title").first(), { after: 2500 });
+    });
+    await step("A device signs in as the admin: the account jumps to the top, and its new session slides in", async () => {
+      const names = await f.sessionsAccountNames(h);
+      if (names[0] === ADMIN) throw new Error(`the admin is already first (${names.join(", ")}): nothing would move`);
+      const other = await grpc.loginTokens(HOSTS[0], ADMIN, grpc.PASSWORD, undefined, { deviceName: "Rellm Tamagui App (Firefox 127 on Linux)" });
+      if (!other.ok) throw new Error(`the other device couldn't sign in: ${other.status} ${other.statusMessage}`);
+      await h.waitUntil(async () => (await f.sessionsAccountNames(h))[0] === ADMIN, { timeout: 30000, what: `${ADMIN} to move to the top` });
+      await h.pause(3000);
+    });
+    await step("Back on the Personal tab", async () => {
+      await f.sessionsTab(h, "Personal");
+      await h.pause(2000);
+    });
     await h.say("✅ Pure CI: done", { persist: true });
     await h.pause(2500);
   } finally {

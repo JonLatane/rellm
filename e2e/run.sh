@@ -62,6 +62,8 @@ done
 # A separate scalar: `HOSTS` must not be the array above (bash does not export arrays, so the Node scripts would
 # silently fall back to their default host list).
 export HOSTS="$(IFS=,; echo "${SERVER_HOSTS[*]}")"
+# The servers' databases, comma-separated in the same order (what auth_session.cjs and the videos use to make an admin).
+export E2E_DATABASE_URLS="$(IFS=,; echo "${DATABASE_URLS[*]}")"
 status=0
 
 # Video mode (see the header): record a scenario instead of running the checks below.

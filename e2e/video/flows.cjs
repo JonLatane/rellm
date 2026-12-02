@@ -9,6 +9,23 @@ const EMBLEM = path.resolve(__dirname, "../../docs/rellm_emblem.png");
 /** The start of some Markdown as the page shows it (no `*`/`_` markers, no stray edge whitespace), for `h.waitText`. */
 const plainStart = (markdown, n = 18) => markdown.replace(/[*_`]/g, "").slice(0, n).trim();
 
+// ---- the Sessions page --------------------------------------------------------------------------------------------
+/** Opens /sessions the way a person would: the Accounts panel's "Manage Sessions..." link (which closes the panel on arrival). */
+async function openSessions(h) {
+  await openAccountsPanel(h);
+  await h.click(".accounts-manage-sessions-link");
+  await h.page.waitForURL(/\/sessions$/, { timeout: 20000 });
+  await h.page.locator(".sessions-row").first().waitFor({ timeout: 30000 });
+  await h.pause(2500);
+}
+/** Clicks the Personal/Admin tab named `label` (only an admin has them). */
+async function sessionsTab(h, label) {
+  await h.click(h.page.locator(".sessions-tab", { hasText: label }));
+  await h.pause(1500);
+}
+/** The usernames of the accounts the open Sessions tab lists, top to bottom. */
+const sessionsAccountNames = (h) => h.page.locator(".sessions-accounts > .flip-animated-item .sessions-account-title .profile-username").allTextContents();
+
 // ---- the Accounts panel ----------------------------------------------------------------------------------------
 async function openAccountsPanel(h) {
   if (await h.page.locator(".accounts-menu-toggle.is-open").count() === 0) await h.click(".accounts-menu-toggle");
@@ -348,6 +365,7 @@ async function tagUser(h, username) {
 
 module.exports = {
   PASSWORD, EMBLEM,
+  openSessions, sessionsTab, sessionsAccountNames,
   openAccountsPanel, closeAccountsPanel, addServer, login, createAccount, switchToAccount, accountRow,
   enableMainServerSwitching, tapServer, tourTopNav, browsePosts,
   deleteMyAccount,

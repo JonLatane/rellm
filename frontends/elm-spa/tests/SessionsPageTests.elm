@@ -11,6 +11,20 @@ import Expect
 import Proto.Rellm exposing (RefreshTokenMetadata, defaultRefreshTokenMetadata)
 import Protobuf.Types.Int64 as Int64
 import Test exposing (Test, describe, test)
+import Time
+
+
+activeAt : Int -> Int -> RefreshTokenMetadata
+activeAt id seconds =
+    { defaultRefreshTokenMetadata
+        | id = Int64.fromInts 0 id
+        , lastActiveAt = Just { seconds = Int64.fromInts 0 seconds, nanos = 0 }
+    }
+
+
+thisDevice : RefreshTokenMetadata -> RefreshTokenMetadata
+thisDevice s =
+    { s | isThisDevice = True }
 
 
 session : Int -> Maybe String -> Bool -> RefreshTokenMetadata
@@ -48,6 +62,30 @@ suite =
                         |> Expect.equal [ 2, 1 ]
             , test "copes with nothing" <|
                 \_ -> SessionsPage.orderedSessions [] |> Expect.equal []
+            ]
+        , describe "ordering by activity"
+            [ test "sessionsByActivity puts the most recently active first, whatever the server's order" <|
+                \_ ->
+                    SessionsPage.sessionsByActivity [ activeAt 1 100, activeAt 2 300, activeAt 3 200 ]
+                        |> idsOf
+                        |> Expect.equal [ 2, 3, 1 ]
+            , test "a tie is settled by id, newest first, so the order never flickers between polls" <|
+                \_ ->
+                    SessionsPage.sessionsByActivity [ activeAt 1 100, activeAt 2 100, activeAt 3 100 ]
+                        |> idsOf
+                        |> Expect.equal [ 3, 2, 1 ]
+            , test "orderedSessions puts this device first, then the most recently active" <|
+                \_ ->
+                    SessionsPage.orderedSessions [ activeAt 1 500, thisDevice (activeAt 2 100), activeAt 3 900 ]
+                        |> idsOf
+                        |> Expect.equal [ 2, 3, 1 ]
+            , test "latestActivity is the most recent of an account's sessions" <|
+                \_ ->
+                    SessionsPage.latestActivity [ activeAt 1 100, activeAt 2 300, activeAt 3 200 ]
+                        |> Maybe.map Time.posixToMillis
+                        |> Expect.equal (Just 300000)
+            , test "...and nothing for an account with no sessions" <|
+                \_ -> SessionsPage.latestActivity [] |> Expect.equal Nothing
             ]
         , describe "keepCurrent"
             [ test "drops the cards of accounts that are gone, and of a session that has been replaced" <|
