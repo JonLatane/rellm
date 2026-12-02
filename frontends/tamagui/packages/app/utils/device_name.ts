@@ -53,7 +53,14 @@ function operatingSystemOf(ua: string): string | undefined {
   if (android) return `Android ${android}`;
   if (ua.includes('Android')) return 'Android';
   if (/iPhone|iPad|iPod/.test(ua)) {
+    // From iOS 26 on, WebKit freezes the version in "CPU iPhone OS 18_6 like Mac OS X" at 18_6. Safari numbers itself like iOS from 26
+    // ("Version/27.0" on iOS 27), so it vouches for the real version; any other browser reporting the frozen value could be on any
+    // later iOS, so it gets the bare "iOS".
+    const isSafari = browserOf(ua)?.startsWith('Safari ') ?? false;
+    const safari = isSafari ? versionAfter(ua, 'Version/') : undefined;
+    if (safari && Number(safari) >= 26) return `iOS ${safari}`;
     const ios = versionAfter(ua, 'iPhone OS ') ?? versionAfter(ua, 'CPU OS ');
+    if (!isSafari && /(?:iPhone|CPU) OS 18_6(?!\d)/.test(ua)) return 'iOS';
     return ios ? `iOS ${ios}` : 'iOS';
   }
   if (ua.includes('CrOS')) return 'ChromeOS';
