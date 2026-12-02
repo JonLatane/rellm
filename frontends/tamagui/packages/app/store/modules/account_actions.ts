@@ -4,6 +4,7 @@ import {
   createAsyncThunk
 } from "@reduxjs/toolkit";
 import 'react-native-get-random-values';
+import { currentDeviceName } from "../../utils/current_device_name";
 import { AccountOrServer, RellmAccount, RellmServer, getCredentialClient, getServerClient } from "..";
 export type SkipSelection = { skipSelection?: boolean; }
 export type CreateAccount = RellmServer & CreateAccountRequest & SkipSelection;
@@ -13,7 +14,7 @@ export const createAccount = createAsyncThunk<RellmAccount, CreateAccount>(
     const client = await getServerClient(createAccountRequest);
     const { refreshToken, accessToken, user } = await client.createAccount({
       ...createAccountRequest,
-      deviceName: getDeviceName()
+      deviceName: currentDeviceName()
     });
     // A server may answer with a `verificationChallenge` instead of tokens (SMS/email sign-up is
     // two-phase). This client only supports password sign-up, so that's an unfinished sign-up.
@@ -42,7 +43,7 @@ export const login = createAsyncThunk<RellmAccount, Login>(
         password: loginRequest.password,
         expiresAt: loginRequest.expiresAt,
         userId: loginRequest.userId,
-        deviceName: getDeviceName()
+        deviceName: currentDeviceName()
       }
     });
     if (!user || !refreshToken || !accessToken) {
@@ -56,27 +57,6 @@ export const login = createAsyncThunk<RellmAccount, Login>(
     };
   }
 );
-
-const getDeviceName = () => {
-  let device = "Unknown Device";
-  const ua = {
-    "Generic Linux": /Linux/i,
-    "Android": /Android/i,
-    "BlackBerry": /BlackBerry/i,
-    "Bluebird": /EF500/i,
-    "Chrome OS": /CrOS/i,
-    "Datalogic": /DL-AXIS/i,
-    "Honeywell": /CT50/i,
-    "iPad": /iPad/i,
-    "iPhone": /iPhone/i,
-    "iPod": /iPod/i,
-    "macOS": /Macintosh/i,
-    "Windows": /IEMobile|Windows/i,
-    "Zebra": /TC70|TC55/i,
-  }
-  Object.keys(ua).map(v => navigator.userAgent.match(ua[v]) && (device = v));
-  return device;
-};
 
 export type FederateAccounts = { account1: AccountOrServer, account2: AccountOrServer };
 export const federateAccounts: AsyncThunk<void, FederateAccounts, any> = createAsyncThunk<void, FederateAccounts>(

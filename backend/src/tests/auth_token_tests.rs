@@ -10,8 +10,8 @@ use tonic::{Code, Request, Status};
 
 use crate::auth::{generate_access_token, generate_refresh_and_access_token, get_auth_user_and_session, get_auth_user_id};
 use crate::protos::*;
-use crate::rpcs::access_token;
-use crate::schema::{user_access_tokens, user_refresh_tokens};
+use crate::rpcs::{access_token, login_at};
+use crate::schema::{user_access_tokens, user_refresh_tokens, users};
 use crate::tests::factories::*;
 
 const DAY: Duration = Duration::from_secs(60 * 60 * 24);
@@ -20,7 +20,7 @@ type Conn = crate::db_connection::PgPooledConnection;
 
 /// A refresh token for `user_id` expiring at `expires_at` (`None` = never), and its access token.
 fn login(conn: &mut Conn, user_id: i64, expires_at: Option<SystemTime>) -> RefreshTokenResponse {
-    generate_refresh_and_access_token(user_id, conn, &expires_at.map(Into::into))
+    generate_refresh_and_access_token(user_id, conn, &expires_at.map(Into::into), None)
 }
 
 /// Backdates a refresh token's expiry (`generate_refresh_and_access_token` won't mint one that
@@ -37,6 +37,7 @@ fn refresh(conn: &mut Conn, refresh_token: &str) -> Result<AccessTokenResponse, 
         AccessTokenRequest {
             refresh_token: refresh_token.to_string(),
             expires_at: None,
+            device_name: None,
         },
         conn,
     )
@@ -309,6 +310,404 @@ fn reset(
 }
 
 /// A fresh random password for each use -- never a literal (see `sms_email_auth_tests::test_password`).
+fn rename_session(
+    conn: &mut Conn,
+    user: &crate::models::User,
+    session: Option<i64>,
+    id: Option<i64>,
+    device_name: &str,
+) -> Result<RefreshTokenMetadata, Status> {
+    crate::rpcs::update_refresh_token(
+        UpdateRefreshTokenRequest { id: id.map(|id| id as u64), device_name: device_name.to_string() },
+        user,
+        session,
+        conn,
+    )
+}
+
+fn listed_device_name(conn: &mut Conn, user: &crate::models::User, id: i64) -> Option<String> {
+    crate::rpcs::get_current_user_refresh_tokens((), user, None, conn)
+        .unwrap()
+        .refresh_tokens
+        .into_iter()
+        .find(|t| t.id == id as u64)
+        .unwrap()
+        .device_name
+}
+
+#[test]
+fn a_login_records_the_device_it_names_and_leaves_an_unnamed_one_unnamed() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let user = create_user(conn, "login_device_name");
+        let password = uuid::Uuid::new_v4().simple().to_string();
+        diesel::update(users::table.find(user.id))
+            .set((users::password_salted_hash.eq(bcrypt::hash(&password, 4).unwrap()), users::has_password.eq(true)))
+            .execute(conn)
+            .unwrap();
+        let sign_in = |conn: &mut Conn, device_name: Option<&str>| {
+            login_at(
+                None,
+                LoginRequest {
+                    request: Some(login_request::Request::UsernamePassword(UsernamePasswordLoginRequest {
+                        username: "login_device_name".to_string(),
+                        password: password.clone(),
+                        expires_at: None,
+                        device_name: device_name.map(str::to_string),
+                        user_id: None,
+                    })),
+                },
+                conn,
+            )
+            .unwrap()
+        };
+        let named = sign_in(conn, Some("  Rellm Tamagui App \u{202E}on Chrome "));
+        let unnamed = sign_in(conn, None);
+        let long = sign_in(conn, Some(&"x".repeat(500)));
+
+        let device_name_of = |conn: &mut Conn, response: &RefreshTokenResponse| {
+            let token = &response.refresh_token.as_ref().unwrap().token;
+            user_refresh_tokens::table
+                .filter(user_refresh_tokens::token.eq(token))
+                .filter(user_refresh_tokens::user_id.eq(user.id))
+                .select(user_refresh_tokens::device_name)
+                .first::<Option<String>>(conn)
+                .unwrap()
+        };
+        assert_eq!(device_name_of(conn, &named).as_deref(), Some("Rellm Tamagui App on Chrome"));
+        assert_eq!(device_name_of(conn, &unnamed), None);
+        assert_eq!(device_name_of(conn, &long).unwrap().chars().count(), 100, "cut to length, not refused");
+        Ok(())
+    });
+}
+
+#[test]
+fn an_account_created_with_a_device_name_records_it() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let user = create_user(conn, "create_account_device");
+        let tokens = generate_refresh_and_access_token(user.id, conn, &None, Some("Rellm Flutter App on Android"));
+        let id = refresh_token_id(conn, &tokens.refresh_token.as_ref().unwrap().token);
+        assert_eq!(listed_device_name(conn, &user, id).as_deref(), Some("Rellm Flutter App on Android"));
+        Ok(())
+    });
+}
+
+#[test]
+fn the_current_session_is_renamed_by_default_and_the_list_shows_it() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let user = create_user(conn, "rename_self");
+        let here = login(conn, user.id, None);
+        let elsewhere = login(conn, user.id, None);
+        let here_id = refresh_token_id(conn, &here.refresh_token.as_ref().unwrap().token);
+        let elsewhere_id = refresh_token_id(conn, &elsewhere.refresh_token.as_ref().unwrap().token);
+
+        let renamed = rename_session(conn, &user, Some(here_id), None, "  Kitchen laptop ").unwrap();
+        assert_eq!((renamed.id, renamed.is_this_device), (here_id as u64, true));
+        assert_eq!(renamed.device_name.as_deref(), Some("Kitchen laptop"));
+        assert_eq!(listed_device_name(conn, &user, here_id).as_deref(), Some("Kitchen laptop"));
+        assert_eq!(listed_device_name(conn, &user, elsewhere_id), None, "no other session is touched");
+
+        // An empty name clears it again.
+        assert_eq!(rename_session(conn, &user, Some(here_id), None, "   ").unwrap().device_name, None);
+        assert_eq!(listed_device_name(conn, &user, here_id), None);
+        Ok(())
+    });
+}
+
+/// `AccessToken` as a client that now says what device it is.
+fn refresh_as(conn: &mut Conn, refresh_token: &str, device_name: Option<&str>) -> Result<AccessTokenResponse, Status> {
+    access_token(
+        AccessTokenRequest {
+            refresh_token: refresh_token.to_string(),
+            expires_at: None,
+            device_name: device_name.map(str::to_string),
+        },
+        conn,
+    )
+}
+
+#[test]
+fn getting_an_access_token_keeps_the_device_name_current() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let user = create_user(conn, "refresh_names_device");
+        let tokens = generate_refresh_and_access_token(user.id, conn, &None, Some("Safari 17 on iOS 17"));
+        let refresh_token = tokens.refresh_token.as_ref().unwrap().token.clone();
+        let id = refresh_token_id(conn, &refresh_token);
+
+        // The device updated: the next refresh says so, and the session's name follows.
+        refresh_as(conn, &refresh_token, Some("Safari 18 on iOS 18"))?;
+        assert_eq!(listed_device_name(conn, &user, id).as_deref(), Some("Safari 18 on iOS 18"));
+        // Saying the same thing again, or nothing at all, changes nothing -- a client that can't say never un-names its session.
+        refresh_as(conn, &refresh_token, Some("Safari 18 on iOS 18"))?;
+        refresh_as(conn, &refresh_token, None)?;
+        refresh_as(conn, &refresh_token, Some("   "))?;
+        assert_eq!(listed_device_name(conn, &user, id).as_deref(), Some("Safari 18 on iOS 18"));
+        // A session that started with no name is named by the first refresh that has one.
+        let unnamed = generate_refresh_and_access_token(user.id, conn, &None, None);
+        let unnamed_id = refresh_token_id(conn, &unnamed.refresh_token.as_ref().unwrap().token);
+        assert_eq!(listed_device_name(conn, &user, unnamed_id), None);
+        refresh_as(conn, &unnamed.refresh_token.as_ref().unwrap().token, Some("  Firefox 128 on Linux "))?;
+        assert_eq!(listed_device_name(conn, &user, unnamed_id).as_deref(), Some("Firefox 128 on Linux"));
+        Ok(())
+    });
+}
+
+#[test]
+fn a_name_the_user_chose_is_not_overwritten_by_a_refresh() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let user = create_user(conn, "refresh_keeps_chosen_name");
+        let tokens = generate_refresh_and_access_token(user.id, conn, &None, Some("Safari 17 on iOS 17"));
+        let refresh_token = tokens.refresh_token.as_ref().unwrap().token.clone();
+        let id = refresh_token_id(conn, &refresh_token);
+
+        rename_session(conn, &user, Some(id), None, "Jon's phone")?;
+        refresh_as(conn, &refresh_token, Some("Safari 18 on iOS 18"))?;
+        assert_eq!(listed_device_name(conn, &user, id).as_deref(), Some("Jon's phone"));
+
+        // Clearing the name is a choice too: the session stays unnamed rather than being named again.
+        rename_session(conn, &user, Some(id), None, "")?;
+        refresh_as(conn, &refresh_token, Some("Safari 18 on iOS 18"))?;
+        assert_eq!(listed_device_name(conn, &user, id), None);
+
+        // Only that session: another of the same user's still follows its device.
+        let other = generate_refresh_and_access_token(user.id, conn, &None, Some("Chrome 126 on Windows"));
+        let other_id = refresh_token_id(conn, &other.refresh_token.as_ref().unwrap().token);
+        refresh_as(conn, &other.refresh_token.as_ref().unwrap().token, Some("Chrome 127 on Windows"))?;
+        assert_eq!(listed_device_name(conn, &user, other_id).as_deref(), Some("Chrome 127 on Windows"));
+        Ok(())
+    });
+}
+
+#[test]
+fn a_refresh_that_is_refused_changes_no_name() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let user = create_user(conn, "refresh_refused_names_nothing");
+        let tokens = generate_refresh_and_access_token(user.id, conn, &None, Some("Before"));
+        let refresh_token = tokens.refresh_token.as_ref().unwrap().token.clone();
+        let id = refresh_token_id(conn, &refresh_token);
+        set_refresh_expiry(conn, &refresh_token, Some(SystemTime::now() - Duration::from_secs(5)));
+
+        assert_eq!(refresh_as(conn, &refresh_token, Some("After")).unwrap_err().message(), "not_authorized");
+        let name: Option<String> = user_refresh_tokens::table.find(id).select(user_refresh_tokens::device_name).first(conn).unwrap();
+        assert_eq!(name.as_deref(), Some("Before"), "an expired token can't be used to rename its session");
+        Ok(())
+    });
+}
+
+fn set_last_active(conn: &mut Conn, token: &str, at: SystemTime) {
+    diesel::update(user_refresh_tokens::table.filter(user_refresh_tokens::token.eq(token)))
+        .set(user_refresh_tokens::last_active_at.eq(at))
+        .execute(conn)
+        .unwrap();
+}
+
+fn last_active(conn: &mut Conn, user: &crate::models::User, id: i64) -> SystemTime {
+    let session = crate::rpcs::get_current_user_refresh_tokens((), user, None, conn)
+        .unwrap()
+        .refresh_tokens
+        .into_iter()
+        .find(|t| t.id == id as u64)
+        .unwrap();
+    SystemTime::try_from(session.last_active_at.expect("every session has a last active time")).unwrap()
+}
+
+#[test]
+fn a_session_is_active_when_an_access_token_is_minted_for_it() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let user = create_user(conn, "last_active_minted");
+        let tokens = login(conn, user.id, None);
+        let refresh_token = tokens.refresh_token.as_ref().unwrap().token.clone();
+        let id = refresh_token_id(conn, &refresh_token);
+        let a_day_ago = SystemTime::now() - DAY;
+        set_last_active(conn, &refresh_token, a_day_ago);
+        let before = last_active(conn, &user, id);
+        assert!(a_day_ago.duration_since(before).unwrap_or_default() < Duration::from_secs(1) && before <= a_day_ago + Duration::from_secs(1));
+
+        refresh(conn, &refresh_token)?;
+        let after = last_active(conn, &user, id);
+        assert!(after > SystemTime::now() - Duration::from_secs(60), "refreshing the session made it active now");
+        Ok(())
+    });
+}
+
+#[test]
+fn a_new_session_is_active_from_the_moment_it_signs_in() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let user = create_user(conn, "last_active_new");
+        let tokens = login(conn, user.id, None);
+        let id = refresh_token_id(conn, &tokens.refresh_token.as_ref().unwrap().token);
+        let listed = crate::rpcs::get_current_user_refresh_tokens((), &user, Some(id), conn).unwrap().refresh_tokens;
+        let session = &listed[0];
+        let (created, active) = (SystemTime::try_from(session.created_at.clone().unwrap()).unwrap(), SystemTime::try_from(session.last_active_at.clone().unwrap()).unwrap());
+        assert!(active >= created - Duration::from_secs(1), "{created:?} vs {active:?}");
+        assert!(active <= SystemTime::now() + Duration::from_secs(1));
+        Ok(())
+    });
+}
+
+#[test]
+fn the_sessions_list_is_most_recently_active_first() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let user = create_user(conn, "list_by_activity");
+        let oldest = login(conn, user.id, None);
+        let newest = login(conn, user.id, None);
+        let middle = login(conn, user.id, None);
+        let now = SystemTime::now();
+        set_last_active(conn, &oldest.refresh_token.as_ref().unwrap().token, now - DAY * 3);
+        set_last_active(conn, &middle.refresh_token.as_ref().unwrap().token, now - DAY);
+        set_last_active(conn, &newest.refresh_token.as_ref().unwrap().token, now - Duration::from_secs(60));
+        let ids: Vec<u64> = crate::rpcs::get_current_user_refresh_tokens((), &user, None, conn).unwrap().refresh_tokens.iter().map(|t| t.id).collect();
+        let expected: Vec<u64> = [&newest, &middle, &oldest].iter().map(|t| refresh_token_id(conn, &t.refresh_token.as_ref().unwrap().token) as u64).collect();
+        assert_eq!(ids, expected);
+        Ok(())
+    });
+}
+
+fn account_sessions(conn: &mut Conn, admin: &crate::models::User, session: Option<i64>, limit: Option<u32>) -> Result<GetAccountSessionsResponse, Status> {
+    crate::rpcs::get_account_sessions(GetAccountSessionsRequest { limit }, admin, session, conn)
+}
+
+#[test]
+fn only_an_admin_can_list_every_accounts_sessions() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let user = create_user(conn, "list_all_not_admin");
+        let tokens = login(conn, user.id, None);
+        let id = refresh_token_id(conn, &tokens.refresh_token.as_ref().unwrap().token);
+        let error = account_sessions(conn, &user, Some(id), None).unwrap_err();
+        assert_eq!((error.code(), error.message()), (Code::InvalidArgument, "permission_ADMIN_required"));
+        Ok(())
+    });
+}
+
+#[test]
+fn an_admin_sees_every_account_with_sessions_most_recently_active_first() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let admin = create_user(conn, "list_all_admin");
+        let admin = grant_permissions(conn, &admin, vec![Permission::Admin]);
+        let quiet = create_user(conn, "list_all_quiet");
+        let busy = create_user(conn, "list_all_busy");
+        let _never_signed_in = create_user(conn, "list_all_never");
+        // (Specs share the database and a few commit real rows, so everything here is made the most recently active there is, and
+        // only this spec's own accounts are looked at.)
+        let now = SystemTime::now() + DAY * 3650;
+
+        let admin_session = login(conn, admin.id, None);
+        let quiet_old = login(conn, quiet.id, None);
+        let quiet_new = login(conn, quiet.id, None);
+        let busy_session = login(conn, busy.id, None);
+        let expired = login(conn, busy.id, Some(SystemTime::now() + DAY));
+        set_refresh_expiry(conn, &expired.refresh_token.as_ref().unwrap().token, Some(SystemTime::now() - Duration::from_secs(5)));
+        // Pin down when everyone was last active (everything above was minted just now).
+        set_last_active(conn, &admin_session.refresh_token.as_ref().unwrap().token, now - Duration::from_secs(10));
+        set_last_active(conn, &busy_session.refresh_token.as_ref().unwrap().token, now - Duration::from_secs(2 * 60));
+        set_last_active(conn, &quiet_new.refresh_token.as_ref().unwrap().token, now - DAY);
+        set_last_active(conn, &quiet_old.refresh_token.as_ref().unwrap().token, now - DAY * 9);
+        let admin_session_id = refresh_token_id(conn, &admin_session.refresh_token.as_ref().unwrap().token);
+
+        let response = account_sessions(conn, &admin, Some(admin_session_id), None)?;
+        let names: Vec<_> = response.accounts.iter().filter_map(|a| a.user.as_ref().unwrap().username.clone()).filter(|n| n.starts_with("list_all_")).collect();
+        assert_eq!(names, vec!["list_all_admin", "list_all_busy", "list_all_quiet"], "never-signed-in and expired-only accounts have nothing to list");
+
+        let quiet_listing = &response.accounts[2];
+        assert_eq!(quiet_listing.sessions.len(), 2);
+        assert!(quiet_listing.sessions[0].last_active_at.as_ref().unwrap().seconds > quiet_listing.sessions[1].last_active_at.as_ref().unwrap().seconds, "an account's sessions are most recently active first");
+        assert_eq!(quiet_listing.last_active_at, quiet_listing.sessions[0].last_active_at, "an account is as active as its most recently active session");
+        assert_eq!(response.accounts[1].sessions.len(), 1, "an expired session isn't listed");
+        // The admin's own session is marked; no one else's is.
+        let marked: Vec<u64> = response.accounts.iter().flat_map(|a| a.sessions.iter().filter(|s| s.is_this_device).map(|s| s.id)).collect();
+        assert_eq!(marked, vec![admin_session_id as u64]);
+        // Everything an admin needs to show an account.
+        let author = response.accounts[1].user.as_ref().unwrap();
+        assert_eq!(author.real_name.as_deref(), Some("list_all_busy"));
+        assert!(!author.user_id.is_empty());
+        Ok(())
+    });
+}
+
+#[test]
+fn listing_every_accounts_sessions_is_capped_and_says_when_it_left_some_out() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let admin = create_user(conn, "list_cap_admin");
+        let admin = grant_permissions(conn, &admin, vec![Permission::Admin]);
+        let now = SystemTime::now() + DAY * 3650; // (see the spec above)
+        for (i, name) in ["list_cap_a", "list_cap_b", "list_cap_c"].iter().enumerate() {
+            let user = create_user(conn, name);
+            let tokens = login(conn, user.id, None);
+            set_last_active(conn, &tokens.refresh_token.as_ref().unwrap().token, now - Duration::from_secs(60 * (i as u64 + 1)));
+        }
+        let own = login(conn, admin.id, None);
+        set_last_active(conn, &own.refresh_token.as_ref().unwrap().token, now);
+        let own_id = refresh_token_id(conn, &own.refresh_token.as_ref().unwrap().token);
+        let two = account_sessions(conn, &admin, Some(own_id), Some(2))?;
+        let names: Vec<_> = two.accounts.iter().map(|a| a.user.as_ref().unwrap().username.clone().unwrap()).collect();
+        assert_eq!(names, vec!["list_cap_admin", "list_cap_a"]);
+        assert!(two.has_more);
+        let all = account_sessions(conn, &admin, Some(own_id), Some(500))?;
+        assert!(all.accounts.len() >= 4);
+        assert_eq!(all.has_more, false);
+        // A limit of 0 isn't "none": at least one account is returned.
+        assert_eq!(account_sessions(conn, &admin, Some(own_id), Some(0))?.accounts.len(), 1);
+        Ok(())
+    });
+}
+
+#[test]
+fn another_session_can_be_renamed_by_id_but_only_your_own() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let user = create_user(conn, "rename_by_id");
+        let stranger = create_user(conn, "rename_by_id_stranger");
+        let here = login(conn, user.id, None);
+        let target = login(conn, user.id, None);
+        let theirs = login(conn, stranger.id, None);
+        let expired = login(conn, user.id, Some(SystemTime::now() + DAY));
+        set_refresh_expiry(conn, &expired.refresh_token.as_ref().unwrap().token, Some(SystemTime::now() - Duration::from_secs(5)));
+        let here_id = refresh_token_id(conn, &here.refresh_token.as_ref().unwrap().token);
+        let target_id = refresh_token_id(conn, &target.refresh_token.as_ref().unwrap().token);
+        let theirs_id = refresh_token_id(conn, &theirs.refresh_token.as_ref().unwrap().token);
+        let expired_id = refresh_token_id(conn, &expired.refresh_token.as_ref().unwrap().token);
+
+        let renamed = rename_session(conn, &user, Some(here_id), Some(target_id), "Old tablet").unwrap();
+        assert_eq!((renamed.id, renamed.is_this_device), (target_id as u64, false));
+        assert_eq!(listed_device_name(conn, &user, target_id).as_deref(), Some("Old tablet"));
+
+        for id in [theirs_id, expired_id, i64::MAX] {
+            let error = rename_session(conn, &user, Some(here_id), Some(id), "Mine now").unwrap_err();
+            assert_eq!((error.code(), error.message()), (Code::NotFound, "refresh_token_not_found"), "id {id}");
+        }
+        assert_eq!(listed_device_name(conn, &stranger, theirs_id), None, "a stranger's session is untouched");
+        Ok(())
+    });
+}
+
+#[test]
+fn a_rename_that_is_too_long_is_refused_and_changes_nothing() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let user = create_user(conn, "rename_too_long");
+        let here = login(conn, user.id, None);
+        let here_id = refresh_token_id(conn, &here.refresh_token.as_ref().unwrap().token);
+        rename_session(conn, &user, Some(here_id), None, "Before").unwrap();
+
+        let error = rename_session(conn, &user, Some(here_id), None, &"x".repeat(101)).unwrap_err();
+        assert_eq!((error.code(), error.message()), (Code::InvalidArgument, "device_name_too_long_max_100"));
+        assert_eq!(listed_device_name(conn, &user, here_id).as_deref(), Some("Before"));
+        assert!(rename_session(conn, &user, Some(here_id), None, &"x".repeat(100)).is_ok());
+        Ok(())
+    });
+}
+
 fn new_password() -> String {
     uuid::Uuid::new_v4().simple().to_string()
 }

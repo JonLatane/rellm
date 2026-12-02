@@ -63,7 +63,7 @@ type alias Model =
 
 type Msg
     = GotDecryptResult Encode.Value
-    | GotSignInResult RellmAccountAuthTokens (Result Grpc.Error (Maybe User))
+    | GotSignInResult (Result Grpc.Error (Maybe ( User, RellmAccountAuthTokens )))
     | SharedMsg Shared.Msg
 
 
@@ -107,7 +107,7 @@ update shared req msg model =
                         Ok tokens ->
                             ( { model | status = SigningIn }
                             , RellmAccounts.resolveFederatedRellmAccountTokens (RellmServers.isSecure req) shared.accounts.servers tokens
-                                |> Task.attempt (GotSignInResult tokens)
+                                |> Task.attempt GotSignInResult
                                 |> Effect.fromCmd
                             )
 
@@ -117,10 +117,10 @@ update shared req msg model =
                 Err err ->
                     ( { model | status = DecryptFailed err }, Effect.none )
 
-        GotSignInResult _ (Ok Nothing) ->
+        GotSignInResult (Ok Nothing) ->
             ( { model | status = SignInFailed "that server hasn't enabled federated sign-in to unsecure localhost." }, Effect.none )
 
-        GotSignInResult tokens (Ok (Just user)) ->
+        GotSignInResult (Ok (Just ( user, tokens ))) ->
             let
                 account : RellmAccount
                 account =
@@ -157,7 +157,7 @@ update shared req msg model =
                 ]
             )
 
-        GotSignInResult _ (Err err) ->
+        GotSignInResult (Err err) ->
             ( { model | status = SignInFailed (AccountsPanel.grpcErrorToString err) }, Effect.none )
 
         SharedMsg subMsg ->

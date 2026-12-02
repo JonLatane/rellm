@@ -1,3 +1,5 @@
+export * from './current_device_name';
+export * from './device_name';
 export * from './media_size_utils';
 export * from './moderation_utils';
 export * from './permission_utils';

@@ -27,11 +27,13 @@ macro_rules! generate_token {
     }};
 }
 
-/// Generate and store a refresh token and access token for the given user.
+/// Generate and store a refresh token and access token for the given user. `device_name` is what the session is called in the
+/// user's list of sessions (cleaned and cut to length here, see `logic::device_names`).
 pub fn generate_refresh_and_access_token(
     user_id: i64,
     conn: &mut PgPooledConnection,
     expires_at: &Option<Timestamp>,
+    device_name: Option<&str>,
 ) -> RefreshTokenResponse {
     let refresh_token = generate_token!(512);
 
@@ -46,6 +48,8 @@ pub fn generate_refresh_and_access_token(
                 user_refresh_tokens::user_id.eq(user_id),
                 user_refresh_tokens::token.eq(refresh_token.to_owned()),
                 user_refresh_tokens::expires_at.eq(requested_expiration),
+                user_refresh_tokens::device_name
+                    .eq(device_name.and_then(crate::logic::device_names::clamp_device_name)),
                 // Stamped here, from the process clock at the moment of insertion, rather than left to the column's
                 // `DEFAULT now()` -- which is the start of the enclosing *transaction*. A sign-up verifies the contact it
                 // was given and then creates this session, so the session must be stamped after the verification: that
@@ -89,6 +93,12 @@ pub fn generate_access_token(
         ))
         .returning(user_access_tokens::expires_at)
         .get_result::<SystemTime>(conn)
+        .unwrap();
+    // The session is active as of now: what `/sessions` shows as when it was last used. (On the refresh token, not read back from the
+    // access tokens, which are swept once expired.)
+    update(user_refresh_tokens::user_refresh_tokens.find(refresh_token_id))
+        .set(user_refresh_tokens::last_active_at.eq(SystemTime::now()))
+        .execute(conn)
         .unwrap();
     log::info!(
         "Generated access token for refresh_token_id={}, expires_at={:#?}",

@@ -833,7 +833,7 @@ jobs:
   # Only on main and on the branch that introduced them, so a PR's videos can be reviewed before merging.
   e2e_videos:
     name: "E2E Video: ${{ matrix.title }} (${{ matrix.viewport }}, ${{ matrix.theme }})"
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/claude/awesome-maxwell-5wc7z5' || github.head_ref == 'claude/awesome-maxwell-5wc7z5'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/claude/awesome-maxwell-5wc7z5' || github.head_ref == 'claude/awesome-maxwell-5wc7z5' || github.ref == 'refs/heads/claude/charming-keller-fh3cu9' || github.head_ref == 'claude/charming-keller-fh3cu9'
     runs-on: ubuntu-26.04
     continue-on-error: ${{ matrix.best_effort }}
     needs:
@@ -944,7 +944,7 @@ jobs:
   # branch so the PR description can embed them -- artifacts can't be embedded) and the final PR description update.
   e2e_video_report:
     name: "E2E Videos: PR report"
-    if: always() && github.event_name == 'pull_request' && github.head_ref == 'claude/awesome-maxwell-5wc7z5'
+    if: always() && github.event_name == 'pull_request' && (github.head_ref == 'claude/awesome-maxwell-5wc7z5' || github.head_ref == 'claude/charming-keller-fh3cu9')
     runs-on: ubuntu-26.04
     needs:
       - e2e_videos

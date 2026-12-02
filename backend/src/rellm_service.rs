@@ -49,14 +49,22 @@ fn rpc_outcome<T>(result: &Result<T, Status>) -> String {
     }
 }
 
-macro_rules! auth_rpc {
-    ($self: expr, $rpc:expr, $request:expr) => {{
+/// The macro for `Login`/`CreateAccount`/`AccessToken` -- the RPCs that need no authentication -- which first gives a request that
+/// names no device one described from the request's `User-Agent` -- and `Origin`, when that isn't this server's own frontend (`logic::device_names`):
+/// what the Elm SPA's sign-ins are named by.
+/// `$fill` is that module's function for the request's type.
+macro_rules! auth_rpc_naming_device {
+    ($self: expr, $rpc:expr, $fill:expr, $request:expr) => {{
         let mut conn = get_connection(&$self.pool)?;
         log::info!(
             "Auth RPC called: {} (request/result hidden)",
             stringify!($rpc)
         );
-        $rpc($request.into_inner(), &mut conn).map(Response::new)
+        let user_agent = crate::logic::device_names::user_agent(&$request);
+        let via_host = crate::logic::device_names::request_via_host(&$request, &mut conn);
+        let mut inner = $request.into_inner();
+        $fill(&mut inner, user_agent.as_deref(), via_host.as_deref());
+        $rpc(inner, &mut conn).map(Response::new)
     }};
 }
 
@@ -307,21 +315,36 @@ impl Rellm for RellmService {
         &self,
         request: Request<CreateAccountRequest>,
     ) -> Result<Response<RefreshTokenResponse>, Status> {
-        auth_rpc!(self, rpcs::create_account, request)
+        auth_rpc_naming_device!(
+            self,
+            rpcs::create_account,
+            crate::logic::device_names::default_create_account_device_name,
+            request
+        )
     }
 
     async fn login(
         &self,
         request: Request<LoginRequest>,
     ) -> Result<Response<RefreshTokenResponse>, Status> {
-        auth_rpc!(self, rpcs::login, request)
+        auth_rpc_naming_device!(
+            self,
+            rpcs::login,
+            crate::logic::device_names::default_login_device_name,
+            request
+        )
     }
 
     async fn access_token(
         &self,
         request: Request<AccessTokenRequest>,
     ) -> Result<Response<AccessTokenResponse>, Status> {
-        auth_rpc!(self, rpcs::access_token, request)
+        auth_rpc_naming_device!(
+            self,
+            rpcs::access_token,
+            crate::logic::device_names::default_access_token_device_name,
+            request
+        )
     }
 
     async fn reset_password(
@@ -343,6 +366,20 @@ impl Rellm for RellmService {
         request: Request<DeleteRefreshTokenRequest>,
     ) -> Result<Response<()>, Status> {
         session_rpc!(self, rpcs::delete_refresh_token, request)
+    }
+
+    async fn get_account_sessions(
+        &self,
+        request: Request<GetAccountSessionsRequest>,
+    ) -> Result<Response<GetAccountSessionsResponse>, Status> {
+        session_rpc!(self, rpcs::get_account_sessions, request)
+    }
+
+    async fn update_refresh_token(
+        &self,
+        request: Request<UpdateRefreshTokenRequest>,
+    ) -> Result<Response<RefreshTokenMetadata>, Status> {
+        session_rpc!(self, rpcs::update_refresh_token, request)
     }
 
     async fn get_current_user(&self, request: Request<()>) -> Result<Response<User>, Status> {

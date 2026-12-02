@@ -4,6 +4,7 @@ import '../generated/authentication.pb.dart';
 import '../generated/google/protobuf/empty.pb.dart';
 // import '../generated/posts.pb.dart';
 import '../generated/users.pb.dart';
+import '../my_platform.dart';
 import 'rellm_account.dart';
 import 'rellm_clients.dart';
 import 'server_errors.dart';
@@ -70,8 +71,10 @@ extension RellmAccountOperations on RellmAccount {
     ExpirableToken? newRefreshToken;
     try {
       final client = await getClient(showMessage: showMessage);
-      final response = await client?.accessToken(
-          AccessTokenRequest()..refreshToken = authorizationToken);
+      // Says what device this is now, so the session's name follows it (a browser update, say) until the user renames it.
+      final response = await client?.accessToken(AccessTokenRequest()
+        ..refreshToken = authorizationToken
+        ..deviceName = MyPlatform.deviceName);
       newAccessToken = response?.accessToken;
       if (response != null && response.hasRefreshToken()) {
         newRefreshToken = response.refreshToken;

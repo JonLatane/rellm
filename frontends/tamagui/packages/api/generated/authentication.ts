@@ -7,6 +7,7 @@
 /* eslint-disable */
 import { BinaryReader, BinaryWriter } from "@bufbuild/protobuf/wire";
 import { Timestamp } from "./google/protobuf/timestamp";
+import { Author } from "./media";
 import { ContactMethod, User } from "./users";
 
 export const protobufPackage = "rellm";
@@ -58,7 +59,11 @@ export interface CreateAccountRequest {
   expiresAt?:
     | string
     | undefined;
-  /** (Not yet implemented.) The name of the device being used to create the account. */
+  /**
+   * The name of the device being used to create the account, shown in the user's list of sessions
+   * (`GetCurrentUserRefreshTokens`) and renameable there (`UpdateRefreshToken`). See `RefreshTokenMetadata.device_name` for
+   * the rules; if unset, the server describes the device from the request's `User-Agent` (e.g. "Firefox 127 on Android 14").
+   */
   deviceName?:
     | string
     | undefined;
@@ -112,7 +117,11 @@ export interface UsernamePasswordLoginRequest {
   expiresAt?:
     | string
     | undefined;
-  /** (Not yet implemented.) The name of the device being used to login. */
+  /**
+   * The name of the device being used to login, shown in the user's list of sessions (`GetCurrentUserRefreshTokens`) and
+   * renameable there (`UpdateRefreshToken`). See `RefreshTokenMetadata.device_name` for the rules; if unset, the server
+   * describes the device from the request's `User-Agent` (e.g. "Firefox 127 on Android 14").
+   */
   deviceName?:
     | string
     | undefined;
@@ -138,7 +147,11 @@ export interface SMSLoginRequest {
   expiresAt?:
     | string
     | undefined;
-  /** (Not yet implemented.) The name of the device being used to login. */
+  /**
+   * The name of the device being used to login, shown in the user's list of sessions (`GetCurrentUserRefreshTokens`) and
+   * renameable there (`UpdateRefreshToken`). See `RefreshTokenMetadata.device_name` for the rules; if unset, the server
+   * describes the device from the request's `User-Agent` (e.g. "Firefox 127 on Android 14").
+   */
   deviceName?:
     | string
     | undefined;
@@ -181,7 +194,11 @@ export interface EmailLoginRequest {
   expiresAt?:
     | string
     | undefined;
-  /** (Not yet implemented.) The name of the device being used to login. */
+  /**
+   * The name of the device being used to login, shown in the user's list of sessions (`GetCurrentUserRefreshTokens`) and
+   * renameable there (`UpdateRefreshToken`). See `RefreshTokenMetadata.device_name` for the rules; if unset, the server
+   * describes the device from the request's `User-Agent` (e.g. "Firefox 127 on Android 14").
+   */
   deviceName?:
     | string
     | undefined;
@@ -286,7 +303,16 @@ export interface AccessTokenRequest {
   /** The refresh token to use to request a new access token. */
   refreshToken: string;
   /** Optional *requested* expiration time for the token. Server may ignore this. */
-  expiresAt?: string | undefined;
+  expiresAt?:
+    | string
+    | undefined;
+  /**
+   * The name of the device now using this refresh token, so the session's name follows its device (e.g. a browser or OS that has
+   * updated): recorded, replacing the session's current `RefreshTokenMetadata.device_name`, unless the user has renamed the session
+   * themself (`UpdateRefreshToken`). See `RefreshTokenMetadata.device_name` for the rules. If unset, the server describes the device from
+   * the request's `User-Agent`, as for a login; if that says nothing either, the current name is left as it is.
+   */
+  deviceName?: string | undefined;
 }
 
 /** Returned when requesting access tokens. */
@@ -350,7 +376,13 @@ export interface RefreshTokenMetadata {
   expiresAt?:
     | string
     | undefined;
-  /** The device name the refresh token is on. User-updateable. */
+  /**
+   * The device name the refresh token is on. Set when signing in (`device_name` on `CreateAccountRequest`/the login
+   * requests, or else derived from the request's `User-Agent`), kept current by `AccessToken` (which takes a `device_name` too)
+   * until the user renames the session (`UpdateRefreshToken`), after which it stays as they set it. Unset if the
+   * server could make nothing of the request or the user cleared it. At most 100 characters, with surrounding whitespace
+   * and control characters removed.
+   */
   deviceName?:
     | string
     | undefined;
@@ -361,7 +393,15 @@ export interface RefreshTokenMetadata {
   isThisDevice: boolean;
   thirdParty: boolean;
   /** When the refresh token was created, i.e. when this device signed in. */
-  createdAt?: string | undefined;
+  createdAt?:
+    | string
+    | undefined;
+  /**
+   * When the session was last active: the last time an access token was minted from its refresh token (a signed-in client does
+   * so whenever its short-lived access token runs out, so this is accurate to roughly the access token's own lifetime, 15
+   * minutes). Equals `created_at` for a session that has only ever had its sign-in's access token.
+   */
+  lastActiveAt?: string | undefined;
 }
 
 /** Request to sign out of one session, or of every other one. */
@@ -378,6 +418,53 @@ export interface DeleteRefreshTokenRequest {
    * Mutually exclusive with `id`.
    */
   others: boolean;
+}
+
+/** Request to rename a session's device. */
+export interface UpdateRefreshTokenRequest {
+  /**
+   * The session to rename (`RefreshTokenMetadata.id`); it must be one of the caller's own. If unset, the *current* session
+   * (the one making the request) is renamed.
+   */
+  id?:
+    | number
+    | undefined;
+  /**
+   * The new device name. Surrounding whitespace and control characters are removed, and it may be at most 100 characters
+   * (`device_name_too_long_max_100`); empty clears the name.
+   */
+  deviceName: string;
+}
+
+/** Request for `GetAccountSessions`. */
+export interface GetAccountSessionsRequest {
+  /** At most how many accounts to return, most recently active first. Default 100; at most 500. */
+  limit?: number | undefined;
+}
+
+/** One account and its sessions, as listed to an admin by `GetAccountSessions`. */
+export interface AccountSessions {
+  /** The account: its ID, username, avatar and real name. */
+  user:
+    | Author
+    | undefined;
+  /** When the account was last active: the latest `last_active_at` of its sessions. */
+  lastActiveAt?:
+    | string
+    | undefined;
+  /**
+   * The account's sessions (unexpired refresh tokens, without the tokens themselves), most recently active first.
+   * `is_this_device` marks the caller's own session when the account is theirs.
+   */
+  sessions: RefreshTokenMetadata[];
+}
+
+/** Response for `GetAccountSessions`. */
+export interface GetAccountSessionsResponse {
+  /** The accounts with sessions on this server, most recently active first. */
+  accounts: AccountSessions[];
+  /** Whether more accounts have sessions than `limit` allowed (the least recently active are left out). */
+  hasMore: boolean;
 }
 
 function createBaseCreateAccountRequest(): CreateAccountRequest {
@@ -1469,7 +1556,7 @@ export const ExpirableToken: MessageFns<ExpirableToken> = {
 };
 
 function createBaseAccessTokenRequest(): AccessTokenRequest {
-  return { refreshToken: "", expiresAt: undefined };
+  return { refreshToken: "", expiresAt: undefined, deviceName: undefined };
 }
 
 export const AccessTokenRequest: MessageFns<AccessTokenRequest> = {
@@ -1479,6 +1566,9 @@ export const AccessTokenRequest: MessageFns<AccessTokenRequest> = {
     }
     if (message.expiresAt !== undefined) {
       Timestamp.encode(toTimestamp(message.expiresAt), writer.uint32(18).fork()).join();
+    }
+    if (message.deviceName !== undefined) {
+      writer.uint32(26).string(message.deviceName);
     }
     return writer;
   },
@@ -1506,6 +1596,14 @@ export const AccessTokenRequest: MessageFns<AccessTokenRequest> = {
           message.expiresAt = fromTimestamp(Timestamp.decode(reader, reader.uint32()));
           continue;
         }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.deviceName = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -1519,6 +1617,7 @@ export const AccessTokenRequest: MessageFns<AccessTokenRequest> = {
     return {
       refreshToken: isSet(object.refreshToken) ? globalThis.String(object.refreshToken) : "",
       expiresAt: isSet(object.expiresAt) ? globalThis.String(object.expiresAt) : undefined,
+      deviceName: isSet(object.deviceName) ? globalThis.String(object.deviceName) : undefined,
     };
   },
 
@@ -1530,6 +1629,9 @@ export const AccessTokenRequest: MessageFns<AccessTokenRequest> = {
     if (message.expiresAt !== undefined) {
       obj.expiresAt = message.expiresAt;
     }
+    if (message.deviceName !== undefined) {
+      obj.deviceName = message.deviceName;
+    }
     return obj;
   },
 
@@ -1540,6 +1642,7 @@ export const AccessTokenRequest: MessageFns<AccessTokenRequest> = {
     const message = createBaseAccessTokenRequest();
     message.refreshToken = object.refreshToken ?? "";
     message.expiresAt = object.expiresAt ?? undefined;
+    message.deviceName = object.deviceName ?? undefined;
     return message;
   },
 };
@@ -1802,6 +1905,7 @@ function createBaseRefreshTokenMetadata(): RefreshTokenMetadata {
     isThisDevice: false,
     thirdParty: false,
     createdAt: undefined,
+    lastActiveAt: undefined,
   };
 }
 
@@ -1824,6 +1928,9 @@ export const RefreshTokenMetadata: MessageFns<RefreshTokenMetadata> = {
     }
     if (message.createdAt !== undefined) {
       Timestamp.encode(toTimestamp(message.createdAt), writer.uint32(50).fork()).join();
+    }
+    if (message.lastActiveAt !== undefined) {
+      Timestamp.encode(toTimestamp(message.lastActiveAt), writer.uint32(58).fork()).join();
     }
     return writer;
   },
@@ -1883,6 +1990,14 @@ export const RefreshTokenMetadata: MessageFns<RefreshTokenMetadata> = {
           message.createdAt = fromTimestamp(Timestamp.decode(reader, reader.uint32()));
           continue;
         }
+        case 7: {
+          if (tag !== 58) {
+            break;
+          }
+
+          message.lastActiveAt = fromTimestamp(Timestamp.decode(reader, reader.uint32()));
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -1900,6 +2015,7 @@ export const RefreshTokenMetadata: MessageFns<RefreshTokenMetadata> = {
       isThisDevice: isSet(object.isThisDevice) ? globalThis.Boolean(object.isThisDevice) : false,
       thirdParty: isSet(object.thirdParty) ? globalThis.Boolean(object.thirdParty) : false,
       createdAt: isSet(object.createdAt) ? globalThis.String(object.createdAt) : undefined,
+      lastActiveAt: isSet(object.lastActiveAt) ? globalThis.String(object.lastActiveAt) : undefined,
     };
   },
 
@@ -1923,6 +2039,9 @@ export const RefreshTokenMetadata: MessageFns<RefreshTokenMetadata> = {
     if (message.createdAt !== undefined) {
       obj.createdAt = message.createdAt;
     }
+    if (message.lastActiveAt !== undefined) {
+      obj.lastActiveAt = message.lastActiveAt;
+    }
     return obj;
   },
 
@@ -1937,6 +2056,7 @@ export const RefreshTokenMetadata: MessageFns<RefreshTokenMetadata> = {
     message.isThisDevice = object.isThisDevice ?? false;
     message.thirdParty = object.thirdParty ?? false;
     message.createdAt = object.createdAt ?? undefined;
+    message.lastActiveAt = object.lastActiveAt ?? undefined;
     return message;
   },
 };
@@ -2013,6 +2133,312 @@ export const DeleteRefreshTokenRequest: MessageFns<DeleteRefreshTokenRequest> = 
     const message = createBaseDeleteRefreshTokenRequest();
     message.id = object.id ?? undefined;
     message.others = object.others ?? false;
+    return message;
+  },
+};
+
+function createBaseUpdateRefreshTokenRequest(): UpdateRefreshTokenRequest {
+  return { id: undefined, deviceName: "" };
+}
+
+export const UpdateRefreshTokenRequest: MessageFns<UpdateRefreshTokenRequest> = {
+  encode(message: UpdateRefreshTokenRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.id !== undefined) {
+      writer.uint32(8).uint64(message.id);
+    }
+    if (message.deviceName !== "") {
+      writer.uint32(18).string(message.deviceName);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): UpdateRefreshTokenRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseUpdateRefreshTokenRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.id = longToNumber(reader.uint64());
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.deviceName = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): UpdateRefreshTokenRequest {
+    return {
+      id: isSet(object.id) ? globalThis.Number(object.id) : undefined,
+      deviceName: isSet(object.deviceName) ? globalThis.String(object.deviceName) : "",
+    };
+  },
+
+  toJSON(message: UpdateRefreshTokenRequest): unknown {
+    const obj: any = {};
+    if (message.id !== undefined) {
+      obj.id = Math.round(message.id);
+    }
+    if (message.deviceName !== "") {
+      obj.deviceName = message.deviceName;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<UpdateRefreshTokenRequest>, I>>(base?: I): UpdateRefreshTokenRequest {
+    return UpdateRefreshTokenRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<UpdateRefreshTokenRequest>, I>>(object: I): UpdateRefreshTokenRequest {
+    const message = createBaseUpdateRefreshTokenRequest();
+    message.id = object.id ?? undefined;
+    message.deviceName = object.deviceName ?? "";
+    return message;
+  },
+};
+
+function createBaseGetAccountSessionsRequest(): GetAccountSessionsRequest {
+  return { limit: undefined };
+}
+
+export const GetAccountSessionsRequest: MessageFns<GetAccountSessionsRequest> = {
+  encode(message: GetAccountSessionsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.limit !== undefined) {
+      writer.uint32(8).uint32(message.limit);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetAccountSessionsRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseGetAccountSessionsRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.limit = reader.uint32();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): GetAccountSessionsRequest {
+    return { limit: isSet(object.limit) ? globalThis.Number(object.limit) : undefined };
+  },
+
+  toJSON(message: GetAccountSessionsRequest): unknown {
+    const obj: any = {};
+    if (message.limit !== undefined) {
+      obj.limit = Math.round(message.limit);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<GetAccountSessionsRequest>, I>>(base?: I): GetAccountSessionsRequest {
+    return GetAccountSessionsRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GetAccountSessionsRequest>, I>>(object: I): GetAccountSessionsRequest {
+    const message = createBaseGetAccountSessionsRequest();
+    message.limit = object.limit ?? undefined;
+    return message;
+  },
+};
+
+function createBaseAccountSessions(): AccountSessions {
+  return { user: undefined, lastActiveAt: undefined, sessions: [] };
+}
+
+export const AccountSessions: MessageFns<AccountSessions> = {
+  encode(message: AccountSessions, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.user !== undefined) {
+      Author.encode(message.user, writer.uint32(10).fork()).join();
+    }
+    if (message.lastActiveAt !== undefined) {
+      Timestamp.encode(toTimestamp(message.lastActiveAt), writer.uint32(18).fork()).join();
+    }
+    for (const v of message.sessions) {
+      RefreshTokenMetadata.encode(v!, writer.uint32(26).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AccountSessions {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseAccountSessions();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.user = Author.decode(reader, reader.uint32());
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.lastActiveAt = fromTimestamp(Timestamp.decode(reader, reader.uint32()));
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.sessions.push(RefreshTokenMetadata.decode(reader, reader.uint32()));
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): AccountSessions {
+    return {
+      user: isSet(object.user) ? Author.fromJSON(object.user) : undefined,
+      lastActiveAt: isSet(object.lastActiveAt) ? globalThis.String(object.lastActiveAt) : undefined,
+      sessions: globalThis.Array.isArray(object?.sessions)
+        ? object.sessions.map((e: any) => RefreshTokenMetadata.fromJSON(e))
+        : [],
+    };
+  },
+
+  toJSON(message: AccountSessions): unknown {
+    const obj: any = {};
+    if (message.user !== undefined) {
+      obj.user = Author.toJSON(message.user);
+    }
+    if (message.lastActiveAt !== undefined) {
+      obj.lastActiveAt = message.lastActiveAt;
+    }
+    if (message.sessions?.length) {
+      obj.sessions = message.sessions.map((e) => RefreshTokenMetadata.toJSON(e));
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<AccountSessions>, I>>(base?: I): AccountSessions {
+    return AccountSessions.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AccountSessions>, I>>(object: I): AccountSessions {
+    const message = createBaseAccountSessions();
+    message.user = (object.user !== undefined && object.user !== null) ? Author.fromPartial(object.user) : undefined;
+    message.lastActiveAt = object.lastActiveAt ?? undefined;
+    message.sessions = object.sessions?.map((e) => RefreshTokenMetadata.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBaseGetAccountSessionsResponse(): GetAccountSessionsResponse {
+  return { accounts: [], hasMore: false };
+}
+
+export const GetAccountSessionsResponse: MessageFns<GetAccountSessionsResponse> = {
+  encode(message: GetAccountSessionsResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.accounts) {
+      AccountSessions.encode(v!, writer.uint32(10).fork()).join();
+    }
+    if (message.hasMore !== false) {
+      writer.uint32(16).bool(message.hasMore);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetAccountSessionsResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseGetAccountSessionsResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.accounts.push(AccountSessions.decode(reader, reader.uint32()));
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.hasMore = reader.bool();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): GetAccountSessionsResponse {
+    return {
+      accounts: globalThis.Array.isArray(object?.accounts)
+        ? object.accounts.map((e: any) => AccountSessions.fromJSON(e))
+        : [],
+      hasMore: isSet(object.hasMore) ? globalThis.Boolean(object.hasMore) : false,
+    };
+  },
+
+  toJSON(message: GetAccountSessionsResponse): unknown {
+    const obj: any = {};
+    if (message.accounts?.length) {
+      obj.accounts = message.accounts.map((e) => AccountSessions.toJSON(e));
+    }
+    if (message.hasMore !== false) {
+      obj.hasMore = message.hasMore;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<GetAccountSessionsResponse>, I>>(base?: I): GetAccountSessionsResponse {
+    return GetAccountSessionsResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GetAccountSessionsResponse>, I>>(object: I): GetAccountSessionsResponse {
+    const message = createBaseGetAccountSessionsResponse();
+    message.accounts = object.accounts?.map((e) => AccountSessions.fromPartial(e)) || [];
+    message.hasMore = object.hasMore ?? false;
     return message;
   },
 };

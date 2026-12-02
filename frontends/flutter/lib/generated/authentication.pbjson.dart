@@ -234,9 +234,11 @@ const AccessTokenRequest$json = {
   '2': [
     {'1': 'refresh_token', '3': 1, '4': 1, '5': 9, '10': 'refreshToken'},
     {'1': 'expires_at', '3': 2, '4': 1, '5': 11, '6': '.google.protobuf.Timestamp', '9': 0, '10': 'expiresAt', '17': true},
+    {'1': 'device_name', '3': 3, '4': 1, '5': 9, '9': 1, '10': 'deviceName', '17': true},
   ],
   '8': [
     {'1': '_expires_at'},
+    {'1': '_device_name'},
   ],
 };
 
@@ -244,7 +246,8 @@ const AccessTokenRequest$json = {
 final $typed_data.Uint8List accessTokenRequestDescriptor = $convert.base64Decode(
     'ChJBY2Nlc3NUb2tlblJlcXVlc3QSIwoNcmVmcmVzaF90b2tlbhgBIAEoCVIMcmVmcmVzaFRva2'
     'VuEj4KCmV4cGlyZXNfYXQYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wSABSCWV4'
-    'cGlyZXNBdIgBAUINCgtfZXhwaXJlc19hdA==');
+    'cGlyZXNBdIgBARIkCgtkZXZpY2VfbmFtZRgDIAEoCUgBUgpkZXZpY2VOYW1liAEBQg0KC19leH'
+    'BpcmVzX2F0Qg4KDF9kZXZpY2VfbmFtZQ==');
 
 @$core.Deprecated('Use accessTokenResponseDescriptor instead')
 const AccessTokenResponse$json = {
@@ -311,11 +314,13 @@ const RefreshTokenMetadata$json = {
     {'1': 'is_this_device', '3': 4, '4': 1, '5': 8, '10': 'isThisDevice'},
     {'1': 'third_party', '3': 5, '4': 1, '5': 8, '10': 'thirdParty'},
     {'1': 'created_at', '3': 6, '4': 1, '5': 11, '6': '.google.protobuf.Timestamp', '9': 2, '10': 'createdAt', '17': true},
+    {'1': 'last_active_at', '3': 7, '4': 1, '5': 11, '6': '.google.protobuf.Timestamp', '9': 3, '10': 'lastActiveAt', '17': true},
   ],
   '8': [
     {'1': '_expires_at'},
     {'1': '_device_name'},
     {'1': '_created_at'},
+    {'1': '_last_active_at'},
   ],
 };
 
@@ -325,8 +330,10 @@ final $typed_data.Uint8List refreshTokenMetadataDescriptor = $convert.base64Deco
     'EoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXBIAFIJZXhwaXJlc0F0iAEBEiQKC2Rldmlj'
     'ZV9uYW1lGAMgASgJSAFSCmRldmljZU5hbWWIAQESJAoOaXNfdGhpc19kZXZpY2UYBCABKAhSDG'
     'lzVGhpc0RldmljZRIfCgt0aGlyZF9wYXJ0eRgFIAEoCFIKdGhpcmRQYXJ0eRI+CgpjcmVhdGVk'
-    'X2F0GAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEgCUgljcmVhdGVkQXSIAQFCDQ'
-    'oLX2V4cGlyZXNfYXRCDgoMX2RldmljZV9uYW1lQg0KC19jcmVhdGVkX2F0');
+    'X2F0GAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEgCUgljcmVhdGVkQXSIAQESRQ'
+    'oObGFzdF9hY3RpdmVfYXQYByABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wSANSDGxh'
+    'c3RBY3RpdmVBdIgBAUINCgtfZXhwaXJlc19hdEIOCgxfZGV2aWNlX25hbWVCDQoLX2NyZWF0ZW'
+    'RfYXRCEQoPX2xhc3RfYWN0aXZlX2F0');
 
 @$core.Deprecated('Use deleteRefreshTokenRequestDescriptor instead')
 const DeleteRefreshTokenRequest$json = {
@@ -344,4 +351,71 @@ const DeleteRefreshTokenRequest$json = {
 final $typed_data.Uint8List deleteRefreshTokenRequestDescriptor = $convert.base64Decode(
     'ChlEZWxldGVSZWZyZXNoVG9rZW5SZXF1ZXN0EhMKAmlkGAEgASgESABSAmlkiAEBEhYKBm90aG'
     'VycxgCIAEoCFIGb3RoZXJzQgUKA19pZA==');
+
+@$core.Deprecated('Use updateRefreshTokenRequestDescriptor instead')
+const UpdateRefreshTokenRequest$json = {
+  '1': 'UpdateRefreshTokenRequest',
+  '2': [
+    {'1': 'id', '3': 1, '4': 1, '5': 4, '9': 0, '10': 'id', '17': true},
+    {'1': 'device_name', '3': 2, '4': 1, '5': 9, '10': 'deviceName'},
+  ],
+  '8': [
+    {'1': '_id'},
+  ],
+};
+
+/// Descriptor for `UpdateRefreshTokenRequest`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List updateRefreshTokenRequestDescriptor = $convert.base64Decode(
+    'ChlVcGRhdGVSZWZyZXNoVG9rZW5SZXF1ZXN0EhMKAmlkGAEgASgESABSAmlkiAEBEh8KC2Rldm'
+    'ljZV9uYW1lGAIgASgJUgpkZXZpY2VOYW1lQgUKA19pZA==');
+
+@$core.Deprecated('Use getAccountSessionsRequestDescriptor instead')
+const GetAccountSessionsRequest$json = {
+  '1': 'GetAccountSessionsRequest',
+  '2': [
+    {'1': 'limit', '3': 1, '4': 1, '5': 13, '9': 0, '10': 'limit', '17': true},
+  ],
+  '8': [
+    {'1': '_limit'},
+  ],
+};
+
+/// Descriptor for `GetAccountSessionsRequest`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List getAccountSessionsRequestDescriptor = $convert.base64Decode(
+    'ChlHZXRBY2NvdW50U2Vzc2lvbnNSZXF1ZXN0EhkKBWxpbWl0GAEgASgNSABSBWxpbWl0iAEBQg'
+    'gKBl9saW1pdA==');
+
+@$core.Deprecated('Use accountSessionsDescriptor instead')
+const AccountSessions$json = {
+  '1': 'AccountSessions',
+  '2': [
+    {'1': 'user', '3': 1, '4': 1, '5': 11, '6': '.rellm.Author', '10': 'user'},
+    {'1': 'last_active_at', '3': 2, '4': 1, '5': 11, '6': '.google.protobuf.Timestamp', '9': 0, '10': 'lastActiveAt', '17': true},
+    {'1': 'sessions', '3': 3, '4': 3, '5': 11, '6': '.rellm.RefreshTokenMetadata', '10': 'sessions'},
+  ],
+  '8': [
+    {'1': '_last_active_at'},
+  ],
+};
+
+/// Descriptor for `AccountSessions`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List accountSessionsDescriptor = $convert.base64Decode(
+    'Cg9BY2NvdW50U2Vzc2lvbnMSIQoEdXNlchgBIAEoCzINLnJlbGxtLkF1dGhvclIEdXNlchJFCg'
+    '5sYXN0X2FjdGl2ZV9hdBgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXBIAFIMbGFz'
+    'dEFjdGl2ZUF0iAEBEjcKCHNlc3Npb25zGAMgAygLMhsucmVsbG0uUmVmcmVzaFRva2VuTWV0YW'
+    'RhdGFSCHNlc3Npb25zQhEKD19sYXN0X2FjdGl2ZV9hdA==');
+
+@$core.Deprecated('Use getAccountSessionsResponseDescriptor instead')
+const GetAccountSessionsResponse$json = {
+  '1': 'GetAccountSessionsResponse',
+  '2': [
+    {'1': 'accounts', '3': 1, '4': 3, '5': 11, '6': '.rellm.AccountSessions', '10': 'accounts'},
+    {'1': 'has_more', '3': 2, '4': 1, '5': 8, '10': 'hasMore'},
+  ],
+};
+
+/// Descriptor for `GetAccountSessionsResponse`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List getAccountSessionsResponseDescriptor = $convert.base64Decode(
+    'ChpHZXRBY2NvdW50U2Vzc2lvbnNSZXNwb25zZRIyCghhY2NvdW50cxgBIAMoCzIWLnJlbGxtLk'
+    'FjY291bnRTZXNzaW9uc1IIYWNjb3VudHMSGQoIaGFzX21vcmUYAiABKAhSB2hhc01vcmU=');
 

@@ -71,6 +71,8 @@ lazy_static! {
         "rss.xml",
         "atom.xml",
         "contact_integrations",
+        // The signed-in user's session-management page (`/sessions` in the Elm SPA, see `web::spa_pages`).
+        "sessions",
     ];
     // Custom tab paths share the RESERVED_PATHS namespace, but these specific values are
     // allowed since they're used as top-level containers (e.g. federatedserver.com/events)
@@ -199,6 +201,17 @@ mod tests {
     #[test]
     fn reserved_lead_characters_are_still_fine_mid_string() {
         assert!(validate_username("a-b.c_d").is_ok());
+    }
+
+    #[test]
+    fn sessions_is_reserved_as_both_a_username_and_a_custom_tab_path() {
+        // `/sessions` is the session-management page, so nothing may be routed to under that name.
+        assert!(validate_username("sessions").is_err());
+        assert!(validate_custom_tab_path("sessions", false).is_err());
+        assert!(validate_custom_tab_path("sessions", true).is_err(), "a profile tab's path is a username");
+        // Only the exact segment: it's still fine inside a longer name.
+        assert!(validate_username("sessions_of_jon").is_ok());
+        assert!(validate_custom_tab_path("sessions_of_jon", false).is_ok());
     }
 
     #[test]

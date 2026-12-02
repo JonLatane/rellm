@@ -1,0 +1,187 @@
+/* /sessions (Pages/Sessions.elm) -- see Components/Pages/SessionsPage.elm. Buttons reuse profiles.css's
+   `.profile-edit-button`/`-save`/`-cancel`; this file only lays out the list. */
+
+/* The title row: the title at the left (an admin has the Personal Sessions/Admin tabs there instead), the refresh controls at the
+   right. */
+.sessions-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin: 0.8rem 0;
+}
+
+.sessions-title {
+  margin: 0;
+}
+
+.sessions-heading-and-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 1rem;
+}
+
+.sessions-tabs {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+/* The same pills as the Accounts panel's tabs. */
+.sessions-tab {
+  padding: 0.3rem 0.8rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--chip-bg);
+  color: var(--fg);
+  font-size: 0.85rem;
+  opacity: 0.7;
+  cursor: pointer;
+}
+
+.sessions-tab.selected {
+  background: var(--panel-bg);
+  border-color: var(--fg);
+  opacity: 1;
+}
+
+/* Refresh controls, right-aligned: the spinner (it grows in leftwards, so nothing to its right moves), how often, and
+   pause/resume. */
+.sessions-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-left: auto;
+}
+
+.sessions-refreshing {
+  color: var(--muted);
+  font-size: 1rem;
+}
+
+.sessions-interval {
+  font-size: 0.85rem;
+}
+
+.sessions-pause {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2rem;
+  height: 1.7rem;
+  padding: 0 0.4rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--chip-bg);
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.sessions-intro {
+  color: var(--muted);
+}
+
+.sessions-note {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.sessions-admin-server {
+  margin-bottom: 1.2rem;
+}
+
+/* The section header: the arrow, then the account's avatar and names laid out as atop a profile (profiles.css's
+   `.profile-header`, `.profile-avatar`, `.profile-username`, `.profile-real-name`). */
+.sessions-account-title {
+  margin-bottom: 0.4rem;
+}
+
+.sessions-account-server {
+  color: var(--muted);
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+/* One session: its name and details at the left, its buttons at the right -- wrapping under the text on a narrow
+   screen. `overflow-wrap` because a device name is whatever the client sent (up to 100 characters, no spaces needed). */
+.sessions-row {
+  padding: 0.6rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.sessions-row-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 0.8rem;
+}
+
+.sessions-row-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.sessions-device-name {
+  font-weight: 600;
+}
+
+/* "This device": a pill (fully rounded ends) in its server's navigation colors -- the background and text come from
+   `.background-color-nav` under the account's host class (see the emitted per-host stylesheet), so nothing here sets them. */
+.sessions-this-device {
+  margin-left: 0.5rem;
+  padding: 0.1rem 0.65rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.sessions-third-party {
+  margin-left: 0.5rem;
+  padding: 0.05rem 0.4rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--chip-bg);
+  font-size: 0.75rem;
+}
+
+.sessions-signed-in {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.sessions-last-active {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.sessions-row-actions {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.sessions-rename {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.5rem;
+}
+
+.sessions-rename-input {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+
+.sessions-error {
+  flex-basis: 100%;
+  color: var(--danger);
+  font-size: 0.85rem;
+}
+
+.sessions-sign-out-others {
+  margin-top: 0.8rem;
+}

@@ -20,9 +20,13 @@ import {
   AccessTokenResponse,
   CreateAccountRequest,
   DeleteRefreshTokenRequest,
+  GetAccountSessionsRequest,
+  GetAccountSessionsResponse,
   LoginRequest,
+  RefreshTokenMetadata,
   RefreshTokenResponse,
   ResetPasswordRequest,
+  UpdateRefreshTokenRequest,
   UserRefreshTokensResponse,
 } from "./authentication";
 import { ContactIntegrationsStatus } from "./contact_integrations";
@@ -1075,6 +1079,14 @@ export const protobufPackage = "rellm";
  * ##### `/people/follow_requests`: Follow Requests
  * The current user's pending [`Follow`](#rellm-Follow) requests.
  *
+ * #### `/sessions`: Sessions
+ * Elm-only, for now. The signed-in user's sessions -- one per device they're signed in on, as listed by
+ * [`GetCurrentUserRefreshTokens`](#grpc-api-GetCurrentUserRefreshTokens) -- with the current one marked. Each can be renamed
+ * ([`UpdateRefreshToken`](#grpc-api-UpdateRefreshToken)) or signed out ([`DeleteRefreshToken`](#grpc-api-DeleteRefreshToken)), as
+ * can every other at once; each shows when it was last active. An admin also gets an Admin tab listing every account's sessions
+ * ([`GetAccountSessions`](#grpc-api-GetAccountSessions)), most recently active first. `sessions` is reserved, so it can't be a
+ * username or custom tab path.
+ *
  * ##### `/user/{userId}`: Profile
  * A [`User`](#rellm-User) profile looked up by (stable) user ID.
  *
@@ -1265,6 +1277,31 @@ export const RellmDefinition = {
       requestType: DeleteRefreshTokenRequest,
       requestStream: false,
       responseType: Empty,
+      responseStream: false,
+      options: {},
+    },
+    /**
+     * Renames a session's device (`RefreshTokenMetadata.device_name`): the current session's by default, or another of the
+     * caller's own by `id`. Returns the updated session. *Authenticated.*
+     */
+    updateRefreshToken: {
+      name: "UpdateRefreshToken",
+      requestType: UpdateRefreshTokenRequest,
+      requestStream: false,
+      responseType: RefreshTokenMetadata,
+      responseStream: false,
+      options: {},
+    },
+    /**
+     * Lists every account on the server that has sessions, with those sessions, most recently active account first (see
+     * `RefreshTokenMetadata.last_active_at`) -- what an admin sees on the `/sessions` page's Admin tab. Read-only: it signs no one
+     * out and renames nothing. *Authenticated; requires `ADMIN`.*
+     */
+    getAccountSessions: {
+      name: "GetAccountSessions",
+      requestType: GetAccountSessionsRequest,
+      requestStream: false,
+      responseType: GetAccountSessionsResponse,
       responseStream: false,
       options: {},
     },
@@ -2420,6 +2457,23 @@ export interface RellmServiceImplementation<CallContextExt = {}> {
     request: DeleteRefreshTokenRequest,
     context: CallContext & CallContextExt,
   ): Promise<DeepPartial<Empty>>;
+  /**
+   * Renames a session's device (`RefreshTokenMetadata.device_name`): the current session's by default, or another of the
+   * caller's own by `id`. Returns the updated session. *Authenticated.*
+   */
+  updateRefreshToken(
+    request: UpdateRefreshTokenRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<RefreshTokenMetadata>>;
+  /**
+   * Lists every account on the server that has sessions, with those sessions, most recently active account first (see
+   * `RefreshTokenMetadata.last_active_at`) -- what an admin sees on the `/sessions` page's Admin tab. Read-only: it signs no one
+   * out and renames nothing. *Authenticated; requires `ADMIN`.*
+   */
+  getAccountSessions(
+    request: GetAccountSessionsRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<GetAccountSessionsResponse>>;
   /** Gets Media (Images, Videos, etc) uploaded/owned by the current user. *Authenticated.* To upload/download actual Media blob/binary data, use the [HTTP Media APIs](#media). */
   getMedia(request: GetMediaRequest, context: CallContext & CallContextExt): Promise<DeepPartial<GetMediaResponse>>;
   /**
@@ -3039,6 +3093,23 @@ export interface RellmClient<CallOptionsExt = {}> {
     request: DeepPartial<DeleteRefreshTokenRequest>,
     options?: CallOptions & CallOptionsExt,
   ): Promise<Empty>;
+  /**
+   * Renames a session's device (`RefreshTokenMetadata.device_name`): the current session's by default, or another of the
+   * caller's own by `id`. Returns the updated session. *Authenticated.*
+   */
+  updateRefreshToken(
+    request: DeepPartial<UpdateRefreshTokenRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<RefreshTokenMetadata>;
+  /**
+   * Lists every account on the server that has sessions, with those sessions, most recently active account first (see
+   * `RefreshTokenMetadata.last_active_at`) -- what an admin sees on the `/sessions` page's Admin tab. Read-only: it signs no one
+   * out and renames nothing. *Authenticated; requires `ADMIN`.*
+   */
+  getAccountSessions(
+    request: DeepPartial<GetAccountSessionsRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<GetAccountSessionsResponse>;
   /** Gets Media (Images, Videos, etc) uploaded/owned by the current user. *Authenticated.* To upload/download actual Media blob/binary data, use the [HTTP Media APIs](#media). */
   getMedia(request: DeepPartial<GetMediaRequest>, options?: CallOptions & CallOptionsExt): Promise<GetMediaResponse>;
   /**

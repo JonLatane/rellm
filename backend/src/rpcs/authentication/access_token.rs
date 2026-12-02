@@ -61,8 +61,16 @@ pub fn access_token(
     // One transaction, so the checks and the tokens minted from them can't be separated by a
     // `ResetPassword` (see `access_token_in_transaction`). The inner `Result` is the RPC's answer;
     // only the database failing makes the transaction itself fail.
+    let device_name = request
+        .device_name
+        .as_deref()
+        .and_then(crate::logic::device_names::clamp_device_name);
     conn.transaction::<_, diesel::result::Error, _>(|conn| {
-        Ok(access_token_in_transaction(&request.refresh_token, conn))
+        Ok(access_token_in_transaction(
+            &request.refresh_token,
+            device_name.as_deref(),
+            conn,
+        ))
     })
     .unwrap_or_else(|e| {
         log::error!(
@@ -73,8 +81,39 @@ pub fn access_token(
     })
 }
 
+/// Keeps a session's device name current: sets it to `device_name` -- what the client says it is now, or the request's `User-Agent`
+/// described, e.g. after a browser or OS update -- unless the user named the session themself (`device_name_customized`, set by
+/// `UpdateRefreshToken`) or it already is that. No name (the client sent none and the request isn't a browser's) leaves it alone, so
+/// a session is never un-named by a client that can't say.
+fn keep_device_name_current(
+    refresh_token_id: i64,
+    device_name: Option<&str>,
+    conn: &mut PgPooledConnection,
+) -> Result<(), Status> {
+    let Some(device_name) = device_name else {
+        return Ok(());
+    };
+    diesel::update(
+        user_refresh_tokens::table
+            .find(refresh_token_id)
+            .filter(user_refresh_tokens::device_name_customized.eq(false))
+            .filter(user_refresh_tokens::device_name.is_distinct_from(device_name)),
+    )
+    .set(user_refresh_tokens::device_name.eq(device_name))
+    .execute(conn)
+    .map(|_| ())
+    .map_err(|e| {
+        log::error!(
+            "Failed to update device name: {:?}",
+            crate::logic::log_redaction::safe_error(&e)
+        );
+        Status::new(Code::Internal, "internal_error")
+    })
+}
+
 fn access_token_in_transaction(
     refresh_token: &str,
+    device_name: Option<&str>,
     conn: &mut PgPooledConnection,
 ) -> Result<AccessTokenResponse, Status> {
     let not_authorized = || Status::new(Code::Unauthenticated, "not_authorized");
@@ -115,7 +154,11 @@ fn access_token_in_transaction(
         return Err(not_authorized());
     }
 
-    match refresh_action(refresh_token_expires_at, SystemTime::now()) {
+    let action = refresh_action(refresh_token_expires_at, SystemTime::now());
+    if action != RefreshAction::Reject {
+        keep_device_name_current(refresh_token_id, device_name, conn)?;
+    }
+    match action {
         RefreshAction::Reject => {
             // (No user_id in these: it comes from a lookup keyed by the secret token, and the refresh
             // token's own id says everything a log reader needs.)

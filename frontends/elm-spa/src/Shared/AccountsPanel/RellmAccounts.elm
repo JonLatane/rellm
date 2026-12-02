@@ -570,23 +570,43 @@ which, for a server this browser didn't already have connected, means `negotiate
 effectively runs twice (once here, once inside that handler's own reconnect). Not worth optimizing
 away: it only happens in the background, after this page has already redirected the user onward.
 -}
-resolveFederatedRellmAccountTokens : Bool -> List RellmServer -> RellmAccountAuthTokens -> Task Grpc.Error (Maybe User)
+resolveFederatedRellmAccountTokens : Bool -> List RellmServer -> RellmAccountAuthTokens -> Task Grpc.Error (Maybe ( User, RellmAccountAuthTokens ))
 resolveFederatedRellmAccountTokens pageIsSecure servers tokens =
     let
         -- `Nothing` if this page is plaintext `http://localhost` (the only plaintext origin
         -- federated auth tolerates) and `tokens.server` hasn't opted in to that -- see
-        -- `RellmServers.unsecureLocalhostAuthEnabled`.
-        getCurrentUser : Connection -> ServerConfiguration -> Task Grpc.Error (Maybe User)
+        -- `RellmServers.unsecureLocalhostAuthEnabled`. Otherwise the user, with the tokens to keep:
+        -- the ones received, or what `nameSessionVia` got back for them.
+        getCurrentUser : Connection -> ServerConfiguration -> Task Grpc.Error (Maybe ( User, RellmAccountAuthTokens ))
         getCurrentUser connection config =
             if pageIsSecure || RellmServers.unsecureLocalhostAuthEnabled config then
                 Grpc.new Rellm.getCurrentUser {}
                     |> Grpc.setHost (RellmServers.connectionUrl connection)
                     |> RellmServers.withAccessToken (Just tokens.accessToken.token)
                     |> Grpc.toTask
-                    |> Task.map Just
+                    |> Task.andThen (\user -> nameSessionVia connection |> Task.map (\kept -> Just ( user, kept )))
 
             else
                 Task.succeed Nothing
+
+        -- The session was made by `/auth/to` on the *other* frontend, so it's named for that one. This request comes from
+        -- this page, whose `Origin` the server names the session "via" (unless it is the server's own frontend) -- so
+        -- "... via rellm.org" says where the account is actually used. Best-effort: a failure here only leaves the name as it
+        -- was, and the received tokens as they were. What it gets back is kept (a returned `refresh_token` -- a renewal -- has to
+        -- be stored, and the fresh access token is as good as the received one).
+        nameSessionVia : Connection -> Task Grpc.Error RellmAccountAuthTokens
+        nameSessionVia connection =
+            Grpc.new Rellm.accessToken { refreshToken = tokens.refreshToken.token, expiresAt = Nothing, deviceName = Nothing }
+                |> Grpc.setHost (RellmServers.connectionUrl connection)
+                |> Grpc.toTask
+                |> Task.map
+                    (\resp ->
+                        { tokens
+                            | accessToken = resp.accessToken |> Maybe.map tokenFromExpirable |> Maybe.withDefault tokens.accessToken
+                            , refreshToken = resp.refreshToken |> Maybe.map tokenFromExpirable |> Maybe.withDefault tokens.refreshToken
+                        }
+                    )
+                |> Task.onError (\_ -> Task.succeed tokens)
     in
     case servers |> List.filter (\s -> s.frontendHost == tokens.server && s.connected /= Nothing) |> List.head of
         Just server ->
@@ -694,7 +714,9 @@ refreshAccessToken :
     -> RellmAccount
     -> Task Grpc.Error ( RellmAccount, AccessTokenResponse )
 refreshAccessToken connection account =
-    Grpc.new Rellm.accessToken { refreshToken = account.refreshToken.token, expiresAt = Nothing }
+    -- No `deviceName`: the server describes this browser from the request's `User-Agent` and keeps the session's name current with
+    -- it (unless the user renamed it on /sessions), so a browser or OS update shows up there.
+    Grpc.new Rellm.accessToken { refreshToken = account.refreshToken.token, expiresAt = Nothing, deviceName = Nothing }
         |> Grpc.setHost (RellmServers.connectionUrl connection)
         |> Grpc.toTask
         |> Task.andThen

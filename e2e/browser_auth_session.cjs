@@ -10,12 +10,14 @@
 //   4. a session left open and idle: the app renews the access token before it runs out (it's embedded in avatar and
 //      private-media URLs, which nothing else would renew) -- checked by jumping a fake clock forward;
 //   5. removing an account in the app ends its session on the server (the copy of its tokens stops working);
-//   6. the profile page lists the owner's devices and signs them out, and changing a password asks for the current one.
+//   6. the profile page lists the owner's devices and signs them out, and changing a password asks for the current one;
+//   7. the /sessions page lists each signed-in account's devices by name, marks this one, renames a device (really: on the server)
+//      and signs the others out.
 //
 // Needs Playwright, like browser_multi_server.cjs.
 // Usage: ELM_URL=http://localhost:1234 HOSTS=127.0.0.2,127.0.0.3 node e2e/browser_auth_session.cjs
 
-const { createAccountTokens, loginTokens, accessTokenRpc, PASSWORD, decode, text, GRPC_PORT } = require("./grpc_web.cjs");
+const { createAccountTokens, loginTokens, accessTokenRpc, listSessions, setRealName, grantAdmin, PASSWORD, decode, text, GRPC_PORT } = require("./grpc_web.cjs");
 
 const HOST = (process.env.HOSTS || "127.0.0.2,127.0.0.3").split(",")[0];
 const ELM_URL = process.env.ELM_URL || "http://localhost:1234";
@@ -39,11 +41,11 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const storedState = (page) => page.evaluate(() => JSON.parse(localStorage.getItem("rellmState") || "{}"));
 
 /** Opens the app (a new browser context) with `account` signed in using `tokens`; returns the page and what it calls. */
-async function openApp(browser, account, tokens, { blockAccessToken = false, idleMs = 0 } = {}) {
+async function openApp(browser, account, tokens, { blockAccessToken = false, idleMs = 0, enabled = true, realName = "" } = {}) {
   const state = {
     accounts: [{
-      server: HOST, userId: account.userId, username: account.username, enabled: true, needsPassword: false, sortOrder: 0,
-      avatarMediaId: null, permissions: [], realName: "", mediaStorageBytesUsed: 0, mediaStorageLimitBytes: null,
+      server: HOST, userId: account.userId, username: account.username, enabled, needsPassword: false, sortOrder: 0,
+      avatarMediaId: null, permissions: [], realName, mediaStorageBytesUsed: 0, mediaStorageLimitBytes: null,
       refreshToken: { token: tokens.refresh, expiresAt: null },
       accessToken: { token: tokens.access, expiresAt: tokens.accessExpiresAtMs },
     }],
@@ -187,7 +189,186 @@ async function openSignedIn(browser, account, tokens, options = {}) {
     await context.close();
   }
 
-  // 7. Everything fine: nothing needs refreshing, nothing is flagged.
+  // 7. The /sessions page.
+  {
+    const name = `browser_sessions_${run}`;
+    const mine = await createAccountTokens(HOST, name);
+    const tokens = { refresh: mine.refresh.token, access: mine.access.token, accessExpiresAtMs: inAnHour };
+    const who = { userId: text(decode(mine.fields.get(3)[0]), 1), username: name };
+    const phone = await loginTokens(HOST, name, PASSWORD, undefined, { deviceName: "Rellm Flutter App on Android" });
+    const laptop = await loginTokens(HOST, name, PASSWORD, undefined, { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15" });
+    const { context, page } = await openApp(browser, who, tokens);
+    // The Accounts panel links to the page (centered, at the foot of the account list), and following it opens the page and closes the panel.
+    await page.goto(`${ELM_URL}/posts`);
+    await page.locator(".accounts-menu-row button").first().click();
+    const manage = page.locator(".accounts-manage-sessions-link");
+    await manage.waitFor({ timeout: 15000 }).catch(() => {});
+    check("the Accounts panel has a 'Manage Sessions...' link while signed in", (await manage.count()) === 1 && (await manage.textContent()) === "Manage Sessions...");
+    await manage.click();
+    await page.waitForURL(/\/sessions$/, { timeout: 15000 }).catch(() => {});
+    check("...which leads to the sessions page", /\/sessions$/.test(page.url()));
+    const rows = page.locator(".sessions-row");
+    await rows.first().waitFor({ timeout: 30000 }).catch(() => {});
+    check("the sessions page lists each signed-in device", (await rows.count()) === 3, `${await rows.count()} rows`);
+    const shown = await rows.locator(".sessions-device-name").allTextContents();
+    check("...each by the name it signed in with (a client's own, else described from the browser)", shown.includes("Rellm Flutter App on Android") && shown.includes("Safari 17 on macOS"), shown.join(" | "));
+    check("...this one first and marked, with no way to sign itself out here", (await rows.first().locator(".sessions-this-device").count()) === 1 && (await rows.first().getByText("Sign Out", { exact: true }).count()) === 0);
+
+    // The account's section is open to start with, and collapses and reopens (animated: the body stays in the page).
+    const section = page.locator(".sessions-account .expandable-section-content").first();
+    check("the account's sessions section starts open", (await section.getAttribute("class")).includes("is-open"));
+    await page.locator(".sessions-account .expandable-section-title").first().click();
+    await page.waitForFunction(() => document.querySelector(".sessions-account .expandable-section-content.is-closed"), null, { timeout: 5000 }).catch(() => {});
+    check("clicking its header collapses it (the rows stay in the page, for the animation)", (await section.getAttribute("class")).includes("is-closed") && (await rows.count()) === 3);
+    await page.locator(".sessions-account .expandable-section-title").first().click();
+    await page.waitForFunction(() => document.querySelector(".sessions-account .expandable-section-content.is-open"), null, { timeout: 5000 }).catch(() => {});
+    check("...and clicking it again reopens it", (await section.getAttribute("class")).includes("is-open"));
+
+    // Rename this device in the page.
+    await rows.first().getByText("Rename", { exact: true }).click();
+    await rows.first().locator(".sessions-rename-input").fill("  The kitchen laptop ");
+    await rows.first().getByText("Save", { exact: true }).click();
+    await rows.first().locator(".sessions-device-name", { hasText: "The kitchen laptop" }).waitFor({ timeout: 15000 }).catch(() => {});
+    check("renaming a device shows the new name", (await rows.first().locator(".sessions-device-name").textContent()) === "The kitchen laptop");
+    const onServer = await listSessions(HOST, tokens.access);
+    check("...and the server has it, tidied", onServer.sessions.find((s) => s.isThisDevice)?.deviceName === "The kitchen laptop");
+
+    // Start renaming another one, then cancel: nothing changes.
+    const other = rows.filter({ hasText: "Rellm Flutter App on Android" });
+    await other.getByText("Rename", { exact: true }).click();
+    await other.locator(".sessions-rename-input").fill("Phone");
+    await other.getByText("Cancel", { exact: true }).click();
+    await other.locator(".sessions-rename-input").waitFor({ state: "detached", timeout: 15000 }).catch(() => {});
+    check("cancelling a rename changes nothing", (await other.locator(".sessions-device-name").textContent()) === "Rellm Flutter App on Android" && (await other.locator(".sessions-rename-input").count()) === 0);
+
+    // Sign one other device out.
+    await other.getByText("Sign Out", { exact: true }).click();
+    await page.waitForFunction(() => document.querySelectorAll(".sessions-row").length === 2, null, { timeout: 15000 }).catch(() => {});
+    check("signing a device out drops it from the page", (await rows.count()) === 2, `${await rows.count()} rows`);
+    check("...and ends that session on the server, not the other", !(await accessTokenRpc(HOST, phone.refresh.token)).ok && (await accessTokenRpc(HOST, laptop.refresh.token)).ok);
+
+    // ...and all the others.
+    await page.getByText("Sign Out All Other Devices", { exact: true }).click();
+    await page.waitForFunction(() => document.querySelectorAll(".sessions-row").length === 1, null, { timeout: 15000 }).catch(() => {});
+    check("'Sign Out All Other Devices' leaves only this one", (await rows.count()) === 1, `${await rows.count()} rows`);
+    check("...and the server agrees: the last other session is dead, this one alive", !(await accessTokenRpc(HOST, laptop.refresh.token)).ok && (await accessTokenRpc(HOST, tokens.refresh)).ok);
+    check("(and the button is gone with nobody left to sign out)", (await page.getByText("Sign Out All Other Devices", { exact: true }).count()) === 0);
+    await context.close();
+  }
+
+  // 8. A *disabled* account still has sessions (it is just not in use): the page lists them, under its avatar, username and real name,
+  //    and the Accounts panel's link is there for it (but not at all with no accounts).
+  {
+    const name = `browser_disabled_${run}`;
+    const mine = await createAccountTokens(HOST, name);
+    const tokens = { refresh: mine.refresh.token, access: mine.access.token, accessExpiresAtMs: inAnHour };
+    const who = { userId: text(decode(mine.fields.get(3)[0]), 1), username: name };
+    await loginTokens(HOST, name, PASSWORD, undefined, { deviceName: "Rellm Flutter App (Android)" });
+    const named = await setRealName(HOST, mine.access.token, "Disabled Dana");
+    check("(the account's real name is set)", named.ok, `${named.status} ${named.statusMessage}`);
+    const { context, page } = await openApp(browser, who, tokens, { enabled: false, realName: "Disabled Dana" });
+    await page.goto(`${ELM_URL}/sessions`);
+    const rows = page.locator(".sessions-row");
+    await rows.first().waitFor({ timeout: 30000 }).catch(() => {});
+    check("a disabled account's sessions are listed too", (await rows.count()) === 2, `${await rows.count()} rows`);
+    check("...under its avatar (here the initial), username and real name, styled as on a profile",
+      (await page.locator(".sessions-account-title .profile-avatar").count()) === 1 && (await page.locator(".sessions-account-title .profile-username").textContent()) === name
+      && (await page.locator(".sessions-account-title .profile-real-name").textContent()) === "Disabled Dana");
+    check("...and says it is disabled", /disabled/.test(await page.locator(".sessions-account-server").textContent()));
+    check("a disabled account's session can still be renamed", await (async () => {
+      await rows.first().getByText("Rename", { exact: true }).click();
+      await rows.first().locator(".sessions-rename-input").fill("Parked laptop");
+      await rows.first().getByText("Save", { exact: true }).click();
+      await rows.first().locator(".sessions-device-name", { hasText: "Parked laptop" }).waitFor({ timeout: 15000 }).catch(() => {});
+      return (await listSessions(HOST, tokens.access)).sessions.some((s) => s.deviceName === "Parked laptop");
+    })());
+    await page.goto(`${ELM_URL}/posts`);
+    await page.locator(".accounts-menu-row button").first().click();
+    check("the panel's link shows with only a disabled account", (await page.locator(".accounts-manage-sessions-link").count()) === 1);
+    await context.close();
+
+    // No accounts at all: no link (there is nothing to manage), and the page says what to do.
+    const bare = await browser.newContext({ viewport: { width: 1200, height: 900 } });
+    const barePage = await bare.newPage();
+    await barePage.goto(`${ELM_URL}/posts`);
+    await barePage.waitForTimeout(3000);
+    await barePage.locator(".accounts-menu-row button").first().click();
+    await barePage.locator(".accounts-list, .accounts-empty").first().waitFor({ timeout: 15000 }).catch(() => {});
+    check("the panel has no 'Manage Sessions...' link with no accounts at all", (await barePage.locator(".accounts-empty").count()) === 1 && (await barePage.locator(".accounts-manage-sessions-link").count()) === 0);
+    await barePage.goto(`${ELM_URL}/sessions`);
+    check("...and the sessions page says to sign in", await barePage.getByText("Sign in to an account", { exact: false }).waitFor({ timeout: 15000 }).then(() => true, () => false));
+    await bare.close();
+  }
+
+  // 9. An admin's Admin tab: every account on the server by when it was last active, folded to start with, read-only, and kept current --
+  //    when an account becomes the most recently active, the list reorders and the account *slides* to the top.
+  {
+    const databaseUrl = (process.env.E2E_DATABASE_URLS || "").split(",")[0];
+    if (!databaseUrl) {
+      console.log("(no database URL: skipping the Admin tab)");
+    } else {
+      const adminName = `browser_admin_${run}`;
+      const admin = await createAccountTokens(HOST, adminName);
+      grantAdmin(databaseUrl, adminName);
+      const others = [];
+      for (const n of ["a", "b"]) {
+        others.push({ name: `browser_admin_${n}_${run}`, tokens: await createAccountTokens(HOST, `browser_admin_${n}_${run}`, { deviceName: `Device ${n}` }) });
+        await sleep(1100); // distinct last-active seconds
+      }
+      const who = { userId: text(decode(admin.fields.get(3)[0]), 1), username: adminName };
+      const { context, page } = await openApp(browser, who, { refresh: admin.refresh.token, access: admin.access.token, accessExpiresAtMs: inAnHour });
+      await page.goto(`${ELM_URL}/sessions`);
+      await page.locator(".sessions-tab", { hasText: "Admin" }).waitFor({ timeout: 30000 }).catch(() => {});
+      check("an admin gets Personal Sessions and Admin tabs", (await page.locator(".sessions-tab").allTextContents()).join() === "Personal Sessions,Admin");
+      check("...and the Personal Sessions tab is the one open", (await page.locator(".sessions-tab.selected").textContent()) === "Personal Sessions");
+      check("...and no \"Sessions\" title (the tabs are the header)", (await page.locator(".sessions-title, .sessions-title-small").count()) === 0 && (await page.getByRole("heading", { name: "Sessions", exact: true }).count()) === 0);
+      await page.locator(".sessions-tab", { hasText: "Admin" }).click();
+      await page.locator(".sessions-accounts .sessions-account").nth(2).waitFor({ timeout: 30000 }).catch(() => {});
+      const names = () => page.locator(".sessions-accounts > .flip-animated-item .sessions-account-title .profile-username").allTextContents();
+      const listed = (await names()).filter((n) => n.startsWith("browser_admin_") && n.endsWith(`_${run}`));
+      check("the Admin tab lists every account, most recently active first", listed.join() === [others[1].name, others[0].name, adminName].join(), listed.join());
+      check("...folded to start with", (await page.locator(".sessions-account .expandable-section-content.is-open").count()) === 0);
+      check("...each saying when it was last active", (await page.locator(".sessions-account-title .sessions-last-active").count()) >= 3);
+      await page.locator(".sessions-account-title").first().click();
+      await page.waitForTimeout(500);
+      check("an opened account lists its sessions, read-only, each with when it was last active", (await page.locator(".sessions-account .sessions-row .sessions-last-active").count()) >= 1 && (await page.locator(".sessions-account .sessions-row button").count()) === 0);
+      await page.locator(".sessions-account-title").first().click();
+
+      // The list follows the server: the least recently active account becomes the most, and slides to the top.
+      await page.selectOption(".sessions-interval", "5");
+      const mover = adminName;
+      await page.evaluate((name) => {
+        window.__samples = []; window.__t0 = performance.now();
+        const tick = () => {
+          let top;
+          document.querySelectorAll(".sessions-accounts > .flip-animated-item .sessions-account").forEach((el) => { if (el.querySelector(".profile-username")?.textContent === name) top = el.getBoundingClientRect().top; });
+          window.__samples.push({ t: performance.now() - window.__t0, top });
+          window.__raf = requestAnimationFrame(tick);
+        };
+        tick();
+      }, mover);
+      await sleep(300);
+      const mark = await page.evaluate(() => performance.now() - window.__t0);
+      await sleep(1100);
+      await loginTokens(HOST, adminName, PASSWORD, undefined, { deviceName: "Rellm Tamagui App (Firefox 127 on Linux)" });
+      const movedToTop = await page.waitForFunction((n) => [...document.querySelectorAll(".sessions-accounts > .flip-animated-item .profile-username")].map((e) => e.textContent).filter((t) => t.startsWith("browser_admin_"))[0] === n, mover, { timeout: 30000 }).then(() => true, () => false);
+      await sleep(1200);
+      const samples = await page.evaluate(() => { cancelAnimationFrame(window.__raf); return window.__samples; });
+      check("when an account becomes the most recently active, the list follows the server", movedToTop);
+      const tops = samples.filter((s) => s.top !== undefined);
+      const before = tops.filter((s) => s.t <= mark).map((s) => s.top).pop();
+      const finalTop = tops[tops.length - 1].top;
+      const between = tops.filter((s) => s.t > mark && s.top > Math.min(before, finalTop) + 3 && s.top < Math.max(before, finalTop) - 3);
+      check("...and the account slides to its new place rather than jumping", between.length >= 2, `${before} -> ${finalTop}, ${between.length} frames in between`);
+      check("...its new session shown on opening it", await (async () => {
+        await page.locator(".sessions-account-title", { hasText: adminName }).first().click();
+        return await page.getByText("Rellm Tamagui App (Firefox 127 on Linux)").first().waitFor({ timeout: 15000 }).then(() => true, () => false);
+      })());
+      await context.close();
+    }
+  }
+
+  // 10. Everything fine: nothing needs refreshing, nothing is flagged.
   {
     const { stored, calls } = await openSignedIn(browser, account, { ...good, accessExpiresAtMs: inAnHour });
     check("a good session stays signed in", stored && stored.needsPassword === false && stored.enabled === true);

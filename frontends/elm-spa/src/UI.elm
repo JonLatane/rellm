@@ -2374,11 +2374,26 @@ accountsList shared =
             (List.indexedMap
                 (\index item -> ( AccountsPanel.combinedAccountItemKey item, combinedAccountItemRowFlip shared count mainCount index item ))
                 items
+                ++ [ ( "manage-sessions", manageSessionsLink shared ) ]
                 -- A fixed-position child, so it's out of the list's flow (see `UI.Drag.overlay`).
                 ++ (UI.Drag.overlay (Shared.AccountsPanelMsg << AccountsPanel.AccountDragMsg) UI.Flip.Vertical shared.accounts.accountDrag
                         |> List.map (Tuple.pair "drag-overlay")
                    )
             )
+
+
+{-| The "Manage Sessions..." link at the foot of the (scrollable) accounts list, centered: to `/sessions`
+(`Pages.Sessions`), where each Rellm account's sessions -- the devices it is signed in on -- are listed, renamed and signed
+out. Shown whenever there is any Rellm account (`accountsList` only renders it then) -- enabled or not: a disabled account
+still has sessions, it is just not in use -- and whatever else the panel is doing (the Add Account form included). A keyed
+child like the rows, but not one of them (no `.flip-animated-item`), so it takes no part in their reorder animation.
+-}
+manageSessionsLink : Shared.Model -> Html Shared.Msg
+manageSessionsLink shared =
+    div [ class "accounts-manage-sessions" ]
+        [ a [ class "accounts-manage-sessions-link", href (shared.basePath ++ Route.toHref Route.Sessions) ]
+            [ text "Manage Sessions..." ]
+        ]
 
 
 {-| Whether every row of `accountsList` is collapsed away: the Add Account/Server form is open, and

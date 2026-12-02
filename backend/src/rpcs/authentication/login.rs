@@ -40,6 +40,7 @@ pub fn login_at(
             request.phone_number,
             request.code,
             request.expires_at,
+            request.device_name,
             request.user_id,
             request.consent_to_contact,
         ),
@@ -50,6 +51,7 @@ pub fn login_at(
             request.email,
             request.code,
             request.expires_at,
+            request.device_name,
             request.user_id,
             request.consent_to_contact,
         ),
@@ -61,13 +63,14 @@ pub fn login_at(
 fn login_response(
     user: &models::User,
     expires_at: &Option<Timestamp>,
+    device_name: Option<&str>,
     conn: &mut PgPooledConnection,
 ) -> RefreshTokenResponse {
     let avatar: Option<models::MediaReference> = match user.avatar_media_id {
         None => None,
         Some(amid) => models::get_media_reference(amid, conn).ok(),
     };
-    let tokens = auth::generate_refresh_and_access_token(user.id, conn, expires_at);
+    let tokens = auth::generate_refresh_and_access_token(user.id, conn, expires_at, device_name);
     let lookup = avatar.to_media_lookup();
 
     let mut proto_user = user.to_proto(&None, &None, lookup.as_ref(), &Some(user), Some(conn));
@@ -134,7 +137,7 @@ fn username_password_login(
         return Err(permission_denied);
     };
     auth_throttle::succeeded(conn, &attempt);
-    let response = login_response(&user, &request.expires_at, conn);
+    let response = login_response(&user, &request.expires_at, request.device_name.as_deref(), conn);
 
     log::info!("Logged in via password, user_id={}", user.id);
 
@@ -160,6 +163,7 @@ fn contact_login(
     raw_contact: String,
     code: Option<String>,
     expires_at: Option<Timestamp>,
+    device_name: Option<String>,
     requested_user_id: Option<String>,
     consent_to_contact: bool,
 ) -> Result<RefreshTokenResponse, Status> {
@@ -269,7 +273,7 @@ fn contact_login(
                 .filter(id.eq(user.id))
                 .first::<models::User>(conn)
                 .unwrap_or(user);
-            let response = login_response(&user, &expires_at, conn);
+            let response = login_response(&user, &expires_at, device_name.as_deref(), conn);
             log::info!("Logged in via {:?} code, user_id={}", kind, user.id);
             Ok(response)
         }

@@ -9,16 +9,20 @@
 - [authentication.proto](#authentication-proto)
     - [AccessTokenRequest](#rellm-AccessTokenRequest)
     - [AccessTokenResponse](#rellm-AccessTokenResponse)
+    - [AccountSessions](#rellm-AccountSessions)
     - [CreateAccountRequest](#rellm-CreateAccountRequest)
     - [CreateThirdPartyRefreshTokenRequest](#rellm-CreateThirdPartyRefreshTokenRequest)
     - [DeleteRefreshTokenRequest](#rellm-DeleteRefreshTokenRequest)
     - [EmailLoginRequest](#rellm-EmailLoginRequest)
     - [ExpirableToken](#rellm-ExpirableToken)
+    - [GetAccountSessionsRequest](#rellm-GetAccountSessionsRequest)
+    - [GetAccountSessionsResponse](#rellm-GetAccountSessionsResponse)
     - [LoginRequest](#rellm-LoginRequest)
     - [RefreshTokenMetadata](#rellm-RefreshTokenMetadata)
     - [RefreshTokenResponse](#rellm-RefreshTokenResponse)
     - [ResetPasswordRequest](#rellm-ResetPasswordRequest)
     - [SMSLoginRequest](#rellm-SMSLoginRequest)
+    - [UpdateRefreshTokenRequest](#rellm-UpdateRefreshTokenRequest)
     - [UserRefreshTokensResponse](#rellm-UserRefreshTokensResponse)
     - [UsernamePasswordLoginRequest](#rellm-UsernamePasswordLoginRequest)
     - [VerificationChallenge](#rellm-VerificationChallenge)
@@ -1243,6 +1247,14 @@ The People listing.
 ##### `/people/follow_requests`: Follow Requests
 The current user&#39;s pending [`Follow`](#rellm-Follow) requests.
 
+#### `/sessions`: Sessions
+Elm-only, for now. The signed-in user&#39;s sessions -- one per device they&#39;re signed in on, as listed by
+[`GetCurrentUserRefreshTokens`](#grpc-api-GetCurrentUserRefreshTokens) -- with the current one marked. Each can be renamed
+([`UpdateRefreshToken`](#grpc-api-UpdateRefreshToken)) or signed out ([`DeleteRefreshToken`](#grpc-api-DeleteRefreshToken)), as
+can every other at once; each shows when it was last active. An admin also gets an Admin tab listing every account&#39;s sessions
+([`GetAccountSessions`](#grpc-api-GetAccountSessions)), most recently active first. `sessions` is reserved, so it can&#39;t be a
+username or custom tab path.
+
 ##### `/user/{userId}`: Profile
 A [`User`](#rellm-User) profile looked up by (stable) user ID.
 
@@ -1339,6 +1351,8 @@ discarded and a fresh keypair generated, so it&#39;s single-use per completed/fa
 | ResetPassword | [ResetPasswordRequest](#rellm-ResetPasswordRequest) | [.google.protobuf.Empty](#google-protobuf-Empty) | Resets the current user&#39;s - or, for admins, a given user&#39;s - password. *Authenticated.* Setting one&#39;s own password requires the current one (`current_password`) when the account has one, and then signs the user out of every *other* session (see `DeleteRefreshToken`) -- so changing a password after a leak ends the leaker&#39;s access. Setting a *first* password (no current one to present) needs a code sent to a verified sign-in contact method instead (`verification_code`). An Admin resetting someone else&#39;s signs that user out everywhere. |
 | GetCurrentUserRefreshTokens | [.google.protobuf.Empty](#google-protobuf-Empty) | [UserRefreshTokensResponse](#rellm-UserRefreshTokensResponse) | Lists the current user&#39;s sessions -- their refresh tokens, one per signed-in device, without the tokens themselves. *Authenticated.* |
 | DeleteRefreshToken | [DeleteRefreshTokenRequest](#rellm-DeleteRefreshTokenRequest) | [.google.protobuf.Empty](#google-protobuf-Empty) | Signs out of a session: deletes one of the current user&#39;s refresh tokens (and the access tokens minted from it), the current session&#39;s own by default -- what a client&#39;s &#34;Sign Out&#34; should call before it forgets its tokens, so a copy of them stops working -- or every other session. *Authenticated.* |
+| UpdateRefreshToken | [UpdateRefreshTokenRequest](#rellm-UpdateRefreshTokenRequest) | [RefreshTokenMetadata](#rellm-RefreshTokenMetadata) | Renames a session&#39;s device (`RefreshTokenMetadata.device_name`): the current session&#39;s by default, or another of the caller&#39;s own by `id`. Returns the updated session. *Authenticated.* |
+| GetAccountSessions | [GetAccountSessionsRequest](#rellm-GetAccountSessionsRequest) | [GetAccountSessionsResponse](#rellm-GetAccountSessionsResponse) | Lists every account on the server that has sessions, with those sessions, most recently active account first (see `RefreshTokenMetadata.last_active_at`) -- what an admin sees on the `/sessions` page&#39;s Admin tab. Read-only: it signs no one out and renames nothing. *Authenticated; requires `ADMIN`.* |
 | GetMedia | [GetMediaRequest](#rellm-GetMediaRequest) | [GetMediaResponse](#rellm-GetMediaResponse) | Gets Media (Images, Videos, etc) uploaded/owned by the current user. *Authenticated.* To upload/download actual Media blob/binary data, use the [HTTP Media APIs](#media). |
 | DeleteMedia | [Media](#rellm-Media) | [.google.protobuf.Empty](#google-protobuf-Empty) | Deletes a media item by ID. *Authenticated.* Note that media may still be accessible for 12 hours after deletes are requested, as separate jobs clean it up from S3/object storage. Deleting other users&#39; media requires `ADMIN` permissions. |
 | UpdateMedia | [Media](#rellm-Media) | [Media](#rellm-Media) | Updates a Media item&#39;s `name`/`description`/`metadata.video_preview_time_ms` by ID. *Authenticated.* Every other field (visibility, moderation, `sizes`, etc.) is ignored -- use other RPCs (or, for `sizes`, `DeleteMediaSizes`) to change them. If `metadata` is set and its `video_preview_time_ms` differs from the item&#39;s current value, any existing `VIDEO_PREVIEW_THUMBNAIL_*` sizes are deleted (both from `sizes` and their backing object storage objects) so `convert_media_sizes` regenerates them at the new time -- see `MediaMetadata` and `MediaConversion`&#39;s own docs. Updating other users&#39; media requires `ADMIN` permissions. |
@@ -1452,6 +1466,7 @@ Request for a new access token using a refresh token.
 | ----- | ---- | ----- | ----------- |
 | refresh_token | [string](#string) |  | The refresh token to use to request a new access token. |
 | expires_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | Optional *requested* expiration time for the token. Server may ignore this. |
+| device_name | [string](#string) | optional | The name of the device now using this refresh token, so the session&#39;s name follows its device (e.g. a browser or OS that has updated): recorded, replacing the session&#39;s current `RefreshTokenMetadata.device_name`, unless the user has renamed the session themself (`UpdateRefreshToken`). See `RefreshTokenMetadata.device_name` for the rules. If unset, the server describes the device from the request&#39;s `User-Agent`, as for a login; if that says nothing either, the current name is left as it is. |
 
 
 
@@ -1468,6 +1483,23 @@ Returned when requesting access tokens.
 | ----- | ---- | ----- | ----------- |
 | refresh_token | [ExpirableToken](#rellm-ExpirableToken) | optional | If a refresh token is returned, it should be stored: it is the *same* token that was sent, with a new, later expiration -- a refresh token with an expiration that is nearing it is renewed when used (a sliding expiry), so one used regularly never lapses. A refresh token that never expires (the default) is never returned here. |
 | access_token | [ExpirableToken](#rellm-ExpirableToken) |  | The new access token. |
+
+
+
+
+
+
+<a name="rellm-AccountSessions"></a>
+
+### AccountSessions
+One account and its sessions, as listed to an admin by `GetAccountSessions`.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| user | [Author](#rellm-Author) |  | The account: its ID, username, avatar and real name. |
+| last_active_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | When the account was last active: the latest `last_active_at` of its sessions. |
+| sessions | [RefreshTokenMetadata](#rellm-RefreshTokenMetadata) | repeated | The account&#39;s sessions (unexpired refresh tokens, without the tokens themselves), most recently active first. `is_this_device` marks the caller&#39;s own session when the account is theirs. |
 
 
 
@@ -1511,7 +1543,7 @@ feature enabled, `phone`/`email` are saved *unverified* exactly as before.
 | email | [ContactMethod](#rellm-ContactMethod) | optional | Email to be used as a contact method. |
 | phone | [ContactMethod](#rellm-ContactMethod) | optional | Phone number to be used as a contact method. |
 | expires_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | Request an expiration time for the Auth Token returned. By default it will not expire. |
-| device_name | [string](#string) | optional | (Not yet implemented.) The name of the device being used to create the account. |
+| device_name | [string](#string) | optional | The name of the device being used to create the account, shown in the user&#39;s list of sessions (`GetCurrentUserRefreshTokens`) and renameable there (`UpdateRefreshToken`). See `RefreshTokenMetadata.device_name` for the rules; if unset, the server describes the device from the request&#39;s `User-Agent` (e.g. &#34;Firefox 127 on Android 14&#34;). |
 | phone_verification_code | [string](#string) | optional | Second-phase code sent to `phone` (via SMS) by the first phase of this request. See this message&#39;s own doc. |
 | email_verification_code | [string](#string) | optional | Second-phase code sent to `email` by the first phase of this request. See this message&#39;s own doc. |
 
@@ -1580,7 +1612,7 @@ a login.
 | email | [string](#string) |  | The email address to be used for login (a leading `mailto:` is accepted; matched case-insensitively). Always required. Must be an address the account has verified. |
 | code | [string](#string) | optional | Response code sent to the email address for the second phase of authentication. Must be valid. |
 | expires_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | Request an expiration time for the Auth Token returned. By default it will not expire. |
-| device_name | [string](#string) | optional | (Not yet implemented.) The name of the device being used to login. |
+| device_name | [string](#string) | optional | The name of the device being used to login, shown in the user&#39;s list of sessions (`GetCurrentUserRefreshTokens`) and renameable there (`UpdateRefreshToken`). See `RefreshTokenMetadata.device_name` for the rules; if unset, the server describes the device from the request&#39;s `User-Agent` (e.g. &#34;Firefox 127 on Android 14&#34;). |
 | user_id | [string](#string) | optional | Only needed if (unusually) more than one account has this contact method verified: picks which account to log into. Otherwise ignored. |
 | consent_to_contact | [bool](#bool) |  | Same as [`SMSLoginRequest.consent_to_contact`](#rellm-SMSLoginRequest), for the account&#39;s email `ContactMethod`. |
 
@@ -1599,6 +1631,37 @@ Generic type for refresh and access tokens.
 | ----- | ---- | ----- | ----------- |
 | token | [string](#string) |  | The secure token value. |
 | expires_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | Optional expiration time for the token. If not set, the token will not expire. |
+
+
+
+
+
+
+<a name="rellm-GetAccountSessionsRequest"></a>
+
+### GetAccountSessionsRequest
+Request for `GetAccountSessions`.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| limit | [uint32](#uint32) | optional | At most how many accounts to return, most recently active first. Default 100; at most 500. |
+
+
+
+
+
+
+<a name="rellm-GetAccountSessionsResponse"></a>
+
+### GetAccountSessionsResponse
+Response for `GetAccountSessions`.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| accounts | [AccountSessions](#rellm-AccountSessions) | repeated | The accounts with sessions on this server, most recently active first. |
+| has_more | [bool](#bool) |  | Whether more accounts have sessions than `limit` allowed (the least recently active are left out). |
 
 
 
@@ -1650,10 +1713,11 @@ Does not include the token itself.
 | ----- | ---- | ----- | ----------- |
 | id | [uint64](#uint64) |  | The DB ID of the refresh token. Used when deleting the token or updating the device_name. |
 | expires_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | Expiration date of the refresh token. |
-| device_name | [string](#string) | optional | The device name the refresh token is on. User-updateable. |
+| device_name | [string](#string) | optional | The device name the refresh token is on. Set when signing in (`device_name` on `CreateAccountRequest`/the login requests, or else derived from the request&#39;s `User-Agent`), kept current by `AccessToken` (which takes a `device_name` too) until the user renames the session (`UpdateRefreshToken`), after which it stays as they set it. Unset if the server could make nothing of the request or the user cleared it. At most 100 characters, with surrounding whitespace and control characters removed. |
 | is_this_device | [bool](#bool) |  | Whether the refresh token is associated with the current device (based on what user is making the request). |
 | third_party | [bool](#bool) |  |  |
 | created_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | When the refresh token was created, i.e. when this device signed in. |
+| last_active_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | When the session was last active: the last time an access token was minted from its refresh token (a signed-in client does so whenever its short-lived access token runs out, so this is accurate to roughly the access token&#39;s own lifetime, 15 minutes). Equals `created_at` for a session that has only ever had its sign-in&#39;s access token. |
 
 
 
@@ -1708,9 +1772,25 @@ a login.
 | phone_number | [string](#string) |  | The phone number to be used for login, in E.164 format (`&#43;19195551234`); a leading `tel:` is accepted. Always required. Must be a phone number the account has verified. |
 | code | [string](#string) | optional | Response code sent to the phone number via SMS for the second phase of authentication. Must be valid. |
 | expires_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | Request an expiration time for the Auth Token returned. By default it will not expire. |
-| device_name | [string](#string) | optional | (Not yet implemented.) The name of the device being used to login. |
+| device_name | [string](#string) | optional | The name of the device being used to login, shown in the user&#39;s list of sessions (`GetCurrentUserRefreshTokens`) and renameable there (`UpdateRefreshToken`). See `RefreshTokenMetadata.device_name` for the rules; if unset, the server describes the device from the request&#39;s `User-Agent` (e.g. &#34;Firefox 127 on Android 14&#34;). |
 | user_id | [string](#string) | optional | Only needed if (unusually) more than one account has this contact method verified: picks which account to log into. Otherwise ignored. |
 | consent_to_contact | [bool](#bool) |  | The person signing in attests that they consent to being sent one-time sign-in codes by SMS (the sign-in form&#39;s consent checkbox). Send it on **both** phases. Only matters when the matched account&#39;s phone `ContactMethod.consent_state` is not `CONTACT_CONSENT_GRANTED` (they unchecked it, or replied STOP): with it set, phase 1 sends the code anyway, and phase 2 -- once the code proves control of the phone number -- records the consent (`CONTACT_CONSENT_GRANTED`, with a server-timestamped `consent_history` entry). Without it, a contact method that doesn&#39;t consent is sent nothing (the response is unchanged, see [`LoginRequest`](#rellm-LoginRequest)). Never changes consent on its own: an unverified phase 2 changes nothing, so it can&#39;t be used to grant consent for a number you don&#39;t control. |
+
+
+
+
+
+
+<a name="rellm-UpdateRefreshTokenRequest"></a>
+
+### UpdateRefreshTokenRequest
+Request to rename a session&#39;s device.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| id | [uint64](#uint64) | optional | The session to rename (`RefreshTokenMetadata.id`); it must be one of the caller&#39;s own. If unset, the *current* session (the one making the request) is renamed. |
+| device_name | [string](#string) |  | The new device name. Surrounding whitespace and control characters are removed, and it may be at most 100 characters (`device_name_too_long_max_100`); empty clears the name. |
 
 
 
@@ -1743,7 +1823,7 @@ Request to login with username &#43; password.
 | username | [string](#string) |  | Username for the account to be logged into. Must exist. |
 | password | [string](#string) |  | Password for the account to be logged into. |
 | expires_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | Request an expiration time for the Auth Token returned. By default it will not expire. |
-| device_name | [string](#string) | optional | (Not yet implemented.) The name of the device being used to login. |
+| device_name | [string](#string) | optional | The name of the device being used to login, shown in the user&#39;s list of sessions (`GetCurrentUserRefreshTokens`) and renameable there (`UpdateRefreshToken`). See `RefreshTokenMetadata.device_name` for the rules; if unset, the server describes the device from the request&#39;s `User-Agent` (e.g. &#34;Firefox 127 on Android 14&#34;). |
 | user_id | [string](#string) | optional | (TODO) If provided, username is ignored and login is initiated via user_id instead. |
 
 

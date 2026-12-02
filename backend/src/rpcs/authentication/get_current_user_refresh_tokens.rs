@@ -25,15 +25,12 @@ pub fn get_current_user_refresh_tokens(
                 .is_null()
                 .or(user_refresh_tokens::expires_at.gt(diesel::dsl::now.nullable())),
         )
-        .order(user_refresh_tokens::created_at.desc())
-        .select((
-            user_refresh_tokens::id,
-            user_refresh_tokens::expires_at,
-            user_refresh_tokens::device_name,
-            user_refresh_tokens::third_party,
-            user_refresh_tokens::created_at,
+        .order((
+            user_refresh_tokens::last_active_at.desc(),
+            user_refresh_tokens::created_at.desc(),
         ))
-        .load::<(i64, Option<SystemTime>, Option<String>, bool, SystemTime)>(conn)
+        .select(SESSION_COLUMNS)
+        .load::<SessionRow>(conn)
         .map_err(|e| {
             log::error!(
                 "Failed to load refresh tokens: {:?}",
@@ -45,16 +42,42 @@ pub fn get_current_user_refresh_tokens(
     Ok(UserRefreshTokensResponse {
         refresh_tokens: rows
             .into_iter()
-            .map(
-                |(id, expires_at, device_name, third_party, created_at)| RefreshTokenMetadata {
-                    id: id as u64,
-                    expires_at: expires_at.map(Timestamp::from),
-                    device_name,
-                    is_this_device: Some(id) == current_refresh_token_id,
-                    third_party,
-                    created_at: Some(Timestamp::from(created_at)),
-                },
-            )
+            .map(|row| session_metadata(row, current_refresh_token_id))
             .collect(),
     })
+}
+
+/// The `user_refresh_tokens` columns that make up a session as clients see it (`SessionRow`).
+pub(super) const SESSION_COLUMNS: (
+    user_refresh_tokens::id,
+    user_refresh_tokens::expires_at,
+    user_refresh_tokens::device_name,
+    user_refresh_tokens::third_party,
+    user_refresh_tokens::created_at,
+    user_refresh_tokens::last_active_at,
+) = (
+    user_refresh_tokens::id,
+    user_refresh_tokens::expires_at,
+    user_refresh_tokens::device_name,
+    user_refresh_tokens::third_party,
+    user_refresh_tokens::created_at,
+    user_refresh_tokens::last_active_at,
+);
+
+/// One `user_refresh_tokens` row (`SESSION_COLUMNS`) as the metadata clients see.
+pub(super) type SessionRow = (i64, Option<SystemTime>, Option<String>, bool, SystemTime, SystemTime);
+
+pub(super) fn session_metadata(
+    (id, expires_at, device_name, third_party, created_at, last_active_at): SessionRow,
+    current_refresh_token_id: Option<i64>,
+) -> RefreshTokenMetadata {
+    RefreshTokenMetadata {
+        id: id as u64,
+        expires_at: expires_at.map(Timestamp::from),
+        device_name,
+        is_this_device: Some(id) == current_refresh_token_id,
+        third_party,
+        created_at: Some(Timestamp::from(created_at)),
+        last_active_at: Some(Timestamp::from(last_active_at)),
+    }
 }

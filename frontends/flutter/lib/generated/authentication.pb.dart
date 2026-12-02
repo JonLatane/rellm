@@ -15,6 +15,7 @@ import 'package:fixnum/fixnum.dart' as $fixnum;
 import 'package:protobuf/protobuf.dart' as $pb;
 
 import 'google/protobuf/timestamp.pb.dart' as $14;
+import 'media.pb.dart' as $5;
 import 'users.pb.dart' as $4;
 
 ///  Request to create a new account. Three ways to prove who you are, which may be combined:
@@ -174,7 +175,9 @@ class CreateAccountRequest extends $pb.GeneratedMessage {
   @$pb.TagNumber(5)
   $14.Timestamp ensureExpiresAt() => $_ensure(4);
 
-  /// (Not yet implemented.) The name of the device being used to create the account.
+  /// The name of the device being used to create the account, shown in the user's list of sessions
+  /// (`GetCurrentUserRefreshTokens`) and renameable there (`UpdateRefreshToken`). See `RefreshTokenMetadata.device_name` for
+  /// the rules; if unset, the server describes the device from the request's `User-Agent` (e.g. "Firefox 127 on Android 14").
   @$pb.TagNumber(6)
   $core.String get deviceName => $_getSZ(5);
   @$pb.TagNumber(6)
@@ -419,7 +422,9 @@ class UsernamePasswordLoginRequest extends $pb.GeneratedMessage {
   @$pb.TagNumber(3)
   $14.Timestamp ensureExpiresAt() => $_ensure(2);
 
-  /// (Not yet implemented.) The name of the device being used to login.
+  /// The name of the device being used to login, shown in the user's list of sessions (`GetCurrentUserRefreshTokens`) and
+  /// renameable there (`UpdateRefreshToken`). See `RefreshTokenMetadata.device_name` for the rules; if unset, the server
+  /// describes the device from the request's `User-Agent` (e.g. "Firefox 127 on Android 14").
   @$pb.TagNumber(4)
   $core.String get deviceName => $_getSZ(3);
   @$pb.TagNumber(4)
@@ -540,7 +545,9 @@ class SMSLoginRequest extends $pb.GeneratedMessage {
   @$pb.TagNumber(3)
   $14.Timestamp ensureExpiresAt() => $_ensure(2);
 
-  /// (Not yet implemented.) The name of the device being used to login.
+  /// The name of the device being used to login, shown in the user's list of sessions (`GetCurrentUserRefreshTokens`) and
+  /// renameable there (`UpdateRefreshToken`). See `RefreshTokenMetadata.device_name` for the rules; if unset, the server
+  /// describes the device from the request's `User-Agent` (e.g. "Firefox 127 on Android 14").
   @$pb.TagNumber(4)
   $core.String get deviceName => $_getSZ(3);
   @$pb.TagNumber(4)
@@ -680,7 +687,9 @@ class EmailLoginRequest extends $pb.GeneratedMessage {
   @$pb.TagNumber(3)
   $14.Timestamp ensureExpiresAt() => $_ensure(2);
 
-  /// (Not yet implemented.) The name of the device being used to login.
+  /// The name of the device being used to login, shown in the user's list of sessions (`GetCurrentUserRefreshTokens`) and
+  /// renameable there (`UpdateRefreshToken`). See `RefreshTokenMetadata.device_name` for the rules; if unset, the server
+  /// describes the device from the request's `User-Agent` (e.g. "Firefox 127 on Android 14").
   @$pb.TagNumber(4)
   $core.String get deviceName => $_getSZ(3);
   @$pb.TagNumber(4)
@@ -1078,6 +1087,7 @@ class AccessTokenRequest extends $pb.GeneratedMessage {
   factory AccessTokenRequest({
     $core.String? refreshToken,
     $14.Timestamp? expiresAt,
+    $core.String? deviceName,
   }) {
     final $result = create();
     if (refreshToken != null) {
@@ -1085,6 +1095,9 @@ class AccessTokenRequest extends $pb.GeneratedMessage {
     }
     if (expiresAt != null) {
       $result.expiresAt = expiresAt;
+    }
+    if (deviceName != null) {
+      $result.deviceName = deviceName;
     }
     return $result;
   }
@@ -1095,6 +1108,7 @@ class AccessTokenRequest extends $pb.GeneratedMessage {
   static final $pb.BuilderInfo _i = $pb.BuilderInfo(_omitMessageNames ? '' : 'AccessTokenRequest', package: const $pb.PackageName(_omitMessageNames ? '' : 'rellm'), createEmptyInstance: create)
     ..aOS(1, _omitFieldNames ? '' : 'refreshToken')
     ..aOM<$14.Timestamp>(2, _omitFieldNames ? '' : 'expiresAt', subBuilder: $14.Timestamp.create)
+    ..aOS(3, _omitFieldNames ? '' : 'deviceName')
     ..hasRequiredFields = false
   ;
 
@@ -1140,6 +1154,19 @@ class AccessTokenRequest extends $pb.GeneratedMessage {
   void clearExpiresAt() => clearField(2);
   @$pb.TagNumber(2)
   $14.Timestamp ensureExpiresAt() => $_ensure(1);
+
+  /// The name of the device now using this refresh token, so the session's name follows its device (e.g. a browser or OS that has
+  /// updated): recorded, replacing the session's current `RefreshTokenMetadata.device_name`, unless the user has renamed the session
+  /// themself (`UpdateRefreshToken`). See `RefreshTokenMetadata.device_name` for the rules. If unset, the server describes the device from
+  /// the request's `User-Agent`, as for a login; if that says nothing either, the current name is left as it is.
+  @$pb.TagNumber(3)
+  $core.String get deviceName => $_getSZ(2);
+  @$pb.TagNumber(3)
+  set deviceName($core.String v) { $_setString(2, v); }
+  @$pb.TagNumber(3)
+  $core.bool hasDeviceName() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearDeviceName() => clearField(3);
 }
 
 /// Returned when requesting access tokens.
@@ -1378,6 +1405,7 @@ class RefreshTokenMetadata extends $pb.GeneratedMessage {
     $core.bool? isThisDevice,
     $core.bool? thirdParty,
     $14.Timestamp? createdAt,
+    $14.Timestamp? lastActiveAt,
   }) {
     final $result = create();
     if (id != null) {
@@ -1398,6 +1426,9 @@ class RefreshTokenMetadata extends $pb.GeneratedMessage {
     if (createdAt != null) {
       $result.createdAt = createdAt;
     }
+    if (lastActiveAt != null) {
+      $result.lastActiveAt = lastActiveAt;
+    }
     return $result;
   }
   RefreshTokenMetadata._() : super();
@@ -1411,6 +1442,7 @@ class RefreshTokenMetadata extends $pb.GeneratedMessage {
     ..aOB(4, _omitFieldNames ? '' : 'isThisDevice')
     ..aOB(5, _omitFieldNames ? '' : 'thirdParty')
     ..aOM<$14.Timestamp>(6, _omitFieldNames ? '' : 'createdAt', subBuilder: $14.Timestamp.create)
+    ..aOM<$14.Timestamp>(7, _omitFieldNames ? '' : 'lastActiveAt', subBuilder: $14.Timestamp.create)
     ..hasRequiredFields = false
   ;
 
@@ -1457,7 +1489,11 @@ class RefreshTokenMetadata extends $pb.GeneratedMessage {
   @$pb.TagNumber(2)
   $14.Timestamp ensureExpiresAt() => $_ensure(1);
 
-  /// The device name the refresh token is on. User-updateable.
+  /// The device name the refresh token is on. Set when signing in (`device_name` on `CreateAccountRequest`/the login
+  /// requests, or else derived from the request's `User-Agent`), kept current by `AccessToken` (which takes a `device_name` too)
+  /// until the user renames the session (`UpdateRefreshToken`), after which it stays as they set it. Unset if the
+  /// server could make nothing of the request or the user cleared it. At most 100 characters, with surrounding whitespace
+  /// and control characters removed.
   @$pb.TagNumber(3)
   $core.String get deviceName => $_getSZ(2);
   @$pb.TagNumber(3)
@@ -1498,6 +1534,20 @@ class RefreshTokenMetadata extends $pb.GeneratedMessage {
   void clearCreatedAt() => clearField(6);
   @$pb.TagNumber(6)
   $14.Timestamp ensureCreatedAt() => $_ensure(5);
+
+  /// When the session was last active: the last time an access token was minted from its refresh token (a signed-in client does
+  /// so whenever its short-lived access token runs out, so this is accurate to roughly the access token's own lifetime, 15
+  /// minutes). Equals `created_at` for a session that has only ever had its sign-in's access token.
+  @$pb.TagNumber(7)
+  $14.Timestamp get lastActiveAt => $_getN(6);
+  @$pb.TagNumber(7)
+  set lastActiveAt($14.Timestamp v) { setField(7, v); }
+  @$pb.TagNumber(7)
+  $core.bool hasLastActiveAt() => $_has(6);
+  @$pb.TagNumber(7)
+  void clearLastActiveAt() => clearField(7);
+  @$pb.TagNumber(7)
+  $14.Timestamp ensureLastActiveAt() => $_ensure(6);
 }
 
 /// Request to sign out of one session, or of every other one.
@@ -1567,6 +1617,269 @@ class DeleteRefreshTokenRequest extends $pb.GeneratedMessage {
   $core.bool hasOthers() => $_has(1);
   @$pb.TagNumber(2)
   void clearOthers() => clearField(2);
+}
+
+/// Request to rename a session's device.
+class UpdateRefreshTokenRequest extends $pb.GeneratedMessage {
+  factory UpdateRefreshTokenRequest({
+    $fixnum.Int64? id,
+    $core.String? deviceName,
+  }) {
+    final $result = create();
+    if (id != null) {
+      $result.id = id;
+    }
+    if (deviceName != null) {
+      $result.deviceName = deviceName;
+    }
+    return $result;
+  }
+  UpdateRefreshTokenRequest._() : super();
+  factory UpdateRefreshTokenRequest.fromBuffer($core.List<$core.int> i, [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) => create()..mergeFromBuffer(i, r);
+  factory UpdateRefreshTokenRequest.fromJson($core.String i, [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) => create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(_omitMessageNames ? '' : 'UpdateRefreshTokenRequest', package: const $pb.PackageName(_omitMessageNames ? '' : 'rellm'), createEmptyInstance: create)
+    ..a<$fixnum.Int64>(1, _omitFieldNames ? '' : 'id', $pb.PbFieldType.OU6, defaultOrMaker: $fixnum.Int64.ZERO)
+    ..aOS(2, _omitFieldNames ? '' : 'deviceName')
+    ..hasRequiredFields = false
+  ;
+
+  @$core.Deprecated(
+  'Using this can add significant overhead to your binary. '
+  'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+  'Will be removed in next major version')
+  UpdateRefreshTokenRequest clone() => UpdateRefreshTokenRequest()..mergeFromMessage(this);
+  @$core.Deprecated(
+  'Using this can add significant overhead to your binary. '
+  'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+  'Will be removed in next major version')
+  UpdateRefreshTokenRequest copyWith(void Function(UpdateRefreshTokenRequest) updates) => super.copyWith((message) => updates(message as UpdateRefreshTokenRequest)) as UpdateRefreshTokenRequest;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static UpdateRefreshTokenRequest create() => UpdateRefreshTokenRequest._();
+  UpdateRefreshTokenRequest createEmptyInstance() => create();
+  static $pb.PbList<UpdateRefreshTokenRequest> createRepeated() => $pb.PbList<UpdateRefreshTokenRequest>();
+  @$core.pragma('dart2js:noInline')
+  static UpdateRefreshTokenRequest getDefault() => _defaultInstance ??= $pb.GeneratedMessage.$_defaultFor<UpdateRefreshTokenRequest>(create);
+  static UpdateRefreshTokenRequest? _defaultInstance;
+
+  /// The session to rename (`RefreshTokenMetadata.id`); it must be one of the caller's own. If unset, the *current* session
+  /// (the one making the request) is renamed.
+  @$pb.TagNumber(1)
+  $fixnum.Int64 get id => $_getI64(0);
+  @$pb.TagNumber(1)
+  set id($fixnum.Int64 v) { $_setInt64(0, v); }
+  @$pb.TagNumber(1)
+  $core.bool hasId() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearId() => clearField(1);
+
+  /// The new device name. Surrounding whitespace and control characters are removed, and it may be at most 100 characters
+  /// (`device_name_too_long_max_100`); empty clears the name.
+  @$pb.TagNumber(2)
+  $core.String get deviceName => $_getSZ(1);
+  @$pb.TagNumber(2)
+  set deviceName($core.String v) { $_setString(1, v); }
+  @$pb.TagNumber(2)
+  $core.bool hasDeviceName() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearDeviceName() => clearField(2);
+}
+
+/// Request for `GetAccountSessions`.
+class GetAccountSessionsRequest extends $pb.GeneratedMessage {
+  factory GetAccountSessionsRequest({
+    $core.int? limit,
+  }) {
+    final $result = create();
+    if (limit != null) {
+      $result.limit = limit;
+    }
+    return $result;
+  }
+  GetAccountSessionsRequest._() : super();
+  factory GetAccountSessionsRequest.fromBuffer($core.List<$core.int> i, [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) => create()..mergeFromBuffer(i, r);
+  factory GetAccountSessionsRequest.fromJson($core.String i, [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) => create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(_omitMessageNames ? '' : 'GetAccountSessionsRequest', package: const $pb.PackageName(_omitMessageNames ? '' : 'rellm'), createEmptyInstance: create)
+    ..a<$core.int>(1, _omitFieldNames ? '' : 'limit', $pb.PbFieldType.OU3)
+    ..hasRequiredFields = false
+  ;
+
+  @$core.Deprecated(
+  'Using this can add significant overhead to your binary. '
+  'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+  'Will be removed in next major version')
+  GetAccountSessionsRequest clone() => GetAccountSessionsRequest()..mergeFromMessage(this);
+  @$core.Deprecated(
+  'Using this can add significant overhead to your binary. '
+  'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+  'Will be removed in next major version')
+  GetAccountSessionsRequest copyWith(void Function(GetAccountSessionsRequest) updates) => super.copyWith((message) => updates(message as GetAccountSessionsRequest)) as GetAccountSessionsRequest;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static GetAccountSessionsRequest create() => GetAccountSessionsRequest._();
+  GetAccountSessionsRequest createEmptyInstance() => create();
+  static $pb.PbList<GetAccountSessionsRequest> createRepeated() => $pb.PbList<GetAccountSessionsRequest>();
+  @$core.pragma('dart2js:noInline')
+  static GetAccountSessionsRequest getDefault() => _defaultInstance ??= $pb.GeneratedMessage.$_defaultFor<GetAccountSessionsRequest>(create);
+  static GetAccountSessionsRequest? _defaultInstance;
+
+  /// At most how many accounts to return, most recently active first. Default 100; at most 500.
+  @$pb.TagNumber(1)
+  $core.int get limit => $_getIZ(0);
+  @$pb.TagNumber(1)
+  set limit($core.int v) { $_setUnsignedInt32(0, v); }
+  @$pb.TagNumber(1)
+  $core.bool hasLimit() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearLimit() => clearField(1);
+}
+
+/// One account and its sessions, as listed to an admin by `GetAccountSessions`.
+class AccountSessions extends $pb.GeneratedMessage {
+  factory AccountSessions({
+    $5.Author? user,
+    $14.Timestamp? lastActiveAt,
+    $core.Iterable<RefreshTokenMetadata>? sessions,
+  }) {
+    final $result = create();
+    if (user != null) {
+      $result.user = user;
+    }
+    if (lastActiveAt != null) {
+      $result.lastActiveAt = lastActiveAt;
+    }
+    if (sessions != null) {
+      $result.sessions.addAll(sessions);
+    }
+    return $result;
+  }
+  AccountSessions._() : super();
+  factory AccountSessions.fromBuffer($core.List<$core.int> i, [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) => create()..mergeFromBuffer(i, r);
+  factory AccountSessions.fromJson($core.String i, [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) => create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(_omitMessageNames ? '' : 'AccountSessions', package: const $pb.PackageName(_omitMessageNames ? '' : 'rellm'), createEmptyInstance: create)
+    ..aOM<$5.Author>(1, _omitFieldNames ? '' : 'user', subBuilder: $5.Author.create)
+    ..aOM<$14.Timestamp>(2, _omitFieldNames ? '' : 'lastActiveAt', subBuilder: $14.Timestamp.create)
+    ..pc<RefreshTokenMetadata>(3, _omitFieldNames ? '' : 'sessions', $pb.PbFieldType.PM, subBuilder: RefreshTokenMetadata.create)
+    ..hasRequiredFields = false
+  ;
+
+  @$core.Deprecated(
+  'Using this can add significant overhead to your binary. '
+  'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+  'Will be removed in next major version')
+  AccountSessions clone() => AccountSessions()..mergeFromMessage(this);
+  @$core.Deprecated(
+  'Using this can add significant overhead to your binary. '
+  'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+  'Will be removed in next major version')
+  AccountSessions copyWith(void Function(AccountSessions) updates) => super.copyWith((message) => updates(message as AccountSessions)) as AccountSessions;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static AccountSessions create() => AccountSessions._();
+  AccountSessions createEmptyInstance() => create();
+  static $pb.PbList<AccountSessions> createRepeated() => $pb.PbList<AccountSessions>();
+  @$core.pragma('dart2js:noInline')
+  static AccountSessions getDefault() => _defaultInstance ??= $pb.GeneratedMessage.$_defaultFor<AccountSessions>(create);
+  static AccountSessions? _defaultInstance;
+
+  /// The account: its ID, username, avatar and real name.
+  @$pb.TagNumber(1)
+  $5.Author get user => $_getN(0);
+  @$pb.TagNumber(1)
+  set user($5.Author v) { setField(1, v); }
+  @$pb.TagNumber(1)
+  $core.bool hasUser() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearUser() => clearField(1);
+  @$pb.TagNumber(1)
+  $5.Author ensureUser() => $_ensure(0);
+
+  /// When the account was last active: the latest `last_active_at` of its sessions.
+  @$pb.TagNumber(2)
+  $14.Timestamp get lastActiveAt => $_getN(1);
+  @$pb.TagNumber(2)
+  set lastActiveAt($14.Timestamp v) { setField(2, v); }
+  @$pb.TagNumber(2)
+  $core.bool hasLastActiveAt() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearLastActiveAt() => clearField(2);
+  @$pb.TagNumber(2)
+  $14.Timestamp ensureLastActiveAt() => $_ensure(1);
+
+  /// The account's sessions (unexpired refresh tokens, without the tokens themselves), most recently active first.
+  /// `is_this_device` marks the caller's own session when the account is theirs.
+  @$pb.TagNumber(3)
+  $core.List<RefreshTokenMetadata> get sessions => $_getList(2);
+}
+
+/// Response for `GetAccountSessions`.
+class GetAccountSessionsResponse extends $pb.GeneratedMessage {
+  factory GetAccountSessionsResponse({
+    $core.Iterable<AccountSessions>? accounts,
+    $core.bool? hasMore,
+  }) {
+    final $result = create();
+    if (accounts != null) {
+      $result.accounts.addAll(accounts);
+    }
+    if (hasMore != null) {
+      $result.hasMore = hasMore;
+    }
+    return $result;
+  }
+  GetAccountSessionsResponse._() : super();
+  factory GetAccountSessionsResponse.fromBuffer($core.List<$core.int> i, [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) => create()..mergeFromBuffer(i, r);
+  factory GetAccountSessionsResponse.fromJson($core.String i, [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) => create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(_omitMessageNames ? '' : 'GetAccountSessionsResponse', package: const $pb.PackageName(_omitMessageNames ? '' : 'rellm'), createEmptyInstance: create)
+    ..pc<AccountSessions>(1, _omitFieldNames ? '' : 'accounts', $pb.PbFieldType.PM, subBuilder: AccountSessions.create)
+    ..aOB(2, _omitFieldNames ? '' : 'hasMore')
+    ..hasRequiredFields = false
+  ;
+
+  @$core.Deprecated(
+  'Using this can add significant overhead to your binary. '
+  'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+  'Will be removed in next major version')
+  GetAccountSessionsResponse clone() => GetAccountSessionsResponse()..mergeFromMessage(this);
+  @$core.Deprecated(
+  'Using this can add significant overhead to your binary. '
+  'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+  'Will be removed in next major version')
+  GetAccountSessionsResponse copyWith(void Function(GetAccountSessionsResponse) updates) => super.copyWith((message) => updates(message as GetAccountSessionsResponse)) as GetAccountSessionsResponse;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static GetAccountSessionsResponse create() => GetAccountSessionsResponse._();
+  GetAccountSessionsResponse createEmptyInstance() => create();
+  static $pb.PbList<GetAccountSessionsResponse> createRepeated() => $pb.PbList<GetAccountSessionsResponse>();
+  @$core.pragma('dart2js:noInline')
+  static GetAccountSessionsResponse getDefault() => _defaultInstance ??= $pb.GeneratedMessage.$_defaultFor<GetAccountSessionsResponse>(create);
+  static GetAccountSessionsResponse? _defaultInstance;
+
+  /// The accounts with sessions on this server, most recently active first.
+  @$pb.TagNumber(1)
+  $core.List<AccountSessions> get accounts => $_getList(0);
+
+  /// Whether more accounts have sessions than `limit` allowed (the least recently active are left out).
+  @$pb.TagNumber(2)
+  $core.bool get hasMore => $_getBF(1);
+  @$pb.TagNumber(2)
+  set hasMore($core.bool v) { $_setBool(1, v); }
+  @$pb.TagNumber(2)
+  $core.bool hasHasMore() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearHasMore() => clearField(2);
 }
 
 

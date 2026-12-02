@@ -4,6 +4,7 @@ import { Metadata } from "nice-grpc-web";
 import 'react-native-get-random-values';
 import { RellmClientCreationArgs, accountID, accountsSlice, getServerClient, resetEvents, resetGroups, resetMedia, resetPosts, resetUsers, serverID } from ".";
 import { store } from "./store";
+import { currentDeviceName } from "../utils/current_device_name";
 import { ACCESS_TOKEN_KEEP_ALIVE_INTERVAL_MS, accessTokenDueForKeepAlive, accessTokenNeedsRefresh, refreshWithRetries, retryOnInvalidAccessToken } from "./token_utils";
 import { AccountOrServer, RellmAccount, RellmCredentialClient } from "./types";
 
@@ -59,7 +60,7 @@ export async function getCredentialClient(accountOrServer: AccountOrServer, args
         metadata.append('authorization', updatedAccessToken.token);
       } else {
         const outcome = await refreshWithRetries(
-          () => client.accessToken({ refreshToken: account.refreshToken.token }),
+          () => client.accessToken({ refreshToken: account.refreshToken.token, deviceName: currentDeviceName() }),
           ACCESS_TOKEN_MAX_ATTEMPTS,
           (failedAttempt) => 1000 * failedAttempt,
           undefined,

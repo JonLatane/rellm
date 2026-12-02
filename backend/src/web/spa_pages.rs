@@ -61,6 +61,7 @@ lazy_static! {
         user_following,
         people,
         messages,
+        sessions,
         follow_requests,
         server,
         group_home,
@@ -392,6 +393,19 @@ webui!(
         Some(RellmSummary {
             title: Some(format!("Messages | {}", configuration.display_name())),
             description: Some(format!("Your direct messages and emails on {}", configuration.short_name())),
+            image: configuration.logo_url().or(Some("/favicon.png".to_string())),
+        })
+    }
+);
+
+webui!(
+    sessions,
+    "/sessions",
+    "", // This is actually not done in Tamagui yet, only Elm.
+    |_connection: PgPooledConnection, configuration: &ServerConfiguration, _path: &str| {
+        Some(RellmSummary {
+            title: Some(format!("Sessions | {}", configuration.display_name())),
+            description: Some(format!("Manage where you're signed in to {}", configuration.short_name())),
             image: configuration.logo_url().or(Some("/favicon.png".to_string())),
         })
     }
