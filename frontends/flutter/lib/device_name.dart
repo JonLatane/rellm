@@ -49,11 +49,23 @@ String? _browserOf(String ua) {
 
 /// The operating system, with its major version only where the user agent gives a real one (macOS, Windows and Linux don't).
 String? _operatingSystemOf(String ua) {
+  // Chromium browsers on Android send a reduced User-Agent, "Linux; Android 10; K", whatever the real version and device are, so "10"
+  // there says nothing: name the OS bare.
+  if (ua.contains('Android 10; K)')) return 'Android';
   final android = _versionAfter(ua, 'Android ');
   if (android != null) return 'Android $android';
   if (ua.contains('Android')) return 'Android';
   if (RegExp('iPhone|iPad|iPod').hasMatch(ua)) {
+    // From iOS 26 on, WebKit freezes the version in "CPU iPhone OS 18_6 like Mac OS X" at 18_6. Safari numbers itself like iOS from 26
+    // ("Version/27.0" on iOS 27), so it vouches for the real version; any other browser reporting the frozen value could be on any
+    // later iOS, so it gets the bare "iOS".
+    final isSafari = _browserOf(ua)?.startsWith('Safari ') ?? false;
+    final safari = isSafari ? _versionAfter(ua, 'Version/') : null;
+    if (safari != null && int.parse(safari) >= 26) return 'iOS $safari';
     final ios = _versionAfter(ua, 'iPhone OS ') ?? _versionAfter(ua, 'CPU OS ');
+    if (!isSafari && RegExp(r'(?:iPhone|CPU) OS 18_6(?!\d)').hasMatch(ua)) {
+      return 'iOS';
+    }
     return ios == null ? 'iOS' : 'iOS $ios';
   }
   if (ua.contains('CrOS')) return 'ChromeOS';

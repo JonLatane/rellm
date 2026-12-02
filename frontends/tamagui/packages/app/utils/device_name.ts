@@ -49,11 +49,21 @@ function browserOf(ua: string): string | undefined {
 
 /** The operating system, with its major version only where the user agent gives a real one (macOS, Windows and Linux don't). */
 function operatingSystemOf(ua: string): string | undefined {
+  // Chromium browsers on Android send a reduced User-Agent, "Linux; Android 10; K", whatever the real version and device are, so "10"
+  // there says nothing: name the OS bare.
+  if (ua.includes('Android 10; K)')) return 'Android';
   const android = versionAfter(ua, 'Android ');
   if (android) return `Android ${android}`;
   if (ua.includes('Android')) return 'Android';
   if (/iPhone|iPad|iPod/.test(ua)) {
+    // From iOS 26 on, WebKit freezes the version in "CPU iPhone OS 18_6 like Mac OS X" at 18_6. Safari numbers itself like iOS from 26
+    // ("Version/27.0" on iOS 27), so it vouches for the real version; any other browser reporting the frozen value could be on any
+    // later iOS, so it gets the bare "iOS".
+    const isSafari = browserOf(ua)?.startsWith('Safari ') ?? false;
+    const safari = isSafari ? versionAfter(ua, 'Version/') : undefined;
+    if (safari && Number(safari) >= 26) return `iOS ${safari}`;
     const ios = versionAfter(ua, 'iPhone OS ') ?? versionAfter(ua, 'CPU OS ');
+    if (!isSafari && /(?:iPhone|CPU) OS 18_6(?!\d)/.test(ua)) return 'iOS';
     return ios ? `iOS ${ios}` : 'iOS';
   }
   if (ua.includes('CrOS')) return 'ChromeOS';

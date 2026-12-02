@@ -181,6 +181,16 @@ fn version_after(ua: &str, token: &str) -> Option<String> {
     if digits.is_empty() { None } else { Some(digits) }
 }
 
+/// Whether the iOS version the `User-Agent` names is the one WebKit freezes it at ("18_6"), so it says nothing about the real version.
+fn ios_version_is_frozen(ua: &str) -> bool {
+    ["iPhone OS ", "CPU OS "].iter().any(|token| {
+        ua.find(token).is_some_and(|i| {
+            let rest = &ua[i + token.len()..];
+            rest.strip_prefix("18_6").is_some_and(|after| !after.starts_with(|c: char| c.is_ascii_digit()))
+        })
+    })
+}
+
 fn browser(ua: &str) -> Option<String> {
     // Order matters: most browsers' user agents also say "Chrome" and/or "Safari" (and Chromium-based ones "Mozilla"), so
     // the more specific names are tried first.
@@ -215,6 +225,11 @@ fn browser(ua: &str) -> Option<String> {
 /// The operating system, with its major version only where the user agent gives a real one: macOS, Windows and Linux
 /// browsers all send frozen or absent versions these days ("Mac OS X 10_15_7", "Windows NT 10.0"), so they're named bare.
 fn operating_system(ua: &str) -> Option<String> {
+    // Chromium browsers on Android send a *reduced* User-Agent, "Linux; Android 10; K", whatever the real version and device are, so
+    // "10" there says nothing: name the OS bare, as for the frozen iOS version below.
+    if ua.contains("Android 10; K)") {
+        return Some("Android".to_string());
+    }
     if let Some(version) = version_after(ua, "Android ") {
         return Some(format!("Android {version}"));
     }
@@ -222,9 +237,17 @@ fn operating_system(ua: &str) -> Option<String> {
         return Some("Android".to_string());
     }
     if ua.contains("iPhone") || ua.contains("iPad") || ua.contains("iPod") {
-        // "CPU iPhone OS 17_5 like Mac OS X" / "CPU OS 17_5 like Mac OS X".
+        // "CPU iPhone OS 17_5 like Mac OS X" / "CPU OS 17_5 like Mac OS X" -- but from iOS 26 on, WebKit freezes that at 18_6 whatever
+        // the real version is. Safari numbers itself like iOS from 26 ("Version/27.0" on iOS 27), so it vouches for the real version;
+        // any other browser reporting the frozen value could be on any later iOS, so it gets the bare "iOS".
+        let is_safari = browser(ua).is_some_and(|b| b.starts_with("Safari "));
+        let safari_version = if is_safari { version_after(ua, "Version/") } else { None };
+        if let Some(version) = safari_version.filter(|v| v.parse::<u32>().is_ok_and(|v| v >= 26)) {
+            return Some(format!("iOS {version}"));
+        }
         let version = version_after(ua, "iPhone OS ").or_else(|| version_after(ua, "CPU OS "));
         return Some(match version {
+            Some(_) if !is_safari && ios_version_is_frozen(ua) => "iOS".to_string(),
             Some(version) => format!("iOS {version}"),
             None => "iOS".to_string(),
         });
@@ -312,6 +335,37 @@ mod tests {
             (
                 "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/127.0 Mobile/15E148 Safari/605.1.15",
                 "Firefox 127 on iOS 17",
+            ),
+            // Chromium on Android reports a reduced User-Agent ("Android 10; K") whatever the real version is, so it is named without one.
+            (
+                "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36",
+                "Chrome 126 on Android",
+            ),
+            (
+                "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36 EdgA/126.0.0.0",
+                "Edge 126 on Android",
+            ),
+            (
+                "Mozilla/5.0 (Linux; Android 10; SM-G960F) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/108.0.0.0 Mobile Safari/537.36",
+                "Chrome 108 on Android 10",
+            ),
+            // iOS 26+ freezes the OS version in the User-Agent at 18_6. Safari's own version tracks iOS and says the truth; other
+            // browsers can't, so they get no version (a real iOS 18.6 Safari still says 18).
+            (
+                "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Mobile/15E148 Safari/604.1",
+                "Safari 27 on iOS 27",
+            ),
+            (
+                "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Mobile/15E148 Safari/604.1",
+                "Safari 18 on iOS 18",
+            ),
+            (
+                "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/140.0.7339.122 Mobile/15E148 Safari/604.1",
+                "Chrome 140 on iOS",
+            ),
+            (
+                "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/138.0.7204.119 Mobile/15E148 Safari/604.1",
+                "Chrome 138 on iOS 18",
             ),
         ];
         for (ua, expected) in cases {
