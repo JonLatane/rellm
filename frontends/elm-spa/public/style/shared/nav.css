@@ -240,10 +240,15 @@
   text-box: trim-both cap alphabetic;
 }
 
-/* An image icon is a block of its own: as an inline image it would sit on the baseline with
-   descender space under it. */
-.nav-link-icon .custom-nav-tab-icon-image {
-  display: block;
+/* An image icon has no glyph to trim or center by its cap band, so its slot is a plain centering flex
+   box (as every icon's was before): the image is a flex item with no baseline gap under it, and a slot
+   narrower than the image (a theme's fixed-width icon column, e.g. Standard Side Navigation's) still
+   overflows it equally on both sides instead of leaving it at the slot's left edge. */
+.nav-link-icon:has(> .custom-nav-tab-icon-image) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-block: 0;
 }
 
 .nav-link-label {
