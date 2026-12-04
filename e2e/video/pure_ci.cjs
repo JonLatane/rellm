@@ -151,13 +151,14 @@ async function prepareServers() {
       await f.toggleMessagesPanel(h);
     });
     await step("Moving around the app costs nothing: still one stream, no message fetches", async () => {
+      const before = streamCalls.length; // (opening a thread fetched its own messages above: that is the one thing still fetched)
       await f.navTo(h, "Events");
       await f.navTo(h, "Posts");
       await h.pause(1500);
+      const fetched = streamCalls.slice(before);
+      if (fetched.length) throw new Error(`moving around fetched ${fetched.join(", ")}`);
       const streams = streamCalls.filter((c) => c === "StreamInbox").length;
-      const others = streamCalls.filter((c) => c !== "StreamInbox");
-      if (others.length) throw new Error(`the page fetched ${others.join(", ")}`);
-      console.log(`StreamInbox calls during the demo: ${streams}`);
+      if (streams !== 1) throw new Error(`expected one StreamInbox call during the demo, saw ${streams}`);
     });
     // The two gRPC sign-ins above were only for sending messages: end their sessions again, so the Sessions page below
     // shows just the browser's and the devices that step adds.
