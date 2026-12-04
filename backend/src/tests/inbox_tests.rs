@@ -588,7 +588,7 @@ mod snapshot_and_events {
     }
 
     #[test]
-    fn a_replay_with_a_tag_change_is_a_snapshot_only_while_pending_tags_fill_the_inbox() {
+    fn a_replay_with_tag_changes_is_a_snapshot_only_when_pending_tags_may_have_overflowed() {
         let mut conn = test_conn();
         conn.test_transaction::<_, Status, _>(|conn| {
             let author = create_user(conn, "inbox_tagfill_author");
@@ -606,6 +606,28 @@ mod snapshot_and_events {
             }
             let (_, start) = crate::rpcs::inbox::begin(&user, Some(from), conn)?;
             assert!(matches!(start, Start::Snapshot(_)), "a full inbox of pending tags: the oldest may be missing, so start over");
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn deciding_tags_near_the_cap_counts_what_the_decisions_freed() {
+        let mut conn = test_conn();
+        conn.test_transaction::<_, Status, _>(|conn| {
+            let author = create_user(conn, "inbox_overflow_author");
+            let user = create_user(conn, "inbox_overflow_user");
+            let cap = crate::logic::INBOX_PENDING_TAGS;
+            for i in 0..cap - 1 {
+                let post = create_post(conn, Some(&author), PostOpts { title: Some(format!("o{i}")), ..Default::default() });
+                set_post_tags(tag_request(post.id, &[user.id]), &author, conn)?;
+            }
+            // 99 pending now. One decision since the snapshot: there were 100, all shown. Two: there were 101, one was out.
+            assert!(!crate::logic::pending_tags_may_have_overflowed(&user, 1, conn)?);
+            assert!(crate::logic::pending_tags_may_have_overflowed(&user, 2, conn)?, "two decided together: 101 -> 99");
+            // 100 pending now: even one change may have left an older one out (101 -> 100).
+            let post = create_post(conn, Some(&author), PostOpts { title: Some("o_last".to_string()), ..Default::default() });
+            set_post_tags(tag_request(post.id, &[user.id]), &author, conn)?;
+            assert!(crate::logic::pending_tags_may_have_overflowed(&user, 1, conn)?);
             Ok(())
         });
     }

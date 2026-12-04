@@ -283,9 +283,15 @@ pub fn inbox_tags(user: &models::User, conn: &mut PgPooledConnection) -> Result<
     Ok(tags_with_posts(&rows, user, conn))
 }
 
-/// Whether `user` has at least `INBOX_PENDING_TAGS` pending tags -- i.e. whether a snapshot may have left some out (the oldest), which
-/// deciding the newest ones makes room for: a stream sends a fresh snapshot after a tag change then.
-pub fn pending_tags_fill_the_inbox(user: &models::User, conn: &mut PgPooledConnection) -> Result<bool, Status> {
+/// Whether a snapshot taken just before `changed_tags` tag changes (distinct tags, as a stream coalesces them) may have left some of
+/// `user`'s pending tags out (the oldest, past `INBOX_PENDING_TAGS`), which deciding the newest ones makes room for: a stream sends a
+/// fresh snapshot after such a batch. Each change moves the pending count by at most one, so before the batch there were at most
+/// `pending now + changed_tags`; more than `INBOX_PENDING_TAGS` means some were out.
+pub fn pending_tags_may_have_overflowed(
+    user: &models::User,
+    changed_tags: i64,
+    conn: &mut PgPooledConnection,
+) -> Result<bool, Status> {
     let ids = post_tags::table
         .filter(post_tags::tagged_user_id.eq(user.id))
         .filter(post_tags::moderation.eq(Moderation::Pending.to_string_moderation()))
@@ -296,7 +302,7 @@ pub fn pending_tags_fill_the_inbox(user: &models::User, conn: &mut PgPooledConne
             log::error!("Error counting pending tags: {:?}", crate::logic::log_redaction::safe_error(&e));
             Status::new(Code::Internal, "internal_error")
         })?;
-    Ok(ids.len() as i64 >= INBOX_PENDING_TAGS)
+    Ok(ids.len() as i64 + changed_tags > INBOX_PENDING_TAGS)
 }
 
 /// `user`'s own tag on `post_id`, with its post, as the Inbox sends it after a change -- `None` if they have no such tag (any more).

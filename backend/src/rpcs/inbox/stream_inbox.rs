@@ -134,8 +134,9 @@ fn wants_snapshot(
     if changes.iter().any(|(kind, _)| *kind == models::InboxKind::Reset) || changes.len() as i64 > MAX_REPLAY_EVENTS {
         return Ok(true);
     }
-    if changes.iter().any(|(kind, _)| *kind == models::InboxKind::Tag) {
-        return crate::logic::pending_tags_fill_the_inbox(user, conn);
+    let tag_changes = changes.iter().filter(|(kind, _)| *kind == models::InboxKind::Tag).count() as i64;
+    if tag_changes > 0 {
+        return crate::logic::pending_tags_may_have_overflowed(user, tag_changes, conn);
     }
     Ok(false)
 }
