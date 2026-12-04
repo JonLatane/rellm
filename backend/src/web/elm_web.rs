@@ -24,6 +24,7 @@ lazy_static! {
         elm_root_markdown_js,
         elm_root_rellm_media_js,
         elm_root_rellm_video_js,
+        elm_root_rellm_inbox_stream_js,
         elm_root_oauth_callback,
         elm_root_service_worker,
     ];
@@ -91,7 +92,7 @@ pub async fn elm_index(
 /// A server can serve the Elm SPA at its *root* too (`main_index.rs`'s
 /// `WebUserInterface::ElmSpa` branch) -- but `index.html` there references its
 /// assets at plain `/style/*`, `/dist/elm.js`, `/vendor/*`, and
-/// `/markdown.js`, `/rellm-media.js`, `/rellm-video.js` (see `index.html`'s base-path bootstrap script), which would
+/// `/markdown.js`, `/rellm-media.js`, `/rellm-video.js`, `/rellm-inbox-stream.js` (see `index.html`'s base-path bootstrap script), which would
 /// otherwise only ever reach `tamagui_file_or_username`'s `/<file..>`
 /// catch-all (there is no other root route for them). These routes claim
 /// those paths first -- literal/mostly-literal routes outrank a bare
@@ -144,6 +145,15 @@ async fn elm_root_rellm_media_js(_gate: ElmSpaAtRoot) -> CacheResponse<Result<Na
 #[rocket::get("/rellm-video.js")]
 async fn elm_root_rellm_video_js(_gate: ElmSpaAtRoot) -> CacheResponse<Result<NamedFile, Status>> {
     let result = elm_asset(Path::new("rellm-video.js")).await;
+    CacheResponse::public(result, 60)
+}
+
+/// The Messages panel's inbox-stream client (`public/rellm-inbox-stream.js`), for the same reason as `elm_root_markdown_js`. Without
+/// this route `index.html`'s script tag gets the SPA's HTML at root, the script is refused, `window.attachRellmInboxStreams` is
+/// undefined, and the app dies at startup with a blank page.
+#[rocket::get("/rellm-inbox-stream.js")]
+async fn elm_root_rellm_inbox_stream_js(_gate: ElmSpaAtRoot) -> CacheResponse<Result<NamedFile, Status>> {
+    let result = elm_asset(Path::new("rellm-inbox-stream.js")).await;
     CacheResponse::public(result, 60)
 }
 
@@ -224,5 +234,34 @@ async fn open_elm_index() -> Result<NamedFile, Status> {
             Ok(file) => Ok(file),
             Err(_) => Err(Status::NotFound),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// `index.html` loads its top-level scripts from `rellmBasePath + '/x.js'`, which at a server's *root* is `/x.js` -- a path only an
+    /// `elm_root_*` route above serves (anything else gets the SPA's HTML, the script is refused, and the app dies at startup with a
+    /// blank page). So every top-level script `index.html` references needs such a route.
+    #[test]
+    fn every_top_level_script_index_html_loads_has_a_root_route() {
+        let index = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../frontends/elm-spa/public/index.html");
+        let Ok(index) = std::fs::read_to_string(index) else {
+            return; // built outside the monorepo (no frontend checkout to read)
+        };
+        let source = include_str!("elm_web.rs");
+        let needle = "rellmBasePath + '/";
+        let mut checked = 0;
+        for (at, _) in index.match_indices(needle) {
+            let rest = &index[at + needle.len()..];
+            let name = rest.split(['"', '\'']).next().unwrap_or("");
+            if name.ends_with(".js") && !name.contains('/') {
+                checked += 1;
+                assert!(
+                    source.contains(&format!("#[rocket::get(\"/{name}\")]")),
+                    "index.html loads /{name} but elm_web.rs has no root route for it: add an `elm_root_*` route (and register it in ELM_PAGES)"
+                );
+            }
+        }
+        assert!(checked >= 4, "expected to find index.html's top-level scripts, found {checked}");
     }
 }
