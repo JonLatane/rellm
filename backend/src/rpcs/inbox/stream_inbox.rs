@@ -104,11 +104,14 @@ pub fn begin(
             // A backlog bigger than a replay is meant for (a long absence, or a user who sent themself thousands of messages) is not
             // replayed -- each change costs several reads -- but answered with a snapshot, which is bounded.
             let rows = models::inbox_events_since_limited(&[user.id], since, MAX_REPLAY_EVENTS + 1, conn)?;
+            // More raw rows than a replay holds is a snapshot even if repeats (read marks, edits of one subscription) would fold them
+            // into fewer changes: the read stopped at the limit, so the rest were never seen.
+            let truncated = rows.len() as i64 > MAX_REPLAY_EVENTS;
             let changes = rows
                 .into_iter()
                 .filter_map(|event| models::InboxKind::parse(&event.kind).map(|kind| (kind, event.entity_id)))
                 .collect::<BTreeSet<Change>>();
-            if wants_snapshot(user, &changes, conn)? {
+            if truncated || wants_snapshot(user, &changes, conn)? {
                 return Ok((now, Start::Snapshot(inbox::snapshot(user, conn)?)));
             }
             Ok((now, Start::Replay(changes)))

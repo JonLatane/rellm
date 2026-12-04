@@ -588,6 +588,25 @@ mod snapshot_and_events {
     }
 
     #[test]
+    fn a_replay_cut_short_by_the_read_limit_is_a_snapshot_even_if_the_rows_fold_into_few_changes() {
+        let mut conn = test_conn();
+        conn.test_transaction::<_, Status, _>(|conn| {
+            let user = create_user(conn, "inbox_repeats_user");
+            let from = crate::models::database_now(conn)?;
+            // Many rows about one message (read marks, edits): one distinct change, but more rows than a replay reads.
+            for _ in 0..(crate::rpcs::inbox::MAX_REPLAY_EVENTS + 1) {
+                insert_into(inbox_events::table)
+                    .values((inbox_events::user_id.eq(user.id), inbox_events::kind.eq("MESSAGE"), inbox_events::entity_id.eq(1_i64)))
+                    .execute(conn)
+                    .unwrap();
+            }
+            let (_, start) = crate::rpcs::inbox::begin(&user, Some(from), conn)?;
+            assert!(matches!(start, Start::Snapshot(_)), "the read stopped at its limit, so the rest were never seen");
+            Ok(())
+        });
+    }
+
+    #[test]
     fn a_replay_with_tag_changes_is_a_snapshot_only_when_pending_tags_may_have_overflowed() {
         let mut conn = test_conn();
         conn.test_transaction::<_, Status, _>(|conn| {
