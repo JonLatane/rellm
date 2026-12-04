@@ -186,8 +186,8 @@ type alias Model =
     , fulfillment : Fulfillment.Model
 
     -- The Tags tab (`Components.TagApprovals`): posts/events the user is tagged in, to approve or decline, and the
-    -- "friends can tag me without approval" setting. It's the fourth tab, so the tab bar scrolls sideways on narrow
-    -- screens (messages.css).
+    -- "friends can tag me without approval" setting. It's the second tab (Messages, Tags, Subscriptions, Fulfillment), and with all four
+    -- showing the tab bar scrolls sideways on narrow screens (messages.css).
     , tags : TagApprovals.Model
 
     -- The open Fulfillment thread's `Fulfillment.threadKey`, if any.
@@ -197,9 +197,9 @@ type alias Model =
 
 type Tab
     = MessagesTab
+    | TagsTab
     | SubscriptionsTab
     | FulfillmentTab
-    | TagsTab
 
 
 {-| Where a group/message row navigates/pushes state to (`Just` -- the real
@@ -2560,6 +2560,7 @@ view time basePath accountsPanelModel model =
         availableTabs : List Tab
         availableTabs =
             MessagesTab
+                :: TagsTab
                 :: (if Fulfillment.hasSubscriptions model.fulfillment then
                         [ SubscriptionsTab ]
 
@@ -2572,7 +2573,6 @@ view time basePath accountsPanelModel model =
                     else
                         []
                    )
-                ++ [ TagsTab ]
 
         -- A remembered tab that no longer exists (signed out of the admin account, say) falls back to
         -- Messages rather than showing an empty page behind a missing tab.
@@ -2732,7 +2732,7 @@ fulfillmentViewConfig time basePath accountsPanelModel model =
     }
 
 
-{-| The Messages / Subscriptions / Fulfillment tab bar. The real page's is styled like the Server Information
+{-| The Messages / Tags / Subscriptions / Fulfillment tab bar. The real page's is styled like the Server Information
 page's (`ServerInformationPage.tabBar`: the `.server-details-tab-bar`/`.server-details-tab` pills in
 `servers.css`); the embedded panel's like the Starred panel's Browser/Server tabs (`.starred-panel-tabs`/
 `.starred-panel-tab`, `Shared.StarredPanel`). Each tab carries its own count (hidden
