@@ -51,12 +51,20 @@ static LOOKUP_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(
 /// holding a database connection (callers must not hold one either -- that's the point of this being `async`). Refuses
 /// with `ResourceExhausted`/`too_many_verification_checks` when [`MAX_CONCURRENT_LOOKUPS`] checks are already running.
 pub async fn prove(host: &str, token: &str) -> Result<bool, tonic::Status> {
-    let Ok(_slot) = LOOKUP_SLOTS.try_acquire() else {
+    let Ok(slot) = LOOKUP_SLOTS.try_acquire() else {
         return Err(tonic::Status::new(tonic::Code::ResourceExhausted, "too_many_verification_checks"));
     };
     let (host, token) = (host.to_string(), token.to_string());
-    // The lookup is plain blocking code behind `TxtLookup`; a blocking thread keeps it off the workers.
-    tokio::task::spawn_blocking(move || is_proven(&DnsTxtLookup, &host, &token)).await.map_err(|_| {
+    // The lookup is plain blocking code behind `TxtLookup`; a blocking thread keeps it off the workers. The slot moves
+    // *into* that thread's closure: a request cancelled while waiting (a client that hangs up) drops this future, but the
+    // lookup keeps running, so the slot must stay taken until it actually finishes -- else cancelling and retrying would
+    // run more than `MAX_CONCURRENT_LOOKUPS` at once.
+    tokio::task::spawn_blocking(move || {
+        let _slot = slot;
+        is_proven(&DnsTxtLookup, &host, &token)
+    })
+    .await
+    .map_err(|_| {
         log::error!("A DNS verification check did not finish");
         tonic::Status::new(tonic::Code::Internal, "failed_to_verify_frontend_host")
     })
