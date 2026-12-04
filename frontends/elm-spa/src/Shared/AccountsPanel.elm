@@ -50,6 +50,7 @@ module Shared.AccountsPanel exposing
     , unreachableAccountHosts
     , update
     , updateServerConfig
+    , updateSubdomainSettings
     )
 
 {-| Everything behind the Accounts Panel: known servers, signed-into accounts,
@@ -5666,6 +5667,57 @@ updateServerConfig accountsPanelModel maybeAccountServer updateFn =
                             |> RellmServers.withAccessToken (Just token)
                             |> Grpc.toTask
                     )
+        )
+
+
+
+{-| `updateServerConfig` for a Rellm Subdomain, whose site settings are the owner's own (`SaveSubdomainSettings`), not
+the server's (`ConfigureServer`): re-fetches the subdomain's `SubdomainSettings` fresh (its `GetServerConfiguration` carries
+the *stored* values in `subdomainSettings`), writes back whatever `updateFn` makes of them -- touching only the parts it
+changes, since each unset part of `SaveSubdomainSettings` is kept (the stylesheet and the domain are never resent, and
+`keepSharingSettings` leaves the sharing toggles alone) -- and returns the subdomain's `ServerConfiguration` re-fetched
+after the save, with the owner's new name, description and tabs in effect. Callers patch it into `model.servers` through
+`GotServerConfigSaveResult`, same as a `ConfigureServer` save.
+-}
+updateSubdomainSettings :
+    Model
+    -> MaybeAccountServer
+    -> (Proto.Rellm.SubdomainSettings -> Proto.Rellm.SubdomainSettings)
+    -> Task Grpc.Error ( Maybe Msg, ServerConfiguration )
+updateSubdomainSettings accountsPanelModel maybeAccountServer updateFn =
+    performWithAccountServer
+        accountsPanelModel
+        maybeAccountServer
+        (\server token ->
+            let
+                fetchConfiguration : Task Grpc.Error ServerConfiguration
+                fetchConfiguration =
+                    Grpc.new Rellm.getServerConfiguration {}
+                        |> Grpc.setHost (RellmServers.rellmServerUrl server)
+                        |> RellmServers.withAccessToken (Just token)
+                        |> Grpc.toTask
+            in
+            fetchConfiguration
+                |> Task.andThen
+                    (\freshConfig ->
+                        let
+                            fresh : Proto.Rellm.SubdomainSettings
+                            fresh =
+                                Maybe.withDefault Proto.Rellm.defaultSubdomainSettings freshConfig.subdomainSettings
+                        in
+                        Grpc.new Rellm.saveSubdomainSettings
+                            { subdomainSettings =
+                                Just
+                                    (updateFn fresh
+                                        |> (\settings -> { settings | customCssConfiguration = Nothing, customFrontendHost = Nothing })
+                                    )
+                            , keepSharingSettings = True
+                            }
+                            |> Grpc.setHost (RellmServers.rellmServerUrl server)
+                            |> RellmServers.withAccessToken (Just token)
+                            |> Grpc.toTask
+                    )
+                |> Task.andThen (\_ -> fetchConfiguration)
         )
 
 

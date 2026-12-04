@@ -196,8 +196,8 @@ pub struct NewFollow {
 
 /// The small, public-ish part of a user's Rellm Subdomain state, stored in `user_subdomains` (see
 /// `migrations/2026-11-29-000100_subdomain_settings_own_table`): the label they hold, whether an admin enabled it for
-/// them, and the three sharing toggles. The stylesheet (`user_subdomains.custom_css`, up to 64 KiB) is deliberately
-/// not here -- `get_subdomain_custom_css` loads it only where it is served. A user with no `user_subdomains` row has
+/// them, the three sharing toggles, and the site's own name/short name/description/navigation. The stylesheet
+/// (`user_subdomains.custom_css`, up to 64 KiB) is deliberately not here -- `get_subdomain_custom_css` loads it only where it is served. A user with no `user_subdomains` row has
 /// the `Default` -- nothing held, granted or shared.
 #[derive(Queryable, Clone, Debug, Default, PartialEq, Eq)]
 pub struct UserSubdomainSummary {
@@ -207,6 +207,12 @@ pub struct UserSubdomainSummary {
     pub subdomain_share_followers: bool,
     pub subdomain_share_following: bool,
     pub subdomain_share_friends: bool,
+    /// The owner's own site name / short name / description (`SubdomainSettings.site_*`); `None` = never set.
+    pub site_name: Option<String>,
+    pub site_short_name: Option<String>,
+    pub site_description: Option<String>,
+    /// A serialized `CustomNavigationTabSet` (at most 12 tabs, see `logic::subdomain_site`); `None` = the default tabs.
+    pub custom_tabs: Option<serde_json::Value>,
 }
 
 const SUBDOMAIN_SUMMARY_COLUMNS: (
@@ -216,6 +222,10 @@ const SUBDOMAIN_SUMMARY_COLUMNS: (
     user_subdomains::share_followers,
     user_subdomains::share_following,
     user_subdomains::share_friends,
+    user_subdomains::site_name,
+    user_subdomains::site_short_name,
+    user_subdomains::site_description,
+    user_subdomains::custom_tabs,
 ) = (
     user_subdomains::user_id,
     user_subdomains::subdomain,
@@ -223,6 +233,10 @@ const SUBDOMAIN_SUMMARY_COLUMNS: (
     user_subdomains::share_followers,
     user_subdomains::share_following,
     user_subdomains::share_friends,
+    user_subdomains::site_name,
+    user_subdomains::site_short_name,
+    user_subdomains::site_description,
+    user_subdomains::custom_tabs,
 );
 
 /// The user holding the subdomain `label`, if any (an index probe on `idx_user_subdomains_subdomain`). Holding the label is not

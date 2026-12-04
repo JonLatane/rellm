@@ -22,7 +22,7 @@ import Html exposing (Html, button, div, h2, h3, input, label, p, span, text)
 import Grpc
 import Html.Attributes exposing (checked, class, disabled, type_, value)
 import Html.Events exposing (onCheck, onClick, onInput)
-import Proto.Rellm exposing (SubdomainSettings, User, UserSubdomain)
+import Proto.Rellm exposing (ServerConfiguration, SubdomainSettings, User, UserSubdomain)
 import Shared
 import Shared.AccountsPanel as AccountsPanel
 import Shared.AccountsPanel.RellmAccounts as RellmAccounts exposing (RellmAccount)
@@ -60,6 +60,7 @@ type Msg
     | EditMediaPolicyClicked RellmServer
     | SubdomainSettingsChanged SubdomainSettings
     | GotSubdomainSaved (Result Grpc.Error ( Maybe AccountsPanel.Msg, UserSubdomain ))
+    | GotSubdomainSiteSaved (Result Grpc.Error ( Maybe AccountsPanel.Msg, ServerConfiguration ))
 
 
 {-| Live only while the server's name (or, via `Model.shortNameStatus`, its short name) is being
@@ -117,9 +118,16 @@ update shared targetHost msg model =
         RenameCancelClicked ->
             ( { model | renameStatus = NotRenaming }, Effect.none )
 
+        -- On a Rellm Subdomain the name, short name and description are the *owner's* (`SaveSubdomainSettings`), where a
+        -- blank one clears it -- back to the owner's display name / username / bio.
         RenameSaveClicked ->
-            case ( model.renameStatus, Common.adminAccountFor shared targetHost ) of
-                ( Renaming pendingName _, Just account ) ->
+            case ( model.renameStatus, Common.subdomainSettingsFor shared targetHost, Common.siteEditorAccountFor shared targetHost ) of
+                ( Renaming pendingName _, Just _, Just account ) ->
+                    ( { model | renameStatus = Renaming pendingName AccountsPanel.Submitting }
+                    , saveSubdomainSite shared targetHost account (\settings -> { settings | siteName = Just pendingName })
+                    )
+
+                ( Renaming pendingName _, Nothing, Just account ) ->
                     ( { model | renameStatus = Renaming pendingName AccountsPanel.Submitting }
                     , Effect.fromShared (Shared.AccountsPanelMsg (AccountsPanel.RenameServerClicked (RellmAccounts.rellmAccountId account) pendingName))
                     )
@@ -147,8 +155,13 @@ update shared targetHost msg model =
             ( { model | shortNameStatus = NotRenaming }, Effect.none )
 
         ShortNameSaveClicked ->
-            case ( model.shortNameStatus, Common.adminAccountFor shared targetHost ) of
-                ( Renaming pendingShortName _, Just account ) ->
+            case ( model.shortNameStatus, Common.subdomainSettingsFor shared targetHost, Common.siteEditorAccountFor shared targetHost ) of
+                ( Renaming pendingShortName _, Just _, Just account ) ->
+                    ( { model | shortNameStatus = Renaming pendingShortName AccountsPanel.Submitting }
+                    , saveSubdomainSite shared targetHost account (\settings -> { settings | siteShortName = Just pendingShortName })
+                    )
+
+                ( Renaming pendingShortName _, Nothing, Just account ) ->
                     ( { model | shortNameStatus = Renaming pendingShortName AccountsPanel.Submitting }
                     , Effect.fromShared (Shared.AccountsPanelMsg (AccountsPanel.ChangeServerShortNameClicked (RellmAccounts.rellmAccountId account) pendingShortName))
                     )
@@ -156,8 +169,37 @@ update shared targetHost msg model =
                 _ ->
                     ( model, Effect.none )
 
+        GotSubdomainSiteSaved (Ok ( maybeAccountsPanelMsg, newConfig )) ->
+            ( { model | renameStatus = savedRename model.renameStatus, shortNameStatus = savedRename model.shortNameStatus }
+            , Effect.batch
+                [ Common.accountsPanelEffect maybeAccountsPanelMsg
+                , Effect.fromShared (Shared.AccountsPanelMsg (AccountsPanel.GotServerConfigSaveResult targetHost newConfig))
+                ]
+            )
+
+        GotSubdomainSiteSaved (Err err) ->
+            ( { model
+                | renameStatus = failedRename err model.renameStatus
+                , shortNameStatus = failedRename err model.shortNameStatus
+              }
+            , Effect.none
+            )
+
         EditDescriptionClicked server ->
-            ( model, Effect.fromShared (Shared.MarkdownPanelMsg (MarkdownPanel.Open (MarkdownPanel.ServerDescription server) targetHost)) )
+            ( model
+            , Effect.fromShared
+                (Shared.MarkdownPanelMsg
+                    (MarkdownPanel.Open
+                        (if Common.subdomainSettingsFor shared targetHost /= Nothing then
+                            MarkdownPanel.SubdomainDescription server
+
+                         else
+                            MarkdownPanel.ServerDescription server
+                        )
+                        targetHost
+                    )
+                )
+            )
 
         EditPrivacyPolicyClicked server ->
             ( model, Effect.fromShared (Shared.MarkdownPanelMsg (MarkdownPanel.Open (MarkdownPanel.ServerPrivacyPolicy server) targetHost)) )
@@ -168,7 +210,7 @@ update shared targetHost msg model =
             case Common.subdomainOwnerAccountFor shared targetHost of
                 Just account ->
                     ( { model | subdomainSettings = Just settings, subdomainStatus = AccountsPanel.Submitting }
-                    , Market.saveSubdomainSettings shared.accounts ( Just account.userId, targetHost ) False { settings | customCssConfiguration = Nothing, customFrontendHost = Nothing }
+                    , Market.saveSubdomainSettings shared.accounts ( Just account.userId, targetHost ) False (Market.withoutSiteSettings { settings | customCssConfiguration = Nothing, customFrontendHost = Nothing })
                         |> Task.attempt GotSubdomainSaved
                         |> Effect.fromCmd
                     )
@@ -189,6 +231,43 @@ update shared targetHost msg model =
 
         EditMediaPolicyClicked server ->
             ( model, Effect.fromShared (Shared.MarkdownPanelMsg (MarkdownPanel.Open (MarkdownPanel.ServerMediaPolicy server) targetHost)) )
+
+
+{-| Saves a Rellm Subdomain's own site settings (`SaveSubdomainSettings` -- see `AccountsPanel.updateSubdomainSettings`);
+the result is `GotSubdomainSiteSaved`.
+-}
+saveSubdomainSite :
+    Shared.Model
+    -> String
+    -> RellmAccount
+    -> (SubdomainSettings -> SubdomainSettings)
+    -> Effect Msg
+saveSubdomainSite shared targetHost account change =
+    AccountsPanel.updateSubdomainSettings shared.accounts ( Just account.userId, targetHost ) change
+        |> Task.attempt GotSubdomainSiteSaved
+        |> Effect.fromCmd
+
+
+{-| An edit that was `Submitting` and has now saved is over; one that wasn't (the other field) is left as it is. -}
+savedRename : RenameStatus -> RenameStatus
+savedRename status =
+    case status of
+        Renaming _ AccountsPanel.Submitting ->
+            NotRenaming
+
+        _ ->
+            status
+
+
+{-| The edit that was `Submitting` shows the error and stays open for another try. -}
+failedRename : Grpc.Error -> RenameStatus -> RenameStatus
+failedRename err status =
+    case status of
+        Renaming pending AccountsPanel.Submitting ->
+            Renaming pending (AccountsPanel.Errored (AccountsPanel.grpcErrorToString err))
+
+        _ ->
+            status
 
 
 {-| Reacts to a `Shared.Msg` forwarded through by the parent's own `SharedMsg` branch --
@@ -261,9 +340,14 @@ subdomainView shared server configured model =
         settings =
             Maybe.withDefault configured model.subdomainSettings
 
+        -- The owner may rename the site, give it a short name and describe it; everyone else just reads them.
+        owner : Maybe RellmAccount
+        owner =
+            Common.subdomainOwnerAccountFor shared server.frontendHost
+
         isOwner : Bool
         isOwner =
-            Common.subdomainOwnerAccountFor shared server.frontendHost /= Nothing
+            owner /= Nothing
 
         toggle : String -> Bool -> (Bool -> SubdomainSettings) -> Html Msg
         toggle labelText isOn update_ =
@@ -279,19 +363,20 @@ subdomainView shared server configured model =
                 ]
     in
     div [ class "server-details-tab-content server-details-about server-details-subdomain-about" ]
-        [ h2 [ class "server-details-name" ] [ text (Maybe.withDefault server.frontendHost info.name) ]
-        , case info.shortName of
-            Just username ->
-                p [ class "server-details-short-name" ] [ text ("@" ++ username) ]
+        [ h2 [ class "server-details-name" ] (nameView (Maybe.withDefault server.frontendHost info.name) model.renameStatus owner)
+        , case ( owner, configured.siteShortName ) of
+            -- Not customized, and nothing to edit: the owner's `@username`, as before.
+            ( Nothing, Nothing ) ->
+                case info.shortName of
+                    Just username ->
+                        p [ class "server-details-short-name" ] [ text ("@" ++ username) ]
 
-            Nothing ->
-                text ""
-        , case info.description of
-            Just bio ->
-                Markdown.view [] bio
+                    Nothing ->
+                        text ""
 
-            Nothing ->
-                text ""
+            _ ->
+                shortNameView info.shortName model.shortNameStatus owner
+        , policySectionView "server-details-description" Nothing (EditDescriptionClicked server) owner info.description
         , div [ class "server-details-setting" ]
             [ h3 [] [ text "Share Content" ]
             , toggle "Share Content From Followers" settings.shareContentFromFollowers (\on -> { settings | shareContentFromFollowers = on })

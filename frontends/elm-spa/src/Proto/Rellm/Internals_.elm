@@ -10455,6 +10455,10 @@ fieldNumbersProto__Rellm__SubdomainSettings :
     , shareContentFromFriends : Int
     , customCssConfiguration : Int
     , customFrontendHost : Int
+    , siteName : Int
+    , siteShortName : Int
+    , siteDescription : Int
+    , customTabs : Int
     }
 fieldNumbersProto__Rellm__SubdomainSettings =
     { subdomainOf = 1
@@ -10464,6 +10468,10 @@ fieldNumbersProto__Rellm__SubdomainSettings =
     , shareContentFromFriends = 5
     , customCssConfiguration = 6
     , customFrontendHost = 7
+    , siteName = 8
+    , siteShortName = 9
+    , siteDescription = 10
+    , customTabs = 11
     }
 
 
@@ -10479,6 +10487,10 @@ defaultProto__Rellm__SubdomainSettings =
     , shareContentFromFriends = False
     , customCssConfiguration = Nothing
     , customFrontendHost = Nothing
+    , siteName = Nothing
+    , siteShortName = Nothing
+    , siteDescription = Nothing
+    , customTabs = Nothing
     }
 
 
@@ -10502,6 +10514,19 @@ decodeProto__Rellm__SubdomainSettings =
             7
             (Protobuf.Decode.map Just Protobuf.Decode.string)
             (\a r -> { r | customFrontendHost = a })
+        , Protobuf.Decode.optional 8 (Protobuf.Decode.map Just Protobuf.Decode.string) (\a r -> { r | siteName = a })
+        , Protobuf.Decode.optional
+            9
+            (Protobuf.Decode.map Just Protobuf.Decode.string)
+            (\a r -> { r | siteShortName = a })
+        , Protobuf.Decode.optional
+            10
+            (Protobuf.Decode.map Just Protobuf.Decode.string)
+            (\a r -> { r | siteDescription = a })
+        , Protobuf.Decode.optional
+            11
+            (Protobuf.Decode.map Just decodeProto__Rellm__CustomNavigationTabSet)
+            (\a r -> { r | customTabs = a })
         ]
 
 
@@ -10521,6 +10546,13 @@ encodeProto__Rellm__SubdomainSettings value =
                 value.customCssConfiguration
           )
         , ( 7, (Maybe.map Protobuf.Encode.string >> Maybe.withDefault Protobuf.Encode.none) value.customFrontendHost )
+        , ( 8, (Maybe.map Protobuf.Encode.string >> Maybe.withDefault Protobuf.Encode.none) value.siteName )
+        , ( 9, (Maybe.map Protobuf.Encode.string >> Maybe.withDefault Protobuf.Encode.none) value.siteShortName )
+        , ( 10, (Maybe.map Protobuf.Encode.string >> Maybe.withDefault Protobuf.Encode.none) value.siteDescription )
+        , ( 11
+          , (Maybe.map encodeProto__Rellm__CustomNavigationTabSet >> Maybe.withDefault Protobuf.Encode.none)
+                value.customTabs
+          )
         ]
 
 
@@ -10535,6 +10567,10 @@ type alias Proto__Rellm__SubdomainSettings =
     , shareContentFromFriends : Bool
     , customCssConfiguration : Maybe Proto__Rellm__CustomCSSConfiguration
     , customFrontendHost : Maybe String
+    , siteName : Maybe String
+    , siteShortName : Maybe String
+    , siteDescription : Maybe String
+    , customTabs : Maybe Proto__Rellm__CustomNavigationTabSet
     }
 
 

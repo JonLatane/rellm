@@ -56,6 +56,7 @@ pub use ai::*;
 mod market;
 pub use market::*;
 
+pub mod subdomain_site;
 pub mod subdomains;
 
 pub(crate) use contact_methods::{bird_sms, telnyx_sms, twilio_sms};

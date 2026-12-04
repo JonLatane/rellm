@@ -641,6 +641,10 @@ diesel::table! {
         share_following -> Bool,
         share_friends -> Bool,
         custom_css -> Nullable<Jsonb>,
+        site_name -> Nullable<Varchar>,
+        site_short_name -> Nullable<Varchar>,
+        site_description -> Nullable<Text>,
+        custom_tabs -> Nullable<Jsonb>,
     }
 }
 

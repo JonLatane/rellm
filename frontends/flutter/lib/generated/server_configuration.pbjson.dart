@@ -330,10 +330,18 @@ const SubdomainSettings$json = {
     {'1': 'share_content_from_friends', '3': 5, '4': 1, '5': 8, '10': 'shareContentFromFriends'},
     {'1': 'custom_css_configuration', '3': 6, '4': 1, '5': 11, '6': '.rellm.CustomCSSConfiguration', '9': 0, '10': 'customCssConfiguration', '17': true},
     {'1': 'custom_frontend_host', '3': 7, '4': 1, '5': 9, '9': 1, '10': 'customFrontendHost', '17': true},
+    {'1': 'site_name', '3': 8, '4': 1, '5': 9, '9': 2, '10': 'siteName', '17': true},
+    {'1': 'site_short_name', '3': 9, '4': 1, '5': 9, '9': 3, '10': 'siteShortName', '17': true},
+    {'1': 'site_description', '3': 10, '4': 1, '5': 9, '9': 4, '10': 'siteDescription', '17': true},
+    {'1': 'custom_tabs', '3': 11, '4': 1, '5': 11, '6': '.rellm.CustomNavigationTabSet', '9': 5, '10': 'customTabs', '17': true},
   ],
   '8': [
     {'1': '_custom_css_configuration'},
     {'1': '_custom_frontend_host'},
+    {'1': '_site_name'},
+    {'1': '_site_short_name'},
+    {'1': '_site_description'},
+    {'1': '_custom_tabs'},
   ],
 };
 
@@ -346,8 +354,13 @@ final $typed_data.Uint8List subdomainSettingsDescriptor = $convert.base64Decode(
     'ZV9jb250ZW50X2Zyb21fZnJpZW5kcxgFIAEoCFIXc2hhcmVDb250ZW50RnJvbUZyaWVuZHMSXA'
     'oYY3VzdG9tX2Nzc19jb25maWd1cmF0aW9uGAYgASgLMh0ucmVsbG0uQ3VzdG9tQ1NTQ29uZmln'
     'dXJhdGlvbkgAUhZjdXN0b21Dc3NDb25maWd1cmF0aW9uiAEBEjUKFGN1c3RvbV9mcm9udGVuZF'
-    '9ob3N0GAcgASgJSAFSEmN1c3RvbUZyb250ZW5kSG9zdIgBAUIbChlfY3VzdG9tX2Nzc19jb25m'
-    'aWd1cmF0aW9uQhcKFV9jdXN0b21fZnJvbnRlbmRfaG9zdA==');
+    '9ob3N0GAcgASgJSAFSEmN1c3RvbUZyb250ZW5kSG9zdIgBARIgCglzaXRlX25hbWUYCCABKAlI'
+    'AlIIc2l0ZU5hbWWIAQESKwoPc2l0ZV9zaG9ydF9uYW1lGAkgASgJSANSDXNpdGVTaG9ydE5hbW'
+    'WIAQESLgoQc2l0ZV9kZXNjcmlwdGlvbhgKIAEoCUgEUg9zaXRlRGVzY3JpcHRpb26IAQESQwoL'
+    'Y3VzdG9tX3RhYnMYCyABKAsyHS5yZWxsbS5DdXN0b21OYXZpZ2F0aW9uVGFiU2V0SAVSCmN1c3'
+    'RvbVRhYnOIAQFCGwoZX2N1c3RvbV9jc3NfY29uZmlndXJhdGlvbkIXChVfY3VzdG9tX2Zyb250'
+    'ZW5kX2hvc3RCDAoKX3NpdGVfbmFtZUISChBfc2l0ZV9zaG9ydF9uYW1lQhMKEV9zaXRlX2Rlc2'
+    'NyaXB0aW9uQg4KDF9jdXN0b21fdGFicw==');
 
 @$core.Deprecated('Use clusterResourcesDescriptor instead')
 const ClusterResources$json = {

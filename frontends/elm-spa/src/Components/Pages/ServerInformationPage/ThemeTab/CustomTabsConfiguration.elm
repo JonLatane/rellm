@@ -22,7 +22,7 @@ import Html exposing (Html, button, div, h3, input, option, select, span, text)
 import Html.Attributes exposing (disabled, id, placeholder, selected, value)
 import Html.Events exposing (onClick, onInput)
 import Html.Keyed
-import Proto.Rellm exposing (ServerConfiguration, defaultCustomNavigationTabSet)
+import Proto.Rellm exposing (ServerConfiguration, defaultCustomNavigationTabSet, defaultServerConfiguration)
 import Proto.Rellm.NavigationTab exposing (NavigationTab)
 import Proto.Rellm.NavigationTabStyle exposing (NavigationTabStyle)
 import Shared
@@ -115,6 +115,10 @@ type alias CustomTabsEdit =
     , itemAnimations : Dict String (UI.Flip.State Msg)
     , moveAnimations : Dict String (UI.Flip.MoveState Msg)
 
+    -- What a tab's "type" `<select>` offers: every page on a server, only a one-user site's on a Rellm Subdomain
+    -- (`UI.CustomNav.subdomainTargetKinds`).
+    , targetKinds : List CustomNav.TargetKind
+
     -- Drag-to-reorder by the chips' ◀/▶ arrows -- see `UI.Drag`.
     , drag : UI.Drag.State
     }
@@ -186,6 +190,12 @@ update shared targetHost maybeServer msg model =
                                 , status = AccountsPanel.Idle
                                 , itemAnimations = entries |> List.map (\entry -> ( entry.entryId, UI.Flip.restingState )) |> Dict.fromList
                                 , moveAnimations = Dict.empty
+                                , targetKinds =
+                                    if Common.subdomainSettingsFor shared targetHost /= Nothing then
+                                        CustomNav.subdomainTargetKinds
+
+                                    else
+                                        CustomNav.selectableTargetKinds
                                 , drag = UI.Drag.init
                                 }
                       }
@@ -199,10 +209,10 @@ update shared targetHost maybeServer msg model =
             ( { model | customTabsEdit = Nothing }, Effect.fromShared (Shared.MyMediaPanelMsg MyMediaPanel.CloseClicked) )
 
         CustomTabsSaveClicked ->
-            case ( model.customTabsEdit, Common.adminAccountFor shared targetHost ) of
+            case ( model.customTabsEdit, Common.siteEditorAccountFor shared targetHost ) of
                 ( Just edit, Just account ) ->
                     ( { model | customTabsEdit = Just { edit | status = AccountsPanel.Submitting } }
-                    , AccountsPanel.updateServerConfig shared.accounts ( Just account.userId, targetHost ) (applyCustomTabs edit)
+                    , saveTabs shared targetHost account (applyCustomTabs edit)
                         |> Task.attempt GotCustomTabsSaveResult
                         |> Effect.fromCmd
                     )
@@ -235,7 +245,7 @@ update shared targetHost maybeServer msg model =
                         -- so a new tab gets the first one not already taken, else a Custom Post.
                         newTarget : CustomNav.CustomTabTarget
                         newTarget =
-                            CustomNav.selectableTargetKinds
+                            edit.targetKinds
                                 |> List.filterMap
                                     (\kind ->
                                         case kind of
@@ -552,10 +562,10 @@ update shared targetHost maybeServer msg model =
             )
 
         TabStyleChanged text ->
-            case ( CustomNav.navigationTabStyleFromText text, Common.adminAccountFor shared targetHost ) of
+            case ( CustomNav.navigationTabStyleFromText text, Common.siteEditorAccountFor shared targetHost ) of
                 ( Just style, Just account ) ->
                     ( model
-                    , AccountsPanel.updateServerConfig shared.accounts ( Just account.userId, targetHost ) (applyTabStyle style)
+                    , saveTabs shared targetHost account (applyTabStyle style)
                         |> Task.attempt GotTabStyleSaveResult
                         |> Effect.fromCmd
                     )
@@ -577,6 +587,33 @@ update shared targetHost maybeServer msg model =
             -- failed save just leaves the nav showing whatever style the last successful save set,
             -- same as picking a value and then losing connectivity before it lands.
             ( model, Effect.none )
+
+
+{-| Saves a change to `customTabs` (`transform` only ever touches that field): through `ConfigureServer` for a server
+admin, through `SaveSubdomainSettings` for a Rellm Subdomain's owner -- whose stored `customTabs` (unset until they first
+customize) is what `transform` starts from, so a style-only change keeps their tabs, and tabs of the default set stay unset
+until they pick their own. Either way the result is the server's fresh `ServerConfiguration`.
+-}
+saveTabs :
+    Shared.Model
+    -> String
+    -> RellmAccount
+    -> (ServerConfiguration -> ServerConfiguration)
+    -> Task.Task Grpc.Error ( Maybe AccountsPanel.Msg, ServerConfiguration )
+saveTabs shared targetHost account transform =
+    case Common.subdomainSettingsFor shared targetHost of
+        Just _ ->
+            AccountsPanel.updateSubdomainSettings shared.accounts
+                ( Just account.userId, targetHost )
+                (\settings ->
+                    { settings
+                        | customTabs =
+                            (transform { defaultServerConfiguration | customTabs = settings.customTabs }).customTabs
+                    }
+                )
+
+        Nothing ->
+            AccountsPanel.updateServerConfig shared.accounts ( Just account.userId, targetHost ) transform
 
 
 {-| Reacts to a `Shared.Msg` forwarded through by the parent's own `SharedMsg` branch -- only the
@@ -1077,7 +1114,7 @@ builtinTabTaken exceptEntryId navTab edit =
 customTabTargetSelect : CustomTabsEdit -> CustomTabEntry -> Html Msg
 customTabTargetSelect edit entry =
     select [ onInput (CustomTabTargetKindChanged entry.entryId) ]
-        (CustomNav.selectableTargetKinds
+        (edit.targetKinds
             |> List.map
                 (\kind ->
                     option

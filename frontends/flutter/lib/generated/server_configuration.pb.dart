@@ -654,6 +654,10 @@ class SubdomainSettings extends $pb.GeneratedMessage {
     $core.bool? shareContentFromFriends,
     CustomCSSConfiguration? customCssConfiguration,
     $core.String? customFrontendHost,
+    $core.String? siteName,
+    $core.String? siteShortName,
+    $core.String? siteDescription,
+    CustomNavigationTabSet? customTabs,
   }) {
     final $result = create();
     if (subdomainOf != null) {
@@ -677,6 +681,18 @@ class SubdomainSettings extends $pb.GeneratedMessage {
     if (customFrontendHost != null) {
       $result.customFrontendHost = customFrontendHost;
     }
+    if (siteName != null) {
+      $result.siteName = siteName;
+    }
+    if (siteShortName != null) {
+      $result.siteShortName = siteShortName;
+    }
+    if (siteDescription != null) {
+      $result.siteDescription = siteDescription;
+    }
+    if (customTabs != null) {
+      $result.customTabs = customTabs;
+    }
     return $result;
   }
   SubdomainSettings._() : super();
@@ -691,6 +707,10 @@ class SubdomainSettings extends $pb.GeneratedMessage {
     ..aOB(5, _omitFieldNames ? '' : 'shareContentFromFriends')
     ..aOM<CustomCSSConfiguration>(6, _omitFieldNames ? '' : 'customCssConfiguration', subBuilder: CustomCSSConfiguration.create)
     ..aOS(7, _omitFieldNames ? '' : 'customFrontendHost')
+    ..aOS(8, _omitFieldNames ? '' : 'siteName')
+    ..aOS(9, _omitFieldNames ? '' : 'siteShortName')
+    ..aOS(10, _omitFieldNames ? '' : 'siteDescription')
+    ..aOM<CustomNavigationTabSet>(11, _omitFieldNames ? '' : 'customTabs', subBuilder: CustomNavigationTabSet.create)
     ..hasRequiredFields = false
   ;
 
@@ -803,6 +823,74 @@ class SubdomainSettings extends $pb.GeneratedMessage {
   $core.bool hasCustomFrontendHost() => $_has(6);
   @$pb.TagNumber(7)
   void clearCustomFrontendHost() => clearField(7);
+
+  /// The site's own name, shown in place of the owner's display name (their real name, else their username) in the
+  /// nav, the About tab, the browser title, link previews and the web app manifest (`ServerInfo.name` of the virtual
+  /// `ServerConfiguration`). Public by the owner's own choice, so it is shown even when their profile isn't.
+  /// Trimmed, at most 100 characters, no control characters. Here -- in `User.subdomain`, `GetServerConfiguration`'s
+  /// `subdomain_settings` -- it is the *stored override*: unset when the owner never set one, in which case the
+  /// virtual `ServerInfo.name` is the owner's display name. On `SaveSubdomainSettings`: unset keeps the stored value, an
+  /// empty string clears it (back to the owner's display name).
+  @$pb.TagNumber(8)
+  $core.String get siteName => $_getSZ(7);
+  @$pb.TagNumber(8)
+  set siteName($core.String v) { $_setString(7, v); }
+  @$pb.TagNumber(8)
+  $core.bool hasSiteName() => $_has(7);
+  @$pb.TagNumber(8)
+  void clearSiteName() => clearField(8);
+
+  /// The site's short name (`ServerInfo.short_name` of the virtual `ServerConfiguration`): the web app manifest's
+  /// `short_name`, and what link previews call the site. Defaults to the owner's username. Trimmed, at most 30
+  /// characters, no control characters. Same unset / empty-string rules as `site_name`.
+  @$pb.TagNumber(9)
+  $core.String get siteShortName => $_getSZ(8);
+  @$pb.TagNumber(9)
+  set siteShortName($core.String v) { $_setString(8, v); }
+  @$pb.TagNumber(9)
+  $core.bool hasSiteShortName() => $_has(8);
+  @$pb.TagNumber(9)
+  void clearSiteShortName() => clearField(9);
+
+  /// The site's description, Markdown (`ServerInfo.description` of the virtual `ServerConfiguration`): shown on the
+  /// About tab, in link previews and in the web app manifest. Defaults to the owner's bio -- which is only shown when
+  /// their profile is visible to the reader; an explicit description is always shown. At most 10,000 characters. Same
+  /// unset / empty-string rules as `site_name`.
+  @$pb.TagNumber(10)
+  $core.String get siteDescription => $_getSZ(9);
+  @$pb.TagNumber(10)
+  set siteDescription($core.String v) { $_setString(9, v); }
+  @$pb.TagNumber(10)
+  $core.bool hasSiteDescription() => $_has(9);
+  @$pb.TagNumber(10)
+  void clearSiteDescription() => clearField(10);
+
+  /// The site's own navigation: which tabs it shows (and where), what its home page is, and how the tabs are laid
+  /// out -- the subdomain's counterpart of `ServerConfiguration.custom_tabs`, with the same validation (distinct paths,
+  /// reserved paths only for their own tab, ...) plus what a one-user site allows:
+  ///  * tab targets are limited to the pages a subdomain has -- `EVENTS_TAB`, `POSTS_TAB`, `MEDIA_TAB`, `VIDEO_TAB`,
+  ///    `AUDIO_TAB`, `IMAGES_TAB`, `ABOUT_TAB` -- or a `post_id`; never People/Market/Home, nor `is_profile` (the About
+  ///    tab is the owner's profile);
+  ///  * every `post_id` (a tab's, the home page's, and the home page's `pinned_post_ids`) must be a post the owner wrote
+  ///    (`subdomain_tab_post_not_owned`, `subdomain_tab_post_not_found`);
+  ///  * every `icon_media_id` must be an existing `GLOBAL_PUBLIC` media item (anything less would not load for the site's
+  ///    visitors), like a stylesheet's `media_ids`;
+  ///  * at most 12 tabs, titles at most 40 characters.
+  /// Here it is the stored value -- unset when the owner never customized the navigation, in which case the virtual
+  /// `ServerConfiguration.custom_tabs` is the default subdomain tab set (Events, Posts, Media, Video, Audio, About).
+  /// On `SaveSubdomainSettings`: unset keeps the stored value; a set with no `home`, no `tabs` and the default
+  /// `tab_style` resets the navigation to the default; `tabs` left empty with a `home` or `tab_style` customizes only
+  /// those, keeping the default tabs.
+  @$pb.TagNumber(11)
+  CustomNavigationTabSet get customTabs => $_getN(10);
+  @$pb.TagNumber(11)
+  set customTabs(CustomNavigationTabSet v) { setField(11, v); }
+  @$pb.TagNumber(11)
+  $core.bool hasCustomTabs() => $_has(10);
+  @$pb.TagNumber(11)
+  void clearCustomTabs() => clearField(11);
+  @$pb.TagNumber(11)
+  CustomNavigationTabSet ensureCustomTabs() => $_ensure(10);
 }
 
 ///  Coordinates a small piece of shared, cluster-wide state across multiple independent Rellm

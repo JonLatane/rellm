@@ -1,4 +1,4 @@
-module Components.Pages.ServerInformationPage.Common exposing (accountsPanelEffect, adminAccountFor, subdomainOwnerAccountFor, subdomainSettingsFor, editCancelButton, editErrorView, editSaveButton, editSaveButtonWhen, flagSwitch, settingsNote, settingsRow, switchDisplay)
+module Components.Pages.ServerInformationPage.Common exposing (accountsPanelEffect, adminAccountFor, siteEditorAccountFor, subdomainOwnerAccountFor, subdomainSettingsFor, editCancelButton, editErrorView, editSaveButton, editSaveButtonWhen, flagSwitch, settingsNote, settingsRow, switchDisplay)
 
 {-| Shared, `msg`-generic bits reused by 2+ of `Components.Pages.ServerInformationPage`'s tab
 submodules (`AboutTab`/`ThemeTab`/`SettingsTab`/`FederationTab`) -- pulled out so none of them have
@@ -65,6 +65,21 @@ subdomainOwnerAccountFor shared targetHost =
                                 Nothing
                         )
             )
+
+
+{-| Who may edit `targetHost`'s *site* -- its navigation tabs, and (on the About tab) its name and description: on a
+Rellm Subdomain its owner (`subdomainOwnerAccountFor`; saved through `SaveSubdomainSettings`), on any other server an
+admin (`adminAccountFor`; saved through `ConfigureServer`). Never both on one page: a subdomain's page is the owner's,
+whatever else they are, so an admin who isn't its owner can't edit it.
+-}
+siteEditorAccountFor : Shared.Model -> String -> Maybe RellmAccount
+siteEditorAccountFor shared targetHost =
+    case subdomainSettingsFor shared targetHost of
+        Just _ ->
+            subdomainOwnerAccountFor shared targetHost
+
+        Nothing ->
+            adminAccountFor shared targetHost
 
 
 {-| Turns a `Maybe AccountsPanel.Msg` (as returned by `AccountsPanel.updateServerConfig`, if a

@@ -1197,3 +1197,350 @@ fn a_domain_belongs_to_one_user_until_their_subdomain_lapses() {
         Ok(())
     });
 }
+
+// ---- the site's own name, short name, description and navigation ------------------------------------------------
+
+fn save_site(
+    conn: &mut crate::db_connection::PgPooledConnection,
+    owner: &models::User,
+    settings: SubdomainSettings,
+) -> Result<UserSubdomain, Status> {
+    // `keep_sharing_settings`: these saves are about the site, never the sharing toggles.
+    save_subdomain_settings(
+        SaveSubdomainSettingsRequest { subdomain_settings: Some(settings), keep_sharing_settings: true },
+        owner,
+        conn,
+    )
+}
+
+fn events_tab(path: &str) -> CustomNavigationTab {
+    CustomNavigationTab {
+        target: Some(custom_navigation_tab::Target::Tab(NavigationTab::EventsTab as i32)),
+        icon: Some(custom_navigation_tab::Icon::EmojiIcon("🎪".to_string())),
+        path: path.to_string(),
+        ..Default::default()
+    }
+}
+
+fn post_tab(path: &str, post_id: String) -> CustomNavigationTab {
+    CustomNavigationTab {
+        target: Some(custom_navigation_tab::Target::PostId(post_id)),
+        title: Some("Our Story".to_string()),
+        path: path.to_string(),
+        ..Default::default()
+    }
+}
+
+fn tabs(list: Vec<CustomNavigationTab>) -> Option<CustomNavigationTabSet> {
+    Some(CustomNavigationTabSet { tabs: list, ..Default::default() })
+}
+
+#[test]
+fn the_owners_name_short_name_and_description_replace_the_profile_fallbacks() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        configure_frontend_host(conn);
+        let admin_user = create_user(conn, "sd30_admin");
+        let admin = grant_permissions(conn, &admin_user, vec![Permission::Admin]);
+        // A private profile: what the owner sets for the *site* is public by their own choice, the fallbacks are not.
+        let owner = create_user_with_profile(conn, "sd30owner", "Alex Jones", "my private bio");
+        diesel::update(crate::schema::users::table.find(owner.id))
+            .set(crate::schema::users::visibility.eq(Visibility::Private.to_string_visibility()))
+            .execute(conn)
+            .unwrap();
+        subscribe(conn, &admin, &owner, SubdomainSettings::default());
+        let info = |conn: &mut crate::db_connection::PgPooledConnection| {
+            let context = scope(conn, "sd30owner.bullcity.test").unwrap();
+            context.virtual_server_configuration(ServerConfiguration::default(), &None).server_info.unwrap()
+        };
+        let before = info(conn);
+        assert_eq!(before.name.as_deref(), Some("sd30owner"), "the fallback name is as private as the profile");
+        assert_eq!(before.short_name.as_deref(), Some("sd30owner"));
+        assert_eq!(before.description, None);
+
+        let saved = save_site(
+            conn,
+            &owner,
+            SubdomainSettings {
+                site_name: Some("  Alex's Corner  ".to_string()),
+                site_short_name: Some("Corner".to_string()),
+                site_description: Some("Gigs & **news**\n\nsecond paragraph".to_string()),
+                ..Default::default()
+            },
+        )?;
+        // `User.subdomain` carries the stored overrides (trimmed), for the profile's and the About tab's editors.
+        let settings = saved.settings.unwrap();
+        assert_eq!(settings.site_name.as_deref(), Some("Alex's Corner"));
+        assert_eq!(settings.site_short_name.as_deref(), Some("Corner"));
+        let after = info(conn);
+        assert_eq!(after.name.as_deref(), Some("Alex's Corner"));
+        assert_eq!(after.short_name.as_deref(), Some("Corner"));
+        assert_eq!(after.description.as_deref(), Some("Gigs & **news**\n\nsecond paragraph"));
+        // ... and reach the web app manifest and link previews, which are built from the virtual configuration.
+        let context = scope(conn, "sd30owner.bullcity.test").unwrap();
+        let configuration = context.virtual_server_configuration(ServerConfiguration::default(), &None);
+        let manifest: serde_json::Value =
+            serde_json::from_str(&crate::web::robots_sitemap::build_manifest(&configuration)).unwrap();
+        assert_eq!(manifest["name"], "Alex's Corner");
+        assert_eq!(manifest["short_name"], "Corner");
+
+        // Unset keeps every one of them (a save of something else must not need to carry them) ...
+        save_site(conn, &owner, SubdomainSettings { share_content_from_friends: true, ..Default::default() })?;
+        assert_eq!(info(conn), after);
+        // ... a blank clears just that one, back to the profile's fallback ...
+        save_site(conn, &owner, SubdomainSettings { site_name: Some("   ".to_string()), ..Default::default() })?;
+        let cleared = info(conn);
+        assert_eq!(cleared.name.as_deref(), Some("sd30owner"));
+        assert_eq!(cleared.short_name.as_deref(), Some("Corner"));
+        assert_eq!(cleared.description, after.description);
+        Ok(())
+    });
+}
+
+#[test]
+fn site_text_is_bounded_and_a_refusal_saves_nothing() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        configure_frontend_host(conn);
+        let admin_user = create_user(conn, "sd31_admin");
+        let admin = grant_permissions(conn, &admin_user, vec![Permission::Admin]);
+        let owner = create_user(conn, "sd31owner");
+        subscribe(conn, &admin, &owner, SubdomainSettings::default());
+        let refused = |conn: &mut crate::db_connection::PgPooledConnection, settings: SubdomainSettings| {
+            crate::logic::subdomains::in_transaction(conn, |conn| {
+                Ok(save_site(conn, &owner, settings).unwrap_err().message().to_string())
+            })
+        };
+
+        assert_eq!(
+            refused(conn, SubdomainSettings { site_name: Some("x".repeat(101)), ..Default::default() })?,
+            "site_name_too_long"
+        );
+        assert_eq!(
+            refused(conn, SubdomainSettings { site_short_name: Some("two\nlines".to_string()), ..Default::default() })?,
+            "invalid_site_short_name"
+        );
+        assert_eq!(
+            refused(conn, SubdomainSettings { site_description: Some("x".repeat(10_001)), ..Default::default() })?,
+            "site_description_too_long"
+        );
+        // One refused part refuses the whole save: the valid name sent alongside is not stored.
+        assert_eq!(
+            refused(
+                conn,
+                SubdomainSettings {
+                    site_name: Some("Fine".to_string()),
+                    site_short_name: Some("y".repeat(31)),
+                    ..Default::default()
+                }
+            )?,
+            "site_short_name_too_long"
+        );
+        assert_eq!(models::get_subdomain_summary(owner.id, conn)?.site_name, None);
+        Ok(())
+    });
+}
+
+#[test]
+fn the_owners_tabs_replace_the_default_navigation() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        configure_frontend_host(conn);
+        let admin_user = create_user(conn, "sd32_admin");
+        let admin = grant_permissions(conn, &admin_user, vec![Permission::Admin]);
+        let owner = create_user(conn, "sd32owner");
+        subscribe(conn, &admin, &owner, SubdomainSettings::default());
+        let own_post = public_post(conn, &owner);
+        let nav = |conn: &mut crate::db_connection::PgPooledConnection| {
+            let context = scope(conn, "sd32owner.bullcity.test").unwrap();
+            context.virtual_server_configuration(ServerConfiguration::default(), &None).custom_tabs.unwrap()
+        };
+        let paths = |set: &CustomNavigationTabSet| set.tabs.iter().map(|t| t.path.clone()).collect::<Vec<_>>();
+
+        // Until the owner picks their own, the default one-user navigation.
+        assert_eq!(paths(&nav(conn)), ["events", "posts", "media", "video", "audio", "about"]);
+
+        let wanted = CustomNavigationTabSet {
+            home: Some(CustomHomePage {
+                target: Some(custom_home_page::Target::PostId(own_post.clone())),
+                pinned_post_ids: vec![own_post.clone()],
+                ..Default::default()
+            }),
+            tabs: vec![
+                events_tab("gigs"),
+                post_tab("story", own_post.clone()),
+                CustomNavigationTab {
+                    target: Some(custom_navigation_tab::Target::Tab(NavigationTab::AboutTab as i32)),
+                    path: "about".to_string(),
+                    ..Default::default()
+                },
+            ],
+            tab_style: NavigationTabStyle::NavigationTabIconAndTextRight as i32,
+        };
+        let saved = save_site(conn, &owner, SubdomainSettings { custom_tabs: Some(wanted.clone()), ..Default::default() })?;
+        assert_eq!(saved.settings.unwrap().custom_tabs, Some(wanted.clone()));
+        assert_eq!(nav(conn), wanted);
+
+        // Unset keeps them.
+        save_site(conn, &owner, SubdomainSettings { site_name: Some("Named".to_string()), ..Default::default() })?;
+        assert_eq!(nav(conn), wanted);
+
+        // A set with no tabs customizes only the rest: the default tabs return, the new style stays.
+        let style_only = CustomNavigationTabSet {
+            tab_style: NavigationTabStyle::NavigationTabTextOnly as i32,
+            ..Default::default()
+        };
+        save_site(conn, &owner, SubdomainSettings { custom_tabs: Some(style_only), ..Default::default() })?;
+        let nav_now = nav(conn);
+        assert_eq!(paths(&nav_now), ["events", "posts", "media", "video", "audio", "about"]);
+        assert_eq!(nav_now.tab_style, NavigationTabStyle::NavigationTabTextOnly as i32);
+
+        // A set that customizes nothing resets the navigation to the default (nothing stays stored).
+        save_site(conn, &owner, SubdomainSettings { custom_tabs: Some(CustomNavigationTabSet::default()), ..Default::default() })?;
+        assert_eq!(models::get_subdomain_summary(owner.id, conn)?.custom_tabs, None);
+        assert_eq!(nav(conn).tab_style, NavigationTabStyle::NavigationTabIconOnly as i32);
+        Ok(())
+    });
+}
+
+#[test]
+fn a_subdomains_tabs_are_limited_to_what_a_one_user_site_has() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        configure_frontend_host(conn);
+        let admin_user = create_user(conn, "sd33_admin");
+        let admin = grant_permissions(conn, &admin_user, vec![Permission::Admin]);
+        let owner = create_user(conn, "sd33owner");
+        let other = create_user(conn, "sd33other");
+        subscribe(conn, &admin, &owner, SubdomainSettings::default());
+        let own_post = public_post(conn, &owner);
+        let others_post = public_post(conn, &other);
+        let public_media = create_media_with_opts(
+            conn,
+            Some(&owner),
+            MediaOpts { visibility: Visibility::GlobalPublic, ..Default::default() },
+        );
+        let private_media = create_media_with_opts(
+            conn,
+            Some(&owner),
+            MediaOpts { visibility: Visibility::Private, ..Default::default() },
+        );
+        let builtin = |tab: NavigationTab, path: &str| CustomNavigationTab {
+            target: Some(custom_navigation_tab::Target::Tab(tab as i32)),
+            path: path.to_string(),
+            ..Default::default()
+        };
+        // Each case runs in its own savepoint so a refusal can be checked without ending the spec's transaction.
+        let refusal = |conn: &mut crate::db_connection::PgPooledConnection, set: CustomNavigationTabSet| {
+            crate::logic::subdomains::in_transaction(conn, |conn| {
+                Ok(save_site(conn, &owner, SubdomainSettings { custom_tabs: Some(set), ..Default::default() })
+                    .unwrap_err()
+                    .message()
+                    .to_string())
+            })
+        };
+        let with_tabs = |list: Vec<CustomNavigationTab>| CustomNavigationTabSet { tabs: list, ..Default::default() };
+
+        // People and Market don't exist on a subdomain; neither does a profile tab (About is the owner's profile).
+        assert_eq!(refusal(conn, with_tabs(vec![builtin(NavigationTab::PeopleTab, "people")]))?, "subdomain_tab_target_not_allowed");
+        assert_eq!(refusal(conn, with_tabs(vec![builtin(NavigationTab::MarketTab, "market")]))?, "subdomain_tab_target_not_allowed");
+        let profile = CustomNavigationTab {
+            target: Some(custom_navigation_tab::Target::IsProfile(true)),
+            path: "sd33other".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(refusal(conn, with_tabs(vec![profile]))?, "subdomain_tab_target_not_allowed");
+        assert_eq!(
+            refusal(conn, with_tabs(vec![CustomNavigationTab { path: "nothing".to_string(), ..Default::default() }]))?,
+            "subdomain_tab_target_required"
+        );
+
+        // The generic rules still apply: distinct paths, reserved paths only for their own tab.
+        assert_eq!(refusal(conn, with_tabs(vec![events_tab("same"), post_tab("same", own_post.clone())]))?, "custom_tab_paths_must_be_distinct");
+        assert_eq!(refusal(conn, with_tabs(vec![builtin(NavigationTab::PostsTab, "events")]))?, "events_path_must_point_to_events_tab");
+
+        // Only the owner's own posts -- on a tab, as the home page, or pinned.
+        assert_eq!(refusal(conn, with_tabs(vec![post_tab("theirs", others_post.clone())]))?, "subdomain_tab_post_not_owned");
+        let home_of = |target: Option<custom_home_page::Target>, pinned: Vec<String>| CustomNavigationTabSet {
+            home: Some(CustomHomePage { target, pinned_post_ids: pinned, ..Default::default() }),
+            ..Default::default()
+        };
+        assert_eq!(refusal(conn, home_of(Some(custom_home_page::Target::PostId(others_post.clone())), vec![]))?, "subdomain_tab_post_not_owned");
+        assert_eq!(refusal(conn, home_of(None, vec![others_post.clone()]))?, "subdomain_tab_post_not_owned");
+        let missing = 999_999_999i64.to_proto_id();
+        assert_eq!(refusal(conn, with_tabs(vec![post_tab("gone", missing)]))?, "subdomain_tab_post_not_found");
+        assert!(refusal(conn, with_tabs(vec![post_tab("bad", "not an id!".to_string())]))?.starts_with("invalid_id"));
+        assert_eq!(refusal(conn, home_of(None, (0..11).map(|_| own_post.clone()).collect()))?, "too_many_pinned_posts");
+
+        // Icons: an image must be public (like a stylesheet's media), an emoji must be a short emoji.
+        let with_icon = |icon: custom_navigation_tab::Icon| {
+            let mut tab = events_tab("pictures");
+            tab.icon = Some(icon);
+            with_tabs(vec![tab])
+        };
+        assert_eq!(
+            refusal(conn, with_icon(custom_navigation_tab::Icon::IconMediaId(private_media.id.to_proto_id())))?,
+            "subdomain_tab_media_must_be_global_public"
+        );
+        assert_eq!(
+            refusal(conn, with_icon(custom_navigation_tab::Icon::IconMediaId(999_999_999i64.to_proto_id())))?,
+            "subdomain_tab_media_not_found"
+        );
+        assert_eq!(
+            refusal(conn, with_icon(custom_navigation_tab::Icon::EmojiIcon("x".repeat(17))))?,
+            "invalid_subdomain_tab_icon"
+        );
+
+        // Titles and the number of tabs are bounded; the style must be a real one.
+        let mut long_title = events_tab("long");
+        long_title.title = Some("t".repeat(41));
+        assert_eq!(refusal(conn, with_tabs(vec![long_title]))?, "invalid_subdomain_tab_title");
+        let thirteen = (0..13).map(|i| post_tab(&format!("tab_{}", "a".repeat(i + 1)), own_post.clone())).collect();
+        assert_eq!(refusal(conn, with_tabs(thirteen))?, "too_many_subdomain_tabs");
+        assert_eq!(
+            refusal(conn, CustomNavigationTabSet { tab_style: 99, ..Default::default() })?,
+            "invalid_tab_style"
+        );
+
+        // What is allowed: built-in pages, the owner's posts, and a public image as an icon.
+        let mut image_tab = post_tab("story", own_post);
+        image_tab.icon = Some(custom_navigation_tab::Icon::IconMediaId(public_media.id.to_proto_id()));
+        let ok = with_tabs(vec![
+            builtin(NavigationTab::MediaTab, "media"),
+            builtin(NavigationTab::ImagesTab, "images"),
+            image_tab,
+        ]);
+        save_site(conn, &owner, SubdomainSettings { custom_tabs: Some(ok.clone()), ..Default::default() })?;
+        assert_eq!(models::get_subdomain_summary(owner.id, conn)?.custom_tabs, Some(serde_json::to_value(&ok).unwrap()));
+        Ok(())
+    });
+}
+
+#[test]
+fn a_site_save_cannot_touch_another_users_subdomain() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        configure_frontend_host(conn);
+        let admin_user = create_user(conn, "sd34_admin");
+        let admin = grant_permissions(conn, &admin_user, vec![Permission::Admin]);
+        let owner = create_user(conn, "sd34owner");
+        let other = create_user(conn, "sd34other");
+        subscribe(conn, &admin, &owner, SubdomainSettings::default());
+        // Not enabled: refused, and nothing is stored for them.
+        assert_eq!(
+            save_site(conn, &other, SubdomainSettings { site_name: Some("Mine".to_string()), ..Default::default() })
+                .unwrap_err()
+                .message(),
+            "subdomain_not_enabled"
+        );
+        // An admin editing "their" subdomain edits only their own.
+        assert_eq!(
+            save_site(conn, &admin, SubdomainSettings { site_name: Some("Not yours".to_string()), ..Default::default() })
+                .unwrap_err()
+                .message(),
+            "subdomain_not_enabled"
+        );
+        assert_eq!(models::get_subdomain_summary(owner.id, conn)?.site_name, None);
+        Ok(())
+    });
+}

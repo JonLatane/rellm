@@ -4,8 +4,8 @@
 //! RPCs/pages need from them (the visible authors, the virtual `ServerConfiguration`, the stylesheet). See
 //! `SubdomainSettings` in `server_configuration.proto`.
 //!
-//! The label and settings live on the `users` row (`users.subdomain*`). A user's subdomain is *enabled* -- resolves --
-//! while they hold an in-force `PURCHASE_TYPE_SUBDOMAIN` subscription **or** an admin enabled it for them
+//! The label and settings live in the `user_subdomains` table (one row per user that has any). A user's subdomain is
+//! *enabled* -- resolves -- while they hold an in-force `PURCHASE_TYPE_SUBDOMAIN` subscription **or** an admin enabled it for them
 //! (`user_subdomains.granted_by_admin`, `SetUserSubdomain`); the label is claimed when it first becomes enabled and
 //! released when it stops being (`release_label_if_not_enabled`).
 
@@ -15,7 +15,7 @@ use diesel::*;
 use tonic::{Code, Status};
 
 use crate::db_connection::PgPooledConnection;
-use crate::logic::{public_string_visibilities, subscription_state};
+use crate::logic::{public_string_visibilities, subdomain_site, subscription_state};
 use crate::marshaling::{ToProtoId, ToStringPurchaseType};
 use crate::models;
 use crate::protos::*;
@@ -235,6 +235,10 @@ pub fn settings_for(
         share_content_from_friends: summary.subdomain_share_friends,
         custom_css_configuration: custom_css.and_then(|v| serde_json::from_value(v).ok()),
         custom_frontend_host: frontend_host,
+        site_name: summary.site_name.clone(),
+        site_short_name: summary.site_short_name.clone(),
+        site_description: summary.site_description.clone(),
+        custom_tabs: summary.custom_tabs.clone().and_then(|v| serde_json::from_value(v).ok()),
     }
 }
 
@@ -634,22 +638,24 @@ impl SubdomainContext {
             owner.real_name.clone()
         };
         let mut server_info = config.server_info.take().unwrap_or_default();
-        server_info.name = Some(display_name);
-        server_info.short_name = Some(owner.username.clone());
-        server_info.description = profile_visible.then(|| owner.bio.clone());
+        // What the owner set for the site itself is public by their own choice; only the fallbacks (taken from their
+        // profile) are as private as the profile.
+        server_info.name = Some(non_blank(&self.settings.site_name).unwrap_or(display_name));
+        server_info.short_name = Some(non_blank(&self.settings.site_short_name).unwrap_or_else(|| owner.username.clone()));
+        server_info.description = non_blank(&self.settings.site_description).or_else(|| profile_visible.then(|| owner.bio.clone()));
         // The parent's logo/colors/policies describe the whole server, not this user.
         server_info.logo = None;
         server_info.colors = None;
         config.server_info = Some(server_info);
 
-        // Only what is relevant to one user's site: no People/Groups/Market, no custom tab set.
+        // Only what is relevant to one user's site: no People/Groups/Market, and the owner's own tab set (or the default one).
         for settings in [config.people_settings.as_mut(), config.group_settings.as_mut()].into_iter().flatten() {
             settings.visible = false;
         }
         if let Some(market) = config.market_settings.as_mut() {
             market.enabled = false;
         }
-        config.custom_tabs = Some(subdomain_tabs());
+        config.custom_tabs = Some(subdomain_site::effective_tabs(self.settings.custom_tabs.as_ref(), subdomain_tabs()));
         config.federation_info = None;
         // Secrets/infrastructure of the parent are never shown on a subdomain, whoever is looking.
         config.cluster_resources = None;
@@ -690,8 +696,13 @@ impl SubdomainContext {
     }
 }
 
-/// The only nav tabs a subdomain shows -- everything that is about one user's content. People, Groups and Market
-/// (and the per-server Home override) don't apply to a single user's site, so they are simply not listed.
+fn non_blank(value: &Option<String>) -> Option<String> {
+    value.as_deref().map(str::trim).filter(|v| !v.is_empty()).map(str::to_string)
+}
+
+/// The nav tabs a subdomain shows until its owner picks their own -- everything that is about one user's content.
+/// People, Groups and Market don't apply to a single user's site, so they are simply not listed (nor can the owner add
+/// them, `subdomain_site::validate_site_tabs`).
 fn subdomain_tabs() -> CustomNavigationTabSet {
     let tab = |tab: NavigationTab, emoji: &str, path: &str| CustomNavigationTab {
         target: Some(custom_navigation_tab::Target::Tab(tab as i32)),

@@ -22,6 +22,7 @@ module Components.Market exposing
     , productDescription
     , productName
     , saveSubdomainSettings
+    , withoutSiteSettings
     , setUserSubdomain
     , purchasePeriodLabel
     , purchaseTypeDescription
@@ -332,6 +333,15 @@ saveSubdomainSettings accountsPanelModel maybeAccountServer keepSharingSettings 
                 |> withAccessToken (Just token)
                 |> Grpc.toTask
         )
+
+
+{-| `settings` without the site's own name, short name, description and navigation -- unset in `SaveSubdomainSettings`
+means "keep what is stored", so a save of something else (the sharing toggles, the stylesheet) never resends a stale copy
+of them and undoes an edit made on another tab.
+-}
+withoutSiteSettings : Proto.Rellm.SubdomainSettings -> Proto.Rellm.SubdomainSettings
+withoutSiteSettings settings =
+    { settings | siteName = Nothing, siteShortName = Nothing, siteDescription = Nothing, customTabs = Nothing }
 
 
 {-| An admin enabling (`True`) or withdrawing the grant of (`False`) a user's Rellm Subdomain without a subscription

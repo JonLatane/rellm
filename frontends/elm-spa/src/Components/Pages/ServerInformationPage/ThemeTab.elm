@@ -511,14 +511,17 @@ view shared server maybeAdminAccount model =
         serverView shared server maybeAdminAccount model
 
 
-{-| A Rellm Subdomain's theme *is* its custom CSS -- the logo, colors, tabs and Web UI are the parent server's (and
-the user's own name/bio), so none of those editors apply. Only the subdomain's owner can edit the CSS (saved via
-`SaveSubdomainSettings`, see `CustomCssConfiguration`'s `SaveClicked`); everyone else gets the usual demo.
+{-| A Rellm Subdomain's theme is its navigation tabs and its custom CSS -- the logo, colors and Web UI are the parent
+server's, so those editors don't apply (the site's name and description are on the About tab). Only the subdomain's owner
+can edit either (saved via `SaveSubdomainSettings`, see `CustomTabsConfiguration.saveTabs` and `CustomCssConfiguration`'s
+`SaveClicked`); everyone else sees the tabs and gets the usual CSS demo.
 -}
 subdomainView : Shared.Model -> RellmServer -> Model -> Html Msg
 subdomainView shared server model =
     div [ class "server-details-tab-content server-details-theme" ]
-        [ Html.map CustomCssConfigurationMsg
+        [ Html.map CustomTabsConfigurationMsg
+            (CustomTabsConfiguration.view server (Common.siteEditorAccountFor shared server.frontendHost) model.customTabsConfig)
+        , Html.map CustomCssConfigurationMsg
             (CustomCssConfiguration.view (server.frontendHost == shared.accounts.mainFrontendHost)
                 server
                 (Common.subdomainOwnerAccountFor shared server.frontendHost)

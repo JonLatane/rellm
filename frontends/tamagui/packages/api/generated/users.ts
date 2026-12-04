@@ -392,8 +392,10 @@ export interface UserSubdomain {
 /** Request for [`SaveSubdomainSettings`](#grpc-api-SaveSubdomainSettings). */
 export interface SaveSubdomainSettingsRequest {
   /**
-   * The new settings. Only `share_content_from_followers`/`_following`/`_friends`, `custom_css_configuration` and
-   * `custom_frontend_host` are read -- `subdomain_of`/`subdomain` are server-assigned and ignored.
+   * The new settings. Only `share_content_from_followers`/`_following`/`_friends`, `custom_css_configuration`,
+   * `custom_frontend_host`, `site_name`, `site_short_name`, `site_description` and `custom_tabs` are read --
+   * `subdomain_of`/`subdomain` are server-assigned and ignored. Each of the optional ones keeps its stored value when
+   * unset, so a save of one thing (the stylesheet, the name, the tabs) never needs to carry the rest.
    */
   subdomainSettings:
     | SubdomainSettings
