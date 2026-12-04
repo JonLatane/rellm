@@ -349,25 +349,36 @@ fn check_media_is_public(media_ids: &[&str], what: &'static str, conn: &mut PgPo
     Ok(())
 }
 
-/// A logo must be a raster picture: a media item whose content type isn't `image/*`, or isn't recorded, is refused
-/// (`subdomain_logo_media_must_be_image`), and so is an SVG (`subdomain_logo_media_must_not_be_svg`: it can carry script).
+/// A logo must be a raster picture. Every stored copy of the media (the original and its conversions -- the favicon serves
+/// whichever it prefers, and the original may have been deleted to save space) must have an `image/*` content type, none
+/// may be an SVG (it can carry script: `subdomain_logo_media_must_not_be_svg`), and there must be at least one copy of
+/// known type; anything else is `subdomain_logo_media_must_be_image`.
 fn check_media_is_image(media_ids: &[&str], conn: &mut PgPooledConnection) -> Result<(), Status> {
     let wanted: Vec<i64> = media_ids
         .iter()
         .map(|id| id.to_string().to_db_id_or_err("media_id"))
         .collect::<Result<_, _>>()?;
-    let types: Vec<Option<String>> = media_filter::table
-        .filter(media_filter::id.eq_any(wanted))
-        .select(media_filter::content_type)
-        .load(conn)
-        .map_err(lookup_failed)?;
-    // No recorded type is refused too: what the favicon would serve it as is then anyone's guess.
-    if types.iter().any(|content_type| !content_type.as_deref().is_some_and(|t| t.trim().to_ascii_lowercase().starts_with("image/"))) {
+    let sizes: Vec<serde_json::Value> =
+        crate::schema::media::table.filter(crate::schema::media::id.eq_any(wanted)).select(crate::schema::media::sizes).load(conn).map_err(lookup_failed)?;
+    for sizes in &sizes {
+        check_copies_are_raster(&copy_content_types(sizes))?;
+    }
+    Ok(())
+}
+
+/// The content types of the copies listed in a media's `sizes` (`[{"conversion": 0, "content_type": "image/png", ...}, ...]`).
+fn copy_content_types(sizes: &serde_json::Value) -> Vec<String> {
+    sizes
+        .as_array()
+        .map(|copies| copies.iter().filter_map(|copy| copy.get("content_type")?.as_str().map(|t| t.trim().to_ascii_lowercase())).collect())
+        .unwrap_or_default()
+}
+
+fn check_copies_are_raster(content_types: &[String]) -> Result<(), Status> {
+    if content_types.is_empty() || content_types.iter().any(|t| !t.starts_with("image/")) {
         return Err(Status::new(Code::InvalidArgument, "subdomain_logo_media_must_be_image"));
     }
-    // The favicon and manifest icon serve a logo's bytes, with the content type the uploader declared, on the site's own
-    // origin -- and an SVG can carry script. Raster images only.
-    if types.iter().flatten().any(|content_type| content_type.trim().to_ascii_lowercase().starts_with("image/svg")) {
+    if content_types.iter().any(|t| t.starts_with("image/svg")) {
         return Err(Status::new(Code::InvalidArgument, "subdomain_logo_media_must_not_be_svg"));
     }
     Ok(())
@@ -389,6 +400,27 @@ pub fn effective_tabs(stored: Option<&CustomNavigationTabSet>, default_tabs: Cus
 #[cfg(test)]
 mod unit_tests {
     use super::*;
+
+    #[test]
+    fn a_logo_is_judged_by_every_stored_copy_not_just_the_original() {
+        let sizes = |json: serde_json::Value| copy_content_types(&json);
+        let code = |types: Vec<String>| check_copies_are_raster(&types).map_err(|e| e.message().to_string());
+        // An original that was deleted to save space leaves its conversions, which are still a fine logo.
+        let converted = serde_json::json!([{"conversion": 1, "content_type": "image/webp"}, {"conversion": 2, "content_type": "image/webp"}]);
+        assert_eq!(code(sizes(converted)), Ok(()));
+        let original = serde_json::json!([{"conversion": 0, "content_type": "image/png"}]);
+        assert_eq!(code(sizes(original)), Ok(()));
+        // Nothing stored, a non-image copy, or an SVG copy (even beside a raster one) is refused.
+        assert_eq!(code(sizes(serde_json::json!([]))), Err("subdomain_logo_media_must_be_image".to_string()));
+        assert_eq!(
+            code(sizes(serde_json::json!([{"conversion": 0, "content_type": "video/mp4"}]))),
+            Err("subdomain_logo_media_must_be_image".to_string())
+        );
+        assert_eq!(
+            code(sizes(serde_json::json!([{"conversion": 0, "content_type": "image/png"}, {"conversion": 1, "content_type": "Image/SVG+xml"}]))),
+            Err("subdomain_logo_media_must_not_be_svg".to_string())
+        );
+    }
 
     #[test]
     fn unset_keeps_blank_clears_and_text_is_trimmed() {
