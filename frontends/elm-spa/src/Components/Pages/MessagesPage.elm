@@ -809,9 +809,20 @@ update accountsPanelModel msg model =
                 -- read (via `patchMessageRead`) and fires the RPC
                 -- immediately here; the real two-pane page leaves them
                 -- unread and defers both to `DelayedMarkGroupRead`.
+                -- A thread that was fetched while on screen but is out of sight by the time the answer lands (the panel was closed
+                -- meanwhile) is not read by anyone: its messages stay unread, and the thread stays stale so opening it fetches
+                -- (and marks it read) then.
+                unseen : Bool
+                unseen =
+                    model.embeddedPanel && not (Set.member key (onScreenGroups model))
+
                 unreadIds : Set String
                 unreadIds =
-                    response.messages |> List.filter Messages.isUnread |> List.map .id |> Set.fromList
+                    if unseen then
+                        Set.empty
+
+                    else
+                        response.messages |> List.filter Messages.isUnread |> List.map .id |> Set.fromList
 
                 patchedMessages : List Message
                 patchedMessages =
@@ -833,7 +844,13 @@ update accountsPanelModel msg model =
                 newModel : Model
                 newModel =
                     { model
-                        | expandedGroups =
+                        | staleGroups =
+                            if unseen then
+                                Set.insert key model.staleGroups
+
+                            else
+                                model.staleGroups
+                        , expandedGroups =
                             Dict.update key
                                 (Maybe.map
                                     (\eg ->
@@ -2077,16 +2094,7 @@ refetchStaleShown accountsPanelModel model =
     let
         onScreen : Set String
         onScreen =
-            if model.shown then
-                case model.selectedGroup of
-                    Just selected ->
-                        Set.insert (Messages.conversationKey selected) model.inlineOpenGroups
-
-                    Nothing ->
-                        model.inlineOpenGroups
-
-            else
-                Set.empty
+            onScreenGroups model
 
         due : List Messages.Conversation
         due =
@@ -2110,6 +2118,21 @@ refetchStaleShown accountsPanelModel model =
         ( { model | staleGroups = Set.diff model.staleGroups dueKeys }, [] )
         due
         |> Tuple.mapSecond Cmd.batch
+
+
+{-| The `expandedGroups` keys a reader can see right now: the page is shown, and the thread is inline-open or the selected group. -}
+onScreenGroups : Model -> Set String
+onScreenGroups model =
+    if model.shown then
+        case model.selectedGroup of
+            Just selected ->
+                Set.insert (Messages.conversationKey selected) model.inlineOpenGroups
+
+            Nothing ->
+                model.inlineOpenGroups
+
+    else
+        Set.empty
 
 
 withNoOutMsg : ( Model, Cmd Msg ) -> ( Model, Cmd Msg, Maybe AccountsPanel.Msg )
