@@ -198,10 +198,16 @@
 
 /* The About tab's serif-italic "i" (accounts_panel.css's `[data-glyph="i"]`, also what a custom tab
    with the glyph "i" gets). `font-family` is repeated here so it wins over `.nav-link-icon`'s own
-   below when both land on one element (`UI.aboutLink`). */
+   below when both land on one element (`UI.aboutLink`).
+   Sized to match the emoji beside it: at 16px its ink was only ~60% as tall as an emoji's (a 16px
+   emoji draws ~20px tall), so it floated above them with a big gap to its label. `translateY` is the
+   measured offset of Georgia's "i" from the center of its line box (its ink sits ~0.07em high),
+   so the ink lands centered in the icon box; it moves only the glyph, never the layout, and is in `em`
+   so it scales with `font-size`. */
 .nav-link [data-glyph="i"] {
   font-family: Georgia, "Times New Roman", serif;
-  font-size: 16px;
+  font-size: 20px;
+  transform: translateY(0.07em);
 }
 
 /* `UI.CustomNav.navLinkView`/`UI.eventsLink`/`postsLink`/`peopleLink`/`aboutLink` all render both an
@@ -215,7 +221,7 @@
    own rules above), and every selector below already excludes it the same way the base
    `.nav-link:not(.nav-link-home)` sizing rule does. */
 /* Every tab's icon -- an emoji, the serif-italic "i" of About, an image -- sits in a box of one
-   height (`min-height`; only an image taller than it grows it), centered by plain flex layout, so
+   height (`min-height`: 20px, i.e. a 16px emoji's ~1.25em; only an image taller than it grows it), centered by plain flex layout, so
    icons line up with each other, and a label stacked under an icon (`.tab-style-icon-and-text-below`)
    lines up across tabs, whatever the glyph. Boxes used to be as tall as their own font's line box
    (the "i" is Georgia, an emoji whatever the *body* font -- Art Deco's Futura, ... -- and the
@@ -230,7 +236,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 1.25em;
+  /* Absolute, not `em`: `UI.aboutLink` puts the "i"'s own (larger) `font-size` on this very element. */
+  min-height: 20px;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
   line-height: 1;
 }
