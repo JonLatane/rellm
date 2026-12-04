@@ -196,7 +196,13 @@
   transition: background-color 0.3s ease, color 0.3s ease, opacity 0.3s ease;
 }
 
+/* The About tab's serif-italic "i" (accounts_panel.css's `[data-glyph="i"]`, also what a custom tab
+   with the glyph "i" gets). `font-family` is repeated here so it wins over `.nav-link-icon`'s own
+   below when both land on one element (`UI.aboutLink`), and `display: block` lets `.nav-link-icon`'s
+   `text-box` trim apply when this is a span inside it (`CustomNav.iconView`). */
 .nav-link [data-glyph="i"] {
+  display: block;
+  font-family: Georgia, "Times New Roman", serif;
   font-size: 16px;
 }
 
@@ -210,10 +216,39 @@
    this -- `.nav-link-home` has never carried either class, it renders `RegularServerLogo` (see its
    own rules above), and every selector below already excludes it the same way the base
    `.nav-link:not(.nav-link-home)` sizing rule does. */
+/* Every tab's icon sits in a box whose height is its glyph's own ink band, not a font's line box, so
+   icons line up with each other whatever they are -- an emoji, the serif-italic "i" of About, an image --
+   and whatever body font a theme sets (Art Deco's Futura, ...). Two things make that so:
+   - `font-family`/`line-height` are pinned instead of inherited: emoji are drawn in a fallback font
+     whose vertical position inside the line box depended on the *body* font's ascent/descent, so a
+     theme's font moved them a pixel or so against the (fixed-font) "i".
+   - `text-box: trim-both cap alphabetic` trims the line box to cap-height..baseline, which is where
+     a lowercase "i" (stem + dot) lives and close to where an emoji's ink is, so the flex centering in
+     `.nav-link` centers the *ink*. (Before, the "i" sat a couple of pixels above its neighbors: its
+     line box is mostly empty space below the baseline.) Browsers without `text-box` (Firefox) just
+     keep the untrimmed, but still font-pinned, box. A block container, not `inline-flex`, since
+     `text-box` doesn't apply to flex containers. */
 .nav-link-icon {
-  display: inline-flex;
+  display: block;
+  /* Padding tops the trimmed band (1cap tall, a little different for each font) up to 0.75em, centered:
+     every glyph gets the same box height, so a label stacked under its icon
+     (`.tab-style-icon-and-text-below`) lines up across tabs too, and the glyph stays centered in it. */
+  padding-block: calc((0.75em - 1cap) / 2);
+  text-align: center;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
+}
+
+/* An image icon has no glyph to trim or center by its cap band, so its slot is a plain centering flex
+   box (as every icon's was before): the image is a flex item with no baseline gap under it, and a slot
+   narrower than the image (a theme's fixed-width icon column, e.g. Standard Side Navigation's) still
+   overflows it equally on both sides instead of leaving it at the slot's left edge. */
+.nav-link-icon:has(> .custom-nav-tab-icon-image) {
+  display: flex;
   align-items: center;
   justify-content: center;
+  padding-block: 0;
 }
 
 .nav-link-label {
@@ -238,7 +273,8 @@
 
 .tab-style-icon-and-text-below .nav-link:not(.nav-link-home) {
   flex-direction: column;
-  gap: 0.15rem;
+  /* A bit more than the icon box needs: an emoji is taller than its (cap-height) box, see `.nav-link-icon`. */
+  gap: 0.35rem;
   width: auto;
   padding: 0 0.5rem;
 }
