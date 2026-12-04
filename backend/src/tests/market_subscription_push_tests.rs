@@ -271,7 +271,7 @@ fn notes_last_read_of(subscription: &MarketSubscription) -> Option<prost_wkt_typ
 }
 
 fn mark_read_request(subscription: &models::MarketSubscription) -> MarkFulfillmentNotesReadRequest {
-    MarkFulfillmentNotesReadRequest { market_subscription_id: subscription.id.to_proto_id() }
+    MarkFulfillmentNotesReadRequest { market_subscription_id: subscription.id.to_proto_id(), as_host_admin: false }
 }
 
 #[test]
@@ -370,7 +370,7 @@ fn marking_read_works_for_any_subscription_type_and_rejects_unknown_ids() {
         assert!(details.notes_last_read.is_some(), "the marker is stamped on any type's details");
 
         let err = crate::rpcs::mark_fulfillment_notes_read(
-            MarkFulfillmentNotesReadRequest { market_subscription_id: 999_999_999_i64.to_proto_id() },
+            MarkFulfillmentNotesReadRequest { market_subscription_id: 999_999_999_i64.to_proto_id(), as_host_admin: false },
             &buyer,
             conn,
         )

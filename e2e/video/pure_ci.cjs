@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Video 1, "Pure CI": what the end-to-end run does with two servers. Both are branded (their own colors and
 // emoji-containing names), the Elm SPA is opened on CI Server 1 and told about CI Server 2, and then a demo admin and a
-// regular user exercise profiles, posts, events, comments and tags on CI Server 1 -- all through the real UI.
+// regular user exercise profiles, posts, events, comments and tags on CI Server 1 -- all through the real UI -- then the live
+// Messages inbox stream (a message arrives and the badge rises by itself) and the sessions page.
 //
 // This is a *test*: a failing step fails the run (the video of how far it got is still saved).
 // Usage (run.sh does this): E2E_VIDEO_VIEWPORT=phone|desktop E2E_VIDEO_THEME=light|dark E2E_VIDEO_DIR=out HOSTS=127.0.0.2,127.0.0.3 \
@@ -111,6 +112,56 @@ async function prepareServers() {
       await f.tagUser(h, REGULAR);
       await h.pause(2500);
     });
+
+    // ---- Messages: the inbox stream. One server-streaming call feeds the panel; nothing polls and nothing reloads ----
+    const adminTokens = await grpc.loginTokens(HOSTS[0], ADMIN, grpc.PASSWORD);
+    const regularTokens = await grpc.loginTokens(HOSTS[0], REGULAR, grpc.PASSWORD);
+    if (!adminTokens.ok || !regularTokens.ok) throw new Error("the demo users couldn't sign in over gRPC for the messaging demo");
+    const adminId = grpc.text((await grpc.getCurrentUser(HOSTS[0], adminTokens.access.token)).fields, 1);
+    const streamCalls = [];
+    h.page.on("request", (r) => { const m = r.url().match(/\/rellm\.Rellm\/(\w+)$/); if (m && ["StreamInbox", "GetInbox", "GetMessages", "GetTags", "GetMarketSubscriptions"].includes(m[1])) streamCalls.push(m[1]); });
+    await step("Messages: the ✉️ button is fed by one live stream -- no polling, no reloading on page changes", async () => {
+      await f.waitMessagesBadge(h, "");
+      await h.pause(3000);
+    });
+    await step("Another device sends the admin a message: the ✉️ badge rises all by itself", async () => {
+      const sent = await grpc.sendMessage(HOSTS[0], regularTokens.access.token, adminId, "Streaming hello", "Delivered over the inbox stream.");
+      if (!sent.ok) throw new Error(`SendMessage failed: ${sent.status} ${sent.statusMessage}`);
+      await f.waitMessagesBadge(h, "1");
+      await h.pause(3500);
+    });
+    await step("Opening the Messages panel: the message is already there -- nothing is fetched to show it", async () => {
+      const before = streamCalls.length;
+      await f.toggleMessagesPanel(h);
+      await h.waitText(REGULAR);
+      await h.pause(2500);
+      const fetched = streamCalls.slice(before);
+      if (fetched.length) throw new Error(`opening the panel fetched ${fetched.join(", ")}`);
+    });
+    await step("A second message arrives while the panel is open: the count follows, live", async () => {
+      const sent = await grpc.sendMessage(HOSTS[0], regularTokens.access.token, adminId, "Streaming hello, again", "Another one, still no reload.");
+      if (!sent.ok) throw new Error(`SendMessage failed: ${sent.status} ${sent.statusMessage}`);
+      await f.waitMessagesBadge(h, "2");
+      await h.pause(3000);
+    });
+    await step("Reading the thread marks it read: the badge clears, again through the stream", async () => {
+      await h.click(h.page.locator(".messaging-panel .messages-group-row", { hasText: REGULAR }), { after: 2500 });
+      await f.waitMessagesBadge(h, "", { timeout: 40000 });
+      await h.pause(2500);
+      await f.toggleMessagesPanel(h);
+    });
+    await step("Moving around the app costs nothing: no new stream, no message fetches", async () => {
+      const before = streamCalls.length; // (opening a thread fetched its own messages above: that is the one thing still fetched)
+      await f.navTo(h, "Events");
+      await f.navTo(h, "Posts");
+      await h.pause(1500);
+      const fetched = streamCalls.slice(before);
+      if (fetched.length) throw new Error(`moving around fetched ${fetched.join(", ")}`);
+    });
+    // The two gRPC sign-ins above were only for sending messages: end their sessions again, so the Sessions page below
+    // shows just the browser's and the devices that step adds.
+    await grpc.deleteRefreshToken(HOSTS[0], adminTokens.access.token);
+    await grpc.deleteRefreshToken(HOSTS[0], regularTokens.access.token);
 
     // ---- Sessions: where each account is signed in, and (for an admin) where everyone is ----
     await step("Opening Manage Sessions... from the Accounts panel", async () => {

@@ -178,6 +178,14 @@ diesel::table! {
 }
 
 diesel::table! {
+    fulfillment_admin_reads (admin_user_id, market_subscription_id) {
+        admin_user_id -> Int8,
+        market_subscription_id -> Int8,
+        last_read_at -> Timestamp,
+    }
+}
+
+diesel::table! {
     group_posts (id) {
         id -> Int8,
         group_id -> Int8,
@@ -208,6 +216,16 @@ diesel::table! {
         event_count -> Int4,
         created_at -> Timestamp,
         updated_at -> Timestamp,
+    }
+}
+
+diesel::table! {
+    inbox_events (id) {
+        id -> Int8,
+        user_id -> Int8,
+        kind -> Varchar,
+        entity_id -> Int8,
+        created_at -> Timestamp,
     }
 }
 
@@ -678,10 +696,13 @@ diesel::joinable!(federated_accounts -> federated_servers (federated_server_id))
 diesel::joinable!(federated_accounts -> users (user_id));
 diesel::joinable!(federated_profiles -> federated_users (federated_user_id));
 diesel::joinable!(federated_profiles -> users (user_id));
+diesel::joinable!(fulfillment_admin_reads -> market_subscriptions (market_subscription_id));
+diesel::joinable!(fulfillment_admin_reads -> users (admin_user_id));
 diesel::joinable!(group_posts -> groups (group_id));
 diesel::joinable!(group_posts -> posts (post_id));
 diesel::joinable!(group_posts -> users (user_id));
 diesel::joinable!(groups -> media (avatar_media_id));
+diesel::joinable!(inbox_events -> users (user_id));
 diesel::joinable!(link_preview_attempts -> posts (post_id));
 diesel::joinable!(market_payments -> market_purchases (purchase_id));
 diesel::joinable!(market_purchases -> market_products (product_id));
@@ -730,8 +751,10 @@ diesel::allow_tables_to_appear_in_same_query!(
     federated_servers,
     federated_users,
     follows,
+    fulfillment_admin_reads,
     group_posts,
     groups,
+    inbox_events,
     link_preview_attempts,
     market_payments,
     market_products,

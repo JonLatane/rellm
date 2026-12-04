@@ -14,16 +14,16 @@ import 'dart:core' as $core;
 import 'package:fixnum/fixnum.dart' as $fixnum;
 import 'package:protobuf/protobuf.dart' as $pb;
 
-import 'ai_providers.pb.dart' as $11;
+import 'ai_providers.pb.dart' as $12;
 import 'federation.pb.dart' as $1;
-import 'google/protobuf/timestamp.pb.dart' as $14;
-import 'market.pb.dart' as $12;
+import 'google/protobuf/timestamp.pb.dart' as $15;
+import 'market.pb.dart' as $13;
 import 'media.pb.dart' as $5;
-import 'permissions.pbenum.dart' as $16;
+import 'permissions.pbenum.dart' as $17;
 import 'server_configuration.pb.dart' as $2;
-import 'sync.pb.dart' as $10;
+import 'sync.pb.dart' as $11;
 import 'users.pbenum.dart';
-import 'visibility_moderation.pbenum.dart' as $15;
+import 'visibility_moderation.pbenum.dart' as $16;
 
 export 'users.pbenum.dart';
 
@@ -36,14 +36,14 @@ class User extends $pb.GeneratedMessage {
     $core.String? realName,
     ContactMethod? email,
     ContactMethod? phone,
-    $core.Iterable<$16.Permission>? permissions,
+    $core.Iterable<$17.Permission>? permissions,
     $5.MediaReference? avatar,
     $core.String? bio,
     $fixnum.Int64? mediaStorageLimitBytes,
     $fixnum.Int64? mediaStorageBytesUsed,
-    $15.Visibility? visibility,
-    $15.Moderation? moderation,
-    $15.Moderation? defaultFollowModeration,
+    $16.Visibility? visibility,
+    $16.Moderation? moderation,
+    $16.Moderation? defaultFollowModeration,
     $core.int? followerCount,
     $core.int? followingCount,
     $core.int? friendCount,
@@ -56,15 +56,15 @@ class User extends $pb.GeneratedMessage {
     Follow? targetCurrentUserFollow,
     Membership? currentGroupMembership,
     $core.Iterable<$1.FederatedAccount>? federatedProfiles,
-    $core.Iterable<$10.SyncDestination>? syncDestinations,
-    $core.Iterable<$10.SyncSource>? syncSources,
-    $core.Iterable<$11.AIModel>? aiModels,
-    $core.Iterable<$12.MarketSubscription>? marketSubscriptions,
+    $core.Iterable<$11.SyncDestination>? syncDestinations,
+    $core.Iterable<$11.SyncSource>? syncSources,
+    $core.Iterable<$12.AIModel>? aiModels,
+    $core.Iterable<$13.MarketSubscription>? marketSubscriptions,
     $core.bool? hasPassword,
     UserSubdomain? subdomain,
-    $15.Moderation? friendTagModeration,
-    $14.Timestamp? createdAt,
-    $14.Timestamp? updatedAt,
+    $16.Moderation? friendTagModeration,
+    $15.Timestamp? createdAt,
+    $15.Timestamp? updatedAt,
   }) {
     final $result = create();
     if (id != null) {
@@ -181,14 +181,14 @@ class User extends $pb.GeneratedMessage {
     ..aOS(3, _omitFieldNames ? '' : 'realName')
     ..aOM<ContactMethod>(4, _omitFieldNames ? '' : 'email', subBuilder: ContactMethod.create)
     ..aOM<ContactMethod>(5, _omitFieldNames ? '' : 'phone', subBuilder: ContactMethod.create)
-    ..pc<$16.Permission>(6, _omitFieldNames ? '' : 'permissions', $pb.PbFieldType.KE, valueOf: $16.Permission.valueOf, enumValues: $16.Permission.values, defaultEnumValue: $16.Permission.PERMISSION_UNKNOWN)
+    ..pc<$17.Permission>(6, _omitFieldNames ? '' : 'permissions', $pb.PbFieldType.KE, valueOf: $17.Permission.valueOf, enumValues: $17.Permission.values, defaultEnumValue: $17.Permission.PERMISSION_UNKNOWN)
     ..aOM<$5.MediaReference>(7, _omitFieldNames ? '' : 'avatar', subBuilder: $5.MediaReference.create)
     ..aOS(8, _omitFieldNames ? '' : 'bio')
     ..a<$fixnum.Int64>(10, _omitFieldNames ? '' : 'mediaStorageLimitBytes', $pb.PbFieldType.OU6, defaultOrMaker: $fixnum.Int64.ZERO)
     ..a<$fixnum.Int64>(11, _omitFieldNames ? '' : 'mediaStorageBytesUsed', $pb.PbFieldType.OU6, defaultOrMaker: $fixnum.Int64.ZERO)
-    ..e<$15.Visibility>(20, _omitFieldNames ? '' : 'visibility', $pb.PbFieldType.OE, defaultOrMaker: $15.Visibility.VISIBILITY_UNKNOWN, valueOf: $15.Visibility.valueOf, enumValues: $15.Visibility.values)
-    ..e<$15.Moderation>(21, _omitFieldNames ? '' : 'moderation', $pb.PbFieldType.OE, defaultOrMaker: $15.Moderation.MODERATION_UNKNOWN, valueOf: $15.Moderation.valueOf, enumValues: $15.Moderation.values)
-    ..e<$15.Moderation>(30, _omitFieldNames ? '' : 'defaultFollowModeration', $pb.PbFieldType.OE, defaultOrMaker: $15.Moderation.MODERATION_UNKNOWN, valueOf: $15.Moderation.valueOf, enumValues: $15.Moderation.values)
+    ..e<$16.Visibility>(20, _omitFieldNames ? '' : 'visibility', $pb.PbFieldType.OE, defaultOrMaker: $16.Visibility.VISIBILITY_UNKNOWN, valueOf: $16.Visibility.valueOf, enumValues: $16.Visibility.values)
+    ..e<$16.Moderation>(21, _omitFieldNames ? '' : 'moderation', $pb.PbFieldType.OE, defaultOrMaker: $16.Moderation.MODERATION_UNKNOWN, valueOf: $16.Moderation.valueOf, enumValues: $16.Moderation.values)
+    ..e<$16.Moderation>(30, _omitFieldNames ? '' : 'defaultFollowModeration', $pb.PbFieldType.OE, defaultOrMaker: $16.Moderation.MODERATION_UNKNOWN, valueOf: $16.Moderation.valueOf, enumValues: $16.Moderation.values)
     ..a<$core.int>(31, _omitFieldNames ? '' : 'followerCount', $pb.PbFieldType.O3)
     ..a<$core.int>(32, _omitFieldNames ? '' : 'followingCount', $pb.PbFieldType.O3)
     ..a<$core.int>(33, _omitFieldNames ? '' : 'friendCount', $pb.PbFieldType.O3)
@@ -201,15 +201,15 @@ class User extends $pb.GeneratedMessage {
     ..aOM<Follow>(51, _omitFieldNames ? '' : 'targetCurrentUserFollow', subBuilder: Follow.create)
     ..aOM<Membership>(52, _omitFieldNames ? '' : 'currentGroupMembership', subBuilder: Membership.create)
     ..pc<$1.FederatedAccount>(81, _omitFieldNames ? '' : 'federatedProfiles', $pb.PbFieldType.PM, subBuilder: $1.FederatedAccount.create)
-    ..pc<$10.SyncDestination>(82, _omitFieldNames ? '' : 'syncDestinations', $pb.PbFieldType.PM, subBuilder: $10.SyncDestination.create)
-    ..pc<$10.SyncSource>(83, _omitFieldNames ? '' : 'syncSources', $pb.PbFieldType.PM, subBuilder: $10.SyncSource.create)
-    ..pc<$11.AIModel>(84, _omitFieldNames ? '' : 'aiModels', $pb.PbFieldType.PM, subBuilder: $11.AIModel.create)
-    ..pc<$12.MarketSubscription>(85, _omitFieldNames ? '' : 'marketSubscriptions', $pb.PbFieldType.PM, subBuilder: $12.MarketSubscription.create)
+    ..pc<$11.SyncDestination>(82, _omitFieldNames ? '' : 'syncDestinations', $pb.PbFieldType.PM, subBuilder: $11.SyncDestination.create)
+    ..pc<$11.SyncSource>(83, _omitFieldNames ? '' : 'syncSources', $pb.PbFieldType.PM, subBuilder: $11.SyncSource.create)
+    ..pc<$12.AIModel>(84, _omitFieldNames ? '' : 'aiModels', $pb.PbFieldType.PM, subBuilder: $12.AIModel.create)
+    ..pc<$13.MarketSubscription>(85, _omitFieldNames ? '' : 'marketSubscriptions', $pb.PbFieldType.PM, subBuilder: $13.MarketSubscription.create)
     ..aOB(86, _omitFieldNames ? '' : 'hasPassword')
     ..aOM<UserSubdomain>(87, _omitFieldNames ? '' : 'subdomain', subBuilder: UserSubdomain.create)
-    ..e<$15.Moderation>(88, _omitFieldNames ? '' : 'friendTagModeration', $pb.PbFieldType.OE, defaultOrMaker: $15.Moderation.MODERATION_UNKNOWN, valueOf: $15.Moderation.valueOf, enumValues: $15.Moderation.values)
-    ..aOM<$14.Timestamp>(100, _omitFieldNames ? '' : 'createdAt', subBuilder: $14.Timestamp.create)
-    ..aOM<$14.Timestamp>(101, _omitFieldNames ? '' : 'updatedAt', subBuilder: $14.Timestamp.create)
+    ..e<$16.Moderation>(88, _omitFieldNames ? '' : 'friendTagModeration', $pb.PbFieldType.OE, defaultOrMaker: $16.Moderation.MODERATION_UNKNOWN, valueOf: $16.Moderation.valueOf, enumValues: $16.Moderation.values)
+    ..aOM<$15.Timestamp>(100, _omitFieldNames ? '' : 'createdAt', subBuilder: $15.Timestamp.create)
+    ..aOM<$15.Timestamp>(101, _omitFieldNames ? '' : 'updatedAt', subBuilder: $15.Timestamp.create)
     ..hasRequiredFields = false
   ;
 
@@ -290,7 +290,7 @@ class User extends $pb.GeneratedMessage {
 
   /// The user's permissions. See [`Permission`](#rellm-Permission) for details.
   @$pb.TagNumber(6)
-  $core.List<$16.Permission> get permissions => $_getList(5);
+  $core.List<$17.Permission> get permissions => $_getList(5);
 
   /// The user's avatar. Note that its visibility is managed by the User and thus
   /// it may not be accessible to the current user.
@@ -351,9 +351,9 @@ class User extends $pb.GeneratedMessage {
   /// See server_configuration.proto for details about PRIVATE
   /// users' ability to creep.
   @$pb.TagNumber(20)
-  $15.Visibility get visibility => $_getN(10);
+  $16.Visibility get visibility => $_getN(10);
   @$pb.TagNumber(20)
-  set visibility($15.Visibility v) { setField(20, v); }
+  set visibility($16.Visibility v) { setField(20, v); }
   @$pb.TagNumber(20)
   $core.bool hasVisibility() => $_has(10);
   @$pb.TagNumber(20)
@@ -361,9 +361,9 @@ class User extends $pb.GeneratedMessage {
 
   /// The user's moderation status. See [`Moderation`](#rellm-Moderation) for details.
   @$pb.TagNumber(21)
-  $15.Moderation get moderation => $_getN(11);
+  $16.Moderation get moderation => $_getN(11);
   @$pb.TagNumber(21)
-  set moderation($15.Moderation v) { setField(21, v); }
+  set moderation($16.Moderation v) { setField(21, v); }
   @$pb.TagNumber(21)
   $core.bool hasModeration() => $_has(11);
   @$pb.TagNumber(21)
@@ -371,9 +371,9 @@ class User extends $pb.GeneratedMessage {
 
   /// Only PENDING or UNMODERATED are valid.
   @$pb.TagNumber(30)
-  $15.Moderation get defaultFollowModeration => $_getN(12);
+  $16.Moderation get defaultFollowModeration => $_getN(12);
   @$pb.TagNumber(30)
-  set defaultFollowModeration($15.Moderation v) { setField(30, v); }
+  set defaultFollowModeration($16.Moderation v) { setField(30, v); }
   @$pb.TagNumber(30)
   $core.bool hasDefaultFollowModeration() => $_has(12);
   @$pb.TagNumber(30)
@@ -512,7 +512,7 @@ class User extends $pb.GeneratedMessage {
   /// (always a self-view) - always empty otherwise, including via every other [`GetUsers`](#grpc-api-GetUsers)
   /// listing type.
   @$pb.TagNumber(82)
-  $core.List<$10.SyncDestination> get syncDestinations => $_getList(25);
+  $core.List<$11.SyncDestination> get syncDestinations => $_getList(25);
 
   /// The target user's own [`SyncSource`](#rellm-SyncSource)s. Unlike `sync_destinations`, also populated for
   /// the target user themselves *or an Admin* across every [`GetUsers`](#grpc-api-GetUsers) listing type (not just
@@ -521,7 +521,7 @@ class User extends $pb.GeneratedMessage {
   /// [`Login`](#grpc-api-Login)/[`CreateAccount`](#grpc-api-CreateAccount)/[`GetCurrentUser`](#grpc-api-GetCurrentUser) (always a self-view). Always empty for
   /// any other viewer.
   @$pb.TagNumber(83)
-  $core.List<$10.SyncSource> get syncSources => $_getList(26);
+  $core.List<$11.SyncSource> get syncSources => $_getList(26);
 
   /// Every [`AIProvider`](#rellm-AIProvider) model the target user may currently call - their own
   /// providers' models, plus any models granted to them on other users' providers (see
@@ -529,14 +529,14 @@ class User extends $pb.GeneratedMessage {
   /// (target user themselves, or an Admin, across any [`GetUsers`](#grpc-api-GetUsers) listing type, plus
   /// [`Login`](#grpc-api-Login)/[`CreateAccount`](#grpc-api-CreateAccount)/[`GetCurrentUser`](#grpc-api-GetCurrentUser)).
   @$pb.TagNumber(84)
-  $core.List<$11.AIModel> get aiModels => $_getList(27);
+  $core.List<$12.AIModel> get aiModels => $_getList(27);
 
   /// The target user's own MarketSubscriptions (`market.proto`), each with its own
   /// `billing_history`. Gated and populated the same way as `ai_models`/`sync_sources` (target user
   /// themselves, or an Admin, across any [`GetUsers`](#grpc-api-GetUsers) listing type, plus
   /// [`Login`](#grpc-api-Login)/[`CreateAccount`](#grpc-api-CreateAccount)/[`GetCurrentUser`](#grpc-api-GetCurrentUser)).
   @$pb.TagNumber(85)
-  $core.List<$12.MarketSubscription> get marketSubscriptions => $_getList(28);
+  $core.List<$13.MarketSubscription> get marketSubscriptions => $_getList(28);
 
   /// Whether the account has a password it can sign in with. `false` for an account created without
   /// one (a passwordless SMS/email account) until a password is set with
@@ -574,9 +574,9 @@ class User extends $pb.GeneratedMessage {
   /// sent to the user themselves or an `ADMIN` (everyone else sees `PENDING`), and only changed by the user themselves
   /// (or an `ADMIN`) through [`UpdateUser`](#grpc-api-UpdateUser).
   @$pb.TagNumber(88)
-  $15.Moderation get friendTagModeration => $_getN(31);
+  $16.Moderation get friendTagModeration => $_getN(31);
   @$pb.TagNumber(88)
-  set friendTagModeration($15.Moderation v) { setField(88, v); }
+  set friendTagModeration($16.Moderation v) { setField(88, v); }
   @$pb.TagNumber(88)
   $core.bool hasFriendTagModeration() => $_has(31);
   @$pb.TagNumber(88)
@@ -584,27 +584,27 @@ class User extends $pb.GeneratedMessage {
 
   /// The time the user was created.
   @$pb.TagNumber(100)
-  $14.Timestamp get createdAt => $_getN(32);
+  $15.Timestamp get createdAt => $_getN(32);
   @$pb.TagNumber(100)
-  set createdAt($14.Timestamp v) { setField(100, v); }
+  set createdAt($15.Timestamp v) { setField(100, v); }
   @$pb.TagNumber(100)
   $core.bool hasCreatedAt() => $_has(32);
   @$pb.TagNumber(100)
   void clearCreatedAt() => clearField(100);
   @$pb.TagNumber(100)
-  $14.Timestamp ensureCreatedAt() => $_ensure(32);
+  $15.Timestamp ensureCreatedAt() => $_ensure(32);
 
   /// The time the user was last updated.
   @$pb.TagNumber(101)
-  $14.Timestamp get updatedAt => $_getN(33);
+  $15.Timestamp get updatedAt => $_getN(33);
   @$pb.TagNumber(101)
-  set updatedAt($14.Timestamp v) { setField(101, v); }
+  set updatedAt($15.Timestamp v) { setField(101, v); }
   @$pb.TagNumber(101)
   $core.bool hasUpdatedAt() => $_has(33);
   @$pb.TagNumber(101)
   void clearUpdatedAt() => clearField(101);
   @$pb.TagNumber(101)
-  $14.Timestamp ensureUpdatedAt() => $_ensure(33);
+  $15.Timestamp ensureUpdatedAt() => $_ensure(33);
 }
 
 /// Model for a user's follow of another user.
@@ -857,9 +857,9 @@ class Follow extends $pb.GeneratedMessage {
   factory Follow({
     $core.String? userId,
     $core.String? targetUserId,
-    $15.Moderation? targetUserModeration,
-    $14.Timestamp? createdAt,
-    $14.Timestamp? updatedAt,
+    $16.Moderation? targetUserModeration,
+    $15.Timestamp? createdAt,
+    $15.Timestamp? updatedAt,
   }) {
     final $result = create();
     if (userId != null) {
@@ -886,9 +886,9 @@ class Follow extends $pb.GeneratedMessage {
   static final $pb.BuilderInfo _i = $pb.BuilderInfo(_omitMessageNames ? '' : 'Follow', package: const $pb.PackageName(_omitMessageNames ? '' : 'rellm'), createEmptyInstance: create)
     ..aOS(1, _omitFieldNames ? '' : 'userId')
     ..aOS(2, _omitFieldNames ? '' : 'targetUserId')
-    ..e<$15.Moderation>(3, _omitFieldNames ? '' : 'targetUserModeration', $pb.PbFieldType.OE, defaultOrMaker: $15.Moderation.MODERATION_UNKNOWN, valueOf: $15.Moderation.valueOf, enumValues: $15.Moderation.values)
-    ..aOM<$14.Timestamp>(4, _omitFieldNames ? '' : 'createdAt', subBuilder: $14.Timestamp.create)
-    ..aOM<$14.Timestamp>(5, _omitFieldNames ? '' : 'updatedAt', subBuilder: $14.Timestamp.create)
+    ..e<$16.Moderation>(3, _omitFieldNames ? '' : 'targetUserModeration', $pb.PbFieldType.OE, defaultOrMaker: $16.Moderation.MODERATION_UNKNOWN, valueOf: $16.Moderation.valueOf, enumValues: $16.Moderation.values)
+    ..aOM<$15.Timestamp>(4, _omitFieldNames ? '' : 'createdAt', subBuilder: $15.Timestamp.create)
+    ..aOM<$15.Timestamp>(5, _omitFieldNames ? '' : 'updatedAt', subBuilder: $15.Timestamp.create)
     ..hasRequiredFields = false
   ;
 
@@ -935,9 +935,9 @@ class Follow extends $pb.GeneratedMessage {
 
   /// Tracks whether the target user needs to approve the follow.
   @$pb.TagNumber(3)
-  $15.Moderation get targetUserModeration => $_getN(2);
+  $16.Moderation get targetUserModeration => $_getN(2);
   @$pb.TagNumber(3)
-  set targetUserModeration($15.Moderation v) { setField(3, v); }
+  set targetUserModeration($16.Moderation v) { setField(3, v); }
   @$pb.TagNumber(3)
   $core.bool hasTargetUserModeration() => $_has(2);
   @$pb.TagNumber(3)
@@ -945,27 +945,27 @@ class Follow extends $pb.GeneratedMessage {
 
   /// The time the follow was created.
   @$pb.TagNumber(4)
-  $14.Timestamp get createdAt => $_getN(3);
+  $15.Timestamp get createdAt => $_getN(3);
   @$pb.TagNumber(4)
-  set createdAt($14.Timestamp v) { setField(4, v); }
+  set createdAt($15.Timestamp v) { setField(4, v); }
   @$pb.TagNumber(4)
   $core.bool hasCreatedAt() => $_has(3);
   @$pb.TagNumber(4)
   void clearCreatedAt() => clearField(4);
   @$pb.TagNumber(4)
-  $14.Timestamp ensureCreatedAt() => $_ensure(3);
+  $15.Timestamp ensureCreatedAt() => $_ensure(3);
 
   /// The time the follow was last updated.
   @$pb.TagNumber(5)
-  $14.Timestamp get updatedAt => $_getN(4);
+  $15.Timestamp get updatedAt => $_getN(4);
   @$pb.TagNumber(5)
-  set updatedAt($14.Timestamp v) { setField(5, v); }
+  set updatedAt($15.Timestamp v) { setField(5, v); }
   @$pb.TagNumber(5)
   $core.bool hasUpdatedAt() => $_has(4);
   @$pb.TagNumber(5)
   void clearUpdatedAt() => clearField(5);
   @$pb.TagNumber(5)
-  $14.Timestamp ensureUpdatedAt() => $_ensure(4);
+  $15.Timestamp ensureUpdatedAt() => $_ensure(4);
 }
 
 /// Model for a user's membership in a group. Memberships are generically
@@ -975,11 +975,11 @@ class Membership extends $pb.GeneratedMessage {
   factory Membership({
     $core.String? userId,
     $core.String? groupId,
-    $core.Iterable<$16.Permission>? permissions,
-    $15.Moderation? groupModeration,
-    $15.Moderation? userModeration,
-    $14.Timestamp? createdAt,
-    $14.Timestamp? updatedAt,
+    $core.Iterable<$17.Permission>? permissions,
+    $16.Moderation? groupModeration,
+    $16.Moderation? userModeration,
+    $15.Timestamp? createdAt,
+    $15.Timestamp? updatedAt,
   }) {
     final $result = create();
     if (userId != null) {
@@ -1012,11 +1012,11 @@ class Membership extends $pb.GeneratedMessage {
   static final $pb.BuilderInfo _i = $pb.BuilderInfo(_omitMessageNames ? '' : 'Membership', package: const $pb.PackageName(_omitMessageNames ? '' : 'rellm'), createEmptyInstance: create)
     ..aOS(1, _omitFieldNames ? '' : 'userId')
     ..aOS(2, _omitFieldNames ? '' : 'groupId')
-    ..pc<$16.Permission>(3, _omitFieldNames ? '' : 'permissions', $pb.PbFieldType.KE, valueOf: $16.Permission.valueOf, enumValues: $16.Permission.values, defaultEnumValue: $16.Permission.PERMISSION_UNKNOWN)
-    ..e<$15.Moderation>(4, _omitFieldNames ? '' : 'groupModeration', $pb.PbFieldType.OE, defaultOrMaker: $15.Moderation.MODERATION_UNKNOWN, valueOf: $15.Moderation.valueOf, enumValues: $15.Moderation.values)
-    ..e<$15.Moderation>(5, _omitFieldNames ? '' : 'userModeration', $pb.PbFieldType.OE, defaultOrMaker: $15.Moderation.MODERATION_UNKNOWN, valueOf: $15.Moderation.valueOf, enumValues: $15.Moderation.values)
-    ..aOM<$14.Timestamp>(6, _omitFieldNames ? '' : 'createdAt', subBuilder: $14.Timestamp.create)
-    ..aOM<$14.Timestamp>(7, _omitFieldNames ? '' : 'updatedAt', subBuilder: $14.Timestamp.create)
+    ..pc<$17.Permission>(3, _omitFieldNames ? '' : 'permissions', $pb.PbFieldType.KE, valueOf: $17.Permission.valueOf, enumValues: $17.Permission.values, defaultEnumValue: $17.Permission.PERMISSION_UNKNOWN)
+    ..e<$16.Moderation>(4, _omitFieldNames ? '' : 'groupModeration', $pb.PbFieldType.OE, defaultOrMaker: $16.Moderation.MODERATION_UNKNOWN, valueOf: $16.Moderation.valueOf, enumValues: $16.Moderation.values)
+    ..e<$16.Moderation>(5, _omitFieldNames ? '' : 'userModeration', $pb.PbFieldType.OE, defaultOrMaker: $16.Moderation.MODERATION_UNKNOWN, valueOf: $16.Moderation.valueOf, enumValues: $16.Moderation.values)
+    ..aOM<$15.Timestamp>(6, _omitFieldNames ? '' : 'createdAt', subBuilder: $15.Timestamp.create)
+    ..aOM<$15.Timestamp>(7, _omitFieldNames ? '' : 'updatedAt', subBuilder: $15.Timestamp.create)
     ..hasRequiredFields = false
   ;
 
@@ -1063,13 +1063,13 @@ class Membership extends $pb.GeneratedMessage {
 
   /// Valid Membership Permissions are:  `VIEW_POSTS`, `CREATE_POSTS`, `MODERATE_POSTS`, `VIEW_EVENTS`, CREATE_EVENTS, `MODERATE_EVENTS`, `ADMIN`, `RUN_BOTS`, and `MODERATE_USERS`
   @$pb.TagNumber(3)
-  $core.List<$16.Permission> get permissions => $_getList(2);
+  $core.List<$17.Permission> get permissions => $_getList(2);
 
   /// Tracks whether group moderators need to approve the membership.
   @$pb.TagNumber(4)
-  $15.Moderation get groupModeration => $_getN(3);
+  $16.Moderation get groupModeration => $_getN(3);
   @$pb.TagNumber(4)
-  set groupModeration($15.Moderation v) { setField(4, v); }
+  set groupModeration($16.Moderation v) { setField(4, v); }
   @$pb.TagNumber(4)
   $core.bool hasGroupModeration() => $_has(3);
   @$pb.TagNumber(4)
@@ -1077,9 +1077,9 @@ class Membership extends $pb.GeneratedMessage {
 
   /// Tracks whether the user needs to approve the membership.
   @$pb.TagNumber(5)
-  $15.Moderation get userModeration => $_getN(4);
+  $16.Moderation get userModeration => $_getN(4);
   @$pb.TagNumber(5)
-  set userModeration($15.Moderation v) { setField(5, v); }
+  set userModeration($16.Moderation v) { setField(5, v); }
   @$pb.TagNumber(5)
   $core.bool hasUserModeration() => $_has(4);
   @$pb.TagNumber(5)
@@ -1087,27 +1087,27 @@ class Membership extends $pb.GeneratedMessage {
 
   /// The time the membership was created.
   @$pb.TagNumber(6)
-  $14.Timestamp get createdAt => $_getN(5);
+  $15.Timestamp get createdAt => $_getN(5);
   @$pb.TagNumber(6)
-  set createdAt($14.Timestamp v) { setField(6, v); }
+  set createdAt($15.Timestamp v) { setField(6, v); }
   @$pb.TagNumber(6)
   $core.bool hasCreatedAt() => $_has(5);
   @$pb.TagNumber(6)
   void clearCreatedAt() => clearField(6);
   @$pb.TagNumber(6)
-  $14.Timestamp ensureCreatedAt() => $_ensure(5);
+  $15.Timestamp ensureCreatedAt() => $_ensure(5);
 
   /// The time the membership was last updated.
   @$pb.TagNumber(7)
-  $14.Timestamp get updatedAt => $_getN(6);
+  $15.Timestamp get updatedAt => $_getN(6);
   @$pb.TagNumber(7)
-  set updatedAt($14.Timestamp v) { setField(7, v); }
+  set updatedAt($15.Timestamp v) { setField(7, v); }
   @$pb.TagNumber(7)
   $core.bool hasUpdatedAt() => $_has(6);
   @$pb.TagNumber(7)
   void clearUpdatedAt() => clearField(7);
   @$pb.TagNumber(7)
-  $14.Timestamp ensureUpdatedAt() => $_ensure(6);
+  $15.Timestamp ensureUpdatedAt() => $_ensure(6);
 }
 
 /// A contact method for a user (`tel:` or `mailto:`). SMS verification via
@@ -1120,9 +1120,9 @@ class Membership extends $pb.GeneratedMessage {
 class ContactMethod extends $pb.GeneratedMessage {
   factory ContactMethod({
     $core.String? value,
-    $15.Visibility? visibility,
+    $16.Visibility? visibility,
     $core.bool? supportedByServer,
-    $14.Timestamp? verifiedAt,
+    $15.Timestamp? verifiedAt,
     ContactMethodVerification? verificationInProgress,
     ContactConsentState? consentState,
     $core.Iterable<ContactConsentChange>? consentHistory,
@@ -1161,9 +1161,9 @@ class ContactMethod extends $pb.GeneratedMessage {
 
   static final $pb.BuilderInfo _i = $pb.BuilderInfo(_omitMessageNames ? '' : 'ContactMethod', package: const $pb.PackageName(_omitMessageNames ? '' : 'rellm'), createEmptyInstance: create)
     ..aOS(1, _omitFieldNames ? '' : 'value')
-    ..e<$15.Visibility>(2, _omitFieldNames ? '' : 'visibility', $pb.PbFieldType.OE, defaultOrMaker: $15.Visibility.VISIBILITY_UNKNOWN, valueOf: $15.Visibility.valueOf, enumValues: $15.Visibility.values)
+    ..e<$16.Visibility>(2, _omitFieldNames ? '' : 'visibility', $pb.PbFieldType.OE, defaultOrMaker: $16.Visibility.VISIBILITY_UNKNOWN, valueOf: $16.Visibility.valueOf, enumValues: $16.Visibility.values)
     ..aOB(3, _omitFieldNames ? '' : 'supportedByServer')
-    ..aOM<$14.Timestamp>(4, _omitFieldNames ? '' : 'verifiedAt', subBuilder: $14.Timestamp.create)
+    ..aOM<$15.Timestamp>(4, _omitFieldNames ? '' : 'verifiedAt', subBuilder: $15.Timestamp.create)
     ..aOM<ContactMethodVerification>(5, _omitFieldNames ? '' : 'verificationInProgress', subBuilder: ContactMethodVerification.create)
     ..e<ContactConsentState>(6, _omitFieldNames ? '' : 'consentState', $pb.PbFieldType.OE, defaultOrMaker: ContactConsentState.CONTACT_CONSENT_REVOKED, valueOf: ContactConsentState.valueOf, enumValues: ContactConsentState.values)
     ..pc<ContactConsentChange>(7, _omitFieldNames ? '' : 'consentHistory', $pb.PbFieldType.PM, subBuilder: ContactConsentChange.create)
@@ -1204,9 +1204,9 @@ class ContactMethod extends $pb.GeneratedMessage {
 
   /// The visibility of the contact method.
   @$pb.TagNumber(2)
-  $15.Visibility get visibility => $_getN(1);
+  $16.Visibility get visibility => $_getN(1);
   @$pb.TagNumber(2)
-  set visibility($15.Visibility v) { setField(2, v); }
+  set visibility($16.Visibility v) { setField(2, v); }
   @$pb.TagNumber(2)
   $core.bool hasVisibility() => $_has(1);
   @$pb.TagNumber(2)
@@ -1235,15 +1235,15 @@ class ContactMethod extends $pb.GeneratedMessage {
   /// contact method. Verification requires `supported_by_server` to be `true`, and is set by
   /// [`VerifyContactMethod`](#grpc-api-VerifyContactMethod) on a correct code.
   @$pb.TagNumber(4)
-  $14.Timestamp get verifiedAt => $_getN(3);
+  $15.Timestamp get verifiedAt => $_getN(3);
   @$pb.TagNumber(4)
-  set verifiedAt($14.Timestamp v) { setField(4, v); }
+  set verifiedAt($15.Timestamp v) { setField(4, v); }
   @$pb.TagNumber(4)
   $core.bool hasVerifiedAt() => $_has(3);
   @$pb.TagNumber(4)
   void clearVerifiedAt() => clearField(4);
   @$pb.TagNumber(4)
-  $14.Timestamp ensureVerifiedAt() => $_ensure(3);
+  $15.Timestamp ensureVerifiedAt() => $_ensure(3);
 
   /// Set while an SMS verification code has been sent and not yet confirmed, expired, or exhausted
   /// -- populated by [`StartContactMethodVerification`](#grpc-api-StartContactMethodVerification)
@@ -1323,7 +1323,7 @@ class ContactMethod extends $pb.GeneratedMessage {
 class ContactConsentChange extends $pb.GeneratedMessage {
   factory ContactConsentChange({
     ContactConsentState? state,
-    $14.Timestamp? changedAt,
+    $15.Timestamp? changedAt,
   }) {
     final $result = create();
     if (state != null) {
@@ -1340,7 +1340,7 @@ class ContactConsentChange extends $pb.GeneratedMessage {
 
   static final $pb.BuilderInfo _i = $pb.BuilderInfo(_omitMessageNames ? '' : 'ContactConsentChange', package: const $pb.PackageName(_omitMessageNames ? '' : 'rellm'), createEmptyInstance: create)
     ..e<ContactConsentState>(1, _omitFieldNames ? '' : 'state', $pb.PbFieldType.OE, defaultOrMaker: ContactConsentState.CONTACT_CONSENT_REVOKED, valueOf: ContactConsentState.valueOf, enumValues: ContactConsentState.values)
-    ..aOM<$14.Timestamp>(2, _omitFieldNames ? '' : 'changedAt', subBuilder: $14.Timestamp.create)
+    ..aOM<$15.Timestamp>(2, _omitFieldNames ? '' : 'changedAt', subBuilder: $15.Timestamp.create)
     ..hasRequiredFields = false
   ;
 
@@ -1379,15 +1379,15 @@ class ContactConsentChange extends $pb.GeneratedMessage {
   /// [`UpdateUser`](#grpc-api-UpdateUser) call that made the change -- any `changed_at` sent by a
   /// client is ignored.
   @$pb.TagNumber(2)
-  $14.Timestamp get changedAt => $_getN(1);
+  $15.Timestamp get changedAt => $_getN(1);
   @$pb.TagNumber(2)
-  set changedAt($14.Timestamp v) { setField(2, v); }
+  set changedAt($15.Timestamp v) { setField(2, v); }
   @$pb.TagNumber(2)
   $core.bool hasChangedAt() => $_has(1);
   @$pb.TagNumber(2)
   void clearChangedAt() => clearField(2);
   @$pb.TagNumber(2)
-  $14.Timestamp ensureChangedAt() => $_ensure(1);
+  $15.Timestamp ensureChangedAt() => $_ensure(1);
 }
 
 /// Encapsulates verification of a [`ContactMethod`](#rellm-ContactMethod). Verification cannot
@@ -1396,7 +1396,7 @@ class ContactConsentChange extends $pb.GeneratedMessage {
 class ContactMethodVerification extends $pb.GeneratedMessage {
   factory ContactMethodVerification({
     $core.String? verificationCode,
-    $14.Timestamp? verificationStartedAt,
+    $15.Timestamp? verificationStartedAt,
     $core.int? attempts,
   }) {
     final $result = create();
@@ -1417,7 +1417,7 @@ class ContactMethodVerification extends $pb.GeneratedMessage {
 
   static final $pb.BuilderInfo _i = $pb.BuilderInfo(_omitMessageNames ? '' : 'ContactMethodVerification', package: const $pb.PackageName(_omitMessageNames ? '' : 'rellm'), createEmptyInstance: create)
     ..aOS(1, _omitFieldNames ? '' : 'verificationCode')
-    ..aOM<$14.Timestamp>(2, _omitFieldNames ? '' : 'verificationStartedAt', subBuilder: $14.Timestamp.create)
+    ..aOM<$15.Timestamp>(2, _omitFieldNames ? '' : 'verificationStartedAt', subBuilder: $15.Timestamp.create)
     ..a<$core.int>(3, _omitFieldNames ? '' : 'attempts', $pb.PbFieldType.O3)
     ..hasRequiredFields = false
   ;
@@ -1456,15 +1456,15 @@ class ContactMethodVerification extends $pb.GeneratedMessage {
   void clearVerificationCode() => clearField(1);
 
   @$pb.TagNumber(2)
-  $14.Timestamp get verificationStartedAt => $_getN(1);
+  $15.Timestamp get verificationStartedAt => $_getN(1);
   @$pb.TagNumber(2)
-  set verificationStartedAt($14.Timestamp v) { setField(2, v); }
+  set verificationStartedAt($15.Timestamp v) { setField(2, v); }
   @$pb.TagNumber(2)
   $core.bool hasVerificationStartedAt() => $_has(1);
   @$pb.TagNumber(2)
   void clearVerificationStartedAt() => clearField(2);
   @$pb.TagNumber(2)
-  $14.Timestamp ensureVerificationStartedAt() => $_ensure(1);
+  $15.Timestamp ensureVerificationStartedAt() => $_ensure(1);
 
   /// Number of failed [`VerifyContactMethod`](#grpc-api-VerifyContactMethod) attempts against
   /// `verification_code` since it was sent. Capped (see that RPC's own doc) to prevent

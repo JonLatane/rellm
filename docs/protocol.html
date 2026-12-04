@@ -744,6 +744,29 @@ svg { z-index: 99; position: fixed; border: 0px; top: 0px; right: 0; }
         </ul>
       </li>
       <li>
+        <p><a href="#inbox-proto">inbox.proto</a></p>
+        <ul>
+          <li>
+            <p><a href="#rellm-GetInboxRequest">GetInboxRequest</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-Inbox">Inbox</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-InboxEvent">InboxEvent</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-InboxFrame">InboxFrame</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-StreamInboxRequest">StreamInboxRequest</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-InboxEventKind">InboxEventKind</a></p>
+          </li>
+        </ul>
+      </li>
+      <li>
         <p><a href="#contact_integrations-proto">contact_integrations.proto</a></p>
         <ul>
           <li>
@@ -1332,18 +1355,19 @@ svg { z-index: 99; position: fixed; border: 0px; top: 0px; right: 0; }
           </li>
         </ul>
         <p>
-          There is deliberately <strong>no per-admin read marker</strong> - <code>notes_last_read</code> is the buyer's, and several admins share the
-          same subscriptions - so an admin has no "unread" count. What needs an admin's attention is the number of
-          subscriptions whose <code>fulfillment_status</code> is still <code>FULFILLMENT_STATUS_AWAITING_HOST_ADMIN</code>; that is the admin's
-          count. Because the other types are always fulfilled, only hosting orders are ever in it.
+          <code>notes_last_read</code> is the buyer's marker, and several admins share the same subscriptions, so each admin has a marker of
+          their own (<code>MarketSubscription.admin_notes_last_read</code>, moved by <code>MarkFulfillmentNotesRead</code> with <code>as_host_admin</code>). From an
+          admin's side a note is <em>unread</em> if someone other than that admin wrote it and it is newer than their marker (or they
+          have none), and the admin's unread count is the sum over every subscription. Orders still waiting for a host admin
+          (<code>fulfillment_status</code> <code>FULFILLMENT_STATUS_AWAITING_HOST_ADMIN</code>, always hosting orders) are marked as such on their rows.
         </p>
       </li>
     </ul>
     <p>
-      So three independent counts exist side by side, and clients can show them together: unread messages,
-      the buyer's unread fulfillment notes, and (Admins only) subscriptions awaiting a host admin. The Elm client shows them in
-      that order in the corners of its Messages button (top-right, bottom-right, bottom-left), and as the Messages,
-      Subscriptions and Fulfillment tabs.
+      So four independent counts exist side by side, and clients can show them together: unread messages, Tags awaiting
+      the user's approval, the buyer's unread fulfillment notes, and (Admins only) unread fulfillment notes as a host admin. The Elm
+      client shows them in the corners of its Messages button (messages top-right, pending tags bottom-right, subscription notes
+      bottom-left, fulfillment notes top-left), and as the Messages, Tags, Subscriptions and Fulfillment tabs.
     </p>
     <h5 id="fulfilling-a-rellm-hosting-order"><a class="anchor" aria-hidden="true" tabindex="-1" href="#fulfilling-a-rellm-hosting-order"><span class="octicon octicon-link"></span></a>Fulfilling a Rellm hosting order</h5>
     <p>
@@ -2238,6 +2262,18 @@ directory</a> is (<code>{name}</code> denotes a
           <td>Marks one or more Messages as read (or unread) by the current user, e.g. every message in a thread once it's been opened. <em>Authenticated.</em> Only needs the recipient/sender access <a href="#grpc-api-GetMessages"><code>GetMessages</code></a> already requires for each Message - no separate permission. Atomic: if the caller lacks access to <em>any</em> of <code>message_ids</code>, none of them are marked (matching <code>MarkMessagesReadRequest.message_ids</code>' own doc), so a client never has to reconcile a partially-applied batch.</td>
         </tr>
         <tr>
+          <td>GetInbox</td>
+          <td><a href="#rellm-GetInboxRequest">GetInboxRequest</a></td>
+          <td><a href="#rellm-Inbox">Inbox</a></td>
+          <td>Gets the caller's whole Inbox in one call -- Messages, Tags, their own subscriptions' chats and (Admins) every subscription's chat -- for a client that wants it once; a client that wants to stay current uses <a href="#grpc-api-StreamInbox"><code>StreamInbox</code></a> instead. <em>Authenticated.</em> Parts the caller lacks permission for are simply empty (no error), so any signed-in user can call it.</td>
+        </tr>
+        <tr>
+          <td>StreamInbox</td>
+          <td><a href="#rellm-StreamInboxRequest">StreamInboxRequest</a></td>
+          <td><a href="#rellm-InboxFrame">InboxFrame</a> stream</td>
+          <td>The Inbox kept live: a snapshot of it, then an event whenever something in it changes, until the access token the stream was opened with expires (about 15 minutes) -- see <code>inbox.proto</code> for how a client applies frames and resumes. <em>Authenticated.</em> Server-streaming over gRPC or gRPC-Web (<code>fetch</code> streaming in a browser). Costs the server a task and a small channel per stream and nothing at the database while idle, but clients should still hold one only while the user can see it.</td>
+        </tr>
+        <tr>
           <td>RegisterPushSubscription</td>
           <td><a href="#rellm-RegisterPushSubscriptionRequest">RegisterPushSubscriptionRequest</a></td>
           <td><a href="#rellm-PushSubscription">PushSubscription</a></td>
@@ -2601,7 +2637,7 @@ directory</a> is (<code>{name}</code> denotes a
           <td>MarkFulfillmentNotesRead</td>
           <td><a href="#rellm-MarkFulfillmentNotesReadRequest">MarkFulfillmentNotesReadRequest</a></td>
           <td><a href="#rellm-MarketSubscription">MarketSubscription</a></td>
-          <td>Marks all of a MarketSubscription's current <code>fulfillment_notes</code> read (any <code>PurchaseType</code>) by stamping its details' <code>notes_last_read</code> with now. <em>Authenticated</em>, and only the subscription's own buyer (<code>PermissionDenied</code> otherwise -- even an Admin, since the marker is the buyer's). Idempotent. Returns the updated subscription.</td>
+          <td>Marks all of a MarketSubscription's current <code>fulfillment_notes</code> read (any <code>PurchaseType</code>) by stamping its details' <code>notes_last_read</code> with now. <em>Authenticated</em>, and only the subscription's own buyer (<code>PermissionDenied</code> otherwise -- even an Admin, since the marker is the buyer's) -- or, with <code>as_host_admin</code>, any Admin, moving their own <code>admin_notes_last_read</code> instead. Idempotent. Returns the updated subscription.</td>
         </tr>
         <tr>
           <td>GenerateMedia</td>
@@ -11834,7 +11870,13 @@ Instagram account</strong>. Unlike <a href="#rellm-FacebookPage"><code>FacebookP
           <td>market_subscription_id</td>
           <td><a href="#string">string</a></td>
           <td></td>
-          <td>The <code>MarketSubscription.id</code>. Only its buyer may mark it read.</td>
+          <td>The <code>MarketSubscription.id</code>. Only its buyer may mark it read -- unless <code>as_host_admin</code> is set.</td>
+        </tr>
+        <tr>
+          <td>as_host_admin</td>
+          <td><a href="#bool">bool</a></td>
+          <td></td>
+          <td>Mark the notes read as a host admin instead of as the buyer: moves the calling Admin's own marker (<code>MarketSubscription.admin_notes_last_read</code>), which any Admin may do on any subscription. Requires <code>ADMIN</code>. Separate from the buyer's marker even when the Admin bought the subscription themself (they have the chat from both sides).</td>
         </tr>
       </tbody>
     </table>
@@ -12359,6 +12401,12 @@ Instagram account</strong>. Unlike <a href="#rellm-FacebookPage"><code>FacebookP
           <td><a href="#google-protobuf-Timestamp">google.protobuf.Timestamp</a></td>
           <td>optional</td>
           <td>The time permissions were removed, media storage quotas reset, etc. -- i.e. when <code>logic::market::market_fulfillment::terminate_entitlement</code> actually ran for this subscription. Always unset while <code>canceled_at</code> is unset; may remain unset for a while <em>after</em> <code>canceled_at</code> is set, since the entitlement intentionally stays active until the later of <code>renews_at</code>/<code>canceled_at</code> (see <code>canceled_at</code>'s own doc) -- a buyer who cancels mid-period keeps what they already paid for through the end of that period.</td>
+        </tr>
+        <tr>
+          <td>admin_notes_last_read</td>
+          <td><a href="#google-protobuf-Timestamp">google.protobuf.Timestamp</a></td>
+          <td>optional</td>
+          <td>The <em>requesting Admin's own</em> read marker on this subscription's fulfillment chat: when they last opened it, moved by <a href="#grpc-api-MarkFulfillmentNotesRead"><code>MarkFulfillmentNotesRead</code></a> with <code>as_host_admin</code>. Only set on the subscriptions an Admin gets from an admin listing (<code>GET_MARKET_SUBSCRIPTIONS_REQUEST_FOR_ALL_ADMIN</code>/<code>..._FOR_FULFILLMENT_ADMIN</code>, <code>Inbox.fulfillment_subscriptions</code>) and only once they have opened it; unset for everyone else. From an Admin's point of view a note is <em>unread</em> if someone other than themself wrote it and it is newer than this (or this is unset) -- every Admin has their own marker, since Admins share the subscriptions; the buyer's own marker is <code>notes_last_read</code> in <code>details</code>.</td>
         </tr>
       </tbody>
     </table>
@@ -12903,6 +12951,204 @@ Instagram account</strong>. Unlike <a href="#rellm-FacebookPage"><code>FacebookP
           <td>PURCHASE_TYPE_SUBDOMAIN</td>
           <td>4</td>
           <td>A Rellm Subdomain for the buyer's own profile: <code>bullcity.social/jon</code> becomes reachable as <code>jon.bullcity.social</code> (see <code>SubdomainSettings</code>). Fulfillment reserves the buyer's lower-cased username as their <code>User.subdomain</code> label (refunding the checkout if another user holds it); there is no other entitlement to apply -- the subdomain simply resolves while the subscription is in force (or an admin has enabled it for the user, see <code>UserSubdomain</code>). The settings live on the user, and the buyer edits them with <code>SaveSubdomainSettings</code>. Revoked (the subdomain stops resolving and the label is released) as soon as the subscription's <code>service_terminated_at</code> is set, unless an admin granted the subdomain.</td>
+        </tr>
+      </tbody>
+    </table>
+    <p><a name="inbox-proto"></a></p>
+    <p align="right"><a href="#top">Top</a></p>
+    <h2 id="inboxproto"><a class="anchor" aria-hidden="true" tabindex="-1" href="#inboxproto"><span class="octicon octicon-link"></span></a>inbox.proto</h2>
+    <p><a name="rellm-GetInboxRequest"></a></p>
+    <h3 id="getinboxrequest"><a class="anchor" aria-hidden="true" tabindex="-1" href="#getinboxrequest"><span class="octicon octicon-link"></span></a>GetInboxRequest</h3>
+    <p>Request for <a href="#grpc-api-GetInbox"><code>GetInbox</code></a>. Empty: the Inbox is always the caller's own.</p>
+    <p><a name="rellm-Inbox"></a></p>
+    <h3 id="inbox"><a class="anchor" aria-hidden="true" tabindex="-1" href="#inbox"><span class="octicon octicon-link"></span></a>Inbox</h3>
+    <p>
+      A user's whole Inbox. <em>Which</em> parts are filled in depends on the user: <code>messages</code> is empty for an account without
+      <code>READ_PERSONAL_MESSAGES</code>/<code>READ_ALL_SYSTEM_MESSAGES</code> (or <code>ADMIN</code>), and <code>fulfillment_subscriptions</code> is only for Admins.
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Label</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>messages</td>
+          <td><a href="#rellm-Message">Message</a></td>
+          <td>repeated</td>
+          <td>The newest Messages (up to 200, newest first) the user may list: their own (<code>PERSONAL_MESSAGES</code>) -- or, for an account that may only read <code>ALL_SYSTEM_MESSAGES</code>, every Message on the server. See <a href="#grpc-api-GetMessages"><code>GetMessages</code></a>, whose first page this is.</td>
+        </tr>
+        <tr>
+          <td>tags</td>
+          <td><a href="#rellm-Tag">Tag</a></td>
+          <td>repeated</td>
+          <td>The user's Tags (see <a href="#grpc-api-GetTags"><code>GetTags</code></a>), with each tagged <code>post</code> where the user can see it: every <code>PENDING</code> one (up to 100) and the most recent others (up to 50), newest first. A tag changed later arrives as an event, whatever its moderation.</td>
+        </tr>
+        <tr>
+          <td>friend_tag_moderation</td>
+          <td><a href="#rellm-Moderation">Moderation</a></td>
+          <td></td>
+          <td>The user's <code>User.friend_tag_moderation</code>. Sent in the snapshot only: it changes when the user changes it themself.</td>
+        </tr>
+        <tr>
+          <td>subscriptions</td>
+          <td><a href="#rellm-MarketSubscription">MarketSubscription</a></td>
+          <td>repeated</td>
+          <td>The user's own subscriptions, newest first (<code>GET_MARKET_SUBSCRIPTIONS_REQUEST_FOR_PURCHASE</code>) -- each with its fulfillment chat, which is how the user and the host admins talk about it. Unread notes are counted against <code>notes_last_read</code>.</td>
+        </tr>
+        <tr>
+          <td>fulfillment_subscriptions</td>
+          <td><a href="#rellm-MarketSubscription">MarketSubscription</a></td>
+          <td>repeated</td>
+          <td>Admins only: <em>every</em> subscription of every type and buyer, oldest first (<code>GET_MARKET_SUBSCRIPTIONS_REQUEST_FOR_ALL_ADMIN</code>), each with <code>admin_notes_last_read</code> set to the requesting Admin's own read marker.</td>
+        </tr>
+      </tbody>
+    </table>
+    <p><a name="rellm-InboxEvent"></a></p>
+    <h3 id="inboxevent"><a class="anchor" aria-hidden="true" tabindex="-1" href="#inboxevent"><span class="octicon octicon-link"></span></a>InboxEvent</h3>
+    <p>One change to one entity of the Inbox -- see <a href="#rellm-Inbox"><code>Inbox</code></a> on how a client applies it.</p>
+    <table>
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Label</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>kind</td>
+          <td><a href="#rellm-InboxEventKind">InboxEventKind</a></td>
+          <td></td>
+          <td></td>
+        </tr>
+        <tr>
+          <td>entity_id</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>The changed entity's ID: the <code>Message.id</code>, the tagged post's ID (<code>Tag.post_id</code>), or the <code>MarketSubscription.id</code>.</td>
+        </tr>
+        <tr>
+          <td>message</td>
+          <td><a href="#rellm-Message">Message</a></td>
+          <td>optional</td>
+          <td>Exactly the field <code>kind</code> names carries the entity as the user may see it <em>now</em>. If that field is unset the entity is gone (deleted, or no longer visible to the user): remove whatever the client holds under <code>entity_id</code>.</td>
+        </tr>
+        <tr>
+          <td>tag</td>
+          <td><a href="#rellm-Tag">Tag</a></td>
+          <td>optional</td>
+          <td></td>
+        </tr>
+        <tr>
+          <td>subscription</td>
+          <td><a href="#rellm-MarketSubscription">MarketSubscription</a></td>
+          <td>optional</td>
+          <td></td>
+        </tr>
+        <tr>
+          <td>fulfillment_subscription</td>
+          <td><a href="#rellm-MarketSubscription">MarketSubscription</a></td>
+          <td>optional</td>
+          <td></td>
+        </tr>
+      </tbody>
+    </table>
+    <p><a name="rellm-InboxFrame"></a></p>
+    <h3 id="inboxframe"><a class="anchor" aria-hidden="true" tabindex="-1" href="#inboxframe"><span class="octicon octicon-link"></span></a>InboxFrame</h3>
+    <p>One message of the <a href="#grpc-api-StreamInbox"><code>StreamInbox</code></a> stream: a snapshot, an event, or (neither field set) a heartbeat.</p>
+    <table>
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Label</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>cursor</td>
+          <td><a href="#google-protobuf-Timestamp">google.protobuf.Timestamp</a></td>
+          <td></td>
+          <td>Everything up to this moment has been delivered. Keep the latest to resume from.</td>
+        </tr>
+        <tr>
+          <td>snapshot</td>
+          <td><a href="#rellm-Inbox">Inbox</a></td>
+          <td>optional</td>
+          <td>The whole Inbox: replace everything held. Always the first frame unless the stream resumed.</td>
+        </tr>
+        <tr>
+          <td>event</td>
+          <td><a href="#rellm-InboxEvent">InboxEvent</a></td>
+          <td>optional</td>
+          <td>One change to apply.</td>
+        </tr>
+      </tbody>
+    </table>
+    <p><a name="rellm-StreamInboxRequest"></a></p>
+    <h3 id="streaminboxrequest"><a class="anchor" aria-hidden="true" tabindex="-1" href="#streaminboxrequest"><span class="octicon octicon-link"></span></a>StreamInboxRequest</h3>
+    <p>Request for <a href="#grpc-api-StreamInbox"><code>StreamInbox</code></a>.</p>
+    <table>
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Label</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>resume_from</td>
+          <td><a href="#google-protobuf-Timestamp">google.protobuf.Timestamp</a></td>
+          <td>optional</td>
+          <td>The <code>InboxFrame.cursor</code> of the last frame the client received on a previous stream. If it is recent enough, the stream skips the snapshot and replays only the events since. Omit it for a first connection (or when the client has dropped its state).</td>
+        </tr>
+      </tbody>
+    </table>
+    <p><a name="rellm-InboxEventKind"></a></p>
+    <h3 id="inboxeventkind"><a class="anchor" aria-hidden="true" tabindex="-1" href="#inboxeventkind"><span class="octicon octicon-link"></span></a>InboxEventKind</h3>
+    <p>Which part of the Inbox an <a href="#rellm-InboxEvent"><code>InboxEvent</code></a> is about.</p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Number</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>INBOX_EVENT_KIND_UNSPECIFIED</td>
+          <td>0</td>
+          <td>Never sent; the proto3 default.</td>
+        </tr>
+        <tr>
+          <td>INBOX_EVENT_KIND_MESSAGE</td>
+          <td>1</td>
+          <td>A Message arrived, or the user's read state of it changed. Set <code>InboxEvent.message</code>.</td>
+        </tr>
+        <tr>
+          <td>INBOX_EVENT_KIND_TAG</td>
+          <td>2</td>
+          <td>A Tag of the user changed or was removed. Set <code>InboxEvent.tag</code>.</td>
+        </tr>
+        <tr>
+          <td>INBOX_EVENT_KIND_SUBSCRIPTION</td>
+          <td>3</td>
+          <td>A subscription the user bought changed (a note, a renewal, a cancellation, ...). Set <code>InboxEvent.subscription</code>.</td>
+        </tr>
+        <tr>
+          <td>INBOX_EVENT_KIND_FULFILLMENT</td>
+          <td>4</td>
+          <td>Admins only: any subscription changed, or the Admin's own read marker did. Set <code>InboxEvent.fulfillment_subscription</code>.</td>
         </tr>
       </tbody>
     </table>

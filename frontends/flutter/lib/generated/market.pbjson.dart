@@ -442,12 +442,14 @@ const MarketSubscription$json = {
     {'1': 'renews_at', '3': 21, '4': 1, '5': 11, '6': '.google.protobuf.Timestamp', '9': 1, '10': 'renewsAt', '17': true},
     {'1': 'canceled_at', '3': 22, '4': 1, '5': 11, '6': '.google.protobuf.Timestamp', '9': 2, '10': 'canceledAt', '17': true},
     {'1': 'service_terminated_at', '3': 23, '4': 1, '5': 11, '6': '.google.protobuf.Timestamp', '9': 3, '10': 'serviceTerminatedAt', '17': true},
+    {'1': 'admin_notes_last_read', '3': 24, '4': 1, '5': 11, '6': '.google.protobuf.Timestamp', '9': 4, '10': 'adminNotesLastRead', '17': true},
   ],
   '8': [
     {'1': 'details'},
     {'1': '_renews_at'},
     {'1': '_canceled_at'},
     {'1': '_service_terminated_at'},
+    {'1': '_admin_notes_last_read'},
   ],
 };
 
@@ -475,8 +477,10 @@ final $typed_data.Uint8List marketSubscriptionDescriptor = $convert.base64Decode
     'gLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEgBUghyZW5ld3NBdIgBARJACgtjYW5jZWxl'
     'ZF9hdBgWIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXBIAlIKY2FuY2VsZWRBdIgBAR'
     'JTChVzZXJ2aWNlX3Rlcm1pbmF0ZWRfYXQYFyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0'
-    'YW1wSANSE3NlcnZpY2VUZXJtaW5hdGVkQXSIAQFCCQoHZGV0YWlsc0IMCgpfcmVuZXdzX2F0Qg'
-    '4KDF9jYW5jZWxlZF9hdEIYChZfc2VydmljZV90ZXJtaW5hdGVkX2F0');
+    'YW1wSANSE3NlcnZpY2VUZXJtaW5hdGVkQXSIAQESUgoVYWRtaW5fbm90ZXNfbGFzdF9yZWFkGB'
+    'ggASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEgEUhJhZG1pbk5vdGVzTGFzdFJlYWSI'
+    'AQFCCQoHZGV0YWlsc0IMCgpfcmVuZXdzX2F0Qg4KDF9jYW5jZWxlZF9hdEIYChZfc2VydmljZV'
+    '90ZXJtaW5hdGVkX2F0QhgKFl9hZG1pbl9ub3Rlc19sYXN0X3JlYWQ=');
 
 @$core.Deprecated('Use mediaStorageSubscriptionDetailsDescriptor instead')
 const MediaStorageSubscriptionDetails$json = {
@@ -608,13 +612,15 @@ const MarkFulfillmentNotesReadRequest$json = {
   '1': 'MarkFulfillmentNotesReadRequest',
   '2': [
     {'1': 'market_subscription_id', '3': 1, '4': 1, '5': 9, '10': 'marketSubscriptionId'},
+    {'1': 'as_host_admin', '3': 2, '4': 1, '5': 8, '10': 'asHostAdmin'},
   ],
 };
 
 /// Descriptor for `MarkFulfillmentNotesReadRequest`. Decode as a `google.protobuf.DescriptorProto`.
 final $typed_data.Uint8List markFulfillmentNotesReadRequestDescriptor = $convert.base64Decode(
     'Ch9NYXJrRnVsZmlsbG1lbnROb3Rlc1JlYWRSZXF1ZXN0EjQKFm1hcmtldF9zdWJzY3JpcHRpb2'
-    '5faWQYASABKAlSFG1hcmtldFN1YnNjcmlwdGlvbklk');
+    '5faWQYASABKAlSFG1hcmtldFN1YnNjcmlwdGlvbklkEiIKDWFzX2hvc3RfYWRtaW4YAiABKAhS'
+    'C2FzSG9zdEFkbWlu');
 
 @$core.Deprecated('Use subdomainSubscriptionDetailsDescriptor instead')
 const SubdomainSubscriptionDetails$json = {

@@ -232,6 +232,93 @@ pub fn tags_to_protos(tags: &[models::PostTag], conn: &mut PgPooledConnection) -
         .collect()
 }
 
+/// `tags_to_protos`, plus each tagged post as `user` (the tagged user) may see it -- what `GetTags` and the Inbox return, so the
+/// user can decide whether to approve the tag. `post` stays unset for a post they can't see.
+pub fn tags_with_posts(tags: &[models::PostTag], user: &models::User, conn: &mut PgPooledConnection) -> Vec<Tag> {
+    let mut protos = tags_to_protos(tags, conn);
+    for tag in protos.iter_mut() {
+        tag.post = crate::rpcs::get_posts(
+            GetPostsRequest {
+                post_id: Some(tag.post_id.clone()),
+                ..Default::default()
+            },
+            &Some(user),
+            conn,
+        )
+        .ok()
+        .and_then(|r| r.posts.into_iter().next());
+    }
+    protos
+}
+
+/// The most `PENDING` tags, and the most other (approved/rejected) tags, an Inbox snapshot carries -- see `Inbox.tags`.
+pub const INBOX_PENDING_TAGS: i64 = 100;
+pub const INBOX_OTHER_TAGS: i64 = 50;
+
+/// `Inbox.tags`: every `PENDING` tag of `user` (up to `INBOX_PENDING_TAGS`) plus their most recent others (up to
+/// `INBOX_OTHER_TAGS`), newest first, with their posts.
+pub fn inbox_tags(user: &models::User, conn: &mut PgPooledConnection) -> Result<Vec<Tag>, Status> {
+    let internal = |e: diesel::result::Error| {
+        log::error!("Error loading inbox tags: {:?}", crate::logic::log_redaction::safe_error(&e));
+        Status::new(Code::Internal, "internal_error")
+    };
+    let pending = Moderation::Pending.to_string_moderation();
+    let mut rows = post_tags::table
+        .filter(post_tags::tagged_user_id.eq(user.id))
+        .filter(post_tags::moderation.eq(&pending))
+        .order((post_tags::created_at.desc(), post_tags::id.desc()))
+        .limit(INBOX_PENDING_TAGS)
+        .load::<models::PostTag>(conn)
+        .map_err(internal)?;
+    rows.extend(
+        post_tags::table
+            .filter(post_tags::tagged_user_id.eq(user.id))
+            .filter(post_tags::moderation.ne(&pending))
+            .order((post_tags::created_at.desc(), post_tags::id.desc()))
+            .limit(INBOX_OTHER_TAGS)
+            .load::<models::PostTag>(conn)
+            .map_err(internal)?,
+    );
+    rows.sort_by(|a, b| (b.created_at, b.id).cmp(&(a.created_at, a.id)));
+    Ok(tags_with_posts(&rows, user, conn))
+}
+
+/// Whether a snapshot taken just before `changed_tags` tag changes (distinct tags, as a stream coalesces them) may have left some of
+/// `user`'s pending tags out (the oldest, past `INBOX_PENDING_TAGS`), which deciding the newest ones makes room for: a stream sends a
+/// fresh snapshot after such a batch. Each change moves the pending count by at most one, so before the batch there were at most
+/// `pending now + changed_tags`; more than `INBOX_PENDING_TAGS` means some were out.
+pub fn pending_tags_may_have_overflowed(
+    user: &models::User,
+    changed_tags: i64,
+    conn: &mut PgPooledConnection,
+) -> Result<bool, Status> {
+    let ids = post_tags::table
+        .filter(post_tags::tagged_user_id.eq(user.id))
+        .filter(post_tags::moderation.eq(Moderation::Pending.to_string_moderation()))
+        .select(post_tags::id)
+        .limit(INBOX_PENDING_TAGS)
+        .load::<i64>(conn)
+        .map_err(|e| {
+            log::error!("Error counting pending tags: {:?}", crate::logic::log_redaction::safe_error(&e));
+            Status::new(Code::Internal, "internal_error")
+        })?;
+    Ok(ids.len() as i64 + changed_tags > INBOX_PENDING_TAGS)
+}
+
+/// `user`'s own tag on `post_id`, with its post, as the Inbox sends it after a change -- `None` if they have no such tag (any more).
+pub fn inbox_tag(post_id: i64, user: &models::User, conn: &mut PgPooledConnection) -> Result<Option<Tag>, Status> {
+    let row = post_tags::table
+        .filter(post_tags::tagged_user_id.eq(user.id))
+        .filter(post_tags::post_id.eq(post_id))
+        .first::<models::PostTag>(conn)
+        .optional()
+        .map_err(|e| {
+            log::error!("Error loading inbox tag: {:?}", crate::logic::log_redaction::safe_error(&e));
+            Status::new(Code::Internal, "internal_error")
+        })?;
+    Ok(row.and_then(|row| tags_with_posts(&[row], user, conn).into_iter().next()))
+}
+
 /// Fills in `tags` on `posts` (top-level posts and events' posts) with the tags `viewer` may see.
 pub fn attach_tags(posts: Vec<&mut Post>, viewer: &Option<&models::User>, conn: &mut PgPooledConnection) {
     let post_ids: Vec<i64> = posts.iter().filter_map(|p| p.id.to_db_id().ok()).collect();

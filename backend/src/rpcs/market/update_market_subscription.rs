@@ -239,11 +239,13 @@ fn apply_fulfillment_notes(
         })?;
 
     let mut by_buyer = build_subscriptions_for_buyers(&[updated.buyer_id], conn)?;
-    let marshaled = by_buyer
+    let mut marshaled = by_buyer
         .remove(&updated.buyer_id)
         .unwrap_or_default()
         .into_iter()
         .find(|s| s.id == request.id)
         .ok_or_else(|| Status::new(Code::Internal, "failed_to_load_updated_subscription"))?;
+    // The caller is an Admin (checked above): hand back the subscription the way their admin listing has it, with their own marker.
+    attach_admin_read_markers(std::slice::from_mut(&mut marshaled), current_user.id, conn)?;
     Ok((marshaled, appended_notes))
 }

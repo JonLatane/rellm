@@ -4,6 +4,9 @@ pub use custom_css::*;
 mod tags;
 pub use tags::*;
 
+pub mod inbox;
+pub mod inbox_dispatcher;
+
 mod text_search_logic;
 pub use text_search_logic::*;
 

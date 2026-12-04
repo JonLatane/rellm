@@ -14,7 +14,7 @@ import 'dart:core' as $core;
 import 'package:protobuf/protobuf.dart' as $pb;
 
 import 'contact_integrations.pbenum.dart';
-import 'google/protobuf/timestamp.pb.dart' as $14;
+import 'google/protobuf/timestamp.pb.dart' as $15;
 
 export 'contact_integrations.pbenum.dart';
 
@@ -27,7 +27,7 @@ export 'contact_integrations.pbenum.dart';
 /// [`ServerConfiguration`](#rellm-ServerConfiguration). Contains no secrets.
 class ContactIntegrationsStatus extends $pb.GeneratedMessage {
   factory ContactIntegrationsStatus({
-    $14.Timestamp? checkedAt,
+    $15.Timestamp? checkedAt,
     $core.Iterable<ProviderStatus>? smsProviders,
     $core.Iterable<ProviderStatus>? emailProviders,
     $core.Iterable<EmailDomainStatus>? emailDomains,
@@ -52,7 +52,7 @@ class ContactIntegrationsStatus extends $pb.GeneratedMessage {
   factory ContactIntegrationsStatus.fromJson($core.String i, [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) => create()..mergeFromJson(i, r);
 
   static final $pb.BuilderInfo _i = $pb.BuilderInfo(_omitMessageNames ? '' : 'ContactIntegrationsStatus', package: const $pb.PackageName(_omitMessageNames ? '' : 'rellm'), createEmptyInstance: create)
-    ..aOM<$14.Timestamp>(1, _omitFieldNames ? '' : 'checkedAt', subBuilder: $14.Timestamp.create)
+    ..aOM<$15.Timestamp>(1, _omitFieldNames ? '' : 'checkedAt', subBuilder: $15.Timestamp.create)
     ..pc<ProviderStatus>(2, _omitFieldNames ? '' : 'smsProviders', $pb.PbFieldType.PM, subBuilder: ProviderStatus.create)
     ..pc<ProviderStatus>(3, _omitFieldNames ? '' : 'emailProviders', $pb.PbFieldType.PM, subBuilder: ProviderStatus.create)
     ..pc<EmailDomainStatus>(4, _omitFieldNames ? '' : 'emailDomains', $pb.PbFieldType.PM, subBuilder: EmailDomainStatus.create)
@@ -82,15 +82,15 @@ class ContactIntegrationsStatus extends $pb.GeneratedMessage {
 
   /// When the server gathered this report.
   @$pb.TagNumber(1)
-  $14.Timestamp get checkedAt => $_getN(0);
+  $15.Timestamp get checkedAt => $_getN(0);
   @$pb.TagNumber(1)
-  set checkedAt($14.Timestamp v) { setField(1, v); }
+  set checkedAt($15.Timestamp v) { setField(1, v); }
   @$pb.TagNumber(1)
   $core.bool hasCheckedAt() => $_has(0);
   @$pb.TagNumber(1)
   void clearCheckedAt() => clearField(1);
   @$pb.TagNumber(1)
-  $14.Timestamp ensureCheckedAt() => $_ensure(0);
+  $15.Timestamp ensureCheckedAt() => $_ensure(0);
 
   /// One entry per SMS provider (Twilio/Bird/Telnyx) that is enabled or has any configuration
   /// stored, in the order the server would try them for verification codes.

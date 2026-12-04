@@ -15,14 +15,14 @@ import 'package:fixnum/fixnum.dart' as $fixnum;
 import 'package:protobuf/protobuf.dart' as $pb;
 
 import 'events.pbenum.dart';
-import 'google/protobuf/timestamp.pb.dart' as $14;
-import 'location.pb.dart' as $17;
+import 'google/protobuf/timestamp.pb.dart' as $15;
+import 'location.pb.dart' as $18;
 import 'media.pb.dart' as $5;
-import 'permissions.pbenum.dart' as $16;
-import 'posts.pb.dart' as $8;
-import 'sync.pb.dart' as $10;
+import 'permissions.pbenum.dart' as $17;
+import 'posts.pb.dart' as $9;
+import 'sync.pb.dart' as $11;
 import 'users.pb.dart' as $4;
-import 'visibility_moderation.pbenum.dart' as $15;
+import 'visibility_moderation.pbenum.dart' as $16;
 
 export 'events.pbenum.dart';
 
@@ -243,10 +243,10 @@ class GetEventsRequest extends $pb.GeneratedMessage {
 /// API currently only supports `ends_after`.
 class TimeFilter extends $pb.GeneratedMessage {
   factory TimeFilter({
-    $14.Timestamp? startsAfter,
-    $14.Timestamp? endsAfter,
-    $14.Timestamp? startsBefore,
-    $14.Timestamp? endsBefore,
+    $15.Timestamp? startsAfter,
+    $15.Timestamp? endsAfter,
+    $15.Timestamp? startsBefore,
+    $15.Timestamp? endsBefore,
   }) {
     final $result = create();
     if (startsAfter != null) {
@@ -268,10 +268,10 @@ class TimeFilter extends $pb.GeneratedMessage {
   factory TimeFilter.fromJson($core.String i, [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) => create()..mergeFromJson(i, r);
 
   static final $pb.BuilderInfo _i = $pb.BuilderInfo(_omitMessageNames ? '' : 'TimeFilter', package: const $pb.PackageName(_omitMessageNames ? '' : 'rellm'), createEmptyInstance: create)
-    ..aOM<$14.Timestamp>(1, _omitFieldNames ? '' : 'startsAfter', subBuilder: $14.Timestamp.create)
-    ..aOM<$14.Timestamp>(2, _omitFieldNames ? '' : 'endsAfter', subBuilder: $14.Timestamp.create)
-    ..aOM<$14.Timestamp>(3, _omitFieldNames ? '' : 'startsBefore', subBuilder: $14.Timestamp.create)
-    ..aOM<$14.Timestamp>(4, _omitFieldNames ? '' : 'endsBefore', subBuilder: $14.Timestamp.create)
+    ..aOM<$15.Timestamp>(1, _omitFieldNames ? '' : 'startsAfter', subBuilder: $15.Timestamp.create)
+    ..aOM<$15.Timestamp>(2, _omitFieldNames ? '' : 'endsAfter', subBuilder: $15.Timestamp.create)
+    ..aOM<$15.Timestamp>(3, _omitFieldNames ? '' : 'startsBefore', subBuilder: $15.Timestamp.create)
+    ..aOM<$15.Timestamp>(4, _omitFieldNames ? '' : 'endsBefore', subBuilder: $15.Timestamp.create)
     ..hasRequiredFields = false
   ;
 
@@ -298,51 +298,51 @@ class TimeFilter extends $pb.GeneratedMessage {
 
   /// Filter to events that start after the given time.
   @$pb.TagNumber(1)
-  $14.Timestamp get startsAfter => $_getN(0);
+  $15.Timestamp get startsAfter => $_getN(0);
   @$pb.TagNumber(1)
-  set startsAfter($14.Timestamp v) { setField(1, v); }
+  set startsAfter($15.Timestamp v) { setField(1, v); }
   @$pb.TagNumber(1)
   $core.bool hasStartsAfter() => $_has(0);
   @$pb.TagNumber(1)
   void clearStartsAfter() => clearField(1);
   @$pb.TagNumber(1)
-  $14.Timestamp ensureStartsAfter() => $_ensure(0);
+  $15.Timestamp ensureStartsAfter() => $_ensure(0);
 
   /// Filter to events that end after the given time.
   @$pb.TagNumber(2)
-  $14.Timestamp get endsAfter => $_getN(1);
+  $15.Timestamp get endsAfter => $_getN(1);
   @$pb.TagNumber(2)
-  set endsAfter($14.Timestamp v) { setField(2, v); }
+  set endsAfter($15.Timestamp v) { setField(2, v); }
   @$pb.TagNumber(2)
   $core.bool hasEndsAfter() => $_has(1);
   @$pb.TagNumber(2)
   void clearEndsAfter() => clearField(2);
   @$pb.TagNumber(2)
-  $14.Timestamp ensureEndsAfter() => $_ensure(1);
+  $15.Timestamp ensureEndsAfter() => $_ensure(1);
 
   /// Filter to events that start before the given time.
   @$pb.TagNumber(3)
-  $14.Timestamp get startsBefore => $_getN(2);
+  $15.Timestamp get startsBefore => $_getN(2);
   @$pb.TagNumber(3)
-  set startsBefore($14.Timestamp v) { setField(3, v); }
+  set startsBefore($15.Timestamp v) { setField(3, v); }
   @$pb.TagNumber(3)
   $core.bool hasStartsBefore() => $_has(2);
   @$pb.TagNumber(3)
   void clearStartsBefore() => clearField(3);
   @$pb.TagNumber(3)
-  $14.Timestamp ensureStartsBefore() => $_ensure(2);
+  $15.Timestamp ensureStartsBefore() => $_ensure(2);
 
   /// Filter to events that end before the given time.
   @$pb.TagNumber(4)
-  $14.Timestamp get endsBefore => $_getN(3);
+  $15.Timestamp get endsBefore => $_getN(3);
   @$pb.TagNumber(4)
-  set endsBefore($14.Timestamp v) { setField(4, v); }
+  set endsBefore($15.Timestamp v) { setField(4, v); }
   @$pb.TagNumber(4)
   $core.bool hasEndsBefore() => $_has(3);
   @$pb.TagNumber(4)
   void clearEndsBefore() => clearField(4);
   @$pb.TagNumber(4)
-  $14.Timestamp ensureEndsBefore() => $_ensure(3);
+  $15.Timestamp ensureEndsBefore() => $_ensure(3);
 }
 
 ///  A list of [`Event`](#rellm-Event)s with a maybe-incomplete (see [`GetEventsRequest`](#rellm-GetEventsRequest)) set of their [`Occasion`](#rellm-Occasion)s.
@@ -406,7 +406,7 @@ class GetEventsResponse extends $pb.GeneratedMessage {
 ///  (Eventually, Rellm Events should also support ticketing.)
 class Event extends $pb.GeneratedMessage {
   factory Event({
-    $8.Post? post,
+    $9.Post? post,
     EventInfo? info,
     $core.Iterable<Occasion>? occasions,
     $fixnum.Int64? occasionCount,
@@ -431,7 +431,7 @@ class Event extends $pb.GeneratedMessage {
   factory Event.fromJson($core.String i, [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) => create()..mergeFromJson(i, r);
 
   static final $pb.BuilderInfo _i = $pb.BuilderInfo(_omitMessageNames ? '' : 'Event', package: const $pb.PackageName(_omitMessageNames ? '' : 'rellm'), createEmptyInstance: create)
-    ..aOM<$8.Post>(2, _omitFieldNames ? '' : 'post', subBuilder: $8.Post.create)
+    ..aOM<$9.Post>(2, _omitFieldNames ? '' : 'post', subBuilder: $9.Post.create)
     ..aOM<EventInfo>(3, _omitFieldNames ? '' : 'info', subBuilder: EventInfo.create)
     ..pc<Occasion>(4, _omitFieldNames ? '' : 'occasions', $pb.PbFieldType.PM, subBuilder: Occasion.create)
     ..a<$fixnum.Int64>(5, _omitFieldNames ? '' : 'occasionCount', $pb.PbFieldType.OU6, defaultOrMaker: $fixnum.Int64.ZERO)
@@ -462,15 +462,15 @@ class Event extends $pb.GeneratedMessage {
   /// The Post containing the underlying data for the event (title, content, moderation, visibility, etc.). Its [`PostContext`](#rellm-PostContext) should be `EVENT`.
   /// An `Event`'s ID *is* its `post.id` - there is no separate surrogate ID.
   @$pb.TagNumber(2)
-  $8.Post get post => $_getN(0);
+  $9.Post get post => $_getN(0);
   @$pb.TagNumber(2)
-  set post($8.Post v) { setField(2, v); }
+  set post($9.Post v) { setField(2, v); }
   @$pb.TagNumber(2)
   $core.bool hasPost() => $_has(0);
   @$pb.TagNumber(2)
   void clearPost() => clearField(2);
   @$pb.TagNumber(2)
-  $8.Post ensurePost() => $_ensure(0);
+  $9.Post ensurePost() => $_ensure(0);
 
   /// Event configuration like whether to allow (anonymous) RSVPs, etc.
   @$pb.TagNumber(3)
@@ -643,7 +643,7 @@ class EventInfo extends $pb.GeneratedMessage {
     $core.bool? allowsAnonymousRsvps,
     $core.int? maxAttendees,
     $core.bool? hideLocationUntilRsvpApproved,
-    $15.Moderation? defaultRsvpModeration,
+    $16.Moderation? defaultRsvpModeration,
   }) {
     final $result = create();
     if (allowsRsvps != null) {
@@ -672,7 +672,7 @@ class EventInfo extends $pb.GeneratedMessage {
     ..aOB(2, _omitFieldNames ? '' : 'allowsAnonymousRsvps')
     ..a<$core.int>(3, _omitFieldNames ? '' : 'maxAttendees', $pb.PbFieldType.OU3)
     ..aOB(4, _omitFieldNames ? '' : 'hideLocationUntilRsvpApproved')
-    ..e<$15.Moderation>(5, _omitFieldNames ? '' : 'defaultRsvpModeration', $pb.PbFieldType.OE, defaultOrMaker: $15.Moderation.MODERATION_UNKNOWN, valueOf: $15.Moderation.valueOf, enumValues: $15.Moderation.values)
+    ..e<$16.Moderation>(5, _omitFieldNames ? '' : 'defaultRsvpModeration', $pb.PbFieldType.OE, defaultOrMaker: $16.Moderation.MODERATION_UNKNOWN, valueOf: $16.Moderation.valueOf, enumValues: $16.Moderation.values)
     ..hasRequiredFields = false
   ;
 
@@ -748,9 +748,9 @@ class EventInfo extends $pb.GeneratedMessage {
   /// Default moderation for new RSVPs from logged-in users other than the event owner (either `PENDING` or `APPROVED`).
   /// Anonymous RSVPs are always moderated (default to `PENDING`).
   @$pb.TagNumber(5)
-  $15.Moderation get defaultRsvpModeration => $_getN(4);
+  $16.Moderation get defaultRsvpModeration => $_getN(4);
   @$pb.TagNumber(5)
-  set defaultRsvpModeration($15.Moderation v) { setField(5, v); }
+  set defaultRsvpModeration($16.Moderation v) { setField(5, v); }
   @$pb.TagNumber(5)
   $core.bool hasDefaultRsvpModeration() => $_has(4);
   @$pb.TagNumber(5)
@@ -763,15 +763,15 @@ class EventInfo extends $pb.GeneratedMessage {
 class Occasion extends $pb.GeneratedMessage {
   factory Occasion({
     $core.String? eventId,
-    $8.Post? post,
+    $9.Post? post,
     OccasionInfo? info,
-    $14.Timestamp? startsAt,
-    $14.Timestamp? endsAt,
-    $17.Location? location,
-    $14.Timestamp? syncMissingSince,
+    $15.Timestamp? startsAt,
+    $15.Timestamp? endsAt,
+    $18.Location? location,
+    $15.Timestamp? syncMissingSince,
     Rsvps? rsvps,
     Rsvp? currentUserRsvp,
-    $core.Iterable<$10.SyncDestinationStatus>? syncDestinations,
+    $core.Iterable<$11.SyncDestinationStatus>? syncDestinations,
     $core.String? timezone,
   }) {
     final $result = create();
@@ -816,15 +816,15 @@ class Occasion extends $pb.GeneratedMessage {
 
   static final $pb.BuilderInfo _i = $pb.BuilderInfo(_omitMessageNames ? '' : 'Occasion', package: const $pb.PackageName(_omitMessageNames ? '' : 'rellm'), createEmptyInstance: create)
     ..aOS(2, _omitFieldNames ? '' : 'eventId')
-    ..aOM<$8.Post>(3, _omitFieldNames ? '' : 'post', subBuilder: $8.Post.create)
+    ..aOM<$9.Post>(3, _omitFieldNames ? '' : 'post', subBuilder: $9.Post.create)
     ..aOM<OccasionInfo>(4, _omitFieldNames ? '' : 'info', subBuilder: OccasionInfo.create)
-    ..aOM<$14.Timestamp>(5, _omitFieldNames ? '' : 'startsAt', subBuilder: $14.Timestamp.create)
-    ..aOM<$14.Timestamp>(6, _omitFieldNames ? '' : 'endsAt', subBuilder: $14.Timestamp.create)
-    ..aOM<$17.Location>(7, _omitFieldNames ? '' : 'location', subBuilder: $17.Location.create)
-    ..aOM<$14.Timestamp>(9, _omitFieldNames ? '' : 'syncMissingSince', subBuilder: $14.Timestamp.create)
+    ..aOM<$15.Timestamp>(5, _omitFieldNames ? '' : 'startsAt', subBuilder: $15.Timestamp.create)
+    ..aOM<$15.Timestamp>(6, _omitFieldNames ? '' : 'endsAt', subBuilder: $15.Timestamp.create)
+    ..aOM<$18.Location>(7, _omitFieldNames ? '' : 'location', subBuilder: $18.Location.create)
+    ..aOM<$15.Timestamp>(9, _omitFieldNames ? '' : 'syncMissingSince', subBuilder: $15.Timestamp.create)
     ..aOM<Rsvps>(10, _omitFieldNames ? '' : 'rsvps', subBuilder: Rsvps.create)
     ..aOM<Rsvp>(11, _omitFieldNames ? '' : 'currentUserRsvp', subBuilder: Rsvp.create)
-    ..pc<$10.SyncDestinationStatus>(12, _omitFieldNames ? '' : 'syncDestinations', $pb.PbFieldType.PM, subBuilder: $10.SyncDestinationStatus.create)
+    ..pc<$11.SyncDestinationStatus>(12, _omitFieldNames ? '' : 'syncDestinations', $pb.PbFieldType.PM, subBuilder: $11.SyncDestinationStatus.create)
     ..aOS(13, _omitFieldNames ? '' : 'timezone')
     ..hasRequiredFields = false
   ;
@@ -863,15 +863,15 @@ class Occasion extends $pb.GeneratedMessage {
   /// Optional [`Post`](#rellm-Post) containing alternate title/link/description for this particular Occasion. Its [`PostContext`](#rellm-PostContext) should be `OCCASION`.
   /// An `Occasion`'s ID *is* its `post.id` - there is no separate surrogate ID.
   @$pb.TagNumber(3)
-  $8.Post get post => $_getN(1);
+  $9.Post get post => $_getN(1);
   @$pb.TagNumber(3)
-  set post($8.Post v) { setField(3, v); }
+  set post($9.Post v) { setField(3, v); }
   @$pb.TagNumber(3)
   $core.bool hasPost() => $_has(1);
   @$pb.TagNumber(3)
   void clearPost() => clearField(3);
   @$pb.TagNumber(3)
-  $8.Post ensurePost() => $_ensure(1);
+  $9.Post ensurePost() => $_ensure(1);
 
   /// Additional configuration for this [`Occasion`](#rellm-Occasion) beyond the [`EventInfo`](#rellm-EventInfo) in its parent [`Event`](#rellm-Event).
   @$pb.TagNumber(4)
@@ -887,52 +887,52 @@ class Occasion extends $pb.GeneratedMessage {
 
   /// The time the event starts (UTC/Timestamp format).
   @$pb.TagNumber(5)
-  $14.Timestamp get startsAt => $_getN(3);
+  $15.Timestamp get startsAt => $_getN(3);
   @$pb.TagNumber(5)
-  set startsAt($14.Timestamp v) { setField(5, v); }
+  set startsAt($15.Timestamp v) { setField(5, v); }
   @$pb.TagNumber(5)
   $core.bool hasStartsAt() => $_has(3);
   @$pb.TagNumber(5)
   void clearStartsAt() => clearField(5);
   @$pb.TagNumber(5)
-  $14.Timestamp ensureStartsAt() => $_ensure(3);
+  $15.Timestamp ensureStartsAt() => $_ensure(3);
 
   /// The time the event ends (UTC/Timestamp format).
   @$pb.TagNumber(6)
-  $14.Timestamp get endsAt => $_getN(4);
+  $15.Timestamp get endsAt => $_getN(4);
   @$pb.TagNumber(6)
-  set endsAt($14.Timestamp v) { setField(6, v); }
+  set endsAt($15.Timestamp v) { setField(6, v); }
   @$pb.TagNumber(6)
   $core.bool hasEndsAt() => $_has(4);
   @$pb.TagNumber(6)
   void clearEndsAt() => clearField(6);
   @$pb.TagNumber(6)
-  $14.Timestamp ensureEndsAt() => $_ensure(4);
+  $15.Timestamp ensureEndsAt() => $_ensure(4);
 
   /// The location of the event.
   @$pb.TagNumber(7)
-  $17.Location get location => $_getN(5);
+  $18.Location get location => $_getN(5);
   @$pb.TagNumber(7)
-  set location($17.Location v) { setField(7, v); }
+  set location($18.Location v) { setField(7, v); }
   @$pb.TagNumber(7)
   $core.bool hasLocation() => $_has(5);
   @$pb.TagNumber(7)
   void clearLocation() => clearField(7);
   @$pb.TagNumber(7)
-  $17.Location ensureLocation() => $_ensure(5);
+  $18.Location ensureLocation() => $_ensure(5);
 
   /// The time since this event "disappeared" from the sync source.
   /// It is up to the owner whether this means it should be deleted.
   @$pb.TagNumber(9)
-  $14.Timestamp get syncMissingSince => $_getN(6);
+  $15.Timestamp get syncMissingSince => $_getN(6);
   @$pb.TagNumber(9)
-  set syncMissingSince($14.Timestamp v) { setField(9, v); }
+  set syncMissingSince($15.Timestamp v) { setField(9, v); }
   @$pb.TagNumber(9)
   $core.bool hasSyncMissingSince() => $_has(6);
   @$pb.TagNumber(9)
   void clearSyncMissingSince() => clearField(9);
   @$pb.TagNumber(9)
-  $14.Timestamp ensureSyncMissingSince() => $_ensure(6);
+  $15.Timestamp ensureSyncMissingSince() => $_ensure(6);
 
   /// RSVP + invite data for this Occasion.
   @$pb.TagNumber(10)
@@ -960,7 +960,7 @@ class Occasion extends $pb.GeneratedMessage {
 
   /// SyncDestinations this Occasion has been synced (cross-posted) to, and their status.
   @$pb.TagNumber(12)
-  $core.List<$10.SyncDestinationStatus> get syncDestinations => $_getList(9);
+  $core.List<$11.SyncDestinationStatus> get syncDestinations => $_getList(9);
 
   /// A time zone for the Occasion. Used when serializing it for,
   /// e.g., Facebook or Instagram posts, or generating media.
@@ -1276,7 +1276,7 @@ class GetRsvpsRequest extends $pb.GeneratedMessage {
 class Rsvps extends $pb.GeneratedMessage {
   factory Rsvps({
     $core.Iterable<Rsvp>? rsvps,
-    $17.Location? hiddenLocation,
+    $18.Location? hiddenLocation,
     $core.int? goingCount,
     $core.int? goingAttendees,
     $core.int? interestedCount,
@@ -1333,7 +1333,7 @@ class Rsvps extends $pb.GeneratedMessage {
 
   static final $pb.BuilderInfo _i = $pb.BuilderInfo(_omitMessageNames ? '' : 'Rsvps', package: const $pb.PackageName(_omitMessageNames ? '' : 'rellm'), createEmptyInstance: create)
     ..pc<Rsvp>(1, _omitFieldNames ? '' : 'rsvps', $pb.PbFieldType.PM, subBuilder: Rsvp.create)
-    ..aOM<$17.Location>(2, _omitFieldNames ? '' : 'hiddenLocation', subBuilder: $17.Location.create)
+    ..aOM<$18.Location>(2, _omitFieldNames ? '' : 'hiddenLocation', subBuilder: $18.Location.create)
     ..a<$core.int>(3, _omitFieldNames ? '' : 'goingCount', $pb.PbFieldType.OU3)
     ..a<$core.int>(4, _omitFieldNames ? '' : 'goingAttendees', $pb.PbFieldType.OU3)
     ..a<$core.int>(5, _omitFieldNames ? '' : 'interestedCount', $pb.PbFieldType.OU3)
@@ -1374,15 +1374,15 @@ class Rsvps extends $pb.GeneratedMessage {
 
   /// When `hide_location_until_rsvp_approved` is set, the location of the event.
   @$pb.TagNumber(2)
-  $17.Location get hiddenLocation => $_getN(1);
+  $18.Location get hiddenLocation => $_getN(1);
   @$pb.TagNumber(2)
-  set hiddenLocation($17.Location v) { setField(2, v); }
+  set hiddenLocation($18.Location v) { setField(2, v); }
   @$pb.TagNumber(2)
   $core.bool hasHiddenLocation() => $_has(1);
   @$pb.TagNumber(2)
   void clearHiddenLocation() => clearField(2);
   @$pb.TagNumber(2)
-  $17.Location ensureHiddenLocation() => $_ensure(1);
+  $18.Location ensureHiddenLocation() => $_ensure(1);
 
   ///  Totals over *every* RSVP the viewer is allowed to see for the Occasion -- not just the ones
   ///  returned in `rsvps`. `GetEvents` caps how many `rsvps` it returns per Occasion (for big events),
@@ -1505,9 +1505,9 @@ class Rsvp extends $pb.GeneratedMessage {
     $core.String? invitingUserId,
     $core.String? privateNote,
     $core.String? publicNote,
-    $15.Moderation? moderation,
-    $14.Timestamp? createdAt,
-    $14.Timestamp? updatedAt,
+    $16.Moderation? moderation,
+    $15.Timestamp? createdAt,
+    $15.Timestamp? updatedAt,
   }) {
     final $result = create();
     if (id != null) {
@@ -1568,9 +1568,9 @@ class Rsvp extends $pb.GeneratedMessage {
     ..aOS(7, _omitFieldNames ? '' : 'invitingUserId')
     ..aOS(8, _omitFieldNames ? '' : 'privateNote')
     ..aOS(9, _omitFieldNames ? '' : 'publicNote')
-    ..e<$15.Moderation>(10, _omitFieldNames ? '' : 'moderation', $pb.PbFieldType.OE, defaultOrMaker: $15.Moderation.MODERATION_UNKNOWN, valueOf: $15.Moderation.valueOf, enumValues: $15.Moderation.values)
-    ..aOM<$14.Timestamp>(11, _omitFieldNames ? '' : 'createdAt', subBuilder: $14.Timestamp.create)
-    ..aOM<$14.Timestamp>(12, _omitFieldNames ? '' : 'updatedAt', subBuilder: $14.Timestamp.create)
+    ..e<$16.Moderation>(10, _omitFieldNames ? '' : 'moderation', $pb.PbFieldType.OE, defaultOrMaker: $16.Moderation.MODERATION_UNKNOWN, valueOf: $16.Moderation.valueOf, enumValues: $16.Moderation.values)
+    ..aOM<$15.Timestamp>(11, _omitFieldNames ? '' : 'createdAt', subBuilder: $15.Timestamp.create)
+    ..aOM<$15.Timestamp>(12, _omitFieldNames ? '' : 'updatedAt', subBuilder: $15.Timestamp.create)
     ..hasRequiredFields = false
   ;
 
@@ -1694,9 +1694,9 @@ class Rsvp extends $pb.GeneratedMessage {
 
   /// Moderation status for the RSVP. Moderated by the [`Event`](#rellm-Event) owner (or [`Occasion`](#rellm-Occasion) owner if applicable).
   @$pb.TagNumber(10)
-  $15.Moderation get moderation => $_getN(9);
+  $16.Moderation get moderation => $_getN(9);
   @$pb.TagNumber(10)
-  set moderation($15.Moderation v) { setField(10, v); }
+  set moderation($16.Moderation v) { setField(10, v); }
   @$pb.TagNumber(10)
   $core.bool hasModeration() => $_has(9);
   @$pb.TagNumber(10)
@@ -1704,27 +1704,27 @@ class Rsvp extends $pb.GeneratedMessage {
 
   /// The time the RSVP was created.
   @$pb.TagNumber(11)
-  $14.Timestamp get createdAt => $_getN(10);
+  $15.Timestamp get createdAt => $_getN(10);
   @$pb.TagNumber(11)
-  set createdAt($14.Timestamp v) { setField(11, v); }
+  set createdAt($15.Timestamp v) { setField(11, v); }
   @$pb.TagNumber(11)
   $core.bool hasCreatedAt() => $_has(10);
   @$pb.TagNumber(11)
   void clearCreatedAt() => clearField(11);
   @$pb.TagNumber(11)
-  $14.Timestamp ensureCreatedAt() => $_ensure(10);
+  $15.Timestamp ensureCreatedAt() => $_ensure(10);
 
   /// The time the RSVP was last updated.
   @$pb.TagNumber(12)
-  $14.Timestamp get updatedAt => $_getN(11);
+  $15.Timestamp get updatedAt => $_getN(11);
   @$pb.TagNumber(12)
-  set updatedAt($14.Timestamp v) { setField(12, v); }
+  set updatedAt($15.Timestamp v) { setField(12, v); }
   @$pb.TagNumber(12)
   $core.bool hasUpdatedAt() => $_has(11);
   @$pb.TagNumber(12)
   void clearUpdatedAt() => clearField(12);
   @$pb.TagNumber(12)
-  $14.Timestamp ensureUpdatedAt() => $_ensure(11);
+  $15.Timestamp ensureUpdatedAt() => $_ensure(11);
 }
 
 ///  An anonymous internet user who has RSVP'd to an [`Occasion`](#rellm-Occasion).
@@ -1816,7 +1816,7 @@ class UserAttendee extends $pb.GeneratedMessage {
     $core.String? username,
     $5.MediaReference? avatar,
     $core.String? realName,
-    $core.Iterable<$16.Permission>? permissions,
+    $core.Iterable<$17.Permission>? permissions,
   }) {
     final $result = create();
     if (userId != null) {
@@ -1845,7 +1845,7 @@ class UserAttendee extends $pb.GeneratedMessage {
     ..aOS(2, _omitFieldNames ? '' : 'username')
     ..aOM<$5.MediaReference>(3, _omitFieldNames ? '' : 'avatar', subBuilder: $5.MediaReference.create)
     ..aOS(4, _omitFieldNames ? '' : 'realName')
-    ..pc<$16.Permission>(5, _omitFieldNames ? '' : 'permissions', $pb.PbFieldType.KE, valueOf: $16.Permission.valueOf, enumValues: $16.Permission.values, defaultEnumValue: $16.Permission.PERMISSION_UNKNOWN)
+    ..pc<$17.Permission>(5, _omitFieldNames ? '' : 'permissions', $pb.PbFieldType.KE, valueOf: $17.Permission.valueOf, enumValues: $17.Permission.values, defaultEnumValue: $17.Permission.PERMISSION_UNKNOWN)
     ..hasRequiredFields = false
   ;
 
@@ -1912,7 +1912,7 @@ class UserAttendee extends $pb.GeneratedMessage {
   void clearRealName() => clearField(4);
 
   @$pb.TagNumber(5)
-  $core.List<$16.Permission> get permissions => $_getList(4);
+  $core.List<$17.Permission> get permissions => $_getList(4);
 }
 
 

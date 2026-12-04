@@ -48,6 +48,7 @@ mod get_rsvps_parity_tests;
 mod get_events_tests;
 mod get_media_tests;
 mod get_messages_tests;
+mod inbox_tests;
 mod media_viewer_resolution_tests;
 mod get_posts_tests;
 mod embeddings_tests;

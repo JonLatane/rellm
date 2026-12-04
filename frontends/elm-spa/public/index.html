@@ -141,6 +141,9 @@
     document.write('<script src="' + rellmBasePath + '/rellm-media.js"><\/script>');
     document.write('<script src="' + rellmBasePath + '/rellm-video.js"><\/script>');
 
+    // The inbox's server streams (`Shared.InboxStreams`): gRPC-Web server streaming, which `elm-grpc` can't do.
+    document.write('<script src="' + rellmBasePath + '/rellm-inbox-stream.js"><\/script>');
+
     // Same "auto" resolution `Shared.effectiveDarkMode` does in Elm -- kept in
     // sync with it via the `setTheme` port subscription below, which fires
     // once at startup (`Shared.init`) and again on every change. This has to
@@ -556,6 +559,8 @@
     window.addEventListener('rellm-miniplayer', function (event) {
       app.ports.miniVideoRequested.send(event.detail);
     });
+
+    window.attachRellmInboxStreams(app);
 
     // The miniplayer's video reporting its position/state/end, which the queue (`Shared.AudioPlayerPanel`) follows.
     window.addEventListener('rellm-miniplayer-state', function (event) {
@@ -1573,14 +1578,8 @@
       navigator.serviceWorker.register(rellmBasePath + "/service-worker.js").catch(function (e) {
         console.error("Failed to register service worker", e);
       });
-      // See service-worker.js's own `push` handler doc comment: forwards its
-      // `{ type: 'push-received', host }` postMessage to `Ports.pushMessageReceived`, so
-      // `Components.Pages.MessagesPage` can refresh the relevant server's Messages the moment a
-      // push actually arrives, not just when the resulting notification gets clicked.
       navigator.serviceWorker.addEventListener("message", function (event) {
-        if (event.data && event.data.type === "push-received") {
-          app.ports.pushMessageReceived.send(event.data.host || null);
-        } else if (event.data && event.data.type === "notification-clicked" && event.data.url) {
+        if (event.data && event.data.type === "notification-clicked" && event.data.url) {
           // See service-worker.js's `notificationclick`: a push for a different server than this
           // tab's own (cross-origin, so the worker couldn't navigate to it itself).
           app.ports.pushNotificationClicked.send(event.data.url);

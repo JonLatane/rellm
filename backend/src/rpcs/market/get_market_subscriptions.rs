@@ -25,11 +25,15 @@ pub fn get_market_subscriptions(
         }
         GetMarketSubscriptionsRequestType::GetMarketSubscriptionsRequestForFulfillmentAdmin => {
             validate_permission(&Some(current_user), Permission::Admin)?;
-            build_fulfillment_subscriptions(conn)?
+            let mut subscriptions = build_fulfillment_subscriptions(conn)?;
+            attach_admin_read_markers(&mut subscriptions, current_user.id, conn)?;
+            subscriptions
         }
         GetMarketSubscriptionsRequestType::GetMarketSubscriptionsRequestForAllAdmin => {
             validate_permission(&Some(current_user), Permission::Admin)?;
-            build_all_subscriptions(conn)?
+            let mut subscriptions = build_all_subscriptions(conn)?;
+            attach_admin_read_markers(&mut subscriptions, current_user.id, conn)?;
+            subscriptions
         }
     };
     Ok(GetMarketSubscriptionsResponse {

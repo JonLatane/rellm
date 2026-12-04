@@ -179,4 +179,14 @@ function grantAdmin(databaseUrl, username) {
     `UPDATE users SET permissions = permissions || '["ADMIN"]'::jsonb WHERE username = '${username.replace(/'/g, "''")}' AND NOT permissions ? 'ADMIN'`], { stdio: "inherit" });
 }
 
-module.exports = { PASSWORD, GRPC_PORT, call, decode, text, version, createAccount, login, createPost, postTitles, brandServer, createAccountTokens, loginTokens, accessTokenRpc, getCurrentUser, resetPassword, deleteRefreshToken, updateRefreshToken, listSessions, getAccountSessions, setRealName, grantAdmin };
+/** `SendMessage` (to_user_id = 1, subject = 2, body_text = 3) with an access token; the new message's id is `text(result.fields, 1)`. */
+const sendMessage = (host, accessToken, toUserId, subject, body) =>
+  call(host, "SendMessage", Buffer.concat([str(1, toUserId), str(2, subject), str(3, body)]), accessToken);
+
+/** Grants `username` one permission (e.g. `READ_PERSONAL_MESSAGES`, which new accounts don't have) straight in the server's database. */
+function grantPermission(databaseUrl, username, permission) {
+  require("child_process").execFileSync("psql", [databaseUrl, "-v", "ON_ERROR_STOP=1", "-q", "-c",
+    `UPDATE users SET permissions = permissions || '["${permission}"]'::jsonb WHERE username = '${username.replace(/'/g, "''")}' AND NOT permissions ? '${permission}'`], { stdio: "inherit" });
+}
+
+module.exports = { sendMessage, grantPermission, PASSWORD, GRPC_PORT, call, decode, text, version, createAccount, login, createPost, postTitles, brandServer, createAccountTokens, loginTokens, accessTokenRpc, getCurrentUser, resetPassword, deleteRefreshToken, updateRefreshToken, listSessions, getAccountSessions, setRealName, grantAdmin };

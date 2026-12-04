@@ -1,4 +1,4 @@
-module Shared.MessagingPanel exposing (Model, Msg(..), hasEligibleAccount, init, isOpen, refreshing, subscriptions, unreadCounts, update, view)
+module Shared.MessagingPanel exposing (Model, Msg(..), hasEligibleAccount, init, isOpen, subscriptions, unreadCounts, update, view)
 
 {-| The Messages nav panel -- toggled open/closed from a nav icon (mirrors
 `Shared.StarredPanel`'s own toggle shape), embedding
@@ -35,20 +35,12 @@ type Msg
 
 init : Model
 init =
-    { open = False, page = MessagesPage.empty }
+    { open = False, page = MessagesPage.hidden }
 
 
 isOpen : Model -> Bool
 isOpen model =
     model.open
-
-
-{-| Which of the nav button's three counts is being (re)fetched -- each corner badge's spinner
-(`UI.CornerBadges.view`). See `MessagesPage.refreshing`.
--}
-refreshing : Model -> { messages : Bool, subscriptions : Bool, fulfillment : Bool }
-refreshing model =
-    MessagesPage.refreshing model.page
 
 
 hasEligibleAccount : AccountsPanel.Model -> Bool
@@ -59,10 +51,10 @@ hasEligibleAccount accountsPanelModel =
 
 
 {-| See `MessagesPage.unreadCounts`'s own doc -- this just unwraps `model.page` to get at it. The nav
-button shows the three counts in its corners: Messages top-right, Subscriptions bottom-right,
-Fulfillment bottom-left (`UI.CornerBadges.view`).
+button shows the four counts in its corners: Messages top-right, Tags bottom-right, Subscriptions bottom-left,
+Fulfillment top-left (`UI.CornerBadges.view`).
 -}
-unreadCounts : Model -> { messages : Int, subscriptions : Int, fulfillment : Int }
+unreadCounts : Model -> { messages : Int, tags : Int, subscriptions : Int, fulfillment : Int }
 unreadCounts model =
     MessagesPage.unreadCounts model.page
 
@@ -75,18 +67,12 @@ update : AccountsPanel.Model -> Msg -> Model -> ( Model, Cmd Msg, Maybe Accounts
 update accountsPanelModel msg model =
     case msg of
         ToggleOpen ->
-            if model.open then
-                ( { model | open = False }, Cmd.none, Nothing )
-
-            else
-                let
-                    ( newPage, cmd, maybeAccountsPanelMsg ) =
-                        MessagesPage.update accountsPanelModel MessagesPage.Poll model.page
-                in
-                ( { model | open = True, page = newPage }, Cmd.map PageMsg cmd, maybeAccountsPanelMsg )
+            -- Nothing to fetch on opening but threads that changed while it was closed: the streams keep `model.page` current
+            -- whether or not it is open.
+            setOpen accountsPanelModel (not model.open) model
 
         CloseMessagingPanel ->
-            ( { model | open = False }, Cmd.none, Nothing )
+            setOpen accountsPanelModel False model
 
         PageMsg subMsg ->
             let
@@ -96,23 +82,26 @@ update accountsPanelModel msg model =
             ( { model | page = newPage }, Cmd.map PageMsg cmd, maybeAccountsPanelMsg )
 
 
-{-| `MessagesPage.pushSubscription` on its own is _not_ gated behind `model.open` -- a push
-notification needs to be able to refresh this panel's own data (see `MessagesPage.PushNotificationReceived`)
-whether or not its dropdown happens to be open at the moment it arrives, so it doesn't show stale
-data for however long it stayed closed after. `timerAndAnimationSubscriptions` (the 30s poll timer,
-FLIP animations) stays gated behind `open` as before -- pointless to keep polling/animating a
-closed panel nobody's looking at.
+{-| Opens or closes the dropdown, telling the page whether it is on screen (`MessagesPage.ShownChanged`). -}
+setOpen : AccountsPanel.Model -> Bool -> Model -> ( Model, Cmd Msg, Maybe AccountsPanel.Msg )
+setOpen accountsPanelModel open model =
+    let
+        ( newPage, cmd, maybeAccountsPanelMsg ) =
+            MessagesPage.update accountsPanelModel (MessagesPage.ShownChanged open) model.page
+    in
+    ( { model | open = open, page = newPage }, Cmd.map PageMsg cmd, maybeAccountsPanelMsg )
+
+
+{-| FLIP animations only run while the dropdown is open -- pointless to animate a closed panel nobody's looking at.
+The data needs no subscription: `Shared` pushes every stream change into `model.page`.
 -}
 subscriptions : Model -> Sub Msg
 subscriptions model =
-    Sub.batch
-        [ Sub.map PageMsg MessagesPage.pushSubscription
-        , if model.open then
-            Sub.map PageMsg (MessagesPage.timerAndAnimationSubscriptions model.page)
+    if model.open then
+        Sub.map PageMsg (MessagesPage.timerAndAnimationSubscriptions model.page)
 
-          else
-            Sub.none
-        ]
+    else
+        Sub.none
 
 
 view : SharedTime.Model -> String -> AccountsPanel.Model -> Model -> Html Msg

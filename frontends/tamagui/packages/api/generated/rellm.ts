@@ -44,6 +44,7 @@ import {
 import { FederatedAccount, GetServiceVersionResponse } from "./federation";
 import { Empty } from "./google/protobuf/empty";
 import { GetGroupsRequest, GetGroupsResponse, GetMembersRequest, GetMembersResponse, Group } from "./groups";
+import { GetInboxRequest, Inbox, InboxFrame, StreamInboxRequest } from "./inbox";
 import {
   GetMarketProductsRequest,
   GetMarketProductsResponse,
@@ -584,15 +585,16 @@ export const protobufPackage = "rellm";
  *     stored), and `UpdateMarketSubscription` rejects a note that tries to change it
  *     (`fulfillment_status_is_automatic_for_this_type`). Its chat is text only.
  *
- *   There is deliberately **no per-admin read marker** - `notes_last_read` is the buyer's, and several admins share the
- *   same subscriptions - so an admin has no "unread" count. What needs an admin's attention is the number of
- *   subscriptions whose `fulfillment_status` is still `FULFILLMENT_STATUS_AWAITING_HOST_ADMIN`; that is the admin's
- *   count. Because the other types are always fulfilled, only hosting orders are ever in it.
+ *   `notes_last_read` is the buyer's marker, and several admins share the same subscriptions, so each admin has a marker of
+ *   their own (`MarketSubscription.admin_notes_last_read`, moved by `MarkFulfillmentNotesRead` with `as_host_admin`). From an
+ *   admin's side a note is *unread* if someone other than that admin wrote it and it is newer than their marker (or they
+ *   have none), and the admin's unread count is the sum over every subscription. Orders still waiting for a host admin
+ *   (`fulfillment_status` `FULFILLMENT_STATUS_AWAITING_HOST_ADMIN`, always hosting orders) are marked as such on their rows.
  *
- * So three independent counts exist side by side, and clients can show them together: unread messages,
- * the buyer's unread fulfillment notes, and (Admins only) subscriptions awaiting a host admin. The Elm client shows them in
- * that order in the corners of its Messages button (top-right, bottom-right, bottom-left), and as the Messages,
- * Subscriptions and Fulfillment tabs.
+ * So four independent counts exist side by side, and clients can show them together: unread messages, Tags awaiting
+ * the user's approval, the buyer's unread fulfillment notes, and (Admins only) unread fulfillment notes as a host admin. The Elm
+ * client shows them in the corners of its Messages button (messages top-right, pending tags bottom-right, subscription notes
+ * bottom-left, fulfillment notes top-left), and as the Messages, Tags, Subscriptions and Fulfillment tabs.
  *
  * ##### Fulfilling a Rellm hosting order
  * Fulfillment is deliberately manual: nothing in the API provisions a site. A Rellm hosting admin does it with the
@@ -1515,6 +1517,33 @@ export const RellmDefinition = {
       options: {},
     },
     /**
+     * Gets the caller's whole Inbox in one call -- Messages, Tags, their own subscriptions' chats and (Admins) every subscription's chat --
+     * for a client that wants it once; a client that wants to stay current uses [`StreamInbox`](#grpc-api-StreamInbox) instead. *Authenticated.*
+     * Parts the caller lacks permission for are simply empty (no error), so any signed-in user can call it.
+     */
+    getInbox: {
+      name: "GetInbox",
+      requestType: GetInboxRequest,
+      requestStream: false,
+      responseType: Inbox,
+      responseStream: false,
+      options: {},
+    },
+    /**
+     * The Inbox kept live: a snapshot of it, then an event whenever something in it changes, until the access token the stream was
+     * opened with expires (about 15 minutes) -- see `inbox.proto` for how a client applies frames and resumes. *Authenticated.*
+     * Server-streaming over gRPC or gRPC-Web (`fetch` streaming in a browser). Costs the server a task and a small channel per
+     * stream and nothing at the database while idle, but clients should still hold one only while the user can see it.
+     */
+    streamInbox: {
+      name: "StreamInbox",
+      requestType: StreamInboxRequest,
+      requestStream: false,
+      responseType: InboxFrame,
+      responseStream: true,
+      options: {},
+    },
+    /**
      * Registers (or re-registers) a browser's Web Push subscription for the current user, so new
      * Messages sent/delivered to them (in-app or via email) push a notification to it even while the
      * browser tab is closed. *Authenticated.* Re-registering an already-registered `endpoint` (e.g.
@@ -2164,7 +2193,8 @@ export const RellmDefinition = {
      * Marks all of a MarketSubscription's current `fulfillment_notes` read (any `PurchaseType`)
      * by stamping its details' `notes_last_read` with now. *Authenticated*, and only
      * the subscription's own buyer (`PermissionDenied` otherwise -- even an Admin, since the marker is
-     * the buyer's). Idempotent. Returns the updated subscription.
+     * the buyer's) -- or, with `as_host_admin`, any Admin, moving their own `admin_notes_last_read` instead.
+     * Idempotent. Returns the updated subscription.
      */
     markFulfillmentNotesRead: {
       name: "MarkFulfillmentNotesRead",
@@ -2604,6 +2634,22 @@ export interface RellmServiceImplementation<CallContextExt = {}> {
     context: CallContext & CallContextExt,
   ): Promise<DeepPartial<MarkMessagesReadResponse>>;
   /**
+   * Gets the caller's whole Inbox in one call -- Messages, Tags, their own subscriptions' chats and (Admins) every subscription's chat --
+   * for a client that wants it once; a client that wants to stay current uses [`StreamInbox`](#grpc-api-StreamInbox) instead. *Authenticated.*
+   * Parts the caller lacks permission for are simply empty (no error), so any signed-in user can call it.
+   */
+  getInbox(request: GetInboxRequest, context: CallContext & CallContextExt): Promise<DeepPartial<Inbox>>;
+  /**
+   * The Inbox kept live: a snapshot of it, then an event whenever something in it changes, until the access token the stream was
+   * opened with expires (about 15 minutes) -- see `inbox.proto` for how a client applies frames and resumes. *Authenticated.*
+   * Server-streaming over gRPC or gRPC-Web (`fetch` streaming in a browser). Costs the server a task and a small channel per
+   * stream and nothing at the database while idle, but clients should still hold one only while the user can see it.
+   */
+  streamInbox(
+    request: StreamInboxRequest,
+    context: CallContext & CallContextExt,
+  ): ServerStreamingMethodResult<DeepPartial<InboxFrame>>;
+  /**
    * Registers (or re-registers) a browser's Web Push subscription for the current user, so new
    * Messages sent/delivered to them (in-app or via email) push a notification to it even while the
    * browser tab is closed. *Authenticated.* Re-registering an already-registered `endpoint` (e.g.
@@ -2899,7 +2945,8 @@ export interface RellmServiceImplementation<CallContextExt = {}> {
    * Marks all of a MarketSubscription's current `fulfillment_notes` read (any `PurchaseType`)
    * by stamping its details' `notes_last_read` with now. *Authenticated*, and only
    * the subscription's own buyer (`PermissionDenied` otherwise -- even an Admin, since the marker is
-   * the buyer's). Idempotent. Returns the updated subscription.
+   * the buyer's) -- or, with `as_host_admin`, any Admin, moving their own `admin_notes_last_read` instead.
+   * Idempotent. Returns the updated subscription.
    */
   markFulfillmentNotesRead(
     request: MarkFulfillmentNotesReadRequest,
@@ -3240,6 +3287,22 @@ export interface RellmClient<CallOptionsExt = {}> {
     options?: CallOptions & CallOptionsExt,
   ): Promise<MarkMessagesReadResponse>;
   /**
+   * Gets the caller's whole Inbox in one call -- Messages, Tags, their own subscriptions' chats and (Admins) every subscription's chat --
+   * for a client that wants it once; a client that wants to stay current uses [`StreamInbox`](#grpc-api-StreamInbox) instead. *Authenticated.*
+   * Parts the caller lacks permission for are simply empty (no error), so any signed-in user can call it.
+   */
+  getInbox(request: DeepPartial<GetInboxRequest>, options?: CallOptions & CallOptionsExt): Promise<Inbox>;
+  /**
+   * The Inbox kept live: a snapshot of it, then an event whenever something in it changes, until the access token the stream was
+   * opened with expires (about 15 minutes) -- see `inbox.proto` for how a client applies frames and resumes. *Authenticated.*
+   * Server-streaming over gRPC or gRPC-Web (`fetch` streaming in a browser). Costs the server a task and a small channel per
+   * stream and nothing at the database while idle, but clients should still hold one only while the user can see it.
+   */
+  streamInbox(
+    request: DeepPartial<StreamInboxRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): AsyncIterable<InboxFrame>;
+  /**
    * Registers (or re-registers) a browser's Web Push subscription for the current user, so new
    * Messages sent/delivered to them (in-app or via email) push a notification to it even while the
    * browser tab is closed. *Authenticated.* Re-registering an already-registered `endpoint` (e.g.
@@ -3535,7 +3598,8 @@ export interface RellmClient<CallOptionsExt = {}> {
    * Marks all of a MarketSubscription's current `fulfillment_notes` read (any `PurchaseType`)
    * by stamping its details' `notes_last_read` with now. *Authenticated*, and only
    * the subscription's own buyer (`PermissionDenied` otherwise -- even an Admin, since the marker is
-   * the buyer's). Idempotent. Returns the updated subscription.
+   * the buyer's) -- or, with `as_host_admin`, any Admin, moving their own `admin_notes_last_read` instead.
+   * Idempotent. Returns the updated subscription.
    */
   markFulfillmentNotesRead(
     request: DeepPartial<MarkFulfillmentNotesReadRequest>,

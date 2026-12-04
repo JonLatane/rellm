@@ -12,7 +12,7 @@ use std::time::SystemTime;
 
 use tonic::Status;
 
-use super::{
+use super::{ToDbId, 
     ToProtoAuthor, ToProtoId, ToProtoPurchasePeriod, ToProtoPurchaseType, ToProtoTime, ToStringPurchaseType,
 };
 use crate::db_connection::PgPooledConnection;
@@ -164,6 +164,8 @@ impl ToProtoMarshalableMarketSubscription for MarshalableMarketSubscription {
             renews_at: subscription.renews_at.map(|t| t.to_proto()),
             canceled_at: subscription.canceled_at.map(|t| t.to_proto()),
             service_terminated_at: subscription.service_terminated_at.map(|t| t.to_proto()),
+            // Only an admin listing sets it -- see `attach_admin_read_markers`.
+            admin_notes_last_read: None,
         }
     }
 }
@@ -224,6 +226,26 @@ pub fn build_fulfillment_subscriptions(conn: &mut PgPooledConnection) -> Result<
 pub fn build_all_subscriptions(conn: &mut PgPooledConnection) -> Result<Vec<MarketSubscription>, Status> {
     let subscriptions = models::get_all_market_subscriptions(conn)?;
     build_subscriptions_oldest_first(subscriptions, conn)
+}
+
+/// Sets `admin_notes_last_read` on `subscriptions` to `admin_id`'s own read marker for each (see
+/// `MarketSubscription.admin_notes_last_read`) -- for the admin listings only; everyone else's subscriptions leave it unset.
+pub fn attach_admin_read_markers(
+    subscriptions: &mut [MarketSubscription],
+    admin_id: i64,
+    conn: &mut PgPooledConnection,
+) -> Result<(), Status> {
+    let ids: Vec<i64> = subscriptions.iter().filter_map(|s| s.id.to_db_id().ok()).collect();
+    let markers = models::get_fulfillment_admin_reads(admin_id, &ids, conn)?;
+    for subscription in subscriptions.iter_mut() {
+        subscription.admin_notes_last_read = subscription
+            .id
+            .to_db_id()
+            .ok()
+            .and_then(|id| markers.get(&id))
+            .map(|read_at| read_at.to_proto());
+    }
+    Ok(())
 }
 
 fn build_subscriptions_oldest_first(

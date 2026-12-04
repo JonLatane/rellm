@@ -14,7 +14,7 @@ import 'dart:core' as $core;
 import 'package:fixnum/fixnum.dart' as $fixnum;
 import 'package:protobuf/protobuf.dart' as $pb;
 
-import 'google/protobuf/timestamp.pb.dart' as $14;
+import 'google/protobuf/timestamp.pb.dart' as $15;
 import 'media.pb.dart' as $5;
 import 'users.pb.dart' as $4;
 
@@ -49,7 +49,7 @@ class CreateAccountRequest extends $pb.GeneratedMessage {
     $core.String? password,
     $4.ContactMethod? email,
     $4.ContactMethod? phone,
-    $14.Timestamp? expiresAt,
+    $15.Timestamp? expiresAt,
     $core.String? deviceName,
     $core.String? phoneVerificationCode,
     $core.String? emailVerificationCode,
@@ -90,7 +90,7 @@ class CreateAccountRequest extends $pb.GeneratedMessage {
     ..aOS(2, _omitFieldNames ? '' : 'password')
     ..aOM<$4.ContactMethod>(3, _omitFieldNames ? '' : 'email', subBuilder: $4.ContactMethod.create)
     ..aOM<$4.ContactMethod>(4, _omitFieldNames ? '' : 'phone', subBuilder: $4.ContactMethod.create)
-    ..aOM<$14.Timestamp>(5, _omitFieldNames ? '' : 'expiresAt', subBuilder: $14.Timestamp.create)
+    ..aOM<$15.Timestamp>(5, _omitFieldNames ? '' : 'expiresAt', subBuilder: $15.Timestamp.create)
     ..aOS(6, _omitFieldNames ? '' : 'deviceName')
     ..aOS(7, _omitFieldNames ? '' : 'phoneVerificationCode')
     ..aOS(8, _omitFieldNames ? '' : 'emailVerificationCode')
@@ -165,15 +165,15 @@ class CreateAccountRequest extends $pb.GeneratedMessage {
 
   /// Request an expiration time for the Auth Token returned. By default it will not expire.
   @$pb.TagNumber(5)
-  $14.Timestamp get expiresAt => $_getN(4);
+  $15.Timestamp get expiresAt => $_getN(4);
   @$pb.TagNumber(5)
-  set expiresAt($14.Timestamp v) { setField(5, v); }
+  set expiresAt($15.Timestamp v) { setField(5, v); }
   @$pb.TagNumber(5)
   $core.bool hasExpiresAt() => $_has(4);
   @$pb.TagNumber(5)
   void clearExpiresAt() => clearField(5);
   @$pb.TagNumber(5)
-  $14.Timestamp ensureExpiresAt() => $_ensure(4);
+  $15.Timestamp ensureExpiresAt() => $_ensure(4);
 
   /// The name of the device being used to create the account, shown in the user's list of sessions
   /// (`GetCurrentUserRefreshTokens`) and renameable there (`UpdateRefreshToken`). See `RefreshTokenMetadata.device_name` for
@@ -334,7 +334,7 @@ class UsernamePasswordLoginRequest extends $pb.GeneratedMessage {
   factory UsernamePasswordLoginRequest({
     $core.String? username,
     $core.String? password,
-    $14.Timestamp? expiresAt,
+    $15.Timestamp? expiresAt,
     $core.String? deviceName,
     $core.String? userId,
   }) {
@@ -363,7 +363,7 @@ class UsernamePasswordLoginRequest extends $pb.GeneratedMessage {
   static final $pb.BuilderInfo _i = $pb.BuilderInfo(_omitMessageNames ? '' : 'UsernamePasswordLoginRequest', package: const $pb.PackageName(_omitMessageNames ? '' : 'rellm'), createEmptyInstance: create)
     ..aOS(1, _omitFieldNames ? '' : 'username')
     ..aOS(2, _omitFieldNames ? '' : 'password')
-    ..aOM<$14.Timestamp>(3, _omitFieldNames ? '' : 'expiresAt', subBuilder: $14.Timestamp.create)
+    ..aOM<$15.Timestamp>(3, _omitFieldNames ? '' : 'expiresAt', subBuilder: $15.Timestamp.create)
     ..aOS(4, _omitFieldNames ? '' : 'deviceName')
     ..aOS(5, _omitFieldNames ? '' : 'userId')
     ..hasRequiredFields = false
@@ -412,15 +412,15 @@ class UsernamePasswordLoginRequest extends $pb.GeneratedMessage {
 
   /// Request an expiration time for the Auth Token returned. By default it will not expire.
   @$pb.TagNumber(3)
-  $14.Timestamp get expiresAt => $_getN(2);
+  $15.Timestamp get expiresAt => $_getN(2);
   @$pb.TagNumber(3)
-  set expiresAt($14.Timestamp v) { setField(3, v); }
+  set expiresAt($15.Timestamp v) { setField(3, v); }
   @$pb.TagNumber(3)
   $core.bool hasExpiresAt() => $_has(2);
   @$pb.TagNumber(3)
   void clearExpiresAt() => clearField(3);
   @$pb.TagNumber(3)
-  $14.Timestamp ensureExpiresAt() => $_ensure(2);
+  $15.Timestamp ensureExpiresAt() => $_ensure(2);
 
   /// The name of the device being used to login, shown in the user's list of sessions (`GetCurrentUserRefreshTokens`) and
   /// renameable there (`UpdateRefreshToken`). See `RefreshTokenMetadata.device_name` for the rules; if unset, the server
@@ -451,7 +451,7 @@ class SMSLoginRequest extends $pb.GeneratedMessage {
   factory SMSLoginRequest({
     $core.String? phoneNumber,
     $core.String? code,
-    $14.Timestamp? expiresAt,
+    $15.Timestamp? expiresAt,
     $core.String? deviceName,
     $core.String? userId,
     $core.bool? consentToContact,
@@ -484,7 +484,7 @@ class SMSLoginRequest extends $pb.GeneratedMessage {
   static final $pb.BuilderInfo _i = $pb.BuilderInfo(_omitMessageNames ? '' : 'SMSLoginRequest', package: const $pb.PackageName(_omitMessageNames ? '' : 'rellm'), createEmptyInstance: create)
     ..aOS(1, _omitFieldNames ? '' : 'phoneNumber')
     ..aOS(2, _omitFieldNames ? '' : 'code')
-    ..aOM<$14.Timestamp>(3, _omitFieldNames ? '' : 'expiresAt', subBuilder: $14.Timestamp.create)
+    ..aOM<$15.Timestamp>(3, _omitFieldNames ? '' : 'expiresAt', subBuilder: $15.Timestamp.create)
     ..aOS(4, _omitFieldNames ? '' : 'deviceName')
     ..aOS(5, _omitFieldNames ? '' : 'userId')
     ..aOB(6, _omitFieldNames ? '' : 'consentToContact')
@@ -535,15 +535,15 @@ class SMSLoginRequest extends $pb.GeneratedMessage {
 
   /// Request an expiration time for the Auth Token returned. By default it will not expire.
   @$pb.TagNumber(3)
-  $14.Timestamp get expiresAt => $_getN(2);
+  $15.Timestamp get expiresAt => $_getN(2);
   @$pb.TagNumber(3)
-  set expiresAt($14.Timestamp v) { setField(3, v); }
+  set expiresAt($15.Timestamp v) { setField(3, v); }
   @$pb.TagNumber(3)
   $core.bool hasExpiresAt() => $_has(2);
   @$pb.TagNumber(3)
   void clearExpiresAt() => clearField(3);
   @$pb.TagNumber(3)
-  $14.Timestamp ensureExpiresAt() => $_ensure(2);
+  $15.Timestamp ensureExpiresAt() => $_ensure(2);
 
   /// The name of the device being used to login, shown in the user's list of sessions (`GetCurrentUserRefreshTokens`) and
   /// renameable there (`UpdateRefreshToken`). See `RefreshTokenMetadata.device_name` for the rules; if unset, the server
@@ -593,7 +593,7 @@ class EmailLoginRequest extends $pb.GeneratedMessage {
   factory EmailLoginRequest({
     $core.String? email,
     $core.String? code,
-    $14.Timestamp? expiresAt,
+    $15.Timestamp? expiresAt,
     $core.String? deviceName,
     $core.String? userId,
     $core.bool? consentToContact,
@@ -626,7 +626,7 @@ class EmailLoginRequest extends $pb.GeneratedMessage {
   static final $pb.BuilderInfo _i = $pb.BuilderInfo(_omitMessageNames ? '' : 'EmailLoginRequest', package: const $pb.PackageName(_omitMessageNames ? '' : 'rellm'), createEmptyInstance: create)
     ..aOS(1, _omitFieldNames ? '' : 'email')
     ..aOS(2, _omitFieldNames ? '' : 'code')
-    ..aOM<$14.Timestamp>(3, _omitFieldNames ? '' : 'expiresAt', subBuilder: $14.Timestamp.create)
+    ..aOM<$15.Timestamp>(3, _omitFieldNames ? '' : 'expiresAt', subBuilder: $15.Timestamp.create)
     ..aOS(4, _omitFieldNames ? '' : 'deviceName')
     ..aOS(5, _omitFieldNames ? '' : 'userId')
     ..aOB(6, _omitFieldNames ? '' : 'consentToContact')
@@ -677,15 +677,15 @@ class EmailLoginRequest extends $pb.GeneratedMessage {
 
   /// Request an expiration time for the Auth Token returned. By default it will not expire.
   @$pb.TagNumber(3)
-  $14.Timestamp get expiresAt => $_getN(2);
+  $15.Timestamp get expiresAt => $_getN(2);
   @$pb.TagNumber(3)
-  set expiresAt($14.Timestamp v) { setField(3, v); }
+  set expiresAt($15.Timestamp v) { setField(3, v); }
   @$pb.TagNumber(3)
   $core.bool hasExpiresAt() => $_has(2);
   @$pb.TagNumber(3)
   void clearExpiresAt() => clearField(3);
   @$pb.TagNumber(3)
-  $14.Timestamp ensureExpiresAt() => $_ensure(2);
+  $15.Timestamp ensureExpiresAt() => $_ensure(2);
 
   /// The name of the device being used to login, shown in the user's list of sessions (`GetCurrentUserRefreshTokens`) and
   /// renameable there (`UpdateRefreshToken`). See `RefreshTokenMetadata.device_name` for the rules; if unset, the server
@@ -740,7 +740,7 @@ class EmailLoginRequest extends $pb.GeneratedMessage {
 ///  Note that refresh tokens
 class CreateThirdPartyRefreshTokenRequest extends $pb.GeneratedMessage {
   factory CreateThirdPartyRefreshTokenRequest({
-    $14.Timestamp? expiresAt,
+    $15.Timestamp? expiresAt,
     $core.String? userId,
     $core.String? deviceName,
   }) {
@@ -761,7 +761,7 @@ class CreateThirdPartyRefreshTokenRequest extends $pb.GeneratedMessage {
   factory CreateThirdPartyRefreshTokenRequest.fromJson($core.String i, [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) => create()..mergeFromJson(i, r);
 
   static final $pb.BuilderInfo _i = $pb.BuilderInfo(_omitMessageNames ? '' : 'CreateThirdPartyRefreshTokenRequest', package: const $pb.PackageName(_omitMessageNames ? '' : 'rellm'), createEmptyInstance: create)
-    ..aOM<$14.Timestamp>(2, _omitFieldNames ? '' : 'expiresAt', subBuilder: $14.Timestamp.create)
+    ..aOM<$15.Timestamp>(2, _omitFieldNames ? '' : 'expiresAt', subBuilder: $15.Timestamp.create)
     ..aOS(3, _omitFieldNames ? '' : 'userId')
     ..aOS(4, _omitFieldNames ? '' : 'deviceName')
     ..hasRequiredFields = false
@@ -790,15 +790,15 @@ class CreateThirdPartyRefreshTokenRequest extends $pb.GeneratedMessage {
 
   /// The third-party refresh token's expiration time.
   @$pb.TagNumber(2)
-  $14.Timestamp get expiresAt => $_getN(0);
+  $15.Timestamp get expiresAt => $_getN(0);
   @$pb.TagNumber(2)
-  set expiresAt($14.Timestamp v) { setField(2, v); }
+  set expiresAt($15.Timestamp v) { setField(2, v); }
   @$pb.TagNumber(2)
   $core.bool hasExpiresAt() => $_has(0);
   @$pb.TagNumber(2)
   void clearExpiresAt() => clearField(2);
   @$pb.TagNumber(2)
-  $14.Timestamp ensureExpiresAt() => $_ensure(0);
+  $15.Timestamp ensureExpiresAt() => $_ensure(0);
 
   /// The third-party refresh token's user ID.
   @$pb.TagNumber(3)
@@ -935,8 +935,8 @@ class RefreshTokenResponse extends $pb.GeneratedMessage {
 class VerificationChallenge extends $pb.GeneratedMessage {
   factory VerificationChallenge({
     $core.Iterable<$core.String>? sentTo,
-    $14.Timestamp? expiresAt,
-    $14.Timestamp? resendAvailableAt,
+    $15.Timestamp? expiresAt,
+    $15.Timestamp? resendAvailableAt,
   }) {
     final $result = create();
     if (sentTo != null) {
@@ -956,8 +956,8 @@ class VerificationChallenge extends $pb.GeneratedMessage {
 
   static final $pb.BuilderInfo _i = $pb.BuilderInfo(_omitMessageNames ? '' : 'VerificationChallenge', package: const $pb.PackageName(_omitMessageNames ? '' : 'rellm'), createEmptyInstance: create)
     ..pPS(1, _omitFieldNames ? '' : 'sentTo')
-    ..aOM<$14.Timestamp>(2, _omitFieldNames ? '' : 'expiresAt', subBuilder: $14.Timestamp.create)
-    ..aOM<$14.Timestamp>(3, _omitFieldNames ? '' : 'resendAvailableAt', subBuilder: $14.Timestamp.create)
+    ..aOM<$15.Timestamp>(2, _omitFieldNames ? '' : 'expiresAt', subBuilder: $15.Timestamp.create)
+    ..aOM<$15.Timestamp>(3, _omitFieldNames ? '' : 'resendAvailableAt', subBuilder: $15.Timestamp.create)
     ..hasRequiredFields = false
   ;
 
@@ -990,34 +990,34 @@ class VerificationChallenge extends $pb.GeneratedMessage {
 
   /// When the code(s) expire (10 minutes after being sent).
   @$pb.TagNumber(2)
-  $14.Timestamp get expiresAt => $_getN(1);
+  $15.Timestamp get expiresAt => $_getN(1);
   @$pb.TagNumber(2)
-  set expiresAt($14.Timestamp v) { setField(2, v); }
+  set expiresAt($15.Timestamp v) { setField(2, v); }
   @$pb.TagNumber(2)
   $core.bool hasExpiresAt() => $_has(1);
   @$pb.TagNumber(2)
   void clearExpiresAt() => clearField(2);
   @$pb.TagNumber(2)
-  $14.Timestamp ensureExpiresAt() => $_ensure(1);
+  $15.Timestamp ensureExpiresAt() => $_ensure(1);
 
   /// The earliest a new code can be requested for the same contact method.
   @$pb.TagNumber(3)
-  $14.Timestamp get resendAvailableAt => $_getN(2);
+  $15.Timestamp get resendAvailableAt => $_getN(2);
   @$pb.TagNumber(3)
-  set resendAvailableAt($14.Timestamp v) { setField(3, v); }
+  set resendAvailableAt($15.Timestamp v) { setField(3, v); }
   @$pb.TagNumber(3)
   $core.bool hasResendAvailableAt() => $_has(2);
   @$pb.TagNumber(3)
   void clearResendAvailableAt() => clearField(3);
   @$pb.TagNumber(3)
-  $14.Timestamp ensureResendAvailableAt() => $_ensure(2);
+  $15.Timestamp ensureResendAvailableAt() => $_ensure(2);
 }
 
 /// Generic type for refresh and access tokens.
 class ExpirableToken extends $pb.GeneratedMessage {
   factory ExpirableToken({
     $core.String? token,
-    $14.Timestamp? expiresAt,
+    $15.Timestamp? expiresAt,
   }) {
     final $result = create();
     if (token != null) {
@@ -1034,7 +1034,7 @@ class ExpirableToken extends $pb.GeneratedMessage {
 
   static final $pb.BuilderInfo _i = $pb.BuilderInfo(_omitMessageNames ? '' : 'ExpirableToken', package: const $pb.PackageName(_omitMessageNames ? '' : 'rellm'), createEmptyInstance: create)
     ..aOS(1, _omitFieldNames ? '' : 'token')
-    ..aOM<$14.Timestamp>(2, _omitFieldNames ? '' : 'expiresAt', subBuilder: $14.Timestamp.create)
+    ..aOM<$15.Timestamp>(2, _omitFieldNames ? '' : 'expiresAt', subBuilder: $15.Timestamp.create)
     ..hasRequiredFields = false
   ;
 
@@ -1071,22 +1071,22 @@ class ExpirableToken extends $pb.GeneratedMessage {
 
   /// Optional expiration time for the token. If not set, the token will not expire.
   @$pb.TagNumber(2)
-  $14.Timestamp get expiresAt => $_getN(1);
+  $15.Timestamp get expiresAt => $_getN(1);
   @$pb.TagNumber(2)
-  set expiresAt($14.Timestamp v) { setField(2, v); }
+  set expiresAt($15.Timestamp v) { setField(2, v); }
   @$pb.TagNumber(2)
   $core.bool hasExpiresAt() => $_has(1);
   @$pb.TagNumber(2)
   void clearExpiresAt() => clearField(2);
   @$pb.TagNumber(2)
-  $14.Timestamp ensureExpiresAt() => $_ensure(1);
+  $15.Timestamp ensureExpiresAt() => $_ensure(1);
 }
 
 /// Request for a new access token using a refresh token.
 class AccessTokenRequest extends $pb.GeneratedMessage {
   factory AccessTokenRequest({
     $core.String? refreshToken,
-    $14.Timestamp? expiresAt,
+    $15.Timestamp? expiresAt,
     $core.String? deviceName,
   }) {
     final $result = create();
@@ -1107,7 +1107,7 @@ class AccessTokenRequest extends $pb.GeneratedMessage {
 
   static final $pb.BuilderInfo _i = $pb.BuilderInfo(_omitMessageNames ? '' : 'AccessTokenRequest', package: const $pb.PackageName(_omitMessageNames ? '' : 'rellm'), createEmptyInstance: create)
     ..aOS(1, _omitFieldNames ? '' : 'refreshToken')
-    ..aOM<$14.Timestamp>(2, _omitFieldNames ? '' : 'expiresAt', subBuilder: $14.Timestamp.create)
+    ..aOM<$15.Timestamp>(2, _omitFieldNames ? '' : 'expiresAt', subBuilder: $15.Timestamp.create)
     ..aOS(3, _omitFieldNames ? '' : 'deviceName')
     ..hasRequiredFields = false
   ;
@@ -1145,15 +1145,15 @@ class AccessTokenRequest extends $pb.GeneratedMessage {
 
   /// Optional *requested* expiration time for the token. Server may ignore this.
   @$pb.TagNumber(2)
-  $14.Timestamp get expiresAt => $_getN(1);
+  $15.Timestamp get expiresAt => $_getN(1);
   @$pb.TagNumber(2)
-  set expiresAt($14.Timestamp v) { setField(2, v); }
+  set expiresAt($15.Timestamp v) { setField(2, v); }
   @$pb.TagNumber(2)
   $core.bool hasExpiresAt() => $_has(1);
   @$pb.TagNumber(2)
   void clearExpiresAt() => clearField(2);
   @$pb.TagNumber(2)
-  $14.Timestamp ensureExpiresAt() => $_ensure(1);
+  $15.Timestamp ensureExpiresAt() => $_ensure(1);
 
   /// The name of the device now using this refresh token, so the session's name follows its device (e.g. a browser or OS that has
   /// updated): recorded, replacing the session's current `RefreshTokenMetadata.device_name`, unless the user has renamed the session
@@ -1400,12 +1400,12 @@ class UserRefreshTokensResponse extends $pb.GeneratedMessage {
 class RefreshTokenMetadata extends $pb.GeneratedMessage {
   factory RefreshTokenMetadata({
     $fixnum.Int64? id,
-    $14.Timestamp? expiresAt,
+    $15.Timestamp? expiresAt,
     $core.String? deviceName,
     $core.bool? isThisDevice,
     $core.bool? thirdParty,
-    $14.Timestamp? createdAt,
-    $14.Timestamp? lastActiveAt,
+    $15.Timestamp? createdAt,
+    $15.Timestamp? lastActiveAt,
   }) {
     final $result = create();
     if (id != null) {
@@ -1437,12 +1437,12 @@ class RefreshTokenMetadata extends $pb.GeneratedMessage {
 
   static final $pb.BuilderInfo _i = $pb.BuilderInfo(_omitMessageNames ? '' : 'RefreshTokenMetadata', package: const $pb.PackageName(_omitMessageNames ? '' : 'rellm'), createEmptyInstance: create)
     ..a<$fixnum.Int64>(1, _omitFieldNames ? '' : 'id', $pb.PbFieldType.OU6, defaultOrMaker: $fixnum.Int64.ZERO)
-    ..aOM<$14.Timestamp>(2, _omitFieldNames ? '' : 'expiresAt', subBuilder: $14.Timestamp.create)
+    ..aOM<$15.Timestamp>(2, _omitFieldNames ? '' : 'expiresAt', subBuilder: $15.Timestamp.create)
     ..aOS(3, _omitFieldNames ? '' : 'deviceName')
     ..aOB(4, _omitFieldNames ? '' : 'isThisDevice')
     ..aOB(5, _omitFieldNames ? '' : 'thirdParty')
-    ..aOM<$14.Timestamp>(6, _omitFieldNames ? '' : 'createdAt', subBuilder: $14.Timestamp.create)
-    ..aOM<$14.Timestamp>(7, _omitFieldNames ? '' : 'lastActiveAt', subBuilder: $14.Timestamp.create)
+    ..aOM<$15.Timestamp>(6, _omitFieldNames ? '' : 'createdAt', subBuilder: $15.Timestamp.create)
+    ..aOM<$15.Timestamp>(7, _omitFieldNames ? '' : 'lastActiveAt', subBuilder: $15.Timestamp.create)
     ..hasRequiredFields = false
   ;
 
@@ -1479,15 +1479,15 @@ class RefreshTokenMetadata extends $pb.GeneratedMessage {
 
   /// Expiration date of the refresh token.
   @$pb.TagNumber(2)
-  $14.Timestamp get expiresAt => $_getN(1);
+  $15.Timestamp get expiresAt => $_getN(1);
   @$pb.TagNumber(2)
-  set expiresAt($14.Timestamp v) { setField(2, v); }
+  set expiresAt($15.Timestamp v) { setField(2, v); }
   @$pb.TagNumber(2)
   $core.bool hasExpiresAt() => $_has(1);
   @$pb.TagNumber(2)
   void clearExpiresAt() => clearField(2);
   @$pb.TagNumber(2)
-  $14.Timestamp ensureExpiresAt() => $_ensure(1);
+  $15.Timestamp ensureExpiresAt() => $_ensure(1);
 
   /// The device name the refresh token is on. Set when signing in (`device_name` on `CreateAccountRequest`/the login
   /// requests, or else derived from the request's `User-Agent`), kept current by `AccessToken` (which takes a `device_name` too)
@@ -1525,29 +1525,29 @@ class RefreshTokenMetadata extends $pb.GeneratedMessage {
 
   /// When the refresh token was created, i.e. when this device signed in.
   @$pb.TagNumber(6)
-  $14.Timestamp get createdAt => $_getN(5);
+  $15.Timestamp get createdAt => $_getN(5);
   @$pb.TagNumber(6)
-  set createdAt($14.Timestamp v) { setField(6, v); }
+  set createdAt($15.Timestamp v) { setField(6, v); }
   @$pb.TagNumber(6)
   $core.bool hasCreatedAt() => $_has(5);
   @$pb.TagNumber(6)
   void clearCreatedAt() => clearField(6);
   @$pb.TagNumber(6)
-  $14.Timestamp ensureCreatedAt() => $_ensure(5);
+  $15.Timestamp ensureCreatedAt() => $_ensure(5);
 
   /// When the session was last active: the last time an access token was minted from its refresh token (a signed-in client does
   /// so whenever its short-lived access token runs out, so this is accurate to roughly the access token's own lifetime, 15
   /// minutes). Equals `created_at` for a session that has only ever had its sign-in's access token.
   @$pb.TagNumber(7)
-  $14.Timestamp get lastActiveAt => $_getN(6);
+  $15.Timestamp get lastActiveAt => $_getN(6);
   @$pb.TagNumber(7)
-  set lastActiveAt($14.Timestamp v) { setField(7, v); }
+  set lastActiveAt($15.Timestamp v) { setField(7, v); }
   @$pb.TagNumber(7)
   $core.bool hasLastActiveAt() => $_has(6);
   @$pb.TagNumber(7)
   void clearLastActiveAt() => clearField(7);
   @$pb.TagNumber(7)
-  $14.Timestamp ensureLastActiveAt() => $_ensure(6);
+  $15.Timestamp ensureLastActiveAt() => $_ensure(6);
 }
 
 /// Request to sign out of one session, or of every other one.
@@ -1744,7 +1744,7 @@ class GetAccountSessionsRequest extends $pb.GeneratedMessage {
 class AccountSessions extends $pb.GeneratedMessage {
   factory AccountSessions({
     $5.Author? user,
-    $14.Timestamp? lastActiveAt,
+    $15.Timestamp? lastActiveAt,
     $core.Iterable<RefreshTokenMetadata>? sessions,
   }) {
     final $result = create();
@@ -1765,7 +1765,7 @@ class AccountSessions extends $pb.GeneratedMessage {
 
   static final $pb.BuilderInfo _i = $pb.BuilderInfo(_omitMessageNames ? '' : 'AccountSessions', package: const $pb.PackageName(_omitMessageNames ? '' : 'rellm'), createEmptyInstance: create)
     ..aOM<$5.Author>(1, _omitFieldNames ? '' : 'user', subBuilder: $5.Author.create)
-    ..aOM<$14.Timestamp>(2, _omitFieldNames ? '' : 'lastActiveAt', subBuilder: $14.Timestamp.create)
+    ..aOM<$15.Timestamp>(2, _omitFieldNames ? '' : 'lastActiveAt', subBuilder: $15.Timestamp.create)
     ..pc<RefreshTokenMetadata>(3, _omitFieldNames ? '' : 'sessions', $pb.PbFieldType.PM, subBuilder: RefreshTokenMetadata.create)
     ..hasRequiredFields = false
   ;
@@ -1805,15 +1805,15 @@ class AccountSessions extends $pb.GeneratedMessage {
 
   /// When the account was last active: the latest `last_active_at` of its sessions.
   @$pb.TagNumber(2)
-  $14.Timestamp get lastActiveAt => $_getN(1);
+  $15.Timestamp get lastActiveAt => $_getN(1);
   @$pb.TagNumber(2)
-  set lastActiveAt($14.Timestamp v) { setField(2, v); }
+  set lastActiveAt($15.Timestamp v) { setField(2, v); }
   @$pb.TagNumber(2)
   $core.bool hasLastActiveAt() => $_has(1);
   @$pb.TagNumber(2)
   void clearLastActiveAt() => clearField(2);
   @$pb.TagNumber(2)
-  $14.Timestamp ensureLastActiveAt() => $_ensure(1);
+  $15.Timestamp ensureLastActiveAt() => $_ensure(1);
 
   /// The account's sessions (unexpired refresh tokens, without the tokens themselves), most recently active first.
   /// `is_this_device` marks the caller's own session when the account is theirs.

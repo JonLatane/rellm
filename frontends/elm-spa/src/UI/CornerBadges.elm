@@ -35,8 +35,8 @@ holds its place, so a given kind of count always lands in the same corner.
 
   - Starred: top-right is the stars in this browser, bottom-right the server-side stars (when any) -- the
     same two numbers as the panel's Browser and Server tabs.
-  - Messages: top-right is unread Messages, bottom-right unread Subscriptions notes, bottom-left
-    Fulfillment orders awaiting a host admin (server admins).
+  - Messages: top-right is unread Messages, bottom-right pending Tags, bottom-left unread notes on the
+    user's Subscriptions, top-left unread Fulfillment notes (server admins). One spinner, on the top-right.
 
 Each `Badge` has its `count` (`Nothing` hides it), `more` (the real total is higher than `count`, shown as
 "40+" -- for a list that is only loaded up to a cap) and `spinner`: `Nothing` for a badge with no spinner,

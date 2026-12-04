@@ -2,12 +2,10 @@ module Components.Pages.MessagesPage exposing
     ( Model
     , Msg(..)
     , PageContext
-    , empty
+    , hidden
     , init
     , selectSubscriptionThread
     , unreadCounts
-    , refreshing
-    , pushSubscription
     , subscriptions
     , timerAndAnimationSubscriptions
     , update
@@ -47,14 +45,15 @@ import Html.Attributes exposing (class, href, id, title)
 import Html.Events exposing (onClick, onInput, preventDefaultOn)
 import Html.Keyed
 import Json.Decode as Decode
-import Ports
 import Process
 import Proto.Rellm exposing (Author, Message, defaultMessageRead)
 import Proto.Rellm.MessageListingType exposing (MessageListingType(..))
+import Proto.Rellm.Permission exposing (Permission(..))
 import Set exposing (Set)
 import Shared.AccountsPanel as AccountsPanel
 import Shared.AccountsPanel.RellmAccounts as RellmAccounts exposing (RellmAccount)
 import Shared.AccountsPanel.RellmServers as RellmServers exposing (RellmServer)
+import Shared.Inbox as Inbox
 import Shared.Time as SharedTime
 import Task
 import Time
@@ -165,18 +164,26 @@ type alias Model =
     -- `syncDetailThreadAnimations`.
     , detailThreadAnimations : Dict String MessageAnimation
 
-    -- One debounce generation counter per host (see `SearchDebounceElapsed`'s own generation
-    -- pattern, which this mirrors) -- `PushNotificationReceived` bumps the entry for whichever
-    -- host a push notification just named, `PushRefreshDebounceElapsed` only actually refetches
-    -- that host if its generation still matches (i.e. no *newer* push for the same host arrived
-    -- during the debounce window). Per-host, not one global counter, so a burst of pushes for
-    -- host A doesn't delay an already-in-flight refresh for host B.
-    , pushRefreshGenerations : Dict String Int
+    -- What the accounts' `StreamInbox` streams last delivered (`Shared.Inbox`; `Shared` hands every change to both
+    -- instances of this `Model`). The Messages listing, the Tags tab and both subscription tabs are all derived from
+    -- it (`syncFromInbox`), so nothing here fetches or polls; only a thread's own messages (`expandedGroups`) and a
+    -- text search are asked for with RPCs.
+    , inbox : Inbox.Model
 
-    -- How many message listing fetches are in flight per host (first load or an in-place refetch,
-    -- which leaves `status` alone) -- a count, so an older response finishing can't end the spinner
-    -- while a newer request is still running. See `refreshing`.
-    , listingsInFlight : Dict String Int
+    -- What `AccountsChanged` last synced against (`accountsSignature`), so the many `AccountsPanel` messages that
+    -- change nothing relevant (typing in a login form) cost nothing here.
+    , accountsSignature : List AccountSignature
+
+    -- Expanded threads whose messages changed in the stream (a reply landed, one was read elsewhere): refetched once
+    -- `InboxRefreshElapsed` fires with the generation current when the last change came in -- a burst of events (marking
+    -- a whole thread read sends one per message) costs one refetch, not one each.
+    , staleGroups : Set String
+    , inboxRefreshGeneration : Int
+
+    -- Whether anyone can see this page: always for the routed page, only while the dropdown is open for the embedded panel
+    -- (`ShownChanged`). A stale thread is refetched -- and, in the panel, marked read by `GotGroupMessages` -- only while it is
+    -- on screen (shown, and inline-open or the selected group); a hidden one stays stale until it is opened or shown again.
+    , shown : Bool
 
     -- The three tabs (`tabsView`): Messages (everything this page always was), Subscriptions (the
     -- user's own `MarketSubscription`s, of any type, with their fulfillment chats) and Fulfillment
@@ -186,8 +193,8 @@ type alias Model =
     , fulfillment : Fulfillment.Model
 
     -- The Tags tab (`Components.TagApprovals`): posts/events the user is tagged in, to approve or decline, and the
-    -- "friends can tag me without approval" setting. It's the fourth tab, so the tab bar scrolls sideways on narrow
-    -- screens (messages.css).
+    -- "friends can tag me without approval" setting. It's the second tab (Messages, Tags, Subscriptions, Fulfillment), and with all four
+    -- showing the tab bar scrolls sideways on narrow screens (messages.css).
     , tags : TagApprovals.Model
 
     -- The open Fulfillment thread's `Fulfillment.threadKey`, if any.
@@ -197,9 +204,9 @@ type alias Model =
 
 type Tab
     = MessagesTab
+    | TagsTab
     | SubscriptionsTab
     | FulfillmentTab
-    | TagsTab
 
 
 {-| Where a group/message row navigates/pushes state to (`Just` -- the real
@@ -306,20 +313,16 @@ type alias ExpandedGroup =
 
 type Msg
     = GotServerMessages String (Result Grpc.Error ( Maybe AccountsPanel.Msg, Proto.Rellm.GetMessagesResponse ))
-    | Poll
-      -- Unconditionally refetches *every* `eligibleEntries` server's outer
-      -- listing, unlike `Poll` (via `fetchNewServers`), which only fetches
-      -- servers that are newly eligible or whose account/listingType just
-      -- changed -- deliberately conservative there, so idle browsing/the
-      -- 30s timer doesn't keep re-fetching (and reordering/re-animating) a
-      -- listing that's already loaded and hasn't been told anything
-      -- changed. `ForceRefresh` is for exactly the opposite case: something
-      -- *did* just change server-side that this `Model` has no way to have
-      -- noticed on its own -- a message was just sent (`Pages.Messages`'
-      -- own `SendNewMessage` success) or marked read/unread (`GotMarkReadResult`)
-      -- from *this page's own or the embedded panel's* `MessagesPage.Model`
-      -- -- see both call sites' own doc comments.
-    | ForceRefresh
+      -- The streams delivered a change (`Shared.InboxStreams`; `Shared` sends it to the nav panel's instance, and
+      -- `Pages.Messages` to the routed page's): re-derives every list from the new `Shared.Inbox.Model`
+      -- (`syncFromInbox`) and refetches whichever expanded threads it touched, once things settle.
+    | InboxChanged Inbox.Model
+      -- The signed-in accounts changed (one signed in, switched, enabled or disabled, a server connected): same as
+      -- `InboxChanged`, plus re-asking for threads fetched as an account that's no longer the current one and for
+      -- ones that never finished because their server wasn't connected yet.
+    | AccountsChanged Inbox.Model
+    | InboxRefreshElapsed Int
+    | ShownChanged Bool
     | Animate Animation.Msg
     | RemoveSidebarRow String
     | ToggleExpand Messages.ConversationSummary
@@ -494,8 +497,8 @@ type Msg
       -- page only (same reasoning as `ReplyClicked`/`ComposeClicked` --
       -- `Pages.Messages`'s own `SharedMsg` handling is what fires it, and
       -- only the real page has one; the embedded panel's own `Model` never
-      -- gets this constructor at all). Deliberately *not* `MessageSelected`
-      -- plus a plain `ForceRefresh`: `expand` (what `MessageSelected` calls)
+      -- gets this constructor at all). Deliberately *not* `MessageSelected`:
+      -- `expand` (what `MessageSelected` calls)
       -- is a no-op once `ref` is already `expandedGroups`-loaded (see its own
       -- doc) -- exactly the common case for a Reply sent from a thread
       -- that's already open -- so without a dedicated force-refetch here, a
@@ -503,15 +506,6 @@ type Msg
       -- all until some other refetch (a poll, a collapse/re-expand) happened
       -- to catch it up.
     | MessageSent Messages.Conversation String
-      -- `Ports.pushMessageReceived`'s payload: `Just host` when
-      -- `service-worker.js`'s `push` handler named a server (it knows its own `PushPayload.host`
-      -- either way, but only from a *fully* configured server -- see that payload field's own
-      -- doc), `Nothing` otherwise (nothing to refresh -- no `frontend_host` configured on the
-      -- server that sent it, so there's no way to know which `eligibleEntries` host it was even
-      -- for). Debounced (`PushRefreshDebounceElapsed`) rather than refetching immediately, so a
-      -- burst of several pushes for the same host in quick succession triggers one refetch, not
-      -- one per push.
-    | PushNotificationReceived (Maybe String)
       -- The Messaging/Fulfillment tab bar (only present once there are fulfillment notes).
     | TabClicked Tab
     | FulfillmentMsg Fulfillment.Msg
@@ -526,7 +520,6 @@ type Msg
       -- real page is already open, since a same-path URL change never reaches the page itself.
     | EmbeddedThreadLinkClicked String
     | SyncSelectedThread String
-    | PushRefreshDebounceElapsed String Int
 
 
 {-| A `Model` with nothing fetched yet and no `PageContext` -- what
@@ -551,8 +544,11 @@ empty =
     , highlightMessageId = Nothing
     , mobileSidebarOpen = False
     , detailThreadAnimations = Dict.empty
-    , pushRefreshGenerations = Dict.empty
-    , listingsInFlight = Dict.empty
+    , inbox = Inbox.empty
+    , accountsSignature = []
+    , staleGroups = Set.empty
+    , inboxRefreshGeneration = 0
+    , shown = True
     , tab = MessagesTab
     , fulfillment = Fulfillment.empty
     , tags = TagApprovals.empty
@@ -560,8 +556,14 @@ empty =
     }
 
 
-init : AccountsPanel.Model -> Maybe PageContext -> Maybe Messages.Conversation -> Maybe String -> String -> ( Model, Cmd Msg )
-init accountsPanelModel pageContext selectedGroup pendingScrollMessageIdFragment searchText =
+{-| `empty`, for a page that starts out not on screen (the Messages dropdown, closed). -}
+hidden : Model
+hidden =
+    { empty | shown = False }
+
+
+init : AccountsPanel.Model -> Inbox.Model -> Maybe PageContext -> Maybe Messages.Conversation -> Maybe String -> String -> ( Model, Cmd Msg )
+init accountsPanelModel inbox pageContext selectedGroup pendingScrollMessageIdFragment searchText =
     let
         -- The `#message-<id>` fragment alone has no host of its own -- only
         -- makes sense as "a message within `selectedGroup`" to begin with,
@@ -572,8 +574,9 @@ init accountsPanelModel pageContext selectedGroup pendingScrollMessageIdFragment
         pendingScrollMessageId =
             Maybe.map2 (\ref id -> { host = Messages.conversationHost ref, id = id }) selectedGroup pendingScrollMessageIdFragment
 
-        ( fetchedModel, fetchCmd ) =
-            fetchNewServers accountsPanelModel
+        ( listedModel, listCmd ) =
+            syncFromInbox accountsPanelModel
+                inbox
                 { empty
                     | pageContext = pageContext
                     , embeddedPanel = pageContext == Nothing
@@ -586,19 +589,35 @@ init accountsPanelModel pageContext selectedGroup pendingScrollMessageIdFragment
         ( expandedModel, expandCmd ) =
             case selectedGroup of
                 Just ref ->
-                    expand accountsPanelModel fetchedModel ref
+                    expand accountsPanelModel listedModel ref
 
                 Nothing ->
-                    ( fetchedModel, Cmd.none )
-
-        ( fulfillmentModel, fulfillmentCmd ) =
-            fetchTabData accountsPanelModel expandedModel
+                    ( listedModel, Cmd.none )
     in
-    ( fulfillmentModel, Cmd.batch [ fetchCmd, expandCmd, fulfillmentCmd ] )
+    ( expandedModel, Cmd.batch [ listCmd, expandCmd ] )
+
+
+{-| The open thread, if it is actually showing: only an *open, visible* subscription thread counts as selected. While
+another tab is showing, new notes must stay unread rather than be marked read unseen.
+-}
+visibleSelection : Model -> Maybe String
+visibleSelection model =
+    model.selectedThread
+        |> Maybe.andThen
+            (\key ->
+                if String.startsWith "admin/" key && model.tab == FulfillmentTab then
+                    Just key
+
+                else if not (String.startsWith "admin/" key) && model.tab == SubscriptionsTab then
+                    Just key
+
+                else
+                    Nothing
+            )
 
 
 {-| Pre-selects a Fulfillment thread (`Pages.Messages`' `?subscription_messages=` deep link) -- its
-notes are marked read as soon as they load (`Fulfillment.update`).
+notes are marked read as soon as the stream has delivered them (`Fulfillment.sync`).
 -}
 selectSubscriptionThread : String -> Model -> Model
 selectSubscriptionThread key model =
@@ -615,7 +634,7 @@ selectSubscriptionThread key model =
 
 {-| Runs a thread's opening steps (`Fulfillment.openCmd` for the user's own subscription threads,
 `Fulfillment.openAdmin` for admin orders) if `maybeKey` names a thread that is already loaded. If it isn't
-loaded yet, `Fulfillment.update` runs them when its feed arrives.
+loaded yet, `Fulfillment.sync` runs them when the stream delivers it.
 -}
 openSelectedThread : AccountsPanel.Model -> Fulfillment.Model -> Maybe String -> ( Fulfillment.Model, Cmd Msg )
 openSelectedThread accountsPanelModel fulfillment maybeKey =
@@ -632,51 +651,20 @@ openSelectedThread accountsPanelModel fulfillment maybeKey =
             ( fulfillment, Cmd.none )
 
 
-fetchTabData : AccountsPanel.Model -> Model -> ( Model, Cmd Msg )
-fetchTabData accountsPanelModel model =
-    let
-        ( fulfillment, cmd ) =
-            Fulfillment.fetchAll accountsPanelModel model.fulfillment
-
-        ( tags, tagsCmd ) =
-            TagApprovals.fetchAll accountsPanelModel model.tags
-    in
-    ( { model | fulfillment = fulfillment, tags = tags }
-    , Cmd.batch [ Cmd.map FulfillmentMsg cmd, Cmd.map TagsMsg tagsCmd ]
-    )
-
-
-{-| Everything a _mounted-but-not-necessarily-visible_ instance still needs live: right now, just
-`Ports.pushMessageReceived`. Exposed separately from `subscriptions` (which includes this too, for
-`Pages.Messages`' own always-visible-when-mounted case) specifically for
-`Shared.MessagingPanel`, whose own `subscriptions` only forwards the _rest_ of this module's
-subscriptions (`timerAndAnimationSubscriptions`) while its dropdown is open -- a push notification
-has to be able to trigger `PushNotificationReceived` regardless of whether that dropdown happens to
-be open at the moment it arrives, otherwise the panel would show stale data for however long it
-stayed closed after.
--}
-pushSubscription : Sub Msg
-pushSubscription =
-    Ports.pushMessageReceived
-        (Decode.decodeValue (Decode.nullable Decode.string) >> Result.withDefault Nothing >> PushNotificationReceived)
-
-
-{-| The rest of this module's subscriptions -- everything that only matters while actually
-visible, unlike `pushSubscription`. See that function's own doc for why `Shared.MessagingPanel`
-needs the two split apart instead of just gating the whole of `subscriptions` behind `model.open`.
+{-| FLIP animations -- only while visible (`Shared.MessagingPanel` gates this behind its dropdown being open). Nothing
+polls: data arrives by `InboxChanged`.
 -}
 timerAndAnimationSubscriptions : Model -> Sub Msg
 timerAndAnimationSubscriptions model =
     Sub.batch
-        [ Time.every 30000 (\_ -> Poll)
-        , UI.Flip.subscription Animate (List.map .flip (Dict.values model.sidebarAnimations))
+        [ UI.Flip.subscription Animate (List.map .flip (Dict.values model.sidebarAnimations))
         , UI.Flip.subscription DetailMessageAnimate (Dict.values model.detailThreadAnimations |> List.map .flip)
         ]
 
 
 subscriptions : Model -> Sub Msg
-subscriptions model =
-    Sub.batch [ pushSubscription, timerAndAnimationSubscriptions model ]
+subscriptions =
+    timerAndAnimationSubscriptions
 
 
 
@@ -686,52 +674,67 @@ subscriptions model =
 update : AccountsPanel.Model -> Msg -> Model -> ( Model, Cmd Msg, Maybe AccountsPanel.Msg )
 update accountsPanelModel msg model =
     case msg of
+        -- A text search's listing. Ignored once the search is cleared (a response that was still in flight) -- the
+        -- listing is the streamed inbox again by then.
         GotServerMessages host (Ok ( maybeAccountsPanelMsg, response )) ->
-            ( { model
-                | messagesByServer =
-                    Dict.update host (Maybe.map (\feed -> { feed | status = Loaded response.messages })) model.messagesByServer
-                , listingsInFlight = finishRefresh host model.listingsInFlight
-              }
-                |> syncSidebarAnimations
-            , Cmd.none
-            , maybeAccountsPanelMsg
-            )
+            if isSearchActive model then
+                ( { model
+                    | messagesByServer =
+                        Dict.update host (Maybe.map (\feed -> { feed | status = Loaded response.messages })) model.messagesByServer
+                  }
+                    |> syncSidebarAnimations
+                , Cmd.none
+                , maybeAccountsPanelMsg
+                )
+
+            else
+                ( model, Cmd.none, maybeAccountsPanelMsg )
 
         GotServerMessages host (Err _) ->
-            ( { model
-                | messagesByServer = Dict.update host (Maybe.map (\feed -> { feed | status = Failed })) model.messagesByServer
-                , listingsInFlight = finishRefresh host model.listingsInFlight
-              }
-                |> syncSidebarAnimations
-            , Cmd.none
-            , Nothing
-            )
+            if isSearchActive model then
+                ( { model | messagesByServer = Dict.update host (Maybe.map (\feed -> { feed | status = Failed })) model.messagesByServer }
+                    |> syncSidebarAnimations
+                , Cmd.none
+                , Nothing
+                )
 
-        Poll ->
-            let
-                ( newModel, cmd ) =
-                    fetchNewServers accountsPanelModel model
+            else
+                ( model, Cmd.none, Nothing )
 
-                ( refreshedModel, refreshCmd ) =
-                    refreshStaleExpansions accountsPanelModel newModel
+        InboxChanged inbox ->
+            if inbox == model.inbox then
+                ( model, Cmd.none, Nothing )
 
-                ( retriedModel, retryCmd ) =
-                    retryPendingExpansions accountsPanelModel refreshedModel
+            else
+                let
+                    ( newModel, cmd ) =
+                        syncFromInbox accountsPanelModel inbox model
+                in
+                ( newModel, cmd, Nothing )
 
-                ( fulfillmentModel, fulfillmentCmd ) =
-                    fetchTabData accountsPanelModel retriedModel
-            in
-            ( fulfillmentModel, Cmd.batch [ cmd, refreshCmd, retryCmd, fulfillmentCmd ], Nothing )
+        AccountsChanged inbox ->
+            if accountsSignature accountsPanelModel == model.accountsSignature then
+                update accountsPanelModel (InboxChanged inbox) model
 
-        ForceRefresh ->
-            let
-                ( refetchedModel, cmd ) =
-                    refetchServers accountsPanelModel model (eligibleEntries accountsPanelModel)
+            else
+                let
+                    ( syncedModel, syncCmd ) =
+                        syncFromInbox accountsPanelModel inbox model
 
-                ( fulfillmentModel, fulfillmentCmd ) =
-                    fetchTabData accountsPanelModel refetchedModel
-            in
-            ( fulfillmentModel, Cmd.batch [ cmd, fulfillmentCmd ], Nothing )
+                    ( refreshedModel, refreshCmd ) =
+                        refreshStaleExpansions accountsPanelModel syncedModel
+
+                    ( retriedModel, retryCmd ) =
+                        retryPendingExpansions accountsPanelModel refreshedModel
+                in
+                ( retriedModel, Cmd.batch [ syncCmd, refreshCmd, retryCmd ], Nothing )
+
+        InboxRefreshElapsed generation ->
+            if generation == model.inboxRefreshGeneration then
+                refetchStaleShown accountsPanelModel model |> withNoOutMsg
+
+            else
+                ( model, Cmd.none, Nothing )
 
         Animate animMsg ->
             let
@@ -739,6 +742,18 @@ update accountsPanelModel msg model =
                     animateSidebarDict animMsg model.sidebarAnimations
             in
             ( { model | sidebarAnimations = newAnimations }, Cmd.batch cmds, Nothing )
+
+        ShownChanged shown ->
+            let
+                shownModel : Model
+                shownModel =
+                    { model | shown = shown }
+            in
+            if shown then
+                refetchStaleShown accountsPanelModel shownModel |> withNoOutMsg
+
+            else
+                ( shownModel, Cmd.none, Nothing )
 
         RemoveSidebarRow key ->
             ( { model | sidebarAnimations = Dict.remove key model.sidebarAnimations }, Cmd.none, Nothing )
@@ -794,9 +809,20 @@ update accountsPanelModel msg model =
                 -- read (via `patchMessageRead`) and fires the RPC
                 -- immediately here; the real two-pane page leaves them
                 -- unread and defers both to `DelayedMarkGroupRead`.
+                -- A thread that was fetched while on screen but is out of sight by the time the answer lands (the panel was closed
+                -- meanwhile) is not read by anyone: its messages stay unread, and the thread stays stale so opening it fetches
+                -- (and marks it read) then.
+                unseen : Bool
+                unseen =
+                    model.embeddedPanel && not (Set.member key (onScreenGroups model))
+
                 unreadIds : Set String
                 unreadIds =
-                    response.messages |> List.filter Messages.isUnread |> List.map .id |> Set.fromList
+                    if unseen then
+                        Set.empty
+
+                    else
+                        response.messages |> List.filter Messages.isUnread |> List.map .id |> Set.fromList
 
                 patchedMessages : List Message
                 patchedMessages =
@@ -818,7 +844,13 @@ update accountsPanelModel msg model =
                 newModel : Model
                 newModel =
                     { model
-                        | expandedGroups =
+                        | staleGroups =
+                            if unseen then
+                                Set.insert key model.staleGroups
+
+                            else
+                                model.staleGroups
+                        , expandedGroups =
                             Dict.update key
                                 (Maybe.map
                                     (\eg ->
@@ -875,8 +907,12 @@ update accountsPanelModel msg model =
 
                         _ ->
                             Cmd.none
+
+                -- A change that came in while this fetch was in flight may have missed its answer: fetch again, if it is on screen.
+                ( finalModel, refetchCmd ) =
+                    refetchStaleShown accountsPanelModel newModel
             in
-            ( newModel, Cmd.batch [ scrollToPendingMessageCmd newModel, markReadCmd ], maybeAccountsPanelMsg )
+            ( finalModel, Cmd.batch [ scrollToPendingMessageCmd newModel, markReadCmd, refetchCmd ], maybeAccountsPanelMsg )
 
         GotGroupMessages key (Err _) ->
             ( { model | expandedGroups = Dict.update key (Maybe.map (\eg -> { eg | status = ExpandFailed })) model.expandedGroups }
@@ -1204,37 +1240,17 @@ update accountsPanelModel msg model =
                                 }
                                 ref
 
-                        -- Refreshes the outer listing too, same as
-                        -- `ForceRefresh` -- otherwise this group's own
-                        -- sidebar card (last-message preview, sort order)
-                        -- wouldn't catch up with the just-sent message until
-                        -- the next 30s poll.
-                        ( refreshedModel, refreshCmd ) =
-                            refetchServers accountsPanelModel expandedModel (eligibleEntries accountsPanelModel)
+                        -- The outer listing catches up through the stream (the sender's own account gets a MESSAGE
+                        -- event for it).
                     in
-                    ( refreshedModel
+                    ( expandedModel
                     , Cmd.batch
                         [ expandCmd
-                        , refreshCmd
-                        , scrollToPendingMessageCmd refreshedModel
-                        , Browser.Navigation.pushUrl ctx.navKey (ctx.path ++ queryString accountsPanelModel refreshedModel ++ "#" ++ messageDomId messageId)
+                        , scrollToPendingMessageCmd expandedModel
+                        , Browser.Navigation.pushUrl ctx.navKey (ctx.path ++ queryString accountsPanelModel expandedModel ++ "#" ++ messageDomId messageId)
                         ]
                     , Nothing
                     )
-
-        PushNotificationReceived Nothing ->
-            ( model, Cmd.none, Nothing )
-
-        PushNotificationReceived (Just host) ->
-            let
-                generation : Int
-                generation =
-                    (Dict.get host model.pushRefreshGenerations |> Maybe.withDefault 0) + 1
-            in
-            ( { model | pushRefreshGenerations = Dict.insert host generation model.pushRefreshGenerations }
-            , Process.sleep 3000 |> Task.perform (\_ -> PushRefreshDebounceElapsed host generation)
-            , Nothing
-            )
 
         TabClicked tab ->
             -- Returning to a tab with its thread still open runs the opening steps now (they didn't run
@@ -1309,25 +1325,8 @@ update accountsPanelModel msg model =
 
         FulfillmentMsg subMsg ->
             let
-                -- Only an *open, visible* subscription thread counts as selected: while another tab is
-                -- showing, new admin notes must stay unread rather than be marked read unseen.
-                visibleSelection : Maybe String
-                visibleSelection =
-                    model.selectedThread
-                        |> Maybe.andThen
-                            (\key ->
-                                if String.startsWith "admin/" key && model.tab == FulfillmentTab then
-                                    Just key
-
-                                else if not (String.startsWith "admin/" key) && model.tab == SubscriptionsTab then
-                                    Just key
-
-                                else
-                                    Nothing
-                            )
-
                 ( fulfillment, cmd, maybeAccountsPanelMsg ) =
-                    Fulfillment.update accountsPanelModel visibleSelection subMsg model.fulfillment
+                    Fulfillment.update accountsPanelModel subMsg model.fulfillment
             in
             ( { model | fulfillment = fulfillment }, Cmd.map FulfillmentMsg cmd, maybeAccountsPanelMsg )
 
@@ -1389,24 +1388,6 @@ update accountsPanelModel msg model =
                             Cmd.none
             in
             ( { model | selectedThread = newSelection, fulfillment = openedFulfillment, mobileSidebarOpen = False }, Cmd.batch [ openCmd, urlCmd ], Nothing )
-
-        PushRefreshDebounceElapsed host generation ->
-            if Dict.get host model.pushRefreshGenerations == Just generation then
-                let
-                    ( refreshedModel, cmd ) =
-                        refetchServers accountsPanelModel
-                            model
-                            (eligibleEntries accountsPanelModel |> List.filter (\entry -> entry.server.frontendHost == host))
-
-                    -- A fulfillment-note push (`web_push::notify_fulfillment_note`) names its host
-                    -- too, so it refreshes the Fulfillment threads (and the unread badge) the same way.
-                    ( fulfillmentModel, fulfillmentCmd ) =
-                        fetchTabData accountsPanelModel refreshedModel
-                in
-                ( fulfillmentModel, Cmd.batch [ cmd, fulfillmentCmd ], Nothing )
-
-            else
-                ( model, Cmd.none, Nothing )
 
 
 {-| Marks `messageId` read again if `ref`'s thread is already `ExpandLoaded`
@@ -1563,6 +1544,14 @@ expand accountsPanelModel model conversation =
     case Dict.get key model.expandedGroups |> Maybe.map .status of
         Just ExpandFailed ->
             fetchExpand accountsPanelModel model conversation
+
+        Just ExpandLoaded ->
+            -- Changed while it was out of sight: its messages are old (`refetchStaleShown`).
+            if Set.member key model.staleGroups then
+                fetchExpand accountsPanelModel { model | staleGroups = Set.remove key model.staleGroups } conversation
+
+            else
+                ( model, Cmd.none )
 
         Just _ ->
             ( model, Cmd.none )
@@ -1941,84 +1930,34 @@ patchServerFeedUnread unreadIds feed =
             feed
 
 
-{-| Every currently-fetched unread message, counted once each -- what
-`Shared.MessagingPanel`/`UI.messagingToggle` badge with a number, mirroring
-`Shared.StarredPanel`'s own `Set.size starredPostIds` badge. Unlike that one,
-though, this can only ever reflect what's _already been fetched_ into this
-`Model` -- there's no local, always-available record of "how many unread
-messages do I have" the way starring's own locally-persisted `starredPostIds`
-is (see that module's own `init`, which reads it straight out of `flags` at
-boot, no RPC needed) -- so a freshly-opened `Shared.MessagingPanel` that
-hasn't fetched anything yet (`empty`, see its own doc) reads `0` here until
-its first `Poll`/`ToggleOpen` fetch resolves, same as every other count this
-module surfaces.
+{-| The nav button's four counts (`UI.CornerBadges`), all read off what the streams delivered (`model.inbox`) -- so,
+unlike a fetched listing, they are right as soon as the first snapshot lands, whether or not the panel was ever
+opened:
 
-Deliberately _not_ `currentGroupSummaries |> Dict.values |> List.map
-.unreadCount |> List.sum`: per `Messages.conversationMessages`'s own doc, a
-message with both a `messagingGroup` and a `from` counts toward two different
-`ConversationSummary`s at once, each incrementing its own `unreadCount` --
-summing those would double-count that message here, even though it's a
-single unread item to the user. Counting straight off each host's flat
-`Loaded messages` list (one entry per message, per `GetMessagesResponse`)
-avoids that.
+  - `messages` -- unread `Message`s, counted once each. Deliberately not a sum of the conversations'
+    `unreadCount`s: a message with both a `messagingGroup` and a `from` is in two conversations (see
+    `Messages.conversationMessages`), but is one unread item to the user.
+  - `tags` -- tags still waiting for their tagged user to approve or decline.
+  - `subscriptions` -- unread notes on the user's own subscriptions (somebody else wrote them, newer than the buyer's marker).
+  - `fulfillment` -- for server admins, unread notes on any subscription (newer than the admin's own marker).
 
 -}
-unreadCounts : Model -> { messages : Int, subscriptions : Int, fulfillment : Int }
+unreadCounts : Model -> { messages : Int, tags : Int, subscriptions : Int, fulfillment : Int }
 unreadCounts model =
     { messages = messagesUnreadCount model
+    , tags = TagApprovals.pendingCount model.tags
     , subscriptions = Fulfillment.totalUnread model.fulfillment
-    , fulfillment = Fulfillment.awaitingCount model.fulfillment
+    , fulfillment = Fulfillment.adminUnread model.fulfillment
     }
 
 
-{-| Which of the panel button's three counts (see `unreadCounts`) is being fetched right now: Messages while
-any server's listing is in flight, Subscriptions and Fulfillment while any account's own / admin-wide
-subscription listing is.
--}
-refreshing : Model -> { messages : Bool, subscriptions : Bool, fulfillment : Bool }
-refreshing model =
-    { messages = not (Dict.isEmpty model.listingsInFlight)
-    , subscriptions = Fulfillment.isRefreshingOwn model.fulfillment
-    , fulfillment = Fulfillment.isRefreshingAdmin model.fulfillment
-    }
-
-
-{-| One fetch of `host`'s listing finished: counts it down, dropping the entry at zero.
--}
-finishRefresh : String -> Dict String Int -> Dict String Int
-finishRefresh host =
-    Dict.update host
-        (\count ->
-            case count of
-                Just n ->
-                    if n > 1 then
-                        Just (n - 1)
-
-                    else
-                        Nothing
-
-                Nothing ->
-                    Nothing
-        )
-
-
-{-| Unread `Message`s -- the Messages tab's count (see `unreadCounts`, which splits the panel button's
-three counts: this one, unread notes on the user's own subscriptions, and -- for server
-admins -- subscriptions (of any type) still awaiting a host admin).
+{-| Unread `Message`s across every account's streamed listing -- the Messages tab's count.
 -}
 messagesUnreadCount : Model -> Int
 messagesUnreadCount model =
-    model.messagesByServer
+    model.inbox
         |> Dict.values
-        |> List.concatMap
-            (\feed ->
-                case feed.status of
-                    Loaded messages ->
-                        messages
-
-                    _ ->
-                        []
-            )
+        |> List.concatMap .messages
         |> List.filter Messages.isUnread
         |> List.length
 
@@ -2067,19 +2006,210 @@ refetchServers accountsPanelModel model entriesToFetch =
                 { status = Maybe.withDefault Loading statusIfSame, accountId = Just entry.account.userId, listingType = entry.listingType }
                 dict
     in
-    ( { model
-        | messagesByServer = List.foldl markEntry prunedMessagesByServer entries
-        , listingsInFlight =
-            List.foldl
-                (\entry -> Dict.update entry.server.frontendHost (\n -> Just (Maybe.withDefault 0 n + 1)))
-                model.listingsInFlight
-                entriesToFetch
-      }
+    ( { model | messagesByServer = List.foldl markEntry prunedMessagesByServer entries }
     , Cmd.batch (List.map fetchCmd entriesToFetch)
     )
         |> Tuple.mapFirst syncSidebarAnimations
 
 
+{-| Re-derives everything this page shows from `inbox` (`Shared.Inbox`, as the streams last left it) and the
+signed-in accounts: the Messages listing (a text search keeps its own fetched listing and only asks for servers it
+hasn't searched yet), the Tags tab and both subscription tabs -- the last also running a selected thread's opening
+steps -- and schedules a refetch of the expanded threads the change touched (`InboxRefreshElapsed`).
+-}
+syncFromInbox : AccountsPanel.Model -> Inbox.Model -> Model -> ( Model, Cmd Msg )
+syncFromInbox accountsPanelModel inbox model =
+    let
+        ( listedModel, searchCmd ) =
+            if isSearchActive model then
+                fetchNewServers accountsPanelModel model
+
+            else
+                ( { model
+                    | messagesByServer =
+                        eligibleEntries accountsPanelModel
+                            |> List.map
+                                (\entry ->
+                                    ( entry.server.frontendHost
+                                    , { status =
+                                            case Inbox.forAccount (RellmAccounts.rellmAccountId entry.account) inbox of
+                                                Just accountInbox ->
+                                                    Loaded accountInbox.messages
+
+                                                Nothing ->
+                                                    Loading
+                                      , accountId = Just entry.account.userId
+                                      , listingType = entry.listingType
+                                      }
+                                    )
+                                )
+                            |> Dict.fromList
+                  }
+                , Cmd.none
+                )
+
+        ( fulfillment, fulfillmentCmd ) =
+            Fulfillment.sync accountsPanelModel inbox (visibleSelection listedModel) listedModel.fulfillment
+
+        touched : Set String
+        touched =
+            touchedExpansions model.inbox inbox listedModel
+
+        scheduled : Model
+        scheduled =
+            { listedModel
+                | inbox = inbox
+                , accountsSignature = accountsSignature accountsPanelModel
+                , fulfillment = fulfillment
+                , tags = TagApprovals.sync accountsPanelModel inbox listedModel.tags
+                , staleGroups = Set.union listedModel.staleGroups touched
+                , inboxRefreshGeneration =
+                    if Set.isEmpty touched then
+                        listedModel.inboxRefreshGeneration
+
+                    else
+                        listedModel.inboxRefreshGeneration + 1
+            }
+    in
+    ( syncSidebarAnimations scheduled
+    , Cmd.batch
+        [ searchCmd
+        , Cmd.map FulfillmentMsg fulfillmentCmd
+        , if Set.isEmpty touched then
+            Cmd.none
+
+          else
+            Process.sleep 400 |> Task.perform (\_ -> InboxRefreshElapsed scheduled.inboxRefreshGeneration)
+        ]
+    )
+
+
+{-| Refetches the stale expanded threads (`staleGroups`) that are on screen -- the page is shown, and the thread is inline-open or
+the selected group -- and none that are not: a hidden thread stays stale (and unread in the panel, whose `GotGroupMessages` marks
+what it fetches read) until it is opened or shown again. A stale thread still loading is left for `GotGroupMessages`, which
+calls this again when its answer lands.
+-}
+refetchStaleShown : AccountsPanel.Model -> Model -> ( Model, Cmd Msg )
+refetchStaleShown accountsPanelModel model =
+    let
+        onScreen : Set String
+        onScreen =
+            onScreenGroups model
+
+        due : List Messages.Conversation
+        due =
+            model.expandedGroups
+                |> Dict.filter (\key eg -> Set.member key model.staleGroups && Set.member key onScreen && eg.status /= ExpandLoading)
+                |> Dict.values
+                |> List.map .conversation
+
+        dueKeys : Set String
+        dueKeys =
+            Set.fromList (List.map Messages.conversationKey due)
+    in
+    List.foldl
+        (\ref ( accModel, acc ) ->
+            let
+                ( newModel, cmd ) =
+                    fetchExpand accountsPanelModel accModel ref
+            in
+            ( newModel, cmd :: acc )
+        )
+        ( { model | staleGroups = Set.diff model.staleGroups dueKeys }, [] )
+        due
+        |> Tuple.mapSecond Cmd.batch
+
+
+{-| The `expandedGroups` keys a reader can see right now: the page is shown, and the thread is inline-open or the selected group. -}
+onScreenGroups : Model -> Set String
+onScreenGroups model =
+    if model.shown then
+        case model.selectedGroup of
+            Just selected ->
+                Set.insert (Messages.conversationKey selected) model.inlineOpenGroups
+
+            Nothing ->
+                model.inlineOpenGroups
+
+    else
+        Set.empty
+
+
+withNoOutMsg : ( Model, Cmd Msg ) -> ( Model, Cmd Msg, Maybe AccountsPanel.Msg )
+withNoOutMsg ( model, cmd ) =
+    ( model, cmd, Nothing )
+
+
+{-| The `expandedGroups` keys whose messages differ between the `old` and `new` inbox (a message of the thread was
+added, changed -- including its read state -- or removed). `SoloMessage`s are one message that is already in hand.
+-}
+touchedExpansions : Inbox.Model -> Inbox.Model -> Model -> Set String
+touchedExpansions old new model =
+    model.expandedGroups
+        |> Dict.filter
+            (\_ eg ->
+                let
+                    host : String
+                    host =
+                        Messages.conversationHost eg.conversation
+
+                    accountId : Maybe String
+                    accountId =
+                        Dict.get host model.messagesByServer
+                            |> Maybe.andThen .accountId
+                            |> Maybe.map (\userId -> host ++ "|" ++ userId)
+
+                    signature : Inbox.Model -> List ( String, Bool )
+                    signature inbox =
+                        accountId
+                            |> Maybe.andThen (\id -> Inbox.forAccount id inbox)
+                            |> Maybe.map .messages
+                            |> Maybe.withDefault []
+                            |> List.filter (inConversation eg.conversation)
+                            |> List.map (\message -> ( message.id, Messages.isUnread message ))
+                in
+                eg.status /= ExpandFailed && signature old /= signature new
+            )
+        |> Dict.keys
+        |> Set.fromList
+
+
+{-| Everything about the signed-in accounts this page's lists depend on: which are enabled and connected, whether
+each is an admin, and which message-reading permissions it holds.
+-}
+accountsSignature : AccountsPanel.Model -> List AccountSignature
+accountsSignature accountsPanelModel =
+    AccountsPanel.enabledAccounts accountsPanelModel
+        |> List.map
+            (\account ->
+                { id = RellmAccounts.rellmAccountId account
+                , connected = RellmServers.knownConnectedRellmServer accountsPanelModel.servers account.server /= Nothing
+                , admin = RellmAccounts.isAdmin account
+                , permissions = List.filter (\permission -> permission == READPERSONALMESSAGES || permission == READALLSYSTEMMESSAGES) account.permissions
+                }
+            )
+
+
+type alias AccountSignature =
+    { id : String, connected : Bool, admin : Bool, permissions : List Permission }
+
+
+inConversation : Messages.Conversation -> Message -> Bool
+inConversation conversation message =
+    case conversation of
+        Messages.MessagingGroup _ groupId ->
+            (message.messagingGroup |> Maybe.map .id) == Just groupId
+
+        Messages.FromEmail _ fromEmail ->
+            message.from == Just fromEmail
+
+        Messages.SoloMessage _ _ ->
+            False
+
+
+{-| The old poll's "fetch what's new" -- now only a text search's: fetches the listing of each eligible server not yet
+searched (new, or its account/listingType changed).
+-}
 fetchNewServers : AccountsPanel.Model -> Model -> ( Model, Cmd Msg )
 fetchNewServers accountsPanelModel model =
     let
@@ -2102,8 +2232,13 @@ fetchNewServers accountsPanelModel model =
 applySearchChange : AccountsPanel.Model -> Model -> ( Model, Cmd Msg )
 applySearchChange accountsPanelModel model =
     let
+        -- A search asks every server; clearing it goes back to the streamed inbox, with no request at all.
         ( refetchedModel, refetchCmd ) =
-            refetchServers accountsPanelModel model (eligibleEntries accountsPanelModel)
+            if isSearchActive model then
+                refetchServers accountsPanelModel model (eligibleEntries accountsPanelModel)
+
+            else
+                syncFromInbox accountsPanelModel model.inbox model
     in
     ( refetchedModel, Cmd.batch [ refetchCmd, replaceQueryUrl accountsPanelModel refetchedModel ] )
 
@@ -2560,6 +2695,7 @@ view time basePath accountsPanelModel model =
         availableTabs : List Tab
         availableTabs =
             MessagesTab
+                :: TagsTab
                 :: (if Fulfillment.hasSubscriptions model.fulfillment then
                         [ SubscriptionsTab ]
 
@@ -2572,7 +2708,6 @@ view time basePath accountsPanelModel model =
                     else
                         []
                    )
-                ++ [ TagsTab ]
 
         -- A remembered tab that no longer exists (signed out of the admin account, say) falls back to
         -- Messages rather than showing an empty page behind a missing tab.
@@ -2732,17 +2867,17 @@ fulfillmentViewConfig time basePath accountsPanelModel model =
     }
 
 
-{-| The Messages / Subscriptions / Fulfillment tab bar. The real page's is styled like the Server Information
+{-| The Messages / Tags / Subscriptions / Fulfillment tab bar. The real page's is styled like the Server Information
 page's (`ServerInformationPage.tabBar`: the `.server-details-tab-bar`/`.server-details-tab` pills in
 `servers.css`); the embedded panel's like the Starred panel's Browser/Server tabs (`.starred-panel-tabs`/
 `.starred-panel-tab`, `Shared.StarredPanel`). Each tab carries its own count (hidden
-at zero): unread messages, unread notes on the user's own subscriptions, and orders awaiting a host
-admin.
+at zero): unread messages, pending tags, unread notes on the user's own subscriptions, and (admins) unread
+notes on any subscription.
 -}
 tabsView : Model -> List Tab -> Tab -> Html Msg
 tabsView model tabs activeTab =
     let
-        counts : { messages : Int, subscriptions : Int, fulfillment : Int }
+        counts : { messages : Int, tags : Int, subscriptions : Int, fulfillment : Int }
         counts =
             unreadCounts model
 
@@ -2761,7 +2896,7 @@ tabsView model tabs activeTab =
                             ( "Fulfillment", counts.fulfillment )
 
                         TagsTab ->
-                            ( "Tags", TagApprovals.pendingCount model.tags )
+                            ( "Tags", counts.tags )
             in
             button
                 [ Html.Attributes.type_ "button"

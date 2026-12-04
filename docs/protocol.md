@@ -252,6 +252,15 @@
     - [PurchasePeriod](#rellm-PurchasePeriod)
     - [PurchaseType](#rellm-PurchaseType)
   
+- [inbox.proto](#inbox-proto)
+    - [GetInboxRequest](#rellm-GetInboxRequest)
+    - [Inbox](#rellm-Inbox)
+    - [InboxEvent](#rellm-InboxEvent)
+    - [InboxFrame](#rellm-InboxFrame)
+    - [StreamInboxRequest](#rellm-StreamInboxRequest)
+  
+    - [InboxEventKind](#rellm-InboxEventKind)
+  
 - [contact_integrations.proto](#contact_integrations-proto)
     - [ContactIntegrationsStatus](#rellm-ContactIntegrationsStatus)
     - [DmarcStatus](#rellm-DmarcStatus)
@@ -752,15 +761,16 @@ same notes are seen from two sides:
     stored), and `UpdateMarketSubscription` rejects a note that tries to change it
     (`fulfillment_status_is_automatic_for_this_type`). Its chat is text only.
 
-  There is deliberately **no per-admin read marker** - `notes_last_read` is the buyer&#39;s, and several admins share the
-  same subscriptions - so an admin has no &#34;unread&#34; count. What needs an admin&#39;s attention is the number of
-  subscriptions whose `fulfillment_status` is still `FULFILLMENT_STATUS_AWAITING_HOST_ADMIN`; that is the admin&#39;s
-  count. Because the other types are always fulfilled, only hosting orders are ever in it.
+  `notes_last_read` is the buyer&#39;s marker, and several admins share the same subscriptions, so each admin has a marker of
+  their own (`MarketSubscription.admin_notes_last_read`, moved by `MarkFulfillmentNotesRead` with `as_host_admin`). From an
+  admin&#39;s side a note is *unread* if someone other than that admin wrote it and it is newer than their marker (or they
+  have none), and the admin&#39;s unread count is the sum over every subscription. Orders still waiting for a host admin
+  (`fulfillment_status` `FULFILLMENT_STATUS_AWAITING_HOST_ADMIN`, always hosting orders) are marked as such on their rows.
 
-So three independent counts exist side by side, and clients can show them together: unread messages,
-the buyer&#39;s unread fulfillment notes, and (Admins only) subscriptions awaiting a host admin. The Elm client shows them in
-that order in the corners of its Messages button (top-right, bottom-right, bottom-left), and as the Messages,
-Subscriptions and Fulfillment tabs.
+So four independent counts exist side by side, and clients can show them together: unread messages, Tags awaiting
+the user&#39;s approval, the buyer&#39;s unread fulfillment notes, and (Admins only) unread fulfillment notes as a host admin. The Elm
+client shows them in the corners of its Messages button (messages top-right, pending tags bottom-right, subscription notes
+bottom-left, fulfillment notes top-left), and as the Messages, Tags, Subscriptions and Fulfillment tabs.
 
 ##### Fulfilling a Rellm hosting order
 Fulfillment is deliberately manual: nothing in the API provisions a site. A Rellm hosting admin does it with the
@@ -1367,6 +1377,8 @@ discarded and a fresh keypair generated, so it&#39;s single-use per completed/fa
 | SendMessage | [SendMessageRequest](#rellm-SendMessageRequest) | [Message](#rellm-Message) | Sends a Message to one or more recipients (creating/reusing their MessagingGroup). *Publicly accessible **or** Authenticated.* Like [`CreatePost`](#grpc-api-CreatePost)/[`CreateEvent`](#grpc-api-CreateEvent), authentication (if any) is via a standard `access_token`; unauthenticated calls are simply sent with no `sender`. |
 | GetMessages | [GetMessagesRequest](#rellm-GetMessagesRequest) | [GetMessagesResponse](#rellm-GetMessagesResponse) | Gets Messages. *Authenticated.* `PERSONAL_MESSAGES(_TEXT_SEARCH)` (and looking up a single Message/MessagingGroup) requires the `READ_PERSONAL_MESSAGES` permission and only returns Messages the current user sent or received. `ALL_SYSTEM_MESSAGES(_TEXT_SEARCH)` requires the `READ_ALL_SYSTEM_MESSAGES` permission and returns every Message on the server. |
 | MarkMessagesRead | [MarkMessagesReadRequest](#rellm-MarkMessagesReadRequest) | [MarkMessagesReadResponse](#rellm-MarkMessagesReadResponse) | Marks one or more Messages as read (or unread) by the current user, e.g. every message in a thread once it&#39;s been opened. *Authenticated.* Only needs the recipient/sender access [`GetMessages`](#grpc-api-GetMessages) already requires for each Message - no separate permission. Atomic: if the caller lacks access to *any* of `message_ids`, none of them are marked (matching `MarkMessagesReadRequest.message_ids`&#39; own doc), so a client never has to reconcile a partially-applied batch. |
+| GetInbox | [GetInboxRequest](#rellm-GetInboxRequest) | [Inbox](#rellm-Inbox) | Gets the caller&#39;s whole Inbox in one call -- Messages, Tags, their own subscriptions&#39; chats and (Admins) every subscription&#39;s chat -- for a client that wants it once; a client that wants to stay current uses [`StreamInbox`](#grpc-api-StreamInbox) instead. *Authenticated.* Parts the caller lacks permission for are simply empty (no error), so any signed-in user can call it. |
+| StreamInbox | [StreamInboxRequest](#rellm-StreamInboxRequest) | [InboxFrame](#rellm-InboxFrame) stream | The Inbox kept live: a snapshot of it, then an event whenever something in it changes, until the access token the stream was opened with expires (about 15 minutes) -- see `inbox.proto` for how a client applies frames and resumes. *Authenticated.* Server-streaming over gRPC or gRPC-Web (`fetch` streaming in a browser). Costs the server a task and a small channel per stream and nothing at the database while idle, but clients should still hold one only while the user can see it. |
 | RegisterPushSubscription | [RegisterPushSubscriptionRequest](#rellm-RegisterPushSubscriptionRequest) | [PushSubscription](#rellm-PushSubscription) | Registers (or re-registers) a browser&#39;s Web Push subscription for the current user, so new Messages sent/delivered to them (in-app or via email) push a notification to it even while the browser tab is closed. *Authenticated.* Re-registering an already-registered `endpoint` (e.g. because `PushManager.subscribe()` refreshed its keys) updates it in place rather than erroring. No-ops (server-side; not surfaced as an error to the caller) if the server has no [`WebPushConfig`](#rellm-WebPushConfig) configured - there&#39;s nothing to push notifications *with*. |
 | UnregisterPushSubscription | [UnregisterPushSubscriptionRequest](#rellm-UnregisterPushSubscriptionRequest) | [.google.protobuf.Empty](#google-protobuf-Empty) | Unregisters a browser&#39;s Web Push subscription, e.g. on logout or when `PushManager.subscribe()` reports the subscription as no longer valid. *Authenticated.* Not an error if `endpoint` isn&#39;t currently registered to the calling user. |
 | GetPushSubscriptionStatus | [GetPushSubscriptionStatusRequest](#rellm-GetPushSubscriptionStatusRequest) | [GetPushSubscriptionStatusResponse](#rellm-GetPushSubscriptionStatusResponse) | Checks whether the calling user specifically (not just &#34;some account on this browser&#34;) has a [`PushSubscription`](#rellm-PushSubscription) registered for `endpoint`. *Authenticated.* Exists because a browser only ever exposes its own subscription&#39;s `endpoint`/keys, never *who* on the server side is registered against it - multiple local accounts on the same server can share one browser subscription (see [`RegisterPushSubscription`](#grpc-api-RegisterPushSubscription)&#39;s own doc comment), so knowing the endpoint alone isn&#39;t enough to know which of them are actually notified by it. |
@@ -1427,7 +1439,7 @@ discarded and a fresh keypair generated, so it&#39;s single-use per completed/fa
 | MakeMarketPurchase | [MakeMarketPurchaseRequest](#rellm-MakeMarketPurchaseRequest) | [MakeMarketPurchaseResponse](#rellm-MakeMarketPurchaseResponse) | Starts (or resumes) buying a MarketProduct for the current user, returning a Stripe Checkout URL to redirect to. *Authenticated*. See `MakeMarketPurchaseRequest`&#39;s own doc -- no MarketPurchase/ MarketSubscription is created by this call itself, only once Stripe confirms payment via webhook. If the buyer already has a `SUBSCRIPTION_ACTIVE_BUT_CANCELED` subscription to the product, it is resumed on the spot instead (no checkout, no charge) -- see `MakeMarketPurchaseResponse.resumed_subscription`. |
 | CancelMarketSubscription | [MarketSubscription](#rellm-MarketSubscription) | [MarketSubscription](#rellm-MarketSubscription) | Cancels a MarketSubscription by setting `canceled_at` to now -- entitlement (media storage quota, granted permissions, etc.) stays active until whichever is later of `renews_at`/`canceled_at`; the `renew_market_subscriptions` background job is what actually revokes it and sets `service_terminated_at`, once both have passed. *Authenticated* -- the subscription&#39;s own buyer, or an Admin. |
 | UpdateMarketSubscription | [MarketSubscription](#rellm-MarketSubscription) | [MarketSubscription](#rellm-MarketSubscription) | Appends to a MarketSubscription&#39;s own `fulfillment_notes` (any `PurchaseType` -- see `MediaStorageSubscriptionDetails.fulfillment_notes`; the request&#39;s `details` must be the variant matching the subscription&#39;s type; nothing else -- every other field, including `additional_information`, is immutable after purchase and silently ignored if changed) -- backs `/market/fulfillment`. A new entry must be appended (not inserted/reordered/removed) after whatever&#39;s already stored, and its `user_id` must match the caller&#39;s own -- the server stamps `created_at` itself, ignoring whatever the client sent. Its `note` text is required unless the entry also changes `fulfillment_status` from the previous entry&#39;s own value (see `FulfillmentNote.note`&#39;s own doc). `fulfillment_status` on the returned `RellmHostingSubscriptionDetails` is always the last appended entry&#39;s own value -- there&#39;s no way to set it independently of a note. *Authenticated*, requires Admin (for now -- see that field&#39;s own doc on why this may loosen to &#34;buyer, or Admin&#34; later). |
-| MarkFulfillmentNotesRead | [MarkFulfillmentNotesReadRequest](#rellm-MarkFulfillmentNotesReadRequest) | [MarketSubscription](#rellm-MarketSubscription) | Marks all of a MarketSubscription&#39;s current `fulfillment_notes` read (any `PurchaseType`) by stamping its details&#39; `notes_last_read` with now. *Authenticated*, and only the subscription&#39;s own buyer (`PermissionDenied` otherwise -- even an Admin, since the marker is the buyer&#39;s). Idempotent. Returns the updated subscription. |
+| MarkFulfillmentNotesRead | [MarkFulfillmentNotesReadRequest](#rellm-MarkFulfillmentNotesReadRequest) | [MarketSubscription](#rellm-MarketSubscription) | Marks all of a MarketSubscription&#39;s current `fulfillment_notes` read (any `PurchaseType`) by stamping its details&#39; `notes_last_read` with now. *Authenticated*, and only the subscription&#39;s own buyer (`PermissionDenied` otherwise -- even an Admin, since the marker is the buyer&#39;s) -- or, with `as_host_admin`, any Admin, moving their own `admin_notes_last_read` instead. Idempotent. Returns the updated subscription. |
 | GenerateMedia | [GenerateMediaRequest](#rellm-GenerateMediaRequest) | [Media](#rellm-Media) | Generates (or edits, given reference `media_ids`) an image via one of the current user&#39;s AIModels, storing it as a new Media and, if `target` is set, attaching it to that Post/Event. *Authenticated* - caller must own or have been granted access to the chosen AIProvider, and (if `target` is set) have edit access to that Post/Event. A grantee (never the provider&#39;s own owner) spends real AIProviderGrant.tokens_remaining on every call - the provider&#39;s own reported token usage once generation succeeds, or (rejected before any request is even sent to the provider) a rough pre-flight estimate of the request&#39;s input cost alone, whichever catches an insufficient balance first. |
 | GetRsvps | [GetRsvpsRequest](#rellm-GetRsvpsRequest) | [Rsvps](#rellm-Rsvps) | Gets Rsvps for an Occasion. *Publicly accessible **or** Authenticated.* |
 | UpsertRsvp | [Rsvp](#rellm-Rsvp) | [Rsvp](#rellm-Rsvp) | Upsert an Rsvp. *Publicly accessible **or** Authenticated, with anonymous RSVP support.* See [Rsvp](#rellm-Rsvp) and [AnonymousAttendee](#rellm-AnonymousAttendee) for details. tl;dr: Anonymous RSVPs may updated/deleted with the `AnonymousAttendee.auth_token` returned by this RPC (the client should save this for the user, and ideally, offer a link with the token). |
@@ -5725,7 +5737,8 @@ Request to mark a subscription&#39;s fulfillment notes read -- see
 
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
-| market_subscription_id | [string](#string) |  | The `MarketSubscription.id`. Only its buyer may mark it read. |
+| market_subscription_id | [string](#string) |  | The `MarketSubscription.id`. Only its buyer may mark it read -- unless `as_host_admin` is set. |
+| as_host_admin | [bool](#bool) |  | Mark the notes read as a host admin instead of as the buyer: moves the calling Admin&#39;s own marker (`MarketSubscription.admin_notes_last_read`), which any Admin may do on any subscription. Requires `ADMIN`. Separate from the buyer&#39;s marker even when the Admin bought the subscription themself (they have the chat from both sides). |
 
 
 
@@ -5914,6 +5927,7 @@ other purchase type gets, even though it never actually bills again.
 | renews_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | When the next renewal charge is due. Always unset for a `PURCHASE_PERIOD_INDEFINITE` subscription (see this message&#39;s own doc) -- there is no next charge. Otherwise, advanced by one `period` on every successful renewal (`renew_market_subscriptions.rs`); left untouched once `canceled_at` is set, since a canceled subscription never renews again regardless of what this still says. |
 | canceled_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | Set once the subscription will no longer renew -- either the buyer/admin explicitly canceled it (CancelMarketSubscription) or a renewal charge failed. The subscription&#39;s entitlement (media storage quota, granted permissions, etc.) stays active until whichever is later of renews_at/canceled_at, at which point renew_market_subscriptions.rs revokes it and sets service_terminated_at. Also the moment `MarketProduct.sold_count` is decremented, freeing this subscription&#39;s slot for a new buyer (see that field&#39;s own doc). Cleared again (and the slot re-claimed) if the buyer resumes the subscription before it lapses -- see `MarketSubscriptionState.SUBSCRIPTION_ACTIVE_BUT_CANCELED` and `state` above, which is what clients should branch on rather than inspecting this field. |
 | service_terminated_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | The time permissions were removed, media storage quotas reset, etc. -- i.e. when `logic::market::market_fulfillment::terminate_entitlement` actually ran for this subscription. Always unset while `canceled_at` is unset; may remain unset for a while *after* `canceled_at` is set, since the entitlement intentionally stays active until the later of `renews_at`/`canceled_at` (see `canceled_at`&#39;s own doc) -- a buyer who cancels mid-period keeps what they already paid for through the end of that period. |
+| admin_notes_last_read | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | The *requesting Admin&#39;s own* read marker on this subscription&#39;s fulfillment chat: when they last opened it, moved by [`MarkFulfillmentNotesRead`](#grpc-api-MarkFulfillmentNotesRead) with `as_host_admin`. Only set on the subscriptions an Admin gets from an admin listing (`GET_MARKET_SUBSCRIPTIONS_REQUEST_FOR_ALL_ADMIN`/`..._FOR_FULFILLMENT_ADMIN`, `Inbox.fulfillment_subscriptions`) and only once they have opened it; unset for everyone else. From an Admin&#39;s point of view a note is *unread* if someone other than themself wrote it and it is newer than this (or this is unset) -- every Admin has their own marker, since Admins share the subscriptions; the buyer&#39;s own marker is `notes_last_read` in `details`. |
 
 
 
@@ -6181,6 +6195,119 @@ is delisted and replaced with a new one instead.
 | PURCHASE_TYPE_RELLM_HOSTING | 2 | A dedicated Rellm server instance, hosted and administered by Jon. Deliberately NOT automated -- fulfillment applies no entitlement at all; an admin provisions the server by hand and tracks progress via `RellmHostingSubscriptionDetails.fulfillment_status`/`fulfillment_notes` on the `/market/fulfillment` admin page. Not automatically revoked on cancellation/expiry either (out of scope for this MVP -- an admin handles teardown manually too). |
 | PURCHASE_TYPE_PERMISSIONS_ACCESS | 3 | A bundle of `Permission`s (e.g. `SYNC_EVENTS_TO_FACEBOOK`) granted directly to the buyer&#39;s own `User.permissions`, union-style -- fulfillment only ever adds permissions the buyer doesn&#39;t already have from some other source, never removes any. Unlike the other three types, this ONE eventually claws back what it granted: once cancellation/expiry actually takes effect (see `MarketSubscription.canceled_at`/`service_terminated_at`), `logic::market::market_fulfillment:: terminate_entitlement` removes exactly the permissions this subscription granted (a plain set difference, not a reconciliation against any other subscription/grant the buyer might also hold). |
 | PURCHASE_TYPE_SUBDOMAIN | 4 | A Rellm Subdomain for the buyer&#39;s own profile: `bullcity.social/jon` becomes reachable as `jon.bullcity.social` (see `SubdomainSettings`). Fulfillment reserves the buyer&#39;s lower-cased username as their `User.subdomain` label (refunding the checkout if another user holds it); there is no other entitlement to apply -- the subdomain simply resolves while the subscription is in force (or an admin has enabled it for the user, see `UserSubdomain`). The settings live on the user, and the buyer edits them with `SaveSubdomainSettings`. Revoked (the subdomain stops resolving and the label is released) as soon as the subscription&#39;s `service_terminated_at` is set, unless an admin granted the subdomain. |
+
+
+ 
+
+ 
+
+ 
+
+
+
+<a name="inbox-proto"></a>
+<p align="right"><a href="#top">Top</a></p>
+
+## inbox.proto
+
+
+
+<a name="rellm-GetInboxRequest"></a>
+
+### GetInboxRequest
+Request for [`GetInbox`](#grpc-api-GetInbox). Empty: the Inbox is always the caller&#39;s own.
+
+
+
+
+
+
+<a name="rellm-Inbox"></a>
+
+### Inbox
+A user&#39;s whole Inbox. *Which* parts are filled in depends on the user: `messages` is empty for an account without
+`READ_PERSONAL_MESSAGES`/`READ_ALL_SYSTEM_MESSAGES` (or `ADMIN`), and `fulfillment_subscriptions` is only for Admins.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| messages | [Message](#rellm-Message) | repeated | The newest Messages (up to 200, newest first) the user may list: their own (`PERSONAL_MESSAGES`) -- or, for an account that may only read `ALL_SYSTEM_MESSAGES`, every Message on the server. See [`GetMessages`](#grpc-api-GetMessages), whose first page this is. |
+| tags | [Tag](#rellm-Tag) | repeated | The user&#39;s Tags (see [`GetTags`](#grpc-api-GetTags)), with each tagged `post` where the user can see it: every `PENDING` one (up to 100) and the most recent others (up to 50), newest first. A tag changed later arrives as an event, whatever its moderation. |
+| friend_tag_moderation | [Moderation](#rellm-Moderation) |  | The user&#39;s `User.friend_tag_moderation`. Sent in the snapshot only: it changes when the user changes it themself. |
+| subscriptions | [MarketSubscription](#rellm-MarketSubscription) | repeated | The user&#39;s own subscriptions, newest first (`GET_MARKET_SUBSCRIPTIONS_REQUEST_FOR_PURCHASE`) -- each with its fulfillment chat, which is how the user and the host admins talk about it. Unread notes are counted against `notes_last_read`. |
+| fulfillment_subscriptions | [MarketSubscription](#rellm-MarketSubscription) | repeated | Admins only: *every* subscription of every type and buyer, oldest first (`GET_MARKET_SUBSCRIPTIONS_REQUEST_FOR_ALL_ADMIN`), each with `admin_notes_last_read` set to the requesting Admin&#39;s own read marker. |
+
+
+
+
+
+
+<a name="rellm-InboxEvent"></a>
+
+### InboxEvent
+One change to one entity of the Inbox -- see [`Inbox`](#rellm-Inbox) on how a client applies it.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| kind | [InboxEventKind](#rellm-InboxEventKind) |  |  |
+| entity_id | [string](#string) |  | The changed entity&#39;s ID: the `Message.id`, the tagged post&#39;s ID (`Tag.post_id`), or the `MarketSubscription.id`. |
+| message | [Message](#rellm-Message) | optional | Exactly the field `kind` names carries the entity as the user may see it *now*. If that field is unset the entity is gone (deleted, or no longer visible to the user): remove whatever the client holds under `entity_id`. |
+| tag | [Tag](#rellm-Tag) | optional |  |
+| subscription | [MarketSubscription](#rellm-MarketSubscription) | optional |  |
+| fulfillment_subscription | [MarketSubscription](#rellm-MarketSubscription) | optional |  |
+
+
+
+
+
+
+<a name="rellm-InboxFrame"></a>
+
+### InboxFrame
+One message of the [`StreamInbox`](#grpc-api-StreamInbox) stream: a snapshot, an event, or (neither field set) a heartbeat.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| cursor | [google.protobuf.Timestamp](#google-protobuf-Timestamp) |  | Everything up to this moment has been delivered. Keep the latest to resume from. |
+| snapshot | [Inbox](#rellm-Inbox) | optional | The whole Inbox: replace everything held. Always the first frame unless the stream resumed. |
+| event | [InboxEvent](#rellm-InboxEvent) | optional | One change to apply. |
+
+
+
+
+
+
+<a name="rellm-StreamInboxRequest"></a>
+
+### StreamInboxRequest
+Request for [`StreamInbox`](#grpc-api-StreamInbox).
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| resume_from | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | The `InboxFrame.cursor` of the last frame the client received on a previous stream. If it is recent enough, the stream skips the snapshot and replays only the events since. Omit it for a first connection (or when the client has dropped its state). |
+
+
+
+
+
+ 
+
+
+<a name="rellm-InboxEventKind"></a>
+
+### InboxEventKind
+Which part of the Inbox an [`InboxEvent`](#rellm-InboxEvent) is about.
+
+| Name | Number | Description |
+| ---- | ------ | ----------- |
+| INBOX_EVENT_KIND_UNSPECIFIED | 0 | Never sent; the proto3 default. |
+| INBOX_EVENT_KIND_MESSAGE | 1 | A Message arrived, or the user&#39;s read state of it changed. Set `InboxEvent.message`. |
+| INBOX_EVENT_KIND_TAG | 2 | A Tag of the user changed or was removed. Set `InboxEvent.tag`. |
+| INBOX_EVENT_KIND_SUBSCRIPTION | 3 | A subscription the user bought changed (a note, a renewal, a cancellation, ...). Set `InboxEvent.subscription`. |
+| INBOX_EVENT_KIND_FULFILLMENT | 4 | Admins only: any subscription changed, or the Admin&#39;s own read marker did. Set `InboxEvent.fulfillment_subscription`. |
 
 
  

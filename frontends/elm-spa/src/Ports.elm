@@ -1,5 +1,9 @@
 port module Ports exposing
     ( accountsAndServersUpdated
+    , closeInboxStream
+    , inboxStreamEvent
+    , openInboxStream
+    , pageVisibilityChanged
     , anchorScroll
     , blueskyAccountsUpdated
     , broadcastPushSubscriptionChange
@@ -34,7 +38,6 @@ port module Ports exposing
     , persistStarredPosts
     , persistThemePreference
     , persistUserPreferences
-    , pushMessageReceived
     , pushNotificationClicked
     , pushSubscribed
     , pushSubscriptionChangeReceived
@@ -544,16 +547,6 @@ decode with `AccountsPanel.pushSubscriptionChangeDecoder`.
 port pushSubscriptionChangeReceived : (Encode.Value -> msg) -> Sub msg
 
 
-{-| Fires whenever `service-worker.js`'s `push` handler tells this (already-open, possibly not
-even focused) tab a new Message just arrived -- the `String | null` value is `PushPayload.host`
-(the server it's for), or `null` if the server had no `ExternalCdnConfig.frontend_host` configured
-to know its own host by. See `Components.Pages.MessagesPage.PushNotificationReceived`, the only
-subscriber -- both `Shared.MessagingPanel` and `Pages.Messages` delegate their own subscriptions to
-that same module, so this refreshes whichever of them is currently mounted (possibly both at once)
-without either needing its own separate wiring.
--}
-port pushMessageReceived : (Encode.Value -> msg) -> Sub msg
-
 
 {-| Fires when a push notification is clicked and `service-worker.js` can't just navigate the open
 tab itself -- i.e. the notification's `url` is on a different origin than this tab (a server other
@@ -585,3 +578,28 @@ port mediaDurationReported : (Float -> msg) -> Sub msg
 state flows back through the element's own events (see that module), not a return port.
 -}
 port controlAudioPlayer : Encode.Value -> Cmd msg
+
+
+{-| `Shared.InboxStreams`' side of `public/rellm-inbox-stream.js`: opens the gRPC-Web `StreamInbox` stream for one
+account (`{ key, generation, url, token, request }` -- `request` is the base64 `StreamInboxRequest`), replacing any
+stream already open under `key`.
+-}
+port openInboxStream : Encode.Value -> Cmd msg
+
+
+{-| Closes the stream open under this key, or every stream for `""`.
+-}
+port closeInboxStream : String -> Cmd msg
+
+
+{-| What an open inbox stream reports: `{ key, generation, type }` with `type` `"open"` (the server accepted it),
+`"frame"` (plus `data`: one base64 `InboxFrame`) or `"end"` (plus `status`, the gRPC status or `null`, and `reason`).
+See `public/rellm-inbox-stream.js`.
+-}
+port inboxStreamEvent : (Encode.Value -> msg) -> Sub msg
+
+
+{-| `True` when the tab becomes visible, `False` when it is hidden -- lets `Shared.InboxStreams` drop its streams once
+nobody has looked at the tab for a minute.
+-}
+port pageVisibilityChanged : (Bool -> msg) -> Sub msg

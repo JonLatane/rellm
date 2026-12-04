@@ -1,0 +1,16 @@
+DROP TRIGGER inbox_fulfillment_admin_read_changed ON fulfillment_admin_reads;
+DROP FUNCTION inbox_fulfillment_admin_read_changed();
+DROP TABLE fulfillment_admin_reads;
+DROP TRIGGER inbox_subscription_changed ON market_subscriptions;
+DROP FUNCTION inbox_subscription_changed();
+DROP FUNCTION inbox_announce_subscription(BIGINT, BIGINT);
+DROP TRIGGER inbox_tag_changed ON post_tags;
+DROP FUNCTION inbox_tag_changed();
+DROP TRIGGER inbox_message_read_changed ON message_reads;
+DROP FUNCTION inbox_message_read_changed();
+DROP TRIGGER inbox_message_recipient_inserted ON message_recipients;
+DROP FUNCTION inbox_message_recipient_inserted();
+DROP TRIGGER inbox_message_inserted ON messages;
+DROP FUNCTION inbox_message_inserted();
+DROP FUNCTION inbox_record(BIGINT, VARCHAR, BIGINT);
+DROP TABLE inbox_events;

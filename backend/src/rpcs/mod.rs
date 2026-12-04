@@ -25,6 +25,9 @@ pub use posts::*;
 pub mod messages;
 pub use messages::*;
 
+pub mod inbox;
+pub use inbox::*;
+
 pub mod push_subscriptions;
 pub use push_subscriptions::*;
 

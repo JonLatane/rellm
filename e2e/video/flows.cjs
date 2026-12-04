@@ -26,6 +26,22 @@ async function sessionsTab(h, label) {
 /** The usernames of the accounts the open Sessions tab lists, top to bottom. */
 const sessionsAccountNames = (h) => h.page.locator(".sessions-accounts > .flip-animated-item .sessions-account-title .profile-username").allTextContents();
 
+// ---- the Messages panel (fed by the inbox stream) ---------------------------------------------------------------
+/** The text of one corner of the Messages button's badge ("" when it is hidden): top-right = unread messages. */
+async function messagesBadge(h, corner = "top-right") {
+  const el = h.page.locator(`.messaging-menu .corner-badge-${corner}`).first();
+  if ((await el.count()) === 0) return "";
+  if ((await el.getAttribute("class")).includes("count-badge-hidden")) return "";
+  return ((await el.innerText()) || "").replace(/\u21bb/g, "").trim();
+}
+/** Waits until the Messages button's `corner` badge reads `want` ("" = hidden): the stream, not a reload, is what changes it. */
+const waitMessagesBadge = (h, want, { corner = "top-right", timeout = 30000 } = {}) =>
+  h.waitUntil(async () => (await messagesBadge(h, corner)) === want, { timeout, what: `the Messages badge (${corner}) to read "${want}"` });
+/** Opens or closes the Messages panel with its nav button. */
+async function toggleMessagesPanel(h) {
+  await h.click(".messaging-menu button.nav-menu-toggle", { after: 1800 });
+}
+
 // ---- the Accounts panel ----------------------------------------------------------------------------------------
 async function openAccountsPanel(h) {
   if (await h.page.locator(".accounts-menu-toggle.is-open").count() === 0) await h.click(".accounts-menu-toggle");
@@ -364,6 +380,7 @@ async function tagUser(h, username) {
 }
 
 module.exports = {
+  messagesBadge, waitMessagesBadge, toggleMessagesPanel,
   PASSWORD, EMBLEM,
   openSessions, sessionsTab, sessionsAccountNames,
   openAccountsPanel, closeAccountsPanel, addServer, login, createAccount, switchToAccount, accountRow,
