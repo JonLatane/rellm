@@ -1069,8 +1069,60 @@ fn custom_frontend_hosts_must_be_domains_outside_the_servers_own() {
     assert!(!is_domain_like(&format!("{}.com", "a".repeat(64))), "a label is at most 63 characters");
 }
 
+/// What the (fake) DNS holds, by name: stands in for the lookup behind a custom domain's proof of ownership.
+#[derive(Default)]
+struct FakeDns(std::cell::RefCell<std::collections::HashMap<String, Vec<String>>>);
+
+impl crate::logic::domain_verification::TxtLookup for FakeDns {
+    fn txt_records(&self, name: &str) -> Vec<String> {
+        self.0.borrow().get(name).cloned().unwrap_or_default()
+    }
+}
+
+impl FakeDns {
+    /// Publishes the challenge for `owner`'s current claim, as the owner would at their DNS provider.
+    fn publish_challenge_of(&self, conn: &mut crate::db_connection::PgPooledConnection, owner: &models::User) {
+        let claim = models::get_subdomain_frontend_host(owner.id, conn).unwrap().expect("a claim to prove");
+        self.0.borrow_mut().insert(
+            crate::logic::domain_verification::challenge_name(&claim.host),
+            vec![crate::logic::domain_verification::challenge_value(&claim.verification_token)],
+        );
+    }
+}
+
+fn save_host(
+    conn: &mut crate::db_connection::PgPooledConnection,
+    dns: &FakeDns,
+    owner: &models::User,
+    host: Option<&str>,
+) -> Result<UserSubdomain, Status> {
+    crate::rpcs::users::save_subdomain_settings_checking(
+        SaveSubdomainSettingsRequest {
+            subdomain_settings: Some(SubdomainSettings { custom_frontend_host: host.map(str::to_string), ..Default::default() }),
+            keep_sharing_settings: true,
+        },
+        owner,
+        dns,
+        conn,
+    )
+}
+
+/// Claims `host` for `owner` and proves it, the way the Elm profile page does: save, publish the DNS record, save again.
+fn claim_and_verify(
+    conn: &mut crate::db_connection::PgPooledConnection,
+    dns: &FakeDns,
+    owner: &models::User,
+    host: &str,
+) -> Result<(), Status> {
+    save_host(conn, dns, owner, Some(host))?;
+    dns.publish_challenge_of(conn, owner);
+    let verified = save_host(conn, dns, owner, Some(host))?;
+    assert_eq!(verified.settings.unwrap().custom_frontend_host_verified, Some(true));
+    Ok(())
+}
+
 #[test]
-fn a_users_own_domain_serves_their_subdomain() {
+fn a_users_own_domain_serves_their_subdomain_once_verified() {
     let mut conn = test_conn();
     conn.test_transaction::<_, Status, _>(|conn| {
         configure_cdn(conn, "rellm.org", "backend.rellm.org");
@@ -1078,26 +1130,38 @@ fn a_users_own_domain_serves_their_subdomain() {
         let admin = grant_permissions(conn, &admin_user, vec![Permission::Admin]);
         let owner = create_user(conn, "sd25owner");
         subscribe(conn, &admin, &owner, SubdomainSettings::default());
-        let save = |conn: &mut crate::db_connection::PgPooledConnection, host: Option<&str>| {
-            save_subdomain_settings(
-                SaveSubdomainSettingsRequest {
-                    subdomain_settings: Some(SubdomainSettings {
-                        custom_frontend_host: host.map(str::to_string),
-                        ..Default::default()
-                    }),
-                    keep_sharing_settings: true,
-                },
-                &owner,
-                conn,
-            )
-        };
+        let dns = FakeDns::default();
+        let save = |conn: &mut crate::db_connection::PgPooledConnection, host: Option<&str>| save_host(conn, &dns, &owner, host);
 
         // Nothing set: the host is just another domain, not a subdomain -- and the label hosts work as before.
         assert!(scope(conn, "usersite.com").is_none());
         assert!(scope(conn, "sd25owner.rellm.org").is_some());
 
-        let saved = save(conn, Some("UserSite.com"))?;
-        assert_eq!(saved.settings.unwrap().custom_frontend_host.as_deref(), Some("usersite.com"));
+        // A claim is pending: the owner is told what to publish, and nothing serves the domain yet.
+        let saved = save(conn, Some("UserSite.com"))?.settings.unwrap();
+        assert_eq!(saved.custom_frontend_host.as_deref(), Some("usersite.com"));
+        assert_eq!(saved.custom_frontend_host_verified, Some(false));
+        let token = models::get_subdomain_frontend_host(owner.id, conn)?.unwrap().verification_token;
+        assert_eq!(
+            saved.custom_frontend_host_challenge.as_deref(),
+            Some(crate::logic::domain_verification::challenge_value(&token).as_str())
+        );
+        assert!(scope(conn, "usersite.com").is_none(), "a pending domain serves nothing");
+        // Saving again without the record published stays pending (and keeps the same token).
+        assert_eq!(save(conn, Some("usersite.com"))?.settings.unwrap().custom_frontend_host_verified, Some(false));
+        assert_eq!(models::get_subdomain_frontend_host(owner.id, conn)?.unwrap().verification_token, token);
+        // Someone else's record, or an earlier claim's token, proves nothing.
+        dns.0.borrow_mut().insert(
+            "_rellm-challenge.usersite.com".to_string(),
+            vec!["rellm-site-verification=someoneelse".to_string()],
+        );
+        assert_eq!(save(conn, Some("usersite.com"))?.settings.unwrap().custom_frontend_host_verified, Some(false));
+        // The right record verifies it; the challenge is no longer shown.
+        dns.publish_challenge_of(conn, &owner);
+        let verified = save(conn, Some("usersite.com"))?.settings.unwrap();
+        assert_eq!(verified.custom_frontend_host_verified, Some(true));
+        assert_eq!(verified.custom_frontend_host_challenge, None);
+
         // The owner's domain (any port) now resolves to the same subdomain...
         for host in ["usersite.com", "UserSite.com:8000"] {
             let context = scope(conn, host).unwrap_or_else(|| panic!("{host} should resolve"));
@@ -1119,7 +1183,9 @@ fn a_users_own_domain_serves_their_subdomain() {
         let cdn = config.external_cdn_config.unwrap();
         assert_eq!(cdn.frontend_host, "usersite.com");
         assert_eq!(cdn.backend_host, "sd25owner.backend.rellm.org");
-        assert_eq!(config.subdomain_settings.unwrap().custom_frontend_host.as_deref(), Some("usersite.com"));
+        let virtual_settings = config.subdomain_settings.unwrap();
+        assert_eq!(virtual_settings.custom_frontend_host.as_deref(), Some("usersite.com"));
+        assert_eq!(virtual_settings.custom_frontend_host_challenge, None);
         // `/backend_host` on the owner's domain answers the label's backend, and feeds link to the owner's domain.
         assert_eq!(
             crate::web::external_cdn::backend_domain_for_host(
@@ -1140,12 +1206,17 @@ fn a_users_own_domain_serves_their_subdomain() {
         let cleared = save(conn, Some(""))?;
         assert_eq!(cleared.settings.unwrap().custom_frontend_host, None);
         assert!(scope(conn, "usersite.com").is_none());
-        // Setting the same domain again is idempotent...
+        // A new claim needs proving again, even though its name is the same and the old record is still published (the
+        // token is new)...
+        save(conn, Some("usersite.com"))?;
+        assert!(scope(conn, "usersite.com").is_none(), "an earlier claim's DNS record doesn't verify a later one");
+        dns.publish_challenge_of(conn, &owner);
+        // ...and setting the same domain again, verified, is idempotent.
         save(conn, Some("usersite.com"))?;
         save(conn, Some("usersite.com"))?;
         assert!(scope(conn, "usersite.com").is_some());
-        // ...and a later CDN change that makes the stored domain reserved can't break a save that carries it (the value is
-        // compared before anything is validated), while setting a *new* domain under it is refused.
+        // A later CDN change that makes the stored domain reserved can't break a save that carries it (the value is compared
+        // before anything is validated), while setting a *new* domain under it is refused.
         set_cdn_hosts(conn, "usersite.com", "backend.usersite.com");
         save(conn, Some("usersite.com"))?;
         save(conn, Some(" UserSite.com "))?;
@@ -1156,12 +1227,16 @@ fn a_users_own_domain_serves_their_subdomain() {
         assert_eq!(save(conn, Some("jon.rellm.org")).unwrap_err().message(), "frontend_host_reserved");
         assert_eq!(save(conn, Some("not a host")).unwrap_err().message(), "invalid_frontend_host");
         assert!(scope(conn, "usersite.com").is_some(), "the refused saves left the stored domain alone");
+        // Moving to another domain starts a pending claim, and the old one stops serving.
+        save(conn, Some("second.com"))?;
+        assert!(scope(conn, "usersite.com").is_none());
+        assert!(scope(conn, "second.com").is_none());
         Ok(())
     });
 }
 
 #[test]
-fn a_domain_belongs_to_one_user_until_their_subdomain_lapses() {
+fn a_verified_domain_belongs_to_one_user_until_their_subdomain_lapses() {
     let mut conn = test_conn();
     conn.test_transaction::<_, Status, _>(|conn| {
         configure_cdn(conn, "rellm.org", "backend.rellm.org");
@@ -1171,29 +1246,48 @@ fn a_domain_belongs_to_one_user_until_their_subdomain_lapses() {
         let second = create_user(conn, "sd26second");
         let first_subscription = subscribe(conn, &admin, &first, SubdomainSettings::default());
         subscribe(conn, &admin, &second, SubdomainSettings::default());
-        let set = |conn: &mut crate::db_connection::PgPooledConnection, user: &models::User| {
-            save_subdomain_settings(
-                SaveSubdomainSettingsRequest {
-                    subdomain_settings: Some(SubdomainSettings {
-                        custom_frontend_host: Some("shared.com".to_string()),
-                        ..Default::default()
-                    }),
-                    keep_sharing_settings: true,
-                },
-                user,
-                conn,
-            )
-        };
-        set(conn, &first)?;
-        assert_eq!(set(conn, &second).unwrap_err().message(), "frontend_host_taken");
+        let dns = FakeDns::default();
+
+        claim_and_verify(conn, &dns, &first, "shared.com")?;
+        assert_eq!(save_host(conn, &dns, &second, Some("shared.com")).unwrap_err().message(), "frontend_host_taken");
         assert_eq!(scope(conn, "shared.com").unwrap().owner.id, first.id);
 
         // The first user's subdomain lapses: they no longer serve it, and the domain is free for the second user to take.
         lapse(conn, &first_subscription);
         assert!(scope(conn, "shared.com").is_none(), "a lapsed subdomain doesn't serve its domain");
-        set(conn, &second)?;
-        assert_eq!(scope(conn, "shared.com").unwrap().owner.id, second.id);
+        save_host(conn, &dns, &second, Some("shared.com"))?;
         assert_eq!(models::get_subdomain_frontend_host(first.id, conn)?, None);
+        // The second user's claim is pending: the first's DNS record (their token) doesn't prove it.
+        assert!(scope(conn, "shared.com").is_none());
+        claim_and_verify(conn, &dns, &second, "shared.com")?;
+        assert_eq!(scope(conn, "shared.com").unwrap().owner.id, second.id);
+        Ok(())
+    });
+}
+
+#[test]
+fn an_unverified_claim_cannot_keep_a_domain_from_anyone() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        configure_cdn(conn, "rellm.org", "backend.rellm.org");
+        let admin_user = create_user(conn, "sd27_admin");
+        let admin = grant_permissions(conn, &admin_user, vec![Permission::Admin]);
+        let squatter = create_user(conn, "sd27squatter");
+        let owner = create_user(conn, "sd27owner");
+        subscribe(conn, &admin, &squatter, SubdomainSettings::default());
+        subscribe(conn, &admin, &owner, SubdomainSettings::default());
+        let dns = FakeDns::default();
+
+        // The squatter claims a domain they don't control: it stays pending however often they ask...
+        save_host(conn, &dns, &squatter, Some("realowner.com"))?;
+        save_host(conn, &dns, &squatter, Some("realowner.com"))?;
+        // ...and the real owner, who can publish a DNS record, takes it over -- the squatter's claim is gone.
+        claim_and_verify(conn, &dns, &owner, "realowner.com")?;
+        assert_eq!(scope(conn, "realowner.com").unwrap().owner.id, owner.id);
+        assert_eq!(models::get_subdomain_frontend_host(squatter.id, conn)?, None);
+        // Now that it is verified, the squatter can neither take it back nor read the owner's challenge.
+        assert_eq!(save_host(conn, &dns, &squatter, Some("realowner.com")).unwrap_err().message(), "frontend_host_taken");
+        assert_eq!(scope(conn, "realowner.com").unwrap().owner.id, owner.id);
         Ok(())
     });
 }
@@ -1467,6 +1561,10 @@ fn a_subdomains_tabs_are_limited_to_what_a_one_user_site_has() {
         };
         assert_eq!(refusal(conn, home_of(Some(custom_home_page::Target::PostId(others_post.clone())), vec![]))?, "subdomain_tab_post_not_owned");
         assert_eq!(refusal(conn, home_of(None, vec![others_post.clone()]))?, "subdomain_tab_post_not_owned");
+        // ... and only ones every visitor can see: a followers-only post would be an empty tab for most of them.
+        let limited_post = create_post(conn, Some(&owner), PostOpts { visibility: Visibility::Limited, ..Default::default() }).id.to_proto_id();
+        assert_eq!(refusal(conn, with_tabs(vec![post_tab("limited", limited_post.clone())]))?, "subdomain_tab_post_not_public");
+        assert_eq!(refusal(conn, home_of(None, vec![limited_post]))?, "subdomain_tab_post_not_public");
         let missing = 999_999_999i64.to_proto_id();
         assert_eq!(refusal(conn, with_tabs(vec![post_tab("gone", missing)]))?, "subdomain_tab_post_not_found");
         assert!(refusal(conn, with_tabs(vec![post_tab("bad", "not an id!".to_string())]))?.starts_with("invalid_id"));
@@ -1541,6 +1639,218 @@ fn a_site_save_cannot_touch_another_users_subdomain() {
             "subdomain_not_enabled"
         );
         assert_eq!(models::get_subdomain_summary(owner.id, conn)?.site_name, None);
+        Ok(())
+    });
+}
+
+fn parent_with_branding() -> ServerConfiguration {
+    ServerConfiguration {
+        server_info: Some(ServerInfo {
+            logo: Some(ServerLogo { square_media_id: Some("parentlogo".to_string()), ..Default::default() }),
+            colors: Some(ServerColors { primary: Some(0xFF010203), navigation: Some(0xFF040506), ..Default::default() }),
+            privacy_policy: Some("Server privacy.".to_string()),
+            media_policy: Some("Server media.".to_string()),
+            disable_countabilibar: Some(true),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn the_owners_logo_and_colors_replace_the_parents_and_must_be_public_images() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        configure_frontend_host(conn);
+        let admin_user = create_user(conn, "sd34_admin");
+        let admin = grant_permissions(conn, &admin_user, vec![Permission::Admin]);
+        let owner = create_user(conn, "sd34owner");
+        subscribe(conn, &admin, &owner, SubdomainSettings::default());
+        let media = |conn: &mut crate::db_connection::PgPooledConnection, visibility, content_type| {
+            create_media_with_opts(conn, Some(&owner), MediaOpts { visibility, content_type, ..Default::default() })
+        };
+        let public_image = media(conn, Visibility::GlobalPublic, "image/png");
+        let private_image = media(conn, Visibility::Private, "image/png");
+        let public_video = media(conn, Visibility::GlobalPublic, "video/mp4");
+        let config = |conn: &mut crate::db_connection::PgPooledConnection| {
+            let context = scope(conn, "sd34owner.bullcity.test").unwrap();
+            context.virtual_server_configuration(parent_with_branding(), &None)
+        };
+        let logo = |id: &i64| ServerLogo { square_media_id: Some(id.to_proto_id()), ..Default::default() };
+        let refusal = |conn: &mut crate::db_connection::PgPooledConnection, settings: SubdomainSettings| {
+            crate::logic::subdomains::in_transaction(conn, |conn| {
+                Ok(save_site(conn, &owner, settings).unwrap_err().message().to_string())
+            })
+        };
+
+        // The parent's logo and colors never show on a subdomain: until the owner sets their own there are none.
+        let info = config(conn).server_info.unwrap();
+        assert_eq!(info.logo, None);
+        assert_eq!(info.colors, None);
+
+        // Public images only.
+        assert_eq!(
+            refusal(conn, SubdomainSettings { site_logo: Some(logo(&private_image.id)), ..Default::default() })?,
+            "subdomain_logo_media_must_be_global_public"
+        );
+        assert_eq!(
+            refusal(conn, SubdomainSettings { site_logo: Some(logo(&public_video.id)), ..Default::default() })?,
+            "subdomain_logo_media_must_be_image"
+        );
+        assert_eq!(
+            refusal(conn, SubdomainSettings { site_logo: Some(logo(&999_999_999)), ..Default::default() })?,
+            "subdomain_logo_media_not_found"
+        );
+
+        let colors = ServerColors { primary: Some(0xFF112233), navigation: Some(0xFF445566), ..Default::default() };
+        let saved = save_site(
+            conn,
+            &owner,
+            SubdomainSettings { site_logo: Some(logo(&public_image.id)), site_colors: Some(colors.clone()), ..Default::default() },
+        )?;
+        let settings = saved.settings.unwrap();
+        assert_eq!(settings.site_logo, Some(logo(&public_image.id)));
+        assert_eq!(settings.site_colors, Some(colors.clone()));
+        let info = config(conn).server_info.unwrap();
+        assert_eq!(info.logo, Some(logo(&public_image.id)));
+        assert_eq!(info.colors, Some(colors.clone()));
+
+        // Unset keeps both.
+        save_site(conn, &owner, SubdomainSettings { site_name: Some("Named".to_string()), ..Default::default() })?;
+        let info = config(conn).server_info.unwrap();
+        assert_eq!(info.logo, Some(logo(&public_image.id)));
+        assert_eq!(info.colors, Some(colors));
+
+        // A logo whose media the owner makes private later is simply not shown (it is served without a check of its own).
+        diesel::update(crate::schema::media::table.find(public_image.id))
+            .set(crate::schema::media::visibility.eq(Visibility::Private.to_string_visibility()))
+            .execute(conn)
+            .unwrap();
+        assert_eq!(config(conn).server_info.unwrap().logo, None);
+        diesel::update(crate::schema::media::table.find(public_image.id))
+            .set(crate::schema::media::visibility.eq(Visibility::GlobalPublic.to_string_visibility()))
+            .execute(conn)
+            .unwrap();
+
+        // A `ServerLogo` / `ServerColors` with nothing in it clears them.
+        save_site(
+            conn,
+            &owner,
+            SubdomainSettings { site_logo: Some(ServerLogo::default()), site_colors: Some(ServerColors::default()), ..Default::default() },
+        )?;
+        let info = config(conn).server_info.unwrap();
+        assert_eq!(info.logo, None);
+        assert_eq!(info.colors, None);
+        let stored = models::get_subdomain_summary(owner.id, conn)?;
+        assert_eq!((stored.site_logo, stored.site_colors), (None, None));
+        Ok(())
+    });
+}
+
+#[test]
+fn a_sites_policies_follow_the_servers_and_its_countabilibar_choice_overrides_the_servers() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        configure_frontend_host(conn);
+        let admin_user = create_user(conn, "sd35_admin");
+        let admin = grant_permissions(conn, &admin_user, vec![Permission::Admin]);
+        let owner = create_user(conn, "sd35owner");
+        subscribe(conn, &admin, &owner, SubdomainSettings::default());
+        let info = |conn: &mut crate::db_connection::PgPooledConnection| {
+            let context = scope(conn, "sd35owner.bullcity.test").unwrap();
+            context.virtual_server_configuration(parent_with_branding(), &None).server_info.unwrap()
+        };
+
+        // Nothing of the site's own: the server's policies, and the server hides the Countabilibar.
+        let before = info(conn);
+        assert_eq!(before.privacy_policy.as_deref(), Some("Server privacy."));
+        assert_eq!(before.media_policy.as_deref(), Some("Server media."));
+        assert_eq!(before.disable_countabilibar, Some(true));
+
+        let saved = save_site(
+            conn,
+            &owner,
+            SubdomainSettings {
+                site_privacy_policy: Some("  We keep nothing.  ".to_string()),
+                site_media_policy: Some("Be kind.\n\nCredit artists.".to_string()),
+                disable_countabilibar: Some(false),
+                ..Default::default()
+            },
+        )?;
+        let settings = saved.settings.unwrap();
+        assert_eq!(settings.site_privacy_policy.as_deref(), Some("We keep nothing."));
+        assert_eq!(settings.disable_countabilibar, Some(false));
+        // Accounts live on the server, so its policy stays first; the site's follows under a rule.
+        let after = info(conn);
+        assert_eq!(after.privacy_policy.as_deref(), Some("Server privacy.\n\n---\n\nWe keep nothing."));
+        assert_eq!(after.media_policy.as_deref(), Some("Server media.\n\n---\n\nBe kind.\n\nCredit artists."));
+        assert_eq!(after.disable_countabilibar, Some(false), "the site shows it even though the server hides it");
+
+        // Unset keeps; a blank policy clears; the Countabilibar can be hidden too.
+        save_site(conn, &owner, SubdomainSettings { site_privacy_policy: Some("  ".to_string()), ..Default::default() })?;
+        let cleared = info(conn);
+        assert_eq!(cleared.privacy_policy.as_deref(), Some("Server privacy."));
+        assert_eq!(cleared.media_policy, after.media_policy);
+        assert_eq!(cleared.disable_countabilibar, Some(false));
+        save_site(conn, &owner, SubdomainSettings { disable_countabilibar: Some(true), ..Default::default() })?;
+        assert_eq!(info(conn).disable_countabilibar, Some(true));
+
+        // Bounded like every other text of the site.
+        let refusal = |conn: &mut crate::db_connection::PgPooledConnection, settings: SubdomainSettings| {
+            crate::logic::subdomains::in_transaction(conn, |conn| {
+                Ok(save_site(conn, &owner, settings).unwrap_err().message().to_string())
+            })
+        };
+        let too_long = "p".repeat(crate::logic::subdomain_site::MAX_POLICY_CHARS + 1);
+        assert_eq!(
+            refusal(conn, SubdomainSettings { site_privacy_policy: Some(too_long.clone()), ..Default::default() })?,
+            "site_privacy_policy_too_long"
+        );
+        assert_eq!(
+            refusal(conn, SubdomainSettings { site_media_policy: Some(too_long), ..Default::default() })?,
+            "site_media_policy_too_long"
+        );
+        assert_eq!(
+            refusal(conn, SubdomainSettings { site_media_policy: Some("a\u{7}b".to_string()), ..Default::default() })?,
+            "invalid_site_media_policy"
+        );
+        Ok(())
+    });
+}
+
+#[test]
+fn saving_the_default_tab_list_keeps_following_the_defaults() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        configure_frontend_host(conn);
+        let admin_user = create_user(conn, "sd36_admin");
+        let admin = grant_permissions(conn, &admin_user, vec![Permission::Admin]);
+        let owner = create_user(conn, "sd36owner");
+        subscribe(conn, &admin, &owner, SubdomainSettings::default());
+        let defaults = crate::logic::subdomains::subdomain_tabs();
+
+        // The editor sends back the tabs it was showing; saved as they are, they would freeze today's defaults.
+        save_site(conn, &owner, SubdomainSettings { custom_tabs: Some(defaults.clone()), ..Default::default() })?;
+        assert_eq!(models::get_subdomain_summary(owner.id, conn)?.custom_tabs, None);
+
+        // With a style of its own, only the style is stored -- the tab list is not.
+        let styled = CustomNavigationTabSet { tab_style: NavigationTabStyle::NavigationTabTextOnly as i32, ..defaults.clone() };
+        save_site(conn, &owner, SubdomainSettings { custom_tabs: Some(styled), ..Default::default() })?;
+        let stored: CustomNavigationTabSet =
+            serde_json::from_value(models::get_subdomain_summary(owner.id, conn)?.custom_tabs.unwrap()).unwrap();
+        assert!(stored.tabs.is_empty());
+        let context = scope(conn, "sd36owner.bullcity.test").unwrap();
+        let shown = context.virtual_server_configuration(ServerConfiguration::default(), &None).custom_tabs.unwrap();
+        assert_eq!(shown.tabs, defaults.tabs);
+        assert_eq!(shown.tab_style, NavigationTabStyle::NavigationTabTextOnly as i32);
+
+        // Any list of their own is kept whole.
+        let mine = tabs(vec![events_tab("gigs")]).unwrap();
+        save_site(conn, &owner, SubdomainSettings { custom_tabs: Some(mine.clone()), ..Default::default() })?;
+        assert_eq!(
+            scope(conn, "sd36owner.bullcity.test").unwrap().virtual_server_configuration(ServerConfiguration::default(), &None).custom_tabs.unwrap().tabs,
+            mine.tabs
+        );
         Ok(())
     });
 }

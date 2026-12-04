@@ -550,6 +550,8 @@ diesel::table! {
         host -> Varchar,
         user_id -> Int8,
         created_at -> Timestamp,
+        verification_token -> Varchar,
+        verified_at -> Nullable<Timestamp>,
     }
 }
 
@@ -645,6 +647,11 @@ diesel::table! {
         site_short_name -> Nullable<Varchar>,
         site_description -> Nullable<Text>,
         custom_tabs -> Nullable<Jsonb>,
+        site_logo -> Nullable<Jsonb>,
+        site_colors -> Nullable<Jsonb>,
+        site_privacy_policy -> Nullable<Text>,
+        site_media_policy -> Nullable<Text>,
+        disable_countabilibar -> Nullable<Bool>,
     }
 }
 

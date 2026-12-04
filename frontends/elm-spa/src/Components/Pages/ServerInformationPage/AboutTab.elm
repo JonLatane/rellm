@@ -202,7 +202,20 @@ update shared targetHost msg model =
             )
 
         EditPrivacyPolicyClicked server ->
-            ( model, Effect.fromShared (Shared.MarkdownPanelMsg (MarkdownPanel.Open (MarkdownPanel.ServerPrivacyPolicy server) targetHost)) )
+            ( model
+            , Effect.fromShared
+                (Shared.MarkdownPanelMsg
+                    (MarkdownPanel.Open
+                        (if Common.subdomainSettingsFor shared targetHost /= Nothing then
+                            MarkdownPanel.SubdomainPrivacyPolicy server
+
+                         else
+                            MarkdownPanel.ServerPrivacyPolicy server
+                        )
+                        targetHost
+                    )
+                )
+            )
 
         -- A "Share Content From ..." toggle: on a Rellm Subdomain the owner's settings live on their user, so the save is
         -- `SaveSubdomainSettings`, not `ConfigureServer`.
@@ -230,7 +243,20 @@ update shared targetHost msg model =
             ( { model | subdomainStatus = AccountsPanel.Errored (AccountsPanel.grpcErrorToString err) }, Effect.none )
 
         EditMediaPolicyClicked server ->
-            ( model, Effect.fromShared (Shared.MarkdownPanelMsg (MarkdownPanel.Open (MarkdownPanel.ServerMediaPolicy server) targetHost)) )
+            ( model
+            , Effect.fromShared
+                (Shared.MarkdownPanelMsg
+                    (MarkdownPanel.Open
+                        (if Common.subdomainSettingsFor shared targetHost /= Nothing then
+                            MarkdownPanel.SubdomainMediaPolicy server
+
+                         else
+                            MarkdownPanel.ServerMediaPolicy server
+                        )
+                        targetHost
+                    )
+                )
+            )
 
 
 {-| Saves a Rellm Subdomain's own site settings (`SaveSubdomainSettings` -- see `AccountsPanel.updateSubdomainSettings`);
@@ -327,7 +353,7 @@ view shared server maybeAdminAccount adminsStatus versionStatus model =
 
 {-| A Rellm Subdomain's About tab: the owner's profile first (the virtual `ServerInfo` carries their name, username
 and bio -- `SubdomainContext::virtual_server_configuration`), then the "Share Content From ..." toggles (the owner's
-to change, read-only for everyone else). No version, policies or admin list: those describe the parent server.
+to change, read-only for everyone else). No version or admin list: those describe the parent server. The policies are the server's followed by the site's own.
 -}
 subdomainView : Shared.Model -> RellmServer -> SubdomainSettings -> Model -> Html Msg
 subdomainView shared server configured model =
@@ -376,7 +402,11 @@ subdomainView shared server configured model =
 
             _ ->
                 shortNameView info.shortName model.shortNameStatus owner
-        , policySectionView "server-details-description" Nothing (EditDescriptionClicked server) owner info.description
+        , policySectionView "server-details-description" Nothing "Edit Description" (EditDescriptionClicked server) owner info.description
+
+        -- The server's policy (accounts live there) followed by the site's own, which only the owner edits.
+        , policySectionView "server-details-policy" (Just "Privacy Policy") "Edit Site Privacy Policy" (EditPrivacyPolicyClicked server) owner info.privacyPolicy
+        , policySectionView "server-details-policy" (Just "Media Policy") "Edit Site Media Policy" (EditMediaPolicyClicked server) owner info.mediaPolicy
         , div [ class "server-details-setting" ]
             [ h3 [] [ text "Share Content" ]
             , toggle "Share Content From Followers" settings.shareContentFromFollowers (\on -> { settings | shareContentFromFollowers = on })
@@ -402,9 +432,9 @@ serverView shared server maybeAdminAccount adminsStatus versionStatus model =
         [ h2 [ class "server-details-name" ] (nameView name model.renameStatus maybeAdminAccount)
         , shortNameView info.shortName model.shortNameStatus maybeAdminAccount
         , versionView versionStatus
-        , policySectionView "server-details-description" Nothing (EditDescriptionClicked server) maybeAdminAccount info.description
-        , policySectionView "server-details-policy" (Just "Privacy Policy") (EditPrivacyPolicyClicked server) maybeAdminAccount info.privacyPolicy
-        , policySectionView "server-details-policy" (Just "Media Policy") (EditMediaPolicyClicked server) maybeAdminAccount info.mediaPolicy
+        , policySectionView "server-details-description" Nothing "Edit Description" (EditDescriptionClicked server) maybeAdminAccount info.description
+        , policySectionView "server-details-policy" (Just "Privacy Policy") "Edit Privacy Policy" (EditPrivacyPolicyClicked server) maybeAdminAccount info.privacyPolicy
+        , policySectionView "server-details-policy" (Just "Media Policy") "Edit Media Policy" (EditMediaPolicyClicked server) maybeAdminAccount info.mediaPolicy
         , adminsView shared server adminsStatus
         ]
 
@@ -412,11 +442,11 @@ serverView shared server maybeAdminAccount adminsStatus versionStatus model =
 {-| One about-tab Markdown field backed by `Shared.MarkdownPanel` -- `description` (`heading =
 Nothing`) or `privacyPolicy`/`mediaPolicy` (each headed). Renders nothing for a non-admin viewer
 when the field's unset, same as before this page supported editing it; an admin sees an "Edit"
-button either way -- even when unset, so they can set it for the first time, not just change
+button (`editLabel`) either way -- even when unset, so they can set it for the first time, not just change
 existing text -- mirroring `nameView`'s Rename button.
 -}
-policySectionView : String -> Maybe String -> Msg -> Maybe RellmAccount -> Maybe String -> Html Msg
-policySectionView sectionClass heading editClicked maybeAdminAccount content =
+policySectionView : String -> Maybe String -> String -> Msg -> Maybe RellmAccount -> Maybe String -> Html Msg
+policySectionView sectionClass heading editLabel editClicked maybeAdminAccount content =
     case ( content, maybeAdminAccount ) of
         ( Nothing, Nothing ) ->
             text ""
@@ -437,19 +467,7 @@ policySectionView sectionClass heading editClicked maybeAdminAccount content =
                         p [ class "server-details-policy-unset" ] [ text "Not set." ]
                 , case maybeAdminAccount of
                     Just _ ->
-                        let
-                            buttonText : String
-                            buttonText =
-                                "Edit "
-                                    ++ (case heading of
-                                            Just headingText ->
-                                                headingText
-
-                                            _ ->
-                                                "Description"
-                                       )
-                        in
-                        button [ class "server-details-rename-button", onClick editClicked ] [ text buttonText ]
+                        button [ class "server-details-rename-button", onClick editClicked ] [ text editLabel ]
 
                     Nothing ->
                         text ""

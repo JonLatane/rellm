@@ -5778,6 +5778,67 @@ grpcErrorToString err =
                 "refresh_token_not_found" ->
                     "That session has already ended."
 
+                -- `save_subdomain_settings` / `logic::subdomain_site`: the owner's own site.
+                "site_name_too_long" ->
+                    "The site name can be at most 100 characters."
+
+                "site_short_name_too_long" ->
+                    "The short name can be at most 30 characters."
+
+                "site_description_too_long" ->
+                    "The description is too long (at most 10,000 characters)."
+
+                "site_privacy_policy_too_long" ->
+                    "The privacy policy is too long (at most 20,000 characters)."
+
+                "site_media_policy_too_long" ->
+                    "The media policy is too long (at most 20,000 characters)."
+
+                "invalid_site_name" ->
+                    "The site name can't contain line breaks or other control characters."
+
+                "invalid_site_short_name" ->
+                    "The short name can't contain line breaks or other control characters."
+
+                "too_many_subdomain_tabs" ->
+                    "A site can have at most 12 tabs."
+
+                "subdomain_tab_target_not_allowed" ->
+                    "A site's tabs can only show Events, Posts, Media, Video, Audio, Images, About or one of your own posts."
+
+                "subdomain_tab_post_not_found" ->
+                    "One of the tabs points at a post that doesn't exist."
+
+                "subdomain_tab_post_not_owned" ->
+                    "A tab can only show one of your own posts."
+
+                "subdomain_tab_post_not_public" ->
+                    "A tab can only show a post that everyone can see. Make that post public first (and approved, if it is moderated)."
+
+                "subdomain_tab_media_not_found" ->
+                    "One of the tab icons is an image that doesn't exist."
+
+                "subdomain_tab_media_must_be_global_public" ->
+                    "A tab's icon image must be public (visible to everyone), or visitors couldn't load it."
+
+                "subdomain_logo_media_not_found" ->
+                    "The site image doesn't exist."
+
+                "subdomain_logo_media_must_be_global_public" ->
+                    "The site image must be public (visible to everyone), or visitors couldn't load it."
+
+                "subdomain_logo_media_must_be_image" ->
+                    "The site image must be a picture."
+
+                "frontend_host_taken" ->
+                    "Another site already uses that domain."
+
+                "frontend_host_reserved" ->
+                    "That domain belongs to this server itself."
+
+                "invalid_frontend_host" ->
+                    "That doesn't look like a domain name (for example, mysite.com)."
+
                 -- `upsert_rsvp`'s `EventInfo`/`OccasionRsvpInfo.max_attendees` enforcement.
                 "attendee_limit_reached" ->
                     "There aren't enough spots left for that many attendees."

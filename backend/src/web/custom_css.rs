@@ -76,10 +76,11 @@ fn serve_custom_css(
 ) -> Result<CustomCssResponder, Status> {
     let mut conn = state.pool.get().map_err(|_| Status::InternalServerError)?;
     // On a Rellm Subdomain (`jon.bullcity.social`) the stylesheet is the subscriber's own (and the parent
-    // server's colors don't apply to it); otherwise it's the server's.
+    // server's colors don't apply to it, only the site's own); otherwise it's the server's.
     let subdomain = resolve_subdomain(host.0.as_deref(), &mut conn).map_err(|_| Status::InternalServerError)?;
     let (config, colors) = match subdomain {
-        Some(subdomain) => (subdomain.custom_css_configuration(), None),
+        // The site's own colors (if it set any) -- never the parent server's.
+        Some(subdomain) => (subdomain.custom_css_configuration(), subdomain.settings.site_colors.clone()),
         None => (
             get_custom_css_configuration(&mut conn).map_err(|_| Status::InternalServerError)?,
             // The server's configured primary/nav colors become the `--primary-color`/`--nav-color` variables.

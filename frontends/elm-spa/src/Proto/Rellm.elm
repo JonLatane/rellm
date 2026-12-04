@@ -5738,7 +5738,8 @@ encodeSaveSubdomainSettingsRequest =
 ### subdomainSettings
 
  The new settings. Only `share_content_from_followers`/`_following`/`_friends`, `custom_css_configuration`,
- `custom_frontend_host`, `site_name`, `site_short_name`, `site_description` and `custom_tabs` are read --
+ `custom_frontend_host`, `site_name`, `site_short_name`, `site_description`, `custom_tabs`, `site_logo`, `site_colors`,
+ `site_privacy_policy`, `site_media_policy`, and `disable_countabilibar` are read --
  `subdomain_of`/`subdomain` are server-assigned and ignored. Each of the optional ones keeps its stored value when
  unset, so a save of one thing (the stylesheet, the name, the tabs) never needs to carry the rest.
 
@@ -8343,6 +8344,13 @@ fieldNumbersSubdomainSettings :
     , siteShortName : Int
     , siteDescription : Int
     , customTabs : Int
+    , siteLogo : Int
+    , siteColors : Int
+    , sitePrivacyPolicy : Int
+    , siteMediaPolicy : Int
+    , disableCountabilibar : Int
+    , customFrontendHostVerified : Int
+    , customFrontendHostChallenge : Int
     }
 fieldNumbersSubdomainSettings =
     Proto.Rellm.Internals_.fieldNumbersProto__Rellm__SubdomainSettings

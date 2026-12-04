@@ -18,11 +18,11 @@ import Components.Pages.ServerInformationPage.Common as Common
 import Dict exposing (Dict)
 import Effect exposing (Effect)
 import Grpc
-import Html exposing (Html, button, div, h3, input, option, select, span, text)
+import Html exposing (Html, button, div, h3, input, option, p, select, span, text)
 import Html.Attributes exposing (disabled, id, placeholder, selected, value)
 import Html.Events exposing (onClick, onInput)
 import Html.Keyed
-import Proto.Rellm exposing (ServerConfiguration, defaultCustomNavigationTabSet, defaultServerConfiguration)
+import Proto.Rellm exposing (ServerConfiguration, defaultCustomNavigationTabSet)
 import Proto.Rellm.NavigationTab exposing (NavigationTab)
 import Proto.Rellm.NavigationTabStyle exposing (NavigationTabStyle)
 import Shared
@@ -212,7 +212,7 @@ update shared targetHost maybeServer msg model =
             case ( model.customTabsEdit, Common.siteEditorAccountFor shared targetHost ) of
                 ( Just edit, Just account ) ->
                     ( { model | customTabsEdit = Just { edit | status = AccountsPanel.Submitting } }
-                    , saveTabs shared targetHost account (applyCustomTabs edit)
+                    , Common.saveSiteConfig shared targetHost account (applyCustomTabs edit)
                         |> Task.attempt GotCustomTabsSaveResult
                         |> Effect.fromCmd
                     )
@@ -565,7 +565,7 @@ update shared targetHost maybeServer msg model =
             case ( CustomNav.navigationTabStyleFromText text, Common.siteEditorAccountFor shared targetHost ) of
                 ( Just style, Just account ) ->
                     ( model
-                    , saveTabs shared targetHost account (applyTabStyle style)
+                    , Common.saveSiteConfig shared targetHost account (applyTabStyle style)
                         |> Task.attempt GotTabStyleSaveResult
                         |> Effect.fromCmd
                     )
@@ -587,33 +587,6 @@ update shared targetHost maybeServer msg model =
             -- failed save just leaves the nav showing whatever style the last successful save set,
             -- same as picking a value and then losing connectivity before it lands.
             ( model, Effect.none )
-
-
-{-| Saves a change to `customTabs` (`transform` only ever touches that field): through `ConfigureServer` for a server
-admin, through `SaveSubdomainSettings` for a Rellm Subdomain's owner -- whose stored `customTabs` (unset until they first
-customize) is what `transform` starts from, so a style-only change keeps their tabs, and tabs of the default set stay unset
-until they pick their own. Either way the result is the server's fresh `ServerConfiguration`.
--}
-saveTabs :
-    Shared.Model
-    -> String
-    -> RellmAccount
-    -> (ServerConfiguration -> ServerConfiguration)
-    -> Task.Task Grpc.Error ( Maybe AccountsPanel.Msg, ServerConfiguration )
-saveTabs shared targetHost account transform =
-    case Common.subdomainSettingsFor shared targetHost of
-        Just _ ->
-            AccountsPanel.updateSubdomainSettings shared.accounts
-                ( Just account.userId, targetHost )
-                (\settings ->
-                    { settings
-                        | customTabs =
-                            (transform { defaultServerConfiguration | customTabs = settings.customTabs }).customTabs
-                    }
-                )
-
-        Nothing ->
-            AccountsPanel.updateServerConfig shared.accounts ( Just account.userId, targetHost ) transform
 
 
 {-| Reacts to a `Shared.Msg` forwarded through by the parent's own `SharedMsg` branch -- only the
@@ -931,6 +904,13 @@ customTabsEditorView server edit =
             )
         , div [ Html.Attributes.class "server-details-permissions-actions" ]
             [ button [ Html.Attributes.class "server-details-rename-button", onClick CustomTabAddClicked ] [ text "Add Tab" ] ]
+        , if (RellmServers.configurationOf server).subdomainSettings /= Nothing then
+            -- Everyone, signed in or not, loads a site's tabs: what they show must be visible to everyone.
+            p [ Html.Attributes.class "server-details-policy-unset" ]
+                [ text "A tab can only show one of your own posts, and only if it is public. Icon images must be public too, or visitors couldn't load them." ]
+
+          else
+            text ""
         , div [ Html.Attributes.class "server-details-permissions-actions" ]
             [ Common.editSaveButton CustomTabsSaveClicked edit.status
             , Common.editCancelButton CustomTabsCancelClicked edit.status

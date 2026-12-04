@@ -52,7 +52,7 @@ import Effect exposing (Effect)
 import Gen.Route
 import Grpc
 import Html exposing (Html, a, button, div, h2, h3, hr, input, label, li, option, p, select, span, text, ul)
-import Html.Attributes exposing (attribute, checked, class, classList, disabled, href, id, name, novalidate, placeholder, readonly, selected, tabindex, title, type_, value)
+import Html.Attributes exposing (attribute, checked, class, classList, disabled, href, id, name, novalidate, placeholder, readonly, selected, style, tabindex, title, type_, value)
 import Html.Events exposing (onCheck, onClick, onInput, onSubmit)
 import Http
 import Json.Decode as Decode
@@ -6696,17 +6696,31 @@ subscriptionRowView browserTimeZone basePath mainFrontendHost maybeThreadHost ca
 
 
 {-| The subdomain's custom frontend host (`SubdomainSettings.customFrontendHost`): read-only text for everyone else, and for
-the owner an input with a Save button (an empty value removes it). `stored` is what the server has; `hostEdit` is the
-unsaved draft, if any.
+the owner an input with a Save button (an empty value removes it). `settings` is what the server has; `hostEdit` is the
+unsaved draft, if any. A domain stays *pending* until the owner publishes the DNS `TXT` record the server asks for
+(`customFrontendHostChallenge`): until then it serves nothing, and the owner sees the record to add and a "Check Again"
+button (the server looks whenever it is sent the same domain it already holds -- `SaveSubdomainHostClicked`).
 -}
-customHostView : Bool -> SubmitStatus -> Maybe String -> String -> Html Msg
-customHostView editable status hostEdit stored =
+customHostView : Bool -> SubmitStatus -> Maybe String -> SubdomainSettings -> Html Msg
+customHostView editable status hostEdit settings =
+    let
+        stored : String
+        stored =
+            Maybe.withDefault "" settings.customFrontendHost
+
+        pending : Bool
+        pending =
+            stored /= "" && settings.customFrontendHostVerified /= Just True
+    in
     if not editable then
         span [ class "profile-subscription-row-status" ]
             [ text
                 ("Custom frontend host: "
                     ++ (if stored == "" then
                             "None"
+
+                        else if pending then
+                            stored ++ " (not verified yet)"
 
                         else
                             stored
@@ -6742,6 +6756,27 @@ customHostView editable status hostEdit stored =
                 [ text "Save Host" ]
             , span [ class "profile-subscription-row-status" ]
                 [ text "A domain you point at this server to serve your subdomain from. Leave it empty to remove it." ]
+            , case ( pending, settings.customFrontendHostChallenge ) of
+                ( True, Just challenge ) ->
+                    div [ class "profile-subdomain-host-challenge" ]
+                        [ span [ class "profile-subscription-row-status" ]
+                            [ text (stored ++ " isn't serving your site yet. To prove it is yours, add this DNS TXT record, then check again (DNS changes can take a while to show up):") ]
+                        , Html.pre [ class "profile-subdomain-host-record", style "white-space" "pre-wrap", style "word-break" "break-all" ]
+                            [ text ("Name:  _rellm-challenge." ++ stored ++ "\nValue: " ++ challenge) ]
+                        , button
+                            [ class "profile-edit-button"
+                            , onClick (SaveSubdomainHostClicked stored)
+                            , disabled (status == Submitting)
+                            ]
+                            [ text "Check Again" ]
+                        ]
+
+                _ ->
+                    if stored /= "" then
+                        span [ class "profile-subscription-row-status" ] [ text (stored ++ " is verified and serving your site.") ]
+
+                    else
+                        text ""
             ]
 
 
@@ -6842,7 +6877,7 @@ subdomainSection mainFrontendHost maybeHost hostIsSubdomain isAdmin isOwn expand
                     [ div [ class "profile-subscription-subdomain" ]
                         [ span [ class "profile-subscription-row-status" ] [ text ("Address: " ++ address) ]
                         , span [ class "profile-subscription-row-status" ] [ text why ]
-                        , customHostView (isOwn && subdomain.enabled) status hostEdit (Maybe.withDefault "" settings.customFrontendHost)
+                        , customHostView (isOwn && subdomain.enabled) status hostEdit settings
                         , toggle "Share Content From Followers" settings.shareContentFromFollowers (\on -> { settings | shareContentFromFollowers = on })
                         , toggle "Share Content From Following" settings.shareContentFromFollowing (\on -> { settings | shareContentFromFollowing = on })
                         , toggle "Share Content From Friends" settings.shareContentFromFriends (\on -> { settings | shareContentFromFriends = on })

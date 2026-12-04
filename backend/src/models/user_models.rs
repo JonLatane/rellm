@@ -213,6 +213,13 @@ pub struct UserSubdomainSummary {
     pub site_description: Option<String>,
     /// A serialized `CustomNavigationTabSet` (at most 12 tabs, see `logic::subdomain_site`); `None` = the default tabs.
     pub custom_tabs: Option<serde_json::Value>,
+    /// A serialized `ServerLogo` / `ServerColors`, the site's own policies (shown after the server's), and its
+    /// Countabilibar override (`SubdomainSettings.site_logo` ...); `None` = never set.
+    pub site_logo: Option<serde_json::Value>,
+    pub site_colors: Option<serde_json::Value>,
+    pub site_privacy_policy: Option<String>,
+    pub site_media_policy: Option<String>,
+    pub disable_countabilibar: Option<bool>,
 }
 
 const SUBDOMAIN_SUMMARY_COLUMNS: (
@@ -226,6 +233,11 @@ const SUBDOMAIN_SUMMARY_COLUMNS: (
     user_subdomains::site_short_name,
     user_subdomains::site_description,
     user_subdomains::custom_tabs,
+    user_subdomains::site_logo,
+    user_subdomains::site_colors,
+    user_subdomains::site_privacy_policy,
+    user_subdomains::site_media_policy,
+    user_subdomains::disable_countabilibar,
 ) = (
     user_subdomains::user_id,
     user_subdomains::subdomain,
@@ -237,6 +249,11 @@ const SUBDOMAIN_SUMMARY_COLUMNS: (
     user_subdomains::site_short_name,
     user_subdomains::site_description,
     user_subdomains::custom_tabs,
+    user_subdomains::site_logo,
+    user_subdomains::site_colors,
+    user_subdomains::site_privacy_policy,
+    user_subdomains::site_media_policy,
+    user_subdomains::disable_countabilibar,
 );
 
 /// The user holding the subdomain `label`, if any (an index probe on `idx_user_subdomains_subdomain`). Holding the label is not
@@ -254,12 +271,30 @@ pub fn get_user_by_subdomain_label(label: &str, conn: &mut PgPooledConnection) -
         })
 }
 
-/// The user who set `host` (lower case) as their `custom_frontend_host` (a primary-key probe on
-/// `subdomain_frontend_hosts`). Like `get_user_by_subdomain_label`, holding it is not being entitled to it.
+/// A user's claim on a custom frontend domain (`subdomain_frontend_hosts`): the domain, the random token whose `TXT` record
+/// proves it (`logic::domain_verification`), and whether that proof has been seen. A pending claim is stored and shown to its
+/// owner but never serves anything.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FrontendHostClaim {
+    pub host: String,
+    pub verification_token: String,
+    pub verified: bool,
+}
+
+type ClaimRow = (i64, String, String, Option<std::time::SystemTime>);
+
+fn claim_from_row((_, host, verification_token, verified_at): ClaimRow) -> FrontendHostClaim {
+    FrontendHostClaim { host, verification_token, verified: verified_at.is_some() }
+}
+
+/// The user whose *verified* claim on `host` (lower case) this is (a primary-key probe on `subdomain_frontend_hosts`) -- what
+/// resolves a request's `Host` to a subdomain. A pending claim never matches. Like `get_user_by_subdomain_label`, holding it
+/// is not being entitled to it.
 pub fn get_user_by_subdomain_frontend_host(host: &str, conn: &mut PgPooledConnection) -> Result<Option<User>, Status> {
     users::table
         .inner_join(subdomain_frontend_hosts::table)
         .filter(subdomain_frontend_hosts::host.eq(host))
+        .filter(subdomain_frontend_hosts::verified_at.is_not_null())
         .select(USER_COLUMNS)
         .first::<User>(conn)
         .optional()
@@ -269,16 +304,39 @@ pub fn get_user_by_subdomain_frontend_host(host: &str, conn: &mut PgPooledConnec
         })
 }
 
-/// The custom frontend hosts of `user_ids` (those that have one), in one query.
+/// Whoever has claimed `host` (lower case), verified or not, and whether the claim is verified -- for deciding whether a new
+/// claim may replace it.
+pub fn get_holder_of_subdomain_frontend_host(
+    host: &str,
+    conn: &mut PgPooledConnection,
+) -> Result<Option<(User, bool)>, Status> {
+    users::table
+        .inner_join(subdomain_frontend_hosts::table)
+        .filter(subdomain_frontend_hosts::host.eq(host))
+        .select((USER_COLUMNS, subdomain_frontend_hosts::verified_at.is_not_null()))
+        .first::<(User, bool)>(conn)
+        .optional()
+        .map_err(|e| {
+            log::error!("Failed to look up a subdomain frontend host: {:?}", crate::logic::log_redaction::safe_error(&e));
+            Status::new(Code::Internal, "failed_to_load_user")
+        })
+}
+
+/// The custom frontend domain claims of `user_ids` (those that have one), in one query.
 pub fn get_subdomain_frontend_hosts(
     user_ids: &[i64],
     conn: &mut PgPooledConnection,
-) -> Result<std::collections::HashMap<i64, String>, Status> {
+) -> Result<std::collections::HashMap<i64, FrontendHostClaim>, Status> {
     subdomain_frontend_hosts::table
         .filter(subdomain_frontend_hosts::user_id.eq_any(user_ids))
-        .select((subdomain_frontend_hosts::user_id, subdomain_frontend_hosts::host))
-        .load::<(i64, String)>(conn)
-        .map(|rows| rows.into_iter().collect())
+        .select((
+            subdomain_frontend_hosts::user_id,
+            subdomain_frontend_hosts::host,
+            subdomain_frontend_hosts::verification_token,
+            subdomain_frontend_hosts::verified_at,
+        ))
+        .load::<ClaimRow>(conn)
+        .map(|rows| rows.into_iter().map(|row| (row.0, claim_from_row(row))).collect())
         .map_err(|e| {
             log::error!("Failed to load subdomain frontend hosts: {:?}", crate::logic::log_redaction::safe_error(&e));
             Status::new(Code::Internal, "failed_to_load_users")
@@ -286,7 +344,7 @@ pub fn get_subdomain_frontend_hosts(
 }
 
 /// `get_subdomain_frontend_hosts` for one user.
-pub fn get_subdomain_frontend_host(user_id: i64, conn: &mut PgPooledConnection) -> Result<Option<String>, Status> {
+pub fn get_subdomain_frontend_host(user_id: i64, conn: &mut PgPooledConnection) -> Result<Option<FrontendHostClaim>, Status> {
     Ok(get_subdomain_frontend_hosts(&[user_id], conn)?.remove(&user_id))
 }
 

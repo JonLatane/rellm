@@ -10459,6 +10459,13 @@ fieldNumbersProto__Rellm__SubdomainSettings :
     , siteShortName : Int
     , siteDescription : Int
     , customTabs : Int
+    , siteLogo : Int
+    , siteColors : Int
+    , sitePrivacyPolicy : Int
+    , siteMediaPolicy : Int
+    , disableCountabilibar : Int
+    , customFrontendHostVerified : Int
+    , customFrontendHostChallenge : Int
     }
 fieldNumbersProto__Rellm__SubdomainSettings =
     { subdomainOf = 1
@@ -10472,6 +10479,13 @@ fieldNumbersProto__Rellm__SubdomainSettings =
     , siteShortName = 9
     , siteDescription = 10
     , customTabs = 11
+    , siteLogo = 12
+    , siteColors = 13
+    , sitePrivacyPolicy = 14
+    , siteMediaPolicy = 15
+    , disableCountabilibar = 16
+    , customFrontendHostVerified = 17
+    , customFrontendHostChallenge = 18
     }
 
 
@@ -10491,6 +10505,13 @@ defaultProto__Rellm__SubdomainSettings =
     , siteShortName = Nothing
     , siteDescription = Nothing
     , customTabs = Nothing
+    , siteLogo = Nothing
+    , siteColors = Nothing
+    , sitePrivacyPolicy = Nothing
+    , siteMediaPolicy = Nothing
+    , disableCountabilibar = Nothing
+    , customFrontendHostVerified = Nothing
+    , customFrontendHostChallenge = Nothing
     }
 
 
@@ -10527,6 +10548,34 @@ decodeProto__Rellm__SubdomainSettings =
             11
             (Protobuf.Decode.map Just decodeProto__Rellm__CustomNavigationTabSet)
             (\a r -> { r | customTabs = a })
+        , Protobuf.Decode.optional
+            12
+            (Protobuf.Decode.map Just decodeProto__Rellm__ServerLogo)
+            (\a r -> { r | siteLogo = a })
+        , Protobuf.Decode.optional
+            13
+            (Protobuf.Decode.map Just decodeProto__Rellm__ServerColors)
+            (\a r -> { r | siteColors = a })
+        , Protobuf.Decode.optional
+            14
+            (Protobuf.Decode.map Just Protobuf.Decode.string)
+            (\a r -> { r | sitePrivacyPolicy = a })
+        , Protobuf.Decode.optional
+            15
+            (Protobuf.Decode.map Just Protobuf.Decode.string)
+            (\a r -> { r | siteMediaPolicy = a })
+        , Protobuf.Decode.optional
+            16
+            (Protobuf.Decode.map Just Protobuf.Decode.bool)
+            (\a r -> { r | disableCountabilibar = a })
+        , Protobuf.Decode.optional
+            17
+            (Protobuf.Decode.map Just Protobuf.Decode.bool)
+            (\a r -> { r | customFrontendHostVerified = a })
+        , Protobuf.Decode.optional
+            18
+            (Protobuf.Decode.map Just Protobuf.Decode.string)
+            (\a r -> { r | customFrontendHostChallenge = a })
         ]
 
 
@@ -10553,6 +10602,20 @@ encodeProto__Rellm__SubdomainSettings value =
           , (Maybe.map encodeProto__Rellm__CustomNavigationTabSet >> Maybe.withDefault Protobuf.Encode.none)
                 value.customTabs
           )
+        , ( 12, (Maybe.map encodeProto__Rellm__ServerLogo >> Maybe.withDefault Protobuf.Encode.none) value.siteLogo )
+        , ( 13
+          , (Maybe.map encodeProto__Rellm__ServerColors >> Maybe.withDefault Protobuf.Encode.none) value.siteColors
+          )
+        , ( 14, (Maybe.map Protobuf.Encode.string >> Maybe.withDefault Protobuf.Encode.none) value.sitePrivacyPolicy )
+        , ( 15, (Maybe.map Protobuf.Encode.string >> Maybe.withDefault Protobuf.Encode.none) value.siteMediaPolicy )
+        , ( 16, (Maybe.map Protobuf.Encode.bool >> Maybe.withDefault Protobuf.Encode.none) value.disableCountabilibar )
+        , ( 17
+          , (Maybe.map Protobuf.Encode.bool >> Maybe.withDefault Protobuf.Encode.none) value.customFrontendHostVerified
+          )
+        , ( 18
+          , (Maybe.map Protobuf.Encode.string >> Maybe.withDefault Protobuf.Encode.none)
+                value.customFrontendHostChallenge
+          )
         ]
 
 
@@ -10571,6 +10634,13 @@ type alias Proto__Rellm__SubdomainSettings =
     , siteShortName : Maybe String
     , siteDescription : Maybe String
     , customTabs : Maybe Proto__Rellm__CustomNavigationTabSet
+    , siteLogo : Maybe Proto__Rellm__ServerLogo
+    , siteColors : Maybe Proto__Rellm__ServerColors
+    , sitePrivacyPolicy : Maybe String
+    , siteMediaPolicy : Maybe String
+    , disableCountabilibar : Maybe Bool
+    , customFrontendHostVerified : Maybe Bool
+    , customFrontendHostChallenge : Maybe String
     }
 
 

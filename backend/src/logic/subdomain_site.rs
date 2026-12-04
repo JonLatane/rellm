@@ -1,5 +1,6 @@
-//! A Rellm Subdomain's own site identity -- name, short name, description -- and navigation tabs
-//! (`SubdomainSettings.site_name`/`site_short_name`/`site_description`/`custom_tabs`, see `server_configuration.proto`):
+//! A Rellm Subdomain's own site identity -- name, short name, description, logo, colors, policies -- and navigation tabs
+//! (`SubdomainSettings.site_name`/`site_short_name`/`site_description`/`custom_tabs`/`site_logo`/..., see
+//! `server_configuration.proto`):
 //! what an owner may send (`SaveSubdomainSettings`) and how it is folded into the virtual `ServerConfiguration`
 //! (`SubdomainContext::virtual_server_configuration`).
 //!
@@ -16,7 +17,8 @@ use crate::db_connection::PgPooledConnection;
 use crate::marshaling::{ToDbId, ToStringVisibility};
 use crate::protos::*;
 use crate::rpcs::validations::validate_custom_tab_set;
-use crate::schema::{media, posts};
+use crate::rpcs::PASSING_MODERATIONS;
+use crate::schema::{media, media_filter, posts};
 
 pub const MAX_SITE_NAME_CHARS: usize = 100;
 pub const MAX_SITE_SHORT_NAME_CHARS: usize = 30;
@@ -25,6 +27,7 @@ pub const MAX_TABS: usize = 12;
 pub const MAX_TAB_TITLE_CHARS: usize = 40;
 pub const MAX_TAB_EMOJI_CHARS: usize = 16;
 pub const MAX_PINNED_POSTS: usize = 10;
+pub const MAX_POLICY_CHARS: usize = 20_000;
 
 /// What an optional text field of `SaveSubdomainSettings` asks for.
 #[derive(Debug, PartialEq, Eq)]
@@ -87,6 +90,105 @@ pub fn site_description_change(incoming: Option<&str>) -> Result<TextChange, Sta
     text_change(incoming, MAX_SITE_DESCRIPTION_CHARS, true, "site_description_too_long", "invalid_site_description")
 }
 
+pub fn site_privacy_policy_change(incoming: Option<&str>) -> Result<TextChange, Status> {
+    text_change(incoming, MAX_POLICY_CHARS, true, "site_privacy_policy_too_long", "invalid_site_privacy_policy")
+}
+
+pub fn site_media_policy_change(incoming: Option<&str>) -> Result<TextChange, Status> {
+    text_change(incoming, MAX_POLICY_CHARS, true, "site_media_policy_too_long", "invalid_site_media_policy")
+}
+
+/// The policy a subdomain shows: the server's own (accounts live on the server, so it always applies) followed, under a
+/// rule, by the site's -- or just whichever of the two there is.
+pub fn combined_policy(server: Option<String>, site: &Option<String>) -> Option<String> {
+    let site = site.as_deref().map(str::trim).filter(|p| !p.is_empty());
+    let server = server.filter(|p| !p.trim().is_empty());
+    match (server, site) {
+        (Some(server), Some(site)) => Some(format!("{}\n\n---\n\n{}", server.trim_end(), site)),
+        (None, Some(site)) => Some(site.to_string()),
+        (server, None) => server,
+    }
+}
+
+/// What a `site_logo` / `site_colors` of `SaveSubdomainSettings` asks for, as the JSON to store: `None` = unset, keep
+/// what is stored; `Some(None)` = clear it; `Some(Some(json))` = store this.
+pub type JsonChange = Option<Option<serde_json::Value>>;
+
+fn to_json<T: serde::Serialize>(value: &T) -> Result<serde_json::Value, Status> {
+    serde_json::to_value(value).map_err(|e| {
+        log::error!("Failed to serialize a subdomain setting: {:?}", e);
+        Status::new(Code::Internal, "failed_to_serialize_details")
+    })
+}
+
+/// A logo as it would be stored: blank ids dropped, and a `ServerLogo` left with no id at all clears the stored one.
+/// Every id must be an existing, `GLOBAL_PUBLIC` image -- the favicon, manifest icon and link-preview image are fetched
+/// by anonymous visitors and crawlers.
+pub fn logo_change(incoming: Option<&ServerLogo>, conn: &mut PgPooledConnection) -> Result<JsonChange, Status> {
+    let Some(logo) = incoming else {
+        return Ok(None);
+    };
+    let clean = |id: &Option<String>| id.as_deref().map(str::trim).filter(|id| !id.is_empty()).map(str::to_string);
+    let logo = ServerLogo {
+        square_media_id: clean(&logo.square_media_id),
+        square_media_id_dark: clean(&logo.square_media_id_dark),
+        wide_media_id: clean(&logo.wide_media_id),
+        wide_media_id_dark: clean(&logo.wide_media_id_dark),
+    };
+    let ids: Vec<&str> = [&logo.square_media_id, &logo.square_media_id_dark, &logo.wide_media_id, &logo.wide_media_id_dark]
+        .into_iter()
+        .flatten()
+        .map(String::as_str)
+        .collect();
+    if ids.is_empty() {
+        return Ok(Some(None));
+    }
+    check_media_is_public(&ids, "subdomain_logo", conn)?;
+    check_media_is_image(&ids, conn)?;
+    Ok(Some(Some(to_json(&logo)?)))
+}
+
+/// `logo` with every media id that is not `GLOBAL_PUBLIC` *now* dropped (and `None` if none is left). The logo was public
+/// when it was saved, but its owner can make the media private later, and the favicon / manifest icon / preview image
+/// are served without a visibility check of their own -- so what a request resolves to is re-checked here (a query only
+/// when the site has a logo, and resolution is cached for seconds).
+pub fn only_public_logo(logo: Option<ServerLogo>, conn: &mut PgPooledConnection) -> Result<Option<ServerLogo>, Status> {
+    let Some(logo) = logo else {
+        return Ok(None);
+    };
+    let ids: Vec<i64> = [&logo.square_media_id, &logo.square_media_id_dark, &logo.wide_media_id, &logo.wide_media_id_dark]
+        .into_iter()
+        .flatten()
+        .filter_map(|id| id.clone().to_db_id_or_err("media_id").ok())
+        .collect();
+    let public: HashSet<i64> = media::table
+        .filter(media::id.eq_any(&ids))
+        .filter(media::visibility.eq(Visibility::GlobalPublic.to_string_visibility()))
+        .select(media::id)
+        .load::<i64>(conn)
+        .map_err(lookup_failed)?
+        .into_iter()
+        .collect();
+    let keep = |id: Option<String>| id.filter(|id| id.clone().to_db_id_or_err("media_id").is_ok_and(|id| public.contains(&id)));
+    let logo = ServerLogo {
+        square_media_id: keep(logo.square_media_id),
+        square_media_id_dark: keep(logo.square_media_id_dark),
+        wide_media_id: keep(logo.wide_media_id),
+        wide_media_id_dark: keep(logo.wide_media_id_dark),
+    };
+    let any = logo.square_media_id.is_some() || logo.square_media_id_dark.is_some() || logo.wide_media_id.is_some() || logo.wide_media_id_dark.is_some();
+    Ok(any.then_some(logo))
+}
+
+/// The site's colors as they would be stored: a `ServerColors` with no color at all clears the stored ones.
+pub fn colors_change(incoming: Option<&ServerColors>) -> Result<JsonChange, Status> {
+    let Some(colors) = incoming else {
+        return Ok(None);
+    };
+    let none_set = [colors.primary, colors.navigation, colors.author, colors.admin, colors.moderator].iter().all(Option::is_none);
+    Ok(Some(if none_set { None } else { Some(to_json(colors)?) }))
+}
+
 /// The pages a one-user site has: what a tab may point at (besides a post). No People, Groups or Market -- they are
 /// switched off on a subdomain (`virtual_server_configuration`) -- and no Home tab, which is the nav's own logo.
 const ALLOWED_TAB_TARGETS: [NavigationTab; 7] = [
@@ -100,8 +202,14 @@ const ALLOWED_TAB_TARGETS: [NavigationTab; 7] = [
 ];
 
 /// An incoming `custom_tabs` as it would be stored: `None` (clear the stored navigation) for a set that customizes
-/// nothing -- no `home`, no `tabs`, the default style.
-pub fn stored_tabs(tabs: &CustomNavigationTabSet) -> Option<&CustomNavigationTabSet> {
+/// nothing -- no `home`, no `tabs`, the default style. A tab list that is exactly `default_tabs` is stored as *no* tab
+/// list, so a site that saved the tabs it already had keeps following the default set as it changes, rather than freezing
+/// a copy of today's.
+pub fn stored_tabs(tabs: &CustomNavigationTabSet, default_tabs: &CustomNavigationTabSet) -> Option<CustomNavigationTabSet> {
+    let mut tabs = tabs.clone();
+    if tabs.tabs == default_tabs.tabs {
+        tabs.tabs.clear();
+    }
     let customizes_nothing = tabs.home.is_none() && tabs.tabs.is_empty() && tabs.tab_style == 0;
     (!customizes_nothing).then_some(tabs)
 }
@@ -166,7 +274,7 @@ pub fn validate_site_tabs(
     }
 
     check_posts_are_owners(&post_ids, owner_id, conn)?;
-    check_media_is_public(&media_ids, conn)
+    check_media_is_public(&media_ids, "subdomain_tab", conn)
 }
 
 fn lookup_failed(e: diesel::result::Error) -> Status {
@@ -174,9 +282,10 @@ fn lookup_failed(e: diesel::result::Error) -> Status {
     Status::new(Code::Internal, "failed_to_validate_subdomain_tabs")
 }
 
-/// Every post id must exist and be written by `owner_id`: a tab linking to someone else's post would show nothing
-/// (the site's feeds are scoped to its owner and what they share), and must not be a way to feature other people's words
-/// under the owner's name.
+/// Every post id must exist, be written by `owner_id` and be shown to everyone -- `GLOBAL_PUBLIC` and passing moderation:
+/// a tab linking to someone else's post would show nothing (the site's feeds are scoped to its owner and what they
+/// share) and must not be a way to feature other people's words under the owner's name, and one the site's anonymous
+/// visitors can't see would be an empty tab.
 fn check_posts_are_owners(post_ids: &[&str], owner_id: i64, conn: &mut PgPooledConnection) -> Result<(), Status> {
     if post_ids.is_empty() {
         return Ok(());
@@ -185,18 +294,23 @@ fn check_posts_are_owners(post_ids: &[&str], owner_id: i64, conn: &mut PgPooledC
         .iter()
         .map(|id| id.to_string().to_db_id_or_err("post_id"))
         .collect::<Result<_, _>>()?;
-    let found: HashMap<i64, Option<i64>> = posts::table
+    let found: HashMap<i64, (Option<i64>, String, String)> = posts::table
         .filter(posts::id.eq_any(wanted.iter().copied().collect::<Vec<_>>()))
-        .select((posts::id, posts::user_id))
-        .load::<(i64, Option<i64>)>(conn)
+        .select((posts::id, posts::user_id, posts::visibility, posts::moderation))
+        .load::<(i64, Option<i64>, String, String)>(conn)
         .map_err(lookup_failed)?
         .into_iter()
+        .map(|(id, author, visibility, moderation)| (id, (author, visibility, moderation)))
         .collect();
+    let public = Visibility::GlobalPublic.to_string_visibility();
     for id in &wanted {
         match found.get(id) {
             None => return Err(Status::new(Code::InvalidArgument, "subdomain_tab_post_not_found")),
-            Some(author) if *author != Some(owner_id) => {
+            Some((author, _, _)) if *author != Some(owner_id) => {
                 return Err(Status::new(Code::InvalidArgument, "subdomain_tab_post_not_owned"));
+            }
+            Some((_, visibility, moderation)) if *visibility != public || !PASSING_MODERATIONS.contains(&moderation.as_str()) => {
+                return Err(Status::new(Code::InvalidArgument, "subdomain_tab_post_not_public"));
             }
             Some(_) => {}
         }
@@ -205,14 +319,15 @@ fn check_posts_are_owners(post_ids: &[&str], owner_id: i64, conn: &mut PgPooledC
 }
 
 /// Every media id must exist and be `GLOBAL_PUBLIC` -- anything less would not load for the site's anonymous visitors
-/// (or, for `PRIVATE`, would leak), exactly like a stylesheet's `media_ids`.
-fn check_media_is_public(media_ids: &[&str], conn: &mut PgPooledConnection) -> Result<(), Status> {
+/// (or, for `PRIVATE`, would leak), exactly like a stylesheet's `media_ids`. `what` prefixes the refusals:
+/// `<what>_media_not_found` / `<what>_media_must_be_global_public`.
+fn check_media_is_public(media_ids: &[&str], what: &'static str, conn: &mut PgPooledConnection) -> Result<(), Status> {
     if media_ids.is_empty() {
         return Ok(());
     }
     let wanted: HashSet<i64> = media_ids
         .iter()
-        .map(|id| id.to_string().to_db_id_or_err("icon_media_id"))
+        .map(|id| id.to_string().to_db_id_or_err("media_id"))
         .collect::<Result<_, _>>()?;
     let found: HashMap<i64, String> = media::table
         .filter(media::id.eq_any(wanted.iter().copied().collect::<Vec<_>>()))
@@ -224,12 +339,30 @@ fn check_media_is_public(media_ids: &[&str], conn: &mut PgPooledConnection) -> R
     let public = Visibility::GlobalPublic.to_string_visibility();
     for id in &wanted {
         match found.get(id) {
-            None => return Err(Status::new(Code::InvalidArgument, "subdomain_tab_media_not_found")),
+            None => return Err(Status::new(Code::InvalidArgument, format!("{what}_media_not_found"))),
             Some(visibility) if *visibility != public => {
-                return Err(Status::new(Code::InvalidArgument, "subdomain_tab_media_must_be_global_public"));
+                return Err(Status::new(Code::InvalidArgument, format!("{what}_media_must_be_global_public")));
             }
             Some(_) => {}
         }
+    }
+    Ok(())
+}
+
+/// A logo must be a picture: a media item whose content type is known and isn't `image/*` is refused
+/// (`subdomain_logo_media_must_be_image`); one whose type isn't recorded (yet) is let through.
+fn check_media_is_image(media_ids: &[&str], conn: &mut PgPooledConnection) -> Result<(), Status> {
+    let wanted: Vec<i64> = media_ids
+        .iter()
+        .map(|id| id.to_string().to_db_id_or_err("media_id"))
+        .collect::<Result<_, _>>()?;
+    let types: Vec<Option<String>> = media_filter::table
+        .filter(media_filter::id.eq_any(wanted))
+        .select(media_filter::content_type)
+        .load(conn)
+        .map_err(lookup_failed)?;
+    if types.iter().flatten().any(|content_type| !content_type.starts_with("image/")) {
+        return Err(Status::new(Code::InvalidArgument, "subdomain_logo_media_must_be_image"));
     }
     Ok(())
 }
@@ -296,11 +429,46 @@ mod unit_tests {
 
     #[test]
     fn a_tab_set_that_customizes_nothing_is_not_stored() {
-        assert!(stored_tabs(&CustomNavigationTabSet::default()).is_none());
+        let defaults = CustomNavigationTabSet { tabs: vec![tab("events")], ..Default::default() };
+        assert!(stored_tabs(&CustomNavigationTabSet::default(), &defaults).is_none());
         let styled = CustomNavigationTabSet { tab_style: NavigationTabStyle::NavigationTabTextOnly as i32, ..Default::default() };
-        assert!(stored_tabs(&styled).is_some());
+        assert!(stored_tabs(&styled, &defaults).is_some());
         let homed = CustomNavigationTabSet { home: Some(CustomHomePage::default()), ..Default::default() };
-        assert!(stored_tabs(&homed).is_some());
+        assert!(stored_tabs(&homed, &defaults).is_some());
+    }
+
+    #[test]
+    fn the_default_tab_list_is_not_stored_as_a_copy() {
+        let defaults = CustomNavigationTabSet { tabs: vec![tab("events"), tab("posts")], ..Default::default() };
+        // Exactly the defaults, nothing else customized: nothing to store -- the site keeps following the defaults.
+        assert!(stored_tabs(&defaults.clone(), &defaults).is_none());
+        // With a style, only the style is stored.
+        let styled = CustomNavigationTabSet { tab_style: NavigationTabStyle::NavigationTabTextOnly as i32, ..defaults.clone() };
+        let stored = stored_tabs(&styled, &defaults).unwrap();
+        assert!(stored.tabs.is_empty());
+        assert_eq!(stored.tab_style, styled.tab_style);
+        // Any difference -- order included -- is the owner's own list and is kept whole.
+        let reordered = CustomNavigationTabSet { tabs: vec![tab("posts"), tab("events")], ..Default::default() };
+        assert_eq!(stored_tabs(&reordered, &defaults).unwrap().tabs, reordered.tabs);
+    }
+
+    #[test]
+    fn a_sites_policy_follows_the_servers_under_a_rule() {
+        let site = |s: &str| Some(s.to_string());
+        assert_eq!(combined_policy(site("Server."), &None), site("Server."));
+        assert_eq!(combined_policy(site("Server."), &site("  ")), site("Server."));
+        assert_eq!(combined_policy(site("Server.\n"), &site(" Site. ")), site("Server.\n\n---\n\nSite."));
+        assert_eq!(combined_policy(None, &site("Site.")), site("Site."));
+        assert_eq!(combined_policy(site(" "), &site("Site.")), site("Site."));
+        assert_eq!(combined_policy(None, &None), None);
+    }
+
+    #[test]
+    fn a_colors_message_with_no_color_clears_them() {
+        assert_eq!(colors_change(None).unwrap(), None);
+        assert_eq!(colors_change(Some(&ServerColors::default())).unwrap(), Some(None));
+        let colors = ServerColors { primary: Some(0xFF112233), ..Default::default() };
+        assert!(colors_change(Some(&colors)).unwrap().unwrap().is_some());
     }
 
     fn tab(path: &str) -> CustomNavigationTab {

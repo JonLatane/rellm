@@ -70,6 +70,7 @@ regex = "1.10.6"
 itertools = "0.15.0"
 anyhow = "1.0.86"
 log = "0.4.17"
+hickory-resolver = "0.26"
 uuid = { version = "1.24.1", features = ["v4", "fast-rng"] }
 lazy_static = "1.5.0"
 env_logger = "0.11.5"

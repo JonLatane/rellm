@@ -335,13 +335,23 @@ saveSubdomainSettings accountsPanelModel maybeAccountServer keepSharingSettings 
         )
 
 
-{-| `settings` without the site's own name, short name, description and navigation -- unset in `SaveSubdomainSettings`
-means "keep what is stored", so a save of something else (the sharing toggles, the stylesheet) never resends a stale copy
-of them and undoes an edit made on another tab.
+{-| `settings` without the site's own name, short name, description, navigation, logo, colors, policies and Countabilibar
+choice -- unset in `SaveSubdomainSettings` means "keep what is stored", so a save of something else (the sharing toggles,
+the stylesheet) never resends a stale copy of them and undoes an edit made on another tab.
 -}
 withoutSiteSettings : Proto.Rellm.SubdomainSettings -> Proto.Rellm.SubdomainSettings
 withoutSiteSettings settings =
-    { settings | siteName = Nothing, siteShortName = Nothing, siteDescription = Nothing, customTabs = Nothing }
+    { settings
+        | siteName = Nothing
+        , siteShortName = Nothing
+        , siteDescription = Nothing
+        , customTabs = Nothing
+        , siteLogo = Nothing
+        , siteColors = Nothing
+        , sitePrivacyPolicy = Nothing
+        , siteMediaPolicy = Nothing
+        , disableCountabilibar = Nothing
+    }
 
 
 {-| An admin enabling (`True`) or withdrawing the grant of (`False`) a user's Rellm Subdomain without a subscription

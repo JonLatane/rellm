@@ -1386,10 +1386,11 @@ export const RellmDefinition = {
     },
     /**
      * Saves the caller's own Rellm Subdomain settings ([`SubdomainSettings`](#rellm-SubdomainSettings): custom CSS, the
-     * site's name/short name/description, its custom navigation tabs, its own domain and the `share_content_from_*`
-     * toggles), which live on the user. The CSS is validated like `ConfigureCustomCSS` (at most 64 KiB of CSS, 32
+     * site's name/short name/description, its custom navigation tabs, logo, colors, privacy/media policy,
+     * and Countabilibar, its own domain and the `share_content_from_*` toggles), which live on the user. The CSS is validated like `ConfigureCustomCSS` (at most 64 KiB of CSS, 32
      * `GLOBAL_PUBLIC` `media_ids`, not both forced themes) and an unset `custom_css` keeps the stored stylesheet; the
-     * name, description and navigation have their own limits (see `SubdomainSettings`), and each is kept when unset.
+     * site's name, description, navigation, logo, colors and policies have their own limits (see `SubdomainSettings`), and
+     * each is kept when unset.
      * Nothing is written if any part is refused.
      * *Authenticated* -- the caller's own subdomain only (even an Admin edits just their own), and it must be enabled
      * (`FailedPrecondition` `subdomain_not_enabled` otherwise): the caller has a `PURCHASE_TYPE_SUBDOMAIN` subscription in
@@ -2544,10 +2545,11 @@ export interface RellmServiceImplementation<CallContextExt = {}> {
   updateUser(request: User, context: CallContext & CallContextExt): Promise<DeepPartial<User>>;
   /**
    * Saves the caller's own Rellm Subdomain settings ([`SubdomainSettings`](#rellm-SubdomainSettings): custom CSS, the
-   * site's name/short name/description, its custom navigation tabs, its own domain and the `share_content_from_*`
-   * toggles), which live on the user. The CSS is validated like `ConfigureCustomCSS` (at most 64 KiB of CSS, 32
+   * site's name/short name/description, its custom navigation tabs, logo, colors, privacy/media policy,
+   * and Countabilibar, its own domain and the `share_content_from_*` toggles), which live on the user. The CSS is validated like `ConfigureCustomCSS` (at most 64 KiB of CSS, 32
    * `GLOBAL_PUBLIC` `media_ids`, not both forced themes) and an unset `custom_css` keeps the stored stylesheet; the
-   * name, description and navigation have their own limits (see `SubdomainSettings`), and each is kept when unset.
+   * site's name, description, navigation, logo, colors and policies have their own limits (see `SubdomainSettings`), and
+   * each is kept when unset.
    * Nothing is written if any part is refused.
    * *Authenticated* -- the caller's own subdomain only (even an Admin edits just their own), and it must be enabled
    * (`FailedPrecondition` `subdomain_not_enabled` otherwise): the caller has a `PURCHASE_TYPE_SUBDOMAIN` subscription in
@@ -3200,10 +3202,11 @@ export interface RellmClient<CallOptionsExt = {}> {
   updateUser(request: DeepPartial<User>, options?: CallOptions & CallOptionsExt): Promise<User>;
   /**
    * Saves the caller's own Rellm Subdomain settings ([`SubdomainSettings`](#rellm-SubdomainSettings): custom CSS, the
-   * site's name/short name/description, its custom navigation tabs, its own domain and the `share_content_from_*`
-   * toggles), which live on the user. The CSS is validated like `ConfigureCustomCSS` (at most 64 KiB of CSS, 32
+   * site's name/short name/description, its custom navigation tabs, logo, colors, privacy/media policy,
+   * and Countabilibar, its own domain and the `share_content_from_*` toggles), which live on the user. The CSS is validated like `ConfigureCustomCSS` (at most 64 KiB of CSS, 32
    * `GLOBAL_PUBLIC` `media_ids`, not both forced themes) and an unset `custom_css` keeps the stored stylesheet; the
-   * name, description and navigation have their own limits (see `SubdomainSettings`), and each is kept when unset.
+   * site's name, description, navigation, logo, colors and policies have their own limits (see `SubdomainSettings`), and
+   * each is kept when unset.
    * Nothing is written if any part is refused.
    * *Authenticated* -- the caller's own subdomain only (even an Admin edits just their own), and it must be enabled
    * (`FailedPrecondition` `subdomain_not_enabled` otherwise): the caller has a `PURCHASE_TYPE_SUBDOMAIN` subscription in
