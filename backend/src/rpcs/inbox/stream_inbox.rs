@@ -129,6 +129,11 @@ fn frame(cursor: SystemTime, snapshot: Option<Inbox>, event: Option<InboxEvent>)
     }
 }
 
+/// Runs one stream until it is over: the client goes away, a read fails, or the session's tokens run out (`remaining`).
+///
+/// The deadline bounds the *whole* task, not just the idle wait: a client that stops reading while keeping its connection open
+/// parks the task inside a frame send (the channel's buffer is full), where no `select!` arm could end it -- and the stream
+/// would keep its slot (and its per-user and per-process cap) forever. Cancelling the future drops the registration.
 async fn run_stream(
     user: models::User,
     registration: StreamRegistration,
@@ -138,8 +143,24 @@ async fn run_stream(
     remaining: Duration,
     tx: mpsc::Sender<Result<InboxFrame, Status>>,
 ) {
-    let user = Arc::new(user);
     let deadline = Instant::now() + remaining;
+    let _ = tokio::time::timeout_at(
+        deadline,
+        stream_until_over(user, registration, dispatcher, pool, resume_from, deadline, tx),
+    )
+    .await;
+}
+
+async fn stream_until_over(
+    user: models::User,
+    registration: StreamRegistration,
+    dispatcher: Arc<InboxDispatcher>,
+    pool: Arc<PgPool>,
+    resume_from: Option<SystemTime>,
+    deadline: Instant,
+    tx: mpsc::Sender<Result<InboxFrame, Status>>,
+) {
+    let user = Arc::new(user);
 
     // Everything below holds a database connection only inside `spawn_blocking`, and only for as long as one read takes.
     let user_for_start = user.clone();
