@@ -349,9 +349,8 @@ fn check_media_is_public(media_ids: &[&str], what: &'static str, conn: &mut PgPo
     Ok(())
 }
 
-/// A logo must be a raster picture: a media item whose content type is known and isn't `image/*` is refused
-/// (`subdomain_logo_media_must_be_image`), and so is an SVG (`subdomain_logo_media_must_not_be_svg`: it can carry script);
-/// one whose type isn't recorded (yet) is let through.
+/// A logo must be a raster picture: a media item whose content type isn't `image/*`, or isn't recorded, is refused
+/// (`subdomain_logo_media_must_be_image`), and so is an SVG (`subdomain_logo_media_must_not_be_svg`: it can carry script).
 fn check_media_is_image(media_ids: &[&str], conn: &mut PgPooledConnection) -> Result<(), Status> {
     let wanted: Vec<i64> = media_ids
         .iter()
@@ -362,7 +361,8 @@ fn check_media_is_image(media_ids: &[&str], conn: &mut PgPooledConnection) -> Re
         .select(media_filter::content_type)
         .load(conn)
         .map_err(lookup_failed)?;
-    if types.iter().flatten().any(|content_type| !content_type.starts_with("image/")) {
+    // No recorded type is refused too: what the favicon would serve it as is then anyone's guess.
+    if types.iter().any(|content_type| !content_type.as_deref().is_some_and(|t| t.trim().to_ascii_lowercase().starts_with("image/"))) {
         return Err(Status::new(Code::InvalidArgument, "subdomain_logo_media_must_be_image"));
     }
     // The favicon and manifest icon serve a logo's bytes, with the content type the uploader declared, on the site's own
