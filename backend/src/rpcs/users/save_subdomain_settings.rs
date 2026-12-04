@@ -28,11 +28,45 @@ pub fn save_subdomain_settings(
 }
 
 /// `save_subdomain_settings` with the DNS lookup behind a custom domain's proof of ownership given -- the real one in the
-/// server, a fixed answer in specs.
+/// server's own use of it below, a fixed answer in specs. Holds `conn` throughout, so the server doesn't use this: it
+/// calls `pending_frontend_host_claim`, awaits `domain_verification::prove` with no connection, and then
+/// `save_subdomain_settings_proven` on a fresh one.
 pub fn save_subdomain_settings_checking(
     request: SaveSubdomainSettingsRequest,
     current_user: &models::User,
     txt: &dyn domain_verification::TxtLookup,
+    conn: &mut PgPooledConnection,
+) -> Result<UserSubdomain, Status> {
+    let proven_token = subdomains::proven_pending_claim(
+        current_user,
+        request.subdomain_settings.as_ref().and_then(|s| s.custom_frontend_host.as_deref()),
+        txt,
+        conn,
+    )?;
+    save_subdomain_settings_proven(request, current_user, proven_token, conn)
+}
+
+/// The caller's *pending* custom-domain claim, if this save re-sends that same domain -- i.e. asks the server to look for
+/// its DNS challenge again. The caller proves it (`domain_verification::prove`) *without holding a database connection*,
+/// then passes the claim's token to `save_subdomain_settings_proven` if it was found.
+pub fn pending_frontend_host_claim(
+    request: &SaveSubdomainSettingsRequest,
+    current_user: &models::User,
+    conn: &mut PgPooledConnection,
+) -> Result<Option<models::FrontendHostClaim>, Status> {
+    subdomains::pending_claim_for(
+        current_user,
+        request.subdomain_settings.as_ref().and_then(|s| s.custom_frontend_host.as_deref()),
+        conn,
+    )
+}
+
+/// `save_subdomain_settings` once the DNS check is done: `proven_token` is the token of the caller's pending claim if (and
+/// only if) its challenge was found.
+pub fn save_subdomain_settings_proven(
+    request: SaveSubdomainSettingsRequest,
+    current_user: &models::User,
+    proven_token: Option<String>,
     conn: &mut PgPooledConnection,
 ) -> Result<UserSubdomain, Status> {
     let incoming = request
@@ -57,7 +91,7 @@ pub fn save_subdomain_settings_checking(
     let css_json = css
         .map(|css| {
             serde_json::to_value(&css).map_err(|e| {
-                log::error!("Failed to serialize CustomCSSConfiguration: {:?}", e);
+                log::error!("Failed to serialize CustomCSSConfiguration: {:?}", crate::logic::log_redaction::safe_error(&e));
                 Status::new(Code::Internal, "failed_to_serialize_details")
             })
         })
@@ -76,7 +110,7 @@ pub fn save_subdomain_settings_checking(
                 subdomain_site::stored_tabs(tabs, &subdomains::subdomain_tabs())
                     .map(|tabs| {
                         serde_json::to_value(tabs).map_err(|e| {
-                            log::error!("Failed to serialize CustomNavigationTabSet: {:?}", e);
+                            log::error!("Failed to serialize CustomNavigationTabSet: {:?}", crate::logic::log_redaction::safe_error(&e));
                             Status::new(Code::Internal, "failed_to_serialize_details")
                         })
                     })
@@ -88,11 +122,6 @@ pub fn save_subdomain_settings_checking(
     let site_colors = subdomain_site::colors_change(incoming.site_colors.as_ref())?;
     let site_privacy_policy = subdomain_site::site_privacy_policy_change(incoming.site_privacy_policy.as_deref())?;
     let site_media_policy = subdomain_site::site_media_policy_change(incoming.site_media_policy.as_deref())?;
-
-    // Asking for the domain the user already has, while it is still pending, is asking the server to look for its DNS
-    // challenge again. Looked up here, before the transaction: a DNS lookup can take seconds, and must not hold a pooled
-    // connection and the user's row lock while it does.
-    let proven_token = subdomains::proven_pending_claim(current_user, incoming.custom_frontend_host.as_deref(), txt, conn)?;
 
     let changes = SiteChanges {
         site_name,

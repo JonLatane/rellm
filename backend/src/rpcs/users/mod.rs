@@ -10,7 +10,9 @@ mod verify_contact_method;
 pub use verify_contact_method::verify_contact_method;
 
 mod save_subdomain_settings;
-pub use save_subdomain_settings::{save_subdomain_settings, save_subdomain_settings_checking};
+pub use save_subdomain_settings::{
+    pending_frontend_host_claim, save_subdomain_settings, save_subdomain_settings_checking, save_subdomain_settings_proven,
+};
 
 mod set_user_subdomain;
 pub use set_user_subdomain::set_user_subdomain;

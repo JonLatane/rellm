@@ -50,6 +50,7 @@ module Shared.AccountsPanel exposing
     , unreachableAccountHosts
     , update
     , updateServerConfig
+    , onlyChangedSiteSettings
     , updateSubdomainSettings
     )
 
@@ -5673,9 +5674,9 @@ updateServerConfig accountsPanelModel maybeAccountServer updateFn =
 
 {-| `updateServerConfig` for a Rellm Subdomain, whose site settings are the owner's own (`SaveSubdomainSettings`), not
 the server's (`ConfigureServer`): re-fetches the subdomain's `SubdomainSettings` fresh (its `GetServerConfiguration` carries
-the *stored* values in `subdomainSettings`), writes back whatever `updateFn` makes of them -- touching only the parts it
-changes, since each unset part of `SaveSubdomainSettings` is kept (the stylesheet and the domain are never resent, and
-`keepSharingSettings` leaves the sharing toggles alone) -- and returns the subdomain's `ServerConfiguration` re-fetched
+the *stored* values in `subdomainSettings`), writes back whatever `updateFn` makes of them -- sending only the parts it
+changes (`onlyChangedSiteSettings`; each unset part of `SaveSubdomainSettings` is kept, the stylesheet and the domain are
+never resent, and `keepSharingSettings` leaves the sharing toggles alone) -- and returns the subdomain's `ServerConfiguration` re-fetched
 after the save, with the owner's new name, description and tabs in effect. Callers patch it into `model.servers` through
 `GotServerConfigSaveResult`, same as a `ConfigureServer` save.
 -}
@@ -5706,11 +5707,7 @@ updateSubdomainSettings accountsPanelModel maybeAccountServer updateFn =
                                 Maybe.withDefault Proto.Rellm.defaultSubdomainSettings freshConfig.subdomainSettings
                         in
                         Grpc.new Rellm.saveSubdomainSettings
-                            { subdomainSettings =
-                                Just
-                                    (updateFn fresh
-                                        |> (\settings -> { settings | customCssConfiguration = Nothing, customFrontendHost = Nothing })
-                                    )
+                            { subdomainSettings = Just (onlyChangedSiteSettings fresh (updateFn fresh))
                             , keepSharingSettings = True
                             }
                             |> Grpc.setHost (RellmServers.rellmServerUrl server)
@@ -5720,6 +5717,65 @@ updateSubdomainSettings accountsPanelModel maybeAccountServer updateFn =
                 |> Task.andThen (\_ -> fetchConfiguration)
         )
 
+
+
+{-| The `SaveSubdomainSettings` payload for turning `before` into `after`: only the site settings that differ are set,
+everything else is left unset, which the server keeps. So a save of one part (a rename, the tabs) can't write back a stale
+copy of another edited meanwhile in a second tab, and an edit of one part isn't refused over another (a tab whose post
+has since gone private blocking an unrelated rename). A part that became empty is sent as its empty value, which the
+server clears (blank text, a logo/colors/tab set that customizes nothing). The stylesheet and the domain are never sent
+(a domain's claim is its own flow on the profile page).
+-}
+onlyChangedSiteSettings : Proto.Rellm.SubdomainSettings -> Proto.Rellm.SubdomainSettings -> Proto.Rellm.SubdomainSettings
+onlyChangedSiteSettings before after =
+    let
+        text : (Proto.Rellm.SubdomainSettings -> Maybe String) -> Maybe String
+        text field =
+            if field after /= field before then
+                Just (Maybe.withDefault "" (field after))
+
+            else
+                Nothing
+
+        changed : (Proto.Rellm.SubdomainSettings -> a) -> Bool
+        changed field =
+            field after /= field before
+
+        empty : Proto.Rellm.SubdomainSettings
+        empty =
+            Proto.Rellm.defaultSubdomainSettings
+    in
+    { empty
+        | siteName = text .siteName
+        , siteShortName = text .siteShortName
+        , siteDescription = text .siteDescription
+        , sitePrivacyPolicy = text .sitePrivacyPolicy
+        , siteMediaPolicy = text .siteMediaPolicy
+        , customTabs =
+            if changed .customTabs then
+                Just (Maybe.withDefault Proto.Rellm.defaultCustomNavigationTabSet after.customTabs)
+
+            else
+                Nothing
+        , siteLogo =
+            if changed .siteLogo then
+                Just (Maybe.withDefault Proto.Rellm.defaultServerLogo after.siteLogo)
+
+            else
+                Nothing
+        , siteColors =
+            if changed .siteColors then
+                Just (Maybe.withDefault Proto.Rellm.defaultServerColors after.siteColors)
+
+            else
+                Nothing
+        , disableCountabilibar =
+            if changed .disableCountabilibar then
+                after.disableCountabilibar
+
+            else
+                Nothing
+    }
 
 
 -- CONNECTING
@@ -5832,6 +5888,9 @@ grpcErrorToString err =
 
                 "frontend_host_taken" ->
                     "Another site already uses that domain."
+
+                "too_many_verification_checks" ->
+                    "The server is busy checking other domains. Try again in a moment."
 
                 "frontend_host_reserved" ->
                     "That domain belongs to this server itself."

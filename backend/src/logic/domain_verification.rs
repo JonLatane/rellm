@@ -40,6 +40,28 @@ pub fn new_token() -> String {
     uuid::Uuid::new_v4().simple().to_string()
 }
 
+/// How many DNS checks may be in flight at once, server-wide. A check costs a blocking thread for up to
+/// [`LOOKUP_TIMEOUT`] (it holds no database connection, see [`prove`]); past this a check is refused rather than queued, so
+/// one paid account re-saving a domain whose nameserver never answers can't tie up the server.
+const MAX_CONCURRENT_LOOKUPS: usize = 8;
+
+static LOOKUP_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(MAX_CONCURRENT_LOOKUPS);
+
+/// Whether `host`'s DNS carries the challenge for `token`, looked up on the real DNS without blocking a runtime worker or
+/// holding a database connection (callers must not hold one either -- that's the point of this being `async`). Refuses
+/// with `ResourceExhausted`/`too_many_verification_checks` when [`MAX_CONCURRENT_LOOKUPS`] checks are already running.
+pub async fn prove(host: &str, token: &str) -> Result<bool, tonic::Status> {
+    let Ok(_slot) = LOOKUP_SLOTS.try_acquire() else {
+        return Err(tonic::Status::new(tonic::Code::ResourceExhausted, "too_many_verification_checks"));
+    };
+    let (host, token) = (host.to_string(), token.to_string());
+    // The lookup is plain blocking code behind `TxtLookup`; a blocking thread keeps it off the workers.
+    tokio::task::spawn_blocking(move || is_proven(&DnsTxtLookup, &host, &token)).await.map_err(|_| {
+        log::error!("A DNS verification check did not finish");
+        tonic::Status::new(tonic::Code::Internal, "failed_to_verify_frontend_host")
+    })
+}
+
 /// Reads `TXT` records. An unreachable resolver, a timeout, a missing name: no records.
 pub trait TxtLookup {
     /// Every `TXT` string published at `name` (one string per record, a record's chunks joined).

@@ -397,7 +397,28 @@ impl Rellm for RellmService {
         &self,
         request: Request<SaveSubdomainSettingsRequest>,
     ) -> Result<Response<UserSubdomain>, Status> {
-        authenticated_rpc!(self, rpcs::save_subdomain_settings, request)
+        // Not `authenticated_rpc!`: re-saving a pending custom domain looks for its DNS challenge, which can take seconds,
+        // and the pool has only a few connections -- so the claim is read on one connection that goes back to the pool,
+        // the lookup is awaited holding none, and the save runs on a fresh one (re-authenticating, so a session that ended
+        // meanwhile saves nothing).
+        let pending = {
+            let mut conn = get_connection(&self.pool)?;
+            let user = auth::get_auth_user(&request, &mut conn)?
+                .ok_or(Status::new(Code::Unauthenticated, "authentication_required"))?;
+            rpcs::pending_frontend_host_claim(request.get_ref(), &user, &mut conn)?
+        };
+        let proven_token = match pending {
+            Some(claim) => crate::logic::domain_verification::prove(&claim.host, &claim.verification_token)
+                .await?
+                .then_some(claim.verification_token),
+            None => None,
+        };
+        let mut conn = get_connection(&self.pool)?;
+        let user = auth::get_auth_user(&request, &mut conn)?
+            .ok_or(Status::new(Code::Unauthenticated, "authentication_required"))?;
+        let result = rpcs::save_subdomain_settings_proven(request.into_inner(), &user, proven_token, &mut conn);
+        log::info!("Authenticated RPC: save_subdomain_settings user_id={} {}", user.id, rpc_outcome(&result));
+        result.map(Response::new)
     }
 
     async fn set_user_subdomain(

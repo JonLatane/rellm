@@ -419,19 +419,28 @@ fn release_frontend_host_of(holder: &models::User, host: &str, conn: &mut PgPool
     .map_err(internal("Failed to release a frontend host", "failed_to_update_user"))
 }
 
-/// The token of `user`'s *pending* claim on `requested`, if `requested` is that claim and its DNS challenge is published --
-/// the lookup `set_custom_frontend_host` needs done *before* it takes the user's row lock (see there).
+/// `user`'s *pending* claim, if `requested` (what a save asked for) is that same domain: the claim whose DNS challenge
+/// the save should look for before `set_custom_frontend_host` runs (see there).
+pub fn pending_claim_for(
+    user: &models::User,
+    requested: Option<&str>,
+    conn: &mut PgPooledConnection,
+) -> Result<Option<models::FrontendHostClaim>, Status> {
+    let Some(requested) = requested.map(|r| r.trim().to_ascii_lowercase()).filter(|r| !r.is_empty()) else {
+        return Ok(None);
+    };
+    Ok(models::get_subdomain_frontend_host(user.id, conn)?.filter(|claim| !claim.verified && claim.host == requested))
+}
+
+/// The token of `user`'s pending claim on `requested` when its DNS challenge is published, per `txt`. Synchronous: for
+/// callers with a fixed `TxtLookup` (specs); the server awaits `domain_verification::prove` between two connections instead.
 pub fn proven_pending_claim(
     user: &models::User,
     requested: Option<&str>,
     txt: &dyn domain_verification::TxtLookup,
     conn: &mut PgPooledConnection,
 ) -> Result<Option<String>, Status> {
-    let Some(requested) = requested.map(|r| r.trim().to_ascii_lowercase()).filter(|r| !r.is_empty()) else {
-        return Ok(None);
-    };
-    Ok(models::get_subdomain_frontend_host(user.id, conn)?
-        .filter(|claim| !claim.verified && claim.host == requested)
+    Ok(pending_claim_for(user, requested, conn)?
         .filter(|claim| domain_verification::is_proven(txt, &claim.host, &claim.verification_token))
         .map(|claim| claim.verification_token))
 }

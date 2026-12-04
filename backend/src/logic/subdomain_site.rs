@@ -116,7 +116,7 @@ pub type JsonChange = Option<Option<serde_json::Value>>;
 
 fn to_json<T: serde::Serialize>(value: &T) -> Result<serde_json::Value, Status> {
     serde_json::to_value(value).map_err(|e| {
-        log::error!("Failed to serialize a subdomain setting: {:?}", e);
+        log::error!("Failed to serialize a subdomain setting: {:?}", crate::logic::log_redaction::safe_error(&e));
         Status::new(Code::Internal, "failed_to_serialize_details")
     })
 }
