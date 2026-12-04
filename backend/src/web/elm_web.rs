@@ -241,14 +241,13 @@ async fn open_elm_index() -> Result<NamedFile, Status> {
 mod tests {
     /// `index.html` loads its top-level scripts from `rellmBasePath + '/x.js'`, which at a server's *root* is `/x.js` -- a path only an
     /// `elm_root_*` route above serves (anything else gets the SPA's HTML, the script is refused, and the app dies at startup with a
-    /// blank page). So every top-level script `index.html` references needs such a route.
+    /// blank page). So every top-level script `index.html` references needs such a route, *registered* in `ELM_PAGES`.
     #[test]
     fn every_top_level_script_index_html_loads_has_a_root_route() {
         let index = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../frontends/elm-spa/public/index.html");
         let Ok(index) = std::fs::read_to_string(index) else {
             return; // built outside the monorepo (no frontend checkout to read)
         };
-        let source = include_str!("elm_web.rs");
         let needle = "rellmBasePath + '/";
         let mut checked = 0;
         for (at, _) in index.match_indices(needle) {
@@ -256,9 +255,10 @@ mod tests {
             let name = rest.split(['"', '\'']).next().unwrap_or("");
             if name.ends_with(".js") && !name.contains('/') {
                 checked += 1;
+                let path = format!("/{name}");
                 assert!(
-                    source.contains(&format!("#[rocket::get(\"/{name}\")]")),
-                    "index.html loads /{name} but elm_web.rs has no root route for it: add an `elm_root_*` route (and register it in ELM_PAGES)"
+                    super::ELM_PAGES.iter().any(|route| route.method == rocket::http::Method::Get && route.uri.path() == path.as_str()),
+                    "index.html loads {path} but ELM_PAGES has no GET route for it: add an `elm_root_*` route and register it in ELM_PAGES"
                 );
             }
         }

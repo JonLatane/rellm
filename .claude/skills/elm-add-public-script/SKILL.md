@@ -21,7 +21,7 @@ Everything that makes it pass locally hides this: `elm-spa server` and the sandb
    and register it in the `ELM_PAGES` `routes![...]` list at the top of the file. Mention it in the doc comment above `elm_root_style` too.
    - Files under a directory (`/style/*`, `/dist/*`, `/vendor/*`) are already covered by `elm_root_style`/`elm_root_dist`/`elm_root_vendor`: put a new stylesheet or vendored library there and no route is needed.
    - A new top-level non-script file (HTML, JSON, ...) needs the same kind of route, as `elm_root_oauth_callback` has.
-3. Run `cargo test every_top_level_script` (in `backend/`): it reads `index.html`, finds every top-level `rellmBasePath + '/x.js'`, and fails naming any without a `#[rocket::get("/x.js")]` route in `elm_web.rs`. (It does not cover non-`.js` top-level files: check those by hand.)
+3. Run `cargo test every_top_level_script` (in `backend/`): it reads `index.html`, finds every top-level `rellmBasePath + '/x.js'`, and fails naming any that `ELM_PAGES` has no GET route for (so a route that is declared but not registered fails too). (It does not cover non-`.js` top-level files: check those by hand.)
 4. Deploys need nothing extra: the Docker image and release packages copy all of `frontends/elm-spa/public/` into `opt/elm_web/`, which `elm_asset` reads.
 
 ## Verifying for real
