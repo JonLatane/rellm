@@ -16,11 +16,7 @@
 // own `data` (not just closed over here) since `notificationclick` below fires as a *separate*
 // event, with no other way to recover which push it's reacting to.
 //
-// Also `postMessage`s every open client with `{ type: 'push-received', host }` -- picked up by
-// `index.html`'s `navigator.serviceWorker` listener and forwarded to `Ports.pushMessageReceived`,
-// so an already-open tab refreshes that server's Messages (`MessagingPanel`/`Pages.Messages`, see
-// `Components.Pages.MessagesPage.PushNotificationReceived`) instead of only finding out once the
-// notification itself is clicked.
+// An already-open tab doesn't need telling: its inbox stream (`Shared.InboxStreams`) delivers the message itself.
 self.addEventListener('push', function (event) {
   var payload = { title: 'Rellm', body: 'You have a new message.' };
   if (event.data) {
@@ -31,19 +27,12 @@ self.addEventListener('push', function (event) {
     }
   }
   event.waitUntil(
-    Promise.all([
-      self.registration.showNotification(payload.title || 'Rellm', {
-        body: payload.body || '',
-        icon: payload.icon || '/favicon.png',
-        badge: '/favicon.png',
-        data: { url: payload.url || '/' }
-      }),
-      clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (windowClients) {
-        windowClients.forEach(function (client) {
-          client.postMessage({ type: 'push-received', host: payload.host || null });
-        });
-      })
-    ])
+    self.registration.showNotification(payload.title || 'Rellm', {
+      body: payload.body || '',
+      icon: payload.icon || '/favicon.png',
+      badge: '/favicon.png',
+      data: { url: payload.url || '/' }
+    })
   );
 });
 

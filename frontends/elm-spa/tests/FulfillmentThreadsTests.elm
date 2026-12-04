@@ -187,9 +187,44 @@ suite =
                 \_ ->
                     Fulfillment.hasAdminOrders Fulfillment.empty
                         |> Expect.equal False
-            , test "and no unread or awaiting counts" <|
+            , test "and no unread counts, buyer's or admin's" <|
                 \_ ->
-                    ( Fulfillment.totalUnread Fulfillment.empty, Fulfillment.awaitingCount Fulfillment.empty )
+                    ( Fulfillment.totalUnread Fulfillment.empty, Fulfillment.adminUnread Fulfillment.empty )
                         |> Expect.equal ( 0, 0 )
+            ]
+        , describe "admin unread notes"
+            [ test "a note by someone else is unread until the acting admin's own marker passes it" <|
+                \_ ->
+                    let
+                        base : MarketSubscription
+                        base =
+                            hosting Nothing [ note "buyer" 10, note "admin2" 20, note "admin1" 30, note "buyer" 40 ]
+
+                        thread : Maybe Int -> Fulfillment.Thread
+                        thread adminRead =
+                            { key = "admin/srv/sub1"
+                            , host = "srv"
+                            , accountId = "srv|admin1"
+                            , admin = True
+                            , subscription =
+                                { base | adminNotesLastRead = adminRead |> Maybe.andThen at }
+                            }
+                    in
+                    ( Fulfillment.threadUnreadCount (thread Nothing)
+                    , Fulfillment.threadUnreadCount (thread (Just 25))
+                    , Fulfillment.threadUnreadCount (thread (Just 40))
+                    )
+                        |> Expect.equal ( 3, 1, 0 )
+            , test "the buyer's marker has no say in what the admin has read, nor the admin's in the buyer's" <|
+                \_ ->
+                    let
+                        subscription : MarketSubscription
+                        subscription =
+                            (\base -> { base | adminNotesLastRead = at 5 }) (hosting (Just 100) [ note "admin1" 10 ])
+                    in
+                    ( Fulfillment.threadUnreadCount { key = "k", host = "srv", accountId = "srv|buyer", admin = False, subscription = subscription }
+                    , Fulfillment.threadUnreadCount { key = "k", host = "srv", accountId = "srv|admin2", admin = True, subscription = subscription }
+                    )
+                        |> Expect.equal ( 0, 1 )
             ]
         ]

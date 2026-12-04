@@ -64,6 +64,7 @@ import Shared.FederatedAuth as FederatedAuth
 import Shared.MarkdownPanel as MarkdownPanel
 import Shared.MediaGeneratorPanel as MediaGeneratorPanel
 import Shared.MediaViewerPanel as MediaViewerPanel
+import Shared.InboxStreams as InboxStreams
 import Shared.MessagingPanel as MessagingPanel
 import Shared.EventsCache as EventsCache
 import Shared.MyMediaPanel as MyMediaPanel
@@ -86,6 +87,12 @@ type alias Model =
     -- read from all over the app (view code on nearly every page), not just
     -- panel-adjacent code.
     { accounts : AccountsPanel.Model
+
+    -- The signed-in accounts' inbox -- messages, tags, subscriptions and fulfillment -- kept current by one
+    -- `StreamInbox` server stream per account (see `Shared.InboxStreams`). Pushed into the nav panel's
+    -- `MessagesPage` by `Shared` itself, and into the routed `/messages` page by `Pages.Messages`, which reads it
+    -- from here.
+    , inboxStreams : InboxStreams.Model
 
     -- See `Panels` for the rest of the app-wide panels.
     , panels : Panels
@@ -235,6 +242,7 @@ type Msg
       -- `EventsPage`'s equivalent (and what an event's own page sends to forget feeds it has made stale).
     | EventsCacheMsg EventsCache.Msg
     | MessagingPanelMsg MessagingPanel.Msg
+    | InboxStreamsMsg InboxStreams.Msg
     | CloseAllPanels
     | BreadcrumbsMsg Breadcrumbs.Msg
     | CountabilibarMsg Countabilibar.Msg
@@ -603,6 +611,7 @@ init basePath req flags =
         model : Model
         model =
             { accounts = accountsPanelModel
+            , inboxStreams = InboxStreams.init
             , panels =
                 { federatedAuth = federatedAuthModel
                 , starredPanel = StarredPanel.init starredPostsFlags
@@ -725,6 +734,7 @@ subscriptions model =
         , AudioPlayerPanel.handoffSubscription AudioHandoffRequested
         , Sub.map MyMediaPanelMsg (MyMediaPanel.subscriptions model.panels.myMediaPanel)
         , Sub.map MessagingPanelMsg (MessagingPanel.subscriptions model.panels.messagingPanel)
+        , Sub.map InboxStreamsMsg InboxStreams.subscriptions
         , Sub.map MarkdownPanelMsg (MarkdownPanel.subscriptions model.panels.markdownPanel)
         , Sub.map CreateNewPanelMsg (CreateNewPanel.subscriptions model.panels.createNewPanel)
         , Sub.map CountabilibarMsg (Countabilibar.subscriptions model.countabilibar)
@@ -1359,23 +1369,20 @@ sharedUpdate req msg model =
                 refreshCmd =
                     Cmd.batch [ hostRefreshCmd, serverStarsCmd ]
 
-                -- Mirrors `Pages.Messages`' own `SharedMsg (Shared.AccountsPanelMsg
-                -- _)` handling (`applyPageMsg shared MessagesPage.Poll model`) --
-                -- unconditional on every `AccountsPanelMsg`, not just
-                -- `ServerConnected`, since `Poll`'s own `fetchNewServers` only
-                -- ever (re)fetches an entry that's newly eligible or changed
-                -- account/listingType, so this is a no-op RPC-wise whenever
-                -- nothing relevant actually changed. Without this, the nav
-                -- badge (`UI.elm`'s `MessagingPanel.unreadCounts`) stayed
-                -- at 0 until the user opened the Messages panel at least once
-                -- this session -- `Shared.MessagingPanel.init`'s own `empty`
-                -- deliberately fetches nothing up front, see its doc -- even
-                -- though the servers/accounts it'd need were already bootstrapped
-                -- by `AccountsPanel` well before that.
+                -- Opens a stream for each newly signed-in/connected account and closes those of accounts that went
+                -- away (`InboxStreams.sync` -- harmless when nothing changed), then tells the nav panel's `MessagesPage`
+                -- (`Pages.Messages` does the same for the routed page on seeing this very message). Unconditional on
+                -- every `AccountsPanelMsg` rather than just `ServerConnected`: both are no-ops unless the signed-in
+                -- accounts actually changed. This is also what makes the nav badge right from the start of the session,
+                -- without the panel ever being opened.
+                streamsUpdate : InboxStreams.Update
+                streamsUpdate =
+                    InboxStreams.sync subModel model.inboxStreams
+
                 ( polledMessagingPanel, pollMessagingCmd ) =
                     let
                         ( m, cmd, _ ) =
-                            MessagingPanel.update subModel (MessagingPanel.PageMsg MessagesPage.Poll) panels.messagingPanel
+                            MessagingPanel.update subModel (MessagingPanel.PageMsg (MessagesPage.AccountsChanged streamsUpdate.model.inbox)) panels.messagingPanel
                     in
                     ( m, cmd )
 
@@ -1454,10 +1461,12 @@ sharedUpdate req msg model =
             in
             ( { model
                 | accounts = subModel
+                , inboxStreams = streamsUpdate.model
                 , panels = { panels | starredPanel = closedStarredPanel, createNewPanel = closedCreateNewPanel, messagingPanel = closedMessagingPanel }
               }
             , Cmd.batch
                 [ Cmd.map AccountsPanelMsg subCmd
+                , Cmd.map InboxStreamsMsg streamsUpdate.cmd
                 , Cmd.map StarredPanelMsg refreshCmd
                 , Cmd.map StarredPanelMsg closeCmd
                 , Cmd.map MessagingPanelMsg pollMessagingCmd
@@ -2046,45 +2055,8 @@ sharedUpdate req msg model =
                         _ ->
                             Nothing
 
-                -- `True` only right as a `SendNewMessage` save actually
-                -- succeeds -- read off `panels.markdownPanel.target` *before*
-                -- `MarkdownPanel.update` (below) resets it back to `init`,
-                -- same "read the pre-update state" trick `savedNewPostContent`
-                -- above uses. Drives refetching `Shared.MessagingPanel`'s own
-                -- embedded listing (see `refreshedMessagingPanel` below) so a
-                -- just-sent message shows up there without waiting for its
-                -- next 30s poll -- the routed `/messages` page gets the same
-                -- treatment via `Pages.Messages`'s own `SharedMsg` handling of
-                -- this exact forwarded message (see `Main.notifyPageOfSharedMsg`).
-                messageJustSent : Bool
-                messageJustSent =
-                    case subMsg of
-                        MarkdownPanel.GotSendMessageResult (Ok _) ->
-                            True
-
-                        _ ->
-                            False
-
                 ( subModel, subCmd, ( maybeAccountsPanelMsg, showScrollPreserver, cancelRequested ) ) =
                     MarkdownPanel.update model.accounts subMsg panels.markdownPanel
-
-                ( refreshedMessagingPanel, refreshMessagingPanelCmd ) =
-                    if messageJustSent then
-                        let
-                            -- `ForceRefresh`, not `Poll` -- see that
-                            -- constructor's own doc: `Poll`'s own
-                            -- `fetchNewServers` only fetches newly-eligible
-                            -- servers, so it would silently no-op here once
-                            -- this panel's already been opened once this
-                            -- session (the common case) and had time to
-                            -- fetch its own listing already.
-                            ( m, cmd, _ ) =
-                                MessagingPanel.update model.accounts (MessagingPanel.PageMsg MessagesPage.ForceRefresh) panels.messagingPanel
-                        in
-                        ( m, cmd )
-
-                    else
-                        ( panels.messagingPanel, Cmd.none )
 
                 ( accountsPanelModel, accountsPanelCmd ) =
                     case maybeAccountsPanelMsg of
@@ -2134,7 +2106,6 @@ sharedUpdate req msg model =
                         | markdownPanel = subModel
                         , createNewPanel = createNewPanelModel
                         , confirmingDeleteFor = confirmingDeleteFor
-                        , messagingPanel = refreshedMessagingPanel
                     }
               }
             , Cmd.batch
@@ -2142,7 +2113,6 @@ sharedUpdate req msg model =
                 , Cmd.map AccountsPanelMsg accountsPanelCmd
                 , scrollPreserverCmd
                 , Cmd.map CreateNewPanelMsg createNewPanelCmd
-                , Cmd.map MessagingPanelMsg refreshMessagingPanelCmd
                 ]
             )
 
@@ -2919,6 +2889,49 @@ sharedUpdate req msg model =
 
         GotContactMethodVerifyPhoneCodeTaskResult (Err err) ->
             sharedUpdate req (AccountsPanelMsg (AccountsPanel.GotContactMethodVerifyPhoneCodeResult (Err err))) model
+
+        InboxStreamsMsg subMsg ->
+            let
+                result : InboxStreams.Update
+                result =
+                    InboxStreams.update model.accounts subMsg model.inboxStreams
+
+                panels : Panels
+                panels =
+                    model.panels
+
+                -- Both `MessagesPage`s show this data: the nav panel's, here; the routed page's gets it from `Main`
+                -- notifying it of this very message (`Pages.Messages`).
+                ( messagingPanel, messagingCmd ) =
+                    if result.inboxChanged then
+                        let
+                            ( m, cmd, _ ) =
+                                MessagingPanel.update model.accounts (MessagingPanel.PageMsg (MessagesPage.InboxChanged result.model.inbox)) panels.messagingPanel
+                        in
+                        ( m, cmd )
+
+                    else
+                        ( panels.messagingPanel, Cmd.none )
+
+                ( accountsModel, accountsCmd ) =
+                    case result.accountsMsg of
+                        Just accountsMsg ->
+                            AccountsPanel.update req accountsMsg model.accounts
+
+                        Nothing ->
+                            ( model.accounts, Cmd.none )
+            in
+            ( { model
+                | accounts = accountsModel
+                , inboxStreams = result.model
+                , panels = { panels | messagingPanel = messagingPanel }
+              }
+            , Cmd.batch
+                [ Cmd.map InboxStreamsMsg result.cmd
+                , Cmd.map MessagingPanelMsg messagingCmd
+                , Cmd.map AccountsPanelMsg accountsCmd
+                ]
+            )
 
         MessagingPanelMsg subMsg ->
             let

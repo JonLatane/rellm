@@ -10,7 +10,7 @@ use crate::models;
 use crate::protos::*;
 use crate::schema::market_subscriptions;
 
-/// *Authenticated*, buyer only -- see `MediaStorageSubscriptionDetails.notes_last_read` (the same field on every type's details): the marker
+/// *Authenticated*, buyer only (or, with `as_host_admin`, any Admin, for their own marker) -- see `MediaStorageSubscriptionDetails.notes_last_read` (the same field on every type's details): the marker
 /// is the buyer's own, so not even an Admin may move it. Stamps it with now (server clock) and
 /// leaves everything else in `details` (notes, status) untouched. Idempotent.
 pub fn mark_fulfillment_notes_read(
@@ -20,6 +20,15 @@ pub fn mark_fulfillment_notes_read(
 ) -> Result<MarketSubscription, Status> {
     let subscription_id = request.market_subscription_id.to_db_id_or_err("market_subscription_id")?;
     let existing = models::get_market_subscription(subscription_id, conn)?;
+    if request.as_host_admin {
+        // The admin's own marker (`fulfillment_admin_reads`), never the buyer's: any Admin may move theirs on any
+        // subscription, including one they bought themself (which has both markers).
+        crate::rpcs::validate_permission(&Some(current_user), Permission::Admin)?;
+        models::mark_fulfillment_admin_read(current_user.id, existing.id, conn)?;
+        let mut subscription = build_subscription(existing.id, conn)?;
+        attach_admin_read_markers(std::slice::from_mut(&mut subscription), current_user.id, conn)?;
+        return Ok(subscription);
+    }
     if existing.buyer_id != current_user.id {
         return Err(Status::new(Code::PermissionDenied, "only_the_buyer_can_mark_notes_read"));
     }

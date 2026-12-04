@@ -1,15 +1,12 @@
 module Components.FulfillmentThreads exposing
     ( Model
-    , Msg(..)
+    , Msg
     , Thread
     , ViewConfig
     , adminView
-    , awaitingCount
+    , adminUnread
     , detailView
     , empty
-    , fetchAll
-    , isRefreshingAdmin
-    , isRefreshingOwn
     , hasAdminOrders
     , hasSubscriptions
     , datesText
@@ -24,6 +21,8 @@ module Components.FulfillmentThreads exposing
     , threadQuery
     , threadUrl
     , totalUnread
+    , sync
+    , threadUnreadCount
     , unreadCount
     , update
     , view
@@ -31,7 +30,7 @@ module Components.FulfillmentThreads exposing
 
 {-| The Subscriptions and Fulfillment sides of `Components.Pages.MessagesPage` (and so of
 `Shared.MessagingPanel`, which embeds it). Self-contained on purpose (`MessagesPage` is already huge):
-its own fetches, unread math and views. Like `MessagesPage` it can't import `Shared` (the panel embeds
+its own unread math and views (its data comes from the account's inbox stream, `Shared.Inbox`, handed to `sync`). Like `MessagesPage` it can't import `Shared` (the panel embeds
 it).
 
 **Subscriptions** (`view`): the signed-in user's own `MarketSubscription`s (`GetMarketSubscriptions`, the
@@ -44,8 +43,10 @@ unset). Opening a thread with unread notes calls `MarkFulfillmentNotesRead` (`op
 (`GET_MARKET_SUBSCRIPTIONS_REQUEST_FOR_ALL_ADMIN`), seen from the host admin's side -- behaves like
 `/market/fulfillment` (`Components.Pages.MarketFulfillmentPage`) for *every* type: opening an
 awaiting subscription moves it to In Progress, and an admin can add a note or "Add and Mark as Fulfilled",
-through the same append-only `UpdateMarketSubscription` contract. Its badge counts subscriptions still
-awaiting a host admin (`awaitingCount`) -- there's no per-admin read marker to count "unread" against.
+through the same append-only `UpdateMarketSubscription` contract. Its badge counts the notes the acting
+admin hasn't read (`adminUnread`): ones somebody else wrote, newer than that admin's own marker
+(`adminNotesLastRead`, one per admin -- the buyer's `notesLastRead` is separate). Opening a thread stamps it
+(`MarkFulfillmentNotesRead` with `as_host_admin`).
 
 -}
 
@@ -60,12 +61,12 @@ import Json.Decode as Decode
 import Proto.Google.Protobuf
 import Proto.Rellm exposing (Author, FulfillmentNote, MarketSubscription, defaultFulfillmentNote, defaultMarkFulfillmentNotesReadRequest)
 import Proto.Rellm.FulfillmentStatus exposing (FulfillmentStatus(..))
-import Proto.Rellm.GetMarketSubscriptionsRequestType exposing (GetMarketSubscriptionsRequestType(..))
 import Proto.Rellm.MarketSubscription.Details as SubscriptionDetails
 import Proto.Rellm.MarketSubscriptionState exposing (MarketSubscriptionState(..))
 import Proto.Rellm.PurchaseType exposing (PurchaseType(..))
 import Proto.Rellm.Rellm as Rellm
 import Shared.AccountsPanel as AccountsPanel
+import Shared.Inbox as Inbox
 import Shared.AccountsPanel.RellmAccounts as RellmAccounts
 import Shared.AccountsPanel.RellmServers as RellmServers exposing (withAccessToken)
 import Shared.Conversions as Conversions
@@ -78,7 +79,6 @@ import UI.Classes exposing (classes, hostnameToCSSClass)
 type Status
     = Loading
     | Loaded (List MarketSubscription)
-    | Failed
 
 
 {-| One signed-in account's own subscriptions. Keyed in `Model.feeds` by `rellmAccountId`, so two
@@ -101,18 +101,14 @@ type alias Model =
     , drafts : Dict String String
     , saving : Dict String ()
 
-    -- How many listing fetches are in flight per account, for the user's own subscriptions and for the admin-wide
-    -- listing separately -- a count, so an older response can't end the spinner while a newer fetch is running.
-    -- See `isRefreshingOwn`/`isRefreshingAdmin`.
-    , ownInFlight : Dict String Int
-    , adminInFlight : Dict String Int
+    -- Thread keys with a `MarkFulfillmentNotesRead` in flight, so the stream delivering the next change before the
+    -- stamp lands doesn't send a second one.
+    , marking : Dict String ()
     }
 
 
 type Msg
-    = GotSubscriptions String (Result Grpc.Error ( Maybe AccountsPanel.Msg, List MarketSubscription ))
-    | GotAdminSubscriptions String (Result Grpc.Error ( Maybe AccountsPanel.Msg, List MarketSubscription ))
-    | GotMarkedRead String (Result Grpc.Error ( Maybe AccountsPanel.Msg, MarketSubscription ))
+    = GotMarkedRead String (Result Grpc.Error ( Maybe AccountsPanel.Msg, MarketSubscription ))
     | DraftChanged String String
     | SaveNoteClicked Thread FulfillmentStatus
     | GotNoteSaved String (Result Grpc.Error ( Maybe AccountsPanel.Msg, MarketSubscription ))
@@ -125,8 +121,7 @@ empty =
     , adminFeeds = Dict.empty
     , drafts = Dict.empty
     , saving = Dict.empty
-    , ownInFlight = Dict.empty
-    , adminInFlight = Dict.empty
+    , marking = Dict.empty
     }
 
 
@@ -315,6 +310,43 @@ unreadCount subscription =
     notesOf subscription |> List.filter (isUnreadNote subscription) |> List.length
 
 
+{-| The host-admin counterpart of `isUnreadNote`: written by somebody other than the acting admin (`adminUserId`),
+and newer than that admin's own marker (`MarketSubscription.adminNotesLastRead`, set by the server in admin
+listings only).
+-}
+isUnreadAdminNote : String -> MarketSubscription -> FulfillmentNote -> Bool
+isUnreadAdminNote adminUserId subscription note =
+    note.userId
+        /= adminUserId
+        && (case ( subscription.adminNotesLastRead, note.createdAt ) of
+                ( Nothing, _ ) ->
+                    True
+
+                ( Just _, Nothing ) ->
+                    False
+
+                ( Just read, Just created ) ->
+                    millis created > millis read
+           )
+
+
+{-| Whether `note` is unread from the point of view of whoever is reading `thread`: the buyer on the
+Subscriptions tab, the acting admin on the Fulfillment tab.
+-}
+isUnreadNoteIn : Thread -> FulfillmentNote -> Bool
+isUnreadNoteIn thread note =
+    if thread.admin then
+        isUnreadAdminNote (accountUserId thread.accountId |> Maybe.withDefault "") thread.subscription note
+
+    else
+        isUnreadNote thread.subscription note
+
+
+threadUnreadCount : Thread -> Int
+threadUnreadCount thread =
+    notesOf thread.subscription |> List.filter (isUnreadNoteIn thread) |> List.length
+
+
 loadedSubscriptions : Dict String Feed -> List ( Feed, MarketSubscription )
 loadedSubscriptions feeds =
     feeds
@@ -406,26 +438,25 @@ isHosting subscription =
     subscription.type_ == PURCHASETYPERELLMHOSTING
 
 
-{-| Subscriptions (of any type) still awaiting a host admin -- the Fulfillment tab's badge. Only hosting ever
-is (see `isHosting`), so in practice this is the hosting work queue.
+{-| Notes the acting admin hasn't read, across every subscription on the server -- the Fulfillment tab's badge.
 -}
-awaitingCount : Model -> Int
-awaitingCount model =
-    adminThreads model
-        |> List.filter (\t -> fulfillmentStatusOf t.subscription == FULFILLMENTSTATUSAWAITINGHOSTADMIN)
-        |> List.length
+adminUnread : Model -> Int
+adminUnread model =
+    adminThreads model |> List.map threadUnreadCount |> List.sum
 
 
 
 -- FETCH
 
 
-{-| Refetches the caller's own subscriptions from every signed-in account's (connected) server, plus --
-for admin accounts -- every subscription of every type (the Fulfillment tab). Cheap (one small RPC per account
-per kind), so callers just call it on every poll.
+{-| Brings the feeds in line with what the signed-in accounts' streams have delivered (`Shared.Inbox`): each
+connected account's own subscriptions, plus -- for admin accounts -- every subscription on its server. An account
+whose snapshot hasn't arrived yet is `Loading`. Then, if a thread is `selected` (a deep link, or one open while a
+note arrives), runs its opening steps: stamps its unread notes read and, for an awaiting order, moves it to In
+Progress -- once (`marking`/`saving` hold off repeats while those writes are in flight).
 -}
-fetchAll : AccountsPanel.Model -> Model -> ( Model, Cmd Msg )
-fetchAll accountsPanelModel model =
+sync : AccountsPanel.Model -> Inbox.Model -> Maybe String -> Model -> ( Model, Cmd Msg )
+sync accountsPanelModel inbox selected model =
     let
         entries : List ( RellmAccounts.RellmAccount, String )
         entries =
@@ -436,100 +467,50 @@ fetchAll accountsPanelModel model =
                             |> Maybe.map (\_ -> ( account, RellmAccounts.rellmAccountId account ))
                     )
 
-        adminEntries : List ( RellmAccounts.RellmAccount, String )
-        adminEntries =
-            List.filter (\( account, _ ) -> RellmAccounts.isAdmin account) entries
+        feedsFor : List ( RellmAccounts.RellmAccount, String ) -> (Inbox.AccountInbox -> List MarketSubscription) -> Dict String Feed
+        feedsFor wanted pick =
+            wanted
+                |> List.map
+                    (\( account, id ) ->
+                        ( id
+                        , { host = account.server
+                          , accountId = id
+                          , status =
+                                case Inbox.forAccount id inbox of
+                                    Just accountInbox ->
+                                        Loaded (pick accountInbox)
 
-        syncFeeds : List ( RellmAccounts.RellmAccount, String ) -> Dict String Feed -> Dict String Feed
-        syncFeeds wanted feeds =
-            List.foldl
-                (\( account, id ) acc ->
-                    if Dict.member id acc then
-                        acc
+                                    Nothing ->
+                                        Loading
+                          }
+                        )
+                    )
+                |> Dict.fromList
 
-                    else
-                        Dict.insert id { host = account.server, accountId = id, status = Loading } acc
-                )
-                feeds
-                wanted
-                |> Dict.filter (\id _ -> List.member id (List.map Tuple.second wanted))
-
-        listingTask : ( RellmAccounts.RellmAccount, String ) -> GetMarketSubscriptionsRequestType -> Task Grpc.Error ( Maybe AccountsPanel.Msg, List MarketSubscription )
-        listingTask ( account, _ ) requestType =
-            AccountsPanel.performWithAccountServer
-                accountsPanelModel
-                ( Just account.userId, account.server )
-                (\server token ->
-                    Grpc.new Rellm.getMarketSubscriptions { requestType = requestType }
-                        |> Grpc.setHost (RellmServers.rellmServerUrl server)
-                        |> withAccessToken (Just token)
-                        |> Grpc.toTask
-                )
-                |> Task.map (\( m, response ) -> ( m, response.marketSubscriptions ))
-
-        fetchCmd : GetMarketSubscriptionsRequestType -> (String -> Result Grpc.Error ( Maybe AccountsPanel.Msg, List MarketSubscription ) -> Msg) -> ( RellmAccounts.RellmAccount, String ) -> Cmd Msg
-        fetchCmd requestType toMsg ( account, id ) =
-            listingTask ( account, id ) requestType
-                |> Task.attempt (toMsg id)
-
-        -- A server that hasn't been upgraded yet rejects the all-types listing (`invalid_request_type`): fall
-        -- back to the Rellm-hosting-only one it does have, so its existing hosting orders still show (without chats
-        -- on the other types, which it can't hold anyway).
-        adminFetchCmd : ( RellmAccounts.RellmAccount, String ) -> Cmd Msg
-        adminFetchCmd ( account, id ) =
-            listingTask ( account, id ) GETMARKETSUBSCRIPTIONSREQUESTFORALLADMIN
-                |> Task.onError (\_ -> listingTask ( account, id ) GETMARKETSUBSCRIPTIONSREQUESTFORFULFILLMENTADMIN)
-                |> Task.attempt (GotAdminSubscriptions id)
+        updated : Model
+        updated =
+            { model
+                | feeds = feedsFor entries .subscriptions
+                , adminFeeds = feedsFor (List.filter (\( account, _ ) -> RellmAccounts.isAdmin account) entries) .fulfillment
+            }
     in
-    ( { model
-        | feeds = syncFeeds entries model.feeds
-        , adminFeeds = syncFeeds adminEntries model.adminFeeds
-        , ownInFlight = List.foldl (\( _, id ) -> startRequest id) model.ownInFlight entries
-        , adminInFlight = List.foldl (\( _, id ) -> startRequest id) model.adminInFlight adminEntries
-      }
-    , Cmd.batch
-        (List.map (fetchCmd GETMARKETSUBSCRIPTIONSREQUESTFORPURCHASE GotSubscriptions) entries
-            ++ List.map adminFetchCmd adminEntries
-        )
-    )
+    case selected |> Maybe.andThen (threadByKey updated) of
+        Just thread ->
+            if thread.admin then
+                if Dict.member thread.key updated.saving then
+                    ( updated, Cmd.none )
 
+                else
+                    openAdmin accountsPanelModel updated thread
 
-startRequest : String -> Dict String Int -> Dict String Int
-startRequest id =
-    Dict.update id (\n -> Just (Maybe.withDefault 0 n + 1))
+            else if threadUnreadCount thread == 0 || Dict.member thread.key updated.marking then
+                ( updated, Cmd.none )
 
+            else
+                ( { updated | marking = Dict.insert thread.key () updated.marking }, openCmd accountsPanelModel thread )
 
-{-| One request finished: counts it down, dropping the entry at zero.
--}
-finishRequest : String -> Dict String Int -> Dict String Int
-finishRequest id =
-    Dict.update id
-        (\count ->
-            case count of
-                Just n ->
-                    if n > 1 then
-                        Just (n - 1)
-
-                    else
-                        Nothing
-
-                Nothing ->
-                    Nothing
-        )
-
-
-{-| Whether any account's own-subscriptions listing is being fetched or refetched.
--}
-isRefreshingOwn : Model -> Bool
-isRefreshingOwn model =
-    not (Dict.isEmpty model.ownInFlight)
-
-
-{-| Whether any admin account's all-subscriptions (Fulfillment) listing is being fetched or refetched.
--}
-isRefreshingAdmin : Model -> Bool
-isRefreshingAdmin model =
-    not (Dict.isEmpty model.adminInFlight)
+        Nothing ->
+            ( updated, Cmd.none )
 
 
 rpcFor :
@@ -558,14 +539,14 @@ nothing unread, so callers can fire it unconditionally on opening a thread.
 -}
 markReadCmd : AccountsPanel.Model -> Thread -> Cmd Msg
 markReadCmd accountsPanelModel thread =
-    if unreadCount thread.subscription == 0 then
+    if threadUnreadCount thread == 0 then
         Cmd.none
 
     else
         rpcFor accountsPanelModel
             thread
             (\server token ->
-                Grpc.new Rellm.markFulfillmentNotesRead { defaultMarkFulfillmentNotesReadRequest | marketSubscriptionId = thread.subscription.id }
+                Grpc.new Rellm.markFulfillmentNotesRead { defaultMarkFulfillmentNotesReadRequest | marketSubscriptionId = thread.subscription.id, asHostAdmin = thread.admin }
                     |> Grpc.setHost (RellmServers.rellmServerUrl server)
                     |> withAccessToken (Just token)
                     |> Grpc.toTask
@@ -614,19 +595,39 @@ openAdmin accountsPanelModel model thread =
         autoProgress : Bool
         autoProgress =
             isHosting thread.subscription && fulfillmentStatusOf thread.subscription == FULFILLMENTSTATUSAWAITINGHOSTADMIN
+
+        markRead : Bool
+        markRead =
+            threadUnreadCount thread > 0 && not (Dict.member thread.key model.marking)
     in
     ( -- `saving` blocks the composer until the updated notes arrive: a manual save in the meantime would
       -- send the *old* note history back and be rejected by the append-only check.
-      if autoProgress then
-        { model | saving = Dict.insert thread.key () model.saving }
+      { model
+        | saving =
+            if autoProgress then
+                Dict.insert thread.key () model.saving
 
-      else
-        model
-    , if autoProgress then
-        appendNoteCmd accountsPanelModel thread "" FULFILLMENTSTATUSINPROGRESS GotAutoProgressSaved
+            else
+                model.saving
+        , marking =
+            if markRead then
+                Dict.insert thread.key () model.marking
 
-      else
-        Cmd.none
+            else
+                model.marking
+      }
+    , Cmd.batch
+        [ if autoProgress then
+            appendNoteCmd accountsPanelModel thread "" FULFILLMENTSTATUSINPROGRESS GotAutoProgressSaved
+
+          else
+            Cmd.none
+        , if markRead then
+            markReadCmd accountsPanelModel thread
+
+          else
+            Cmd.none
+        ]
     )
 
 
@@ -655,82 +656,11 @@ appendNoteCmd accountsPanelModel thread noteText newStatus toMsg =
 -- UPDATE
 
 
-{-| `selected` is the currently open thread's `threadKey`, if any: once its notes load/refresh, a
-still-unread open thread is marked read straight away (so a deep link, or a note arriving while it's
-open, doesn't leave a stale badge).
+{-| The composer, note saves and mark-read round trips. (What the lists contain comes from `sync`.)
 -}
-update : AccountsPanel.Model -> Maybe String -> Msg -> Model -> ( Model, Cmd Msg, Maybe AccountsPanel.Msg )
-update accountsPanelModel selected msg model =
+update : AccountsPanel.Model -> Msg -> Model -> ( Model, Cmd Msg, Maybe AccountsPanel.Msg )
+update accountsPanelModel msg model =
     case msg of
-        GotSubscriptions id (Ok ( maybeMsg, subscriptions )) ->
-            let
-                updated : Model
-                updated =
-                    { model
-                        | feeds = Dict.update id (Maybe.map (\f -> { f | status = Loaded subscriptions })) model.feeds
-                        , ownInFlight = finishRequest id model.ownInFlight
-                    }
-            in
-            ( updated
-            , selected
-                |> Maybe.andThen (threadByKey updated)
-                |> Maybe.andThen
-                    (\thread ->
-                        if thread.admin then
-                            Nothing
-
-                        else
-                            Just (openCmd accountsPanelModel thread)
-                    )
-                |> Maybe.withDefault Cmd.none
-            , maybeMsg
-            )
-
-        GotAdminSubscriptions id (Ok ( maybeMsg, subscriptions )) ->
-            let
-                updated : Model
-                updated =
-                    { model
-                        | adminFeeds = Dict.update id (Maybe.map (\f -> { f | status = Loaded subscriptions })) model.adminFeeds
-                        , adminInFlight = finishRequest id model.adminInFlight
-                    }
-
-                -- An order that is selected (by a deep link, or synced from the embedded panel) is opened
-                -- as soon as it loads -- once: an order moves out of awaiting on its first open, and
-                -- `saving` holds off a second one while that write is in flight.
-                openThread : Maybe Thread
-                openThread =
-                    selected
-                        |> Maybe.andThen (threadByKey updated)
-                        |> Maybe.andThen
-                            (\thread ->
-                                if thread.admin && not (Dict.member thread.key updated.saving) then
-                                    Just thread
-
-                                else
-                                    Nothing
-                            )
-            in
-            case openThread of
-                Just thread ->
-                    let
-                        ( opened, adminOpenCmd ) =
-                            openAdmin accountsPanelModel updated thread
-                    in
-                    ( opened, adminOpenCmd, maybeMsg )
-
-                Nothing ->
-                    ( updated, Cmd.none, maybeMsg )
-
-        GotAdminSubscriptions id (Err _) ->
-            ( { model
-                | adminFeeds = Dict.update id (Maybe.map (\f -> { f | status = Failed })) model.adminFeeds
-                , adminInFlight = finishRequest id model.adminInFlight
-              }
-            , Cmd.none
-            , Nothing
-            )
-
         DraftChanged key newText ->
             ( { model | drafts = Dict.insert key newText model.drafts }, Cmd.none, Nothing )
 
@@ -778,23 +708,18 @@ update accountsPanelModel selected msg model =
         GotNoteSaved key (Err _) ->
             ( { model | saving = Dict.remove key model.saving }, Cmd.none, Nothing )
 
-        GotSubscriptions id (Err _) ->
-            ( { model
-                | feeds = Dict.update id (Maybe.map (\f -> { f | status = Failed })) model.feeds
-                , ownInFlight = finishRequest id model.ownInFlight
-              }
-            , Cmd.none
-            , Nothing
-            )
-
         GotMarkedRead key (Ok ( maybeMsg, updatedSubscription )) ->
-            ( { model | feeds = Dict.map (\_ feed -> replaceSubscription "" key updatedSubscription feed) model.feeds }
+            ( { model
+                | feeds = Dict.map (\_ feed -> replaceSubscription "" key updatedSubscription feed) model.feeds
+                , adminFeeds = Dict.map (\_ feed -> replaceSubscription "admin/" key updatedSubscription feed) model.adminFeeds
+                , marking = Dict.remove key model.marking
+              }
             , Cmd.none
             , maybeMsg
             )
 
-        GotMarkedRead _ (Err _) ->
-            ( model, Cmd.none, Nothing )
+        GotMarkedRead key (Err _) ->
+            ( { model | marking = Dict.remove key model.marking }, Cmd.none, Nothing )
 
 
 {-| Swaps `updated` in for the subscription of the *one* thread `key` names (`keyPrefix` is the key
@@ -889,11 +814,7 @@ threadView config thread =
 
         unread : Int
         unread =
-            if thread.admin then
-                0
-
-            else
-                unreadCount subscription
+            threadUnreadCount thread
 
         isSelected : Bool
         isSelected =
@@ -1253,7 +1174,7 @@ noteView time thread index note =
 
               else
                 ""
-            , if not thread.admin && isUnreadNote subscription note then
+            , if isUnreadNoteIn thread note then
                 "fulfillment-note-unread"
 
               else

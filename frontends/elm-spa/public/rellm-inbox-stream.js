@@ -1,0 +1,189 @@
+// The browser half of `Shared.InboxStreams`: one long-lived gRPC-Web server stream per signed-in account
+// (`Rellm.StreamInbox`), because `elm-grpc` can't do server streaming. Elm hands over the URL, the access token and
+// the encoded `StreamInboxRequest` (base64); this file does the `fetch`, cuts the response into gRPC-Web frames
+// and passes each message's bytes (base64) back. It knows nothing about what is in them.
+//
+//   Elm -> JS   openInboxStream  { key, generation, url, token, request }   (replaces any stream with that key)
+//               closeInboxStream key                                         ("" closes every stream)
+//   JS -> Elm   inboxStreamEvent { key, generation, type: "open" }
+//                                { key, generation, type: "frame", data }    (one protobuf message, base64)
+//                                { key, generation, type: "end", status, reason }
+//   JS -> Elm   pageVisibilityChanged  true | false                          (so hidden tabs can drop their streams)
+//
+// `status` on "end" is the gRPC status code (0 = the server ended the stream cleanly), or null when there is none
+// (a network failure, or an HTTP error that never reached gRPC; `reason` says which).
+//
+// gRPC-Web framing: every frame is 1 flag byte (0x00 data, 0x80 trailers) + a 4-byte big-endian length + payload.
+// The trailers payload is HTTP-header text ("grpc-status: 0\r\n...").
+(function () {
+  'use strict';
+
+  function bytesToBase64(bytes) {
+    var chunks = [];
+    for (var i = 0; i < bytes.length; i += 0x8000) {
+      chunks.push(String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)));
+    }
+    return btoa(chunks.join(''));
+  }
+
+  function base64ToBytes(text) {
+    var binary = atob(text);
+    var bytes = new Uint8Array(binary.length);
+    for (var i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes;
+  }
+
+  // The request message wrapped as one gRPC-Web data frame.
+  function frameRequest(message) {
+    var framed = new Uint8Array(5 + message.length);
+    framed[0] = 0;
+    new DataView(framed.buffer).setUint32(1, message.length, false);
+    framed.set(message, 5);
+    return framed;
+  }
+
+  function parseTrailers(bytes) {
+    var text = new TextDecoder().decode(bytes);
+    var result = {};
+    text.split(/\r?\n/).forEach(function (line) {
+      var colon = line.indexOf(':');
+      if (colon > 0) {
+        result[line.slice(0, colon).trim().toLowerCase()] = line.slice(colon + 1).trim();
+      }
+    });
+    return result;
+  }
+
+  function statusOf(headers) {
+    var raw = headers['grpc-status'];
+    return raw === undefined || raw === '' ? null : parseInt(raw, 10);
+  }
+
+  window.attachRellmInboxStreams = function (app) {
+    var streams = {};
+
+    function send(key, generation, payload) {
+      payload.key = key;
+      payload.generation = generation;
+      app.ports.inboxStreamEvent.send(payload);
+    }
+
+    function close(key) {
+      var stream = streams[key];
+      if (stream) {
+        delete streams[key];
+        stream.controller.abort();
+      }
+    }
+
+    function open(args) {
+      close(args.key);
+      var controller = new AbortController();
+      var stream = { controller: controller, generation: args.generation };
+      streams[args.key] = stream;
+      var finished = false;
+
+      // Only the stream that is still current may report: an aborted one's late "end" must not look like the
+      // new stream failing.
+      function finish(status, reason) {
+        if (finished || streams[args.key] !== stream) {
+          return;
+        }
+        finished = true;
+        delete streams[args.key];
+        send(args.key, args.generation, { type: 'end', status: status, reason: reason });
+      }
+
+      fetch(args.url.replace(/\/+$/, '') + '/rellm.Rellm/StreamInbox', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/grpc-web+proto',
+          accept: 'application/grpc-web+proto',
+          'x-grpc-web': '1',
+          authorization: args.token
+        },
+        body: frameRequest(base64ToBytes(args.request)),
+        signal: controller.signal,
+        cache: 'no-store'
+      })
+        .then(function (response) {
+          if (!response.ok) {
+            // 404/405/501 and friends: a server that predates `StreamInbox` (or isn't a Rellm server at all).
+            finish(null, 'http-' + response.status);
+            return;
+          }
+          // A refusal can come back as a "trailers-only" response: the gRPC status in the headers, no body.
+          var headerStatus = statusOf({ 'grpc-status': response.headers.get('grpc-status') || '' });
+          if (headerStatus !== null && headerStatus !== 0) {
+            finish(headerStatus, 'grpc');
+            return;
+          }
+          if (streams[args.key] === stream) {
+            send(args.key, args.generation, { type: 'open' });
+          }
+          return read(response.body.getReader());
+        })
+        .catch(function (error) {
+          if (error && error.name === 'AbortError') {
+            return;
+          }
+          finish(null, 'network');
+        });
+
+      function read(reader) {
+        var buffer = new Uint8Array(0);
+
+        function pump() {
+          return reader.read().then(function (chunk) {
+            if (chunk.done) {
+              finish(null, 'closed');
+              return;
+            }
+            var joined = new Uint8Array(buffer.length + chunk.value.length);
+            joined.set(buffer, 0);
+            joined.set(chunk.value, buffer.length);
+            buffer = joined;
+
+            while (buffer.length >= 5) {
+              var length = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength).getUint32(1, false);
+              if (buffer.length < 5 + length) {
+                break;
+              }
+              var flag = buffer[0];
+              var payload = buffer.slice(5, 5 + length);
+              buffer = buffer.slice(5 + length);
+              if (flag & 0x80) {
+                finish(statusOf(parseTrailers(payload)), 'grpc');
+                return;
+              }
+              if (streams[args.key] === stream) {
+                send(args.key, args.generation, { type: 'frame', data: bytesToBase64(payload) });
+              }
+            }
+            return pump();
+          });
+        }
+
+        return pump();
+      }
+    }
+
+    app.ports.openInboxStream.subscribe(open);
+
+    app.ports.closeInboxStream.subscribe(function (key) {
+      if (key === '') {
+        Object.keys(streams).forEach(close);
+      } else {
+        close(key);
+      }
+    });
+
+    // Elm needs to know when the tab is hidden for a while (to stop holding a connection per account open for
+    // nobody) and when it comes back.
+    document.addEventListener('visibilitychange', function () {
+      app.ports.pageVisibilityChanged.send(document.visibilityState !== 'hidden');
+    });
+  };
+})();

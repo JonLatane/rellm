@@ -38,18 +38,7 @@ pub fn get_tags(
             log::error!("Error loading tags: {:?}", crate::logic::log_redaction::safe_error(&e));
             Status::new(tonic::Code::Internal, "internal_error")
         })?;
-    let mut tags = crate::logic::tags_to_protos(&rows, conn);
-    for tag in tags.iter_mut() {
-        tag.post = super::get_posts(
-            GetPostsRequest {
-                post_id: Some(tag.post_id.clone()),
-                ..Default::default()
-            },
-            &Some(user),
-            conn,
-        )
-        .ok()
-        .and_then(|r| r.posts.into_iter().next());
-    }
-    Ok(GetTagsResponse { tags })
+    Ok(GetTagsResponse {
+        tags: crate::logic::tags_with_posts(&rows, user, conn),
+    })
 }

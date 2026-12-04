@@ -1,0 +1,102 @@
+syntax = "proto3";
+
+package rellm;
+
+import "google/protobuf/timestamp.proto";
+import "messages.proto";
+import "posts.proto";
+import "market.proto";
+import "visibility_moderation.proto";
+
+// The Inbox is everything a signed-in user's Messages panel shows -- their Messages, the Tags awaiting their approval, their
+// own market subscriptions' chats and (for Admins) every subscription's chat -- in one response ([`GetInbox`](#grpc-api-GetInbox)),
+// kept up to date by one long-lived server stream ([`StreamInbox`](#grpc-api-StreamInbox)) instead of a client re-fetching each
+// of those on a timer.
+//
+// ##### How the stream works
+// - It starts with a **snapshot** frame (the same thing `GetInbox` returns), then sends one **event** frame whenever something in the
+//   Inbox changes -- carrying the entity as the user may see it *now* (or nothing, if it is gone or no longer visible to them),
+//   so a client applies it by replacing/removing that one entity. Events are idempotent: receiving one twice, or one the
+//   snapshot already reflects, is harmless.
+// - Every frame carries a `cursor`: "everything up to this moment has been delivered". Idle streams send a frame with neither a
+//   snapshot nor an event (a **heartbeat**) about every 25 seconds, which keeps proxies from timing the stream out and
+//   moves the cursor along.
+// - The server ends a stream when the access token it was opened with expires (at most about 15 minutes), and whenever it
+//   restarts. A client reconnects with a fresh access token and passes the last `cursor` it saw as `resume_from`: if that is
+//   recent enough (a few hours), the server skips the snapshot and replays only what changed since, otherwise it sends a
+//   new snapshot -- a client handles both the same way, since a snapshot replaces its state and events update it.
+// - What the server records is only "this entity changed for this user" (a small `inbox_events` table, written by database
+//   triggers in the same transaction as the change); each server process polls that table once for all its streams.
+//   Streams hold no database connection while idle.
+
+// Request for [`GetInbox`](#grpc-api-GetInbox). Empty: the Inbox is always the caller's own.
+message GetInboxRequest {
+}
+
+// A user's whole Inbox. *Which* parts are filled in depends on the user: `messages` is empty for an account without
+// `READ_PERSONAL_MESSAGES`/`READ_ALL_SYSTEM_MESSAGES` (or `ADMIN`), and `fulfillment_subscriptions` is only for Admins.
+message Inbox {
+  // The newest Messages (up to 200, newest first) the user may list: their own (`PERSONAL_MESSAGES`) -- or, for an account that
+  // may only read `ALL_SYSTEM_MESSAGES`, every Message on the server. See [`GetMessages`](#grpc-api-GetMessages), whose first page this is.
+  repeated Message messages = 1;
+
+  // The user's Tags (see [`GetTags`](#grpc-api-GetTags)), with each tagged `post` where the user can see it: every `PENDING` one (up to 100)
+  // and the most recent others (up to 50), newest first. A tag changed later arrives as an event, whatever its moderation.
+  repeated Tag tags = 2;
+
+  // The user's `User.friend_tag_moderation`. Sent in the snapshot only: it changes when the user changes it themself.
+  Moderation friend_tag_moderation = 3;
+
+  // The user's own subscriptions, newest first (`GET_MARKET_SUBSCRIPTIONS_REQUEST_FOR_PURCHASE`) -- each with its fulfillment
+  // chat, which is how the user and the host admins talk about it. Unread notes are counted against `notes_last_read`.
+  repeated MarketSubscription subscriptions = 4;
+
+  // Admins only: *every* subscription of every type and buyer, oldest first (`GET_MARKET_SUBSCRIPTIONS_REQUEST_FOR_ALL_ADMIN`),
+  // each with `admin_notes_last_read` set to the requesting Admin's own read marker.
+  repeated MarketSubscription fulfillment_subscriptions = 5;
+}
+
+// Which part of the Inbox an [`InboxEvent`](#rellm-InboxEvent) is about.
+enum InboxEventKind {
+  // Never sent; the proto3 default.
+  INBOX_EVENT_KIND_UNSPECIFIED = 0;
+  // A Message arrived, or the user's read state of it changed. Set `InboxEvent.message`.
+  INBOX_EVENT_KIND_MESSAGE = 1;
+  // A Tag of the user changed or was removed. Set `InboxEvent.tag`.
+  INBOX_EVENT_KIND_TAG = 2;
+  // A subscription the user bought changed (a note, a renewal, a cancellation, ...). Set `InboxEvent.subscription`.
+  INBOX_EVENT_KIND_SUBSCRIPTION = 3;
+  // Admins only: any subscription changed, or the Admin's own read marker did. Set `InboxEvent.fulfillment_subscription`.
+  INBOX_EVENT_KIND_FULFILLMENT = 4;
+}
+
+// One change to one entity of the Inbox -- see [`Inbox`](#rellm-Inbox) on how a client applies it.
+message InboxEvent {
+  InboxEventKind kind = 1;
+  // The changed entity's ID: the `Message.id`, the tagged post's ID (`Tag.post_id`), or the `MarketSubscription.id`.
+  string entity_id = 2;
+
+  // Exactly the field `kind` names carries the entity as the user may see it *now*. If that field is unset the entity is gone
+  // (deleted, or no longer visible to the user): remove whatever the client holds under `entity_id`.
+  optional Message message = 3;
+  optional Tag tag = 4;
+  optional MarketSubscription subscription = 5;
+  optional MarketSubscription fulfillment_subscription = 6;
+}
+
+// Request for [`StreamInbox`](#grpc-api-StreamInbox).
+message StreamInboxRequest {
+  // The `InboxFrame.cursor` of the last frame the client received on a previous stream. If it is recent enough, the stream skips the
+  // snapshot and replays only the events since. Omit it for a first connection (or when the client has dropped its state).
+  optional google.protobuf.Timestamp resume_from = 1;
+}
+
+// One message of the [`StreamInbox`](#grpc-api-StreamInbox) stream: a snapshot, an event, or (neither field set) a heartbeat.
+message InboxFrame {
+  // Everything up to this moment has been delivered. Keep the latest to resume from.
+  google.protobuf.Timestamp cursor = 1;
+  // The whole Inbox: replace everything held. Always the first frame unless the stream resumed.
+  optional Inbox snapshot = 2;
+  // One change to apply.
+  optional InboxEvent event = 3;
+}

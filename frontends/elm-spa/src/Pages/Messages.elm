@@ -118,7 +118,7 @@ init shared req =
                     )
 
         ( initialModel, cmd ) =
-            MessagesPage.init shared.accounts (Just { navKey = req.key, path = req.url.path }) selectedGroup pendingScrollMessageId searchText
+            MessagesPage.init shared.accounts shared.inboxStreams.inbox (Just { navKey = req.key, path = req.url.path }) selectedGroup pendingScrollMessageId searchText
 
         -- An admin order deep link wins; otherwise `?subscription_messages=<id>[@host]` -- one of the user's own
         -- subscription threads (the subscription counterpart of `?messaging_group=`, same `id@host` encoding;
@@ -183,37 +183,6 @@ update shared msg model =
                 firstAccount :: _ ->
                     ( model, Effect.fromShared (Shared.MarkdownPanelMsg (MarkdownPanel.Open (MarkdownPanel.SendNewMessage []) firstAccount.server)) )
 
-        -- A "Mark [un]read" round trip (either the auto-mark-read that
-        -- fires when a thread's viewed, or the explicit "Mark unread"
-        -- button, see `MessagesPage.GotMarkReadResult`'s own doc) landing
-        -- while this page owns the mounted `MessagesPage.Model` -- also
-        -- refreshes `Shared.MessagingPanel`'s own, *separate* embedded copy
-        -- (`MessagesPage.ForceRefresh`, same "unconditionally refetch"
-        -- mechanism the `SendNewMessage`-succeeded case already uses for it
-        -- -- see `Shared.elm`'s own `MarkdownPanelMsg` branch, and
-        -- `ForceRefresh`'s own doc on why plain `Poll` can't do this),
-        -- since it doesn't otherwise learn this page's read/unread changes
-        -- at all.
-        PageMsg ((MessagesPage.GotMarkReadResult (Ok _)) as subMsg) ->
-            let
-                ( updatedModel, pageEffect ) =
-                    applyPageMsg shared subMsg model
-            in
-            ( updatedModel
-            , Effect.batch [ pageEffect, Effect.fromShared (Shared.MessagingPanelMsg (MessagingPanel.PageMsg MessagesPage.ForceRefresh)) ]
-            )
-
-        -- Same idea for the Fulfillment tab: marking a thread's notes read here also refreshes the
-        -- embedded panel's own, separate copy (and so its nav-button unread total).
-        PageMsg ((MessagesPage.FulfillmentMsg (Fulfillment.GotMarkedRead _ (Ok _))) as subMsg) ->
-            let
-                ( updatedModel, pageEffect ) =
-                    applyPageMsg shared subMsg model
-            in
-            ( updatedModel
-            , Effect.batch [ pageEffect, Effect.fromShared (Shared.MessagingPanelMsg (MessagingPanel.PageMsg MessagesPage.ForceRefresh)) ]
-            )
-
         PageMsg subMsg ->
             applyPageMsg shared subMsg model
 
@@ -221,8 +190,15 @@ update shared msg model =
             let
                 ( updatedModel, updateEffect ) =
                     case subMsg of
+                        -- The accounts changed: re-derive the lists for them, and re-ask for threads that were
+                        -- fetched as an account that is no longer current.
                         Shared.AccountsPanelMsg _ ->
-                            applyPageMsg shared MessagesPage.Poll model
+                            applyPageMsg shared (MessagesPage.AccountsChanged shared.inboxStreams.inbox) model
+
+                        -- A stream delivered something (`Shared.InboxStreams`): `MessagesPage` ignores it if the
+                        -- inbox is the one it already has (a heartbeat, a reconnect).
+                        Shared.InboxStreamsMsg _ ->
+                            applyPageMsg shared (MessagesPage.InboxChanged shared.inboxStreams.inbox) model
 
                         -- A group link clicked in the embedded `Shared.MessagingPanel`
                         -- while already on this very page -- see
@@ -239,26 +215,11 @@ update shared msg model =
                         Shared.MessagingPanelMsg (MessagingPanel.PageMsg (MessagesPage.EmbeddedMessageLinkClicked ref messageId)) ->
                             applyPageMsg shared (MessagesPage.SyncSelectedMessage ref messageId) model
 
-                        -- The reverse of `PageMsg (MessagesPage.GotMarkReadResult
-                        -- (Ok _))`, above -- a "Mark [un]read" round trip
-                        -- completing *inside the embedded panel itself*
-                        -- (open on top of this very page) refetches this
-                        -- page's own, separate `Model` too, so both copies
-                        -- of the same messages stay in sync regardless of
-                        -- which surface the read/unread change was actually
-                        -- made from.
-                        Shared.MessagingPanelMsg (MessagingPanel.PageMsg (MessagesPage.GotMarkReadResult (Ok _))) ->
-                            applyPageMsg shared MessagesPage.ForceRefresh model
-
                         -- A subscription thread link clicked in the embedded panel while already on this page:
                         -- same reasoning as `EmbeddedGroupLinkClicked` above (a same-path, query-only URL
                         -- change never reaches this page's `init`/`update`).
                         Shared.MessagingPanelMsg (MessagingPanel.PageMsg (MessagesPage.EmbeddedThreadLinkClicked key)) ->
                             applyPageMsg shared (MessagesPage.SyncSelectedThread key) model
-
-                        -- ...and the reverse, for the Fulfillment tab inside the embedded panel.
-                        Shared.MessagingPanelMsg (MessagingPanel.PageMsg (MessagesPage.FulfillmentMsg (Fulfillment.GotMarkedRead _ (Ok _)))) ->
-                            applyPageMsg shared MessagesPage.ForceRefresh model
 
                         -- A `ComposeClicked`/`ReplyClicked` send actually
                         -- landing while this is the mounted page -- the only
@@ -291,7 +252,7 @@ update shared msg model =
                                         model
 
                                 Nothing ->
-                                    applyPageMsg shared MessagesPage.ForceRefresh model
+                                    ( model, Effect.none )
 
                         _ ->
                             ( model, Effect.none )

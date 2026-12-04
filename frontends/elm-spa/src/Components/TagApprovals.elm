@@ -2,19 +2,18 @@ module Components.TagApprovals exposing
     ( Model
     , Msg
     , empty
-    , fetchAll
     , pendingCount
+    , sync
     , update
     , view
     )
 
 {-| The Tags tab of `Components.Pages.MessagesPage` (and so of `Shared.MessagingPanel`, which embeds it): the posts
 and events the signed-in user has been tagged in, to approve or decline, plus the "friends can tag me without
-approval" setting (`User.friend_tag_moderation`). Self-contained like `Components.FulfillmentThreads` (its own fetches,
-counts and views) and, like it, can't import `Shared`.
+approval" setting (`User.friend_tag_moderation`). Self-contained like `Components.FulfillmentThreads` (its own counts and
+views, its data handed in by `sync` from the account's inbox stream, `Shared.Inbox`) and, like it, can't import `Shared`.
 
-Every signed-in account on a connected server gets its own section (`GetTags` is the caller's own tags, per server).
-A server that doesn't know `GetTags` yet just shows a short note rather than failing the page.
+Every signed-in account on a connected server gets its own section (the stream carries the caller's own tags, per server).
 
 A tag is `PENDING` until the tagged user decides (`UpdateTag`): approving shows them on the post, declining hides the
 tag from everyone but them -- and they can change their mind later, so a declined tag stays listed with an Approve
@@ -30,20 +29,20 @@ import Grpc
 import Html exposing (Html, a, button, div, input, label, p, span, text)
 import Html.Attributes exposing (checked, class, disabled, href, type_)
 import Html.Events exposing (onCheck, onClick)
-import Proto.Rellm exposing (Post, Tag, User, defaultGetTagsRequest, defaultTag, unwrapPost)
+import Proto.Rellm exposing (Post, Tag, User, defaultTag, unwrapPost)
 import Proto.Rellm.Moderation exposing (Moderation(..))
 import Proto.Rellm.Rellm as Rellm
 import Shared.AccountsPanel as AccountsPanel
 import Shared.AccountsPanel.RellmAccounts as RellmAccounts exposing (RellmAccount)
 import Shared.AccountsPanel.RellmServers as RellmServers exposing (withAccessToken)
-import Task exposing (Task)
+import Shared.Inbox as Inbox
+import Task
 import UI.Classes exposing (classes, hostnameToCSSClass)
 
 
 type Status
     = Loading
     | Loaded (List Tag)
-    | Failed
 
 
 {-| One signed-in account's tags. Keyed in `Model.feeds` by `rellmAccountId`, so two accounts on one server (or one
@@ -54,8 +53,12 @@ type alias Feed =
     , account : RellmAccount
     , status : Status
 
-    -- `User.friend_tag_moderation` -- `Nothing` until the user has been fetched.
+    -- `User.friend_tag_moderation` -- `Nothing` until the account's snapshot has arrived.
     , friendTagModeration : Maybe Moderation
+
+    -- The value the stream last reported: a changed one was changed elsewhere (another device) and wins over what
+    -- this tab last saved itself, which is otherwise kept (saving the setting doesn't produce a stream event).
+    , streamedModeration : Maybe Moderation
     , savingSetting : Bool
     , settingError : Maybe String
     }
@@ -64,10 +67,6 @@ type alias Feed =
 type alias Model =
     { feeds : Dict String Feed
 
-    -- How many listing fetches are in flight per account (a count, so an older response can't end the spinner while a
-    -- newer fetch is still running) -- see `isRefreshing`.
-    , inFlight : Dict String Int
-
     -- Tag keys (`tagKey`) with an approve/decline in flight.
     , deciding : Dict String ()
     , decideError : Maybe String
@@ -75,9 +74,7 @@ type alias Model =
 
 
 type Msg
-    = GotTags String (Result Grpc.Error ( Maybe AccountsPanel.Msg, List Tag ))
-    | GotUser String (Result Grpc.Error ( Maybe AccountsPanel.Msg, User ))
-    | DecideClicked String Tag Moderation
+    = DecideClicked String Tag Moderation
     | GotDecided String String (Result Grpc.Error ( Maybe AccountsPanel.Msg, Tag ))
     | FriendSettingToggled String Bool
     | GotFriendSetting String (Result Grpc.Error ( Maybe AccountsPanel.Msg, User ))
@@ -86,7 +83,6 @@ type Msg
 empty : Model
 empty =
     { feeds = Dict.empty
-    , inFlight = Dict.empty
     , deciding = Dict.empty
     , decideError = Nothing
     }
@@ -116,114 +112,67 @@ tagKey tag =
 
 
 
--- FETCH
+-- SYNC
 
 
-{-| Refetches every signed-in account's own tags (and its `friend_tag_moderation`). Cheap -- one small RPC each -- so
-callers just call it on every poll.
+{-| Brings the feeds in line with what the signed-in accounts' streams have delivered (`Shared.Inbox`): one feed per
+enabled, connected account, `Loading` until its snapshot has arrived. Cheap, so callers just call it on every change.
 -}
-fetchAll : AccountsPanel.Model -> Model -> ( Model, Cmd Msg )
-fetchAll accountsPanelModel model =
+sync : AccountsPanel.Model -> Inbox.Model -> Model -> Model
+sync accountsPanelModel inbox model =
     let
-        entries : List RellmAccount
-        entries =
+        feeds : Dict String Feed
+        feeds =
             AccountsPanel.enabledAccounts accountsPanelModel
-                |> List.filter
+                |> List.filter (\account -> RellmServers.knownConnectedRellmServer accountsPanelModel.servers account.server /= Nothing)
+                |> List.map
                     (\account ->
-                        RellmServers.knownConnectedRellmServer accountsPanelModel.servers account.server /= Nothing
-                    )
+                        let
+                            id : String
+                            id =
+                                RellmAccounts.rellmAccountId account
 
-        ids : List String
-        ids =
-            List.map RellmAccounts.rellmAccountId entries
+                            previous : Maybe Feed
+                            previous =
+                                Dict.get id model.feeds
 
-        synced : Dict String Feed
-        synced =
-            List.foldl
-                (\account acc ->
-                    let
-                        id : String
-                        id =
-                            RellmAccounts.rellmAccountId account
-                    in
-                    case Dict.get id acc of
-                        Just feed ->
-                            Dict.insert id { feed | account = account } acc
+                            base : Feed
+                            base =
+                                case previous of
+                                    Just feed ->
+                                        { feed | account = account }
 
-                        Nothing ->
-                            Dict.insert id
-                                { host = account.server
-                                , account = account
-                                , status = Loading
-                                , friendTagModeration = Nothing
-                                , savingSetting = False
-                                , settingError = Nothing
+                                    Nothing ->
+                                        { host = account.server
+                                        , account = account
+                                        , status = Loading
+                                        , friendTagModeration = Nothing
+                                        , streamedModeration = Nothing
+                                        , savingSetting = False
+                                        , settingError = Nothing
+                                        }
+                        in
+                        ( id
+                        , case Inbox.forAccount id inbox of
+                            Nothing ->
+                                { base | status = Loading }
+
+                            Just accountInbox ->
+                                { base
+                                    | status = Loaded accountInbox.tags
+                                    , streamedModeration = Just accountInbox.friendTagModeration
+                                    , friendTagModeration =
+                                        if base.savingSetting || (base.streamedModeration == Just accountInbox.friendTagModeration && base.friendTagModeration /= Nothing) then
+                                            base.friendTagModeration
+
+                                        else
+                                            Just accountInbox.friendTagModeration
                                 }
-                                acc
-                )
-                model.feeds
-                entries
-                |> Dict.filter (\id _ -> List.member id ids)
-
-        tagsCmd : RellmAccount -> Cmd Msg
-        tagsCmd account =
-            AccountsPanel.performWithAccountServer
-                accountsPanelModel
-                ( Just account.userId, account.server )
-                (\server token -> tagPages server token 0 [])
-                |> Task.attempt (GotTags (RellmAccounts.rellmAccountId account))
-
-        userCmd : RellmAccount -> Cmd Msg
-        userCmd account =
-            AccountsPanel.performWithAccountServer
-                accountsPanelModel
-                ( Just account.userId, account.server )
-                (\server token ->
-                    Grpc.new Rellm.getCurrentUser {}
-                        |> Grpc.setHost (RellmServers.rellmServerUrl server)
-                        |> withAccessToken (Just token)
-                        |> Grpc.toTask
-                )
-                |> Task.attempt (GotUser (RellmAccounts.rellmAccountId account))
+                        )
+                    )
+                |> Dict.fromList
     in
-    ( { model
-        | feeds = synced
-        , inFlight = List.foldl (\id -> Dict.update id (\n -> Just (Maybe.withDefault 0 n + 1))) model.inFlight ids
-      }
-    , Cmd.batch (List.concatMap (\account -> [ tagsCmd account, userCmd account ]) entries)
-    )
-
-
-
-{-| `GetTags` returns one page (`tagsPageSize`) at a time, newest first: keeps asking for the next while a page comes back
-full, so every tag can be approved or declined and `pendingCount` covers all of them.
--}
-tagPages : RellmServers.RellmServer -> String -> Int -> List Tag -> Task Grpc.Error (List Tag)
-tagPages server token page loaded =
-    Grpc.new Rellm.getTags { defaultGetTagsRequest | page = page }
-        |> Grpc.setHost (RellmServers.rellmServerUrl server)
-        |> withAccessToken (Just token)
-        |> Grpc.toTask
-        |> Task.andThen
-            (\response ->
-                let
-                    all : List Tag
-                    all =
-                        loaded ++ response.tags
-                in
-                if List.length response.tags >= tagsPageSize then
-                    tagPages server token (page + 1) all
-
-                else
-                    Task.succeed all
-            )
-
-
-{-| The server's `GetTags` page size (`rpcs/posts/get_tags.rs`).
--}
-tagsPageSize : Int
-tagsPageSize =
-    50
+    { model | feeds = feeds }
 
 
 
@@ -233,47 +182,6 @@ tagsPageSize =
 update : AccountsPanel.Model -> Msg -> Model -> ( Model, Cmd Msg, Maybe AccountsPanel.Msg )
 update accountsPanelModel msg model =
     case msg of
-        GotTags id (Ok ( maybeMsg, tags )) ->
-            ( { model
-                | feeds = Dict.update id (Maybe.map (\feed -> { feed | status = Loaded tags })) model.feeds
-                , inFlight = finishRequest id model.inFlight
-              }
-            , Cmd.none
-            , maybeMsg
-            )
-
-        GotTags id (Err _) ->
-            ( { model
-                | feeds = Dict.update id (Maybe.map (\feed -> { feed | status = Failed })) model.feeds
-                , inFlight = finishRequest id model.inFlight
-              }
-            , Cmd.none
-            , Nothing
-            )
-
-        GotUser id (Ok ( maybeMsg, user )) ->
-            ( { model
-                | feeds =
-                    Dict.update id
-                        (Maybe.map
-                            (\feed ->
-                                -- Don't clobber a toggle that is still being saved with a read that predates it.
-                                if feed.savingSetting then
-                                    feed
-
-                                else
-                                    { feed | friendTagModeration = Just user.friendTagModeration }
-                            )
-                        )
-                        model.feeds
-              }
-            , Cmd.none
-            , maybeMsg
-            )
-
-        GotUser _ (Err _) ->
-            ( model, Cmd.none, Nothing )
-
         DecideClicked id tag moderation ->
             case Dict.get id model.feeds of
                 Just feed ->
@@ -418,26 +326,6 @@ decideCmd accountsPanelModel feed id tag moderation =
         |> Task.attempt (GotDecided id (tagKey tag))
 
 
-{-| One request finished: counts it down, dropping the entry at zero.
--}
-finishRequest : String -> Dict String Int -> Dict String Int
-finishRequest id =
-    Dict.update id
-        (\count ->
-            case count of
-                Just n ->
-                    if n > 1 then
-                        Just (n - 1)
-
-                    else
-                        Nothing
-
-                Nothing ->
-                    Nothing
-        )
-
-
-
 -- VIEW
 
 
@@ -478,9 +366,6 @@ feedView basePath viewingServerHost accountsPanelModel model showHeading ( id, f
         , case feed.status of
             Loading ->
                 p [ class "tag-approvals-empty" ] [ text "Loading tags…" ]
-
-            Failed ->
-                p [ class "tag-approvals-empty" ] [ text "This server couldn't list your tags." ]
 
             Loaded [] ->
                 p [ class "tag-approvals-empty" ] [ text "Nobody has tagged you yet." ]

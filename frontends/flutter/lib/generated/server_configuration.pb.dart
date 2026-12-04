@@ -15,10 +15,10 @@ import 'package:fixnum/fixnum.dart' as $fixnum;
 import 'package:protobuf/protobuf.dart' as $pb;
 
 import 'federation.pb.dart' as $1;
-import 'google/protobuf/timestamp.pb.dart' as $14;
-import 'permissions.pbenum.dart' as $16;
+import 'google/protobuf/timestamp.pb.dart' as $15;
+import 'permissions.pbenum.dart' as $17;
 import 'server_configuration.pbenum.dart';
-import 'visibility_moderation.pbenum.dart' as $15;
+import 'visibility_moderation.pbenum.dart' as $16;
 
 export 'server_configuration.pbenum.dart';
 
@@ -27,9 +27,9 @@ class ServerConfiguration extends $pb.GeneratedMessage {
   factory ServerConfiguration({
     ServerInfo? serverInfo,
     $1.FederationInfo? federationInfo,
-    $core.Iterable<$16.Permission>? anonymousUserPermissions,
-    $core.Iterable<$16.Permission>? defaultUserPermissions,
-    $core.Iterable<$16.Permission>? basicUserPermissions,
+    $core.Iterable<$17.Permission>? anonymousUserPermissions,
+    $core.Iterable<$17.Permission>? defaultUserPermissions,
+    $core.Iterable<$17.Permission>? basicUserPermissions,
     CustomNavigationTabSet? customTabs,
     FeatureSettings? peopleSettings,
     FeatureSettings? groupSettings,
@@ -168,9 +168,9 @@ class ServerConfiguration extends $pb.GeneratedMessage {
   static final $pb.BuilderInfo _i = $pb.BuilderInfo(_omitMessageNames ? '' : 'ServerConfiguration', package: const $pb.PackageName(_omitMessageNames ? '' : 'rellm'), createEmptyInstance: create)
     ..aOM<ServerInfo>(1, _omitFieldNames ? '' : 'serverInfo', subBuilder: ServerInfo.create)
     ..aOM<$1.FederationInfo>(2, _omitFieldNames ? '' : 'federationInfo', subBuilder: $1.FederationInfo.create)
-    ..pc<$16.Permission>(10, _omitFieldNames ? '' : 'anonymousUserPermissions', $pb.PbFieldType.KE, valueOf: $16.Permission.valueOf, enumValues: $16.Permission.values, defaultEnumValue: $16.Permission.PERMISSION_UNKNOWN)
-    ..pc<$16.Permission>(11, _omitFieldNames ? '' : 'defaultUserPermissions', $pb.PbFieldType.KE, valueOf: $16.Permission.valueOf, enumValues: $16.Permission.values, defaultEnumValue: $16.Permission.PERMISSION_UNKNOWN)
-    ..pc<$16.Permission>(12, _omitFieldNames ? '' : 'basicUserPermissions', $pb.PbFieldType.KE, valueOf: $16.Permission.valueOf, enumValues: $16.Permission.values, defaultEnumValue: $16.Permission.PERMISSION_UNKNOWN)
+    ..pc<$17.Permission>(10, _omitFieldNames ? '' : 'anonymousUserPermissions', $pb.PbFieldType.KE, valueOf: $17.Permission.valueOf, enumValues: $17.Permission.values, defaultEnumValue: $17.Permission.PERMISSION_UNKNOWN)
+    ..pc<$17.Permission>(11, _omitFieldNames ? '' : 'defaultUserPermissions', $pb.PbFieldType.KE, valueOf: $17.Permission.valueOf, enumValues: $17.Permission.values, defaultEnumValue: $17.Permission.PERMISSION_UNKNOWN)
+    ..pc<$17.Permission>(12, _omitFieldNames ? '' : 'basicUserPermissions', $pb.PbFieldType.KE, valueOf: $17.Permission.valueOf, enumValues: $17.Permission.values, defaultEnumValue: $17.Permission.PERMISSION_UNKNOWN)
     ..aOM<CustomNavigationTabSet>(19, _omitFieldNames ? '' : 'customTabs', subBuilder: CustomNavigationTabSet.create)
     ..aOM<FeatureSettings>(20, _omitFieldNames ? '' : 'peopleSettings', subBuilder: FeatureSettings.create)
     ..aOM<FeatureSettings>(21, _omitFieldNames ? '' : 'groupSettings', subBuilder: FeatureSettings.create)
@@ -251,7 +251,7 @@ class ServerConfiguration extends $pb.GeneratedMessage {
   /// admins to disable certain features for anonymous users. Valid values are
   /// `VIEW_USERS`, `VIEW_GROUPS`, `VIEW_POSTS`, and `VIEW_EVENTS`.
   @$pb.TagNumber(10)
-  $core.List<$16.Permission> get anonymousUserPermissions => $_getList(2);
+  $core.List<$17.Permission> get anonymousUserPermissions => $_getList(2);
 
   /// Default user permissions given to a new user. Users with `MODERATE_USERS` permission can also
   /// grant/revoke these permissions for others. Valid values are
@@ -260,7 +260,7 @@ class ServerConfiguration extends $pb.GeneratedMessage {
   /// `VIEW_POSTS`, `CREATE_POSTS`, `PUBLISH_POSTS_LOCALLY`, `PUBLISH_POSTS_GLOBALLY`,
   /// `VIEW_EVENTS`, `CREATE_EVENTS`, `PUBLISH_EVENTS_LOCALLY`, and `PUBLISH_EVENTS_GLOBALLY`.
   @$pb.TagNumber(11)
-  $core.List<$16.Permission> get defaultUserPermissions => $_getList(3);
+  $core.List<$17.Permission> get defaultUserPermissions => $_getList(3);
 
   /// Permissions grantable by a user with the `GRANT_BASIC_PERMISSIONS` permission. Valid values are
   /// `VIEW_USERS`, `PUBLISH_USERS_LOCALLY`, `PUBLISH_USERS_GLOBALLY`,
@@ -268,7 +268,7 @@ class ServerConfiguration extends $pb.GeneratedMessage {
   /// `VIEW_POSTS`, `CREATE_POSTS`, `PUBLISH_POSTS_LOCALLY`, `PUBLISH_POSTS_GLOBALLY`,
   /// `VIEW_EVENTS`, `CREATE_EVENTS`, `PUBLISH_EVENTS_LOCALLY`, and `PUBLISH_EVENTS_GLOBALLY`.
   @$pb.TagNumber(12)
-  $core.List<$16.Permission> get basicUserPermissions => $_getList(4);
+  $core.List<$17.Permission> get basicUserPermissions => $_getList(4);
 
   @$pb.TagNumber(19)
   CustomNavigationTabSet get customTabs => $_getN(5);
@@ -1029,7 +1029,7 @@ class ClusterResourceLock extends $pb.GeneratedMessage {
   factory ClusterResourceLock({
     $core.String? lockHolderNamespaceId,
     $core.Iterable<ClusterResource>? resources,
-    $14.Timestamp? acquiredAt,
+    $15.Timestamp? acquiredAt,
   }) {
     final $result = create();
     if (lockHolderNamespaceId != null) {
@@ -1050,7 +1050,7 @@ class ClusterResourceLock extends $pb.GeneratedMessage {
   static final $pb.BuilderInfo _i = $pb.BuilderInfo(_omitMessageNames ? '' : 'ClusterResourceLock', package: const $pb.PackageName(_omitMessageNames ? '' : 'rellm'), createEmptyInstance: create)
     ..aOS(1, _omitFieldNames ? '' : 'lockHolderNamespaceId')
     ..pc<ClusterResource>(2, _omitFieldNames ? '' : 'resources', $pb.PbFieldType.KE, valueOf: ClusterResource.valueOf, enumValues: ClusterResource.values, defaultEnumValue: ClusterResource.CLUSTER_RESOURCE_BROWSER)
-    ..aOM<$14.Timestamp>(20, _omitFieldNames ? '' : 'acquiredAt', subBuilder: $14.Timestamp.create)
+    ..aOM<$15.Timestamp>(20, _omitFieldNames ? '' : 'acquiredAt', subBuilder: $15.Timestamp.create)
     ..hasRequiredFields = false
   ;
 
@@ -1091,15 +1091,15 @@ class ClusterResourceLock extends $pb.GeneratedMessage {
 
   /// When `LockClusterResources` granted this lock.
   @$pb.TagNumber(20)
-  $14.Timestamp get acquiredAt => $_getN(2);
+  $15.Timestamp get acquiredAt => $_getN(2);
   @$pb.TagNumber(20)
-  set acquiredAt($14.Timestamp v) { setField(20, v); }
+  set acquiredAt($15.Timestamp v) { setField(20, v); }
   @$pb.TagNumber(20)
   $core.bool hasAcquiredAt() => $_has(2);
   @$pb.TagNumber(20)
   void clearAcquiredAt() => clearField(20);
   @$pb.TagNumber(20)
-  $14.Timestamp ensureAcquiredAt() => $_ensure(2);
+  $15.Timestamp ensureAcquiredAt() => $_ensure(2);
 }
 
 /// One `ClusterResource`'s configured concurrency limit - a single `resource`/`limit` pairing per
@@ -1504,14 +1504,14 @@ class ExternalCDNConfig extends $pb.GeneratedMessage {
 class MediaSettings extends $pb.GeneratedMessage {
   factory MediaSettings({
     $core.bool? visible,
-    $15.Moderation? defaultModeration,
-    $15.Visibility? defaultVisibility,
+    $16.Moderation? defaultModeration,
+    $16.Visibility? defaultVisibility,
     $fixnum.Int64? defaultUserMediaAllocationBytes,
     $fixnum.Int64? serverMediaAllocationBytes,
     $fixnum.Int64? serverMediaUsageBytes,
-    $14.Timestamp? serverMediaUsageCalculatedAt,
+    $15.Timestamp? serverMediaUsageCalculatedAt,
     $fixnum.Int64? serverObjectStorageUsageBytes,
-    $14.Timestamp? serverObjectStorageUsageCalculatedAt,
+    $15.Timestamp? serverObjectStorageUsageCalculatedAt,
     $core.bool? disableLinkPreviewImages,
     $core.bool? preferMetadataForLinkPreviewImages,
     $core.bool? blockCorsAnonymousMediaAccess,
@@ -1569,14 +1569,14 @@ class MediaSettings extends $pb.GeneratedMessage {
 
   static final $pb.BuilderInfo _i = $pb.BuilderInfo(_omitMessageNames ? '' : 'MediaSettings', package: const $pb.PackageName(_omitMessageNames ? '' : 'rellm'), createEmptyInstance: create)
     ..aOB(1, _omitFieldNames ? '' : 'visible')
-    ..e<$15.Moderation>(2, _omitFieldNames ? '' : 'defaultModeration', $pb.PbFieldType.OE, defaultOrMaker: $15.Moderation.MODERATION_UNKNOWN, valueOf: $15.Moderation.valueOf, enumValues: $15.Moderation.values)
-    ..e<$15.Visibility>(3, _omitFieldNames ? '' : 'defaultVisibility', $pb.PbFieldType.OE, defaultOrMaker: $15.Visibility.VISIBILITY_UNKNOWN, valueOf: $15.Visibility.valueOf, enumValues: $15.Visibility.values)
+    ..e<$16.Moderation>(2, _omitFieldNames ? '' : 'defaultModeration', $pb.PbFieldType.OE, defaultOrMaker: $16.Moderation.MODERATION_UNKNOWN, valueOf: $16.Moderation.valueOf, enumValues: $16.Moderation.values)
+    ..e<$16.Visibility>(3, _omitFieldNames ? '' : 'defaultVisibility', $pb.PbFieldType.OE, defaultOrMaker: $16.Visibility.VISIBILITY_UNKNOWN, valueOf: $16.Visibility.valueOf, enumValues: $16.Visibility.values)
     ..a<$fixnum.Int64>(4, _omitFieldNames ? '' : 'defaultUserMediaAllocationBytes', $pb.PbFieldType.OU6, defaultOrMaker: $fixnum.Int64.ZERO)
     ..a<$fixnum.Int64>(5, _omitFieldNames ? '' : 'serverMediaAllocationBytes', $pb.PbFieldType.OU6, defaultOrMaker: $fixnum.Int64.ZERO)
     ..a<$fixnum.Int64>(6, _omitFieldNames ? '' : 'serverMediaUsageBytes', $pb.PbFieldType.OU6, defaultOrMaker: $fixnum.Int64.ZERO)
-    ..aOM<$14.Timestamp>(7, _omitFieldNames ? '' : 'serverMediaUsageCalculatedAt', subBuilder: $14.Timestamp.create)
+    ..aOM<$15.Timestamp>(7, _omitFieldNames ? '' : 'serverMediaUsageCalculatedAt', subBuilder: $15.Timestamp.create)
     ..a<$fixnum.Int64>(8, _omitFieldNames ? '' : 'serverObjectStorageUsageBytes', $pb.PbFieldType.OU6, defaultOrMaker: $fixnum.Int64.ZERO)
-    ..aOM<$14.Timestamp>(9, _omitFieldNames ? '' : 'serverObjectStorageUsageCalculatedAt', subBuilder: $14.Timestamp.create)
+    ..aOM<$15.Timestamp>(9, _omitFieldNames ? '' : 'serverObjectStorageUsageCalculatedAt', subBuilder: $15.Timestamp.create)
     ..aOB(10, _omitFieldNames ? '' : 'disableLinkPreviewImages')
     ..aOB(11, _omitFieldNames ? '' : 'preferMetadataForLinkPreviewImages')
     ..aOB(20, _omitFieldNames ? '' : 'blockCorsAnonymousMediaAccess')
@@ -1623,9 +1623,9 @@ class MediaSettings extends $pb.GeneratedMessage {
   /// posts are always visible to targeted users (who have not blocked
   /// the author) regardless of default_moderation.
   @$pb.TagNumber(2)
-  $15.Moderation get defaultModeration => $_getN(1);
+  $16.Moderation get defaultModeration => $_getN(1);
   @$pb.TagNumber(2)
-  set defaultModeration($15.Moderation v) { setField(2, v); }
+  set defaultModeration($16.Moderation v) { setField(2, v); }
   @$pb.TagNumber(2)
   $core.bool hasDefaultModeration() => $_has(1);
   @$pb.TagNumber(2)
@@ -1635,9 +1635,9 @@ class MediaSettings extends $pb.GeneratedMessage {
   /// if default_user_permissions contains `GLOBALLY_PUBLISH_[USERS|GROUPS|POSTS|EVENTS]`
   /// as appropriate.
   @$pb.TagNumber(3)
-  $15.Visibility get defaultVisibility => $_getN(2);
+  $16.Visibility get defaultVisibility => $_getN(2);
   @$pb.TagNumber(3)
-  set defaultVisibility($15.Visibility v) { setField(3, v); }
+  set defaultVisibility($16.Visibility v) { setField(3, v); }
   @$pb.TagNumber(3)
   $core.bool hasDefaultVisibility() => $_has(2);
   @$pb.TagNumber(3)
@@ -1686,15 +1686,15 @@ class MediaSettings extends $pb.GeneratedMessage {
   /// When `server_media_usage_bytes` was last written -- by either an incremental adjustment or a
   /// full recompute (see that field's own doc); not limited to just the periodic job's runs.
   @$pb.TagNumber(7)
-  $14.Timestamp get serverMediaUsageCalculatedAt => $_getN(6);
+  $15.Timestamp get serverMediaUsageCalculatedAt => $_getN(6);
   @$pb.TagNumber(7)
-  set serverMediaUsageCalculatedAt($14.Timestamp v) { setField(7, v); }
+  set serverMediaUsageCalculatedAt($15.Timestamp v) { setField(7, v); }
   @$pb.TagNumber(7)
   $core.bool hasServerMediaUsageCalculatedAt() => $_has(6);
   @$pb.TagNumber(7)
   void clearServerMediaUsageCalculatedAt() => clearField(7);
   @$pb.TagNumber(7)
-  $14.Timestamp ensureServerMediaUsageCalculatedAt() => $_ensure(6);
+  $15.Timestamp ensureServerMediaUsageCalculatedAt() => $_ensure(6);
 
   /// (Read-only) Amount of storage used by S3 (or compatible) object storage.
   /// Periodically computed via list+sum from object storage itself, by the
@@ -1711,15 +1711,15 @@ class MediaSettings extends $pb.GeneratedMessage {
   void clearServerObjectStorageUsageBytes() => clearField(8);
 
   @$pb.TagNumber(9)
-  $14.Timestamp get serverObjectStorageUsageCalculatedAt => $_getN(8);
+  $15.Timestamp get serverObjectStorageUsageCalculatedAt => $_getN(8);
   @$pb.TagNumber(9)
-  set serverObjectStorageUsageCalculatedAt($14.Timestamp v) { setField(9, v); }
+  set serverObjectStorageUsageCalculatedAt($15.Timestamp v) { setField(9, v); }
   @$pb.TagNumber(9)
   $core.bool hasServerObjectStorageUsageCalculatedAt() => $_has(8);
   @$pb.TagNumber(9)
   void clearServerObjectStorageUsageCalculatedAt() => clearField(9);
   @$pb.TagNumber(9)
-  $14.Timestamp ensureServerObjectStorageUsageCalculatedAt() => $_ensure(8);
+  $15.Timestamp ensureServerObjectStorageUsageCalculatedAt() => $_ensure(8);
 
   /// Turns off the `generate_link_preview_images` background job's generation of a preview image
   /// (the page's main image, or failing that a screenshot of it) for posts with links. Off by default (i.e. generation
@@ -2146,8 +2146,8 @@ class EmbeddingModel extends $pb.GeneratedMessage {
 class FeatureSettings extends $pb.GeneratedMessage {
   factory FeatureSettings({
     $core.bool? visible,
-    $15.Moderation? defaultModeration,
-    $15.Visibility? defaultVisibility,
+    $16.Moderation? defaultModeration,
+    $16.Visibility? defaultVisibility,
     $core.String? aliasSingular,
     $core.String? aliasPlural,
   }) {
@@ -2175,8 +2175,8 @@ class FeatureSettings extends $pb.GeneratedMessage {
 
   static final $pb.BuilderInfo _i = $pb.BuilderInfo(_omitMessageNames ? '' : 'FeatureSettings', package: const $pb.PackageName(_omitMessageNames ? '' : 'rellm'), createEmptyInstance: create)
     ..aOB(1, _omitFieldNames ? '' : 'visible')
-    ..e<$15.Moderation>(2, _omitFieldNames ? '' : 'defaultModeration', $pb.PbFieldType.OE, defaultOrMaker: $15.Moderation.MODERATION_UNKNOWN, valueOf: $15.Moderation.valueOf, enumValues: $15.Moderation.values)
-    ..e<$15.Visibility>(3, _omitFieldNames ? '' : 'defaultVisibility', $pb.PbFieldType.OE, defaultOrMaker: $15.Visibility.VISIBILITY_UNKNOWN, valueOf: $15.Visibility.valueOf, enumValues: $15.Visibility.values)
+    ..e<$16.Moderation>(2, _omitFieldNames ? '' : 'defaultModeration', $pb.PbFieldType.OE, defaultOrMaker: $16.Moderation.MODERATION_UNKNOWN, valueOf: $16.Moderation.valueOf, enumValues: $16.Moderation.values)
+    ..e<$16.Visibility>(3, _omitFieldNames ? '' : 'defaultVisibility', $pb.PbFieldType.OE, defaultOrMaker: $16.Visibility.VISIBILITY_UNKNOWN, valueOf: $16.Visibility.valueOf, enumValues: $16.Visibility.values)
     ..aOS(4, _omitFieldNames ? '' : 'aliasSingular')
     ..aOS(5, _omitFieldNames ? '' : 'aliasPlural')
     ..hasRequiredFields = false
@@ -2220,9 +2220,9 @@ class FeatureSettings extends $pb.GeneratedMessage {
   /// posts are always visible to targeted users (who have not blocked
   /// the author) regardless of default_moderation.
   @$pb.TagNumber(2)
-  $15.Moderation get defaultModeration => $_getN(1);
+  $16.Moderation get defaultModeration => $_getN(1);
   @$pb.TagNumber(2)
-  set defaultModeration($15.Moderation v) { setField(2, v); }
+  set defaultModeration($16.Moderation v) { setField(2, v); }
   @$pb.TagNumber(2)
   $core.bool hasDefaultModeration() => $_has(1);
   @$pb.TagNumber(2)
@@ -2232,9 +2232,9 @@ class FeatureSettings extends $pb.GeneratedMessage {
   /// if default_user_permissions contains `GLOBALLY_PUBLISH_[USERS|GROUPS|POSTS|EVENTS]`
   /// as appropriate.
   @$pb.TagNumber(3)
-  $15.Visibility get defaultVisibility => $_getN(2);
+  $16.Visibility get defaultVisibility => $_getN(2);
   @$pb.TagNumber(3)
-  set defaultVisibility($15.Visibility v) { setField(3, v); }
+  set defaultVisibility($16.Visibility v) { setField(3, v); }
   @$pb.TagNumber(3)
   $core.bool hasDefaultVisibility() => $_has(2);
   @$pb.TagNumber(3)
@@ -2265,8 +2265,8 @@ class FeatureSettings extends $pb.GeneratedMessage {
 class PostSettings extends $pb.GeneratedMessage {
   factory PostSettings({
     $core.bool? visible,
-    $15.Moderation? defaultModeration,
-    $15.Visibility? defaultVisibility,
+    $16.Moderation? defaultModeration,
+    $16.Visibility? defaultVisibility,
     $core.String? aliasSingular,
     $core.String? aliasPlural,
     $core.bool? enableReplies,
@@ -2302,8 +2302,8 @@ class PostSettings extends $pb.GeneratedMessage {
 
   static final $pb.BuilderInfo _i = $pb.BuilderInfo(_omitMessageNames ? '' : 'PostSettings', package: const $pb.PackageName(_omitMessageNames ? '' : 'rellm'), createEmptyInstance: create)
     ..aOB(1, _omitFieldNames ? '' : 'visible')
-    ..e<$15.Moderation>(2, _omitFieldNames ? '' : 'defaultModeration', $pb.PbFieldType.OE, defaultOrMaker: $15.Moderation.MODERATION_UNKNOWN, valueOf: $15.Moderation.valueOf, enumValues: $15.Moderation.values)
-    ..e<$15.Visibility>(3, _omitFieldNames ? '' : 'defaultVisibility', $pb.PbFieldType.OE, defaultOrMaker: $15.Visibility.VISIBILITY_UNKNOWN, valueOf: $15.Visibility.valueOf, enumValues: $15.Visibility.values)
+    ..e<$16.Moderation>(2, _omitFieldNames ? '' : 'defaultModeration', $pb.PbFieldType.OE, defaultOrMaker: $16.Moderation.MODERATION_UNKNOWN, valueOf: $16.Moderation.valueOf, enumValues: $16.Moderation.values)
+    ..e<$16.Visibility>(3, _omitFieldNames ? '' : 'defaultVisibility', $pb.PbFieldType.OE, defaultOrMaker: $16.Visibility.VISIBILITY_UNKNOWN, valueOf: $16.Visibility.valueOf, enumValues: $16.Visibility.values)
     ..aOS(4, _omitFieldNames ? '' : 'aliasSingular')
     ..aOS(5, _omitFieldNames ? '' : 'aliasPlural')
     ..aOB(6, _omitFieldNames ? '' : 'enableReplies')
@@ -2349,9 +2349,9 @@ class PostSettings extends $pb.GeneratedMessage {
   /// posts are always visible to targeted users (who have not blocked
   /// the author) regardless of default_moderation.
   @$pb.TagNumber(2)
-  $15.Moderation get defaultModeration => $_getN(1);
+  $16.Moderation get defaultModeration => $_getN(1);
   @$pb.TagNumber(2)
-  set defaultModeration($15.Moderation v) { setField(2, v); }
+  set defaultModeration($16.Moderation v) { setField(2, v); }
   @$pb.TagNumber(2)
   $core.bool hasDefaultModeration() => $_has(1);
   @$pb.TagNumber(2)
@@ -2361,9 +2361,9 @@ class PostSettings extends $pb.GeneratedMessage {
   /// if default_user_permissions contains `GLOBALLY_PUBLISH_[USERS|GROUPS|POSTS|EVENTS]`
   /// as appropriate.
   @$pb.TagNumber(3)
-  $15.Visibility get defaultVisibility => $_getN(2);
+  $16.Visibility get defaultVisibility => $_getN(2);
   @$pb.TagNumber(3)
-  set defaultVisibility($15.Visibility v) { setField(3, v); }
+  set defaultVisibility($16.Visibility v) { setField(3, v); }
   @$pb.TagNumber(3)
   $core.bool hasDefaultVisibility() => $_has(2);
   @$pb.TagNumber(3)
@@ -2418,8 +2418,8 @@ class PostSettings extends $pb.GeneratedMessage {
 class EventSettings extends $pb.GeneratedMessage {
   factory EventSettings({
     $core.bool? visible,
-    $15.Moderation? defaultModeration,
-    $15.Visibility? defaultVisibility,
+    $16.Moderation? defaultModeration,
+    $16.Visibility? defaultVisibility,
     $core.String? aliasSingular,
     $core.String? aliasPlural,
     $core.bool? enableReplies,
@@ -2463,8 +2463,8 @@ class EventSettings extends $pb.GeneratedMessage {
 
   static final $pb.BuilderInfo _i = $pb.BuilderInfo(_omitMessageNames ? '' : 'EventSettings', package: const $pb.PackageName(_omitMessageNames ? '' : 'rellm'), createEmptyInstance: create)
     ..aOB(1, _omitFieldNames ? '' : 'visible')
-    ..e<$15.Moderation>(2, _omitFieldNames ? '' : 'defaultModeration', $pb.PbFieldType.OE, defaultOrMaker: $15.Moderation.MODERATION_UNKNOWN, valueOf: $15.Moderation.valueOf, enumValues: $15.Moderation.values)
-    ..e<$15.Visibility>(3, _omitFieldNames ? '' : 'defaultVisibility', $pb.PbFieldType.OE, defaultOrMaker: $15.Visibility.VISIBILITY_UNKNOWN, valueOf: $15.Visibility.valueOf, enumValues: $15.Visibility.values)
+    ..e<$16.Moderation>(2, _omitFieldNames ? '' : 'defaultModeration', $pb.PbFieldType.OE, defaultOrMaker: $16.Moderation.MODERATION_UNKNOWN, valueOf: $16.Moderation.valueOf, enumValues: $16.Moderation.values)
+    ..e<$16.Visibility>(3, _omitFieldNames ? '' : 'defaultVisibility', $pb.PbFieldType.OE, defaultOrMaker: $16.Visibility.VISIBILITY_UNKNOWN, valueOf: $16.Visibility.valueOf, enumValues: $16.Visibility.values)
     ..aOS(4, _omitFieldNames ? '' : 'aliasSingular')
     ..aOS(5, _omitFieldNames ? '' : 'aliasPlural')
     ..aOB(6, _omitFieldNames ? '' : 'enableReplies')
@@ -2512,9 +2512,9 @@ class EventSettings extends $pb.GeneratedMessage {
   /// posts are always visible to targeted users (who have not blocked
   /// the author) regardless of default_moderation.
   @$pb.TagNumber(2)
-  $15.Moderation get defaultModeration => $_getN(1);
+  $16.Moderation get defaultModeration => $_getN(1);
   @$pb.TagNumber(2)
-  set defaultModeration($15.Moderation v) { setField(2, v); }
+  set defaultModeration($16.Moderation v) { setField(2, v); }
   @$pb.TagNumber(2)
   $core.bool hasDefaultModeration() => $_has(1);
   @$pb.TagNumber(2)
@@ -2524,9 +2524,9 @@ class EventSettings extends $pb.GeneratedMessage {
   /// if default_user_permissions contains `GLOBALLY_PUBLISH_[USERS|GROUPS|POSTS|EVENTS]`
   /// as appropriate.
   @$pb.TagNumber(3)
-  $15.Visibility get defaultVisibility => $_getN(2);
+  $16.Visibility get defaultVisibility => $_getN(2);
   @$pb.TagNumber(3)
-  set defaultVisibility($15.Visibility v) { setField(3, v); }
+  set defaultVisibility($16.Visibility v) { setField(3, v); }
   @$pb.TagNumber(3)
   $core.bool hasDefaultVisibility() => $_has(2);
   @$pb.TagNumber(3)

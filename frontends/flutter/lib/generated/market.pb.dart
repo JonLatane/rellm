@@ -14,10 +14,10 @@ import 'dart:core' as $core;
 import 'package:fixnum/fixnum.dart' as $fixnum;
 import 'package:protobuf/protobuf.dart' as $pb;
 
-import 'google/protobuf/timestamp.pb.dart' as $14;
+import 'google/protobuf/timestamp.pb.dart' as $15;
 import 'market.pbenum.dart';
 import 'media.pb.dart' as $5;
-import 'permissions.pbenum.dart' as $16;
+import 'permissions.pbenum.dart' as $17;
 
 export 'market.pbenum.dart';
 
@@ -50,8 +50,8 @@ class MarketProduct extends $pb.GeneratedMessage {
     RellmHostingSubscriptionDetails? rellmHostingSubscriptionDetails,
     PermissionsAccessSubscriptionDetails? permissionsAccessSubscriptionDetails,
     SubdomainSubscriptionDetails? subdomainSubscriptionDetails,
-    $14.Timestamp? createdAt,
-    $14.Timestamp? delistedAt,
+    $15.Timestamp? createdAt,
+    $15.Timestamp? delistedAt,
   }) {
     final $result = create();
     if (id != null) {
@@ -124,8 +124,8 @@ class MarketProduct extends $pb.GeneratedMessage {
     ..aOM<RellmHostingSubscriptionDetails>(12, _omitFieldNames ? '' : 'rellmHostingSubscriptionDetails', subBuilder: RellmHostingSubscriptionDetails.create)
     ..aOM<PermissionsAccessSubscriptionDetails>(13, _omitFieldNames ? '' : 'permissionsAccessSubscriptionDetails', subBuilder: PermissionsAccessSubscriptionDetails.create)
     ..aOM<SubdomainSubscriptionDetails>(14, _omitFieldNames ? '' : 'subdomainSubscriptionDetails', subBuilder: SubdomainSubscriptionDetails.create)
-    ..aOM<$14.Timestamp>(20, _omitFieldNames ? '' : 'createdAt', subBuilder: $14.Timestamp.create)
-    ..aOM<$14.Timestamp>(21, _omitFieldNames ? '' : 'delistedAt', subBuilder: $14.Timestamp.create)
+    ..aOM<$15.Timestamp>(20, _omitFieldNames ? '' : 'createdAt', subBuilder: $15.Timestamp.create)
+    ..aOM<$15.Timestamp>(21, _omitFieldNames ? '' : 'delistedAt', subBuilder: $15.Timestamp.create)
     ..hasRequiredFields = false
   ;
 
@@ -295,30 +295,30 @@ class MarketProduct extends $pb.GeneratedMessage {
   /// When this product was created. Server-stamped -- `CreateMarketProduct` ignores any client-sent
   /// value.
   @$pb.TagNumber(20)
-  $14.Timestamp get createdAt => $_getN(12);
+  $15.Timestamp get createdAt => $_getN(12);
   @$pb.TagNumber(20)
-  set createdAt($14.Timestamp v) { setField(20, v); }
+  set createdAt($15.Timestamp v) { setField(20, v); }
   @$pb.TagNumber(20)
   $core.bool hasCreatedAt() => $_has(12);
   @$pb.TagNumber(20)
   void clearCreatedAt() => clearField(20);
   @$pb.TagNumber(20)
-  $14.Timestamp ensureCreatedAt() => $_ensure(12);
+  $15.Timestamp ensureCreatedAt() => $_ensure(12);
 
   /// If set, the MarketProduct is not purchasable -- still shown to admins (see
   /// `GetMarketProductsResponse.market_products`' own doc), but hidden from every other caller and
   /// rejected by `MakeMarketPurchase`. Note: clients toggle listings by setting this, but the server
   /// will always set it to the time of the request, not the time sent *by* the request.
   @$pb.TagNumber(21)
-  $14.Timestamp get delistedAt => $_getN(13);
+  $15.Timestamp get delistedAt => $_getN(13);
   @$pb.TagNumber(21)
-  set delistedAt($14.Timestamp v) { setField(21, v); }
+  set delistedAt($15.Timestamp v) { setField(21, v); }
   @$pb.TagNumber(21)
   $core.bool hasDelistedAt() => $_has(13);
   @$pb.TagNumber(21)
   void clearDelistedAt() => clearField(21);
   @$pb.TagNumber(21)
-  $14.Timestamp ensureDelistedAt() => $_ensure(13);
+  $15.Timestamp ensureDelistedAt() => $_ensure(13);
 }
 
 /// Request to get products available for purchase on a Rellm server. *Unauthenticated* --
@@ -696,7 +696,7 @@ class MarketPurchase extends $pb.GeneratedMessage {
     RellmHostingPurchaseDetails? rellmHostingPurchaseDetails,
     PermissionsAccessPurchaseDetails? permissionsAccessPurchaseDetails,
     SubdomainPurchaseDetails? subdomainPurchaseDetails,
-    $14.Timestamp? createdAt,
+    $15.Timestamp? createdAt,
   }) {
     final $result = create();
     if (id != null) {
@@ -766,7 +766,7 @@ class MarketPurchase extends $pb.GeneratedMessage {
     ..aOM<RellmHostingPurchaseDetails>(12, _omitFieldNames ? '' : 'rellmHostingPurchaseDetails', subBuilder: RellmHostingPurchaseDetails.create)
     ..aOM<PermissionsAccessPurchaseDetails>(13, _omitFieldNames ? '' : 'permissionsAccessPurchaseDetails', subBuilder: PermissionsAccessPurchaseDetails.create)
     ..aOM<SubdomainPurchaseDetails>(14, _omitFieldNames ? '' : 'subdomainPurchaseDetails', subBuilder: SubdomainPurchaseDetails.create)
-    ..aOM<$14.Timestamp>(20, _omitFieldNames ? '' : 'createdAt', subBuilder: $14.Timestamp.create)
+    ..aOM<$15.Timestamp>(20, _omitFieldNames ? '' : 'createdAt', subBuilder: $15.Timestamp.create)
     ..hasRequiredFields = false
   ;
 
@@ -926,15 +926,15 @@ class MarketPurchase extends $pb.GeneratedMessage {
   /// When this purchase was recorded -- i.e. when the Stripe webhook/renewal job actually processed
   /// it, not when the buyer started checkout.
   @$pb.TagNumber(20)
-  $14.Timestamp get createdAt => $_getN(12);
+  $15.Timestamp get createdAt => $_getN(12);
   @$pb.TagNumber(20)
-  set createdAt($14.Timestamp v) { setField(20, v); }
+  set createdAt($15.Timestamp v) { setField(20, v); }
   @$pb.TagNumber(20)
   $core.bool hasCreatedAt() => $_has(12);
   @$pb.TagNumber(20)
   void clearCreatedAt() => clearField(20);
   @$pb.TagNumber(20)
-  $14.Timestamp ensureCreatedAt() => $_ensure(12);
+  $15.Timestamp ensureCreatedAt() => $_ensure(12);
 }
 
 /// A single successful charge against a `MarketPurchase` -- one row per completed Stripe
@@ -948,7 +948,7 @@ class MarketPayment extends $pb.GeneratedMessage {
     $core.int? currency,
     $core.String? marketPurchaseId,
     MarketPaymentMethod? method,
-    $14.Timestamp? createdAt,
+    $15.Timestamp? createdAt,
   }) {
     final $result = create();
     if (amount != null) {
@@ -977,7 +977,7 @@ class MarketPayment extends $pb.GeneratedMessage {
     ..a<$core.int>(2, _omitFieldNames ? '' : 'currency', $pb.PbFieldType.OU3)
     ..aOS(3, _omitFieldNames ? '' : 'marketPurchaseId')
     ..aOM<MarketPaymentMethod>(4, _omitFieldNames ? '' : 'method', subBuilder: MarketPaymentMethod.create)
-    ..aOM<$14.Timestamp>(10, _omitFieldNames ? '' : 'createdAt', subBuilder: $14.Timestamp.create)
+    ..aOM<$15.Timestamp>(10, _omitFieldNames ? '' : 'createdAt', subBuilder: $15.Timestamp.create)
     ..hasRequiredFields = false
   ;
 
@@ -1047,15 +1047,15 @@ class MarketPayment extends $pb.GeneratedMessage {
 
   /// When this charge succeeded.
   @$pb.TagNumber(10)
-  $14.Timestamp get createdAt => $_getN(4);
+  $15.Timestamp get createdAt => $_getN(4);
   @$pb.TagNumber(10)
-  set createdAt($14.Timestamp v) { setField(10, v); }
+  set createdAt($15.Timestamp v) { setField(10, v); }
   @$pb.TagNumber(10)
   $core.bool hasCreatedAt() => $_has(4);
   @$pb.TagNumber(10)
   void clearCreatedAt() => clearField(10);
   @$pb.TagNumber(10)
-  $14.Timestamp ensureCreatedAt() => $_ensure(4);
+  $15.Timestamp ensureCreatedAt() => $_ensure(4);
 }
 
 /// Card details for a MarketPayment, resolved from Stripe at charge time (Stripe's own
@@ -1166,7 +1166,7 @@ class MarketRefund extends $pb.GeneratedMessage {
     $core.int? currency,
     $core.String? marketPurchaseId,
     MarketRefundMethod? method,
-    $14.Timestamp? createdAt,
+    $15.Timestamp? createdAt,
   }) {
     final $result = create();
     if (amount != null) {
@@ -1195,7 +1195,7 @@ class MarketRefund extends $pb.GeneratedMessage {
     ..a<$core.int>(2, _omitFieldNames ? '' : 'currency', $pb.PbFieldType.OU3)
     ..aOS(3, _omitFieldNames ? '' : 'marketPurchaseId')
     ..aOM<MarketRefundMethod>(4, _omitFieldNames ? '' : 'method', subBuilder: MarketRefundMethod.create)
-    ..aOM<$14.Timestamp>(10, _omitFieldNames ? '' : 'createdAt', subBuilder: $14.Timestamp.create)
+    ..aOM<$15.Timestamp>(10, _omitFieldNames ? '' : 'createdAt', subBuilder: $15.Timestamp.create)
     ..hasRequiredFields = false
   ;
 
@@ -1268,15 +1268,15 @@ class MarketRefund extends $pb.GeneratedMessage {
 
   /// When this refund was issued.
   @$pb.TagNumber(10)
-  $14.Timestamp get createdAt => $_getN(4);
+  $15.Timestamp get createdAt => $_getN(4);
   @$pb.TagNumber(10)
-  set createdAt($14.Timestamp v) { setField(10, v); }
+  set createdAt($15.Timestamp v) { setField(10, v); }
   @$pb.TagNumber(10)
   $core.bool hasCreatedAt() => $_has(4);
   @$pb.TagNumber(10)
   void clearCreatedAt() => clearField(10);
   @$pb.TagNumber(10)
-  $14.Timestamp ensureCreatedAt() => $_ensure(4);
+  $15.Timestamp ensureCreatedAt() => $_ensure(4);
 }
 
 /// Same shape as MarketPaymentMethod -- kept as its own message (rather than reusing
@@ -1670,7 +1670,7 @@ class RellmHostingPurchaseDetails extends $pb.GeneratedMessage {
 /// specifically (never this message) when clawing back a lapsed grant.
 class PermissionsAccessPurchaseDetails extends $pb.GeneratedMessage {
   factory PermissionsAccessPurchaseDetails({
-    $core.Iterable<$16.Permission>? permissions,
+    $core.Iterable<$17.Permission>? permissions,
     $core.String? name,
     $core.String? description,
   }) {
@@ -1691,7 +1691,7 @@ class PermissionsAccessPurchaseDetails extends $pb.GeneratedMessage {
   factory PermissionsAccessPurchaseDetails.fromJson($core.String i, [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) => create()..mergeFromJson(i, r);
 
   static final $pb.BuilderInfo _i = $pb.BuilderInfo(_omitMessageNames ? '' : 'PermissionsAccessPurchaseDetails', package: const $pb.PackageName(_omitMessageNames ? '' : 'rellm'), createEmptyInstance: create)
-    ..pc<$16.Permission>(1, _omitFieldNames ? '' : 'permissions', $pb.PbFieldType.KE, valueOf: $16.Permission.valueOf, enumValues: $16.Permission.values, defaultEnumValue: $16.Permission.PERMISSION_UNKNOWN)
+    ..pc<$17.Permission>(1, _omitFieldNames ? '' : 'permissions', $pb.PbFieldType.KE, valueOf: $17.Permission.valueOf, enumValues: $17.Permission.values, defaultEnumValue: $17.Permission.PERMISSION_UNKNOWN)
     ..aOS(2, _omitFieldNames ? '' : 'name')
     ..aOS(3, _omitFieldNames ? '' : 'description')
     ..hasRequiredFields = false
@@ -1721,7 +1721,7 @@ class PermissionsAccessPurchaseDetails extends $pb.GeneratedMessage {
   /// The permissions this purchase granted -- see `logic::market::market_fulfillment::fulfill_purchase`'s
   /// `PermissionsAccess` arm (adds these to the buyer's `User.permissions`, union-style).
   @$pb.TagNumber(1)
-  $core.List<$16.Permission> get permissions => $_getList(0);
+  $core.List<$17.Permission> get permissions => $_getList(0);
 
   /// Admin-authored product name shown for this purchase (e.g. on `/market/fulfillment`'s billing
   /// history) -- copied from `PermissionsAccessSubscriptionDetails.name` at the moment this purchase
@@ -1781,10 +1781,11 @@ class MarketSubscription extends $pb.GeneratedMessage {
     RellmHostingSubscriptionDetails? rellmHostingSubscriptionDetails,
     PermissionsAccessSubscriptionDetails? permissionsAccessSubscriptionDetails,
     SubdomainSubscriptionDetails? subdomainSubscriptionDetails,
-    $14.Timestamp? createdAt,
-    $14.Timestamp? renewsAt,
-    $14.Timestamp? canceledAt,
-    $14.Timestamp? serviceTerminatedAt,
+    $15.Timestamp? createdAt,
+    $15.Timestamp? renewsAt,
+    $15.Timestamp? canceledAt,
+    $15.Timestamp? serviceTerminatedAt,
+    $15.Timestamp? adminNotesLastRead,
   }) {
     final $result = create();
     if (id != null) {
@@ -1841,6 +1842,9 @@ class MarketSubscription extends $pb.GeneratedMessage {
     if (serviceTerminatedAt != null) {
       $result.serviceTerminatedAt = serviceTerminatedAt;
     }
+    if (adminNotesLastRead != null) {
+      $result.adminNotesLastRead = adminNotesLastRead;
+    }
     return $result;
   }
   MarketSubscription._() : super();
@@ -1871,10 +1875,11 @@ class MarketSubscription extends $pb.GeneratedMessage {
     ..aOM<RellmHostingSubscriptionDetails>(12, _omitFieldNames ? '' : 'rellmHostingSubscriptionDetails', subBuilder: RellmHostingSubscriptionDetails.create)
     ..aOM<PermissionsAccessSubscriptionDetails>(13, _omitFieldNames ? '' : 'permissionsAccessSubscriptionDetails', subBuilder: PermissionsAccessSubscriptionDetails.create)
     ..aOM<SubdomainSubscriptionDetails>(14, _omitFieldNames ? '' : 'subdomainSubscriptionDetails', subBuilder: SubdomainSubscriptionDetails.create)
-    ..aOM<$14.Timestamp>(20, _omitFieldNames ? '' : 'createdAt', subBuilder: $14.Timestamp.create)
-    ..aOM<$14.Timestamp>(21, _omitFieldNames ? '' : 'renewsAt', subBuilder: $14.Timestamp.create)
-    ..aOM<$14.Timestamp>(22, _omitFieldNames ? '' : 'canceledAt', subBuilder: $14.Timestamp.create)
-    ..aOM<$14.Timestamp>(23, _omitFieldNames ? '' : 'serviceTerminatedAt', subBuilder: $14.Timestamp.create)
+    ..aOM<$15.Timestamp>(20, _omitFieldNames ? '' : 'createdAt', subBuilder: $15.Timestamp.create)
+    ..aOM<$15.Timestamp>(21, _omitFieldNames ? '' : 'renewsAt', subBuilder: $15.Timestamp.create)
+    ..aOM<$15.Timestamp>(22, _omitFieldNames ? '' : 'canceledAt', subBuilder: $15.Timestamp.create)
+    ..aOM<$15.Timestamp>(23, _omitFieldNames ? '' : 'serviceTerminatedAt', subBuilder: $15.Timestamp.create)
+    ..aOM<$15.Timestamp>(24, _omitFieldNames ? '' : 'adminNotesLastRead', subBuilder: $15.Timestamp.create)
     ..hasRequiredFields = false
   ;
 
@@ -2063,15 +2068,15 @@ class MarketSubscription extends $pb.GeneratedMessage {
   /// When this subscription was first created (i.e. when the initial `MarketPurchase` was
   /// fulfilled).
   @$pb.TagNumber(20)
-  $14.Timestamp get createdAt => $_getN(14);
+  $15.Timestamp get createdAt => $_getN(14);
   @$pb.TagNumber(20)
-  set createdAt($14.Timestamp v) { setField(20, v); }
+  set createdAt($15.Timestamp v) { setField(20, v); }
   @$pb.TagNumber(20)
   $core.bool hasCreatedAt() => $_has(14);
   @$pb.TagNumber(20)
   void clearCreatedAt() => clearField(20);
   @$pb.TagNumber(20)
-  $14.Timestamp ensureCreatedAt() => $_ensure(14);
+  $15.Timestamp ensureCreatedAt() => $_ensure(14);
 
   /// When the next renewal charge is due. Always unset for a `PURCHASE_PERIOD_INDEFINITE`
   /// subscription (see this message's own doc) -- there is no next charge. Otherwise, advanced by
@@ -2079,15 +2084,15 @@ class MarketSubscription extends $pb.GeneratedMessage {
   /// once `canceled_at` is set, since a canceled subscription never renews again regardless of what
   /// this still says.
   @$pb.TagNumber(21)
-  $14.Timestamp get renewsAt => $_getN(15);
+  $15.Timestamp get renewsAt => $_getN(15);
   @$pb.TagNumber(21)
-  set renewsAt($14.Timestamp v) { setField(21, v); }
+  set renewsAt($15.Timestamp v) { setField(21, v); }
   @$pb.TagNumber(21)
   $core.bool hasRenewsAt() => $_has(15);
   @$pb.TagNumber(21)
   void clearRenewsAt() => clearField(21);
   @$pb.TagNumber(21)
-  $14.Timestamp ensureRenewsAt() => $_ensure(15);
+  $15.Timestamp ensureRenewsAt() => $_ensure(15);
 
   /// Set once the subscription will no longer renew -- either the buyer/admin explicitly canceled it
   /// (CancelMarketSubscription) or a renewal charge failed. The subscription's entitlement (media
@@ -2099,15 +2104,15 @@ class MarketSubscription extends $pb.GeneratedMessage {
   /// `MarketSubscriptionState.SUBSCRIPTION_ACTIVE_BUT_CANCELED` and `state` above, which is what
   /// clients should branch on rather than inspecting this field.
   @$pb.TagNumber(22)
-  $14.Timestamp get canceledAt => $_getN(16);
+  $15.Timestamp get canceledAt => $_getN(16);
   @$pb.TagNumber(22)
-  set canceledAt($14.Timestamp v) { setField(22, v); }
+  set canceledAt($15.Timestamp v) { setField(22, v); }
   @$pb.TagNumber(22)
   $core.bool hasCanceledAt() => $_has(16);
   @$pb.TagNumber(22)
   void clearCanceledAt() => clearField(22);
   @$pb.TagNumber(22)
-  $14.Timestamp ensureCanceledAt() => $_ensure(16);
+  $15.Timestamp ensureCanceledAt() => $_ensure(16);
 
   /// The time permissions were removed, media storage quotas reset, etc. -- i.e. when
   /// `logic::market::market_fulfillment::terminate_entitlement` actually ran for this subscription. Always
@@ -2116,15 +2121,32 @@ class MarketSubscription extends $pb.GeneratedMessage {
   /// (see `canceled_at`'s own doc) -- a buyer who cancels mid-period keeps what they already paid
   /// for through the end of that period.
   @$pb.TagNumber(23)
-  $14.Timestamp get serviceTerminatedAt => $_getN(17);
+  $15.Timestamp get serviceTerminatedAt => $_getN(17);
   @$pb.TagNumber(23)
-  set serviceTerminatedAt($14.Timestamp v) { setField(23, v); }
+  set serviceTerminatedAt($15.Timestamp v) { setField(23, v); }
   @$pb.TagNumber(23)
   $core.bool hasServiceTerminatedAt() => $_has(17);
   @$pb.TagNumber(23)
   void clearServiceTerminatedAt() => clearField(23);
   @$pb.TagNumber(23)
-  $14.Timestamp ensureServiceTerminatedAt() => $_ensure(17);
+  $15.Timestamp ensureServiceTerminatedAt() => $_ensure(17);
+
+  /// The *requesting Admin's own* read marker on this subscription's fulfillment chat: when they last opened it, moved by
+  /// [`MarkFulfillmentNotesRead`](#grpc-api-MarkFulfillmentNotesRead) with `as_host_admin`. Only set on the subscriptions an Admin
+  /// gets from an admin listing (`GET_MARKET_SUBSCRIPTIONS_REQUEST_FOR_ALL_ADMIN`/`..._FOR_FULFILLMENT_ADMIN`, `Inbox.fulfillment_subscriptions`)
+  /// and only once they have opened it; unset for everyone else. From an Admin's point of view a note is *unread* if someone
+  /// other than themself wrote it and it is newer than this (or this is unset) -- every Admin has their own marker, since Admins
+  /// share the subscriptions; the buyer's own marker is `notes_last_read` in `details`.
+  @$pb.TagNumber(24)
+  $15.Timestamp get adminNotesLastRead => $_getN(18);
+  @$pb.TagNumber(24)
+  set adminNotesLastRead($15.Timestamp v) { setField(24, v); }
+  @$pb.TagNumber(24)
+  $core.bool hasAdminNotesLastRead() => $_has(18);
+  @$pb.TagNumber(24)
+  void clearAdminNotesLastRead() => clearField(24);
+  @$pb.TagNumber(24)
+  $15.Timestamp ensureAdminNotesLastRead() => $_ensure(18);
 }
 
 /// `MarketProduct.details`/`MarketSubscription.details`' `PURCHASE_TYPE_MEDIA_STORAGE` variant --
@@ -2135,7 +2157,7 @@ class MediaStorageSubscriptionDetails extends $pb.GeneratedMessage {
     $fixnum.Int64? allocationBytes,
     FulfillmentStatus? fulfillmentStatus,
     $core.Iterable<FulfillmentNote>? fulfillmentNotes,
-    $14.Timestamp? notesLastRead,
+    $15.Timestamp? notesLastRead,
   }) {
     final $result = create();
     if (allocationBytes != null) {
@@ -2160,7 +2182,7 @@ class MediaStorageSubscriptionDetails extends $pb.GeneratedMessage {
     ..a<$fixnum.Int64>(1, _omitFieldNames ? '' : 'allocationBytes', $pb.PbFieldType.OU6, defaultOrMaker: $fixnum.Int64.ZERO)
     ..e<FulfillmentStatus>(7, _omitFieldNames ? '' : 'fulfillmentStatus', $pb.PbFieldType.OE, defaultOrMaker: FulfillmentStatus.FULFILLMENT_STATUS_AWAITING_HOST_ADMIN, valueOf: FulfillmentStatus.valueOf, enumValues: FulfillmentStatus.values)
     ..pc<FulfillmentNote>(8, _omitFieldNames ? '' : 'fulfillmentNotes', $pb.PbFieldType.PM, subBuilder: FulfillmentNote.create)
-    ..aOM<$14.Timestamp>(9, _omitFieldNames ? '' : 'notesLastRead', subBuilder: $14.Timestamp.create)
+    ..aOM<$15.Timestamp>(9, _omitFieldNames ? '' : 'notesLastRead', subBuilder: $15.Timestamp.create)
     ..hasRequiredFields = false
   ;
 
@@ -2219,15 +2241,15 @@ class MediaStorageSubscriptionDetails extends $pb.GeneratedMessage {
   $core.List<FulfillmentNote> get fulfillmentNotes => $_getList(2);
 
   @$pb.TagNumber(9)
-  $14.Timestamp get notesLastRead => $_getN(3);
+  $15.Timestamp get notesLastRead => $_getN(3);
   @$pb.TagNumber(9)
-  set notesLastRead($14.Timestamp v) { setField(9, v); }
+  set notesLastRead($15.Timestamp v) { setField(9, v); }
   @$pb.TagNumber(9)
   $core.bool hasNotesLastRead() => $_has(3);
   @$pb.TagNumber(9)
   void clearNotesLastRead() => clearField(9);
   @$pb.TagNumber(9)
-  $14.Timestamp ensureNotesLastRead() => $_ensure(3);
+  $15.Timestamp ensureNotesLastRead() => $_ensure(3);
 }
 
 /// `MarketProduct.details`/`MarketSubscription.details`' `PURCHASE_TYPE_PERMISSIONS_ACCESS`
@@ -2237,12 +2259,12 @@ class MediaStorageSubscriptionDetails extends $pb.GeneratedMessage {
 /// tell "what to claw back" apart from "what was originally billed").
 class PermissionsAccessSubscriptionDetails extends $pb.GeneratedMessage {
   factory PermissionsAccessSubscriptionDetails({
-    $core.Iterable<$16.Permission>? permissions,
+    $core.Iterable<$17.Permission>? permissions,
     $core.String? name,
     $core.String? description,
     FulfillmentStatus? fulfillmentStatus,
     $core.Iterable<FulfillmentNote>? fulfillmentNotes,
-    $14.Timestamp? notesLastRead,
+    $15.Timestamp? notesLastRead,
   }) {
     final $result = create();
     if (permissions != null) {
@@ -2270,12 +2292,12 @@ class PermissionsAccessSubscriptionDetails extends $pb.GeneratedMessage {
   factory PermissionsAccessSubscriptionDetails.fromJson($core.String i, [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) => create()..mergeFromJson(i, r);
 
   static final $pb.BuilderInfo _i = $pb.BuilderInfo(_omitMessageNames ? '' : 'PermissionsAccessSubscriptionDetails', package: const $pb.PackageName(_omitMessageNames ? '' : 'rellm'), createEmptyInstance: create)
-    ..pc<$16.Permission>(1, _omitFieldNames ? '' : 'permissions', $pb.PbFieldType.KE, valueOf: $16.Permission.valueOf, enumValues: $16.Permission.values, defaultEnumValue: $16.Permission.PERMISSION_UNKNOWN)
+    ..pc<$17.Permission>(1, _omitFieldNames ? '' : 'permissions', $pb.PbFieldType.KE, valueOf: $17.Permission.valueOf, enumValues: $17.Permission.values, defaultEnumValue: $17.Permission.PERMISSION_UNKNOWN)
     ..aOS(2, _omitFieldNames ? '' : 'name')
     ..aOS(3, _omitFieldNames ? '' : 'description')
     ..e<FulfillmentStatus>(7, _omitFieldNames ? '' : 'fulfillmentStatus', $pb.PbFieldType.OE, defaultOrMaker: FulfillmentStatus.FULFILLMENT_STATUS_AWAITING_HOST_ADMIN, valueOf: FulfillmentStatus.valueOf, enumValues: FulfillmentStatus.values)
     ..pc<FulfillmentNote>(8, _omitFieldNames ? '' : 'fulfillmentNotes', $pb.PbFieldType.PM, subBuilder: FulfillmentNote.create)
-    ..aOM<$14.Timestamp>(9, _omitFieldNames ? '' : 'notesLastRead', subBuilder: $14.Timestamp.create)
+    ..aOM<$15.Timestamp>(9, _omitFieldNames ? '' : 'notesLastRead', subBuilder: $15.Timestamp.create)
     ..hasRequiredFields = false
   ;
 
@@ -2316,7 +2338,7 @@ class PermissionsAccessSubscriptionDetails extends $pb.GeneratedMessage {
   /// but implemented as "only these permissions are purchasable" so a newly-added `Permission` is
   /// never purchasable by default; it has to be deliberately added to that list.
   @$pb.TagNumber(1)
-  $core.List<$16.Permission> get permissions => $_getList(0);
+  $core.List<$17.Permission> get permissions => $_getList(0);
 
   /// Admin-authored product name -- unlike `MediaStorageSubscriptionDetails`/`AIGrantSubscriptionDetails`/
   /// `RellmHostingSubscriptionDetails` (which get an implicit, Elm-computed display name from their
@@ -2369,15 +2391,15 @@ class PermissionsAccessSubscriptionDetails extends $pb.GeneratedMessage {
   $core.List<FulfillmentNote> get fulfillmentNotes => $_getList(4);
 
   @$pb.TagNumber(9)
-  $14.Timestamp get notesLastRead => $_getN(5);
+  $15.Timestamp get notesLastRead => $_getN(5);
   @$pb.TagNumber(9)
-  set notesLastRead($14.Timestamp v) { setField(9, v); }
+  set notesLastRead($15.Timestamp v) { setField(9, v); }
   @$pb.TagNumber(9)
   $core.bool hasNotesLastRead() => $_has(5);
   @$pb.TagNumber(9)
   void clearNotesLastRead() => clearField(9);
   @$pb.TagNumber(9)
-  $14.Timestamp ensureNotesLastRead() => $_ensure(5);
+  $15.Timestamp ensureNotesLastRead() => $_ensure(5);
 }
 
 /// `MarketProduct.details`/`MarketSubscription.details`' `PURCHASE_TYPE_AI_GRANTS` variant -- what
@@ -2390,7 +2412,7 @@ class AIGrantSubscriptionDetails extends $pb.GeneratedMessage {
     $fixnum.Int64? tokens,
     FulfillmentStatus? fulfillmentStatus,
     $core.Iterable<FulfillmentNote>? fulfillmentNotes,
-    $14.Timestamp? notesLastRead,
+    $15.Timestamp? notesLastRead,
   }) {
     final $result = create();
     if (aiProviderId != null) {
@@ -2423,7 +2445,7 @@ class AIGrantSubscriptionDetails extends $pb.GeneratedMessage {
     ..a<$fixnum.Int64>(3, _omitFieldNames ? '' : 'tokens', $pb.PbFieldType.OU6, defaultOrMaker: $fixnum.Int64.ZERO)
     ..e<FulfillmentStatus>(7, _omitFieldNames ? '' : 'fulfillmentStatus', $pb.PbFieldType.OE, defaultOrMaker: FulfillmentStatus.FULFILLMENT_STATUS_AWAITING_HOST_ADMIN, valueOf: FulfillmentStatus.valueOf, enumValues: FulfillmentStatus.values)
     ..pc<FulfillmentNote>(8, _omitFieldNames ? '' : 'fulfillmentNotes', $pb.PbFieldType.PM, subBuilder: FulfillmentNote.create)
-    ..aOM<$14.Timestamp>(9, _omitFieldNames ? '' : 'notesLastRead', subBuilder: $14.Timestamp.create)
+    ..aOM<$15.Timestamp>(9, _omitFieldNames ? '' : 'notesLastRead', subBuilder: $15.Timestamp.create)
     ..hasRequiredFields = false
   ;
 
@@ -2496,15 +2518,15 @@ class AIGrantSubscriptionDetails extends $pb.GeneratedMessage {
   $core.List<FulfillmentNote> get fulfillmentNotes => $_getList(4);
 
   @$pb.TagNumber(9)
-  $14.Timestamp get notesLastRead => $_getN(5);
+  $15.Timestamp get notesLastRead => $_getN(5);
   @$pb.TagNumber(9)
-  set notesLastRead($14.Timestamp v) { setField(9, v); }
+  set notesLastRead($15.Timestamp v) { setField(9, v); }
   @$pb.TagNumber(9)
   $core.bool hasNotesLastRead() => $_has(5);
   @$pb.TagNumber(9)
   void clearNotesLastRead() => clearField(9);
   @$pb.TagNumber(9)
-  $14.Timestamp ensureNotesLastRead() => $_ensure(5);
+  $15.Timestamp ensureNotesLastRead() => $_ensure(5);
 }
 
 /// `MarketProduct.details`/`MarketSubscription.details`' `PURCHASE_TYPE_RELLM_HOSTING` variant --
@@ -2523,7 +2545,7 @@ class RellmHostingSubscriptionDetails extends $pb.GeneratedMessage {
     $core.String? additionalInformation,
     FulfillmentStatus? fulfillmentStatus,
     $core.Iterable<FulfillmentNote>? fulfillmentNotes,
-    $14.Timestamp? notesLastRead,
+    $15.Timestamp? notesLastRead,
   }) {
     final $result = create();
     if (dbSizeBytes != null) {
@@ -2568,7 +2590,7 @@ class RellmHostingSubscriptionDetails extends $pb.GeneratedMessage {
     ..aOS(6, _omitFieldNames ? '' : 'additionalInformation')
     ..e<FulfillmentStatus>(7, _omitFieldNames ? '' : 'fulfillmentStatus', $pb.PbFieldType.OE, defaultOrMaker: FulfillmentStatus.FULFILLMENT_STATUS_AWAITING_HOST_ADMIN, valueOf: FulfillmentStatus.valueOf, enumValues: FulfillmentStatus.values)
     ..pc<FulfillmentNote>(8, _omitFieldNames ? '' : 'fulfillmentNotes', $pb.PbFieldType.PM, subBuilder: FulfillmentNote.create)
-    ..aOM<$14.Timestamp>(9, _omitFieldNames ? '' : 'notesLastRead', subBuilder: $14.Timestamp.create)
+    ..aOM<$15.Timestamp>(9, _omitFieldNames ? '' : 'notesLastRead', subBuilder: $15.Timestamp.create)
     ..hasRequiredFields = false
   ;
 
@@ -2696,15 +2718,15 @@ class RellmHostingSubscriptionDetails extends $pb.GeneratedMessage {
   /// counts on the Messages UI's Fulfillment tab and on subscription listings. Deliberately one
   /// marker for the buyer's side only: admins work orders from `/market/fulfillment`.
   @$pb.TagNumber(9)
-  $14.Timestamp get notesLastRead => $_getN(8);
+  $15.Timestamp get notesLastRead => $_getN(8);
   @$pb.TagNumber(9)
-  set notesLastRead($14.Timestamp v) { setField(9, v); }
+  set notesLastRead($15.Timestamp v) { setField(9, v); }
   @$pb.TagNumber(9)
   $core.bool hasNotesLastRead() => $_has(8);
   @$pb.TagNumber(9)
   void clearNotesLastRead() => clearField(9);
   @$pb.TagNumber(9)
-  $14.Timestamp ensureNotesLastRead() => $_ensure(8);
+  $15.Timestamp ensureNotesLastRead() => $_ensure(8);
 }
 
 /// One entry in a MarketSubscription's `fulfillment_notes` -- see that field's own doc. Immutable
@@ -2715,7 +2737,7 @@ class FulfillmentNote extends $pb.GeneratedMessage {
     $core.String? userId,
     $core.String? note,
     FulfillmentStatus? fulfillmentStatus,
-    $14.Timestamp? createdAt,
+    $15.Timestamp? createdAt,
   }) {
     final $result = create();
     if (userId != null) {
@@ -2740,7 +2762,7 @@ class FulfillmentNote extends $pb.GeneratedMessage {
     ..aOS(1, _omitFieldNames ? '' : 'userId')
     ..aOS(2, _omitFieldNames ? '' : 'note')
     ..e<FulfillmentStatus>(3, _omitFieldNames ? '' : 'fulfillmentStatus', $pb.PbFieldType.OE, defaultOrMaker: FulfillmentStatus.FULFILLMENT_STATUS_AWAITING_HOST_ADMIN, valueOf: FulfillmentStatus.valueOf, enumValues: FulfillmentStatus.values)
-    ..aOM<$14.Timestamp>(4, _omitFieldNames ? '' : 'createdAt', subBuilder: $14.Timestamp.create)
+    ..aOM<$15.Timestamp>(4, _omitFieldNames ? '' : 'createdAt', subBuilder: $15.Timestamp.create)
     ..hasRequiredFields = false
   ;
 
@@ -2810,15 +2832,15 @@ class FulfillmentNote extends $pb.GeneratedMessage {
   /// When this note was added. Server-stamped -- `UpdateMarketSubscription` always ignores whatever
   /// timestamp the client sends for a newly-appended entry.
   @$pb.TagNumber(4)
-  $14.Timestamp get createdAt => $_getN(3);
+  $15.Timestamp get createdAt => $_getN(3);
   @$pb.TagNumber(4)
-  set createdAt($14.Timestamp v) { setField(4, v); }
+  set createdAt($15.Timestamp v) { setField(4, v); }
   @$pb.TagNumber(4)
   $core.bool hasCreatedAt() => $_has(3);
   @$pb.TagNumber(4)
   void clearCreatedAt() => clearField(4);
   @$pb.TagNumber(4)
-  $14.Timestamp ensureCreatedAt() => $_ensure(3);
+  $15.Timestamp ensureCreatedAt() => $_ensure(3);
 }
 
 /// Request to mark a subscription's fulfillment notes read -- see
@@ -2826,10 +2848,14 @@ class FulfillmentNote extends $pb.GeneratedMessage {
 class MarkFulfillmentNotesReadRequest extends $pb.GeneratedMessage {
   factory MarkFulfillmentNotesReadRequest({
     $core.String? marketSubscriptionId,
+    $core.bool? asHostAdmin,
   }) {
     final $result = create();
     if (marketSubscriptionId != null) {
       $result.marketSubscriptionId = marketSubscriptionId;
+    }
+    if (asHostAdmin != null) {
+      $result.asHostAdmin = asHostAdmin;
     }
     return $result;
   }
@@ -2839,6 +2865,7 @@ class MarkFulfillmentNotesReadRequest extends $pb.GeneratedMessage {
 
   static final $pb.BuilderInfo _i = $pb.BuilderInfo(_omitMessageNames ? '' : 'MarkFulfillmentNotesReadRequest', package: const $pb.PackageName(_omitMessageNames ? '' : 'rellm'), createEmptyInstance: create)
     ..aOS(1, _omitFieldNames ? '' : 'marketSubscriptionId')
+    ..aOB(2, _omitFieldNames ? '' : 'asHostAdmin')
     ..hasRequiredFields = false
   ;
 
@@ -2863,7 +2890,7 @@ class MarkFulfillmentNotesReadRequest extends $pb.GeneratedMessage {
   static MarkFulfillmentNotesReadRequest getDefault() => _defaultInstance ??= $pb.GeneratedMessage.$_defaultFor<MarkFulfillmentNotesReadRequest>(create);
   static MarkFulfillmentNotesReadRequest? _defaultInstance;
 
-  /// The `MarketSubscription.id`. Only its buyer may mark it read.
+  /// The `MarketSubscription.id`. Only its buyer may mark it read -- unless `as_host_admin` is set.
   @$pb.TagNumber(1)
   $core.String get marketSubscriptionId => $_getSZ(0);
   @$pb.TagNumber(1)
@@ -2872,6 +2899,18 @@ class MarkFulfillmentNotesReadRequest extends $pb.GeneratedMessage {
   $core.bool hasMarketSubscriptionId() => $_has(0);
   @$pb.TagNumber(1)
   void clearMarketSubscriptionId() => clearField(1);
+
+  /// Mark the notes read as a host admin instead of as the buyer: moves the calling Admin's own marker
+  /// (`MarketSubscription.admin_notes_last_read`), which any Admin may do on any subscription. Requires `ADMIN`. Separate from the
+  /// buyer's marker even when the Admin bought the subscription themself (they have the chat from both sides).
+  @$pb.TagNumber(2)
+  $core.bool get asHostAdmin => $_getBF(1);
+  @$pb.TagNumber(2)
+  set asHostAdmin($core.bool v) { $_setBool(1, v); }
+  @$pb.TagNumber(2)
+  $core.bool hasAsHostAdmin() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearAsHostAdmin() => clearField(2);
 }
 
 /// `MarketProduct.details`/`MarketSubscription.details`' `PURCHASE_TYPE_SUBDOMAIN` variant. A subdomain product has no
@@ -2882,7 +2921,7 @@ class SubdomainSubscriptionDetails extends $pb.GeneratedMessage {
   factory SubdomainSubscriptionDetails({
     FulfillmentStatus? fulfillmentStatus,
     $core.Iterable<FulfillmentNote>? fulfillmentNotes,
-    $14.Timestamp? notesLastRead,
+    $15.Timestamp? notesLastRead,
   }) {
     final $result = create();
     if (fulfillmentStatus != null) {
@@ -2903,7 +2942,7 @@ class SubdomainSubscriptionDetails extends $pb.GeneratedMessage {
   static final $pb.BuilderInfo _i = $pb.BuilderInfo(_omitMessageNames ? '' : 'SubdomainSubscriptionDetails', package: const $pb.PackageName(_omitMessageNames ? '' : 'rellm'), createEmptyInstance: create)
     ..e<FulfillmentStatus>(7, _omitFieldNames ? '' : 'fulfillmentStatus', $pb.PbFieldType.OE, defaultOrMaker: FulfillmentStatus.FULFILLMENT_STATUS_AWAITING_HOST_ADMIN, valueOf: FulfillmentStatus.valueOf, enumValues: FulfillmentStatus.values)
     ..pc<FulfillmentNote>(8, _omitFieldNames ? '' : 'fulfillmentNotes', $pb.PbFieldType.PM, subBuilder: FulfillmentNote.create)
-    ..aOM<$14.Timestamp>(9, _omitFieldNames ? '' : 'notesLastRead', subBuilder: $14.Timestamp.create)
+    ..aOM<$15.Timestamp>(9, _omitFieldNames ? '' : 'notesLastRead', subBuilder: $15.Timestamp.create)
     ..hasRequiredFields = false
   ;
 
@@ -2943,15 +2982,15 @@ class SubdomainSubscriptionDetails extends $pb.GeneratedMessage {
   $core.List<FulfillmentNote> get fulfillmentNotes => $_getList(1);
 
   @$pb.TagNumber(9)
-  $14.Timestamp get notesLastRead => $_getN(2);
+  $15.Timestamp get notesLastRead => $_getN(2);
   @$pb.TagNumber(9)
-  set notesLastRead($14.Timestamp v) { setField(9, v); }
+  set notesLastRead($15.Timestamp v) { setField(9, v); }
   @$pb.TagNumber(9)
   $core.bool hasNotesLastRead() => $_has(2);
   @$pb.TagNumber(9)
   void clearNotesLastRead() => clearField(9);
   @$pb.TagNumber(9)
-  $14.Timestamp ensureNotesLastRead() => $_ensure(2);
+  $15.Timestamp ensureNotesLastRead() => $_ensure(2);
 }
 
 /// `MarketPurchase.details`' `PURCHASE_TYPE_SUBDOMAIN` variant: which subdomain this purchase paid for.

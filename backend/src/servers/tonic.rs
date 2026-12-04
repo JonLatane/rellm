@@ -74,7 +74,8 @@ pub fn start_tonic_server(
     bucket: Arc<s3::Bucket>,
     port: u16,
 ) -> Result<bool, Box<dyn std::error::Error>> {
-    let rellm = RellmService { pool, bucket };
+    let inbox = crate::logic::inbox_dispatcher::InboxDispatcher::start(pool.clone());
+    let rellm = RellmService { pool, bucket, inbox };
 
     let reflection_service = tonic_reflection::server::Builder::configure()
         .register_encoded_file_descriptor_set(FILE_DESCRIPTOR_SET)

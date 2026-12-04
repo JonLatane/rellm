@@ -106,3 +106,33 @@ pub fn get_auth_user<T>(
     // };
     // Ok(user)
 }
+
+/// For a long-lived stream authenticated once (`StreamInbox`): the user an access token belongs to, and how much longer the *session*
+/// lasts -- the sooner of the access token's expiry and its refresh token's (if it has one). Fails like [`session_for_access_token`] for
+/// a token that is not good.
+pub fn user_and_session_lifetime(
+    access_token: &str,
+    conn: &mut PgPooledConnection,
+) -> Result<(models::User, std::time::Duration), Status> {
+    use diesel::dsl::sql;
+    use diesel::sql_types::{Double, Nullable};
+    let invalid = || Status::new(Code::Unauthenticated, "invalid_auth_token");
+    let (user_id, _) = session_for_access_token(access_token, conn).map_err(|_| invalid())?;
+    // Both expiries as seconds from the database's own clock, the one `session_for_access_token` compared them against.
+    let (access_seconds, refresh_seconds): (f64, Option<f64>) = schema::user_access_tokens::table
+        .inner_join(schema::user_refresh_tokens::table)
+        .select((
+            sql::<Double>("EXTRACT(EPOCH FROM (user_access_tokens.expires_at - now()))::float8"),
+            sql::<Nullable<Double>>("EXTRACT(EPOCH FROM (user_refresh_tokens.expires_at - now()))::float8"),
+        ))
+        .filter(user_access_tokens::token.eq(access_token))
+        .first(conn)
+        .map_err(|_| invalid())?;
+    let seconds = refresh_seconds.map_or(access_seconds, |refresh| refresh.min(access_seconds));
+    let user = schema::users::table
+        .select(models::USER_COLUMNS)
+        .filter(users::id.eq(user_id))
+        .first::<models::User>(conn)
+        .map_err(|_| invalid())?;
+    Ok((user, std::time::Duration::from_secs_f64(seconds.max(0.0))))
+}

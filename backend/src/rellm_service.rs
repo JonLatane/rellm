@@ -16,6 +16,8 @@ use tokio_stream::{wrappers::ReceiverStream, StreamExt};
 pub struct RellmService {
     pub pool: Arc<PgPool>,
     pub bucket: Arc<s3::Bucket>,
+    /// Tells open `StreamInbox` streams what changed; one per server process (see `logic::inbox_dispatcher`).
+    pub inbox: Arc<crate::logic::inbox_dispatcher::InboxDispatcher>,
 }
 
 impl Clone for RellmService {
@@ -23,6 +25,7 @@ impl Clone for RellmService {
         RellmService {
             pool: self.pool.clone(),
             bucket: self.bucket.clone(),
+            inbox: self.inbox.clone(),
         }
     }
 }
@@ -453,6 +456,21 @@ impl Rellm for RellmService {
         request: Request<MarkMessagesReadRequest>,
     ) -> Result<Response<MarkMessagesReadResponse>, Status> {
         authenticated_rpc!(self, rpcs::mark_messages_read, request)
+    }
+
+    async fn get_inbox(&self, request: Request<GetInboxRequest>) -> Result<Response<Inbox>, Status> {
+        authenticated_rpc!(self, rpcs::get_inbox, request)
+    }
+
+    type StreamInboxStream = rpcs::InboxStream;
+    async fn stream_inbox(
+        &self,
+        request: Request<StreamInboxRequest>,
+    ) -> Result<Response<Self::StreamInboxStream>, Status> {
+        // Not `authenticated_rpc!`: the stream outlives the call, so it authenticates once itself and holds no connection
+        // (see `rpcs::stream_inbox`). Like every RPC wrapper, logs only that it happened.
+        log::info!("Authenticated RPC: stream_inbox (stream opened)");
+        rpcs::stream_inbox(request, self.pool.clone(), self.inbox.clone()).await
     }
 
     async fn register_push_subscription(

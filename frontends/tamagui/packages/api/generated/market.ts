@@ -867,7 +867,18 @@ export interface MarketSubscription {
    * (see `canceled_at`'s own doc) -- a buyer who cancels mid-period keeps what they already paid
    * for through the end of that period.
    */
-  serviceTerminatedAt?: string | undefined;
+  serviceTerminatedAt?:
+    | string
+    | undefined;
+  /**
+   * The *requesting Admin's own* read marker on this subscription's fulfillment chat: when they last opened it, moved by
+   * [`MarkFulfillmentNotesRead`](#grpc-api-MarkFulfillmentNotesRead) with `as_host_admin`. Only set on the subscriptions an Admin
+   * gets from an admin listing (`GET_MARKET_SUBSCRIPTIONS_REQUEST_FOR_ALL_ADMIN`/`..._FOR_FULFILLMENT_ADMIN`, `Inbox.fulfillment_subscriptions`)
+   * and only once they have opened it; unset for everyone else. From an Admin's point of view a note is *unread* if someone
+   * other than themself wrote it and it is newer than this (or this is unset) -- every Admin has their own marker, since Admins
+   * share the subscriptions; the buyer's own marker is `notes_last_read` in `details`.
+   */
+  adminNotesLastRead?: string | undefined;
 }
 
 /**
@@ -1105,8 +1116,14 @@ export interface FulfillmentNote {
  * `RellmHostingSubscriptionDetails.notes_last_read`.
  */
 export interface MarkFulfillmentNotesReadRequest {
-  /** The `MarketSubscription.id`. Only its buyer may mark it read. */
+  /** The `MarketSubscription.id`. Only its buyer may mark it read -- unless `as_host_admin` is set. */
   marketSubscriptionId: string;
+  /**
+   * Mark the notes read as a host admin instead of as the buyer: moves the calling Admin's own marker
+   * (`MarketSubscription.admin_notes_last_read`), which any Admin may do on any subscription. Requires `ADMIN`. Separate from the
+   * buyer's marker even when the Admin bought the subscription themself (they have the chat from both sides).
+   */
+  asHostAdmin: boolean;
 }
 
 /**
@@ -3048,6 +3065,7 @@ function createBaseMarketSubscription(): MarketSubscription {
     renewsAt: undefined,
     canceledAt: undefined,
     serviceTerminatedAt: undefined,
+    adminNotesLastRead: undefined,
   };
 }
 
@@ -3109,6 +3127,9 @@ export const MarketSubscription: MessageFns<MarketSubscription> = {
     }
     if (message.serviceTerminatedAt !== undefined) {
       Timestamp.encode(toTimestamp(message.serviceTerminatedAt), writer.uint32(186).fork()).join();
+    }
+    if (message.adminNotesLastRead !== undefined) {
+      Timestamp.encode(toTimestamp(message.adminNotesLastRead), writer.uint32(194).fork()).join();
     }
     return writer;
   },
@@ -3267,6 +3288,14 @@ export const MarketSubscription: MessageFns<MarketSubscription> = {
           message.serviceTerminatedAt = fromTimestamp(Timestamp.decode(reader, reader.uint32()));
           continue;
         }
+        case 24: {
+          if (tag !== 194) {
+            break;
+          }
+
+          message.adminNotesLastRead = fromTimestamp(Timestamp.decode(reader, reader.uint32()));
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -3310,6 +3339,7 @@ export const MarketSubscription: MessageFns<MarketSubscription> = {
       serviceTerminatedAt: isSet(object.serviceTerminatedAt)
         ? globalThis.String(object.serviceTerminatedAt)
         : undefined,
+      adminNotesLastRead: isSet(object.adminNotesLastRead) ? globalThis.String(object.adminNotesLastRead) : undefined,
     };
   },
 
@@ -3375,6 +3405,9 @@ export const MarketSubscription: MessageFns<MarketSubscription> = {
     if (message.serviceTerminatedAt !== undefined) {
       obj.serviceTerminatedAt = message.serviceTerminatedAt;
     }
+    if (message.adminNotesLastRead !== undefined) {
+      obj.adminNotesLastRead = message.adminNotesLastRead;
+    }
     return obj;
   },
 
@@ -3421,6 +3454,7 @@ export const MarketSubscription: MessageFns<MarketSubscription> = {
     message.renewsAt = object.renewsAt ?? undefined;
     message.canceledAt = object.canceledAt ?? undefined;
     message.serviceTerminatedAt = object.serviceTerminatedAt ?? undefined;
+    message.adminNotesLastRead = object.adminNotesLastRead ?? undefined;
     return message;
   },
 };
@@ -4168,13 +4202,16 @@ export const FulfillmentNote: MessageFns<FulfillmentNote> = {
 };
 
 function createBaseMarkFulfillmentNotesReadRequest(): MarkFulfillmentNotesReadRequest {
-  return { marketSubscriptionId: "" };
+  return { marketSubscriptionId: "", asHostAdmin: false };
 }
 
 export const MarkFulfillmentNotesReadRequest: MessageFns<MarkFulfillmentNotesReadRequest> = {
   encode(message: MarkFulfillmentNotesReadRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.marketSubscriptionId !== "") {
       writer.uint32(10).string(message.marketSubscriptionId);
+    }
+    if (message.asHostAdmin !== false) {
+      writer.uint32(16).bool(message.asHostAdmin);
     }
     return writer;
   },
@@ -4194,6 +4231,14 @@ export const MarkFulfillmentNotesReadRequest: MessageFns<MarkFulfillmentNotesRea
           message.marketSubscriptionId = reader.string();
           continue;
         }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.asHostAdmin = reader.bool();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -4206,6 +4251,7 @@ export const MarkFulfillmentNotesReadRequest: MessageFns<MarkFulfillmentNotesRea
   fromJSON(object: any): MarkFulfillmentNotesReadRequest {
     return {
       marketSubscriptionId: isSet(object.marketSubscriptionId) ? globalThis.String(object.marketSubscriptionId) : "",
+      asHostAdmin: isSet(object.asHostAdmin) ? globalThis.Boolean(object.asHostAdmin) : false,
     };
   },
 
@@ -4213,6 +4259,9 @@ export const MarkFulfillmentNotesReadRequest: MessageFns<MarkFulfillmentNotesRea
     const obj: any = {};
     if (message.marketSubscriptionId !== "") {
       obj.marketSubscriptionId = message.marketSubscriptionId;
+    }
+    if (message.asHostAdmin !== false) {
+      obj.asHostAdmin = message.asHostAdmin;
     }
     return obj;
   },
@@ -4225,6 +4274,7 @@ export const MarkFulfillmentNotesReadRequest: MessageFns<MarkFulfillmentNotesRea
   ): MarkFulfillmentNotesReadRequest {
     const message = createBaseMarkFulfillmentNotesReadRequest();
     message.marketSubscriptionId = object.marketSubscriptionId ?? "";
+    message.asHostAdmin = object.asHostAdmin ?? false;
     return message;
   },
 };

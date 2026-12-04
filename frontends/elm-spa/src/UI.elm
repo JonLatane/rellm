@@ -56,6 +56,7 @@ import Shared.StarredPanel as StarredPanel
 import Shared.Time as SharedTime
 import Shared.UserPreferences as UserPreferences
 import UI.Classes exposing (classes, hostnameToCSSClass, openClosedClass)
+import Shared.InboxStreams as InboxStreams
 import UI.CornerBadges as CornerBadges
 import UI.CustomCssStylesheet as CustomCssStylesheet
 import UI.CustomNav as CustomNav
@@ -5103,14 +5104,15 @@ misleadingly confident zero.
 messagingToggle : Shared.Model -> Route -> Html Shared.Msg
 messagingToggle shared currentRoute =
     let
-        unreadCounts : { messages : Int, subscriptions : Int, fulfillment : Int }
+        unreadCounts : { messages : Int, tags : Int, subscriptions : Int, fulfillment : Int }
         unreadCounts =
             MessagingPanel.unreadCounts shared.panels.messagingPanel
 
-        -- Which of the three counts is being (re)fetched right now -- each badge spins on its own.
-        refreshing : { messages : Bool, subscriptions : Bool, fulfillment : Bool }
+        -- One indicator for the lot: some account's inbox stream is (re)connecting and hasn't delivered yet.
+        -- It spins in the top-right (Messages) corner.
+        refreshing : Bool
         refreshing =
-            MessagingPanel.refreshing shared.panels.messagingPanel
+            InboxStreams.refreshing shared.inboxStreams
 
         -- Highlighted the same way `postsLink`/`eventsLink`/etc. highlight
         -- themselves for their own `currentRoute` -- just `background-color-nav`
@@ -5143,9 +5145,10 @@ messagingToggle shared currentRoute =
             ]
             (text "✉️"
                 :: CornerBadges.view shared.accounts.mainFrontendHost
-                    [ { count = CornerBadges.nonZero unreadCounts.messages, more = False, spinner = Just refreshing.messages }
-                    , { count = CornerBadges.nonZero unreadCounts.subscriptions, more = False, spinner = Just refreshing.subscriptions }
-                    , { count = CornerBadges.nonZero unreadCounts.fulfillment, more = False, spinner = Just refreshing.fulfillment }
+                    [ { count = CornerBadges.nonZero unreadCounts.messages, more = False, spinner = Just refreshing }
+                    , { count = CornerBadges.nonZero unreadCounts.tags, more = False, spinner = Nothing }
+                    , { count = CornerBadges.nonZero unreadCounts.subscriptions, more = False, spinner = Nothing }
+                    , { count = CornerBadges.nonZero unreadCounts.fulfillment, more = False, spinner = Nothing }
                     ]
             )
         ]

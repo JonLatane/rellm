@@ -548,6 +548,13 @@ message MarketSubscription {
   // for through the end of that period.
   optional google.protobuf.Timestamp service_terminated_at = 23;
 
+  // The *requesting Admin's own* read marker on this subscription's fulfillment chat: when they last opened it, moved by
+  // [`MarkFulfillmentNotesRead`](#grpc-api-MarkFulfillmentNotesRead) with `as_host_admin`. Only set on the subscriptions an Admin
+  // gets from an admin listing (`GET_MARKET_SUBSCRIPTIONS_REQUEST_FOR_ALL_ADMIN`/`..._FOR_FULFILLMENT_ADMIN`, `Inbox.fulfillment_subscriptions`)
+  // and only once they have opened it; unset for everyone else. From an Admin's point of view a note is *unread* if someone
+  // other than themself wrote it and it is newer than this (or this is unset) -- every Admin has their own marker, since Admins
+  // share the subscriptions; the buyer's own marker is `notes_last_read` in `details`.
+  optional google.protobuf.Timestamp admin_notes_last_read = 24;
 }
 
 // `MarketProduct.details`/`MarketSubscription.details`' `PURCHASE_TYPE_MEDIA_STORAGE` variant --
@@ -742,8 +749,13 @@ message FulfillmentNote {
 // Request to mark a subscription's fulfillment notes read -- see
 // `RellmHostingSubscriptionDetails.notes_last_read`.
 message MarkFulfillmentNotesReadRequest {
-  // The `MarketSubscription.id`. Only its buyer may mark it read.
+  // The `MarketSubscription.id`. Only its buyer may mark it read -- unless `as_host_admin` is set.
   string market_subscription_id = 1;
+
+  // Mark the notes read as a host admin instead of as the buyer: moves the calling Admin's own marker
+  // (`MarketSubscription.admin_notes_last_read`), which any Admin may do on any subscription. Requires `ADMIN`. Separate from the
+  // buyer's marker even when the Admin bought the subscription themself (they have the chat from both sides).
+  bool as_host_admin = 2;
 }
 
 
