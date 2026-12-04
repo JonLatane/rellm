@@ -1672,6 +1672,8 @@ fn the_owners_logo_and_colors_replace_the_parents_and_must_be_public_images() {
         let public_image = media(conn, Visibility::GlobalPublic, "image/png");
         let private_image = media(conn, Visibility::Private, "image/png");
         let public_video = media(conn, Visibility::GlobalPublic, "video/mp4");
+        // An SVG can carry script, and the favicon serves the logo's bytes on the site's own origin.
+        let public_svg = media(conn, Visibility::GlobalPublic, "image/svg+xml");
         let config = |conn: &mut crate::db_connection::PgPooledConnection| {
             let context = scope(conn, "sd34owner.bullcity.test").unwrap();
             context.virtual_server_configuration(parent_with_branding(), &None)
@@ -1696,6 +1698,10 @@ fn the_owners_logo_and_colors_replace_the_parents_and_must_be_public_images() {
         assert_eq!(
             refusal(conn, SubdomainSettings { site_logo: Some(logo(&public_video.id)), ..Default::default() })?,
             "subdomain_logo_media_must_be_image"
+        );
+        assert_eq!(
+            refusal(conn, SubdomainSettings { site_logo: Some(logo(&public_svg.id)), ..Default::default() })?,
+            "subdomain_logo_media_must_not_be_svg"
         );
         assert_eq!(
             refusal(conn, SubdomainSettings { site_logo: Some(logo(&999_999_999)), ..Default::default() })?,

@@ -378,24 +378,46 @@ pub fn set_custom_frontend_host(
 
 /// Makes room for a new claim on `host`, which `holder` holds: refuses (`frontend_host_taken`) a *verified* claim of an
 /// enabled subdomain, releases anything else.
-fn release_frontend_host_of(holder: &models::User, host: &str, conn: &mut PgPooledConnection) -> Result<(), Status> {
+fn release_frontend_host_of(first_holder: &models::User, host: &str, conn: &mut PgPooledConnection) -> Result<(), Status> {
     let taken = Status::new(Code::FailedPrecondition, "frontend_host_taken");
     // A pending claim proves nothing, so it is simply removed -- but *conditionally*, in the one statement: the holder may
     // be verifying it right now (their own transaction, which doesn't hold this one's locks), and a delete that matched on
     // the user alone would remove the claim they just proved. Postgres re-checks `verified_at IS NULL` against the
-    // committed row when it has waited on that update, so a claim verified in between is left alone (0 rows) and falls
-    // through to the verified rules below. No lock on the holder is taken, so two users claiming each other's pending
-    // domains can't deadlock.
-    let removed_pending = diesel::delete(
-        subdomain_frontend_hosts::table
-            .filter(subdomain_frontend_hosts::user_id.eq(holder.id))
-            .filter(subdomain_frontend_hosts::host.eq(host))
-            .filter(subdomain_frontend_hosts::verified_at.is_null()),
-    )
-    .execute(conn)
-    .map_err(internal("Failed to release a frontend host", "failed_to_update_user"))?;
-    if removed_pending > 0 {
-        return Ok(());
+    // committed row when it has waited on that update, so a claim verified in between is left alone (0 rows). No lock on
+    // the holder is taken, so two users claiming each other's pending domains can't deadlock.
+    //
+    // Zero rows can also mean the holder cleared or changed their claim after it was read, so the domain's *current* claim
+    // is read again before deciding anything: gone = free; pending again (maybe someone else's) = try to remove that;
+    // verified = the rules below. A claim that keeps changing hands under us is refused (`frontend_host_taken`): the caller
+    // can simply retry.
+    let mut holder = first_holder.clone();
+    let mut attempts = 0;
+    loop {
+        let removed_pending = diesel::delete(
+            subdomain_frontend_hosts::table
+                .filter(subdomain_frontend_hosts::user_id.eq(holder.id))
+                .filter(subdomain_frontend_hosts::host.eq(host))
+                .filter(subdomain_frontend_hosts::verified_at.is_null()),
+        )
+        .execute(conn)
+        .map_err(internal("Failed to release a frontend host", "failed_to_update_user"))?;
+        if removed_pending > 0 {
+            return Ok(());
+        }
+        match models::get_holder_of_subdomain_frontend_host(host, conn)? {
+            None => return Ok(()),
+            Some((current, true)) => {
+                holder = current;
+                break;
+            }
+            Some((current, false)) => {
+                attempts += 1;
+                if attempts >= 3 {
+                    return Err(taken);
+                }
+                holder = current;
+            }
+        }
     }
     // An enabled holder is refused without taking their lock: two owners asking for each other's domains at once must
     // both be refused, not wait on each other's row locks (a deadlock).

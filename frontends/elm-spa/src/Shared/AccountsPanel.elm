@@ -5886,6 +5886,9 @@ grpcErrorToString err =
                 "subdomain_logo_media_must_be_image" ->
                     "The site image must be a picture."
 
+                "subdomain_logo_media_must_not_be_svg" ->
+                    "The site image can't be an SVG. Use a PNG, JPEG, WebP or GIF."
+
                 "frontend_host_taken" ->
                     "Another site already uses that domain."
 

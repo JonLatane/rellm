@@ -562,7 +562,7 @@ subdomainView shared server model =
         , case owner of
             Just _ ->
                 p [ class "server-details-policy-unset" ]
-                    [ text "Shown as the site's icon and in link previews. It must be a public image: an image that isn't shared with everyone can't be used here." ]
+                    [ text "Shown as the site's icon and in link previews. It must be a public PNG, JPEG, WebP or GIF image (not an SVG): an image that isn't shared with everyone can't be used here." ]
 
             Nothing ->
                 text ""
