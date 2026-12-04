@@ -50,6 +50,8 @@ module Shared.AccountsPanel exposing
     , unreachableAccountHosts
     , update
     , updateServerConfig
+    , onlyChangedSiteSettings
+    , updateSubdomainSettings
     )
 
 {-| Everything behind the Accounts Panel: known servers, signed-into accounts,
@@ -5670,6 +5672,112 @@ updateServerConfig accountsPanelModel maybeAccountServer updateFn =
 
 
 
+{-| `updateServerConfig` for a Rellm Subdomain, whose site settings are the owner's own (`SaveSubdomainSettings`), not
+the server's (`ConfigureServer`): re-fetches the subdomain's `SubdomainSettings` fresh (its `GetServerConfiguration` carries
+the *stored* values in `subdomainSettings`), writes back whatever `updateFn` makes of them -- sending only the parts it
+changes (`onlyChangedSiteSettings`; each unset part of `SaveSubdomainSettings` is kept, the stylesheet and the domain are
+never resent, and `keepSharingSettings` leaves the sharing toggles alone) -- and returns the subdomain's `ServerConfiguration` re-fetched
+after the save, with the owner's new name, description and tabs in effect. Callers patch it into `model.servers` through
+`GotServerConfigSaveResult`, same as a `ConfigureServer` save.
+-}
+updateSubdomainSettings :
+    Model
+    -> MaybeAccountServer
+    -> (Proto.Rellm.SubdomainSettings -> Proto.Rellm.SubdomainSettings)
+    -> Task Grpc.Error ( Maybe Msg, ServerConfiguration )
+updateSubdomainSettings accountsPanelModel maybeAccountServer updateFn =
+    performWithAccountServer
+        accountsPanelModel
+        maybeAccountServer
+        (\server token ->
+            let
+                fetchConfiguration : Task Grpc.Error ServerConfiguration
+                fetchConfiguration =
+                    Grpc.new Rellm.getServerConfiguration {}
+                        |> Grpc.setHost (RellmServers.rellmServerUrl server)
+                        |> RellmServers.withAccessToken (Just token)
+                        |> Grpc.toTask
+            in
+            fetchConfiguration
+                |> Task.andThen
+                    (\freshConfig ->
+                        let
+                            fresh : Proto.Rellm.SubdomainSettings
+                            fresh =
+                                Maybe.withDefault Proto.Rellm.defaultSubdomainSettings freshConfig.subdomainSettings
+                        in
+                        Grpc.new Rellm.saveSubdomainSettings
+                            { subdomainSettings = Just (onlyChangedSiteSettings fresh (updateFn fresh))
+                            , keepSharingSettings = True
+                            }
+                            |> Grpc.setHost (RellmServers.rellmServerUrl server)
+                            |> RellmServers.withAccessToken (Just token)
+                            |> Grpc.toTask
+                    )
+                |> Task.andThen (\_ -> fetchConfiguration)
+        )
+
+
+
+{-| The `SaveSubdomainSettings` payload for turning `before` into `after`: only the site settings that differ are set,
+everything else is left unset, which the server keeps. So a save of one part (a rename, the tabs) can't write back a stale
+copy of another edited meanwhile in a second tab, and an edit of one part isn't refused over another (a tab whose post
+has since gone private blocking an unrelated rename). A part that became empty is sent as its empty value, which the
+server clears (blank text, a logo/colors/tab set that customizes nothing). The stylesheet and the domain are never sent
+(a domain's claim is its own flow on the profile page).
+-}
+onlyChangedSiteSettings : Proto.Rellm.SubdomainSettings -> Proto.Rellm.SubdomainSettings -> Proto.Rellm.SubdomainSettings
+onlyChangedSiteSettings before after =
+    let
+        text : (Proto.Rellm.SubdomainSettings -> Maybe String) -> Maybe String
+        text field =
+            if field after /= field before then
+                Just (Maybe.withDefault "" (field after))
+
+            else
+                Nothing
+
+        changed : (Proto.Rellm.SubdomainSettings -> a) -> Bool
+        changed field =
+            field after /= field before
+
+        empty : Proto.Rellm.SubdomainSettings
+        empty =
+            Proto.Rellm.defaultSubdomainSettings
+    in
+    { empty
+        | siteName = text .siteName
+        , siteShortName = text .siteShortName
+        , siteDescription = text .siteDescription
+        , sitePrivacyPolicy = text .sitePrivacyPolicy
+        , siteMediaPolicy = text .siteMediaPolicy
+        , customTabs =
+            if changed .customTabs then
+                Just (Maybe.withDefault Proto.Rellm.defaultCustomNavigationTabSet after.customTabs)
+
+            else
+                Nothing
+        , siteLogo =
+            if changed .siteLogo then
+                Just (Maybe.withDefault Proto.Rellm.defaultServerLogo after.siteLogo)
+
+            else
+                Nothing
+        , siteColors =
+            if changed .siteColors then
+                Just (Maybe.withDefault Proto.Rellm.defaultServerColors after.siteColors)
+
+            else
+                Nothing
+        , disableCountabilibar =
+            if changed .disableCountabilibar then
+                after.disableCountabilibar
+
+            else
+                Nothing
+    }
+
+
 -- CONNECTING
 
 
@@ -5725,6 +5833,73 @@ grpcErrorToString err =
 
                 "refresh_token_not_found" ->
                     "That session has already ended."
+
+                -- `save_subdomain_settings` / `logic::subdomain_site`: the owner's own site.
+                "site_name_too_long" ->
+                    "The site name can be at most 100 characters."
+
+                "site_short_name_too_long" ->
+                    "The short name can be at most 30 characters."
+
+                "site_description_too_long" ->
+                    "The description is too long (at most 10,000 characters)."
+
+                "site_privacy_policy_too_long" ->
+                    "The privacy policy is too long (at most 20,000 characters)."
+
+                "site_media_policy_too_long" ->
+                    "The media policy is too long (at most 20,000 characters)."
+
+                "invalid_site_name" ->
+                    "The site name can't contain line breaks or other control characters."
+
+                "invalid_site_short_name" ->
+                    "The short name can't contain line breaks or other control characters."
+
+                "too_many_subdomain_tabs" ->
+                    "A site can have at most 12 tabs."
+
+                "subdomain_tab_target_not_allowed" ->
+                    "A site's tabs can only show Events, Posts, Media, Video, Audio, Images, About or one of your own posts."
+
+                "subdomain_tab_post_not_found" ->
+                    "One of the tabs points at a post that doesn't exist."
+
+                "subdomain_tab_post_not_owned" ->
+                    "A tab can only show one of your own posts."
+
+                "subdomain_tab_post_not_public" ->
+                    "A tab can only show a post that everyone can see. Make that post public first (and approved, if it is moderated)."
+
+                "subdomain_tab_media_not_found" ->
+                    "One of the tab icons is an image that doesn't exist."
+
+                "subdomain_tab_media_must_be_global_public" ->
+                    "A tab's icon image must be public (visible to everyone), or visitors couldn't load it."
+
+                "subdomain_logo_media_not_found" ->
+                    "The site image doesn't exist."
+
+                "subdomain_logo_media_must_be_global_public" ->
+                    "The site image must be public (visible to everyone), or visitors couldn't load it."
+
+                "subdomain_logo_media_must_be_image" ->
+                    "The site image must be a picture."
+
+                "subdomain_logo_media_must_not_be_svg" ->
+                    "The site image can't be an SVG. Use a PNG, JPEG, WebP or GIF."
+
+                "frontend_host_taken" ->
+                    "Another site already uses that domain."
+
+                "too_many_verification_checks" ->
+                    "The server is busy checking other domains. Try again in a moment."
+
+                "frontend_host_reserved" ->
+                    "That domain belongs to this server itself."
+
+                "invalid_frontend_host" ->
+                    "That doesn't look like a domain name (for example, mysite.com)."
 
                 -- `upsert_rsvp`'s `EventInfo`/`OccasionRsvpInfo.max_attendees` enforcement.
                 "attendee_limit_reached" ->

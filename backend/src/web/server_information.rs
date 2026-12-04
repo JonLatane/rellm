@@ -162,9 +162,11 @@ async fn docs_path(path: &str) -> CacheResponse<Result<NamedFile, Status>> {
 #[rocket::get("/favicon.ico")]
 async fn favicon_ico<'a>(
     state: &State<RocketState>,
+    host: &rocket::http::uri::Host<'_>,
 ) -> Result<CacheResponse<(ContentType, NamedFile)>, Status> {
     let mut conn = state.pool.get().unwrap();
-    let configuration = get_server_configuration_proto(&mut conn).unwrap();
+    // A subdomain has its own logo (or none) -- never the parent server's.
+    let configuration = crate::web::subdomain_web::request_configuration(&mut conn, host);
     let logo = configuration
         .server_info
         .unwrap_or(ServerInfo {
@@ -241,9 +243,11 @@ async fn favicon_ico<'a>(
 #[rocket::get("/favicon.png")]
 async fn favicon_png<'a>(
     state: &State<RocketState>,
+    host: &rocket::http::uri::Host<'_>,
 ) -> Result<CacheResponse<(ContentType, NamedFile)>, Status> {
     let mut conn = state.pool.get().unwrap();
-    let configuration = get_server_configuration_proto(&mut conn).unwrap();
+    // A subdomain has its own logo (or none) -- never the parent server's.
+    let configuration = crate::web::subdomain_web::request_configuration(&mut conn, host);
     let logo = configuration
         .server_info
         .unwrap_or(ServerInfo {

@@ -25,6 +25,7 @@ module UI.CustomNav exposing
     , resolvedTitle
     , selectableHomeTargetKinds
     , selectableTargetKinds
+    , subdomainTargetKinds
     , targetKind
     , targetKindFromText
     , targetKindText
@@ -615,6 +616,15 @@ predefined tabs, plus Custom Post and Profile. Mirrors `SettingsTab.allowedDefau
 selectableTargetKinds : List TargetKind
 selectableTargetKinds =
     [ KindTab EVENTSTAB, KindTab POSTSTAB, KindTab VIDEOTAB, KindTab AUDIOTAB, KindTab IMAGESTAB, KindTab MEDIATAB, KindTab PEOPLETAB, KindTab ABOUTTAB, KindTab MARKETTAB, KindPost, KindProfile ]
+
+
+{-| What a Rellm Subdomain's "type of tab" `<select>` offers: the pages a one-user site has (no People or Market --
+they are switched off there -- and no Profile, since About *is* the owner's profile) plus Custom Post (one of the owner's
+own; the backend refuses anyone else's, `SubdomainSettings.custom_tabs`).
+-}
+subdomainTargetKinds : List TargetKind
+subdomainTargetKinds =
+    [ KindTab EVENTSTAB, KindTab POSTSTAB, KindTab VIDEOTAB, KindTab AUDIOTAB, KindTab IMAGESTAB, KindTab MEDIATAB, KindTab ABOUTTAB, KindPost ]
 
 
 targetKindFromText : String -> Maybe TargetKind

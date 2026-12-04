@@ -162,7 +162,9 @@ opened); `NewReply post` creates a brand new reply to `post` (via `CreatePost`,
 `reply_to_post_id = post.id`), copying `post`'s own `visibility` for the new
 reply; `UserBio user` overwrites `user`'s own `bio` (via `Users.updateUser`,
 which does the same re-fetch-then-overwrite dance as `PostContent`).
-`ServerDescription`/`ServerPrivacyPolicy`/`ServerMediaPolicy server` overwrite
+`SubdomainDescription server` overwrites a Rellm Subdomain's own `site_description` (via
+`SaveSubdomainSettings`, only for the subdomain's owner); `SubdomainPrivacyPolicy`/`SubdomainMediaPolicy server` do the same for
+its own `site_privacy_policy`/`site_media_policy` (shown after the server's). `ServerDescription`/`ServerPrivacyPolicy`/`ServerMediaPolicy server` overwrite
 just that one field of `server`'s `ServerInfo` (via `ConfigureServer`,
 re-fetching the server's configuration fresh first -- see `saveTask` --
 same reasoning as `PostContent`, and the same pattern
@@ -194,6 +196,13 @@ type TargetType
     | NewPostContent { content : String, accountId : Maybe String }
     | UserBio User
     | ServerDescription RellmServer
+      -- A Rellm Subdomain's description (`SubdomainSettings.site_description`): saved by its owner through
+      -- `SaveSubdomainSettings`, not by an admin through `ConfigureServer`.
+    | SubdomainDescription RellmServer
+      -- A Rellm Subdomain's own privacy / media policy (`site_privacy_policy` / `site_media_policy`) -- the *stored*
+      -- text, not the virtual `ServerInfo`'s, which is the server's followed by the site's.
+    | SubdomainPrivacyPolicy RellmServer
+    | SubdomainMediaPolicy RellmServer
     | ServerPrivacyPolicy RellmServer
     | ServerMediaPolicy RellmServer
     | SendNewMessage (List Author)
@@ -1049,6 +1058,15 @@ initialContent target host =
         ServerDescription server ->
             Maybe.withDefault "" (RellmServers.rellmServerInfoOf server).description
 
+        SubdomainDescription server ->
+            Maybe.withDefault "" (RellmServers.rellmServerInfoOf server).description
+
+        SubdomainPrivacyPolicy server ->
+            (RellmServers.configurationOf server).subdomainSettings |> Maybe.andThen .sitePrivacyPolicy |> Maybe.withDefault ""
+
+        SubdomainMediaPolicy server ->
+            (RellmServers.configurationOf server).subdomainSettings |> Maybe.andThen .siteMediaPolicy |> Maybe.withDefault ""
+
         ServerPrivacyPolicy server ->
             Maybe.withDefault "" (RellmServers.rellmServerInfoOf server).privacyPolicy
 
@@ -1200,6 +1218,15 @@ resolve accountsPanelModel target host =
 
                                 else
                                     Err "You must be an admin to edit this."
+
+                            SubdomainDescription subdomainServer ->
+                                ownerOnly subdomainServer account server
+
+                            SubdomainPrivacyPolicy subdomainServer ->
+                                ownerOnly subdomainServer account server
+
+                            SubdomainMediaPolicy subdomainServer ->
+                                ownerOnly subdomainServer account server
 
                             ServerPrivacyPolicy _ ->
                                 if RellmAccounts.isAdmin account then
@@ -1442,6 +1469,16 @@ saveTask accountsPanelModel maybeAccountServer target visibility content =
         ServerDescription server ->
             saveServerInfoField accountsPanelModel maybeAccountServer server (\info -> { info | description = Just content })
 
+        SubdomainDescription server ->
+            -- A blank description clears the owner's own and falls back to their bio (`SubdomainSettings.site_description`).
+            saveSubdomainSite server accountsPanelModel maybeAccountServer (\settings -> { settings | siteDescription = Just content })
+
+        SubdomainPrivacyPolicy server ->
+            saveSubdomainSite server accountsPanelModel maybeAccountServer (\settings -> { settings | sitePrivacyPolicy = Just content })
+
+        SubdomainMediaPolicy server ->
+            saveSubdomainSite server accountsPanelModel maybeAccountServer (\settings -> { settings | siteMediaPolicy = Just content })
+
         ServerPrivacyPolicy server ->
             saveServerInfoField accountsPanelModel maybeAccountServer server (\info -> { info | privacyPolicy = Just content })
 
@@ -1507,6 +1544,36 @@ sendMessageTask accountsPanelModel maybeAccountServer recipientUserIds subject b
                 |> Task.map (\message -> ( server.frontendHost, message ))
         )
         |> Task.map (\( maybeAccountsPanelMsg, ( host, message ) ) -> ( maybeAccountsPanelMsg, host, message ))
+
+
+{-| Shared by the three `Subdomain*` targets: `SaveSubdomainSettings` of one change to the owner's settings (a blank text
+clears it), then the subdomain's fresh `ServerConfiguration` for `GotServerConfigSaveResult`.
+-}
+saveSubdomainSite :
+    RellmServer
+    -> AccountsPanel.Model
+    -> AccountsPanel.MaybeAccountServer
+    -> (Proto.Rellm.SubdomainSettings -> Proto.Rellm.SubdomainSettings)
+    -> Task.Task Grpc.Error (Maybe AccountsPanel.Msg)
+saveSubdomainSite server accountsPanelModel maybeAccountServer change =
+    AccountsPanel.updateSubdomainSettings accountsPanelModel maybeAccountServer change
+        |> Task.map (\( _, newConfig ) -> Just (AccountsPanel.GotServerConfigSaveResult server.frontendHost newConfig))
+
+
+{-| Only the owner of the Rellm Subdomain `subdomainServer` may edit its site text (`SaveSubdomainSettings` is the caller's
+own subdomain only).
+-}
+ownerOnly : RellmServer -> RellmAccount -> RellmServer -> Result String Resolved
+ownerOnly subdomainServer account server =
+    if
+        (RellmServers.configurationOf subdomainServer).subdomainSettings
+            |> Maybe.map (\settings -> settings.subdomainOf == account.userId)
+            |> Maybe.withDefault False
+    then
+        Ok { server = server, account = account }
+
+    else
+        Err "Only the site's owner can edit this."
 
 
 {-| Shared by `ServerDescription`/`ServerPrivacyPolicy`/`ServerMediaPolicy` --

@@ -8,81 +8,90 @@ use tonic::{Code, Status};
 // use crate::conversions::*;
 use crate::protos::*;
 
+/// The structural rules for a `CustomNavigationTabSet`, shared by `ConfigureServer` (`ServerConfiguration.custom_tabs`)
+/// and `SaveSubdomainSettings` (`SubdomainSettings.custom_tabs`): the home page's target, distinct tab paths and
+/// built-in targets, valid paths, and the reserved paths only pointing at their own tab. What only one of the two
+/// allows (a subdomain has no People/Market tab) is checked by the caller.
+pub fn validate_custom_tab_set(custom_tabs: &CustomNavigationTabSet) -> Result<(), Status> {
+    // `CustomHomePage`'s own proto doc restricts `target` to only `HOME_TAB` (i.e.
+    // unset/default), `EVENTS_TAB`, `POSTS_TAB`, or a `post_id` -- its `oneof` doesn't even
+    // have a `PEOPLE_TAB`/`ABOUT_TAB`/`is_profile` branch to construct in the first place
+    // (see `CustomHomePage.target`), so only `tab` needs narrowing here. The Elm admin editor
+    // (`CustomTabsConfiguration.applyCustomTabs`/`UI.CustomNav.toProtoHome`, gated on
+    // `UI.CustomNav.selectableHomeTargetKinds`) never constructs anything else, so this only
+    // ever actually fires for a hand-edited/future-versioned config.
+    if let Some(home) = custom_tabs.home.as_ref() {
+        let home_target_ok = match home.target.as_ref() {
+            None => true,
+            Some(custom_home_page::Target::Tab(tab)) => {
+                *tab == NavigationTab::HomeTab as i32
+                    || *tab == NavigationTab::EventsTab as i32
+                    || *tab == NavigationTab::PostsTab as i32
+            }
+            Some(custom_home_page::Target::PostId(_)) => true,
+        };
+        if !home_target_ok {
+            return Err(Status::new(
+                Code::InvalidArgument,
+                "home_target_must_be_home_events_posts_tab_or_post_id",
+            ));
+        }
+    }
+
+    let mut seen_paths = HashSet::new();
+    // Each built-in page (Posts, Events, Media, ...) may back at most one custom tab.
+    let mut seen_tab_targets = HashSet::new();
+    for tab in &custom_tabs.tabs {
+        let is_profile_tab = matches!(
+            tab.target.as_ref(),
+            Some(custom_navigation_tab::Target::IsProfile(_))
+        );
+        super::validate_custom_tab_path(&tab.path, is_profile_tab)?;
+        if !seen_paths.insert(tab.path.as_str()) {
+            return Err(Status::new(
+                Code::InvalidArgument,
+                "custom_tab_paths_must_be_distinct",
+            ));
+        }
+
+        if let Some(custom_navigation_tab::Target::Tab(builtin)) = tab.target.as_ref() {
+            if !seen_tab_targets.insert(*builtin) {
+                return Err(Status::new(
+                    Code::InvalidArgument,
+                    "custom_tab_targets_must_be_distinct",
+                ));
+            }
+        }
+
+        // "events", "posts", "people", "about", and "market" are reserved as top-level paths
+        // (see `RESERVED_PATHS`/`CUSTOM_TAB_RESERVED_PATHS`), but still permitted as custom
+        // tab paths since they're the predefined tabs' own paths. Make sure they're only ever
+        // used to point to their matching `NavigationTab`, not remapped to a different tab
+        // or a Post.
+        let required_tab = match tab.path.as_str() {
+            "events" => Some((NavigationTab::EventsTab, "events_path_must_point_to_events_tab")),
+            "posts" => Some((NavigationTab::PostsTab, "posts_path_must_point_to_posts_tab")),
+            "people" => Some((NavigationTab::PeopleTab, "people_path_must_point_to_people_tab")),
+            "about" => Some((NavigationTab::AboutTab, "about_path_must_point_to_about_tab")),
+            "market" => Some((NavigationTab::MarketTab, "market_path_must_point_to_market_tab")),
+            "media" => Some((NavigationTab::MediaTab, "media_path_must_point_to_media_tab")),
+            "video" | "videos" => Some((NavigationTab::VideoTab, "video_path_must_point_to_video_tab")),
+            "audio" => Some((NavigationTab::AudioTab, "audio_path_must_point_to_audio_tab")),
+            "images" => Some((NavigationTab::ImagesTab, "images_path_must_point_to_images_tab")),
+            _ => None,
+        };
+        if let Some((required_tab, error_message)) = required_tab {
+            if tab.target != Some(custom_navigation_tab::Target::Tab(required_tab as i32)) {
+                return Err(Status::new(Code::InvalidArgument, error_message));
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn validate_configuration(config: &ServerConfiguration) -> Result<(), Status> {
     if let Some(custom_tabs) = config.custom_tabs.as_ref() {
-        // `CustomHomePage`'s own proto doc restricts `target` to only `HOME_TAB` (i.e.
-        // unset/default), `EVENTS_TAB`, `POSTS_TAB`, or a `post_id` -- its `oneof` doesn't even
-        // have a `PEOPLE_TAB`/`ABOUT_TAB`/`is_profile` branch to construct in the first place
-        // (see `CustomHomePage.target`), so only `tab` needs narrowing here. The Elm admin editor
-        // (`CustomTabsConfiguration.applyCustomTabs`/`UI.CustomNav.toProtoHome`, gated on
-        // `UI.CustomNav.selectableHomeTargetKinds`) never constructs anything else, so this only
-        // ever actually fires for a hand-edited/future-versioned config.
-        if let Some(home) = custom_tabs.home.as_ref() {
-            let home_target_ok = match home.target.as_ref() {
-                None => true,
-                Some(custom_home_page::Target::Tab(tab)) => {
-                    *tab == NavigationTab::HomeTab as i32
-                        || *tab == NavigationTab::EventsTab as i32
-                        || *tab == NavigationTab::PostsTab as i32
-                }
-                Some(custom_home_page::Target::PostId(_)) => true,
-            };
-            if !home_target_ok {
-                return Err(Status::new(
-                    Code::InvalidArgument,
-                    "home_target_must_be_home_events_posts_tab_or_post_id",
-                ));
-            }
-        }
-
-        let mut seen_paths = HashSet::new();
-        // Each built-in page (Posts, Events, Media, ...) may back at most one custom tab.
-        let mut seen_tab_targets = HashSet::new();
-        for tab in &custom_tabs.tabs {
-            let is_profile_tab = matches!(
-                tab.target.as_ref(),
-                Some(custom_navigation_tab::Target::IsProfile(_))
-            );
-            super::validate_custom_tab_path(&tab.path, is_profile_tab)?;
-            if !seen_paths.insert(tab.path.as_str()) {
-                return Err(Status::new(
-                    Code::InvalidArgument,
-                    "custom_tab_paths_must_be_distinct",
-                ));
-            }
-
-            if let Some(custom_navigation_tab::Target::Tab(builtin)) = tab.target.as_ref() {
-                if !seen_tab_targets.insert(*builtin) {
-                    return Err(Status::new(
-                        Code::InvalidArgument,
-                        "custom_tab_targets_must_be_distinct",
-                    ));
-                }
-            }
-
-            // "events", "posts", "people", "about", and "market" are reserved as top-level paths
-            // (see `RESERVED_PATHS`/`CUSTOM_TAB_RESERVED_PATHS`), but still permitted as custom
-            // tab paths since they're the predefined tabs' own paths. Make sure they're only ever
-            // used to point to their matching `NavigationTab`, not remapped to a different tab
-            // or a Post.
-            let required_tab = match tab.path.as_str() {
-                "events" => Some((NavigationTab::EventsTab, "events_path_must_point_to_events_tab")),
-                "posts" => Some((NavigationTab::PostsTab, "posts_path_must_point_to_posts_tab")),
-                "people" => Some((NavigationTab::PeopleTab, "people_path_must_point_to_people_tab")),
-                "about" => Some((NavigationTab::AboutTab, "about_path_must_point_to_about_tab")),
-                "market" => Some((NavigationTab::MarketTab, "market_path_must_point_to_market_tab")),
-                "media" => Some((NavigationTab::MediaTab, "media_path_must_point_to_media_tab")),
-                "video" | "videos" => Some((NavigationTab::VideoTab, "video_path_must_point_to_video_tab")),
-                "audio" => Some((NavigationTab::AudioTab, "audio_path_must_point_to_audio_tab")),
-                "images" => Some((NavigationTab::ImagesTab, "images_path_must_point_to_images_tab")),
-                _ => None,
-            };
-            if let Some((required_tab, error_message)) = required_tab {
-                if tab.target != Some(custom_navigation_tab::Target::Tab(required_tab as i32)) {
-                    return Err(Status::new(Code::InvalidArgument, error_message));
-                }
-            }
-        }
+        validate_custom_tab_set(custom_tabs)?;
     }
 
     if config.people_settings.as_ref().unwrap().default_visibility

@@ -65,6 +65,7 @@ type Msg
     | ColorSaveClicked ServerColorField
     | GotColorSaveResult ServerColorField (Result Grpc.Error ( Maybe AccountsPanel.Msg, ServerConfiguration ))
     | SwapColorsClicked
+    | ClearColorsClicked
     | GotSwapColorsResult (Result Grpc.Error ( Maybe AccountsPanel.Msg, ServerConfiguration ))
     | ColorMetaExpandedToggled
       -- The "Enable Countabilibar" switch, carrying whether it's now on (the stored setting is the
@@ -199,10 +200,10 @@ update shared targetHost maybeServer msg model =
             ( { model | logoEdit = Nothing }, Effect.fromShared (Shared.MyMediaPanelMsg MyMediaPanel.CloseClicked) )
 
         LogoSaveClicked ->
-            case ( model.logoEdit, Common.adminAccountFor shared targetHost ) of
+            case ( model.logoEdit, Common.siteEditorAccountFor shared targetHost ) of
                 ( Just edit, Just account ) ->
                     ( { model | logoEdit = Just { edit | status = AccountsPanel.Submitting } }
-                    , AccountsPanel.updateServerConfig shared.accounts ( Just account.userId, targetHost ) (applyLogoChoice edit.choice)
+                    , Common.saveSiteConfig shared targetHost account (applyLogoChoice edit.choice)
                         |> Task.attempt GotLogoSaveResult
                         |> Effect.fromCmd
                     )
@@ -246,10 +247,10 @@ update shared targetHost maybeServer msg model =
             ( setColorEditFor field Nothing model, Effect.none )
 
         ColorSaveClicked field ->
-            case ( colorEditFor field model, Common.adminAccountFor shared targetHost ) of
+            case ( colorEditFor field model, Common.siteEditorAccountFor shared targetHost ) of
                 ( Just edit, Just account ) ->
                     ( setColorEditFor field (Just { edit | status = AccountsPanel.Submitting }) model
-                    , AccountsPanel.updateServerConfig shared.accounts ( Just account.userId, targetHost ) (applyColorFor field (ServerTheme.argbFromHex edit.pending))
+                    , Common.saveSiteConfig shared targetHost account (applyColorFor field (ServerTheme.argbFromHex edit.pending))
                         |> Task.attempt (GotColorSaveResult field)
                         |> Effect.fromCmd
                     )
@@ -273,10 +274,23 @@ update shared targetHost maybeServer msg model =
             )
 
         SwapColorsClicked ->
-            case Common.adminAccountFor shared targetHost of
+            case Common.siteEditorAccountFor shared targetHost of
                 Just account ->
                     ( { model | swapStatus = AccountsPanel.Submitting }
-                    , AccountsPanel.updateServerConfig shared.accounts ( Just account.userId, targetHost ) swapColors
+                    , Common.saveSiteConfig shared targetHost account swapColors
+                        |> Task.attempt GotSwapColorsResult
+                        |> Effect.fromCmd
+                    )
+
+                Nothing ->
+                    ( model, Effect.none )
+
+        -- A Rellm Subdomain only: back to no colors at all (the parent's never show on a subdomain).
+        ClearColorsClicked ->
+            case Common.siteEditorAccountFor shared targetHost of
+                Just account ->
+                    ( { model | swapStatus = AccountsPanel.Submitting }
+                    , Common.saveSiteConfig shared targetHost account clearColors
                         |> Task.attempt GotSwapColorsResult
                         |> Effect.fromCmd
                     )
@@ -299,10 +313,10 @@ update shared targetHost maybeServer msg model =
             ( { model | colorMetaExpanded = not model.colorMetaExpanded }, Effect.none )
 
         CountabilibarEnabledToggled enabled ->
-            case Common.adminAccountFor shared targetHost of
+            case Common.siteEditorAccountFor shared targetHost of
                 Just account ->
                     ( { model | countabilibarStatus = AccountsPanel.Submitting }
-                    , AccountsPanel.updateServerConfig shared.accounts ( Just account.userId, targetHost ) (setCountabilibarEnabled enabled)
+                    , Common.saveSiteConfig shared targetHost account (setCountabilibarEnabled (Common.subdomainSettingsFor shared targetHost /= Nothing) enabled)
                         |> Task.attempt GotCountabilibarSaveResult
                         |> Effect.fromCmd
                     )
@@ -434,11 +448,13 @@ applyColorFor field argb config =
 
 
 {-| `CountabilibarEnabledToggled`'s transform: sets `serverInfo.disable_countabilibar` (the inverse of
-`enabled`) on the freshly re-fetched config, leaving everything else untouched. "Enabled" is stored as
-unset rather than `Just False`, so a server that never touches this keeps a config without it.
+`enabled`) on the freshly re-fetched config, leaving everything else untouched. On a server, "enabled" is stored as
+unset rather than `Just False`, so a server that never touches this keeps a config without it. A Rellm Subdomain
+(`isSubdomain`) always stores an explicit answer -- unset there means "keep what is stored" (and, before the owner ever
+answers, "follow the server") -- which is what lets it show the Countabilibar the server hides.
 -}
-setCountabilibarEnabled : Bool -> ServerConfiguration -> ServerConfiguration
-setCountabilibarEnabled enabled config =
+setCountabilibarEnabled : Bool -> Bool -> ServerConfiguration -> ServerConfiguration
+setCountabilibarEnabled isSubdomain enabled config =
     let
         info : Proto.Rellm.ServerInfo
         info =
@@ -449,13 +465,26 @@ setCountabilibarEnabled enabled config =
             Just
                 { info
                     | disableCountabilibar =
-                        if enabled then
+                        if enabled && not isSubdomain then
                             Nothing
 
                         else
-                            Just True
+                            Just (not enabled)
                 }
     }
+
+
+{-| `ClearColorsClicked`'s transform: a `ServerColors` with no color in it, which is how `SaveSubdomainSettings` is asked to
+forget the site's colors (an unset one would keep them).
+-}
+clearColors : ServerConfiguration -> ServerConfiguration
+clearColors config =
+    let
+        info : Proto.Rellm.ServerInfo
+        info =
+            Maybe.withDefault defaultServerInfo config.serverInfo
+    in
+    { config | serverInfo = Just { info | colors = Just defaultServerColors } }
 
 
 {-| `SwapColorsClicked`'s transform: exchanges `colors.primary` and `colors.navigation` on the freshly
@@ -511,14 +540,41 @@ view shared server maybeAdminAccount model =
         serverView shared server maybeAdminAccount model
 
 
-{-| A Rellm Subdomain's theme *is* its custom CSS -- the logo, colors, tabs and Web UI are the parent server's (and
-the user's own name/bio), so none of those editors apply. Only the subdomain's owner can edit the CSS (saved via
-`SaveSubdomainSettings`, see `CustomCssConfiguration`'s `SaveClicked`); everyone else gets the usual demo.
+{-| A Rellm Subdomain's theme is its own image (the favicon, manifest icon and link-preview image), Primary/Navigation
+colors, navigation tabs, Countabilibar switch and custom CSS -- the parent's image and colors never show on a subdomain,
+and the Default Web UI is the server's (the site's name, description and policies are on the About tab). Only the
+subdomain's owner can edit them (saved via `SaveSubdomainSettings`, see `Common.saveSiteConfig` and
+`CustomCssConfiguration`'s `SaveClicked`); everyone else sees them and gets the usual CSS demo.
 -}
 subdomainView : Shared.Model -> RellmServer -> Model -> Html Msg
 subdomainView shared server model =
+    let
+        owner : Maybe RellmAccount
+        owner =
+            Common.siteEditorAccountFor shared server.frontendHost
+
+        info : Proto.Rellm.ServerInfo
+        info =
+            RellmServers.rellmServerInfoOf server
+    in
     div [ class "server-details-tab-content server-details-theme" ]
-        [ Html.map CustomCssConfigurationMsg
+        [ logoEditorView "Site Image" owner model.logoEdit server (info.logo |> Maybe.andThen .squareMediaId)
+        , case owner of
+            Just _ ->
+                p [ class "server-details-policy-unset" ]
+                    [ text "Shown as the site's icon and in link previews. It must be a public PNG, JPEG, WebP or GIF image (not an SVG): an image that isn't shared with everyone can't be used here." ]
+
+            Nothing ->
+                text ""
+        , colorEditorRow PrimaryColor "Primary Color" owner model.primaryColorEdit (info.colors |> Maybe.andThen .primary)
+        , swapColorsRow owner model
+        , colorEditorRow NavigationColor "Navigation Color" owner model.navigationColorEdit (info.colors |> Maybe.andThen .navigation)
+        , accentColorPreviewRow model info
+        , clearColorsRow owner model info
+        , Html.map CustomTabsConfigurationMsg
+            (CustomTabsConfiguration.view server owner model.customTabsConfig)
+        , countabilibarRow owner model info
+        , Html.map CustomCssConfigurationMsg
             (CustomCssConfiguration.view (server.frontendHost == shared.accounts.mainFrontendHost)
                 server
                 (Common.subdomainOwnerAccountFor shared server.frontendHost)
@@ -543,7 +599,7 @@ serverView shared server maybeAdminAccount model =
             config.serverInfo |> Maybe.andThen .webUserInterface |> Maybe.withDefault FLUTTERWEB
     in
     div [ class "server-details-tab-content server-details-theme" ]
-        [ logoEditorView maybeAdminAccount model.logoEdit server (info.logo |> Maybe.andThen .squareMediaId)
+        [ logoEditorView "Server Image" maybeAdminAccount model.logoEdit server (info.logo |> Maybe.andThen .squareMediaId)
         , colorEditorRow PrimaryColor "Primary Color" maybeAdminAccount model.primaryColorEdit (info.colors |> Maybe.andThen .primary)
         , swapColorsRow maybeAdminAccount model
         , colorEditorRow NavigationColor "Navigation Color" maybeAdminAccount model.navigationColorEdit (info.colors |> Maybe.andThen .navigation)
@@ -667,6 +723,27 @@ swapColorsRow maybeAdminAccount model =
                     ]
                     [ text "⇅ Swap" ]
                 , Common.editErrorView model.swapStatus
+                ]
+
+        _ ->
+            text ""
+
+
+{-| A Rellm Subdomain's "Remove Colors" button: shown to the owner while the site has any color of its own and none is
+mid-edit. Shares `swapStatus` (and its error line) with the swap button -- both are one-tap saves of the colors.
+-}
+clearColorsRow : Maybe RellmAccount -> Model -> Proto.Rellm.ServerInfo -> Html Msg
+clearColorsRow maybeOwner model info =
+    case ( maybeOwner, ( model.primaryColorEdit, model.navigationColorEdit ), info.colors ) of
+        ( Just _, ( Nothing, Nothing ), Just _ ) ->
+            div [ class "server-details-color-row", style "justify-content" "flex-end" ]
+                [ Html.button
+                    [ class "server-details-rename-cancel"
+                    , type_ "button"
+                    , onClick ClearColorsClicked
+                    , disabled (model.swapStatus == AccountsPanel.Submitting)
+                    ]
+                    [ text "Remove Colors" ]
                 ]
 
         _ ->
@@ -840,10 +917,10 @@ The image itself previews `edit.choice` (see `logoPreviewUrl`) rather than `curr
 once editing's started, mirroring `Components.Pages.UserProfilePage.avatarPreviewUrl`'s own
 "preview the pending choice, not the saved value" behavior.
 -}
-logoEditorView : Maybe RellmAccount -> Maybe LogoEdit -> RellmServer -> Maybe String -> Html Msg
-logoEditorView maybeAdminAccount maybeEdit server currentSquareMediaId =
+logoEditorView : String -> Maybe RellmAccount -> Maybe LogoEdit -> RellmServer -> Maybe String -> Html Msg
+logoEditorView heading maybeAdminAccount maybeEdit server currentSquareMediaId =
     div [ class "server-details-logo" ]
-        [ h3 [] [ text "Server Image" ]
+        [ h3 [] [ text heading ]
         , case maybeEdit of
             Just edit ->
                 div [ class "server-details-logo-edit" ]
@@ -852,7 +929,7 @@ logoEditorView maybeAdminAccount maybeEdit server currentSquareMediaId =
                             img [ class "server-details-logo-image", src url ] []
 
                         Nothing ->
-                            p [ class "server-details-policy-unset" ] [ text "No server image set." ]
+                            p [ class "server-details-policy-unset" ] [ text ("No " ++ String.toLower heading ++ " set.") ]
                     , div [ class "server-details-logo-edit-actions" ]
                         [ Html.button
                             [ class "server-details-rename-button", Html.Events.onClick LogoEditClicked, disabled (edit.status == AccountsPanel.Submitting) ]
@@ -875,7 +952,7 @@ logoEditorView maybeAdminAccount maybeEdit server currentSquareMediaId =
                             img [ class "server-details-logo-image", src url ] []
 
                         Nothing ->
-                            p [] [ text "No server image set." ]
+                            p [] [ text ("No " ++ String.toLower heading ++ " set.") ]
                     , case maybeAdminAccount of
                         Just _ ->
                             Html.button [ class "server-details-rename-button", Html.Events.onClick LogoEditClicked ] [ text "Edit" ]

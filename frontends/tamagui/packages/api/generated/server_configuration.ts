@@ -928,8 +928,123 @@ export interface SubdomainSettings {
    * a domain held by a user whose subdomain is no longer enabled is free for another to take.
    * On `SaveSubdomainSettings`: unset keeps the stored value, an empty string clears it. Unset in a
    * `GetServerConfiguration` reply when there is none.
+   *
+   * **The domain must be proven to be the owner's** before it serves anything: a newly set domain is *pending* (stored, shown
+   * to its owner in `User.subdomain`, but not resolved, and not the virtual `ExternalCDNConfig.frontend_host`) until the
+   * owner publishes the DNS `TXT` record `custom_frontend_host_challenge` describes (at `_rellm-challenge.<the domain>`) and the server sees it. The server looks
+   * whenever `SaveSubdomainSettings` is sent the *same* `custom_frontend_host` the user already has while it is still
+   * pending (there is no other "verify" call), and a response that now has `custom_frontend_host_verified` is the
+   * answer. A pending domain does not keep anyone else from claiming it (the new claim replaces it); a verified one
+   * does, while its owner's subdomain is enabled (`frontend_host_taken`). In a `GetServerConfiguration` reply
+   * (everyone's view) `custom_frontend_host` is only ever set when verified.
    */
-  customFrontendHost?: string | undefined;
+  customFrontendHost?:
+    | string
+    | undefined;
+  /**
+   * The site's own name, shown in place of the owner's display name (their real name, else their username) in the
+   * nav, the About tab, the browser title, link previews and the web app manifest (`ServerInfo.name` of the virtual
+   * `ServerConfiguration`). Public by the owner's own choice, so it is shown even when their profile isn't.
+   * Trimmed, at most 100 characters, no control characters. Here -- in `User.subdomain`, `GetServerConfiguration`'s
+   * `subdomain_settings` -- it is the *stored override*: unset when the owner never set one, in which case the
+   * virtual `ServerInfo.name` is the owner's display name. On `SaveSubdomainSettings`: unset keeps the stored value, an
+   * empty string clears it (back to the owner's display name).
+   */
+  siteName?:
+    | string
+    | undefined;
+  /**
+   * The site's short name (`ServerInfo.short_name` of the virtual `ServerConfiguration`): the web app manifest's
+   * `short_name`, and what link previews call the site. Defaults to the owner's username. Trimmed, at most 30
+   * characters, no control characters. Same unset / empty-string rules as `site_name`.
+   */
+  siteShortName?:
+    | string
+    | undefined;
+  /**
+   * The site's description, Markdown (`ServerInfo.description` of the virtual `ServerConfiguration`): shown on the
+   * About tab, in link previews and in the web app manifest. Defaults to the owner's bio -- which is only shown when
+   * their profile is visible to the reader; an explicit description is always shown. At most 10,000 characters. Same
+   * unset / empty-string rules as `site_name`.
+   */
+  siteDescription?:
+    | string
+    | undefined;
+  /**
+   * The site's own navigation: which tabs it shows (and where), what its home page is, and how the tabs are laid
+   * out -- the subdomain's counterpart of `ServerConfiguration.custom_tabs`, with the same validation (distinct paths,
+   * reserved paths only for their own tab, ...) plus what a one-user site allows:
+   *  * tab targets are limited to the pages a subdomain has -- `EVENTS_TAB`, `POSTS_TAB`, `MEDIA_TAB`, `VIDEO_TAB`,
+   *    `AUDIO_TAB`, `IMAGES_TAB`, `ABOUT_TAB` -- or a `post_id`; never People/Market/Home, nor `is_profile` (the About
+   *    tab is the owner's profile);
+   *  * every `post_id` (a tab's, the home page's, and the home page's `pinned_post_ids`) must be a post the owner wrote
+   *    (`subdomain_tab_post_not_owned`, `subdomain_tab_post_not_found`);
+   *  * every `icon_media_id` must be an existing `GLOBAL_PUBLIC` media item (anything less would not load for the site's
+   *    visitors), like a stylesheet's `media_ids`;
+   *  * at most 12 tabs, titles at most 40 characters.
+   * Here it is the stored value -- unset when the owner never customized the navigation, in which case the virtual
+   * `ServerConfiguration.custom_tabs` is the default subdomain tab set (Events, Posts, Media, Video, Audio, About).
+   * On `SaveSubdomainSettings`: unset keeps the stored value; a set with no `home`, no `tabs` and the default
+   * `tab_style` resets the navigation to the default; `tabs` left empty with a `home` or `tab_style` customizes only
+   * those, keeping the default tabs.
+   */
+  customTabs?:
+    | CustomNavigationTabSet
+    | undefined;
+  /**
+   * The site's own logo (`ServerInfo.logo` of the virtual `ServerConfiguration`): the square one is the site's favicon
+   * (`/favicon.ico`, `/favicon.png`), the web app manifest's icon and its link previews' `og:image`; the wide ones are
+   * the nav's wordmark where a frontend has one. Every media id must be an existing `GLOBAL_PUBLIC` media item
+   * (`subdomain_logo_media_not_found`, `subdomain_logo_media_must_be_global_public`). The parent server's logo is never
+   * shown on a subdomain: with none set here the site has the generic Rellm favicon and no preview image.
+   * On `SaveSubdomainSettings`: unset keeps the stored logo; a `ServerLogo` with no media id at all clears it.
+   */
+  siteLogo?:
+    | ServerLogo
+    | undefined;
+  /**
+   * The site's colors (`ServerInfo.colors` of the virtual `ServerConfiguration`): `primary` also becomes the web app
+   * manifest's theme/background color and the `--primary-color` of `/custom_css.css`, `navigation` the nav's. Each is an
+   * ARGB `uint32` like the server's own. The parent's colors are never shown on a subdomain. On
+   * `SaveSubdomainSettings`: unset keeps the stored colors; a `ServerColors` with no color at all clears them.
+   */
+  siteColors?:
+    | ServerColors
+    | undefined;
+  /**
+   * The site's own privacy policy (Markdown). It does not replace the server's -- accounts live on the server and are
+   * governed by its policy -- but is shown after it, under a rule, in the virtual `ServerInfo.privacy_policy` (so on the
+   * About tab and during account creation). At most 20,000 characters. Same unset / empty-string rules as `site_name`.
+   */
+  sitePrivacyPolicy?:
+    | string
+    | undefined;
+  /** The site's own media policy: like `site_privacy_policy`, appended to the server's `ServerInfo.media_policy`. */
+  siteMediaPolicy?:
+    | string
+    | undefined;
+  /**
+   * Overrides `ServerInfo.disable_countabilibar` for this site: `true` hides the Countabilibar, `false` shows it even if
+   * the server hides it. Unset in a stored value = follow the server. On `SaveSubdomainSettings`: unset keeps the
+   * stored value (there is no way back to "follow the server" -- send the server's own value instead).
+   */
+  disableCountabilibar?:
+    | boolean
+    | undefined;
+  /**
+   * Whether `custom_frontend_host` has been proven to be the owner's (see there). Unset when there is no custom domain, and
+   * in `GetServerConfiguration` replies (where a domain is only listed once verified).
+   */
+  customFrontendHostVerified?:
+    | boolean
+    | undefined;
+  /**
+   * While `custom_frontend_host` is pending: the value of the DNS `TXT` record to publish at
+   * `_rellm-challenge.<custom_frontend_host>` to prove it -- `rellm-site-verification=<random token>`. The token is
+   * specific to this claim (a new claim, even of the same domain, has a new one). Unset once verified, when there is no
+   * custom domain, and in `GetServerConfiguration` replies.
+   */
+  customFrontendHostChallenge?: string | undefined;
 }
 
 /**
@@ -2785,6 +2900,17 @@ function createBaseSubdomainSettings(): SubdomainSettings {
     shareContentFromFriends: false,
     customCssConfiguration: undefined,
     customFrontendHost: undefined,
+    siteName: undefined,
+    siteShortName: undefined,
+    siteDescription: undefined,
+    customTabs: undefined,
+    siteLogo: undefined,
+    siteColors: undefined,
+    sitePrivacyPolicy: undefined,
+    siteMediaPolicy: undefined,
+    disableCountabilibar: undefined,
+    customFrontendHostVerified: undefined,
+    customFrontendHostChallenge: undefined,
   };
 }
 
@@ -2810,6 +2936,39 @@ export const SubdomainSettings: MessageFns<SubdomainSettings> = {
     }
     if (message.customFrontendHost !== undefined) {
       writer.uint32(58).string(message.customFrontendHost);
+    }
+    if (message.siteName !== undefined) {
+      writer.uint32(66).string(message.siteName);
+    }
+    if (message.siteShortName !== undefined) {
+      writer.uint32(74).string(message.siteShortName);
+    }
+    if (message.siteDescription !== undefined) {
+      writer.uint32(82).string(message.siteDescription);
+    }
+    if (message.customTabs !== undefined) {
+      CustomNavigationTabSet.encode(message.customTabs, writer.uint32(90).fork()).join();
+    }
+    if (message.siteLogo !== undefined) {
+      ServerLogo.encode(message.siteLogo, writer.uint32(98).fork()).join();
+    }
+    if (message.siteColors !== undefined) {
+      ServerColors.encode(message.siteColors, writer.uint32(106).fork()).join();
+    }
+    if (message.sitePrivacyPolicy !== undefined) {
+      writer.uint32(114).string(message.sitePrivacyPolicy);
+    }
+    if (message.siteMediaPolicy !== undefined) {
+      writer.uint32(122).string(message.siteMediaPolicy);
+    }
+    if (message.disableCountabilibar !== undefined) {
+      writer.uint32(128).bool(message.disableCountabilibar);
+    }
+    if (message.customFrontendHostVerified !== undefined) {
+      writer.uint32(136).bool(message.customFrontendHostVerified);
+    }
+    if (message.customFrontendHostChallenge !== undefined) {
+      writer.uint32(146).string(message.customFrontendHostChallenge);
     }
     return writer;
   },
@@ -2877,6 +3036,94 @@ export const SubdomainSettings: MessageFns<SubdomainSettings> = {
           message.customFrontendHost = reader.string();
           continue;
         }
+        case 8: {
+          if (tag !== 66) {
+            break;
+          }
+
+          message.siteName = reader.string();
+          continue;
+        }
+        case 9: {
+          if (tag !== 74) {
+            break;
+          }
+
+          message.siteShortName = reader.string();
+          continue;
+        }
+        case 10: {
+          if (tag !== 82) {
+            break;
+          }
+
+          message.siteDescription = reader.string();
+          continue;
+        }
+        case 11: {
+          if (tag !== 90) {
+            break;
+          }
+
+          message.customTabs = CustomNavigationTabSet.decode(reader, reader.uint32());
+          continue;
+        }
+        case 12: {
+          if (tag !== 98) {
+            break;
+          }
+
+          message.siteLogo = ServerLogo.decode(reader, reader.uint32());
+          continue;
+        }
+        case 13: {
+          if (tag !== 106) {
+            break;
+          }
+
+          message.siteColors = ServerColors.decode(reader, reader.uint32());
+          continue;
+        }
+        case 14: {
+          if (tag !== 114) {
+            break;
+          }
+
+          message.sitePrivacyPolicy = reader.string();
+          continue;
+        }
+        case 15: {
+          if (tag !== 122) {
+            break;
+          }
+
+          message.siteMediaPolicy = reader.string();
+          continue;
+        }
+        case 16: {
+          if (tag !== 128) {
+            break;
+          }
+
+          message.disableCountabilibar = reader.bool();
+          continue;
+        }
+        case 17: {
+          if (tag !== 136) {
+            break;
+          }
+
+          message.customFrontendHostVerified = reader.bool();
+          continue;
+        }
+        case 18: {
+          if (tag !== 146) {
+            break;
+          }
+
+          message.customFrontendHostChallenge = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -2903,6 +3150,23 @@ export const SubdomainSettings: MessageFns<SubdomainSettings> = {
         ? CustomCSSConfiguration.fromJSON(object.customCssConfiguration)
         : undefined,
       customFrontendHost: isSet(object.customFrontendHost) ? globalThis.String(object.customFrontendHost) : undefined,
+      siteName: isSet(object.siteName) ? globalThis.String(object.siteName) : undefined,
+      siteShortName: isSet(object.siteShortName) ? globalThis.String(object.siteShortName) : undefined,
+      siteDescription: isSet(object.siteDescription) ? globalThis.String(object.siteDescription) : undefined,
+      customTabs: isSet(object.customTabs) ? CustomNavigationTabSet.fromJSON(object.customTabs) : undefined,
+      siteLogo: isSet(object.siteLogo) ? ServerLogo.fromJSON(object.siteLogo) : undefined,
+      siteColors: isSet(object.siteColors) ? ServerColors.fromJSON(object.siteColors) : undefined,
+      sitePrivacyPolicy: isSet(object.sitePrivacyPolicy) ? globalThis.String(object.sitePrivacyPolicy) : undefined,
+      siteMediaPolicy: isSet(object.siteMediaPolicy) ? globalThis.String(object.siteMediaPolicy) : undefined,
+      disableCountabilibar: isSet(object.disableCountabilibar)
+        ? globalThis.Boolean(object.disableCountabilibar)
+        : undefined,
+      customFrontendHostVerified: isSet(object.customFrontendHostVerified)
+        ? globalThis.Boolean(object.customFrontendHostVerified)
+        : undefined,
+      customFrontendHostChallenge: isSet(object.customFrontendHostChallenge)
+        ? globalThis.String(object.customFrontendHostChallenge)
+        : undefined,
     };
   },
 
@@ -2929,6 +3193,39 @@ export const SubdomainSettings: MessageFns<SubdomainSettings> = {
     if (message.customFrontendHost !== undefined) {
       obj.customFrontendHost = message.customFrontendHost;
     }
+    if (message.siteName !== undefined) {
+      obj.siteName = message.siteName;
+    }
+    if (message.siteShortName !== undefined) {
+      obj.siteShortName = message.siteShortName;
+    }
+    if (message.siteDescription !== undefined) {
+      obj.siteDescription = message.siteDescription;
+    }
+    if (message.customTabs !== undefined) {
+      obj.customTabs = CustomNavigationTabSet.toJSON(message.customTabs);
+    }
+    if (message.siteLogo !== undefined) {
+      obj.siteLogo = ServerLogo.toJSON(message.siteLogo);
+    }
+    if (message.siteColors !== undefined) {
+      obj.siteColors = ServerColors.toJSON(message.siteColors);
+    }
+    if (message.sitePrivacyPolicy !== undefined) {
+      obj.sitePrivacyPolicy = message.sitePrivacyPolicy;
+    }
+    if (message.siteMediaPolicy !== undefined) {
+      obj.siteMediaPolicy = message.siteMediaPolicy;
+    }
+    if (message.disableCountabilibar !== undefined) {
+      obj.disableCountabilibar = message.disableCountabilibar;
+    }
+    if (message.customFrontendHostVerified !== undefined) {
+      obj.customFrontendHostVerified = message.customFrontendHostVerified;
+    }
+    if (message.customFrontendHostChallenge !== undefined) {
+      obj.customFrontendHostChallenge = message.customFrontendHostChallenge;
+    }
     return obj;
   },
 
@@ -2947,6 +3244,23 @@ export const SubdomainSettings: MessageFns<SubdomainSettings> = {
         ? CustomCSSConfiguration.fromPartial(object.customCssConfiguration)
         : undefined;
     message.customFrontendHost = object.customFrontendHost ?? undefined;
+    message.siteName = object.siteName ?? undefined;
+    message.siteShortName = object.siteShortName ?? undefined;
+    message.siteDescription = object.siteDescription ?? undefined;
+    message.customTabs = (object.customTabs !== undefined && object.customTabs !== null)
+      ? CustomNavigationTabSet.fromPartial(object.customTabs)
+      : undefined;
+    message.siteLogo = (object.siteLogo !== undefined && object.siteLogo !== null)
+      ? ServerLogo.fromPartial(object.siteLogo)
+      : undefined;
+    message.siteColors = (object.siteColors !== undefined && object.siteColors !== null)
+      ? ServerColors.fromPartial(object.siteColors)
+      : undefined;
+    message.sitePrivacyPolicy = object.sitePrivacyPolicy ?? undefined;
+    message.siteMediaPolicy = object.siteMediaPolicy ?? undefined;
+    message.disableCountabilibar = object.disableCountabilibar ?? undefined;
+    message.customFrontendHostVerified = object.customFrontendHostVerified ?? undefined;
+    message.customFrontendHostChallenge = object.customFrontendHostChallenge ?? undefined;
     return message;
   },
 };

@@ -1,4 +1,4 @@
-module Components.Pages.ServerInformationPage.Common exposing (accountsPanelEffect, adminAccountFor, subdomainOwnerAccountFor, subdomainSettingsFor, editCancelButton, editErrorView, editSaveButton, editSaveButtonWhen, flagSwitch, settingsNote, settingsRow, switchDisplay)
+module Components.Pages.ServerInformationPage.Common exposing (accountsPanelEffect, adminAccountFor, saveSiteConfig, siteEditorAccountFor, subdomainOwnerAccountFor, subdomainSettingsFor, editCancelButton, editErrorView, editSaveButton, editSaveButtonWhen, flagSwitch, settingsNote, settingsRow, switchDisplay)
 
 {-| Shared, `msg`-generic bits reused by 2+ of `Components.Pages.ServerInformationPage`'s tab
 submodules (`AboutTab`/`ThemeTab`/`SettingsTab`/`FederationTab`) -- pulled out so none of them have
@@ -12,9 +12,11 @@ import Html.Attributes exposing (checked, class, disabled, type_)
 import Html.Events exposing (onClick)
 import Shared
 import Shared.AccountsPanel as AccountsPanel
-import Proto.Rellm exposing (SubdomainSettings)
+import Grpc
+import Proto.Rellm exposing (ServerConfiguration, ServerInfo, SubdomainSettings, defaultServerConfiguration, defaultServerInfo)
 import Shared.AccountsPanel.RellmAccounts as RellmAccounts exposing (RellmAccount)
 import Shared.AccountsPanel.RellmServers as RellmServers
+import Task exposing (Task)
 import UI.Classes exposing (classes)
 
 
@@ -65,6 +67,71 @@ subdomainOwnerAccountFor shared targetHost =
                                 Nothing
                         )
             )
+
+
+{-| Who may edit `targetHost`'s *site* -- its navigation tabs, and (on the About tab) its name and description: on a
+Rellm Subdomain its owner (`subdomainOwnerAccountFor`; saved through `SaveSubdomainSettings`), on any other server an
+admin (`adminAccountFor`; saved through `ConfigureServer`). Never both on one page: a subdomain's page is the owner's,
+whatever else they are, so an admin who isn't its owner can't edit it.
+-}
+siteEditorAccountFor : Shared.Model -> String -> Maybe RellmAccount
+siteEditorAccountFor shared targetHost =
+    case subdomainSettingsFor shared targetHost of
+        Just _ ->
+            subdomainOwnerAccountFor shared targetHost
+
+        Nothing ->
+            adminAccountFor shared targetHost
+
+
+{-| Saves a change to the *site* parts of a `ServerConfiguration` -- `customTabs` and `serverInfo`'s `logo`, `colors` and
+`disableCountabilibar` (`transform` should touch nothing else): through `ConfigureServer` for a server admin, through
+`SaveSubdomainSettings` for a Rellm Subdomain's owner. On a subdomain `transform` is run over a stand-in configuration
+holding the owner's *stored* values for those parts (`siteLogo`, `siteColors`, `disableCountabilibar`, `customTabs`;
+unset until they first customize them), and what it makes of them is saved -- so one change never resends the rest of
+what is stored, and tabs of the default set stay unset. Either way the result is the server's fresh `ServerConfiguration`.
+-}
+saveSiteConfig :
+    Shared.Model
+    -> String
+    -> RellmAccount
+    -> (ServerConfiguration -> ServerConfiguration)
+    -> Task Grpc.Error ( Maybe AccountsPanel.Msg, ServerConfiguration )
+saveSiteConfig shared targetHost account transform =
+    case subdomainSettingsFor shared targetHost of
+        Just _ ->
+            AccountsPanel.updateSubdomainSettings shared.accounts
+                ( Just account.userId, targetHost )
+                (\settings ->
+                    let
+                        after : ServerConfiguration
+                        after =
+                            transform
+                                { defaultServerConfiguration
+                                    | customTabs = settings.customTabs
+                                    , serverInfo =
+                                        Just
+                                            { defaultServerInfo
+                                                | logo = settings.siteLogo
+                                                , colors = settings.siteColors
+                                                , disableCountabilibar = settings.disableCountabilibar
+                                            }
+                                }
+
+                        info : ServerInfo
+                        info =
+                            Maybe.withDefault defaultServerInfo after.serverInfo
+                    in
+                    { settings
+                        | customTabs = after.customTabs
+                        , siteLogo = info.logo
+                        , siteColors = info.colors
+                        , disableCountabilibar = info.disableCountabilibar
+                    }
+                )
+
+        Nothing ->
+            AccountsPanel.updateServerConfig shared.accounts ( Just account.userId, targetHost ) transform
 
 
 {-| Turns a `Maybe AccountsPanel.Msg` (as returned by `AccountsPanel.updateServerConfig`, if a

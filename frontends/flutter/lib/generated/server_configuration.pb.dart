@@ -654,6 +654,17 @@ class SubdomainSettings extends $pb.GeneratedMessage {
     $core.bool? shareContentFromFriends,
     CustomCSSConfiguration? customCssConfiguration,
     $core.String? customFrontendHost,
+    $core.String? siteName,
+    $core.String? siteShortName,
+    $core.String? siteDescription,
+    CustomNavigationTabSet? customTabs,
+    ServerLogo? siteLogo,
+    ServerColors? siteColors,
+    $core.String? sitePrivacyPolicy,
+    $core.String? siteMediaPolicy,
+    $core.bool? disableCountabilibar,
+    $core.bool? customFrontendHostVerified,
+    $core.String? customFrontendHostChallenge,
   }) {
     final $result = create();
     if (subdomainOf != null) {
@@ -677,6 +688,39 @@ class SubdomainSettings extends $pb.GeneratedMessage {
     if (customFrontendHost != null) {
       $result.customFrontendHost = customFrontendHost;
     }
+    if (siteName != null) {
+      $result.siteName = siteName;
+    }
+    if (siteShortName != null) {
+      $result.siteShortName = siteShortName;
+    }
+    if (siteDescription != null) {
+      $result.siteDescription = siteDescription;
+    }
+    if (customTabs != null) {
+      $result.customTabs = customTabs;
+    }
+    if (siteLogo != null) {
+      $result.siteLogo = siteLogo;
+    }
+    if (siteColors != null) {
+      $result.siteColors = siteColors;
+    }
+    if (sitePrivacyPolicy != null) {
+      $result.sitePrivacyPolicy = sitePrivacyPolicy;
+    }
+    if (siteMediaPolicy != null) {
+      $result.siteMediaPolicy = siteMediaPolicy;
+    }
+    if (disableCountabilibar != null) {
+      $result.disableCountabilibar = disableCountabilibar;
+    }
+    if (customFrontendHostVerified != null) {
+      $result.customFrontendHostVerified = customFrontendHostVerified;
+    }
+    if (customFrontendHostChallenge != null) {
+      $result.customFrontendHostChallenge = customFrontendHostChallenge;
+    }
     return $result;
   }
   SubdomainSettings._() : super();
@@ -691,6 +735,17 @@ class SubdomainSettings extends $pb.GeneratedMessage {
     ..aOB(5, _omitFieldNames ? '' : 'shareContentFromFriends')
     ..aOM<CustomCSSConfiguration>(6, _omitFieldNames ? '' : 'customCssConfiguration', subBuilder: CustomCSSConfiguration.create)
     ..aOS(7, _omitFieldNames ? '' : 'customFrontendHost')
+    ..aOS(8, _omitFieldNames ? '' : 'siteName')
+    ..aOS(9, _omitFieldNames ? '' : 'siteShortName')
+    ..aOS(10, _omitFieldNames ? '' : 'siteDescription')
+    ..aOM<CustomNavigationTabSet>(11, _omitFieldNames ? '' : 'customTabs', subBuilder: CustomNavigationTabSet.create)
+    ..aOM<ServerLogo>(12, _omitFieldNames ? '' : 'siteLogo', subBuilder: ServerLogo.create)
+    ..aOM<ServerColors>(13, _omitFieldNames ? '' : 'siteColors', subBuilder: ServerColors.create)
+    ..aOS(14, _omitFieldNames ? '' : 'sitePrivacyPolicy')
+    ..aOS(15, _omitFieldNames ? '' : 'siteMediaPolicy')
+    ..aOB(16, _omitFieldNames ? '' : 'disableCountabilibar')
+    ..aOB(17, _omitFieldNames ? '' : 'customFrontendHostVerified')
+    ..aOS(18, _omitFieldNames ? '' : 'customFrontendHostChallenge')
     ..hasRequiredFields = false
   ;
 
@@ -784,17 +839,26 @@ class SubdomainSettings extends $pb.GeneratedMessage {
   @$pb.TagNumber(6)
   CustomCSSConfiguration ensureCustomCssConfiguration() => $_ensure(5);
 
-  /// A domain the owner points at this server to serve the subdomain from -- e.g. `usersite.com` as the frontend for
-  /// `jon.bullcity.social`, whose gRPC backend stays `jon.<ExternalCDNConfig.backend_host>`. The owner owns the DNS/CDN for
-  /// it, like the server's own `ExternalCDNConfig.frontend_host`. A request whose `Host` is this domain resolves to the
-  /// subdomain exactly like `<subdomain>.<frontend_host>` does, and the subdomain's virtual
-  /// `ServerConfiguration.external_cdn_config.frontend_host` is this domain instead, so pages adopt it as the site's
-  /// identity -- which makes `<subdomain>.<frontend_host>` itself a non-primary address (it still answers, but a page
-  /// loaded there would turn into this domain). Lower case, a hostname with at least one dot: no scheme, port or path, not
-  /// an IP address, and not the server's own `frontend_host`/`backend_host` or anything beneath them. Unique among users;
-  /// a domain held by a user whose subdomain is no longer enabled is free for another to take.
-  /// On `SaveSubdomainSettings`: unset keeps the stored value, an empty string clears it. Unset in a
-  /// `GetServerConfiguration` reply when there is none.
+  ///  A domain the owner points at this server to serve the subdomain from -- e.g. `usersite.com` as the frontend for
+  ///  `jon.bullcity.social`, whose gRPC backend stays `jon.<ExternalCDNConfig.backend_host>`. The owner owns the DNS/CDN for
+  ///  it, like the server's own `ExternalCDNConfig.frontend_host`. A request whose `Host` is this domain resolves to the
+  ///  subdomain exactly like `<subdomain>.<frontend_host>` does, and the subdomain's virtual
+  ///  `ServerConfiguration.external_cdn_config.frontend_host` is this domain instead, so pages adopt it as the site's
+  ///  identity -- which makes `<subdomain>.<frontend_host>` itself a non-primary address (it still answers, but a page
+  ///  loaded there would turn into this domain). Lower case, a hostname with at least one dot: no scheme, port or path, not
+  ///  an IP address, and not the server's own `frontend_host`/`backend_host` or anything beneath them. Unique among users;
+  ///  a domain held by a user whose subdomain is no longer enabled is free for another to take.
+  ///  On `SaveSubdomainSettings`: unset keeps the stored value, an empty string clears it. Unset in a
+  ///  `GetServerConfiguration` reply when there is none.
+  ///
+  ///  **The domain must be proven to be the owner's** before it serves anything: a newly set domain is *pending* (stored, shown
+  ///  to its owner in `User.subdomain`, but not resolved, and not the virtual `ExternalCDNConfig.frontend_host`) until the
+  ///  owner publishes the DNS `TXT` record `custom_frontend_host_challenge` describes (at `_rellm-challenge.<the domain>`) and the server sees it. The server looks
+  ///  whenever `SaveSubdomainSettings` is sent the *same* `custom_frontend_host` the user already has while it is still
+  ///  pending (there is no other "verify" call), and a response that now has `custom_frontend_host_verified` is the
+  ///  answer. A pending domain does not keep anyone else from claiming it (the new claim replaces it); a verified one
+  ///  does, while its owner's subdomain is enabled (`frontend_host_taken`). In a `GetServerConfiguration` reply
+  ///  (everyone's view) `custom_frontend_host` is only ever set when verified.
   @$pb.TagNumber(7)
   $core.String get customFrontendHost => $_getSZ(6);
   @$pb.TagNumber(7)
@@ -803,6 +867,164 @@ class SubdomainSettings extends $pb.GeneratedMessage {
   $core.bool hasCustomFrontendHost() => $_has(6);
   @$pb.TagNumber(7)
   void clearCustomFrontendHost() => clearField(7);
+
+  /// The site's own name, shown in place of the owner's display name (their real name, else their username) in the
+  /// nav, the About tab, the browser title, link previews and the web app manifest (`ServerInfo.name` of the virtual
+  /// `ServerConfiguration`). Public by the owner's own choice, so it is shown even when their profile isn't.
+  /// Trimmed, at most 100 characters, no control characters. Here -- in `User.subdomain`, `GetServerConfiguration`'s
+  /// `subdomain_settings` -- it is the *stored override*: unset when the owner never set one, in which case the
+  /// virtual `ServerInfo.name` is the owner's display name. On `SaveSubdomainSettings`: unset keeps the stored value, an
+  /// empty string clears it (back to the owner's display name).
+  @$pb.TagNumber(8)
+  $core.String get siteName => $_getSZ(7);
+  @$pb.TagNumber(8)
+  set siteName($core.String v) { $_setString(7, v); }
+  @$pb.TagNumber(8)
+  $core.bool hasSiteName() => $_has(7);
+  @$pb.TagNumber(8)
+  void clearSiteName() => clearField(8);
+
+  /// The site's short name (`ServerInfo.short_name` of the virtual `ServerConfiguration`): the web app manifest's
+  /// `short_name`, and what link previews call the site. Defaults to the owner's username. Trimmed, at most 30
+  /// characters, no control characters. Same unset / empty-string rules as `site_name`.
+  @$pb.TagNumber(9)
+  $core.String get siteShortName => $_getSZ(8);
+  @$pb.TagNumber(9)
+  set siteShortName($core.String v) { $_setString(8, v); }
+  @$pb.TagNumber(9)
+  $core.bool hasSiteShortName() => $_has(8);
+  @$pb.TagNumber(9)
+  void clearSiteShortName() => clearField(9);
+
+  /// The site's description, Markdown (`ServerInfo.description` of the virtual `ServerConfiguration`): shown on the
+  /// About tab, in link previews and in the web app manifest. Defaults to the owner's bio -- which is only shown when
+  /// their profile is visible to the reader; an explicit description is always shown. At most 10,000 characters. Same
+  /// unset / empty-string rules as `site_name`.
+  @$pb.TagNumber(10)
+  $core.String get siteDescription => $_getSZ(9);
+  @$pb.TagNumber(10)
+  set siteDescription($core.String v) { $_setString(9, v); }
+  @$pb.TagNumber(10)
+  $core.bool hasSiteDescription() => $_has(9);
+  @$pb.TagNumber(10)
+  void clearSiteDescription() => clearField(10);
+
+  /// The site's own navigation: which tabs it shows (and where), what its home page is, and how the tabs are laid
+  /// out -- the subdomain's counterpart of `ServerConfiguration.custom_tabs`, with the same validation (distinct paths,
+  /// reserved paths only for their own tab, ...) plus what a one-user site allows:
+  ///  * tab targets are limited to the pages a subdomain has -- `EVENTS_TAB`, `POSTS_TAB`, `MEDIA_TAB`, `VIDEO_TAB`,
+  ///    `AUDIO_TAB`, `IMAGES_TAB`, `ABOUT_TAB` -- or a `post_id`; never People/Market/Home, nor `is_profile` (the About
+  ///    tab is the owner's profile);
+  ///  * every `post_id` (a tab's, the home page's, and the home page's `pinned_post_ids`) must be a post the owner wrote
+  ///    (`subdomain_tab_post_not_owned`, `subdomain_tab_post_not_found`);
+  ///  * every `icon_media_id` must be an existing `GLOBAL_PUBLIC` media item (anything less would not load for the site's
+  ///    visitors), like a stylesheet's `media_ids`;
+  ///  * at most 12 tabs, titles at most 40 characters.
+  /// Here it is the stored value -- unset when the owner never customized the navigation, in which case the virtual
+  /// `ServerConfiguration.custom_tabs` is the default subdomain tab set (Events, Posts, Media, Video, Audio, About).
+  /// On `SaveSubdomainSettings`: unset keeps the stored value; a set with no `home`, no `tabs` and the default
+  /// `tab_style` resets the navigation to the default; `tabs` left empty with a `home` or `tab_style` customizes only
+  /// those, keeping the default tabs.
+  @$pb.TagNumber(11)
+  CustomNavigationTabSet get customTabs => $_getN(10);
+  @$pb.TagNumber(11)
+  set customTabs(CustomNavigationTabSet v) { setField(11, v); }
+  @$pb.TagNumber(11)
+  $core.bool hasCustomTabs() => $_has(10);
+  @$pb.TagNumber(11)
+  void clearCustomTabs() => clearField(11);
+  @$pb.TagNumber(11)
+  CustomNavigationTabSet ensureCustomTabs() => $_ensure(10);
+
+  /// The site's own logo (`ServerInfo.logo` of the virtual `ServerConfiguration`): the square one is the site's favicon
+  /// (`/favicon.ico`, `/favicon.png`), the web app manifest's icon and its link previews' `og:image`; the wide ones are
+  /// the nav's wordmark where a frontend has one. Every media id must be an existing `GLOBAL_PUBLIC` media item
+  /// (`subdomain_logo_media_not_found`, `subdomain_logo_media_must_be_global_public`). The parent server's logo is never
+  /// shown on a subdomain: with none set here the site has the generic Rellm favicon and no preview image.
+  /// On `SaveSubdomainSettings`: unset keeps the stored logo; a `ServerLogo` with no media id at all clears it.
+  @$pb.TagNumber(12)
+  ServerLogo get siteLogo => $_getN(11);
+  @$pb.TagNumber(12)
+  set siteLogo(ServerLogo v) { setField(12, v); }
+  @$pb.TagNumber(12)
+  $core.bool hasSiteLogo() => $_has(11);
+  @$pb.TagNumber(12)
+  void clearSiteLogo() => clearField(12);
+  @$pb.TagNumber(12)
+  ServerLogo ensureSiteLogo() => $_ensure(11);
+
+  /// The site's colors (`ServerInfo.colors` of the virtual `ServerConfiguration`): `primary` also becomes the web app
+  /// manifest's theme/background color and the `--primary-color` of `/custom_css.css`, `navigation` the nav's. Each is an
+  /// ARGB `uint32` like the server's own. The parent's colors are never shown on a subdomain. On
+  /// `SaveSubdomainSettings`: unset keeps the stored colors; a `ServerColors` with no color at all clears them.
+  @$pb.TagNumber(13)
+  ServerColors get siteColors => $_getN(12);
+  @$pb.TagNumber(13)
+  set siteColors(ServerColors v) { setField(13, v); }
+  @$pb.TagNumber(13)
+  $core.bool hasSiteColors() => $_has(12);
+  @$pb.TagNumber(13)
+  void clearSiteColors() => clearField(13);
+  @$pb.TagNumber(13)
+  ServerColors ensureSiteColors() => $_ensure(12);
+
+  /// The site's own privacy policy (Markdown). It does not replace the server's -- accounts live on the server and are
+  /// governed by its policy -- but is shown after it, under a rule, in the virtual `ServerInfo.privacy_policy` (so on the
+  /// About tab and during account creation). At most 20,000 characters. Same unset / empty-string rules as `site_name`.
+  @$pb.TagNumber(14)
+  $core.String get sitePrivacyPolicy => $_getSZ(13);
+  @$pb.TagNumber(14)
+  set sitePrivacyPolicy($core.String v) { $_setString(13, v); }
+  @$pb.TagNumber(14)
+  $core.bool hasSitePrivacyPolicy() => $_has(13);
+  @$pb.TagNumber(14)
+  void clearSitePrivacyPolicy() => clearField(14);
+
+  /// The site's own media policy: like `site_privacy_policy`, appended to the server's `ServerInfo.media_policy`.
+  @$pb.TagNumber(15)
+  $core.String get siteMediaPolicy => $_getSZ(14);
+  @$pb.TagNumber(15)
+  set siteMediaPolicy($core.String v) { $_setString(14, v); }
+  @$pb.TagNumber(15)
+  $core.bool hasSiteMediaPolicy() => $_has(14);
+  @$pb.TagNumber(15)
+  void clearSiteMediaPolicy() => clearField(15);
+
+  /// Overrides `ServerInfo.disable_countabilibar` for this site: `true` hides the Countabilibar, `false` shows it even if
+  /// the server hides it. Unset in a stored value = follow the server. On `SaveSubdomainSettings`: unset keeps the
+  /// stored value (there is no way back to "follow the server" -- send the server's own value instead).
+  @$pb.TagNumber(16)
+  $core.bool get disableCountabilibar => $_getBF(15);
+  @$pb.TagNumber(16)
+  set disableCountabilibar($core.bool v) { $_setBool(15, v); }
+  @$pb.TagNumber(16)
+  $core.bool hasDisableCountabilibar() => $_has(15);
+  @$pb.TagNumber(16)
+  void clearDisableCountabilibar() => clearField(16);
+
+  /// Whether `custom_frontend_host` has been proven to be the owner's (see there). Unset when there is no custom domain, and
+  /// in `GetServerConfiguration` replies (where a domain is only listed once verified).
+  @$pb.TagNumber(17)
+  $core.bool get customFrontendHostVerified => $_getBF(16);
+  @$pb.TagNumber(17)
+  set customFrontendHostVerified($core.bool v) { $_setBool(16, v); }
+  @$pb.TagNumber(17)
+  $core.bool hasCustomFrontendHostVerified() => $_has(16);
+  @$pb.TagNumber(17)
+  void clearCustomFrontendHostVerified() => clearField(17);
+
+  /// While `custom_frontend_host` is pending: the value of the DNS `TXT` record to publish at
+  /// `_rellm-challenge.<custom_frontend_host>` to prove it -- `rellm-site-verification=<random token>`. The token is
+  /// specific to this claim (a new claim, even of the same domain, has a new one). Unset once verified, when there is no
+  /// custom domain, and in `GetServerConfiguration` replies.
+  @$pb.TagNumber(18)
+  $core.String get customFrontendHostChallenge => $_getSZ(17);
+  @$pb.TagNumber(18)
+  set customFrontendHostChallenge($core.String v) { $_setString(17, v); }
+  @$pb.TagNumber(18)
+  $core.bool hasCustomFrontendHostChallenge() => $_has(17);
+  @$pb.TagNumber(18)
+  void clearCustomFrontendHostChallenge() => clearField(18);
 }
 
 ///  Coordinates a small piece of shared, cluster-wide state across multiple independent Rellm

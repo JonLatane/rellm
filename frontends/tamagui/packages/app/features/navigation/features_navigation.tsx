@@ -336,7 +336,10 @@ export function FeaturesNavigation({ appSection = AppSection.HOME, appSubsection
         events
       ];
 
-  const peopleRow = [
+  // A Rellm Subdomain (`jon.rellm.org`) is one user's site: its server configuration says so with `subdomainSettings`,
+  // and it has no People page (`GetUsers` isn't scoped to the site's owner, so it would list the whole server).
+  const isSubdomain = server?.serverConfiguration?.subdomainSettings != undefined;
+  const peopleRow = isSubdomain ? [] : [
     selectedGroup
       ? navButton(isMembers, peopleLink, AppSection.MEMBERS)
       : navButton(isPeople, peopleLink, AppSection.PEOPLE),
@@ -377,7 +380,7 @@ export function FeaturesNavigation({ appSection = AppSection.HOME, appSubsection
         {/* <XStack w={selectedGroup ? 11 : 3.5} /> */}
         {/* <XStack gap='$2' ml='$1' my='auto'> */}
         {isPeopleRow && reorderInlineNavigation ? peopleRow : postsEventsRow}
-        {inlineSeparator(1)}
+        {isSubdomain ? undefined : inlineSeparator(1)}
         {isPeopleRow && reorderInlineNavigation ? postsEventsRow : peopleRow}
         {isMedia && reorderInlineNavigation ? undefined : inlineSeparator(2)}
         {myDataRow}

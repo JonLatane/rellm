@@ -4,8 +4,8 @@
 //! RPCs/pages need from them (the visible authors, the virtual `ServerConfiguration`, the stylesheet). See
 //! `SubdomainSettings` in `server_configuration.proto`.
 //!
-//! The label and settings live on the `users` row (`users.subdomain*`). A user's subdomain is *enabled* -- resolves --
-//! while they hold an in-force `PURCHASE_TYPE_SUBDOMAIN` subscription **or** an admin enabled it for them
+//! The label and settings live in the `user_subdomains` table (one row per user that has any). A user's subdomain is
+//! *enabled* -- resolves -- while they hold an in-force `PURCHASE_TYPE_SUBDOMAIN` subscription **or** an admin enabled it for them
 //! (`user_subdomains.granted_by_admin`, `SetUserSubdomain`); the label is claimed when it first becomes enabled and
 //! released when it stops being (`release_label_if_not_enabled`).
 
@@ -15,11 +15,12 @@ use diesel::*;
 use tonic::{Code, Status};
 
 use crate::db_connection::PgPooledConnection;
-use crate::logic::{public_string_visibilities, subscription_state};
+use crate::logic::{public_string_visibilities, subdomain_site, subscription_state};
 use crate::marshaling::{ToProtoId, ToStringPurchaseType};
 use crate::models;
 use crate::protos::*;
 use crate::rpcs::get_server_configuration_proto;
+use crate::logic::domain_verification;
 use crate::schema::{market_subscriptions, subdomain_frontend_hosts, user_subdomains, users};
 
 /// A tiny TTL map for the two things every subdomain-aware request would otherwise ask the database for: the
@@ -206,14 +207,22 @@ pub fn is_enabled(
     Ok(summary.subdomain_granted_by_admin || has_subscription(summary.id, conn)?)
 }
 
-/// `UserSubdomain` for the profile -- the settings (no stylesheet), and why the subdomain is (not) enabled.
+/// `UserSubdomain` for the profile -- the settings (no stylesheet), and why the subdomain is (not) enabled. `frontend_host` is
+/// the user's claim on a custom domain, verified or not (it says which, and what to publish if not).
 pub fn user_subdomain_proto(
     summary: &models::UserSubdomainSummary,
     subscribed: bool,
-    frontend_host: Option<String>,
+    frontend_host: Option<models::FrontendHostClaim>,
 ) -> UserSubdomain {
+    let mut settings = settings_for(summary, None, frontend_host.as_ref().map(|claim| claim.host.clone()));
+    // The owner (and an admin) sees a pending domain, and what to publish to prove it.
+    if let Some(claim) = &frontend_host {
+        settings.custom_frontend_host_verified = Some(claim.verified);
+        settings.custom_frontend_host_challenge =
+            (!claim.verified).then(|| domain_verification::challenge_value(&claim.verification_token));
+    }
     UserSubdomain {
-        settings: Some(settings_for(summary, None, frontend_host)),
+        settings: Some(settings),
         enabled: summary.subdomain_granted_by_admin || subscribed,
         subscribed,
         granted_by_admin: summary.subdomain_granted_by_admin,
@@ -235,6 +244,18 @@ pub fn settings_for(
         share_content_from_friends: summary.subdomain_share_friends,
         custom_css_configuration: custom_css.and_then(|v| serde_json::from_value(v).ok()),
         custom_frontend_host: frontend_host,
+        site_name: summary.site_name.clone(),
+        site_short_name: summary.site_short_name.clone(),
+        site_description: summary.site_description.clone(),
+        custom_tabs: summary.custom_tabs.clone().and_then(|v| serde_json::from_value(v).ok()),
+        site_logo: summary.site_logo.clone().and_then(|v| serde_json::from_value(v).ok()),
+        site_colors: summary.site_colors.clone().and_then(|v| serde_json::from_value(v).ok()),
+        site_privacy_policy: summary.site_privacy_policy.clone(),
+        site_media_policy: summary.site_media_policy.clone(),
+        disable_countabilibar: summary.disable_countabilibar,
+        // Only `user_subdomain_proto` (the owner's and admins' view) says whether a domain is verified and what proves it.
+        custom_frontend_host_verified: None,
+        custom_frontend_host_challenge: None,
     }
 }
 
@@ -276,12 +297,24 @@ pub fn validate_custom_frontend_host(raw: &str, frontend_host: &str, backend_hos
     Ok(host)
 }
 
-/// Sets (or, with an empty `requested`, clears) `user`'s `custom_frontend_host`. Validates it, refuses one another user
-/// holds whose subdomain is still enabled (`frontend_host_taken`) and takes it over from one whose subdomain no longer is
-/// -- the same rule as labels. Setting what the user already has changes nothing and re-validates nothing, so a later
-/// change to the CDN configuration can't make unrelated saves fail. All under the user's row lock; the unique index
-/// the table's primary key backstops a race for the same domain.
-pub fn set_custom_frontend_host(user: &models::User, requested: &str, conn: &mut PgPooledConnection) -> Result<(), Status> {
+/// Sets (or, with an empty `requested`, clears) `user`'s `custom_frontend_host` claim. Validates it, then:
+///
+///  * what the user already holds is left alone (and re-validates nothing, so a later change to the CDN configuration can't
+///    make unrelated saves fail) -- except that a *pending* claim is marked verified when `proven_token` is its token, i.e.
+///    the caller looked up its DNS challenge (`domain_verification`, done outside any transaction: a lookup can take
+///    seconds) and found it;
+///  * a domain another user holds *verified* whose subdomain is still enabled is refused (`frontend_host_taken`), a lapsed
+///    holder is released -- the same rule as labels -- and a *pending* claim is simply replaced: it proves nothing, and
+///    must not be a way to keep a domain from its real owner;
+///  * a new claim starts pending, with a fresh random token to publish (`domain_verification::new_token`).
+///
+/// All under the user's row lock; the primary key of `subdomain_frontend_hosts` backstops a race for the same domain.
+pub fn set_custom_frontend_host(
+    user: &models::User,
+    requested: &str,
+    proven_token: Option<&str>,
+    conn: &mut PgPooledConnection,
+) -> Result<(), Status> {
     in_transaction(conn, |conn| {
         lock_user_row(user.id, conn)?;
         let current = models::get_subdomain_frontend_host(user.id, conn)?;
@@ -290,33 +323,30 @@ pub fn set_custom_frontend_host(user: &models::User, requested: &str, conn: &mut
         } else {
             // What the user already has is left alone *before* anything is validated, so a later CDN change that makes it
             // reserved can't make an unrelated save of the same value fail.
-            if current.as_deref() == Some(requested.trim().to_ascii_lowercase().as_str()) {
+            if let Some(claim) = current.as_ref().filter(|claim| claim.host == requested.trim().to_ascii_lowercase()) {
+                if !claim.verified && proven_token == Some(claim.verification_token.as_str()) {
+                    diesel::update(
+                        subdomain_frontend_hosts::table
+                            .filter(subdomain_frontend_hosts::user_id.eq(user.id))
+                            .filter(subdomain_frontend_hosts::verification_token.eq(&claim.verification_token)),
+                    )
+                    .set(subdomain_frontend_hosts::verified_at.eq(Some(std::time::SystemTime::now())))
+                    .execute(conn)
+                    .map_err(internal("Failed to verify a frontend host", "failed_to_update_user"))?;
+                    invalidate_cache();
+                }
                 return Ok(());
             }
             let cdn = get_server_configuration_proto(conn)?.external_cdn_config.unwrap_or_default();
             let host = validate_custom_frontend_host(requested, &cdn.frontend_host, &cdn.backend_host)?;
-            if let Some(holder) = models::get_user_by_subdomain_frontend_host(&host, conn)? {
+            if let Some((holder, _)) = models::get_holder_of_subdomain_frontend_host(&host, conn)? {
                 if holder.id != user.id {
-                    // An enabled holder is refused without taking their lock: two owners asking for each other's
-                    // domains at once must both be refused, not wait on each other's row locks (a deadlock).
-                    if is_enabled(&models::get_subdomain_summary(holder.id, conn)?, conn)? {
-                        return Err(Status::new(Code::FailedPrecondition, "frontend_host_taken"));
-                    }
-                    // Only a holder that looks lapsed is locked and their entitlement re-read under the lock (as
-                    // `release_label_if_not_enabled` does), so an admin re-enabling them can't slip in between the check
-                    // and the release and have their domain taken from under an enabled owner.
-                    lock_user_row(holder.id, conn)?;
-                    if is_enabled(&models::get_subdomain_summary(holder.id, conn)?, conn)? {
-                        return Err(Status::new(Code::FailedPrecondition, "frontend_host_taken"));
-                    }
-                    diesel::delete(subdomain_frontend_hosts::table.filter(subdomain_frontend_hosts::user_id.eq(holder.id)))
-                        .execute(conn)
-                        .map_err(internal("Failed to release a frontend host", "failed_to_update_user"))?;
+                    release_frontend_host_of(&holder, &host, conn)?;
                 }
             }
             Some(host)
         };
-        if current == wanted {
+        if current.as_ref().map(|claim| &claim.host) == wanted.as_ref() {
             return Ok(());
         }
         // A savepoint, so a lost race doesn't abort a surrounding transaction -- it is just a refusal.
@@ -324,7 +354,11 @@ pub fn set_custom_frontend_host(user: &models::User, requested: &str, conn: &mut
             diesel::delete(subdomain_frontend_hosts::table.filter(subdomain_frontend_hosts::user_id.eq(user.id))).execute(conn)?;
             match &wanted {
                 Some(host) => diesel::insert_into(subdomain_frontend_hosts::table)
-                    .values((subdomain_frontend_hosts::host.eq(host), subdomain_frontend_hosts::user_id.eq(user.id)))
+                    .values((
+                        subdomain_frontend_hosts::host.eq(host),
+                        subdomain_frontend_hosts::user_id.eq(user.id),
+                        subdomain_frontend_hosts::verification_token.eq(domain_verification::new_token()),
+                    ))
                     .execute(conn),
                 None => Ok(0),
             }
@@ -340,6 +374,97 @@ pub fn set_custom_frontend_host(user: &models::User, requested: &str, conn: &mut
             Err(e) => Err(internal("Failed to save a frontend host", "failed_to_update_user")(e)),
         }
     })
+}
+
+/// Makes room for a new claim on `host`, which `holder` holds: refuses (`frontend_host_taken`) a *verified* claim of an
+/// enabled subdomain, releases anything else.
+fn release_frontend_host_of(first_holder: &models::User, host: &str, conn: &mut PgPooledConnection) -> Result<(), Status> {
+    let taken = Status::new(Code::FailedPrecondition, "frontend_host_taken");
+    // A pending claim proves nothing, so it is simply removed -- but *conditionally*, in the one statement: the holder may
+    // be verifying it right now (their own transaction, which doesn't hold this one's locks), and a delete that matched on
+    // the user alone would remove the claim they just proved. Postgres re-checks `verified_at IS NULL` against the
+    // committed row when it has waited on that update, so a claim verified in between is left alone (0 rows). No lock on
+    // the holder is taken, so two users claiming each other's pending domains can't deadlock.
+    //
+    // Zero rows can also mean the holder cleared or changed their claim after it was read, so the domain's *current* claim
+    // is read again before deciding anything: gone = free; pending again (maybe someone else's) = try to remove that;
+    // verified = the rules below. A claim that keeps changing hands under us is refused (`frontend_host_taken`): the caller
+    // can simply retry.
+    let mut holder = first_holder.clone();
+    let mut attempts = 0;
+    loop {
+        let removed_pending = diesel::delete(
+            subdomain_frontend_hosts::table
+                .filter(subdomain_frontend_hosts::user_id.eq(holder.id))
+                .filter(subdomain_frontend_hosts::host.eq(host))
+                .filter(subdomain_frontend_hosts::verified_at.is_null()),
+        )
+        .execute(conn)
+        .map_err(internal("Failed to release a frontend host", "failed_to_update_user"))?;
+        if removed_pending > 0 {
+            return Ok(());
+        }
+        match models::get_holder_of_subdomain_frontend_host(host, conn)? {
+            None => return Ok(()),
+            Some((current, true)) => {
+                holder = current;
+                break;
+            }
+            Some((current, false)) => {
+                attempts += 1;
+                if attempts >= 3 {
+                    return Err(taken);
+                }
+                holder = current;
+            }
+        }
+    }
+    // An enabled holder is refused without taking their lock: two owners asking for each other's domains at once must
+    // both be refused, not wait on each other's row locks (a deadlock).
+    if is_enabled(&models::get_subdomain_summary(holder.id, conn)?, conn)? {
+        return Err(taken);
+    }
+    // Only a holder that looks lapsed is locked and their entitlement re-read under the lock (as
+    // `release_label_if_not_enabled` does), so an admin re-enabling them can't slip in between the check and the release and
+    // have their domain taken from under an enabled owner.
+    lock_user_row(holder.id, conn)?;
+    if is_enabled(&models::get_subdomain_summary(holder.id, conn)?, conn)? {
+        return Err(taken);
+    }
+    diesel::delete(
+        subdomain_frontend_hosts::table
+            .filter(subdomain_frontend_hosts::user_id.eq(holder.id))
+            .filter(subdomain_frontend_hosts::host.eq(host)),
+    )
+    .execute(conn)
+    .map(|_| ())
+    .map_err(internal("Failed to release a frontend host", "failed_to_update_user"))
+}
+
+/// `user`'s *pending* claim, if `requested` (what a save asked for) is that same domain: the claim whose DNS challenge
+/// the save should look for before `set_custom_frontend_host` runs (see there).
+pub fn pending_claim_for(
+    user: &models::User,
+    requested: Option<&str>,
+    conn: &mut PgPooledConnection,
+) -> Result<Option<models::FrontendHostClaim>, Status> {
+    let Some(requested) = requested.map(|r| r.trim().to_ascii_lowercase()).filter(|r| !r.is_empty()) else {
+        return Ok(None);
+    };
+    Ok(models::get_subdomain_frontend_host(user.id, conn)?.filter(|claim| !claim.verified && claim.host == requested))
+}
+
+/// The token of `user`'s pending claim on `requested` when its DNS challenge is published, per `txt`. Synchronous: for
+/// callers with a fixed `TxtLookup` (specs); the server awaits `domain_verification::prove` between two connections instead.
+pub fn proven_pending_claim(
+    user: &models::User,
+    requested: Option<&str>,
+    txt: &dyn domain_verification::TxtLookup,
+    conn: &mut PgPooledConnection,
+) -> Result<Option<String>, Status> {
+    Ok(pending_claim_for(user, requested, conn)?
+        .filter(|claim| domain_verification::is_proven(txt, &claim.host, &claim.verification_token))
+        .map(|claim| claim.verification_token))
 }
 
 /// Whether `user` may hold the subdomain label their username makes, as far as the label itself goes: a valid DNS label,
@@ -570,7 +695,12 @@ pub fn resolve_subdomain(
             // A custom host only serves a subdomain whose label the user actually holds.
             if summary.subdomain.is_some() && is_enabled(&summary, conn)? {
                 let css = models::get_subdomain_custom_css(owner.id, conn)?;
-                Some(SubdomainContext { settings: settings_for(&summary, css, models::get_subdomain_frontend_host(owner.id, conn)?), owner })
+                // Only a verified domain is the site's address: a pending one serves nothing and is not advertised.
+                let verified_host = models::get_subdomain_frontend_host(owner.id, conn)?.filter(|claim| claim.verified).map(|claim| claim.host);
+                let mut settings = settings_for(&summary, css, verified_host);
+                // A logo whose media the owner has since made private is simply not shown.
+                settings.site_logo = subdomain_site::only_public_logo(settings.site_logo.take(), conn)?;
+                Some(SubdomainContext { settings, owner })
             } else {
                 None
             }
@@ -634,22 +764,30 @@ impl SubdomainContext {
             owner.real_name.clone()
         };
         let mut server_info = config.server_info.take().unwrap_or_default();
-        server_info.name = Some(display_name);
-        server_info.short_name = Some(owner.username.clone());
-        server_info.description = profile_visible.then(|| owner.bio.clone());
-        // The parent's logo/colors/policies describe the whole server, not this user.
-        server_info.logo = None;
-        server_info.colors = None;
+        // What the owner set for the site itself is public by their own choice; only the fallbacks (taken from their
+        // profile) are as private as the profile.
+        server_info.name = Some(non_blank(&self.settings.site_name).unwrap_or(display_name));
+        server_info.short_name = Some(non_blank(&self.settings.site_short_name).unwrap_or_else(|| owner.username.clone()));
+        server_info.description = non_blank(&self.settings.site_description).or_else(|| profile_visible.then(|| owner.bio.clone()));
+        // The parent's logo and colors describe the whole server, not this user: the site has its own, or none.
+        server_info.logo = self.settings.site_logo.clone();
+        server_info.colors = self.settings.site_colors.clone();
+        // Accounts live on the parent server, so its policies stay and the site's own come after them.
+        server_info.privacy_policy = subdomain_site::combined_policy(server_info.privacy_policy.take(), &self.settings.site_privacy_policy);
+        server_info.media_policy = subdomain_site::combined_policy(server_info.media_policy.take(), &self.settings.site_media_policy);
+        if let Some(disabled) = self.settings.disable_countabilibar {
+            server_info.disable_countabilibar = Some(disabled);
+        }
         config.server_info = Some(server_info);
 
-        // Only what is relevant to one user's site: no People/Groups/Market, no custom tab set.
+        // Only what is relevant to one user's site: no People/Groups/Market, and the owner's own tab set (or the default one).
         for settings in [config.people_settings.as_mut(), config.group_settings.as_mut()].into_iter().flatten() {
             settings.visible = false;
         }
         if let Some(market) = config.market_settings.as_mut() {
             market.enabled = false;
         }
-        config.custom_tabs = Some(subdomain_tabs());
+        config.custom_tabs = Some(subdomain_site::effective_tabs(self.settings.custom_tabs.as_ref(), subdomain_tabs()));
         config.federation_info = None;
         // Secrets/infrastructure of the parent are never shown on a subdomain, whoever is looking.
         config.cluster_resources = None;
@@ -690,9 +828,14 @@ impl SubdomainContext {
     }
 }
 
-/// The only nav tabs a subdomain shows -- everything that is about one user's content. People, Groups and Market
-/// (and the per-server Home override) don't apply to a single user's site, so they are simply not listed.
-fn subdomain_tabs() -> CustomNavigationTabSet {
+fn non_blank(value: &Option<String>) -> Option<String> {
+    value.as_deref().map(str::trim).filter(|v| !v.is_empty()).map(str::to_string)
+}
+
+/// The nav tabs a subdomain shows until its owner picks their own -- everything that is about one user's content.
+/// People, Groups and Market don't apply to a single user's site, so they are simply not listed (nor can the owner add
+/// them, `subdomain_site::validate_site_tabs`).
+pub fn subdomain_tabs() -> CustomNavigationTabSet {
     let tab = |tab: NavigationTab, emoji: &str, path: &str| CustomNavigationTab {
         target: Some(custom_navigation_tab::Target::Tab(tab as i32)),
         icon: Some(custom_navigation_tab::Icon::EmojiIcon(emoji.to_string())),
