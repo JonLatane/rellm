@@ -18,6 +18,8 @@ pub enum InboxKind {
     Tag,
     Subscription,
     Fulfillment,
+    /// The user's permissions changed (`entity_id` is their own id): not an entity at all, but "send me a fresh snapshot".
+    Reset,
 }
 
 impl InboxKind {
@@ -27,6 +29,7 @@ impl InboxKind {
             InboxKind::Tag => "TAG",
             InboxKind::Subscription => "SUBSCRIPTION",
             InboxKind::Fulfillment => "FULFILLMENT",
+            InboxKind::Reset => "RESET",
         }
     }
 
@@ -36,6 +39,7 @@ impl InboxKind {
             "TAG" => Some(InboxKind::Tag),
             "SUBSCRIPTION" => Some(InboxKind::Subscription),
             "FULFILLMENT" => Some(InboxKind::Fulfillment),
+            "RESET" => Some(InboxKind::Reset),
             _ => None,
         }
     }

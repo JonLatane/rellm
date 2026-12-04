@@ -114,6 +114,8 @@ pub fn event_for(
                 None
             };
         }
+        // Never an event of its own: a stream answers it with a fresh snapshot (`rpcs::inbox::stream_inbox`).
+        models::InboxKind::Reset => {}
     }
     Ok(event)
 }

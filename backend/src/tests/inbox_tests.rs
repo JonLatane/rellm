@@ -399,6 +399,46 @@ mod admin_read_markers {
     }
 
     #[test]
+    fn changing_a_users_permissions_announces_a_reset_to_that_user_alone() {
+        let mut conn = test_conn();
+        conn.test_transaction::<_, Status, _>(|conn| {
+            let user = create_user(conn, "inbox_reset_user");
+            let other = create_user(conn, "inbox_reset_other");
+            clear_events(conn);
+
+            // Touching anything but the permissions announces nothing.
+            diesel::update(users::table.find(user.id)).set(users::bio.eq("a new bio")).execute(conn).unwrap();
+            assert!(events_of(conn, &user).is_empty());
+
+            diesel::update(users::table.find(user.id))
+                .set(users::permissions.eq(serde_json::json!(["ADMIN"])))
+                .execute(conn)
+                .unwrap();
+            assert!(has_event(conn, &user, InboxKind::Reset, user.id));
+            assert!(events_of(conn, &other).is_empty());
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn a_replay_that_includes_a_reset_becomes_a_fresh_snapshot() {
+        let mut conn = test_conn();
+        conn.test_transaction::<_, Status, _>(|conn| {
+            let user = create_user(conn, "inbox_reset_replay_user");
+            let from = crate::models::database_now(conn)?;
+            // Promoted while away.
+            diesel::update(users::table.find(user.id))
+                .set(users::permissions.eq(serde_json::json!(["ADMIN"])))
+                .execute(conn)
+                .unwrap();
+
+            let (_, start) = crate::rpcs::inbox::begin(&user, Some(from), conn)?;
+            assert!(matches!(start, crate::rpcs::inbox::Start::Snapshot(_)));
+            Ok(())
+        });
+    }
+
+    #[test]
     fn moving_an_admins_marker_is_announced_to_that_admin_alone() {
         let mut conn = test_conn();
         conn.test_transaction::<_, Status, _>(|conn| {

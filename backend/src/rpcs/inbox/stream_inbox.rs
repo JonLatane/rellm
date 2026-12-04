@@ -104,7 +104,12 @@ pub fn begin(
             let changes = models::inbox_events_since(&[user.id], since, conn)?
                 .into_iter()
                 .filter_map(|event| models::InboxKind::parse(&event.kind).map(|kind| (kind, event.entity_id)))
-                .collect();
+                .collect::<BTreeSet<Change>>();
+            // Their permissions changed while they were away (promoted to Admin, say): what they can see is not the old inbox plus
+            // a few changes, so start over.
+            if changes.iter().any(|(kind, _)| *kind == models::InboxKind::Reset) {
+                return Ok((now, Start::Snapshot(inbox::snapshot(user, conn)?)));
+            }
             Ok((now, Start::Replay(changes)))
         }
         None => Ok((now, Start::Snapshot(inbox::snapshot(user, conn)?))),
@@ -118,6 +123,18 @@ async fn current_user(access_token: &str, pool: &Arc<PgPool>) -> Result<models::
     tokio::task::spawn_blocking(move || {
         let mut conn = pool.get().map_err(|_| unavailable())?;
         auth::user_and_session_lifetime(&token, &mut conn).map(|(user, _)| user)
+    })
+    .await
+    .map_err(|_| unavailable())?
+}
+
+/// A fresh snapshot of `user`'s inbox.
+async fn snapshot_for(user: &Arc<models::User>, pool: &Arc<PgPool>) -> Result<Inbox, Status> {
+    let user = user.clone();
+    let pool = pool.clone();
+    tokio::task::spawn_blocking(move || {
+        let mut conn = pool.get().map_err(|_| unavailable())?;
+        inbox::snapshot(&user, &mut conn)
     })
     .await
     .map_err(|_| unavailable())?
@@ -205,7 +222,10 @@ async fn stream_until_over(
             }
         }
         Start::Replay(changes) => {
-            if !send_events(&user, changes.into_iter().collect(), cursor, &pool, &tx).await {
+            // Until all of it is sent the client's cursor stays where it resumed from: a connection that drops halfway must
+            // resume from there, not from `cursor`, or what it hadn't yet been sent would be skipped.
+            let resumed_from = resume_from.unwrap_or(cursor);
+            if !send_events(&user, changes.into_iter().collect(), resumed_from, cursor, &pool, &tx).await {
                 return;
             }
             // Even with nothing to replay, the client learns right away that it resumed (and the cursor moves).
@@ -232,10 +252,27 @@ async fn stream_until_over(
             }
         }
         // The watermark first, then the changes: whatever the poller adds after this is simply delivered with the next wake-up.
+        let previous_cursor = cursor;
         if let Some(watermark) = dispatcher.watermark() {
             cursor = cursor.max(watermark);
         }
         let changes = registration.state.drain();
+        // Their permissions changed: a fresh snapshot says everything the changes would, and what they can now see besides.
+        if changes.iter().any(|(kind, _)| *kind == models::InboxKind::Reset) {
+            match snapshot_for(&user, &pool).await {
+                Ok(snapshot) => {
+                    if tx.send(Ok(frame(cursor, Some(snapshot), None))).await.is_err() {
+                        return;
+                    }
+                    next_heartbeat = Instant::now() + HEARTBEAT_INTERVAL;
+                    continue;
+                }
+                Err(status) => {
+                    let _ = tx.send(Err(status)).await;
+                    return;
+                }
+            }
+        }
         if changes.is_empty() {
             if Instant::now() >= next_heartbeat {
                 if tx.send(Ok(frame(cursor, None, None))).await.is_err() {
@@ -245,7 +282,7 @@ async fn stream_until_over(
             }
             continue;
         }
-        if !send_events(&user, changes, cursor, &pool, &tx).await {
+        if !send_events(&user, changes, previous_cursor, cursor, &pool, &tx).await {
             return;
         }
         next_heartbeat = Instant::now() + HEARTBEAT_INTERVAL;
@@ -254,9 +291,13 @@ async fn stream_until_over(
 
 /// Re-reads `changes` and sends one event frame each. `false` if the stream is over (the client went away, or a read failed -- in which
 /// case the client is told to reconnect, which resumes from its last cursor).
+///
+/// Every event but the last carries `previous_cursor`, and the last carries `cursor`: a client whose connection drops partway through
+/// the batch resumes from the last cursor it actually received, so the rest is sent again rather than skipped.
 async fn send_events(
     user: &Arc<models::User>,
     changes: Vec<Change>,
+    previous_cursor: SystemTime,
     cursor: SystemTime,
     pool: &Arc<PgPool>,
     tx: &mpsc::Sender<Result<InboxFrame, Status>>,
@@ -278,8 +319,10 @@ async fn send_events(
             return false;
         }
     };
-    for event in events {
-        if tx.send(Ok(frame(cursor, None, Some(event)))).await.is_err() {
+    let last = events.len().saturating_sub(1);
+    for (i, event) in events.into_iter().enumerate() {
+        let frame_cursor = if i == last { cursor } else { previous_cursor };
+        if tx.send(Ok(frame(frame_cursor, None, Some(event)))).await.is_err() {
             return false;
         }
     }
