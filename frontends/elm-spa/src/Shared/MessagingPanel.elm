@@ -35,7 +35,7 @@ type Msg
 
 init : Model
 init =
-    { open = False, page = MessagesPage.empty }
+    { open = False, page = MessagesPage.hidden }
 
 
 isOpen : Model -> Bool
@@ -67,11 +67,12 @@ update : AccountsPanel.Model -> Msg -> Model -> ( Model, Cmd Msg, Maybe Accounts
 update accountsPanelModel msg model =
     case msg of
         ToggleOpen ->
-            -- Nothing to fetch on opening: the streams keep `model.page` current whether or not it is open.
-            ( { model | open = not model.open }, Cmd.none, Nothing )
+            -- Nothing to fetch on opening but threads that changed while it was closed: the streams keep `model.page` current
+            -- whether or not it is open.
+            setOpen accountsPanelModel (not model.open) model
 
         CloseMessagingPanel ->
-            ( { model | open = False }, Cmd.none, Nothing )
+            setOpen accountsPanelModel False model
 
         PageMsg subMsg ->
             let
@@ -79,6 +80,16 @@ update accountsPanelModel msg model =
                     MessagesPage.update accountsPanelModel subMsg model.page
             in
             ( { model | page = newPage }, Cmd.map PageMsg cmd, maybeAccountsPanelMsg )
+
+
+{-| Opens or closes the dropdown, telling the page whether it is on screen (`MessagesPage.ShownChanged`). -}
+setOpen : AccountsPanel.Model -> Bool -> Model -> ( Model, Cmd Msg, Maybe AccountsPanel.Msg )
+setOpen accountsPanelModel open model =
+    let
+        ( newPage, cmd, maybeAccountsPanelMsg ) =
+            MessagesPage.update accountsPanelModel (MessagesPage.ShownChanged open) model.page
+    in
+    ( { model | open = open, page = newPage }, Cmd.map PageMsg cmd, maybeAccountsPanelMsg )
 
 
 {-| FLIP animations only run while the dropdown is open -- pointless to animate a closed panel nobody's looking at.

@@ -2,7 +2,7 @@ module Components.Pages.MessagesPage exposing
     ( Model
     , Msg(..)
     , PageContext
-    , empty
+    , hidden
     , init
     , selectSubscriptionThread
     , unreadCounts
@@ -180,6 +180,11 @@ type alias Model =
     , staleGroups : Set String
     , inboxRefreshGeneration : Int
 
+    -- Whether anyone can see this page: always for the routed page, only while the dropdown is open for the embedded panel
+    -- (`ShownChanged`). A stale thread is refetched -- and, in the panel, marked read by `GotGroupMessages` -- only while it is
+    -- on screen (shown, and inline-open or the selected group); a hidden one stays stale until it is opened or shown again.
+    , shown : Bool
+
     -- The three tabs (`tabsView`): Messages (everything this page always was), Subscriptions (the
     -- user's own `MarketSubscription`s, of any type, with their fulfillment chats) and Fulfillment
     -- (server admins: every subscription of every type -- see `Components.FulfillmentThreads`).
@@ -317,6 +322,7 @@ type Msg
       -- ones that never finished because their server wasn't connected yet.
     | AccountsChanged Inbox.Model
     | InboxRefreshElapsed Int
+    | ShownChanged Bool
     | Animate Animation.Msg
     | RemoveSidebarRow String
     | ToggleExpand Messages.ConversationSummary
@@ -542,11 +548,18 @@ empty =
     , accountsSignature = []
     , staleGroups = Set.empty
     , inboxRefreshGeneration = 0
+    , shown = True
     , tab = MessagesTab
     , fulfillment = Fulfillment.empty
     , tags = TagApprovals.empty
     , selectedThread = Nothing
     }
+
+
+{-| `empty`, for a page that starts out not on screen (the Messages dropdown, closed). -}
+hidden : Model
+hidden =
+    { empty | shown = False }
 
 
 init : AccountsPanel.Model -> Inbox.Model -> Maybe PageContext -> Maybe Messages.Conversation -> Maybe String -> String -> ( Model, Cmd Msg )
@@ -717,28 +730,8 @@ update accountsPanelModel msg model =
                 ( retriedModel, Cmd.batch [ syncCmd, refreshCmd, retryCmd ], Nothing )
 
         InboxRefreshElapsed generation ->
-            if generation == model.inboxRefreshGeneration && not (Set.isEmpty model.staleGroups) then
-                let
-                    stale : List Messages.Conversation
-                    stale =
-                        model.expandedGroups
-                            |> Dict.filter (\key eg -> Set.member key model.staleGroups && eg.status /= ExpandLoading)
-                            |> Dict.values
-                            |> List.map .conversation
-
-                    ( refetched, cmds ) =
-                        List.foldl
-                            (\ref ( accModel, acc ) ->
-                                let
-                                    ( newModel, cmd ) =
-                                        fetchExpand accountsPanelModel accModel ref
-                                in
-                                ( newModel, cmd :: acc )
-                            )
-                            ( { model | staleGroups = Set.empty }, [] )
-                            stale
-                in
-                ( refetched, Cmd.batch cmds, Nothing )
+            if generation == model.inboxRefreshGeneration then
+                refetchStaleShown accountsPanelModel model |> withNoOutMsg
 
             else
                 ( model, Cmd.none, Nothing )
@@ -749,6 +742,18 @@ update accountsPanelModel msg model =
                     animateSidebarDict animMsg model.sidebarAnimations
             in
             ( { model | sidebarAnimations = newAnimations }, Cmd.batch cmds, Nothing )
+
+        ShownChanged shown ->
+            let
+                shownModel : Model
+                shownModel =
+                    { model | shown = shown }
+            in
+            if shown then
+                refetchStaleShown accountsPanelModel shownModel |> withNoOutMsg
+
+            else
+                ( shownModel, Cmd.none, Nothing )
 
         RemoveSidebarRow key ->
             ( { model | sidebarAnimations = Dict.remove key model.sidebarAnimations }, Cmd.none, Nothing )
@@ -885,8 +890,12 @@ update accountsPanelModel msg model =
 
                         _ ->
                             Cmd.none
+
+                -- A change that came in while this fetch was in flight may have missed its answer: fetch again, if it is on screen.
+                ( finalModel, refetchCmd ) =
+                    refetchStaleShown accountsPanelModel newModel
             in
-            ( newModel, Cmd.batch [ scrollToPendingMessageCmd newModel, markReadCmd ], maybeAccountsPanelMsg )
+            ( finalModel, Cmd.batch [ scrollToPendingMessageCmd newModel, markReadCmd, refetchCmd ], maybeAccountsPanelMsg )
 
         GotGroupMessages key (Err _) ->
             ( { model | expandedGroups = Dict.update key (Maybe.map (\eg -> { eg | status = ExpandFailed })) model.expandedGroups }
@@ -1519,6 +1528,14 @@ expand accountsPanelModel model conversation =
         Just ExpandFailed ->
             fetchExpand accountsPanelModel model conversation
 
+        Just ExpandLoaded ->
+            -- Changed while it was out of sight: its messages are old (`refetchStaleShown`).
+            if Set.member key model.staleGroups then
+                fetchExpand accountsPanelModel { model | staleGroups = Set.remove key model.staleGroups } conversation
+
+            else
+                ( model, Cmd.none )
+
         Just _ ->
             ( model, Cmd.none )
 
@@ -2050,6 +2067,56 @@ syncFromInbox accountsPanelModel inbox model =
     )
 
 
+{-| Refetches the stale expanded threads (`staleGroups`) that are on screen -- the page is shown, and the thread is inline-open or
+the selected group -- and none that are not: a hidden thread stays stale (and unread in the panel, whose `GotGroupMessages` marks
+what it fetches read) until it is opened or shown again. A stale thread still loading is left for `GotGroupMessages`, which
+calls this again when its answer lands.
+-}
+refetchStaleShown : AccountsPanel.Model -> Model -> ( Model, Cmd Msg )
+refetchStaleShown accountsPanelModel model =
+    let
+        onScreen : Set String
+        onScreen =
+            if model.shown then
+                case model.selectedGroup of
+                    Just selected ->
+                        Set.insert (Messages.conversationKey selected) model.inlineOpenGroups
+
+                    Nothing ->
+                        model.inlineOpenGroups
+
+            else
+                Set.empty
+
+        due : List Messages.Conversation
+        due =
+            model.expandedGroups
+                |> Dict.filter (\key eg -> Set.member key model.staleGroups && Set.member key onScreen && eg.status /= ExpandLoading)
+                |> Dict.values
+                |> List.map .conversation
+
+        dueKeys : Set String
+        dueKeys =
+            Set.fromList (List.map Messages.conversationKey due)
+    in
+    List.foldl
+        (\ref ( accModel, acc ) ->
+            let
+                ( newModel, cmd ) =
+                    fetchExpand accountsPanelModel accModel ref
+            in
+            ( newModel, cmd :: acc )
+        )
+        ( { model | staleGroups = Set.diff model.staleGroups dueKeys }, [] )
+        due
+        |> Tuple.mapSecond Cmd.batch
+
+
+withNoOutMsg : ( Model, Cmd Msg ) -> ( Model, Cmd Msg, Maybe AccountsPanel.Msg )
+withNoOutMsg ( model, cmd ) =
+    ( model, cmd, Nothing )
+
+
 {-| The `expandedGroups` keys whose messages differ between the `old` and `new` inbox (a message of the thread was
 added, changed -- including its read state -- or removed). `SoloMessage`s are one message that is already in hand.
 -}
@@ -2078,7 +2145,7 @@ touchedExpansions old new model =
                             |> List.filter (inConversation eg.conversation)
                             |> List.map (\message -> ( message.id, Messages.isUnread message ))
                 in
-                eg.status == ExpandLoaded && signature old /= signature new
+                eg.status /= ExpandFailed && signature old /= signature new
             )
         |> Dict.keys
         |> Set.fromList

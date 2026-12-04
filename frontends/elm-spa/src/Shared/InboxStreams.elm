@@ -45,6 +45,7 @@ import Json.Decode as Decode exposing (Decoder)
 import Json.Encode as Encode
 import Process
 import Proto.Google.Protobuf
+import Proto.Rellm.Rellm as Rellm
 import Proto.Rellm exposing (InboxFrame, defaultStreamInboxRequest)
 import Protobuf.Decode
 import Protobuf.Encode
@@ -85,6 +86,11 @@ type alias Stream =
     -- Whether the connection of the current `generation` has delivered a frame.
     , gotFrame : Bool
     , resuming : Bool
+
+    -- The last connection ended `Unauthenticated`: the server doesn't honor the token this tab thinks is good (signed out
+    -- elsewhere, a permission or clock quirk). The next attempt checks the token with a cheap request first, which refreshes
+    -- it (`performWithRellmAccountNotifying`) when the server rejects it, rather than reusing it until it looks expired.
+    , unauthenticated : Bool
     }
 
 
@@ -230,13 +236,33 @@ connect accountsPanelModel id account model =
             , failures = previous |> Maybe.map .failures |> Maybe.withDefault 0
             , gotFrame = False
             , resuming = False
+            , unauthenticated = False
             }
+
+        verify : Bool
+        verify =
+            previous |> Maybe.map .unauthenticated |> Maybe.withDefault False
     in
     ( { model | streams = Dict.insert id stream model.streams }
     , AccountsPanel.performWithAccountServer
         accountsPanelModel
         ( Just account.userId, account.server )
-        (\server token -> Task.succeed { url = RellmServers.rellmServerUrl server, token = token })
+        (\server token ->
+            let
+                url : String
+                url =
+                    RellmServers.rellmServerUrl server
+            in
+            if verify then
+                Grpc.new Rellm.getCurrentUser {}
+                    |> Grpc.setHost url
+                    |> RellmServers.withAccessToken (Just token)
+                    |> Grpc.toTask
+                    |> Task.map (\_ -> { url = url, token = token })
+
+            else
+                Task.succeed { url = url, token = token }
+        )
         |> Task.attempt (GotConnection id generation)
     )
 
@@ -525,8 +551,12 @@ gotFrame key stream frame model =
 {-| The connection is over (the server ended it, or it failed): decide what happens next. See the module doc.
 -}
 ended : AccountsPanel.Model -> String -> Stream -> { status : Maybe Int, reason : String } -> Model -> Update
-ended accountsPanelModel key stream { status, reason } model =
+ended accountsPanelModel key streamBefore { status, reason } model =
     let
+        stream : Stream
+        stream =
+            { streamBefore | unauthenticated = status == Just 16 }
+
         unimplemented : Bool
         unimplemented =
             -- gRPC `Unimplemented` (12), or an HTTP 404/405/501 (`public/rellm-inbox-stream.js` reports those with

@@ -7,6 +7,8 @@
 //   - the sender's own stream hears about it too; a stranger's stream hears nothing;
 //   - resuming (`resume_from` = the last cursor) sends only what changed since, with no snapshot;
 //   - `GetInbox` agrees with what the stream delivered;
+//   - a change to the user's permissions (promoted to Admin) arrives as a fresh snapshot on their open stream, and resuming across one
+//     starts with a snapshot rather than a delta;
 //   - signing the session out (`DeleteRefreshToken`) ends its open stream `Unauthenticated` before anything more is delivered to it;
 //   - a bad access token ends the stream `Unauthenticated`, and a user may hold only 8 streams at once (`ResourceExhausted`).
 //
@@ -121,6 +123,9 @@ const markRead = (token, messageId) => g.call(HOST, "MarkMessagesRead", str(2, m
   const carolToken = await g.createAccount(HOST, carol);
   if (!DATABASE_URL) { console.error("E2E_DATABASE_URLS is not set (needed to grant READ_PERSONAL_MESSAGES)"); process.exit(2); }
   for (const name of [alice, bob, carol]) g.grantPermission(DATABASE_URL, name, "READ_PERSONAL_MESSAGES");
+  // A permission change is announced (a RESET: send me a fresh snapshot), and the dispatcher re-reads the last 10 seconds of the
+  // log -- so a stream opened right after the grants would be handed a second snapshot. Let that window pass first.
+  await new Promise((resolve) => setTimeout(resolve, 11000));
   const bobId = g.text((await g.getCurrentUser(HOST, bobToken)).fields, 1);
   const aliceId = g.text((await g.getCurrentUser(HOST, aliceToken)).fields, 1);
 
@@ -173,10 +178,27 @@ const markRead = (token, messageId) => g.call(HOST, "MarkMessagesRead", str(2, m
   aliceStream.close();
   carolStream.close();
 
+  // Promoted to Admin while a stream is open: it is sent a fresh snapshot (what they can see has changed, not just a bit of it).
+  const erin = `inbox_e_${suffix}`;
+  const erinToken = await g.createAccount(HOST, erin);
+  const erinStream = await openStream(erinToken);
+  check("(erin's stream starts with a snapshot)", (await erinStream.next())?.kind === "snapshot");
+  g.grantPermission(DATABASE_URL, erin, "ADMIN");
+  const promoted = await erinStream.nextMatching((frame) => frame.kind === "snapshot", 8000);
+  check("a permission change arrives as a fresh snapshot", promoted?.kind === "snapshot", JSON.stringify(promoted?.kind));
+  const lastCursor = promoted?.cursor;
+  erinStream.close();
+  // ...and resuming from a cursor from before the change starts with a snapshot, not a delta.
+  const stale = await openStream(erinToken, lastCursor);
+  const staleFirst = await stale.nextMatching((frame) => frame.kind !== "heartbeat", 5000);
+  check("resuming across a permission change starts with a snapshot", staleFirst?.kind === "snapshot", JSON.stringify(staleFirst?.kind));
+  stale.close();
+
   // A session signed out while its stream is open: the stream ends Unauthenticated, and the message sent after hears nothing.
   const dave = `inbox_d_${suffix}`;
   const daveTokens = await g.createAccountTokens(HOST, dave);
   g.grantPermission(DATABASE_URL, dave, "READ_PERSONAL_MESSAGES");
+  await new Promise((resolve) => setTimeout(resolve, 11000));
   const daveId = g.text(g.decode(daveTokens.fields.get(3)[0]), 1);
   const daveStream = await openStream(daveTokens.access.token);
   check("(dave's stream starts with a snapshot)", (await daveStream.next())?.kind === "snapshot");

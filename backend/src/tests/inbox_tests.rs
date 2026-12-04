@@ -416,6 +416,11 @@ mod admin_read_markers {
                 .unwrap();
             assert!(has_event(conn, &user, InboxKind::Reset, user.id));
             assert!(events_of(conn, &other).is_empty());
+
+            // So does the one setting the snapshot carries, which is how a saved change reaches the user's other tabs.
+            clear_events(conn);
+            diesel::update(users::table.find(user.id)).set(users::friend_tag_moderation.eq("UNMODERATED")).execute(conn).unwrap();
+            assert!(has_event(conn, &user, InboxKind::Reset, user.id));
             Ok(())
         });
     }

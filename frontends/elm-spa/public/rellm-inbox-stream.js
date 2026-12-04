@@ -61,6 +61,10 @@
     return raw === undefined || raw === '' ? null : parseInt(raw, 10);
   }
 
+  // The server sends a frame at least every 25 seconds (a heartbeat when nothing changed). A connection that stays open but
+  // delivers nothing for this long is dead -- a proxy or NAT that dropped it silently -- and is reconnected, resuming.
+  var IDLE_MS = 75000;
+
   window.attachRellmInboxStreams = function (app) {
     var streams = {};
 
@@ -74,6 +78,7 @@
       var stream = streams[key];
       if (stream) {
         delete streams[key];
+        clearTimeout(stream.idle);
         stream.controller.abort();
       }
     }
@@ -85,6 +90,15 @@
       streams[args.key] = stream;
       var finished = false;
 
+      // (Re)starts the idle deadline: called when the request goes out and whenever bytes arrive.
+      function touch() {
+        clearTimeout(stream.idle);
+        stream.idle = setTimeout(function () {
+          finish(null, 'idle');
+          controller.abort();
+        }, IDLE_MS);
+      }
+
       // Only the stream that is still current may report: an aborted one's late "end" must not look like the
       // new stream failing.
       function finish(status, reason) {
@@ -92,10 +106,12 @@
           return;
         }
         finished = true;
+        clearTimeout(stream.idle);
         delete streams[args.key];
         send(args.key, args.generation, { type: 'end', status: status, reason: reason });
       }
 
+      touch();
       fetch(args.url.replace(/\/+$/, '') + '/rellm.Rellm/StreamInbox', {
         method: 'POST',
         headers: {
@@ -141,6 +157,7 @@
               finish(null, 'closed');
               return;
             }
+            touch();
             var joined = new Uint8Array(buffer.length + chunk.value.length);
             joined.set(buffer, 0);
             joined.set(chunk.value, buffer.length);
