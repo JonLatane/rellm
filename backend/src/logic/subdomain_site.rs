@@ -18,7 +18,7 @@ use crate::marshaling::{ToDbId, ToStringVisibility};
 use crate::protos::*;
 use crate::rpcs::validations::validate_custom_tab_set;
 use crate::rpcs::PASSING_MODERATIONS;
-use crate::schema::{media, media_filter, posts};
+use crate::schema::{media, posts};
 
 pub const MAX_SITE_NAME_CHARS: usize = 100;
 pub const MAX_SITE_SHORT_NAME_CHARS: usize = 30;
