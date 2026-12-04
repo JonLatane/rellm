@@ -31,9 +31,10 @@ fn unavailable() -> Status {
 /// `StreamInbox` -- see `inbox.proto` for what the stream carries and `logic::inbox_dispatcher` for how it hears of changes
 /// without polling the database itself. *Authenticated.*
 ///
-/// Authenticates the access token *once*, then ends the stream when that token (or the refresh token it came from) would have expired
-/// -- so a signed-out or expired session can't keep receiving for longer than the 15 minutes an access token lives, and the client's
-/// reconnect (with a fresh token, resuming from its last cursor) is also what refreshes the permissions the stream was opened with.
+/// Authenticates the access token when the stream opens, ends it when that token (or the refresh token it came from) would have
+/// expired, and checks the session again -- re-reading the user, so a demotion takes effect too -- every time the stream wakes (a
+/// change, or the 25 s heartbeat) before anything is delivered. A signed-out session (or a reset password) therefore ends its streams
+/// `Unauthenticated` within a heartbeat, which sends the client through `AccessToken` like any other expired token.
 pub async fn stream_inbox(
     request: Request<StreamInboxRequest>,
     pool: Arc<PgPool>,
@@ -53,9 +54,10 @@ pub async fn stream_inbox(
         .map(|t| t.to_db());
 
     let auth_pool = pool.clone();
+    let token_for_auth = access_token.clone();
     let (user, remaining) = tokio::task::spawn_blocking(move || {
         let mut conn = auth_pool.get().map_err(|_| unavailable())?;
-        auth::user_and_session_lifetime(&access_token, &mut conn)
+        auth::user_and_session_lifetime(&token_for_auth, &mut conn)
     })
     .await
     .map_err(|_| unavailable())??;
@@ -67,6 +69,7 @@ pub async fn stream_inbox(
     let (tx, rx) = mpsc::channel(FRAME_BUFFER);
     tokio::spawn(run_stream(
         user,
+        access_token,
         registration,
         dispatcher,
         pool,
@@ -108,6 +111,18 @@ pub fn begin(
     }
 }
 
+/// The user `access_token` belongs to *now*, or why that session is over (`Unauthenticated`: signed out, reset, expired).
+async fn current_user(access_token: &str, pool: &Arc<PgPool>) -> Result<models::User, Status> {
+    let token = access_token.to_owned();
+    let pool = pool.clone();
+    tokio::task::spawn_blocking(move || {
+        let mut conn = pool.get().map_err(|_| unavailable())?;
+        auth::user_and_session_lifetime(&token, &mut conn).map(|(user, _)| user)
+    })
+    .await
+    .map_err(|_| unavailable())?
+}
+
 /// Re-reads `changes` as `user` may see them.
 fn events_for(
     user: &models::User,
@@ -136,6 +151,7 @@ fn frame(cursor: SystemTime, snapshot: Option<Inbox>, event: Option<InboxEvent>)
 /// would keep its slot (and its per-user and per-process cap) forever. Cancelling the future drops the registration.
 async fn run_stream(
     user: models::User,
+    access_token: String,
     registration: StreamRegistration,
     dispatcher: Arc<InboxDispatcher>,
     pool: Arc<PgPool>,
@@ -146,13 +162,14 @@ async fn run_stream(
     let deadline = Instant::now() + remaining;
     let _ = tokio::time::timeout_at(
         deadline,
-        stream_until_over(user, registration, dispatcher, pool, resume_from, deadline, tx),
+        stream_until_over(user, access_token, registration, dispatcher, pool, resume_from, deadline, tx),
     )
     .await;
 }
 
 async fn stream_until_over(
     user: models::User,
+    access_token: String,
     registration: StreamRegistration,
     dispatcher: Arc<InboxDispatcher>,
     pool: Arc<PgPool>,
@@ -160,7 +177,7 @@ async fn stream_until_over(
     deadline: Instant,
     tx: mpsc::Sender<Result<InboxFrame, Status>>,
 ) {
-    let user = Arc::new(user);
+    let mut user = Arc::new(user);
 
     // Everything below holds a database connection only inside `spawn_blocking`, and only for as long as one read takes.
     let user_for_start = user.clone();
@@ -205,6 +222,14 @@ async fn stream_until_over(
             _ = tokio::time::sleep_until(next_heartbeat) => {}
             _ = tokio::time::sleep_until(deadline) => return,
             _ = tx.closed() => return,
+        }
+        // Still signed in, and still allowed what they were? A revoked session ends here, before anything is delivered to it.
+        match current_user(&access_token, &pool).await {
+            Ok(fresh) => user = Arc::new(fresh),
+            Err(status) => {
+                let _ = tx.send(Err(status)).await;
+                return;
+            }
         }
         // The watermark first, then the changes: whatever the poller adds after this is simply delivered with the next wake-up.
         if let Some(watermark) = dispatcher.watermark() {

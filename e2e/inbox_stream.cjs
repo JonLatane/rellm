@@ -7,6 +7,7 @@
 //   - the sender's own stream hears about it too; a stranger's stream hears nothing;
 //   - resuming (`resume_from` = the last cursor) sends only what changed since, with no snapshot;
 //   - `GetInbox` agrees with what the stream delivered;
+//   - signing the session out (`DeleteRefreshToken`) ends its open stream `Unauthenticated` before anything more is delivered to it;
 //   - a bad access token ends the stream `Unauthenticated`, and a user may hold only 8 streams at once (`ResourceExhausted`).
 //
 // The server (and its poller interval, `logic::inbox_dispatcher`) is the real one -- nothing is faked. Needs HOSTS (first host is used).
@@ -171,6 +172,21 @@ const markRead = (token, messageId) => g.call(HOST, "MarkMessagesRead", str(2, m
   resumed.close();
   aliceStream.close();
   carolStream.close();
+
+  // A session signed out while its stream is open: the stream ends Unauthenticated, and the message sent after hears nothing.
+  const dave = `inbox_d_${suffix}`;
+  const daveTokens = await g.createAccountTokens(HOST, dave);
+  g.grantPermission(DATABASE_URL, dave, "READ_PERSONAL_MESSAGES");
+  const daveId = g.text(g.decode(daveTokens.fields.get(3)[0]), 1);
+  const daveStream = await openStream(daveTokens.access.token);
+  check("(dave's stream starts with a snapshot)", (await daveStream.next())?.kind === "snapshot");
+  const signedOut = await g.deleteRefreshToken(HOST, daveTokens.access.token);
+  check("(dave signed his session out)", signedOut.ok, signedOut.statusMessage);
+  await sendMessage(aliceToken, daveId, "After sign-out", "should never arrive");
+  const daveFrame = await daveStream.nextMatching((frame) => frame.kind === "event", 8000);
+  const daveEnd = await Promise.race([daveStream.end, new Promise((r) => setTimeout(() => r({ status: "timeout" }), 8000))]);
+  check("a signed-out session's open stream delivers nothing more", daveFrame === null, JSON.stringify(daveFrame));
+  check("...and ends Unauthenticated (16)", String(daveEnd.status) === "16", `status ${daveEnd.status}`);
 
   // Bad token.
   const bad = await openStream("not-a-token");
