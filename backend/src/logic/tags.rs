@@ -283,6 +283,22 @@ pub fn inbox_tags(user: &models::User, conn: &mut PgPooledConnection) -> Result<
     Ok(tags_with_posts(&rows, user, conn))
 }
 
+/// Whether `user` has at least `INBOX_PENDING_TAGS` pending tags -- i.e. whether a snapshot may have left some out (the oldest), which
+/// deciding the newest ones makes room for: a stream sends a fresh snapshot after a tag change then.
+pub fn pending_tags_fill_the_inbox(user: &models::User, conn: &mut PgPooledConnection) -> Result<bool, Status> {
+    let ids = post_tags::table
+        .filter(post_tags::tagged_user_id.eq(user.id))
+        .filter(post_tags::moderation.eq(Moderation::Pending.to_string_moderation()))
+        .select(post_tags::id)
+        .limit(INBOX_PENDING_TAGS)
+        .load::<i64>(conn)
+        .map_err(|e| {
+            log::error!("Error counting pending tags: {:?}", crate::logic::log_redaction::safe_error(&e));
+            Status::new(Code::Internal, "internal_error")
+        })?;
+    Ok(ids.len() as i64 >= INBOX_PENDING_TAGS)
+}
+
 /// `user`'s own tag on `post_id`, with its post, as the Inbox sends it after a change -- `None` if they have no such tag (any more).
 pub fn inbox_tag(post_id: i64, user: &models::User, conn: &mut PgPooledConnection) -> Result<Option<Tag>, Status> {
     let row = post_tags::table

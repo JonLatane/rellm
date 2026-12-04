@@ -70,6 +70,17 @@ pub fn inbox_events_since(
     since: SystemTime,
     conn: &mut PgPooledConnection,
 ) -> Result<Vec<InboxEvent>, Status> {
+    inbox_events_since_limited(user_ids, since, i64::MAX, conn)
+}
+
+/// Like `inbox_events_since`, but at most `limit` rows (the oldest): a caller that only wants to know "is it more than N" doesn't read
+/// an unbounded backlog to find out.
+pub fn inbox_events_since_limited(
+    user_ids: &[i64],
+    since: SystemTime,
+    limit: i64,
+    conn: &mut PgPooledConnection,
+) -> Result<Vec<InboxEvent>, Status> {
     if user_ids.is_empty() {
         return Ok(vec![]);
     }
@@ -77,6 +88,7 @@ pub fn inbox_events_since(
         .filter(inbox_events::user_id.eq_any(user_ids))
         .filter(inbox_events::created_at.gt(since))
         .order(inbox_events::id.asc())
+        .limit(limit)
         .load::<InboxEvent>(conn)
         .map_err(|e| {
             log::error!("Failed to load inbox events: {:?}", crate::logic::log_redaction::safe_error(&e));

@@ -101,19 +101,43 @@ pub fn begin(
     match resumable {
         Some(from) => {
             let since = from.checked_sub(OVERLAP).unwrap_or(SystemTime::UNIX_EPOCH);
-            let changes = models::inbox_events_since(&[user.id], since, conn)?
+            // A backlog bigger than a replay is meant for (a long absence, or a user who sent themself thousands of messages) is not
+            // replayed -- each change costs several reads -- but answered with a snapshot, which is bounded.
+            let rows = models::inbox_events_since_limited(&[user.id], since, MAX_REPLAY_EVENTS + 1, conn)?;
+            let changes = rows
                 .into_iter()
                 .filter_map(|event| models::InboxKind::parse(&event.kind).map(|kind| (kind, event.entity_id)))
                 .collect::<BTreeSet<Change>>();
-            // Their permissions changed while they were away (promoted to Admin, say): what they can see is not the old inbox plus
-            // a few changes, so start over.
-            if changes.iter().any(|(kind, _)| *kind == models::InboxKind::Reset) {
+            if wants_snapshot(user, &changes, conn)? {
                 return Ok((now, Start::Snapshot(inbox::snapshot(user, conn)?)));
             }
             Ok((now, Start::Replay(changes)))
         }
         None => Ok((now, Start::Snapshot(inbox::snapshot(user, conn)?))),
     }
+}
+
+/// The most distinct changes a stream replays or delivers in one batch; more is answered with a fresh snapshot.
+pub const MAX_REPLAY_EVENTS: i64 = 200;
+
+/// Whether `changes` are better answered with a fresh snapshot than one event each:
+///   - the user's permissions (or a setting the snapshot carries) changed (`Reset`): what they may see is not the old inbox plus a
+///     few changes, so start over;
+///   - there are more than a batch is meant for (`MAX_REPLAY_EVENTS`);
+///   - a tag changed while the user has as many pending tags as a snapshot holds: the oldest may have been left out, and deciding
+///     the newest makes room for them.
+fn wants_snapshot(
+    user: &models::User,
+    changes: &BTreeSet<Change>,
+    conn: &mut crate::db_connection::PgPooledConnection,
+) -> Result<bool, Status> {
+    if changes.iter().any(|(kind, _)| *kind == models::InboxKind::Reset) || changes.len() as i64 > MAX_REPLAY_EVENTS {
+        return Ok(true);
+    }
+    if changes.iter().any(|(kind, _)| *kind == models::InboxKind::Tag) {
+        return crate::logic::pending_tags_fill_the_inbox(user, conn);
+    }
+    Ok(false)
 }
 
 /// The user `access_token` belongs to *now*, or why that session is over (`Unauthenticated`: signed out, reset, expired).
@@ -257,16 +281,33 @@ async fn stream_until_over(
             cursor = cursor.max(watermark);
         }
         let changes = registration.state.drain();
-        // Their permissions changed: a fresh snapshot says everything the changes would, and what they can now see besides.
-        if changes.iter().any(|(kind, _)| *kind == models::InboxKind::Reset) {
-            match snapshot_for(&user, &pool).await {
-                Ok(snapshot) => {
-                    if tx.send(Ok(frame(cursor, Some(snapshot), None))).await.is_err() {
+        // See `wants_snapshot`: a fresh snapshot says everything the changes would, and more.
+        if !changes.is_empty() {
+            let change_set: BTreeSet<Change> = changes.iter().cloned().collect();
+            let check_user = user.clone();
+            let check_pool = pool.clone();
+            let snapshot_wanted = tokio::task::spawn_blocking(move || {
+                let mut conn = check_pool.get().map_err(|_| unavailable())?;
+                wants_snapshot(&check_user, &change_set, &mut conn)
+            })
+            .await
+            .map_err(|_| unavailable())
+            .and_then(|result| result);
+            match snapshot_wanted {
+                Ok(false) => {}
+                Ok(true) => match snapshot_for(&user, &pool).await {
+                    Ok(snapshot) => {
+                        if tx.send(Ok(frame(cursor, Some(snapshot), None))).await.is_err() {
+                            return;
+                        }
+                        next_heartbeat = Instant::now() + HEARTBEAT_INTERVAL;
+                        continue;
+                    }
+                    Err(status) => {
+                        let _ = tx.send(Err(status)).await;
                         return;
                     }
-                    next_heartbeat = Instant::now() + HEARTBEAT_INTERVAL;
-                    continue;
-                }
+                },
                 Err(status) => {
                     let _ = tx.send(Err(status)).await;
                     return;

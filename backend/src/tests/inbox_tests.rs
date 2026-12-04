@@ -549,6 +549,68 @@ mod snapshot_and_events {
     }
 
     #[test]
+    fn editing_a_tagged_post_is_announced_to_the_tagged_user_but_counters_are_not() {
+        use crate::schema::posts;
+        let mut conn = test_conn();
+        conn.test_transaction::<_, Status, _>(|conn| {
+            let author = create_user(conn, "inbox_postedit_author");
+            let tagged = create_user(conn, "inbox_postedit_tagged");
+            let bystander = create_user(conn, "inbox_postedit_bystander");
+            let post = create_post(conn, Some(&author), PostOpts::default());
+            set_post_tags(tag_request(post.id, &[tagged.id]), &author, conn)?;
+            clear_events(conn);
+
+            diesel::update(posts::table.find(post.id)).set(posts::reply_count.eq(5)).execute(conn).unwrap();
+            assert!(events_of(conn, &tagged).is_empty(), "a counter is nothing a tag shows");
+
+            diesel::update(posts::table.find(post.id)).set(posts::title.eq("A new title")).execute(conn).unwrap();
+            assert_eq!(events_of(conn, &tagged), vec![("TAG".to_string(), post.id)]);
+            assert!(events_of(conn, &bystander).is_empty());
+            assert!(events_of(conn, &author).is_empty());
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn a_replay_with_more_changes_than_a_batch_is_answered_with_a_snapshot() {
+        let mut conn = test_conn();
+        conn.test_transaction::<_, Status, _>(|conn| {
+            let user = create_user(conn, "inbox_bigreplay_user");
+            let other = create_user(conn, "inbox_bigreplay_other");
+            let from = crate::models::database_now(conn)?;
+            for _ in 0..(crate::rpcs::inbox::MAX_REPLAY_EVENTS + 1) {
+                text_message(conn, Some(&other), &[&user]);
+            }
+            let (_, start) = crate::rpcs::inbox::begin(&user, Some(from), conn)?;
+            assert!(matches!(start, Start::Snapshot(_)));
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn a_replay_with_a_tag_change_is_a_snapshot_only_while_pending_tags_fill_the_inbox() {
+        let mut conn = test_conn();
+        conn.test_transaction::<_, Status, _>(|conn| {
+            let author = create_user(conn, "inbox_tagfill_author");
+            let user = create_user(conn, "inbox_tagfill_user");
+            let post = create_post(conn, Some(&author), PostOpts::default());
+            let from = crate::models::database_now(conn)?;
+            set_post_tags(tag_request(post.id, &[user.id]), &author, conn)?;
+
+            let (_, start) = crate::rpcs::inbox::begin(&user, Some(from), conn)?;
+            assert!(matches!(start, Start::Replay(_)), "one pending tag: just replay it");
+
+            for i in 1..crate::logic::INBOX_PENDING_TAGS {
+                let more = create_post(conn, Some(&author), PostOpts { title: Some(format!("p{i}")), ..Default::default() });
+                set_post_tags(tag_request(more.id, &[user.id]), &author, conn)?;
+            }
+            let (_, start) = crate::rpcs::inbox::begin(&user, Some(from), conn)?;
+            assert!(matches!(start, Start::Snapshot(_)), "a full inbox of pending tags: the oldest may be missing, so start over");
+            Ok(())
+        });
+    }
+
+    #[test]
     fn a_pending_tag_is_always_in_the_snapshot_however_many_other_tags_there_are() {
         let mut conn = test_conn();
         conn.test_transaction::<_, Status, _>(|conn| {
