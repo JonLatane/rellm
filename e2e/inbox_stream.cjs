@@ -13,6 +13,8 @@
 const g = require("./grpc_web.cjs");
 
 const HOST = (process.env.HOSTS || "127.0.0.2").split(",")[0];
+// New accounts can't read personal messages; the users here are granted that straight in the first server's database (run.sh sets E2E_DATABASE_URLS).
+const DATABASE_URL = (process.env.E2E_DATABASE_URLS || "").split(",")[0];
 let failures = 0;
 function check(name, ok, detail) {
   if (ok) console.log(`ok   - ${name}`);
@@ -116,6 +118,8 @@ const markRead = (token, messageId) => g.call(HOST, "MarkMessagesRead", str(2, m
   const aliceToken = await g.createAccount(HOST, alice);
   const bobToken = await g.createAccount(HOST, bob);
   const carolToken = await g.createAccount(HOST, carol);
+  if (!DATABASE_URL) { console.error("E2E_DATABASE_URLS is not set (needed to grant READ_PERSONAL_MESSAGES)"); process.exit(2); }
+  for (const name of [alice, bob, carol]) g.grantPermission(DATABASE_URL, name, "READ_PERSONAL_MESSAGES");
   const bobId = g.text((await g.getCurrentUser(HOST, bobToken)).fields, 1);
   const aliceId = g.text((await g.getCurrentUser(HOST, aliceToken)).fields, 1);
 

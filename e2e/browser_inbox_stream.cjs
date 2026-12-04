@@ -62,6 +62,10 @@ async function until(read, want, ms = 10000) {
   const bobName = `browser_inbox_b_${run}`;
   const bob = await g.createAccountTokens(HOST, bobName);
   const alice = await g.createAccountTokens(HOST, `browser_inbox_a_${run}`);
+  const databaseUrl = (process.env.E2E_DATABASE_URLS || "").split(",")[0];
+  if (!databaseUrl) { console.error("E2E_DATABASE_URLS is not set (needed to grant READ_PERSONAL_MESSAGES)"); process.exit(2); }
+  // New accounts can't read personal messages.
+  for (const name of [bobName, `browser_inbox_a_${run}`]) g.grantPermission(databaseUrl, name, "READ_PERSONAL_MESSAGES");
   const bobId = g.text(g.decode(bob.fields.get(3)[0]), 1);
   const inAnHour = Date.now() + 3600 * 1000;
 
@@ -102,7 +106,7 @@ async function until(read, want, ms = 10000) {
   check("...and the page made no calls to learn it", calls.length === before, calls.slice(before).join(","));
   await page.locator(".messaging-menu button.nav-menu-toggle").click();
   await sleep(1000);
-  check("opening the panel shows the message", await page.locator(".messaging-panel", { hasText: "streamed body text" }).count() > 0);
+  check("opening the panel shows the message (its thread, from alice)", await page.locator(".messaging-panel", { hasText: `browser_inbox_a_${run}` }).count() > 0);
   check("...with no GetMessages call", count("GetMessages") === 0, `${count("GetMessages")}`);
   await page.locator(".messaging-menu button.nav-menu-toggle").click(); // close it again
 
