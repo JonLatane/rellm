@@ -925,7 +925,7 @@ eventCard time basePath viewingServerHost eventServerHost maybeServer maybeAccou
                     Just content ->
                         Markdown.view
                             [ classes
-                                (if String.length content > Posts.contentPreviewFadeThreshold then
+                                (if Posts.contentPreviewIsCutOff content then
                                     [ "event-card-content-preview", "event-card-content-preview-fade" ]
 
                                  else
