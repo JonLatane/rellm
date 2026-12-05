@@ -14,8 +14,7 @@ module Components.Rsvps exposing
     , viewAlways
     )
 
-{-| The RSVP UI for a single `Occasion` -- the Elm counterpart of the Tamagui app's
-`EventRsvpManager`/`RsvpCard`. Used by both `Components.Pages.EventPage` (the full detail view,
+{-| The RSVP UI for a single `Occasion` -- Used by both `Components.Pages.EventPage` (the full detail view,
 including the list of everyone's RSVPs) and `Components.Pages.EventsPage`'s cards (`compact`:
 just the RSVP buttons/form and a summary line linking through to the detail page).
 

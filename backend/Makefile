@@ -28,14 +28,6 @@ clean:
 clean_protos:
 	cargo clean -p prost-build
 
-rebuild_fe_and_run:
-	$(MAKE) -C ../frontends/tamagui rebuild_fe
-	$(MAKE) run
-
-rebuild_tamagui_and_run:
-	$(MAKE) -C ../frontends/tamagui rebuild_fe
-	$(MAKE) run
-
 rebuild_elm_and_run:
 	$(MAKE) -C ../frontends/elm-spa build
 	$(MAKE) run

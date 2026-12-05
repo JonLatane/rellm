@@ -2544,10 +2544,8 @@ encodeGetEventsResponse =
  This semantically means: "Event A has both occasions X and Y in the time frame the client asked for."
  The client should be able to handle this.
 
- In the React/Tamagui client, this is handled by the Redux store, which
- effectively "compacts" all response into its own internal Events store, in a form something like:
+ A client typically "compacts" all responses into its own internal Events store, in a form something like:
  `{events: {a: {id: a, occasions: [{id: x}, {id: y}]}, ...}, occasionEventIds: {x:a, y:a}}`.
- (In reality it uses `EntityAdapter` which is a bit more complicated, but the idea is the same.)
 
 
 -}
@@ -2738,7 +2736,7 @@ encodeLocation =
 ### uniformlyFormattedAddress
 
  This should probably come from OpenStreetMap APIs, with an option for Google Maps.
- Ideally both the Flutter and React apps, and any others, should prefer OpenStreetMap
+ Ideally clients should prefer OpenStreetMap
  but give the user the option to use Google Maps.
 
 
@@ -7855,7 +7853,7 @@ encodeExternalCDNConfig =
 
 {-|  Useful for setting your Rellm instance up to run underneath a CDN.
  By default, the web client uses `window.location.hostname` to determine the backend server.
- If set, the web client will use this value instead. NOTE: Only applies to Tamagui web client for now.
+ If set, the web client will use this value instead.
 
 
 ## Fields

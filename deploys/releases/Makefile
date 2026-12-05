@@ -13,16 +13,12 @@ LOCAL_REGISTRY := kubernetes.docker.internal:5000
 
 # Versions are derived from TOML/YAML files, and should not be changed here.
 BE_VERSION := $(shell cat ../../backend/Cargo.toml | grep 'version =' | sed -n 1p | awk '{print $$3;}' | sed 's/"//g')
-FE_VERSION := $(shell cat ../../frontends/flutter/pubspec.yaml | grep 'version:' | sed -n 1p | awk '{print $$2;}' | sed 's/"//g')
 
 get_backend_version:
 	@echo $(BE_VERSION)
 
-release_ios:
-	cd ../../frontends/flutter && ./build-release ios
-
 release_be_cloud: release_be_push_cloud
-# This target rebuilds the Flutter+React apps, but does not rebuild the Rust BE
+# This target rebuilds the Elm web app, but does not rebuild the Rust BE
 # before pushing the new image. The server Docker image is structured so that this will
 # result in a very small push of only it first layer. Useful for iteration (~55s to deploy
 # to two namespaces in my cluster from my old MBP), but note that
@@ -46,12 +42,10 @@ local_registry_destroy:
 
 # RELEASE TARGETS (for developers)
 
-# Flutter/React web UI release targets. Copied by deploys/docker/server/Dockerfile
-release_web_builds: release_flutter_web_build release_tamagui_build
-release_flutter_web_build:
-	cd ../../frontends/flutter && ./build-release web
-release_tamagui_build:
-	cd ../../frontends/tamagui && yarn web:prod:build
+# Elm web UI release target. Copied by deploys/docker/server/Dockerfile
+release_web_builds: release_elm_build
+release_elm_build:
+	$(MAKE) -C ../../frontends/elm-spa build
 
 # Build Environment (rellm-be-build) image targets.
 release_builder_push_local: local_registry_create

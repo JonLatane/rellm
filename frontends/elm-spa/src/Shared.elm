@@ -47,7 +47,6 @@ import Proto.Google.Protobuf
 import Proto.Rellm exposing (ContactMethod, Event, GetMediaResponse, Media, MediaReference, Occasion, Post, SyncSource, User, defaultGetMediaRequest)
 import Proto.Rellm.ContactConsentState exposing (ContactConsentState(..))
 import Proto.Rellm.Rellm as Rellm
-import Proto.Rellm.WebUserInterface exposing (WebUserInterface(..))
 import Request exposing (Request)
 import Shared.AccountsPanel as AccountsPanel
 import Shared.AccountsPanel.RellmAccounts as RellmAccounts exposing (RellmAccount)
@@ -1196,11 +1195,9 @@ trackHashSync req before after =
             ( after, Cmd.none )
 
 
-{-| When the app is being served at `/elm` but `browsingHost`'s own freshly-fetched
-`ServerConfiguration` (`GotMainServerResult`'s `Ok` -- never a persisted/cached one, which could be
-stale) says its default web UI is this Elm app, `location.replace`s to the same path/query/fragment at
-the root, where the backend serves it too (see `ElmSpaAtRoot` in `backend/src/web/elm_web.rs`, which
-gates on the same setting). Skipped when the config belongs to a different host than we're browsing
+{-| When the app is being served at `/elm`, `location.replace`s to the same path/query/fragment at the root, where
+the backend serves it too, once `browsingHost`'s own freshly-fetched `ServerConfiguration`
+(`GotMainServerResult`'s `Ok` -- never a persisted/cached one, which could be stale) arrives. Skipped when the config belongs to a different host than we're browsing
 (`resolvedFrontendHost` -- the CDN-backend case), and for `/elm/auth/*` and the OAuth callback, which
 are mid-flow and must finish where they started.
 -}
@@ -1217,10 +1214,6 @@ rootRedirectCmd req msg model =
                 path =
                     req.url.path
 
-                isElmUi : Bool
-                isElmUi =
-                    (config.serverInfo |> Maybe.andThen .webUserInterface) == Just ELMSPA
-
                 exempt : Bool
                 exempt =
                     String.startsWith "/auth/" path || path == "/oauth-callback.html"
@@ -1228,7 +1221,6 @@ rootRedirectCmd req msg model =
             if
                 model.basePath
                     == "/elm"
-                    && isElmUi
                     && not exempt
                     && RellmServers.resolvedFrontendHost model.accounts.browsingHost config
                     == model.accounts.browsingHost

@@ -5,7 +5,7 @@ use rocket::{get, http::Status, local::blocking::Client, routes};
 use rocket_cache_response::CacheResponse;
 
 use crate::web::{
-    PreviewContext, RellmResponder, RellmSummary, SpaApp, meta_text, og_title, origin_for_host, spa_web_path,
+    PreviewContext, RellmResponder, RellmSummary, meta_text, og_title, origin_for_host, spa_web_path,
 };
 
 fn context() -> PreviewContext {
@@ -23,14 +23,11 @@ const HOSTILE_IMAGE: &str = "/media/x\" onerror=\"window.__pwned3=1";
 #[get("/hostile")]
 async fn hostile() -> CacheResponse<Result<RellmResponder, Status>> {
     spa_web_path(
-        SpaApp::Elm,
-        "index.html",
         Some(RellmSummary {
             title: Some(HOSTILE_TITLE.to_string()),
             description: Some(HOSTILE_DESCRIPTION.to_string()),
             image: Some(HOSTILE_IMAGE.to_string()),
         }),
-        false,
         &context(),
     )
     .await
@@ -39,14 +36,11 @@ async fn hostile() -> CacheResponse<Result<RellmResponder, Status>> {
 #[get("/plain")]
 async fn plain() -> CacheResponse<Result<RellmResponder, Status>> {
     spa_web_path(
-        SpaApp::Elm,
-        "index.html",
         Some(RellmSummary {
             title: Some("Fish & Chips | Post Details | Bull City | Social".to_string()),
             description: Some("First line\nsecond line".to_string()),
             image: Some("/media/abc".to_string()),
         }),
-        false,
         &context(),
     )
     .await
@@ -55,14 +49,11 @@ async fn plain() -> CacheResponse<Result<RellmResponder, Status>> {
 #[get("/marker")]
 async fn marker() -> CacheResponse<Result<RellmResponder, Status>> {
     spa_web_path(
-        SpaApp::Elm,
-        "index.html",
         Some(RellmSummary {
             title: Some("Rellm Social Link".to_string()),
             description: None,
             image: None,
         }),
-        false,
         &context(),
     )
     .await

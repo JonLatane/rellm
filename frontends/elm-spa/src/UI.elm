@@ -1,4 +1,4 @@
-module UI exposing (imageOrInitial, layout, pageTitle, themeToggle, webUiToggleRow)
+module UI exposing (imageOrInitial, layout, pageTitle, themeToggle)
 
 import Components.ContactSignIn as ContactSignIn
 import Components.Events as Events
@@ -22,7 +22,6 @@ import Proto.Rellm.DefaultPostsSort exposing (DefaultPostsSort(..))
 import Proto.Rellm.NavigationTabStyle exposing (NavigationTabStyle)
 import Proto.Rellm.SyncSource.Configuration as Configuration
 import Proto.Rellm.Visibility exposing (Visibility)
-import Proto.Rellm.WebUserInterface exposing (WebUserInterface(..))
 import Set
 import Shared
 import Shared.AccountsPanel as AccountsPanel
@@ -5368,41 +5367,6 @@ linkServerPrompt shared =
 audioPlayerPanel : Shared.Model -> Html Shared.Msg
 audioPlayerPanel shared =
     Html.map Shared.AudioPlayerPanelMsg (AudioPlayerPanel.view (mediaViewerOpen shared) shared.accounts shared.panels.audioPlayerPanel)
-
-
-{-| Flutter is included for parity with the other two, but permanently
-disabled -- see `WebUserInterface`'s doc comment: it's badly behind React/Elm
-and not meant to be chosen going forward.
--}
-webUiToggleRow : String -> String -> WebUserInterface -> Html Shared.Msg
-webUiToggleRow id serverHost currentUi =
-    div [ class "web-ui-toggle-row" ]
-        [ webUiButton "Elm" False (currentUi == ELMSPA) serverHost (AccountsPanel.SetWebUserInterfaceClicked id ELMSPA)
-        , webUiButton "React" False (currentUi == REACTTAMAGUI) serverHost (AccountsPanel.SetWebUserInterfaceClicked id REACTTAMAGUI)
-        , webUiButton "Flutter" True (currentUi == FLUTTERWEB) serverHost (AccountsPanel.SetWebUserInterfaceClicked id FLUTTERWEB)
-        ]
-
-
-{-| When selected, tinted with `serverHost`'s own `background-color-primary`
-(see `UI.EmittedStylesheet`) -- this button is per-account, so it should
-reflect that account's server, not `mainFrontendHost`.
--}
-webUiButton : String -> Bool -> Bool -> String -> AccountsPanel.Msg -> Html Shared.Msg
-webUiButton label_ isDisabled isSelected serverHost msg =
-    button
-        [ classes
-            ("web-ui-button"
-                :: (if isSelected then
-                        [ serverHost, "background-color-primary" ]
-
-                    else
-                        []
-                   )
-            )
-        , disabled isDisabled
-        , onClick (Shared.AccountsPanelMsg msg)
-        ]
-        [ text label_ ]
 
 
 {-| The navbar's tap-anywhere "scroll to top" -- except for taps inside the Countabilibar (its bar or its

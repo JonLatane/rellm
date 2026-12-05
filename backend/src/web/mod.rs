@@ -14,9 +14,6 @@ pub mod headers;
 pub mod catchers;
 pub use catchers::*;
 
-pub mod flutter_web;
-pub use flutter_web::*;
-
 pub mod elm_web;
 pub use elm_web::*;
 
@@ -31,8 +28,8 @@ pub mod spa_file_or_username_or_custom_tab;
 pub mod spa_path;
 pub mod federated_preview;
 pub mod short_url_preview;
-pub mod tamagui_web;
-pub use tamagui_web::*;
+pub mod legacy_frontends;
+pub use legacy_frontends::*;
 
 pub mod main_index;
 pub use main_index::*;

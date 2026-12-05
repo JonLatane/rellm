@@ -802,9 +802,8 @@ resolveAccount accountsPanelModel model =
 permission, `PUBLISHPOSTSGLOBALLY`/`PUBLISHPOSTSLOCALLY` in `PostMode` or
 `PUBLISHEVENTSGLOBALLY`/`PUBLISHEVENTSLOCALLY` in `EventMode`
 (`backend/src/rpcs/posts/create_post.rs`/`backend/src/rpcs/events/create_event.rs`),
-same `ADMIN`-bypasses-everything reasoning as `eligibleAccounts` -- mirrors
-`frontends/tamagui`'s `base_create_post_sheet.tsx` picking the most-public
-default visibility `account` can actually publish at. What `visibilityField`
+same `ADMIN`-bypasses-everything reasoning as `eligibleAccounts` -- picking the
+most-public default visibility `account` can actually publish at. What `visibilityField`
 seeds its `<select>` with before the user's made an explicit choice of their
 own (`model.visibility == Nothing`), and what `resolvedVisibility` falls back
 to.

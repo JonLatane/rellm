@@ -182,14 +182,12 @@ async fn favicon_ico<'a>(
             let media_type = ContentType(
                 MediaType::from_str("image/x-icon").map_err(|_| Status::ExpectationFailed)?,
             );
-            let favicon_file = match NamedFile::open("opt/tamagui_web/favicon.ico").await {
+            let favicon_file = match NamedFile::open("opt/elm_web/favicon.ico").await {
                 Ok(file) => file,
-                Err(_) => {
-                    match NamedFile::open("../frontends/tamagui/apps/next/out/favicon.ico").await {
-                        Ok(file) => file,
-                        Err(_) => return Err(Status::ExpectationFailed),
-                    }
-                }
+                Err(_) => match NamedFile::open("../frontends/elm-spa/public/favicon.ico").await {
+                    Ok(file) => file,
+                    Err(_) => return Err(Status::ExpectationFailed),
+                },
             };
             Ok(CacheResponse::new(
                 (media_type, favicon_file),
@@ -260,14 +258,10 @@ async fn favicon_png<'a>(
         .square_media_id;
     match logo {
         None => {
-            let favicon_ico_path = if std::path::Path::new("tamagui_web/favicon.ico").exists() {
-                "tamagui_web/favicon.ico".to_string()
-            } else if std::path::Path::new("opt/tamagui_web/favicon.ico").exists() {
-                "opt/tamagui_web/favicon.ico".to_string()
-            } else if std::path::Path::new("../frontends/tamagui/apps/next/out/favicon.ico")
-                .exists()
-            {
-                "../frontends/tamagui/apps/next/out/favicon.ico".to_string()
+            let favicon_ico_path = if std::path::Path::new("opt/elm_web/favicon.ico").exists() {
+                "opt/elm_web/favicon.ico".to_string()
+            } else if std::path::Path::new("../frontends/elm-spa/public/favicon.ico").exists() {
+                "../frontends/elm-spa/public/favicon.ico".to_string()
             } else {
                 return Err(Status::ExpectationFailed);
             };

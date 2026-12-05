@@ -1061,7 +1061,7 @@ mod supported_contact_protocols_spec {
 }
 
 /// `ServerInfo` is stored as JSON. Field 9 used to be `recommended_server_hosts` (a list of strings, which
-/// the Tamagui client wrote on every save) and is now `disable_countabilibar`: stored rows still carrying
+/// the retired Tamagui client wrote on every save) and is now `disable_countabilibar`: stored rows still carrying
 /// the old key must keep loading (it's an unknown key now), and the new setting must round-trip.
 mod server_info_json {
     use super::*;

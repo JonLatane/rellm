@@ -65,17 +65,6 @@ COPY backend/target/release/to_proto_id__server_release /opt/to_proto_id
 # port 9222. See the Dockerfile in backend/docker/preview_generator for setup steps for Brave.
 COPY backend/target/release/generate_link_preview_images__server_release /opt/generate_link_preview_images
 
-# Flutter web app release (served from the filesystem by Rocket within Rellm)
-COPY frontends/flutter/build/web/ /opt/flutter_web
-
-# Tamagui web app release (served from the filesystem by Rocket within Rellm).
-# Built twice (see apps/next/package.json's "build:export"): "out" has no basePath
-# baked in (served at "/"), "out-tamagui" has basePath "/tamagui" baked in (served
-# at "/tamagui") -- Next's router/asset URLs assume a single fixed basePath, so
-# this can't be just one build serving both prefixes.
-COPY frontends/tamagui/apps/next/out/ /opt/tamagui_web
-COPY frontends/tamagui/apps/next/out-tamagui/ /opt/tamagui_web_tamagui
-
 # Elm SPA web app release (served from the filesystem by Rocket within Rellm)
 COPY frontends/elm-spa/public/ /opt/elm_web
 

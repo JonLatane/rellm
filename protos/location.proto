@@ -9,7 +9,7 @@ message Location {
   // The User ID of the location's creator, if available.
   string creator_id = 2;
   // This should probably come from OpenStreetMap APIs, with an option for Google Maps.
-  // Ideally both the Flutter and React apps, and any others, should prefer OpenStreetMap
+  // Ideally clients should prefer OpenStreetMap
   // but give the user the option to use Google Maps.
   string uniformly_formatted_address = 3;
 }

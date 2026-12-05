@@ -4542,9 +4542,7 @@ isOwnProfile maybeAccount user =
 {-| The signed-in `RellmAccount`s (across every connected server,
 see `Shared.AccountsPanel.Model.accounts`) that `user` could still federate
 with: not `user`'s own account on `server` (that'd be federating with itself),
-and not already listed in `user.federatedProfiles` -- mirrors the Tamagui
-app's `federableAccounts` computation in
-`frontends/tamagui/packages/app/features/user/federated_profiles.tsx`.
+and not already listed in `user.federatedProfiles`.
 -}
 federableAccounts : Shared.Model -> RellmServer -> User -> List RellmAccount
 federableAccounts shared server user =

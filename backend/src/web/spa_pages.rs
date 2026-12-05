@@ -27,18 +27,14 @@ use crate::{
     models,
 };
 
-use super::{
-    PreviewContext, RellmResponder, RellmSummary, SpaApp, root_app, spa_prefix, spa_web_path, strip_spa_prefix,
-};
+use super::{PreviewContext, RellmResponder, RellmSummary, spa_web_path, strip_spa_prefix};
 
-// Pages shared by both SPA frontends: each of these is mounted three times
-// over (see `create_rocket` in `servers/rocket.rs`) -- unprefixed ("/"),
-// "/tamagui", and "/elm" -- so e.g. "/post/x", "/tamagui/post/x", and
-// "/elm/post/x" all resolve to the same handler below and render the same
-// `RellmSummary`, differing only in which app actually renders the page
-// (see `spa_prefix`/`root_app`). Adding a new page here is enough to wire
-// it up identically for both apps; if an app's own internal (client-side)
-// router doesn't yet understand the path, that's a separate problem.
+// The Elm SPA's pages: each of these is mounted twice (see `create_rocket` in
+// `servers/rocket.rs`) -- unprefixed ("/") and under "/elm" -- so e.g.
+// "/post/x" and "/elm/post/x" resolve to the same handler below and render the
+// same `RellmSummary`. Adding a new page here wires up its link preview; if
+// the app's own internal (client-side) router doesn't yet understand the
+// path, that's a separate problem.
 lazy_static! {
     pub static ref SPA_PAGES: Vec<Route> = routes![
         posts,
@@ -76,94 +72,68 @@ lazy_static! {
 }
 
 macro_rules! webui {
-    // There seems `;` is no longer recognized, so no way to remove `;`
-    // and thus redundant_semicolons warnings are triggered.
-    // (@inner ;) => { {print!(";");} };
-    ($name:tt, $web_route:tt, $html_path:literal) => {
-        #[rocket::get($web_route)]
-        pub async fn $name(
-            state: &State<RocketState>,
-            origin: &Origin<'_>,
-            host: &rocket::http::uri::Host<'_>,
-        ) -> CacheResponse<Result<RellmResponder, Status>> {
-            let mut connection = state.pool.get().unwrap();
-            let configuration = crate::web::subdomain_web::request_configuration(&mut connection, host);
-            let context = PreviewContext::new(host, origin.path().as_str(), &configuration.display_name());
-            let server_info = configuration.server_info.unwrap_or_default();
-            let raw_path = origin.path();
-            let raw_path = raw_path.as_str();
-            let app = spa_prefix(raw_path).unwrap_or_else(|| root_app(&server_info));
-            let is_tamagui_prefixed = spa_prefix(raw_path) == Some(SpaApp::Tamagui);
-            spa_web_path(app, $html_path, None, is_tamagui_prefixed, &context).await
-        }
-    };
-    ($name:tt, $web_route:tt, $html_path:literal, rank = $rank:literal) => {
+    // The `rank` arms come first: `rank = 3` would otherwise parse as a `$summary:expr` assignment.
+    ($name:tt, $web_route:tt, rank = $rank:literal) => {
         #[rocket::get($web_route, rank = $rank)]
         pub async fn $name(
             state: &State<RocketState>,
             origin: &Origin<'_>,
             host: &rocket::http::uri::Host<'_>,
         ) -> CacheResponse<Result<RellmResponder, Status>> {
-            let mut connection = state.pool.get().unwrap();
-            let configuration = crate::web::subdomain_web::request_configuration(&mut connection, host);
-            let context = PreviewContext::new(host, origin.path().as_str(), &configuration.display_name());
-            let server_info = configuration.server_info.unwrap_or_default();
-            let raw_path = origin.path();
-            let raw_path = raw_path.as_str();
-            let app = spa_prefix(raw_path).unwrap_or_else(|| root_app(&server_info));
-            let is_tamagui_prefixed = spa_prefix(raw_path) == Some(SpaApp::Tamagui);
-            spa_web_path(app, $html_path, None, is_tamagui_prefixed, &context).await
+            serve_page(state, origin, host, |_, _, _| None).await
         }
     };
-    // (@inner $summary:stmt) => { $summary };
-    ($name:tt, $web_route:tt, $html_path:literal, $summary:expr) => {
+    ($name:tt, $web_route:tt) => {
         #[rocket::get($web_route)]
         pub async fn $name(
             state: &State<RocketState>,
             origin: &Origin<'_>,
             host: &rocket::http::uri::Host<'_>,
         ) -> CacheResponse<Result<RellmResponder, Status>> {
-            let mut connection = state.pool.get().unwrap();
-            let configuration = crate::web::subdomain_web::request_configuration(&mut connection, host);
-            let context = PreviewContext::new(host, origin.path().as_str(), &configuration.display_name());
-            let server_info = configuration.server_info.clone().unwrap_or_default();
-            let raw_path = origin.path();
-            let raw_path = raw_path.as_str();
-            let app = spa_prefix(raw_path).unwrap_or_else(|| root_app(&server_info));
-            let is_tamagui_prefixed = spa_prefix(raw_path) == Some(SpaApp::Tamagui);
-            let path = strip_spa_prefix(raw_path);
-            let summary: Option<RellmSummary> =
-                ($summary)(connection, &configuration, &path);
-            spa_web_path(app, $html_path, summary, is_tamagui_prefixed, &context).await
+            serve_page(state, origin, host, |_, _, _| None).await
         }
     };
-    ($name:tt, $web_route:tt, $html_path:literal, $summary:expr, rank = $rank:literal) => {
+    ($name:tt, $web_route:tt, $summary:expr, rank = $rank:literal) => {
         #[rocket::get($web_route, rank = $rank)]
         pub async fn $name(
             state: &State<RocketState>,
             origin: &Origin<'_>,
             host: &rocket::http::uri::Host<'_>,
         ) -> CacheResponse<Result<RellmResponder, Status>> {
-            let mut connection = state.pool.get().unwrap();
-            let configuration = crate::web::subdomain_web::request_configuration(&mut connection, host);
-            let context = PreviewContext::new(host, origin.path().as_str(), &configuration.display_name());
-            let server_info = configuration.server_info.clone().unwrap_or_default();
-            let raw_path = origin.path();
-            let raw_path = raw_path.as_str();
-            let app = spa_prefix(raw_path).unwrap_or_else(|| root_app(&server_info));
-            let is_tamagui_prefixed = spa_prefix(raw_path) == Some(SpaApp::Tamagui);
-            let path = strip_spa_prefix(raw_path);
-            let summary: Option<RellmSummary> =
-                ($summary)(connection, &configuration, &path);
-            spa_web_path(app, $html_path, summary, is_tamagui_prefixed, &context).await
+            serve_page(state, origin, host, $summary).await
         }
     };
+    ($name:tt, $web_route:tt, $summary:expr) => {
+        #[rocket::get($web_route)]
+        pub async fn $name(
+            state: &State<RocketState>,
+            origin: &Origin<'_>,
+            host: &rocket::http::uri::Host<'_>,
+        ) -> CacheResponse<Result<RellmResponder, Status>> {
+            serve_page(state, origin, host, $summary).await
+        }
+    };
+}
+
+/// Renders the Elm SPA's `index.html` for a request, with the link-preview `RellmSummary` that `summary` makes for it.
+async fn serve_page(
+    state: &State<RocketState>,
+    origin: &Origin<'_>,
+    host: &rocket::http::uri::Host<'_>,
+    summary: impl FnOnce(PgPooledConnection, &ServerConfiguration, &str) -> Option<RellmSummary>,
+) -> CacheResponse<Result<RellmResponder, Status>> {
+    let connection = state.pool.get().unwrap();
+    let mut connection = connection;
+    let configuration = crate::web::subdomain_web::request_configuration(&mut connection, host);
+    let context = PreviewContext::new(host, origin.path().as_str(), &configuration.display_name());
+    let path = strip_spa_prefix(origin.path().as_str());
+    let summary = summary(connection, &configuration, &path);
+    spa_web_path(summary, &context).await
 }
 
 webui!(
     posts,
     "/posts",
-    "posts.html",
     |_connection: PgPooledConnection, configuration: &ServerConfiguration, _path: &str| {
         Some(RellmSummary {
             title: Some(format!("Posts | {}", configuration.display_name())),
@@ -175,7 +145,6 @@ webui!(
 webui!(
     events,
     "/events",
-    "events.html",
     |_connection: PgPooledConnection, configuration: &ServerConfiguration, _path: &str| {
         Some(RellmSummary {
             title: Some(format!("Events | {}", configuration.display_name())),
@@ -187,7 +156,6 @@ webui!(
 webui!(
     media_page,
     "/media",
-    "media.html",
     |_connection: PgPooledConnection, configuration: &ServerConfiguration, _path: &str| {
         Some(RellmSummary {
             title: Some(format!("Media | {}", configuration.display_name())),
@@ -199,7 +167,6 @@ webui!(
 webui!(
     video_page,
     "/video",
-    "video.html",
     |_connection: PgPooledConnection, configuration: &ServerConfiguration, _path: &str| {
         Some(RellmSummary {
             title: Some(format!("Videos | {}", configuration.display_name())),
@@ -211,7 +178,6 @@ webui!(
 webui!(
     videos_page,
     "/videos",
-    "videos.html",
     |_connection: PgPooledConnection, configuration: &ServerConfiguration, _path: &str| {
         Some(RellmSummary {
             title: Some(format!("Videos | {}", configuration.display_name())),
@@ -223,7 +189,6 @@ webui!(
 webui!(
     audio_page,
     "/audio",
-    "audio.html",
     |_connection: PgPooledConnection, configuration: &ServerConfiguration, _path: &str| {
         Some(RellmSummary {
             title: Some(format!("Audio | {}", configuration.display_name())),
@@ -235,7 +200,6 @@ webui!(
 webui!(
     images_page,
     "/images",
-    "images.html",
     |_connection: PgPooledConnection, configuration: &ServerConfiguration, _path: &str| {
         Some(RellmSummary {
             title: Some(format!("Images | {}", configuration.display_name())),
@@ -247,7 +211,6 @@ webui!(
 webui!(
     market,
     "/market",
-    "market.html",
     |_connection: PgPooledConnection, configuration: &ServerConfiguration, _path: &str| {
         Some(RellmSummary {
             title: Some(format!("Market | {}", configuration.display_name())),
@@ -259,7 +222,6 @@ webui!(
 webui!(
     market_product,
     "/market/product/<_>",
-    "market/product/[productId].html",
     |mut connection: PgPooledConnection, configuration: &ServerConfiguration, path: &str| {
         let product_id = path_component(path, 3)?;
         let product = models::get_market_product(product_id.to_db_id().ok()?, &mut connection).ok()?;
@@ -278,7 +240,6 @@ webui!(
 webui!(
     about,
     "/about",
-    "about.html",
     |_connection: PgPooledConnection, configuration: &ServerConfiguration, _path: &str| {
         Some(RellmSummary {
             title: Some(format!("About Community | {}", configuration.display_name())),
@@ -290,7 +251,6 @@ webui!(
 webui!(
     about_rellm,
     "/about_rellm",
-    "about_rellm.html",
     |_connection: PgPooledConnection, _configuration: &ServerConfiguration, _path: &str| {
         Some(RellmSummary {
             title: Some("About Rellm".to_string()),
@@ -312,14 +272,9 @@ pub async fn post(
     let mut connection = state.pool.get().unwrap();
     let configuration = crate::web::subdomain_web::request_configuration(&mut connection, host);
     let context = PreviewContext::new(host, origin.path().as_str(), &configuration.display_name());
-    let server_info = configuration.server_info.clone().unwrap_or_default();
-    let raw_path = origin.path();
-    let raw_path = raw_path.as_str();
-    let app = spa_prefix(raw_path).unwrap_or_else(|| root_app(&server_info));
-    let is_tamagui_prefixed = spa_prefix(raw_path) == Some(SpaApp::Tamagui);
-    let path = strip_spa_prefix(raw_path);
+    let path = strip_spa_prefix(origin.path().as_str());
     let summary = post_page_summary(&path, &configuration, &mut connection).await;
-    spa_web_path(app, "post/[postId].html", summary, is_tamagui_prefixed, &context).await
+    spa_web_path(summary, &context).await
 }
 
 async fn post_page_summary(
@@ -352,7 +307,6 @@ async fn post_page_summary(
 webui!(
     event,
     "/event/<_>",
-    "event/[occasionId].html",
     |mut connection: PgPooledConnection, configuration: &ServerConfiguration, path: &str| {
         let event = match federated_path_component(path, 2) {
             Some(FederatedId::Local(occasion_id)) => get_event(occasion_id, &mut connection),
@@ -371,11 +325,10 @@ webui!(
         )
     }
 );
-webui!(user, "/user/<_>", "user/[id].html");
+webui!(user, "/user/<_>");
 webui!(
     people,
     "/people",
-    "people.html",
     |_connection: PgPooledConnection, configuration: &ServerConfiguration, _path: &str| {
         Some(RellmSummary {
             title: Some(format!("People | {}", configuration.display_name())),
@@ -388,7 +341,6 @@ webui!(
 webui!(
     messages,
     "/messages",
-    "", // This is actually not done in Tamagui yet, only Elm.
     |_connection: PgPooledConnection, configuration: &ServerConfiguration, _path: &str| {
         Some(RellmSummary {
             title: Some(format!("Messages | {}", configuration.display_name())),
@@ -401,7 +353,6 @@ webui!(
 webui!(
     sessions,
     "/sessions",
-    "", // This is actually not done in Tamagui yet, only Elm.
     |_connection: PgPooledConnection, configuration: &ServerConfiguration, _path: &str| {
         Some(RellmSummary {
             title: Some(format!("Sessions | {}", configuration.display_name())),
@@ -414,7 +365,6 @@ webui!(
 webui!(
     user_posts,
     "/<_>/posts",
-    "", // This is actually not done in Tamagui yet, only Elm.
     |mut connection: PgPooledConnection, configuration: &ServerConfiguration, path: &str| {
         let username = username_or_real_name(path, &mut connection);
 
@@ -430,7 +380,6 @@ webui!(
 webui!(
     user_friends,
     "/<_>/friends",
-    "", // This is actually not done in Tamagui yet, only Elm.
     |mut connection: PgPooledConnection, configuration: &ServerConfiguration, path: &str| {
         let username = username_or_real_name(path, &mut connection);
 
@@ -446,7 +395,6 @@ webui!(
 webui!(
     user_followers,
     "/<_>/followers",
-    "", // This is actually not done in Tamagui yet, only Elm.
     |mut connection: PgPooledConnection, configuration: &ServerConfiguration, path: &str| {
         let username = username_or_real_name(path, &mut connection);
 
@@ -462,7 +410,6 @@ webui!(
 webui!(
     user_following,
     "/<_>/following",
-    "", // This is actually not done in Tamagui yet, only Elm.
     |mut connection: PgPooledConnection, configuration: &ServerConfiguration, path: &str| {
         let username = username_or_real_name(path, &mut connection);
 
@@ -478,7 +425,6 @@ webui!(
 webui!(
     user_id_posts,
     "/user/<_>/posts",
-    "", // This is actually not done in Tamagui yet, only Elm.
     |mut connection: PgPooledConnection, configuration: &ServerConfiguration, path: &str| {
         let username = username_or_real_name_from_user_id(path, &mut connection);
 
@@ -494,7 +440,6 @@ webui!(
 webui!(
     user_id_friends,
     "/user/<_>/friends",
-    "", // This is actually not done in Tamagui yet, only Elm.
     |mut connection: PgPooledConnection, configuration: &ServerConfiguration, path: &str| {
         let username = username_or_real_name_from_user_id(path, &mut connection);
 
@@ -510,7 +455,6 @@ webui!(
 webui!(
     user_id_followers,
     "/user/<_>/followers",
-    "", // This is actually not done in Tamagui yet, only Elm.
     |mut connection: PgPooledConnection, configuration: &ServerConfiguration, path: &str| {
         let username = username_or_real_name_from_user_id(path, &mut connection);
 
@@ -526,7 +470,6 @@ webui!(
 webui!(
     user_id_following,
     "/user/<_>/following",
-    "", // This is actually not done in Tamagui yet, only Elm.
     |mut connection: PgPooledConnection, configuration: &ServerConfiguration, path: &str| {
         let username = username_or_real_name_from_user_id(path, &mut connection);
 
@@ -542,7 +485,6 @@ webui!(
 webui!(
     follow_requests,
     "/people/follow_requests",
-    "people/follow_requests.html",
     |_connection: PgPooledConnection, configuration: &ServerConfiguration, _path: &str| {
         Some(RellmSummary {
             title: Some(format!("Follow Requests | {}", configuration.display_name())),
@@ -554,7 +496,6 @@ webui!(
 webui!(
     group_home,
     "/g/<_>",
-    "g/[shortname].html",
     |mut connection: PgPooledConnection, configuration: &ServerConfiguration, path: &str| {
         let group_name = group_name(path, &mut connection);
 
@@ -568,7 +509,6 @@ webui!(
 webui!(
     group_posts,
     "/g/<_>/posts",
-    "g/[shortname]/posts.html",
     |mut connection: PgPooledConnection, configuration: &ServerConfiguration, path: &str| {
         let group_name = group_name(path, &mut connection);
 
@@ -582,7 +522,6 @@ webui!(
 webui!(
     group_post,
     "/g/<_>/p/<_..>",
-    "g/[shortname]/p/[postId].html",
     |mut connection: PgPooledConnection, configuration: &ServerConfiguration, path: &str| {
         let group_name = group_name(path, &mut connection);
 
@@ -605,7 +544,6 @@ webui!(
 webui!(
     group_events,
     "/g/<_>/events",
-    "g/[shortname]/events.html",
     |mut connection: PgPooledConnection, configuration: &ServerConfiguration, path: &str| {
         let shortname = path_component(path, 2).unwrap();
         let group_name = rpcs::get_groups(
@@ -630,7 +568,6 @@ webui!(
 webui!(
     group_event,
     "/g/<_>/e/<_>",
-    "g/[shortname]/e/[occasionId].html",
     |mut connection: PgPooledConnection, configuration: &ServerConfiguration, path: &str| {
         let group_name = group_name(path, &mut connection);
 
@@ -653,7 +590,6 @@ webui!(
 webui!(
     group_members,
     "/g/<_>/members",
-    "g/[shortname]/members.html",
     |mut connection: PgPooledConnection, configuration: &ServerConfiguration, path: &str| {
         let group_name = group_name(path, &mut connection);
 
@@ -667,7 +603,6 @@ webui!(
 webui!(
     group_member,
     "/g/<_>/m/<_>",
-    "g/[shortname]/m/[username].html",
     |mut connection: PgPooledConnection, configuration: &ServerConfiguration, path: &str| {
         let group_name = group_name(path, &mut connection);
 
@@ -678,12 +613,11 @@ webui!(
         })
     }
 );
-webui!(server, "/server/<_..>", "server/[id].html");
+webui!(server, "/server/<_..>");
 
 webui!(
     event_ai,
     "/event_ai",
-    "event_ai.html",
     |_connection: PgPooledConnection, configuration: &ServerConfiguration, _path: &str| {
         Some(RellmSummary {
             title: Some(format!("AI Event Importer | {}", configuration.display_name())),

@@ -1020,24 +1020,21 @@ moderationFromText text =
 
 
 {-| Whether a `Moderation` (e.g. a `Follow`'s `targetUserModeration`) counts
-as "in effect" -- the subject is visible/active. Mirrors the Tamagui app's
-`utils/moderation_utils.ts` `passes`.
+as "in effect" -- the subject is visible/active.
 -}
 moderationPasses : Moderation -> Bool
 moderationPasses moderation =
     moderation == UNMODERATED || moderation == APPROVED
 
 
-{-| Whether a `Moderation` is still awaiting a decision -- mirrors the
-Tamagui app's `utils/moderation_utils.ts` `pending`.
+{-| Whether a `Moderation` is still awaiting a decision.
 -}
 moderationPending : Moderation -> Bool
 moderationPending moderation =
     moderation == PENDING
 
 
-{-| Whether a `Moderation` has been explicitly declined -- mirrors the
-Tamagui app's `utils/moderation_utils.ts` `rejected`.
+{-| Whether a `Moderation` has been explicitly declined.
 -}
 moderationRejected : Moderation -> Bool
 moderationRejected moderation =
@@ -1293,9 +1290,7 @@ allPermissions =
 list), this excludes anything that only makes sense granted to one person at
 a time (`ADMIN`, `MODERATE*`, `GRANT_BASIC_PERMISSIONS`, `FOLLOW_USERS`,
 `INVITE_GROUP_MEMBERS`, `REPLY_TO_POSTS`, `BUSINESS`,
-`RUN_BOTS`, `VIEW_PRIVATE_CONTACT_METHODS`). Same list for all three sets --
-mirrors the Tamagui app's `server_details_screen.tsx` `configurableUserPermissions`,
-which likewise reuses one list across its Anonymous/Default/Basic editors
+`RUN_BOTS`, `VIEW_PRIVATE_CONTACT_METHODS`). Same list for all three sets
 (see `Components.Pages.ServerInformationPage.permissionsSection`).
 -}
 configurableServerPermissions : List Permission

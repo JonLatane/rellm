@@ -130,10 +130,9 @@ fn create_rocket<T: rocket::figment::Provider>(
     routes.append(&mut (*web::MEDIA_HLS_ENDPOINTS).clone());
     routes.append(&mut (*web::STRIPE_WEBHOOK_ENDPOINTS).clone());
     routes.append(&mut (*web::CONTACT_INTEGRATIONS_WEBHOOK_ENDPOINTS).clone());
-    routes.append(&mut (*web::FLUTTER_PAGES).clone());
     routes.append(&mut (*web::CUSTOM_CSS_PAGES).clone());
     routes.append(&mut (*web::ELM_PAGES).clone());
-    routes.append(&mut (*web::TAMAGUI_PAGES).clone());
+    routes.append(&mut (*web::LEGACY_FRONTEND_REDIRECTS).clone());
     routes.append(&mut (*web::SPA_PAGES).clone());
     let server = rocket::custom(figment)
         .attach(web::cors::CORS)
@@ -143,13 +142,9 @@ fn create_rocket<T: rocket::figment::Provider>(
             tempdir,
         })
         .mount("/", routes)
-        // SPA_PAGES (post/event/group/etc. pages -- see spa_pages.rs) are
-        // shared by both frontends and reachable under "/tamagui" and "/elm"
-        // prefixes too, so e.g. "/post/x", "/tamagui/post/x", and
-        // "/elm/post/x" all resolve identically. Each mount is the same
-        // route list; the handlers themselves inspect the request's literal
-        // prefix (see `spa_prefix`) to decide which app to render.
-        .mount("/tamagui", (*web::SPA_PAGES).clone())
+        // SPA_PAGES (post/event/group/etc. pages -- see spa_pages.rs) are also
+        // reachable under the "/elm" prefix, so e.g. "/post/x" and
+        // "/elm/post/x" resolve identically.
         .mount("/elm", (*web::SPA_PAGES).clone())
         .register("/", catchers![web::catchers::not_found]);
     // Delete the "false &&" to disable compression in debug mode. Useful for debugging.

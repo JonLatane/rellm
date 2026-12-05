@@ -251,7 +251,6 @@ Rellm is configured to be very private, but is also open-source. The privacy pol
 Your media policy should describe who has ownership of uploaded media, anything you may use it for, etc.
             ".to_string()),
             logo: None,
-            web_user_interface: Some(WebUserInterface::ElmSpa as i32),
             colors: Some(ServerColors {
                 primary: Some(0xFF2E86AB),
                 navigation: Some(0xFFA23B72),

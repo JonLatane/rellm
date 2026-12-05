@@ -824,7 +824,7 @@ svg { z-index: 99; position: fixed; border: 0px; top: 0px; right: 0; }
       </li>
       <li>HTTP (80, 8000, 27705), HTTPS (443) - The main Rellm HTTP API. This is used for some endpoints, including media upload/download, and for negotiating the gRPC host.
         <ul>
-          <li><a href="#external-http-servers-80-8000-443">Public HTTP Endpoints</a> and the Elm, React and Flutter <a href="#web-ui-paths">Web UI</a>s are served up on multiple ports:
+          <li><a href="#external-http-servers-80-8000-443">Public HTTP Endpoints</a> and the Elm <a href="#web-ui-paths">Web UI</a> are served up on multiple ports:
             <ul>
               <li>Port 443 will serve up a secure HTTPS server. If it fails to startup, Rellm handles this gracefully and degrades to plain HTTP.</li>
               <li>Port 80 will serve up either an unsecured set of Rellm's HTTP endpoints, or a redirect to the HTTPS/443 server if that one launched successfully.</li>
@@ -903,7 +903,7 @@ svg { z-index: 99; position: fixed; border: 0px; top: 0px; right: 0; }
     <p>
       Rellm's APIs are designed using composition over inheritance. For instance, an <a href="#rellm-Event"><code>Event</code></a> contains
       a <a href="#rellm-Post"><code>Post</code></a> rather than extending it. This pattern fits well all the way from the data model (very boring, safe, and normalized),
-      through Rust code implementing APIs, to both functional React code and more-OOP Flutter code equally well.
+      through Rust code implementing APIs, to functional (Elm) and more-OOP client code equally well.
     </p>
     <h4 id="predictable-atomicity"><a class="anchor" aria-hidden="true" tabindex="-1" href="#predictable-atomicity"><span class="octicon octicon-link"></span></a>Predictable Atomicity</h4>
     <p>
@@ -949,8 +949,7 @@ svg { z-index: 99; position: fixed; border: 0px; top: 0px; right: 0; }
       <code>short_name</code>, <code>description</code>, <code>privacy_policy</code> and <code>media_policy</code> text shown during account creation and on the
       <code>/about</code> page, a multi-size <a href="#rellm-ServerLogo"><code>ServerLogo</code></a> (separate light/dark, square/wide media IDs), a
       <a href="#rellm-ServerColors"><code>ServerColors</code></a> scheme (primary/navigation accents plus author/admin/moderator name
-      colors), and <code>web_user_interface</code> choosing which UI a browser is served (React/Tamagui by default, or the Elm
-      SPA/Flutter Web alternatives).
+      colors), and <code>web_user_interface</code>, which is deprecated and ignored (the Elm SPA is the only web UI).
     </p>
     <h5 id="custom-tabs"><a class="anchor" aria-hidden="true" tabindex="-1" href="#custom-tabs"><span class="octicon octicon-link"></span></a>Custom Tabs</h5>
     <p>
@@ -1039,8 +1038,8 @@ svg { z-index: 99; position: fixed; border: 0px; top: 0px; right: 0; }
     <p>
       <a href="#rellm-ExternalCDNConfig"><code>ExternalCDNConfig</code></a> (<code>external_cdn_config</code>) enables running Rellm behind a CDN
       (e.g. Cloudflare's "CNAME HTTPS Proxy"): when set, the unsecured HTTP server (port 80) stops redirecting to
-      HTTPS and instead serves the Tamagui Web client directly, with <code>frontend_host</code>/<code>backend_host</code> telling the web
-      client which domains to use instead of <code>window.location.hostname</code> (Tamagui web only, for now). <code>secure_media</code>
+      HTTPS and instead serves the web client directly, with <code>frontend_host</code>/<code>backend_host</code> telling the web
+      client which domains to use instead of <code>window.location.hostname</code>. <code>secure_media</code>
       plus its <code>media_ipv4_allowlist</code>/<code>media_ipv6_allowlist</code> are a (TODO, not yet enforced) way to restrict media
       downloads on the unsecured server to the CDN's own IP ranges; <code>cdn_grpc</code> is a further (TODO) mode that would move
       the gRPC server itself onto port 443 to ride along Cloudflare's gRPC support.
@@ -1840,9 +1839,8 @@ the destination&#x26;#39;s resulting post ID/URL and last-synced time.
     </p>
     <p>
       This negotiation enables support for external CDNs as frontends. See <a href="https://jonline.io/about?section=cdn">https://jonline.io/about?section=cdn</a> for
-      more information about external CDN setup. Developers may wish to review the <a href="https://github.com/JonLatane/rellm/blob/main/frontends/tamagui/packages/app/store/clients.ts#L116">React/Tamagui</a>
-      and <a href="https://github.com/JonLatane/rellm/blob/main/frontends/flutter/lib/models/rellm_clients.dart#L26">Flutter</a>
-      client implementations of this negotiation.
+      more information about external CDN setup. Developers may wish to review the
+      <a href="https://github.com/JonLatane/rellm/blob/main/frontends/elm-spa/src/Shared/AccountsPanel/RellmServers.elm">Elm client's implementation</a> of this negotiation.
     </p>
     <h5 id="get-robotstxt-robots"><a class="anchor" aria-hidden="true" tabindex="-1" href="#get-robotstxt-robots"><span class="octicon octicon-link"></span></a><code>GET /robots.txt</code>: Robots</h5>
     <p>
@@ -1853,7 +1851,7 @@ the destination&#x26;#39;s resulting post ID/URL and last-synced time.
     <p>
       Generated on the fly (not a static file) from the request's <code>Host</code> header, publicly cacheable for 1 hour. Lists a
       fixed set of top-level, server-wide pages - <code>/</code>, <code>/posts</code>, <code>/events</code>, <code>/people</code>, <code>/about</code>, <code>/about_rellm</code>,
-      <code>/flutter</code>, <code>/tamagui</code>, <code>/elm</code> - plus any <code>CustomNavigationTabSet.tabs</code> paths configured on the server (excluding
+      <code>/elm</code> - plus any <code>CustomNavigationTabSet.tabs</code> paths configured on the server (excluding
       the reserved <code>posts</code>/<code>events</code>/<code>people</code>/<code>about</code> paths, which are always included above), each qualified with the
       request's <code>Host</code>. It also enumerates individual pages: every <a href="#rellm-Post"><code>Post</code></a> from an unauthenticated <a href="#grpc-api-GetPosts"><code>GetPosts</code></a> (the same
       "first page" an anonymous visitor sees) as <code>/post/{id}</code>, and every <a href="#rellm-Occasion"><code>Occasion</code></a> from an unauthenticated
@@ -1864,7 +1862,7 @@ the destination&#x26;#39;s resulting post ID/URL and last-synced time.
     <p>
       Serves the server's configured logo (<code>ServerConfiguration.server_info.logo.square_media_id</code>, a <a href="#rellm-Media"><code>Media</code></a>
       reference) as an <code>.ico</code>, publicly cacheable for 12 hours (<code>must-revalidate</code>), converting on the fly if the
-      stored rendition is a <code>.png</code>. If no logo is configured, falls back to the bundled Tamagui frontend's default
+      stored rendition is a <code>.png</code>. If no logo is configured, falls back to the bundled Elm frontend's default
       favicon instead. Whichever converted rendition of the logo is served, it's picked in size preference order
       Medium, then Small, then Large, then the original upload if none of those conversions exist (favicons are small,
       so there's no reason to prefer a bigger one).
@@ -1898,7 +1896,7 @@ the destination&#x26;#39;s resulting post ID/URL and last-synced time.
     <p>
       Rellm events support iCalendar/RFC5545; only public events are included. "Subscribe" to a Rellm server at,
       for instance, <code>https://jonline.io/calendar.ics</code> to get a calendar of all public events on the server. In the
-      Tamagui/React frontend, links to these endpoints are provided in the Upcoming Events section of the home page,
+      Elm frontend, links to these endpoints are provided in the Upcoming Events section of the home page,
       the Events page, and the user profile pages for all users with events in the last 3 months (or in the future).
     </p>
     <h5 id="get-calendaricsuser_idid-user-calendar"><a class="anchor" aria-hidden="true" tabindex="-1" href="#get-calendaricsuser_idid-user-calendar"><span class="octicon octicon-link"></span></a><code>GET /calendar.ics?user_id={id}</code>: User Calendar</h5>
@@ -1939,27 +1937,20 @@ the destination&#x26;#39;s resulting post ID/URL and last-synced time.
       to get a feed of all public posts for that user.
     </p>
     <h3 id="web-ui-paths"><a class="anchor" aria-hidden="true" tabindex="-1" href="#web-ui-paths"><span class="octicon octicon-link"></span></a>Web UI paths</h3>
-    <p>Rellm serves three web frontends from the same backend: Tamagui (React/Next.js), Elm, and Flutter.</p>
     <p>
-      Tamagui and Elm share one page structure (below) and are always <em>both</em> reachable, explicitly, at <code>/tamagui/*</code>
-      and <code>/elm/*</code> respectively; unprefixed requests (<code>/</code>, <code>/posts</code>, <code>/post/{postId}</code>, etc.) render whichever of the
-      two the server's <code>ServerConfiguration.server_info.web_user_interface</code> selects (<code>ELM_SPA</code> picks Elm; every other
-      setting, including no preference at all, picks Tamagui). Elm is a genuine single-page app - every Elm-served
-      path, prefixed or not, resolves to the same <code>index.html</code>, with in-app (client-side) routing taking over from
-      there - whereas Tamagui's Next.js build is statically exported one HTML file per route, so the server picks
-      between actual distinct files below, each enriched with server-rendered, per-route social-preview
-      (<code>&#x26;lt;title&#x26;gt;</code>/<code>og:*</code>) tags before being served.
+      Rellm serves one web frontend, the Elm SPA, from the same backend. (The React/Tamagui and Flutter apps that used to
+      sit alongside it were removed; <code>ServerInfo.web_user_interface</code> and its <code>WebUserInterface</code> enum, which picked between
+      them, are deprecated and ignored. Requests to <code>/tamagui/...</code> redirect to the same path at <code>/</code>, and <code>/flutter/...</code> to <code>/</code>,
+      so old links keep working.)
     </p>
     <p>
-      <strong>Flutter does not participate in any of this.</strong> It has no page structure of its own to speak of: no per-route
-      pages, no server-rendered social-preview metadata, and no unprefixed presence at all - a server configured to
-      prefer it doesn't route "/" through the Tamagui/Elm machinery below and then render Flutter, it instead serves
-      Flutter's own <code>index.html</code> directly, bypassing that machinery entirely. Flutter is otherwise reached only at the
-      literal <code>/flutter</code> and <code>/flutter/*</code> paths, which serve its compiled static assets; from there, all further
-      in-app navigation is handled entirely client-side by Flutter's own router and is invisible to the server.
+      Elm is served at <code>/</code> (<code>/</code>, <code>/posts</code>, <code>/post/{postId}</code>, etc.) and, equivalently, under <code>/elm/*</code>. It is a genuine
+      single-page app - every path resolves to the same <code>index.html</code>, with in-app (client-side) routing taking over from
+      there - but the server enriches that file with server-rendered, per-route social-preview (<code>&#x26;lt;title&#x26;gt;</code>/<code>og:*</code>) tags for
+      the pages below before serving it.
     </p>
     <p>
-      The shared Tamagui/Elm page structure, grouped the way the <a href="https://github.com/JonLatane/rellm/tree/main/frontends/elm-spa/src/Pages">Elm app's <code>Pages</code>
+      The page structure, grouped the way the <a href="https://github.com/JonLatane/rellm/tree/main/frontends/elm-spa/src/Pages">Elm app's <code>Pages</code>
 directory</a> is (<code>{name}</code> denotes a
       dynamic path segment; <code>[@{host}]</code> marks where a <a href="#federated-profiles">federated</a> <code>{username}@{host}</code>-style
       suffix is accepted for that segment):
@@ -1990,14 +1981,17 @@ directory</a> is (<code>{name}</code> denotes a
     <h5 id="eventpostidhost-event"><a class="anchor" aria-hidden="true" tabindex="-1" href="#eventpostidhost-event"><span class="octicon octicon-link"></span></a><code>/event/{postId}[@{host}]</code>: Event</h5>
     <p>An individual <a href="#rellm-Event"><code>Event</code></a>, looked up by its own <code>post.id</code> or any of its <a href="#rellm-Occasion"><code>Occasion</code></a>s' <code>post.id</code>s.</p>
     <h5 id="event_ai-ai-event-importer"><a class="anchor" aria-hidden="true" tabindex="-1" href="#event_ai-ai-event-importer"><span class="octicon octicon-link"></span></a><code>/event_ai</code>: AI Event Importer</h5>
-    <p>Tamagui-only, for now - an AI-assisted bulk <a href="#rellm-Event"><code>Event</code></a> importer. Elm doesn't have this page yet.</p>
+    <p>
+      An AI-assisted bulk <a href="#rellm-Event"><code>Event</code></a> importer. Only the retired Tamagui app had this page; the server still
+      answers the path with the SPA (and a link preview), but the Elm app has no page for it yet.
+    </p>
     <h4 id="people-people"><a class="anchor" aria-hidden="true" tabindex="-1" href="#people-people"><span class="octicon octicon-link"></span></a><code>/people</code>: People</h4>
     <p>The People listing.</p>
     <h5 id="peoplefollow_requests-follow-requests"><a class="anchor" aria-hidden="true" tabindex="-1" href="#peoplefollow_requests-follow-requests"><span class="octicon octicon-link"></span></a><code>/people/follow_requests</code>: Follow Requests</h5>
     <p>The current user's pending <a href="#rellm-Follow"><code>Follow</code></a> requests.</p>
     <h4 id="sessions-sessions"><a class="anchor" aria-hidden="true" tabindex="-1" href="#sessions-sessions"><span class="octicon octicon-link"></span></a><code>/sessions</code>: Sessions</h4>
     <p>
-      Elm-only, for now. The signed-in user's sessions -- one per device they're signed in on, as listed by
+      The signed-in user's sessions -- one per device they're signed in on, as listed by
       <a href="#grpc-api-GetCurrentUserRefreshTokens"><code>GetCurrentUserRefreshTokens</code></a> -- with the current one marked. Each can be renamed
       (<a href="#grpc-api-UpdateRefreshToken"><code>UpdateRefreshToken</code></a>) or signed out (<a href="#grpc-api-DeleteRefreshToken"><code>DeleteRefreshToken</code></a>), as
       can every other at once; each shows when it was last active. An admin also gets an Admin tab listing every account's sessions
@@ -2022,7 +2016,7 @@ directory</a> is (<code>{name}</code> denotes a
     <h5 id="usernamefollowers-followers"><a class="anchor" aria-hidden="true" tabindex="-1" href="#usernamefollowers-followers"><span class="octicon octicon-link"></span></a><code>/{username}/followers</code>: Followers</h5>
     <h5 id="usernamefollowing-following"><a class="anchor" aria-hidden="true" tabindex="-1" href="#usernamefollowing-following"><span class="octicon octicon-link"></span></a><code>/{username}/following</code>: Following</h5>
     <h4 id="gshortname-groups"><a class="anchor" aria-hidden="true" tabindex="-1" href="#gshortname-groups"><span class="octicon octicon-link"></span></a><code>/g/{shortname}</code>: Groups</h4>
-    <p>A <a href="#rellm-Group"><code>Group</code></a>'s pages. Tamagui-only for now - the Elm frontend doesn't have Group pages yet.</p>
+    <p>A <a href="#rellm-Group"><code>Group</code></a>'s pages. Only the retired Tamagui app had these; the Elm frontend doesn't have Group pages yet, though the server still answers these paths with the SPA (and a link preview).</p>
     <h5 id="gshortname-home"><a class="anchor" aria-hidden="true" tabindex="-1" href="#gshortname-home"><span class="octicon octicon-link"></span></a><code>/g/{shortname}</code>: Home</h5>
     <h5 id="gshortnameposts-posts"><a class="anchor" aria-hidden="true" tabindex="-1" href="#gshortnameposts-posts"><span class="octicon octicon-link"></span></a><code>/g/{shortname}/posts</code>: Posts</h5>
     <h5 id="gshortnameppostidhost-post"><a class="anchor" aria-hidden="true" tabindex="-1" href="#gshortnameppostidhost-post"><span class="octicon octicon-link"></span></a><code>/g/{shortname}/p/{postId}[@{host}]</code>: Post</h5>
@@ -2038,9 +2032,8 @@ directory</a> is (<code>{name}</code> denotes a
     <p>This server's own About page, and a general "what is Rellm" page.</p>
     <h4 id="authtopublic_keyrequesting_host-and-authfromencrypted_account_auth_tokens-federated-sign-in"><a class="anchor" aria-hidden="true" tabindex="-1" href="#authtopublic_keyrequesting_host-and-authfromencrypted_account_auth_tokens-federated-sign-in"><span class="octicon octicon-link"></span></a><code>/auth/to/{public_key}@{requesting_host}</code> and <code>/auth/from/{encrypted_account_auth_tokens}</code>: Federated Sign-In</h4>
     <p>
-      <strong>Elm-only</strong> - unlike everything else in this section, these two paths have no Tamagui equivalent. They're Elm
-      SPA pages (served like any other SPA route - under the <code>/elm</code> base path when the Elm frontend isn't the one
-      mounted at <code>/</code>) rather than backend/gRPC handlers, driving the
+      They're Elm
+      SPA pages (served like any other SPA route) rather than backend/gRPC handlers, driving the
       <a href="#federated-authentication">Federated Authentication</a> flow entirely in-browser via a pair of full-page redirects
       carrying an encrypted payload.
     </p>
@@ -6984,10 +6977,8 @@ directory</a> is (<code>{name}</code> denotes a
       The client should be able to handle this.
     </p>
     <p>
-      In the React/Tamagui client, this is handled by the Redux store, which
-      effectively "compacts" all response into its own internal Events store, in a form something like:
+      A client typically "compacts" all responses into its own internal Events store, in a form something like:
       <code>{events: {a: {id: a, occasions: [{id: x}, {id: y}]}, ...}, occasionEventIds: {x:a, y:a}}</code>.
-      (In reality it uses <code>EntityAdapter</code> which is a bit more complicated, but the idea is the same.)
     </p>
     <table>
       <thead>
@@ -8434,7 +8425,7 @@ directory</a> is (<code>{name}</code> denotes a
     <p>
       Useful for setting your Rellm instance up to run underneath a CDN.
       By default, the web client uses <code>window.location.hostname</code> to determine the backend server.
-      If set, the web client will use this value instead. NOTE: Only applies to Tamagui web client for now.
+      If set, the web client will use this value instead.
     </p>
     <table>
       <thead>
@@ -9139,7 +9130,7 @@ directory</a> is (<code>{name}</code> denotes a
           <td>external_cdn_config</td>
           <td><a href="#rellm-ExternalCDNConfig">ExternalCDNConfig</a></td>
           <td>optional</td>
-          <td>If set, enables External CDN support for the server. This means that the non-secure HTTP server (on port 80) will <em>not</em> redirect to the secure server, and instead serve up Tamagui Web/Flutter clients directly. This allows you to point Cloudflare's "CNAME HTTPS Proxy" feature at your Rellm server to serve up HTML/CS/JS and Media files with caching from Cloudflare's CDN. See ExternalCDNConfig for more details on securing this setup.</td>
+          <td>If set, enables External CDN support for the server. This means that the non-secure HTTP server (on port 80) will <em>not</em> redirect to the secure server, and instead serve up the web client directly. This allows you to point Cloudflare's "CNAME HTTPS Proxy" feature at your Rellm server to serve up HTML/CS/JS and Media files with caching from Cloudflare's CDN. See ExternalCDNConfig for more details on securing this setup.</td>
         </tr>
         <tr>
           <td>cluster_resources</td>
@@ -9304,7 +9295,7 @@ directory</a> is (<code>{name}</code> denotes a
           <td>web_user_interface</td>
           <td><a href="#rellm-WebUserInterface">WebUserInterface</a></td>
           <td>optional</td>
-          <td>The web UI to use (React/Tamagui (default) vs. Flutter Web)</td>
+          <td>The web UI to use. Deprecated: the Elm SPA is the only web UI, so this no longer has any effect -- stored values (including the retired <code>REACT_TAMAGUI</code> and <code>FLUTTER_WEB</code>) are ignored.</td>
         </tr>
         <tr>
           <td>colors</td>
@@ -10094,8 +10085,9 @@ directory</a> is (<code>{name}</code> denotes a
     <p><a name="rellm-WebUserInterface"></a></p>
     <h3 id="webuserinterface"><a class="anchor" aria-hidden="true" tabindex="-1" href="#webuserinterface"><span class="octicon octicon-link"></span></a>WebUserInterface</h3>
     <p>
-      Offers a choice of web UIs. Generally though, React/Tamagui is
-      a century ahead of Flutter Web, so it's the default.
+      Formerly offered a choice of web UIs. Deprecated along with <code>ServerInfo.web_user_interface</code>: the Elm SPA is the only
+      web UI Rellm servers have, and serves every path, so no value of this enum changes anything anymore. (The
+      React/Tamagui and Flutter Web apps were removed; the server redirects <code>/tamagui/...</code> and <code>/flutter/...</code> to Elm.)
     </p>
     <table>
       <thead>
@@ -10109,22 +10101,22 @@ directory</a> is (<code>{name}</code> denotes a
         <tr>
           <td>FLUTTER_WEB</td>
           <td>0</td>
-          <td>Uses Flutter Web. Loaded from /app.</td>
+          <td>Flutter Web, loaded from /app. Removed; ignored.</td>
         </tr>
         <tr>
           <td>HANDLEBARS_TEMPLATES</td>
           <td>1</td>
-          <td>Uses Handlebars templates. Deprecated; will revert to Tamagui UI if chosen.</td>
+          <td>Handlebars templates. Removed long ago; ignored.</td>
         </tr>
         <tr>
           <td>REACT_TAMAGUI</td>
           <td>2</td>
-          <td>React UI using Tamagui (a React Native UI library).</td>
+          <td>React UI using Tamagui (a React Native UI library). Removed; ignored.</td>
         </tr>
         <tr>
           <td>ELM_SPA</td>
           <td>3</td>
-          <td>Uses the Elm SPA client. Loaded from /elm.</td>
+          <td>The Elm SPA client. Loaded from / (and /elm). The only web UI.</td>
         </tr>
       </tbody>
     </table>

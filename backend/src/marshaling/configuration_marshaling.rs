@@ -1,7 +1,6 @@
 use super::*;
 use crate::models::{self, NewServerConfiguration};
 use crate::protos::*;
-use std::mem::transmute;
 
 pub trait ToDbServerConfiguration {
     fn to_db(&self) -> NewServerConfiguration;
@@ -641,45 +640,6 @@ mod legacy_custom_tabs {
         fn into_current(self) -> Option<CurrentTab> {
             Some(self.custom_tab?.into_current_tab(self.path))
         }
-    }
-}
-
-pub const ALL_WEB_UIS: [WebUserInterface; 4] = [
-    WebUserInterface::FlutterWeb,
-    WebUserInterface::HandlebarsTemplates,
-    WebUserInterface::ReactTamagui,
-    WebUserInterface::ElmSpa,
-];
-
-pub trait ToProtoWebUI {
-    fn to_proto_web_ui(&self) -> Option<WebUserInterface>;
-}
-impl ToProtoWebUI for String {
-    fn to_proto_web_ui(&self) -> Option<WebUserInterface> {
-        for web_ui in ALL_WEB_UIS {
-            if web_ui.as_str_name().eq_ignore_ascii_case(self) {
-                return Some(web_ui);
-            }
-        }
-        None
-    }
-}
-impl ToProtoWebUI for i32 {
-    fn to_proto_web_ui(&self) -> Option<WebUserInterface> {
-        Some(unsafe { transmute::<i32, WebUserInterface>(*self) })
-    }
-}
-pub trait ToStringWebUI {
-    fn to_string_web_ui(&self) -> String;
-}
-impl ToStringWebUI for WebUserInterface {
-    fn to_string_web_ui(&self) -> String {
-        self.as_str_name().to_string()
-    }
-}
-impl ToStringWebUI for i32 {
-    fn to_string_web_ui(&self) -> String {
-        self.to_proto_web_ui().unwrap().to_string_web_ui()
     }
 }
 

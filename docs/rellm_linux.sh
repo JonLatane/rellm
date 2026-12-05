@@ -400,7 +400,7 @@ _rellm_delete_foreign_arch_binaries() {
 }
 
 # Resolves the package root (the dir containing rellm-server-<arch>, docs/,
-# tamagui_web/, etc.) from this script's own location, i.e. wherever the
+# elm_web/, etc.) from this script's own location, i.e. wherever the
 # tarball happens to be extracted -- `readlink -f` follows symlinks (e.g. a
 # `ln -s .../bin/rellm /usr/local/bin/rellm`) so this still finds the
 # real package dir rather than wherever the symlink itself lives.

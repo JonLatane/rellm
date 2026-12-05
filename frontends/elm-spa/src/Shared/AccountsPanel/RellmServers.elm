@@ -57,8 +57,7 @@ indirectly, wherever they need to resolve a Rellm connection) import this, never
 around.
 
 What's deliberately _not_ here, and stays in `Shared.AccountsPanel` itself: the `Model` field this
-lives in (`servers`), and every `Msg`/`Cmd Msg`-constructing operation (`setWebUserInterface`,
-`renameServer`, `changeServerShortName`, `updateServerConfig`, and the plain `serverForHost`/
+lives in (`servers`), and every `Msg`/`Cmd Msg`-constructing operation (`renameServer`, `changeServerShortName`, `updateServerConfig`, and the plain `serverForHost`/
 `isKnownServer`/`isMainServer`/`enabledServers`/etc. lookups that take the whole `Model`) -- those are
 `Shared.AccountsPanel.update`'s own coordinating logic.
 
@@ -941,11 +940,10 @@ upsertRellmServerWith insertNew newSortOrder server servers =
 
 
 {-| Patches a server's cached `configuration` (and re-derives `branding` from
-it) in place after a config-changing RPC succeeds (rename, web-UI toggle,
-settings save) -- shared by `GotSetWebUserInterfaceResult`/
-`GotRenameServerResult`/`GotServerConfigSaveResult`. A no-op if `server` is
-currently disconnected (see `RellmServer.connected`) -- unreachable in practice,
-since all three only fire after an RPC that itself required a live
+it) in place after a config-changing RPC succeeds (rename,
+settings save) -- shared by `GotRenameServerResult`/`GotServerConfigSaveResult`.
+A no-op if `server` is currently disconnected (see `RellmServer.connected`) --
+unreachable in practice, since both only fire after an RPC that itself required a live
 connection.
 -}
 updateRellmServerConfiguration : ServerConfiguration -> RellmServer -> RellmServer

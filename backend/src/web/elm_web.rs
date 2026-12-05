@@ -1,18 +1,11 @@
-use rocket::{
-    fs::*,
-    http::Status,
-    request::{FromRequest, Outcome},
-    routes, Request, Route, State,
-};
+use rocket::{fs::*, http::Status, routes, Route, State};
 use rocket_cache_response::CacheResponse;
 use std::path::*;
 
-use crate::protos::*;
-use crate::rpcs::get_server_configuration_proto;
 use crate::web::RocketState;
 
 use super::spa_path::SpaPath;
-use super::{index_summary, spa_web_path, PreviewContext, RellmResponder, SpaApp};
+use super::{index_summary, spa_web_path, PreviewContext, RellmResponder};
 
 lazy_static! {
     pub static ref ELM_PAGES: Vec<Route> = routes![
@@ -58,12 +51,9 @@ async fn elm_file(file: SpaPath) -> CacheResponse<Result<NamedFile, Status>> {
     CacheResponse::public(result, 60)
 }
 
-/// The Elm home page, always reachable at the literal "/elm" path (unlike the
-/// rest of `SPA_PAGES` in `spa_pages.rs`, this isn't remounted under "/elm"
-/// -- it *is* the "/elm" route). The unprefixed "/" home page is handled
-/// separately by `main_index.rs`, which picks between this app and Tamagui's
-/// equivalent (`tamagui_web::index`) based on the server's configured
-/// `WebUserInterface`.
+/// The Elm home page at the literal "/elm" path (unlike the rest of `SPA_PAGES`
+/// in `spa_pages.rs`, this isn't remounted under "/elm" -- it *is* the "/elm"
+/// route). The unprefixed "/" home page is `main_index.rs`.
 #[rocket::get("/elm")]
 pub async fn elm_index(
     state: &State<RocketState>,
@@ -80,30 +70,20 @@ pub async fn elm_index(
         .square_media_id
         .map(|id| format!("/media/{}", id));
     spa_web_path(
-        SpaApp::Elm,
-        "index.html",
         index_summary(&server_name, server_logo),
-        false,
         &PreviewContext::new(host, "/elm", &server_name),
     )
     .await
 }
 
-/// A server can serve the Elm SPA at its *root* too (`main_index.rs`'s
-/// `WebUserInterface::ElmSpa` branch) -- but `index.html` there references its
-/// assets at plain `/style/*`, `/dist/elm.js`, `/vendor/*`, and
-/// `/markdown.js`, `/rellm-media.js`, `/rellm-video.js`, `/rellm-inbox-stream.js` (see `index.html`'s base-path bootstrap script), which would
-/// otherwise only ever reach `tamagui_file_or_username`'s `/<file..>`
-/// catch-all (there is no other root route for them). These routes claim
-/// those paths first -- literal/mostly-literal routes outrank a bare
-/// `/<file..>` wildcard under Rocket's default ranking, same as e.g.
-/// `tamagui_web.rs`'s `/g/<_>/posts` already relies on -- but only when
-/// `ElmSpaAtRoot` actually succeeds; otherwise they forward, and Rocket falls
-/// through to that same catch-all, so this can't intercept these paths for
-/// any other frontend.
+/// The Elm SPA is served at the server's *root* -- but `index.html` there references its assets at plain
+/// `/style/*`, `/dist/elm.js`, `/vendor/*`, and `/markdown.js`, `/rellm-media.js`, `/rellm-video.js`,
+/// `/rellm-inbox-stream.js` (see `index.html`'s base-path bootstrap script), which would otherwise only ever reach
+/// `spa_file_or_username_or_custom_tab`'s `/<file..>` catch-all (there is no other root route for them). These routes
+/// claim those paths first -- literal/mostly-literal routes outrank a bare `/<file..>` wildcard under Rocket's default
+/// ranking.
 #[rocket::get("/style/<file..>")]
 async fn elm_root_style(
-    _gate: ElmSpaAtRoot,
     file: PathBuf,
 ) -> CacheResponse<Result<NamedFile, Status>> {
     let result = elm_asset(&Path::new("style").join(file)).await;
@@ -112,7 +92,6 @@ async fn elm_root_style(
 
 #[rocket::get("/dist/<file..>")]
 async fn elm_root_dist(
-    _gate: ElmSpaAtRoot,
     file: PathBuf,
 ) -> CacheResponse<Result<NamedFile, Status>> {
     let result = elm_asset(&Path::new("dist").join(file)).await;
@@ -121,7 +100,6 @@ async fn elm_root_dist(
 
 #[rocket::get("/vendor/<file..>")]
 async fn elm_root_vendor(
-    _gate: ElmSpaAtRoot,
     file: PathBuf,
 ) -> CacheResponse<Result<NamedFile, Status>> {
     let result = elm_asset(&Path::new("vendor").join(file)).await;
@@ -129,21 +107,21 @@ async fn elm_root_vendor(
 }
 
 #[rocket::get("/markdown.js")]
-async fn elm_root_markdown_js(_gate: ElmSpaAtRoot) -> CacheResponse<Result<NamedFile, Status>> {
+async fn elm_root_markdown_js() -> CacheResponse<Result<NamedFile, Status>> {
     let result = elm_asset(Path::new("markdown.js")).await;
     CacheResponse::public(result, 60)
 }
 
 /// The players' shared rules (`public/rellm-media.js`), for the same reason as `elm_root_markdown_js`.
 #[rocket::get("/rellm-media.js")]
-async fn elm_root_rellm_media_js(_gate: ElmSpaAtRoot) -> CacheResponse<Result<NamedFile, Status>> {
+async fn elm_root_rellm_media_js() -> CacheResponse<Result<NamedFile, Status>> {
     let result = elm_asset(Path::new("rellm-media.js")).await;
     CacheResponse::public(result, 60)
 }
 
 /// The `<rellm-video>` player (`public/rellm-video.js`), for the same reason as `elm_root_markdown_js`.
 #[rocket::get("/rellm-video.js")]
-async fn elm_root_rellm_video_js(_gate: ElmSpaAtRoot) -> CacheResponse<Result<NamedFile, Status>> {
+async fn elm_root_rellm_video_js() -> CacheResponse<Result<NamedFile, Status>> {
     let result = elm_asset(Path::new("rellm-video.js")).await;
     CacheResponse::public(result, 60)
 }
@@ -152,7 +130,7 @@ async fn elm_root_rellm_video_js(_gate: ElmSpaAtRoot) -> CacheResponse<Result<Na
 /// this route `index.html`'s script tag gets the SPA's HTML at root, the script is refused, `window.attachRellmInboxStreams` is
 /// undefined, and the app dies at startup with a blank page.
 #[rocket::get("/rellm-inbox-stream.js")]
-async fn elm_root_rellm_inbox_stream_js(_gate: ElmSpaAtRoot) -> CacheResponse<Result<NamedFile, Status>> {
+async fn elm_root_rellm_inbox_stream_js() -> CacheResponse<Result<NamedFile, Status>> {
     let result = elm_asset(Path::new("rellm-inbox-stream.js")).await;
     CacheResponse::public(result, 60)
 }
@@ -165,7 +143,7 @@ async fn elm_root_rellm_inbox_stream_js(_gate: ElmSpaAtRoot) -> CacheResponse<Re
 /// `spa_file_or_username_or_custom_tab`'s catch-all and gets misinterpreted as a username lookup. (Under
 /// `/elm`, `elm_file`'s own asset fallback already serves it -- no separate route needed there.)
 #[rocket::get("/oauth-callback.html")]
-async fn elm_root_oauth_callback(_gate: ElmSpaAtRoot) -> CacheResponse<Result<NamedFile, Status>> {
+async fn elm_root_oauth_callback() -> CacheResponse<Result<NamedFile, Status>> {
     let result = elm_asset(Path::new("oauth-callback.html")).await;
     CacheResponse::public(result, 60)
 }
@@ -181,38 +159,9 @@ async fn elm_root_oauth_callback(_gate: ElmSpaAtRoot) -> CacheResponse<Result<Na
 /// able to control the whole origin. (Under `/elm`, `elm_file`'s own asset fallback already serves
 /// it at `/elm/service-worker.js`, correctly scoped to `/elm/` -- no separate route needed there.)
 #[rocket::get("/service-worker.js")]
-async fn elm_root_service_worker(_gate: ElmSpaAtRoot) -> CacheResponse<Result<NamedFile, Status>> {
+async fn elm_root_service_worker() -> CacheResponse<Result<NamedFile, Status>> {
     let result = elm_asset(Path::new("service-worker.js")).await;
     CacheResponse::public(result, 60)
-}
-
-/// Request guard for `elm_root_style`/`elm_root_dist`: succeeds only when this
-/// server's configured `web_user_interface` is `ElmSpa`, forwarding (rather
-/// than erroring) otherwise so Rocket tries the next matching route instead
-/// of hard-404ing a path some other frontend might actually own.
-struct ElmSpaAtRoot;
-
-#[rocket::async_trait]
-impl<'r> FromRequest<'r> for ElmSpaAtRoot {
-    type Error = ();
-
-    async fn from_request(req: &'r Request<'_>) -> Outcome<Self, Self::Error> {
-        let is_elm_spa = req
-            .guard::<&State<RocketState>>()
-            .await
-            .succeeded()
-            .and_then(|state| state.pool.get().ok())
-            .and_then(|mut conn| get_server_configuration_proto(&mut conn).ok())
-            .and_then(|config| config.server_info)
-            .map(|info| info.web_user_interface() == WebUserInterface::ElmSpa)
-            .unwrap_or(false);
-
-        if is_elm_spa {
-            Outcome::Success(ElmSpaAtRoot)
-        } else {
-            Outcome::Forward(Status::NotFound)
-        }
-    }
 }
 
 async fn elm_asset(relative: &Path) -> Result<NamedFile, Status> {

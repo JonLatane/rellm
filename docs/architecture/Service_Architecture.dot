@@ -179,29 +179,22 @@ digraph G {
       rocket -> favicon;
       subgraph cluster7 {
         label="UI"
-        tamagui [shape = signature;label = <
+        elm [shape = signature;label = <
           <table border="0">
           <tr><td><i>GET /{*}</i></td></tr>
-          <tr><td><b>Tamagui UI</b>&nbsp;(various HTML, JS)</td></tr>
+          <tr><td><b>Elm UI</b>&nbsp;(single-page app)</td></tr>
           </table>
           >;];
-        tamagui_previews [shape = note;label = <
+        elm_previews [shape = note;label = <
           <table border="0">
           <tr><td><b>Rellm Social Media Previews</b></td></tr>
           <tr><td>(i.e., og:image|title|description tag support)</td></tr>
           <tr><td>only support GLOBAL_PUBLIC visibility</td></tr>
           </table>
           >;];
-        tamagui -> tamagui_previews;
-        flutter [shape = signature;label = <
-          <table border="0">
-          <tr><td><i>GET /flutter/{*}</i></td></tr>
-          <tr><td><b>Flutter UI</b>&nbsp;(various HTML, JS)</td></tr>
-          </table>
-          >;];
+        elm -> elm_previews;
       }
-      rocket -> tamagui;
-      rocket -> flutter;
+      rocket -> elm;
     }
 
 
@@ -414,13 +407,13 @@ digraph G {
     get_posts -> posts [color=darkkhaki;style=dashed];
     get_events -> events;
     cud_event -> events;
-    tamagui_previews -> unauthenticated_rpc [style = dashed;];
+    elm_previews -> unauthenticated_rpc [style = dashed;];
 
-    tamagui_previews -> groups [color=darkturquoise;style = dashed;];
-    tamagui_previews -> posts [color=darkkhaki;style = dashed;];
-    tamagui_previews -> events [style = dashed;];
-    tamagui_previews -> users [color=limegreen;style = dotted;];
-    tamagui_previews -> media [color=mediumorchid;style = dotted;];
+    elm_previews -> groups [color=darkturquoise;style = dashed;];
+    elm_previews -> posts [color=darkkhaki;style = dashed;];
+    elm_previews -> events [style = dashed;];
+    elm_previews -> users [color=limegreen;style = dotted;];
+    elm_previews -> media [color=mediumorchid;style = dotted;];
 
     http_get_media -> media [color=mediumorchid;style = dotted;];
     http_get_media -> objectStorage [style = dotted; color=magenta; label = <<i>binary stream</i>>;];
