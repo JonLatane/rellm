@@ -481,3 +481,14 @@ pre {
   align-items: flex-start;
   min-width: 0;
 }
+
+/* A Mastodon custom emoji (`Shared.Federation.Mastodon.renderCustomEmoji`): an inline `<img>` in the
+   text that scales with it. Beats the `max-width: 100%` the post/bio/event content rules give images. */
+rellm-markdown img.custom-emoji {
+  display: inline;
+  height: 1.3em;
+  width: auto;
+  max-width: none;
+  margin: 0 0.05em;
+  vertical-align: middle;
+}

@@ -22,6 +22,7 @@ module Shared.Federation.Mastodon exposing
     , MediaAttachment
     , Status
     , decoder
+    , renderCustomEmoji
     , fetchAccountStatuses
     , fetchFollowers
     , fetchFollowing
@@ -185,8 +186,18 @@ decoder =
         ]
 
 
+{-| A status with its `:shortcode:`s turned into `<img>`s (see `renderCustomEmoji`): the status' own
+`emojis` list says which shortcodes this instance defines and where their images live.
+-}
 statusDecoder : Decoder Status
 statusDecoder =
+    Decode.map2 (\emojis status -> { status | content = renderCustomEmoji emojis status.content })
+        emojisDecoder
+        rawStatusDecoder
+
+
+rawStatusDecoder : Decoder Status
+rawStatusDecoder =
     Decode.map8
         (\id url content createdAt inReplyToId authorUsername authorDisplayName authorAvatarUrl ->
             \mediaAttachments sensitive favouritesCount repliesCount quote authorAcct uri ->
@@ -223,6 +234,182 @@ statusDecoder =
         |> Decode.andThen (\f -> Decode.map f quoteDecoder)
         |> Decode.andThen (\f -> Decode.map f (Decode.oneOf [ Decode.at [ "account", "acct" ] Decode.string, Decode.at [ "account", "username" ] Decode.string ]))
         |> Decode.andThen (\f -> Decode.map f (Decode.maybe (Decode.field "uri" Decode.string)))
+
+
+{-| `emojis` (on a status and on an account): the custom emoji its text may use, shortcode -> image URL.
+Mastodon puts the shortcodes in the text as plain `:name:` and expects the client to swap in the image.
+Absent (an older server, or a Mastodon-compatible one that doesn't send it) is just "none".
+-}
+emojisDecoder : Decoder (Dict String String)
+emojisDecoder =
+    Decode.oneOf
+        [ Decode.field "emojis"
+            (Decode.list
+                (Decode.map2 Tuple.pair
+                    (Decode.field "shortcode" Decode.string)
+                    (Decode.field "url" Decode.string)
+                )
+            )
+            |> Decode.map (List.filter (Tuple.first >> isShortcode) >> Dict.fromList)
+        , Decode.succeed Dict.empty
+        ]
+
+
+{-| Mastodon's own rule for a shortcode: letters, digits and underscores. The `emojis` list comes from a
+remote (untrusted) server, so anything else is dropped rather than ever being pasted into HTML.
+-}
+isShortcode : String -> Bool
+isShortcode shortcode =
+    shortcode /= "" && String.all (\c -> Char.isAlphaNum c && Char.toCode c < 128 || c == '_') shortcode
+
+
+{-| Replaces each known `:shortcode:` in Mastodon's HTML `content` with an inline
+`<img class="custom-emoji">` (sized by `main.css`; the shortcode is its `alt`/`title`, so it still reads
+as text when the image doesn't load or in a screen reader). Only text between tags is touched, never a tag's
+attributes (a `>` inside a quoted value doesn't end the tag), so a `:word:` inside an `href` stays as it is;
+shortcodes must be `[A-Za-z0-9_]+` and are escaped like the URL; an unknown `:name:` (and a time like `10:30`)
+is left alone. Only `https` image URLs are used. The result still goes through DOMPurify when rendered.
+-}
+renderCustomEmoji : Dict String String -> String -> String
+renderCustomEmoji emojis html =
+    if Dict.isEmpty emojis || not (String.contains ":" html) then
+        html
+
+    else
+        htmlSegments html
+            |> List.map
+                (\segment ->
+                    case segment of
+                        Markup markup ->
+                            markup
+
+                        Text text ->
+                            emojiInText emojis text
+                )
+            |> String.concat
+
+
+type HtmlSegment
+    = Text String
+    | Markup String
+
+
+type TagState
+    = InText
+    | InTag (Maybe Char)
+
+
+{-| `html` cut into the text between tags and the tags themselves (`<` up to the `>` that ends it, which
+isn't one inside a quoted attribute value). An unterminated tag at the end counts as markup.
+-}
+htmlSegments : String -> List HtmlSegment
+htmlSegments html =
+    let
+        flush : TagState -> List Char -> List HtmlSegment -> List HtmlSegment
+        flush state current out =
+            if List.isEmpty current then
+                out
+
+            else
+                (case state of
+                    InText ->
+                        Text (String.fromList (List.reverse current))
+
+                    InTag _ ->
+                        Markup (String.fromList (List.reverse current))
+                )
+                    :: out
+
+        step : Char -> ( TagState, List Char, List HtmlSegment ) -> ( TagState, List Char, List HtmlSegment )
+        step c ( state, current, out ) =
+            case state of
+                InText ->
+                    if c == '<' then
+                        ( InTag Nothing, [ c ], flush InText current out )
+
+                    else
+                        ( InText, c :: current, out )
+
+                InTag Nothing ->
+                    if c == '>' then
+                        ( InText, [], flush state (c :: current) out )
+
+                    else if c == '"' || c == '\'' then
+                        ( InTag (Just c), c :: current, out )
+
+                    else
+                        ( state, c :: current, out )
+
+                InTag (Just quote) ->
+                    if c == quote then
+                        ( InTag Nothing, c :: current, out )
+
+                    else
+                        ( state, c :: current, out )
+
+        ( finalState, finalCurrent, finalOut ) =
+            String.foldl step ( InText, [], [] ) html
+    in
+    List.reverse (flush finalState finalCurrent finalOut)
+
+
+emojiInText : Dict String String -> String -> String
+emojiInText emojis text =
+    if String.contains ":" text then
+        emojiInPieces emojis (String.split ":" text)
+
+    else
+        text
+
+
+{-| `text` split on `:`: a piece is a shortcode when it's a known one with a piece after it (the closing
+colon). Anything else keeps its colon and the next piece gets its own chance, so `10:30 :smile:` works.
+-}
+emojiInPieces : Dict String String -> List String -> String
+emojiInPieces emojis =
+    -- Accumulates (reversed) instead of concatenating on the way back up, so every call is a tail call
+    -- and Elm compiles it to a loop: a hostile server's status can have as many colons as it likes.
+    emojiInPiecesHelp emojis []
+
+
+emojiInPiecesHelp : Dict String String -> List String -> List String -> String
+emojiInPiecesHelp emojis done pieces =
+    case pieces of
+        before :: candidate :: after :: rest ->
+            case Dict.get candidate emojis of
+                Just url ->
+                    if String.startsWith "https://" url then
+                        emojiInPiecesHelp emojis (emojiImage candidate url :: before :: done) (after :: rest)
+
+                    else
+                        emojiInPiecesHelp emojis (":" :: before :: done) (candidate :: after :: rest)
+
+                Nothing ->
+                    emojiInPiecesHelp emojis (":" :: before :: done) (candidate :: after :: rest)
+
+        [ before, candidate ] ->
+            String.concat (List.reverse (candidate :: ":" :: before :: done))
+
+        [ only ] ->
+            String.concat (List.reverse (only :: done))
+
+        [] ->
+            String.concat (List.reverse done)
+
+
+emojiImage : String -> String -> String
+emojiImage shortcode url =
+    let
+        label : String
+        label =
+            attributeEscape (":" ++ shortcode ++ ":")
+    in
+    "<img class=\"custom-emoji\" src=\"" ++ attributeEscape url ++ "\" alt=\"" ++ label ++ "\" title=\"" ++ label ++ "\">"
+
+
+attributeEscape : String -> String
+attributeEscape =
+    String.replace "&" "&amp;" >> String.replace "\"" "&quot;" >> String.replace "<" "&lt;" >> String.replace ">" "&gt;"
 
 
 {-| `quote.quoted_status` (a full `Status`) if the server inlined it, else just `quote.quoted_status_id`
@@ -960,6 +1147,13 @@ type alias Account =
 
 accountDecoder : Decoder Account
 accountDecoder =
+    Decode.map2 (\emojis account -> { account | note = Maybe.map (renderCustomEmoji emojis) account.note })
+        emojisDecoder
+        rawAccountDecoder
+
+
+rawAccountDecoder : Decoder Account
+rawAccountDecoder =
     Decode.map8
         (\id username displayName note avatarUrl followersCount followingCount statusesCount locked ->
             { id = id
