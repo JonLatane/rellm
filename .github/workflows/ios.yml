@@ -8,8 +8,9 @@
 #   IOS_ASC_ISSUER_ID    App Store Connect API issuer ID
 #   IOS_ASC_API_KEY      the API key's .p8 file: its text, or base64 of it. Needs the Admin role so Xcode can
 #                        create/manage the distribution certificate and profiles itself (no p12 to maintain).
-# A brand that ships from a different Apple account can override each with IOS_<BRAND>_<NAME>, where <BRAND> is the
-# brand's directory name upper-cased with "-" as "_" (Brands/acme-co -> IOS_ACME_CO_ASC_KEY_ID).
+# A brand that ships from a different Apple account gets its own GitHub environment named "ios-<brand>" (Settings ->
+# Environments; the job creates it if absent) holding secrets with the same four names: environment secrets override
+# repository ones. (Not `secrets[format(...)]`: a dynamic lookup hands the runner *every* secret.)
 name: iOS
 
 on:
@@ -57,8 +58,7 @@ jobs:
             names="$(ls -d */ | tr -d /)"
           fi
           matrix="$(for name in $names; do
-            key="$(echo "$name" | tr 'a-z-' 'A-Z_')"
-            jq -nc --arg brand "$name" --arg key "$key" '{brand: $brand, key: $key}'
+            jq -nc --arg brand "$name" '{brand: $brand}'
           done | jq -sc .)"
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
@@ -123,12 +123,13 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJson(needs.brands.outputs.matrix) }}
+    environment: ios-${{ matrix.brand.brand }}
     env:
       BRAND: ${{ matrix.brand.brand }}
-      TEAM_ID: ${{ secrets[format('IOS_{0}_APPLE_TEAM_ID', matrix.brand.key)] || secrets.IOS_APPLE_TEAM_ID }}
-      ASC_KEY_ID: ${{ secrets[format('IOS_{0}_ASC_KEY_ID', matrix.brand.key)] || secrets.IOS_ASC_KEY_ID }}
-      ASC_ISSUER_ID: ${{ secrets[format('IOS_{0}_ASC_ISSUER_ID', matrix.brand.key)] || secrets.IOS_ASC_ISSUER_ID }}
-      ASC_API_KEY: ${{ secrets[format('IOS_{0}_ASC_API_KEY', matrix.brand.key)] || secrets.IOS_ASC_API_KEY }}
+      TEAM_ID: ${{ secrets.IOS_APPLE_TEAM_ID }}
+      ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
+      ASC_API_KEY: ${{ secrets.IOS_ASC_API_KEY }}
     steps:
       - name: Check for App Store Connect credentials
         id: credentials
@@ -137,7 +138,7 @@ jobs:
             echo "ready=true" >> "$GITHUB_OUTPUT"
           else
             echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "::notice title=TestFlight skipped ($BRAND)::Set IOS_APPLE_TEAM_ID, IOS_ASC_KEY_ID, IOS_ASC_ISSUER_ID and IOS_ASC_API_KEY (or their IOS_<BRAND>_ variants) to upload this brand. See frontends/ios/README.md."
+            echo "::notice title=TestFlight skipped ($BRAND)::Set IOS_APPLE_TEAM_ID, IOS_ASC_KEY_ID, IOS_ASC_ISSUER_ID and IOS_ASC_API_KEY (repository secrets, or secrets of the ios-<brand> environment) to upload this brand. See frontends/ios/README.md."
           fi
 
       - uses: actions/checkout@v7

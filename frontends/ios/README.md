@@ -113,8 +113,10 @@ Add these secrets (repository or organization):
 | `IOS_ASC_ISSUER_ID` | App Store Connect API issuer ID |
 | `IOS_ASC_API_KEY` | the key's `.p8` file, as text or base64. Create it under *App Store Connect -> Users and Access -> Integrations* with the **Admin** role: Xcode uses it to create and manage the distribution certificate and provisioning profiles itself, so there's no certificate to export or renew |
 
-A brand published from a different Apple account overrides any of them with `IOS_<BRAND>_<NAME>` -- `<BRAND>` is its
-directory name upper-cased with `-` as `_`, e.g. `IOS_ACME_CO_ASC_KEY_ID` for `Brands/acme-co`.
+A brand published from a different Apple account gets its own GitHub environment named `ios-<brand>` (*Settings ->
+Environments*; the job creates it if it doesn't exist) holding secrets with the same four names -- environment secrets
+override repository ones. (The workflow deliberately doesn't look secrets up dynamically by name: that exposes every
+secret to the runner.)
 
 The build number is the workflow run number (`CURRENT_PROJECT_VERSION`), the version is `MARKETING_VERSION`. If an app
 already has higher build numbers in App Store Connect, bump `MARKETING_VERSION` or the upload is rejected.
