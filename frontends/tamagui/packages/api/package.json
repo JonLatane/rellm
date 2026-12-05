@@ -13,6 +13,6 @@
     "watch": "tamagui-build --watch"
   },
   "devDependencies": {
-    "@tamagui/build": "^1.132.7"
+    "@tamagui/build": "^3.3.3"
   }
 }

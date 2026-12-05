@@ -8,7 +8,7 @@
   "scripts": {
     "native": "cd apps/expo && yarn start",
     "watch": "yarn workspaces foreach -pi run watch",
-    "version:install": "yarn set version 4.5 && yarn install",
+    "version:install": "yarn set version 4.19 && yarn install",
     "web": "yarn build && cd apps/next && TAMAGUI_TARGET=web yarn next",
     "web:extract": "DISABLE_EXTRACTION=false yarn workspace next-app dev",
     "web:prod:build": "yarn workspace next-app build",
@@ -64,7 +64,7 @@
   },
   "dependencies": {
     "@babel/runtime": "^7.26.0",
-    "@tamagui/cli": "^1.132.7",
+    "@tamagui/cli": "^3.3.3",
     "check-dependency-version-consistency": "^4.1.0",
     "eslint": "^9.3.0",
     "husky": "^9.1.6",
@@ -75,7 +75,7 @@
     "ultra-runner": "^3.10.5",
     "vitest": "^4.1.11"
   },
-  "packageManager": "yarn@4.5.3",
+  "packageManager": "yarn@4.19.0",
   "engines": {
     "node": "22",
     "npm": "10.8"
