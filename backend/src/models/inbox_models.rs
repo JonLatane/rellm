@@ -98,11 +98,17 @@ pub fn inbox_events_since_limited(
 
 /// Deletes up to `limit` events older than `max_age` (by database time) and returns how many went. Several server processes
 /// pruning at once is fine: each takes different rows (`SKIP LOCKED`).
+///
+/// The batch is a `MATERIALIZED` CTE, evaluated exactly once. As a plain `id IN (SELECT ... LIMIT n FOR UPDATE SKIP LOCKED)`
+/// subquery, Postgres may plan the `IN` as a nested-loop semi join and re-run the subquery for each row of the table,
+/// each run locking (and so deleting) up to `limit` more rows -- more than `limit` go, depending on the plan the table's
+/// statistics happen to pick.
 pub fn prune_inbox_events(max_age: Duration, limit: i64, conn: &mut PgPooledConnection) -> QueryResult<usize> {
     let cutoff = database_now(conn).map_err(|_| result::Error::NotFound)? - max_age;
     sql_query(
-        "DELETE FROM inbox_events WHERE id IN \
-         (SELECT id FROM inbox_events WHERE created_at < $1 ORDER BY id LIMIT $2 FOR UPDATE SKIP LOCKED)",
+        "WITH batch AS MATERIALIZED \
+         (SELECT id FROM inbox_events WHERE created_at < $1 ORDER BY id LIMIT $2 FOR UPDATE SKIP LOCKED) \
+         DELETE FROM inbox_events USING batch WHERE inbox_events.id = batch.id",
     )
     .bind::<sql_types::Timestamp, _>(cutoff)
     .bind::<sql_types::BigInt, _>(limit)
