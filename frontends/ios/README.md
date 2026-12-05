@@ -38,8 +38,10 @@ its titles and emoji or uploaded icons. The server's web app still has its own t
 `window.rellmNative` (`{platform: 'ios', appVersion}`) at document start, and `RellmApp/<version>` in the
 `User-Agent`, so the web app can hide whatever the native shell makes redundant.
 
-**Links**: the server's own hosts stay in the app; everything else (other sites, `mailto:`, `tel:`) opens in the
-system. A script's `window.open` (the web app's Mastodon/Bluesky sign-in) gets a sheet, so the sign-in can report back.
+**Links**: the server's own hosts stay in the app; other sites open in Safari, and `mailto:`/`tel:`/`sms:` open the
+system's mail/phone/messages. Every other scheme (another app's deep link, `itms-apps:`, `data:`, `blob:`, `javascript:`)
+is dropped, since posts contain links written by ordinary users. A script's `window.open` (the web app's Mastodon/Bluesky
+sign-in) gets a sheet, so the sign-in can report back.
 
 ## Layout
 

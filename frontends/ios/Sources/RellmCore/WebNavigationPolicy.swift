@@ -32,13 +32,14 @@ struct WebNavigationPolicy: Equatable, Sendable {
         case "about":
             // `about:blank`, used by pages while opening windows.
             return .inApp
-        case "javascript":
-            return .block
-        case "mailto", "tel", "sms", "facetime", "maps":
+        case "mailto", "tel", "sms":
+            // Contact links: the system confirms a call, and mail/messages only open a compose sheet.
             return .external
         default:
-            // Unknown schemes (`blob:`, `data:` and app deep links alike) are not navigations we vouch for.
-            return .external
+            // Everything else -- `javascript:`, `data:`/`blob:`, `itms-apps:`, `facetime:`, any other app's deep link --
+            // is dead. Pages show posts written by ordinary users, so a link in a post must not be able to launch
+            // another app from a tap (Safari asks first; `UIApplication.open` doesn't).
+            return .block
         }
     }
 }

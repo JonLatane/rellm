@@ -22,8 +22,15 @@ final class WebNavigationPolicyTests: XCTestCase {
         XCTAssertEqual(decision("https://rellm.org.evil.example/"), .external)
         XCTAssertEqual(decision("mailto:a@b.c"), .external)
         XCTAssertEqual(decision("tel:123"), .external)
-        XCTAssertEqual(decision("itms-apps://apps.apple.com/x"), .external)
-        XCTAssertEqual(decision("javascript:alert(1)"), .block)
+        XCTAssertEqual(decision("sms:123"), .external)
+    }
+
+    func testLinksInPostsCannotLaunchOtherApps() {
+        for link in ["javascript:alert(1)", "itms-apps://apps.apple.com/x", "facetime:a@b.c", "maps://?q=x", "whatsapp://send?text=x",
+            "data:text/html,hi", "blob:https://rellm.org/1", "file:///etc/passwd", "app-settings:"]
+        {
+            XCTAssertEqual(decision(link), .block, link)
+        }
     }
 
     func testPortIsIgnoredWhenComparingHosts() {
