@@ -1625,7 +1625,9 @@ stripTagsAndDecodeEntities input =
             ""
 
         Just ( '<', rest ) ->
-            stripTagsAndDecodeEntities (dropThroughTag rest)
+            -- An `<img>` (a Mastodon custom emoji, see `Mastodon.renderCustomEmoji`) reads as its `alt`
+            -- (`:blobcat:`), so a post that is only emoji doesn't get an empty title.
+            stripTagsAndDecodeEntities (imgAlt rest ++ dropThroughTag rest)
 
         Just ( '&', rest ) ->
             case decodeEntity rest of
@@ -1637,6 +1639,28 @@ stripTagsAndDecodeEntities input =
 
         Just ( char, rest ) ->
             String.cons char (stripTagsAndDecodeEntities rest)
+
+
+{-| `rest` is what follows a `<`: for an `<img ... alt="x" ...>` tag, `x` (else `""`). The `alt` is
+read from inside that one tag only; it is kept as-is, with entities still to be decoded by the caller's scan.
+-}
+imgAlt : String -> String
+imgAlt rest =
+    if String.startsWith "img " rest then
+        let
+            tag : String
+            tag =
+                String.left (Maybe.withDefault (String.length rest) (List.head (String.indices ">" rest))) rest
+        in
+        case String.split " alt=\"" tag of
+            _ :: afterAlt :: _ ->
+                String.left (Maybe.withDefault 0 (List.head (String.indices "\"" afterAlt))) afterAlt
+
+            _ ->
+                ""
+
+    else
+        ""
 
 
 dropThroughTag : String -> String
