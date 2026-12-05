@@ -366,28 +366,35 @@ emojiInText emojis text =
 colon). Anything else keeps its colon and the next piece gets its own chance, so `10:30 :smile:` works.
 -}
 emojiInPieces : Dict String String -> List String -> String
-emojiInPieces emojis pieces =
+emojiInPieces emojis =
+    -- Accumulates (reversed) instead of concatenating on the way back up, so every call is a tail call
+    -- and Elm compiles it to a loop: a hostile server's status can have as many colons as it likes.
+    emojiInPiecesHelp emojis []
+
+
+emojiInPiecesHelp : Dict String String -> List String -> List String -> String
+emojiInPiecesHelp emojis done pieces =
     case pieces of
         before :: candidate :: after :: rest ->
             case Dict.get candidate emojis of
                 Just url ->
                     if String.startsWith "https://" url then
-                        before ++ emojiImage candidate url ++ emojiInPieces emojis (after :: rest)
+                        emojiInPiecesHelp emojis (emojiImage candidate url :: before :: done) (after :: rest)
 
                     else
-                        before ++ ":" ++ emojiInPieces emojis (candidate :: after :: rest)
+                        emojiInPiecesHelp emojis (":" :: before :: done) (candidate :: after :: rest)
 
                 Nothing ->
-                    before ++ ":" ++ emojiInPieces emojis (candidate :: after :: rest)
+                    emojiInPiecesHelp emojis (":" :: before :: done) (candidate :: after :: rest)
 
         [ before, candidate ] ->
-            before ++ ":" ++ candidate
+            String.concat (List.reverse (candidate :: ":" :: before :: done))
 
         [ only ] ->
-            only
+            String.concat (List.reverse (only :: done))
 
         [] ->
-            ""
+            String.concat (List.reverse done)
 
 
 emojiImage : String -> String -> String

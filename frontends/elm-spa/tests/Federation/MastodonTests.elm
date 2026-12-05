@@ -102,6 +102,16 @@ suite =
                         |> Decode.decodeString Mastodon.decoder
                         |> Result.map .content
                         |> Expect.equal (Ok "<p>:a\" onerror=\"alert(1): <img class=\"custom-emoji\" src=\"https://x/ok.png\" alt=\":ok:\" title=\":ok:\"></p>")
+            , test "a status with a huge number of colons doesn't overflow the stack" <|
+                \_ ->
+                    let
+                        colons : String
+                        colons =
+                            String.repeat 200000 "a:"
+                    in
+                    Mastodon.renderCustomEmoji (Dict.fromList [ ( "a", "https://x/a.png" ) ]) ("<p>" ++ colons ++ "</p>")
+                        |> String.length
+                        |> Expect.greaterThan 0
             , test "a status decoded from the API gets its emoji from its own `emojis` list" <|
                 \_ ->
                     """{"id":"1","content":"<p>wow :blobcat:</p>","created_at":"2023-04-05T12:00:00.000Z","account":{"username":"bob","display_name":"Bob","avatar":""},"emojis":[{"shortcode":"blobcat","url":"https://files.example/blobcat.png","static_url":"https://files.example/s.png"}]}"""
