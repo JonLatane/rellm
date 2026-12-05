@@ -41,6 +41,16 @@ suite =
                 ("<p>" ++ String.repeat 300 "x" ++ "</p>")
                     |> Posts.contentPreviewIsCutOff
                     |> Expect.equal True
+        , test "many short paragraphs are cut off even though their text is short" <|
+            \_ ->
+                String.repeat 40 "<p>x</p>"
+                    |> Posts.contentPreviewIsCutOff
+                    |> Expect.equal True
+        , test "a few short paragraphs aren't" <|
+            \_ ->
+                String.repeat 3 ("<p class=\"" ++ String.repeat 80 "a" ++ "\">x</p>")
+                    |> Posts.contentPreviewIsCutOff
+                    |> Expect.equal False
         , test "Markdown is measured as written" <|
             \_ ->
                 ( Posts.contentPreviewIsCutOff (String.repeat 100 "x"), Posts.contentPreviewIsCutOff (String.repeat 300 "x") )

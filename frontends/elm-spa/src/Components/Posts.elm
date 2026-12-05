@@ -2235,7 +2235,8 @@ postStarCount post =
 {-| Whether a content preview (this module's own `postCardView`, and `Components.Events.eventCard`, which
 reuses it) is long enough to be cut off, so its bottom edge should fade -- the fade says "there's more
 below the cutoff", which would be misleading over a short message that isn't being truncated. Measured in
-characters of what's *shown*: HTML content (a Mastodon post) is counted without its tags, so markup -- an
+characters of what's *shown*: HTML content (a Mastodon post) is counted without its tags (but with its
+paragraph breaks, see `previewWeight`), so markup -- an
 emoji's `<img>` is ~100 characters for one glyph -- doesn't make a one-line post fade. The raw length is
 checked first, so only content that could be long pays for the tag stripping.
 -}
@@ -2243,8 +2244,31 @@ contentPreviewIsCutOff : String -> Bool
 contentPreviewIsCutOff content =
     String.length content
         > contentPreviewFadeThreshold
-        && String.length (stripHtmlTagsIfPresent content)
+        && previewWeight content
         > contentPreviewFadeThreshold
+
+
+{-| How much of a preview's room `content` takes up, in characters. Markdown is its own length; HTML is
+its text without tags, plus a line's worth (`previewCharsPerLine`) for every paragraph or `<br>` break -- a
+post of forty one-word paragraphs is short in characters but still runs far past the preview's height.
+-}
+previewWeight : String -> Int
+previewWeight content =
+    if String.startsWith "<" (String.trimLeft content) then
+        String.length (stripHtmlTagsIfPresent content)
+            + previewCharsPerLine
+            * (max 0 (List.length (String.indices "</p>" content) - 1) + List.length (String.indices "<br" content))
+
+    else
+        String.length content
+
+
+{-| About how many characters fit on a line of a preview: `contentPreviewFadeThreshold` is three of them
+(`.post-card-content-preview`'s `max-height`).
+-}
+previewCharsPerLine : Int
+previewCharsPerLine =
+    70
 
 
 contentPreviewFadeThreshold : Int
