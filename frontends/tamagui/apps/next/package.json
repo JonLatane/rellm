@@ -3,9 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
+    "dev": "next dev --webpack",
     "build": "cd ../.. && yarn build && cd apps/next && yarn build:export",
-    "build:export": "rm -rf .next out out-tamagui && TAMAGUI_BASE_PATH=/tamagui next build && mv out out-tamagui && rm -rf .next && next build",
+    "build:export": "rm -rf .next out out-tamagui && TAMAGUI_BASE_PATH=/tamagui next build --webpack && mv out out-tamagui && rm -rf .next && next build --webpack",
     "start": "next start",
     "serve": "NODE_ENV=production next start --port 8151",
     "lint": "next lint",
