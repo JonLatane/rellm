@@ -349,7 +349,7 @@ update shared msg unrefreshed =
 
                         link : Item -> String
                         link item =
-                            Posts.postHref shared.basePath shared.accounts.mainFrontendHost host item.post
+                            Posts.postHref shared.accounts.mainFrontendHost host item.post
 
                         playable : List Item
                         playable =
@@ -590,7 +590,7 @@ tile shared model item =
         , div [ class "federated-my-media-caption" ]
             [ span [ class "federated-my-media-title" ] [ text title ]
             , div [ class "federated-my-media-actions" ]
-                [ a [ class "federated-my-media-link", href (Posts.postHref shared.basePath shared.accounts.mainFrontendHost host item.post) ] [ text "View post" ]
+                [ a [ class "federated-my-media-link", href (Posts.postHref shared.accounts.mainFrontendHost host item.post) ] [ text "View post" ]
                 , if confirming then
                     span []
                         [ text "Delete this post? "

@@ -456,10 +456,9 @@ occasionFor postId event =
 {-| `/event/:id[@host]`, as seen from `viewingServerHost`: `postId` is an occasion's `Post` id or the event's
 own (see `occasionFor`).
 -}
-eventHref : String -> String -> String -> String -> String
-eventHref basePath viewingServerHost eventServerHost postId =
-    basePath
-        ++ Gen.Route.toHref
+eventHref : String -> String -> String -> String
+eventHref viewingServerHost eventServerHost postId =
+    Gen.Route.toHref
             (Gen.Route.Event__PostId_
                 { postId =
                     if eventServerHost == viewingServerHost then
@@ -479,14 +478,14 @@ date-picker strip to link between sibling `Occasion`s of the same
 `Event`. Renders an empty (self) link if `occasion.post` is somehow unset --
 shouldn't happen in practice, same as `eventCard`'s own handling.
 -}
-occasionHref : String -> String -> String -> Occasion -> String
-occasionHref basePath viewingServerHost eventServerHost occasion =
+occasionHref : String -> String -> Occasion -> String
+occasionHref viewingServerHost eventServerHost occasion =
     let
         occasionPostId : String
         occasionPostId =
             occasion.post |> Maybe.map .id |> Maybe.withDefault ""
     in
-    eventHref basePath viewingServerHost eventServerHost occasionPostId
+    eventHref viewingServerHost eventServerHost occasionPostId
 
 
 
@@ -826,7 +825,6 @@ eventCard :
     SharedTime.Model
     -> String
     -> String
-    -> String
     -> Maybe RellmServer
     -> Maybe RellmAccount
     -> (String -> msg)
@@ -847,7 +845,7 @@ eventCard :
     -> Event
     -> Occasion
     -> Html msg
-eventCard time basePath viewingServerHost eventServerHost maybeServer maybeAccount onMediaClicked mediaPlayState onMediaPlayClicked mediaSizing starred onStarClicked current showSyncSource showSyncDestinations availableSyncDestinations isPushing pushError onPush onDelete slots event occasion =
+eventCard time viewingServerHost eventServerHost maybeServer maybeAccount onMediaClicked mediaPlayState onMediaPlayClicked mediaSizing starred onStarClicked current showSyncSource showSyncDestinations availableSyncDestinations isPushing pushError onPush onDelete slots event occasion =
     case event.post of
         Nothing ->
             text ""
@@ -869,7 +867,7 @@ eventCard time basePath viewingServerHost eventServerHost maybeServer maybeAccou
                     )
                 ]
                 [ a
-                    [ href (occasionHref basePath viewingServerHost eventServerHost occasion)
+                    [ href (occasionHref viewingServerHost eventServerHost occasion)
                     , class "event-card-link-overlay"
                     , attribute "aria-label" (Posts.postTitleText eventPost)
                     ]
@@ -944,8 +942,8 @@ eventCard time basePath viewingServerHost eventServerHost maybeServer maybeAccou
                         text ""
                 , div [ class "event-card-meta" ]
                     [ span [ class "post-meta-left" ]
-                        (Authors.link basePath viewingServerHost eventServerHost maybeServer maybeAccount eventPost.author
-                            :: Authors.tagged basePath viewingServerHost eventServerHost maybeServer maybeAccount eventPost.tags
+                        (Authors.link viewingServerHost eventServerHost maybeServer maybeAccount eventPost.author
+                            :: Authors.tagged viewingServerHost eventServerHost maybeServer maybeAccount eventPost.tags
                             ++ [ if Posts.showPostVisibility maybeAccount eventPost then
                                     text (" · " ++ Posts.postVisibilityText eventPost)
 

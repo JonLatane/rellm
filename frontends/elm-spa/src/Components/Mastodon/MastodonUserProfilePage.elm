@@ -410,8 +410,8 @@ view shared model =
                 , profileActionsView shared model account
                 , div [ class "profile-counts" ]
                     [ profileCountView Nothing "Posts" account.statusesCount
-                    , profileCountView (Just (Users.followersHref "" shared.accounts.mainFrontendHost ("mastodon:" ++ model.instanceHost) account.username)) "Followers" account.followersCount
-                    , profileCountView (Just (Users.followingHref "" shared.accounts.mainFrontendHost ("mastodon:" ++ model.instanceHost) account.username)) "Following" account.followingCount
+                    , profileCountView (Just (Users.followersHref shared.accounts.mainFrontendHost ("mastodon:" ++ model.instanceHost) account.username)) "Followers" account.followersCount
+                    , profileCountView (Just (Users.followingHref shared.accounts.mainFrontendHost ("mastodon:" ++ model.instanceHost) account.username)) "Following" account.followingCount
                     ]
                 , case account.note of
                     Just note ->

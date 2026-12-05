@@ -23,7 +23,6 @@ pub use elm_preview::*;
 pub mod elm_pages;
 pub use elm_pages::*;
 pub mod elm_username_or_custom_tab;
-pub mod spa_path;
 pub mod federated_preview;
 pub mod short_url_preview;
 pub mod legacy_frontends;

@@ -14,7 +14,7 @@ use crate::rpcs::get_server_configuration_proto;
 use crate::web::RocketState;
 
 lazy_static! {
-    pub static ref CUSTOM_CSS_PAGES: Vec<Route> = routes![custom_css, elm_custom_css];
+    pub static ref CUSTOM_CSS_PAGES: Vec<Route> = routes![custom_css];
 }
 
 /// The request's `Host` header, if any -- what `logic::subdomains::resolve_subdomain` resolves.
@@ -109,17 +109,6 @@ fn serve_custom_css(
 /// frontend uses, and a literal route outranks every `/<file..>` catch-all.
 #[rocket::get("/custom_css.css")]
 async fn custom_css(
-    state: &State<RocketState>,
-    if_none_match: IfNoneMatch,
-    host: HostHeader,
-) -> Result<CustomCssResponder, Status> {
-    serve_custom_css(state, if_none_match, host)
-}
-
-/// Same stylesheet at `/elm/custom_css.css`, for when the Elm SPA is served under `/elm` -- without
-/// this, `elm_file`'s `/elm/<file..>` fallback would answer with `index.html`.
-#[rocket::get("/elm/custom_css.css")]
-async fn elm_custom_css(
     state: &State<RocketState>,
     if_none_match: IfNoneMatch,
     host: HostHeader,

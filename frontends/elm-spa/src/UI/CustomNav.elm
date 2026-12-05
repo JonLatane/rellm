@@ -759,7 +759,7 @@ tabTitle shared navTab =
 
 {-| The href of the main server's own top-nav tab for built-in page `navTab` (e.g. `POSTSTAB` ->
 `/posts`, or whatever path an admin gave that tab in `customTabs`), falling back to
-`defaultPathFor`'s slug if no configured tab targets it. Includes `basePath`.
+`defaultPathFor`'s slug if no configured tab targets it.
 -}
 tabHref : Shared.Model -> NavigationTab -> String
 tabHref shared navTab =
@@ -768,7 +768,7 @@ tabHref shared navTab =
         |> List.head
         |> Maybe.map .path
         |> Maybe.withDefault (defaultPathFor (TargetTab navTab))
-        |> (\path -> shared.basePath ++ "/" ++ path)
+        |> (\path -> "/" ++ path)
 
 
 {-| A route's position in the top nav, left to right: Home is always 0, then each of the main server's
@@ -862,7 +862,7 @@ navLinkView shared currentRoute server tabs tab =
             isCurrentTab tabs tab currentRoute
     in
     a
-        [ href (shared.basePath ++ Route.toHref route)
+        [ href (Route.toHref route)
         , classes
             ("nav-link"
                 :: (if isCurrent then

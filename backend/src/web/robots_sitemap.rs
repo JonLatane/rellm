@@ -35,7 +35,6 @@ pub fn base_sitemap_urls(
     urls.extend([
         format!("https://{}/about", domain),
         format!("https://{}/about_rellm", domain),
-        format!("https://{}/elm", domain),
     ]);
 
     for tab in configuration

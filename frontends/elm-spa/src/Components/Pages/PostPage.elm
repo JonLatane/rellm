@@ -579,7 +579,7 @@ updateInner shared msg model =
             ( { model | mediaGeneratorActive = True }
             , Effect.fromShared
                 (Shared.MediaGeneratorPanelMsg
-                    (MediaGeneratorPanel.Open (Just (MediaGeneratorPanel.TargetPost post)) model.targetHost shared.basePath)
+                    (MediaGeneratorPanel.Open (Just (MediaGeneratorPanel.TargetPost post)) model.targetHost)
                 )
             )
 
@@ -1070,7 +1070,6 @@ postDetailView shared model post =
                     Nothing
     in
     Posts.postDetail shared.time
-        shared.basePath
         shared.accounts.mainFrontendHost
         model.targetHost
         maybeServer
@@ -1119,7 +1118,6 @@ postDetailView shared model post =
 quoteConfig : Shared.Model -> QuotedLink.Config Msg
 quoteConfig shared =
     { time = shared.time
-    , basePath = shared.basePath
     , accounts = QuotedLink.accountsInfo shared.accounts
     , quotes = shared.quoteLinks
     , mediaPlayState = shared.mediaRenderer
@@ -1323,7 +1321,6 @@ repliesView shared model =
         Just repliesModel ->
             PostReplies.view
                 { time = shared.time
-                , basePath = shared.basePath
                 , viewingServerHost = shared.accounts.mainFrontendHost
                 , postServerHost = model.targetHost
                 , maybeServer = RellmServers.rellmServerForHost shared.accounts.servers model.targetHost

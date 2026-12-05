@@ -7041,8 +7041,7 @@ encodeCustomCSSConfiguration =
 {-|  Custom CSS for a Rellm server's Elm SPA, plus the appearance settings that go with it. Stored alongside the
  [`ServerConfiguration`](#rellm-ServerConfiguration) (so it is versioned the same way, with each
  [`ConfigureServer`](#grpc-api-ConfigureServer) or [`ConfigureCustomCSS`](#grpc-api-ConfigureCustomCSS) creating a
- new configuration version) and served to browsers as a stylesheet at `/custom_css.css` (`/elm/custom_css.css` when
- the Elm SPA is served under `/elm`).
+ new configuration version) and served to browsers as a stylesheet at `/custom_css.css`.
 
  The stylesheet always starts with a `:root` block defining CSS variables for custom CSS to use: `--primary-color`
  and `--nav-color` (the server's configured `ServerColors.primary` and `ServerColors.navigation`, as `#rrggbb`),

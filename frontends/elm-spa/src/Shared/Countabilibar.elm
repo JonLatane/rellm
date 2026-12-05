@@ -1439,8 +1439,8 @@ unchecked -- highest-first, with the same checkboxes the bar's own user entries 
 every other panel, so opening/closing is a CSS transition; mounted as a `.navbar` child (see
 `UI.headerNav`) so it anchors under the whole bar.
 -}
-panel : String -> AccountsPanel.Model -> Model -> Html Msg
-panel basePath accountsPanelModel model =
+panel : AccountsPanel.Model -> Model -> Html Msg
+panel accountsPanelModel model =
     case model.openHost of
         Just host ->
             div [ classes [ "countabilibar-panel", "nav-panel", openClosedClass True ] ]
@@ -1448,7 +1448,7 @@ panel basePath accountsPanelModel model =
                     [ serverLabel accountsPanelModel host
                     , case RellmServers.rellmServerForHost accountsPanelModel.servers host of
                         Just server ->
-                            serverInfoButton basePath server
+                            serverInfoButton server
 
                         Nothing ->
                             text ""
@@ -1456,7 +1456,7 @@ panel basePath accountsPanelModel model =
                 , div [ class "countabilibar-panel-list" ]
                     (authorEntries model host
                         |> List.sortBy (\data -> ( negate (data.posts + data.events), data.key ))
-                        |> List.map (panelRow basePath accountsPanelModel (List.any (\server -> server.host == host) model.hiddenHosts))
+                        |> List.map (panelRow accountsPanelModel (List.any (\server -> server.host == host) model.hiddenHosts))
                     )
                 ]
 
@@ -1468,9 +1468,9 @@ panel basePath accountsPanelModel model =
 same way a post card's author link does). Closes the popover: the nav isn't a page, so going to the
 profile doesn't otherwise change anything it's showing.
 -}
-authorLink : String -> AccountsPanel.Model -> String -> Author -> Html Msg
-authorLink basePath accountsPanelModel host author =
-    case Authors.href basePath accountsPanelModel.mainFrontendHost host (Just author) of
+authorLink : AccountsPanel.Model -> String -> Author -> Html Msg
+authorLink accountsPanelModel host author =
+    case Authors.href accountsPanelModel.mainFrontendHost host (Just author) of
         Just profileHref ->
             a
                 [ classes [ "countabilibar-author-link" ]
@@ -1487,8 +1487,8 @@ authorLink basePath accountsPanelModel host author =
 in the Accounts Panel has (`UI.serverInfoButton`, which this mirrors: `UI` imports this module, so it
 can't be reused). Closes the popover like `authorLink`.
 -}
-serverInfoButton : String -> RellmServers.RellmServer -> Html Msg
-serverInfoButton basePath server =
+serverInfoButton : RellmServers.RellmServer -> Html Msg
+serverInfoButton server =
     let
         -- Disconnected servers default to `https:` -- `ServerInformationPage`'s own probe re-negotiates.
         serverIdentifier : String
@@ -1503,7 +1503,7 @@ serverInfoButton basePath server =
     in
     a
         [ classes [ "panel-icon-button", "info-button", "countabilibar-info-button" ]
-        , href (basePath ++ Route.toHref (Route.Server__ServerIdentifier_ { serverIdentifier = serverIdentifier }))
+        , href (Route.toHref (Route.Server__ServerIdentifier_ { serverIdentifier = serverIdentifier }))
         , stopPropagationAndPreventDefaultOnClick ClosePanel
         , title ("About " ++ server.frontendHost)
         ]
@@ -1527,8 +1527,8 @@ popoverUsers host model =
             )
 
 
-panelRow : String -> AccountsPanel.Model -> Bool -> EntryData -> Html Msg
-panelRow basePath accountsPanelModel hostHidden data =
+panelRow : AccountsPanel.Model -> Bool -> EntryData -> Html Msg
+panelRow accountsPanelModel hostHidden data =
     case data.kind of
         AuthorEntry host author ->
             div
@@ -1543,7 +1543,7 @@ panelRow basePath accountsPanelModel hostHidden data =
                     )
                 ]
                 [ visibilityCheckbox (not hostHidden) data.visible data.kind
-                , authorLink basePath accountsPanelModel host author
+                , authorLink accountsPanelModel host author
                 , countsView data
                 ]
 

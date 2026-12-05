@@ -1850,8 +1850,8 @@ the destination&#x26;#39;s resulting post ID/URL and last-synced time.
     <h5 id="get-sitemapxml-sitemap"><a class="anchor" aria-hidden="true" tabindex="-1" href="#get-sitemapxml-sitemap"><span class="octicon octicon-link"></span></a><code>GET /sitemap.xml</code>: Sitemap</h5>
     <p>
       Generated on the fly (not a static file) from the request's <code>Host</code> header, publicly cacheable for 1 hour. Lists a
-      fixed set of top-level, server-wide pages - <code>/</code>, <code>/posts</code>, <code>/events</code>, <code>/people</code>, <code>/about</code>, <code>/about_rellm</code>,
-      <code>/elm</code> - plus any <code>CustomNavigationTabSet.tabs</code> paths configured on the server (excluding
+      fixed set of top-level, server-wide pages - <code>/</code>, <code>/posts</code>, <code>/events</code>, <code>/people</code>, <code>/about</code>, <code>/about_rellm</code> -
+      plus any <code>CustomNavigationTabSet.tabs</code> paths configured on the server (excluding
       the reserved <code>posts</code>/<code>events</code>/<code>people</code>/<code>about</code> paths, which are always included above), each qualified with the
       request's <code>Host</code>. It also enumerates individual pages: every <a href="#rellm-Post"><code>Post</code></a> from an unauthenticated <a href="#grpc-api-GetPosts"><code>GetPosts</code></a> (the same
       "first page" an anonymous visitor sees) as <code>/post/{id}</code>, and every <a href="#rellm-Occasion"><code>Occasion</code></a> from an unauthenticated
@@ -1944,7 +1944,7 @@ the destination&#x26;#39;s resulting post ID/URL and last-synced time.
       so old links keep working.)
     </p>
     <p>
-      Elm is served at <code>/</code> (<code>/</code>, <code>/posts</code>, <code>/post/{postId}</code>, etc.) and, equivalently, under <code>/elm/*</code>. It is a genuine
+      Elm is served at <code>/</code> (<code>/</code>, <code>/posts</code>, <code>/post/{postId}</code>, etc.); <code>/elm/*</code> redirects to the same path at <code>/</code>. It is a genuine
       single-page app - every path resolves to the same <code>index.html</code>, with in-app (client-side) routing taking over from
       there - but the server enriches that file with server-rendered, per-route social-preview (<code>&#x26;lt;title&#x26;gt;</code>/<code>og:*</code>) tags for
       the pages below before serving it.
@@ -8097,8 +8097,7 @@ directory</a> is (<code>{name}</code> denotes a
       Custom CSS for a Rellm server's Elm SPA, plus the appearance settings that go with it. Stored alongside the
       <a href="#rellm-ServerConfiguration"><code>ServerConfiguration</code></a> (so it is versioned the same way, with each
       <a href="#grpc-api-ConfigureServer"><code>ConfigureServer</code></a> or <a href="#grpc-api-ConfigureCustomCSS"><code>ConfigureCustomCSS</code></a> creating a
-      new configuration version) and served to browsers as a stylesheet at <code>/custom_css.css</code> (<code>/elm/custom_css.css</code> when
-      the Elm SPA is served under <code>/elm</code>).
+      new configuration version) and served to browsers as a stylesheet at <code>/custom_css.css</code>.
     </p>
     <p>
       The stylesheet always starts with a <code>:root</code> block defining CSS variables for custom CSS to use: <code>--primary-color</code>
@@ -10116,7 +10115,7 @@ directory</a> is (<code>{name}</code> denotes a
         <tr>
           <td>ELM_SPA</td>
           <td>3</td>
-          <td>The Elm SPA client. Loaded from / (and /elm). The only web UI.</td>
+          <td>The Elm SPA client. Loaded from /. The only web UI.</td>
         </tr>
       </tbody>
     </table>

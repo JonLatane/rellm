@@ -1,8 +1,8 @@
 # Rellm's Elm Frontend
 
 Rellm's web frontend, built in Elm. It's the only one: it replaced the React/Tamagui
-and Flutter clients, which were removed. The Rust backend serves it at `/` (and at `/elm`);
-old `/tamagui/...` links redirect to the same path at `/`, and `/flutter/...` to `/`.
+and Flutter clients, which were removed. The Rust backend serves it at `/`;
+old `/elm/...` and `/tamagui/...` links redirect to the same path at `/`, and `/flutter/...` to `/`.
 
 It was built to put Rellm's auth model — accounts, servers, tokens, permissions — on
 solid, boring, statically-typed ground, with a much smaller surface area than the React

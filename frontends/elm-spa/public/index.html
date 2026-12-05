@@ -42,44 +42,39 @@
   <meta property="og:image" content="/favicon.png" />
   <link rel="manifest" href="/manifest.json">
   <script>
-    // This app is served from either `/` or `/elm` (see
-    // `backend/src/web/elm_web.rs`) -- this regex must agree with
-    // `Shared.elm`'s `basePathFromPath`, which does the equivalent detection
-    // in Elm for routing/link purposes once the app is running.
-    var rellmBasePath = /^\/elm(\/|$)/.test(window.location.pathname) ? "/elm" : "";
-    document.write('<link rel="stylesheet" href="' + rellmBasePath + '/style/main.css">');
-    document.write('<link rel="stylesheet" href="' + rellmBasePath + '/style/ui/modal.css">');
-    document.write('<link rel="stylesheet" href="' + rellmBasePath + '/style/ui/switch.css">');
-    document.write('<link rel="stylesheet" href="' + rellmBasePath + '/style/ui/flip.css">');
-    document.write('<link rel="stylesheet" href="' + rellmBasePath + '/style/ui/reordering.css">');
-    document.write('<link rel="stylesheet" href="' + rellmBasePath + '/style/ui/drag.css">');
-    document.write('<link rel="stylesheet" href="' + rellmBasePath + '/style/ui/popover.css">');
-    document.write('<link rel="stylesheet" href="' + rellmBasePath + '/style/ui/filter_bar.css">');
+    document.write('<link rel="stylesheet" href="/style/main.css">');
+    document.write('<link rel="stylesheet" href="/style/ui/modal.css">');
+    document.write('<link rel="stylesheet" href="/style/ui/switch.css">');
+    document.write('<link rel="stylesheet" href="/style/ui/flip.css">');
+    document.write('<link rel="stylesheet" href="/style/ui/reordering.css">');
+    document.write('<link rel="stylesheet" href="/style/ui/drag.css">');
+    document.write('<link rel="stylesheet" href="/style/ui/popover.css">');
+    document.write('<link rel="stylesheet" href="/style/ui/filter_bar.css">');
 
-    document.write('<link rel="stylesheet" href="' + rellmBasePath + '/style/media.css">');
-    document.write('<link rel="stylesheet" href="' + rellmBasePath + '/style/profiles.css">');
-    document.write('<link rel="stylesheet" href="' + rellmBasePath + '/style/posts.css">');
-    document.write('<link rel="stylesheet" href="' + rellmBasePath + '/style/social_media_embed.css">');
-    document.write('<link rel="stylesheet" href="' + rellmBasePath + '/style/events.css">');
-    document.write('<link rel="stylesheet" href="' + rellmBasePath + '/style/users.css">');
-    document.write('<link rel="stylesheet" href="' + rellmBasePath + '/style/servers.css">');
-    document.write('<link rel="stylesheet" href="' + rellmBasePath + '/style/sign_in_and_contact.css">');
-    document.write('<link rel="stylesheet" href="' + rellmBasePath + '/style/dns.css">');
-    document.write('<link rel="stylesheet" href="' + rellmBasePath + '/style/messages.css">');
-    document.write('<link rel="stylesheet" href="' + rellmBasePath + '/style/sessions.css">');
-    document.write('<link rel="stylesheet" href="' + rellmBasePath + '/style/market.css">');
-    document.write('<link rel="stylesheet" href="' + rellmBasePath + '/style/media_pages.css">');
-    document.write('<link rel="stylesheet" href="' + rellmBasePath + '/style/shared/nav.css">');
-    document.write('<link rel="stylesheet" href="' + rellmBasePath + '/style/shared/accounts_panel.css">');
-    document.write('<link rel="stylesheet" href="' + rellmBasePath + '/style/shared/starred_panel.css">');
-    document.write('<link rel="stylesheet" href="' + rellmBasePath + '/style/shared/markdown_panel.css">');
-    document.write('<link rel="stylesheet" href="' + rellmBasePath + '/style/shared/my_media_panel.css">');
-    document.write('<link rel="stylesheet" href="' + rellmBasePath + '/style/shared/media_generator_panel.css">');
-    document.write('<link rel="stylesheet" href="' + rellmBasePath + '/style/shared/create_new_panel.css">');
-    document.write('<link rel="stylesheet" href="' + rellmBasePath + '/style/shared/media_viewer_panel.css">');
-    document.write('<link rel="stylesheet" href="' + rellmBasePath + '/style/shared/audio_player_panel.css">');
-    document.write('<link rel="stylesheet" href="' + rellmBasePath + '/style/shared/video_player_panel.css">');
-    document.write('<link rel="stylesheet" href="' + rellmBasePath + '/style/shared/messaging_panel.css">');
+    document.write('<link rel="stylesheet" href="/style/media.css">');
+    document.write('<link rel="stylesheet" href="/style/profiles.css">');
+    document.write('<link rel="stylesheet" href="/style/posts.css">');
+    document.write('<link rel="stylesheet" href="/style/social_media_embed.css">');
+    document.write('<link rel="stylesheet" href="/style/events.css">');
+    document.write('<link rel="stylesheet" href="/style/users.css">');
+    document.write('<link rel="stylesheet" href="/style/servers.css">');
+    document.write('<link rel="stylesheet" href="/style/sign_in_and_contact.css">');
+    document.write('<link rel="stylesheet" href="/style/dns.css">');
+    document.write('<link rel="stylesheet" href="/style/messages.css">');
+    document.write('<link rel="stylesheet" href="/style/sessions.css">');
+    document.write('<link rel="stylesheet" href="/style/market.css">');
+    document.write('<link rel="stylesheet" href="/style/media_pages.css">');
+    document.write('<link rel="stylesheet" href="/style/shared/nav.css">');
+    document.write('<link rel="stylesheet" href="/style/shared/accounts_panel.css">');
+    document.write('<link rel="stylesheet" href="/style/shared/starred_panel.css">');
+    document.write('<link rel="stylesheet" href="/style/shared/markdown_panel.css">');
+    document.write('<link rel="stylesheet" href="/style/shared/my_media_panel.css">');
+    document.write('<link rel="stylesheet" href="/style/shared/media_generator_panel.css">');
+    document.write('<link rel="stylesheet" href="/style/shared/create_new_panel.css">');
+    document.write('<link rel="stylesheet" href="/style/shared/media_viewer_panel.css">');
+    document.write('<link rel="stylesheet" href="/style/shared/audio_player_panel.css">');
+    document.write('<link rel="stylesheet" href="/style/shared/video_player_panel.css">');
+    document.write('<link rel="stylesheet" href="/style/shared/messaging_panel.css">');
     // The server's admin-configured Custom CSS (`CustomCSSConfiguration`) -- served by the Rust server,
     // last so it overrides everything above. The Elm dev server has no such route (it answers with
     // index.html, which isn't CSS); `UI.CustomCssStylesheet` covers that case.
@@ -94,7 +89,7 @@
     window.rellmFetchCustomCss = function () {
       try {
         var xhr = new XMLHttpRequest();
-        xhr.open('GET', rellmBasePath + '/custom_css.css', false);
+        xhr.open('GET', '/custom_css.css', false);
         xhr.setRequestHeader('Cache-Control', 'no-cache');
         xhr.send();
         if (xhr.status === 200 && /text\/css/i.test(xhr.getResponseHeader('Content-Type') || '')) {
@@ -108,7 +103,7 @@
     (function () {
       var css = window.rellmFetchCustomCss();
       if (css === null) {
-        document.write('<link id="custom-css-link" rel="stylesheet" href="' + rellmBasePath + '/custom_css.css">');
+        document.write('<link id="custom-css-link" rel="stylesheet" href="/custom_css.css">');
       } else if (css !== '') {
         var style = document.createElement('style');
         style.id = 'custom-css-link';
@@ -119,29 +114,29 @@
 
     // Markdown rendering (see `public/markdown.js`) -- vendored rather than
     // CDN-loaded, so the app keeps working offline/behind a firewall.
-    document.write('<script src="' + rellmBasePath + '/vendor/marked.js"><\/script>');
-    document.write('<script src="' + rellmBasePath + '/vendor/highlight.min.js"><\/script>');
-    document.write('<script src="' + rellmBasePath + '/vendor/dompurify.min.js"><\/script>');
-    document.write('<script src="' + rellmBasePath + '/markdown.js"><\/script>');
+    document.write('<script src="/vendor/marked.js"><\/script>');
+    document.write('<script src="/vendor/highlight.min.js"><\/script>');
+    document.write('<script src="/vendor/dompurify.min.js"><\/script>');
+    document.write('<script src="/markdown.js"><\/script>');
 
     // Calendar rendering (see `Components.Pages.EventsPage`'s `Calendar`
     // display mode) -- vendored rather than CDN-loaded, same reasoning as
     // marked/highlight.js/dompurify above. This is FullCalendar's own
     // "global" bundle, which injects its own CSS at runtime, so no separate
     // stylesheet is needed here.
-    document.write('<script src="' + rellmBasePath + '/vendor/fullcalendar.min.js"><\/script>');
+    document.write('<script src="/vendor/fullcalendar.min.js"><\/script>');
 
     // HLS playback (hls.js, vendored like the above) for Bluesky videos, which are `.m3u8` playlists.
     // See the `<video>` observer script below.
-    document.write('<script src="' + rellmBasePath + '/vendor/hls.min.js"><\/script>');
+    document.write('<script src="/vendor/hls.min.js"><\/script>');
 
     // Rules every player shares (one thing plays at a time, handoff to the audio bar/miniplayer on navigation), then
     // `<rellm-video>`, the player controls `Components.MediaRenderer` wraps every video in.
-    document.write('<script src="' + rellmBasePath + '/rellm-media.js"><\/script>');
-    document.write('<script src="' + rellmBasePath + '/rellm-video.js"><\/script>');
+    document.write('<script src="/rellm-media.js"><\/script>');
+    document.write('<script src="/rellm-video.js"><\/script>');
 
     // The inbox's server streams (`Shared.InboxStreams`): gRPC-Web server streaming, which `elm-grpc` can't do.
-    document.write('<script src="' + rellmBasePath + '/rellm-inbox-stream.js"><\/script>');
+    document.write('<script src="/rellm-inbox-stream.js"><\/script>');
 
     // Same "auto" resolution `Shared.effectiveDarkMode` does in Elm -- kept in
     // sync with it via the `setTheme` port subscription below, which fires
@@ -150,8 +145,7 @@
     // takes ownership of `<body>`'s contents on init and would wipe out any
     // element written there that Elm doesn't itself know about.
     document.write(
-      '<link id="hljs-theme" rel="stylesheet" data-base-href="' + rellmBasePath + '/vendor/" href="' +
-      rellmBasePath + '/vendor/' +
+      '<link id="hljs-theme" rel="stylesheet" data-base-href="/vendor/" href="/vendor/' +
       (((localStorage.getItem("rellmThemePreference") || "auto") === "dark" ||
         ((localStorage.getItem("rellmThemePreference") || "auto") === "auto" && window.matchMedia("(prefers-color-scheme: dark)").matches))
         ? "highlight-dark.css" : "highlight-light.css") +
@@ -322,7 +316,7 @@
     })();
   </script>
   <script>
-    document.write('<script src="' + rellmBasePath + '/dist/elm.js"><\/script>');
+    document.write('<script src="/dist/elm.js"><\/script>');
   </script>
   <script>
     var storedState = null;
@@ -682,10 +676,6 @@
       }, 110);
     });
 
-    app.ports.replaceLocation.subscribe(function (url) {
-      window.location.replace(url);
-    });
-
     app.ports.copyToClipboard.subscribe(function (text) {
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(text);
@@ -807,7 +797,7 @@
     }
 
     app.ports.facebookLoginPopup.subscribe(function (payload) {
-      var redirectUri = window.location.origin + rellmBasePath + "/oauth-callback.html";
+      var redirectUri = window.location.origin + "/oauth-callback.html";
       var width = 600, height = 700;
       var left = window.screenX + Math.max(0, (window.outerWidth - width) / 2);
       var top = window.screenY + Math.max(0, (window.outerHeight - height) / 2);
@@ -1574,7 +1564,7 @@
     // Registered unconditionally -- harmless no-op in browsers without `serviceWorker` support,
     // and a no-op everywhere until a user actually clicks "Enable notifications".
     if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.register(rellmBasePath + "/service-worker.js").catch(function (e) {
+      navigator.serviceWorker.register("/service-worker.js").catch(function (e) {
         console.error("Failed to register service worker", e);
       });
       navigator.serviceWorker.addEventListener("message", function (event) {

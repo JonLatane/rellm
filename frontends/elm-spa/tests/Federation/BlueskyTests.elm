@@ -332,7 +332,7 @@ suite =
         , describe "route ids"
             [ test "a post's route id is just did~rkey, and its href carries the bare bluesky: host" <|
                 \_ ->
-                    Posts.postHref "" "rellm.org" "bluesky:jon-latane.bsky.social" { defaultPost | id = "at://did:plc:5q6ck4otnnwuwwxswrzrqnp5/app.bsky.feed.post/3mxywcvomys23" }
+                    Posts.postHref "rellm.org" "bluesky:jon-latane.bsky.social" { defaultPost | id = "at://did:plc:5q6ck4otnnwuwwxswrzrqnp5/app.bsky.feed.post/3mxywcvomys23" }
                         |> Expect.equal "/post/did:plc:5q6ck4otnnwuwwxswrzrqnp5~3mxywcvomys23@bluesky"
             , test "the short route id parses back to the full at:// uri" <|
                 \_ ->
@@ -350,7 +350,7 @@ suite =
                         |> Expect.equal "at://did:plc:abc/app.bsky.feed.post/a~b"
             , test "a Mastodon or Rellm post's href is unchanged" <|
                 \_ ->
-                    Posts.postHref "" "rellm.org" "mastodon:mastodon.social" { defaultPost | id = "110224857075517327" }
+                    Posts.postHref "rellm.org" "mastodon:mastodon.social" { defaultPost | id = "110224857075517327" }
                         |> Expect.equal "/post/110224857075517327@mastodon:mastodon.social"
             ]
         , describe "quoted posts"

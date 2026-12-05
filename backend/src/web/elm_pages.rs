@@ -27,12 +27,10 @@ use crate::{
     models,
 };
 
-use super::{PreviewContext, RellmResponder, RellmSummary, render_elm_index, strip_elm_prefix};
+use super::{PreviewContext, RellmResponder, RellmSummary, render_elm_index};
 
-// The Elm SPA's pages: each of these is mounted twice (see `create_rocket` in
-// `servers/rocket.rs`) -- unprefixed ("/") and under "/elm" -- so e.g.
-// "/post/x" and "/elm/post/x" resolve to the same handler below and render the
-// same `RellmSummary`. Adding a new page here wires up its link preview; if
+// The Elm SPA's pages: each of these serves `index.html` with a link-preview
+// `RellmSummary` for its path. Adding a new page here wires up its link preview; if
 // the app's own internal (client-side) router doesn't yet understand the
 // path, that's a separate problem.
 lazy_static! {
@@ -126,7 +124,7 @@ async fn serve_page(
     let mut connection = connection;
     let configuration = crate::web::subdomain_web::request_configuration(&mut connection, host);
     let context = PreviewContext::new(host, origin.path().as_str(), &configuration.display_name());
-    let path = strip_elm_prefix(origin.path().as_str());
+    let path = origin.path().as_str().to_string();
     let summary = summary(connection, &configuration, &path);
     render_elm_index(summary, &context).await
 }
@@ -272,7 +270,7 @@ pub async fn post(
     let mut connection = state.pool.get().unwrap();
     let configuration = crate::web::subdomain_web::request_configuration(&mut connection, host);
     let context = PreviewContext::new(host, origin.path().as_str(), &configuration.display_name());
-    let path = strip_elm_prefix(origin.path().as_str());
+    let path = origin.path().as_str().to_string();
     let summary = post_page_summary(&path, &configuration, &mut connection).await;
     render_elm_index(summary, &context).await
 }

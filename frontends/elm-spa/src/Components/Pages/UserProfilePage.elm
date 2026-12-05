@@ -1996,7 +1996,7 @@ updateInner shared msg model =
                         ( Resolver.ByUsername _, Just ( server, _ ) ) ->
                             ( { resolver | lookup = Resolver.ByUsername updatedUser.username }
                             , Browser.Navigation.replaceUrl model.navKey
-                                (Users.usernameHref shared.basePath shared.accounts.mainFrontendHost server.frontendHost updatedUser.username)
+                                (Users.usernameHref shared.accounts.mainFrontendHost server.frontendHost updatedUser.username)
                                 |> Effect.fromCmd
                             )
 
@@ -5411,7 +5411,7 @@ profileDetail shared model server maybeAccount user =
 
         baseHref : String
         baseHref =
-            Users.profileHref shared.basePath
+            Users.profileHref
                 shared.accounts.mainFrontendHost
                 server.frontendHost
                 { userId = user.id, username = user.username }
@@ -5496,11 +5496,11 @@ profileDetail shared model server maybeAccount user =
         , aiProvidersSection model canEdit (isOwnProfile maybeAccount user) user
         , aiProviderGrantedSection model canEdit user
         , storageQuotaSection isAdmin (isOwnProfile maybeAccount user) model.storageQuotaExpanded model.storageQuotaEdit user
-        , subscriptionsSection shared.time.browserTimeZone shared.basePath shared.accounts.mainFrontendHost (maybeAccount |> Maybe.map .server) isAdmin (isOwnProfile maybeAccount user) model.subscriptionsExpanded model.cancelingSubscriptions user
+        , subscriptionsSection shared.time.browserTimeZone shared.accounts.mainFrontendHost (maybeAccount |> Maybe.map .server) isAdmin (isOwnProfile maybeAccount user) model.subscriptionsExpanded model.cancelingSubscriptions user
         , subdomainSection shared.accounts.mainFrontendHost (maybeAccount |> Maybe.map .server) (connectedToSubdomain shared (maybeAccount |> Maybe.map .server)) isAdmin (isOwnProfile maybeAccount user) model.subdomainExpanded model.subdomainStatus model.subdomainHostEdit user
         , permissionsSection isAdmin model.permissionsExpanded model.permissionsEdit user
         , accountActionsSection canEdit (requiresCurrentPassword maybeAccount user) model.passwordResetEdit user
-        , sessionsSection shared.time.browserTimeZone shared.basePath (isOwnProfile maybeAccount user) model.sessionsExpanded model.sessions
+        , sessionsSection shared.time.browserTimeZone (isOwnProfile maybeAccount user) model.sessionsExpanded model.sessions
         ]
 
 
@@ -6563,8 +6563,8 @@ gating (and same "hide if nothing to show" convention) as `storageQuotaSection` 
 `User.marketSubscriptions` itself is only ever populated for those two viewers (see that field's
 own proto doc). Collapsed by default, alongside `storageQuotaSection`/`permissionsSection`.
 -}
-subscriptionsSection : SharedTime.BrowserTimeZone -> String -> String -> Maybe String -> Bool -> Bool -> Bool -> Dict String SubmitStatus -> User -> Html Msg
-subscriptionsSection browserTimeZone basePath mainFrontendHost maybeHost isAdmin isOwn expanded cancelingSubscriptions user =
+subscriptionsSection : SharedTime.BrowserTimeZone -> String -> Maybe String -> Bool -> Bool -> Bool -> Dict String SubmitStatus -> User -> Html Msg
+subscriptionsSection browserTimeZone mainFrontendHost maybeHost isAdmin isOwn expanded cancelingSubscriptions user =
     if not (isAdmin || isOwn) then
         text ""
 
@@ -6579,7 +6579,7 @@ subscriptionsSection browserTimeZone basePath mainFrontendHost maybeHost isAdmin
                 [ span [ class "profile-subscriptions-empty" ] [ text "No subscriptions." ] ]
 
              else
-                List.map (subscriptionRowView browserTimeZone basePath mainFrontendHost (if isOwn then maybeHost else Nothing) (isAdmin || isOwn) cancelingSubscriptions) user.marketSubscriptions
+                List.map (subscriptionRowView browserTimeZone mainFrontendHost (if isOwn then maybeHost else Nothing) (isAdmin || isOwn) cancelingSubscriptions) user.marketSubscriptions
             )
 
 
@@ -6601,8 +6601,8 @@ timestampLineView label browserTimeZone maybeTimestamp =
             text ""
 
 
-subscriptionRowView : SharedTime.BrowserTimeZone -> String -> String -> Maybe String -> Bool -> Dict String SubmitStatus -> MarketSubscription -> Html Msg
-subscriptionRowView browserTimeZone basePath mainFrontendHost maybeThreadHost canCancel cancelingSubscriptions subscription =
+subscriptionRowView : SharedTime.BrowserTimeZone -> String -> Maybe String -> Bool -> Dict String SubmitStatus -> MarketSubscription -> Html Msg
+subscriptionRowView browserTimeZone mainFrontendHost maybeThreadHost canCancel cancelingSubscriptions subscription =
     let
         state : MarketSubscriptionState
         state =
@@ -6617,7 +6617,7 @@ subscriptionRowView browserTimeZone basePath mainFrontendHost maybeThreadHost ca
         threadLink =
             case maybeThreadHost of
                 Just host ->
-                    case Fulfillment.subscriptionLinks basePath mainFrontendHost host [ subscription ] of
+                    case Fulfillment.subscriptionLinks mainFrontendHost host [ subscription ] of
                         link :: _ ->
                             a [ class "profile-subscription-thread-link", href link.url ]
                                 [ text "Fulfillment messages"
@@ -7242,8 +7242,8 @@ that shouldn't be (or one they've lost) can be signed out. Collapsed until opene
 Signing out is final for that device: its tokens stop working at once (`DeleteRefreshToken`). Naming devices, and
 every other signed-in account's sessions, are on the `/sessions` page (`Pages.Sessions`), which this links to.
 -}
-sessionsSection : SharedTime.BrowserTimeZone -> String -> Bool -> Bool -> SessionsState -> Html Msg
-sessionsSection timeZone basePath isOwn expanded state =
+sessionsSection : SharedTime.BrowserTimeZone -> Bool -> Bool -> SessionsState -> Html Msg
+sessionsSection timeZone isOwn expanded state =
     if not isOwn then
         text ""
 
@@ -7287,7 +7287,7 @@ sessionsSection timeZone basePath isOwn expanded state =
                                 else
                                     []
                                )
-                            ++ [ a [ class "profile-sessions-manage", href (basePath ++ Gen.Route.toHref Gen.Route.Sessions) ]
+                            ++ [ a [ class "profile-sessions-manage", href (Gen.Route.toHref Gen.Route.Sessions) ]
                                     [ text "Name devices and manage every account's sessions" ]
                                ]
                         )
@@ -7481,7 +7481,7 @@ federatedProfileLink shared model server user account =
     a
         [ classes ("profile-federated-link" :: colorClasses)
         , href
-            (Users.userIdHref shared.basePath
+            (Users.userIdHref
                 shared.accounts.mainFrontendHost
                 account.host
                 account.userId

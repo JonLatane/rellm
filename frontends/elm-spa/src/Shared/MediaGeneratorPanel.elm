@@ -63,11 +63,6 @@ type alias Model =
       -- `MarkdownPanel.target`, `target` below can legitimately be `Nothing` while this panel is
       -- open -- see `Target`'s own doc -- so it can't double as the "is this open" flag itself).
       targetHost : String
-
-    -- Which `frontendHost`-relative base path to build a target's card preview link with (see
-    -- `targetCardView`) -- threaded through from whichever page's `Effect.fromShared` opened this,
-    -- same reasoning `Shared.Breadcrumbs.basePath` is threaded for its own preview panel.
-    , basePath : String
     , target : Maybe Target
     , selectedModel : Maybe AIModel
     , prompt : String
@@ -104,7 +99,7 @@ type SubmitStatus
 
 
 type Msg
-    = Open (Maybe Target) String String
+    = Open (Maybe Target) String
     | PromptChanged String
     | ModelSelected String
     | EditMediaClicked
@@ -129,7 +124,6 @@ type alias Resolved =
 init : Model
 init =
     { targetHost = ""
-    , basePath = ""
     , target = Nothing
     , selectedModel = Nothing
     , prompt = ""
@@ -155,7 +149,7 @@ cycle, so `Shared.update` does it on this panel's behalf (see module doc).
 update : AccountsPanel.Model -> Msg -> Model -> ( Model, Cmd Msg, ( Maybe AccountsPanel.Msg, Maybe MyMediaPanel.Msg ) )
 update accountsPanelModel msg model =
     case msg of
-        Open target host basePath ->
+        Open target host ->
             let
                 media : List MediaReference
                 media =
@@ -163,7 +157,6 @@ update accountsPanelModel msg model =
             in
             ( { init
                 | targetHost = host
-                , basePath = basePath
                 , target = target
                 , media = media
                 , prompt = defaultPrompt target
@@ -487,12 +480,12 @@ targetIndicatorView time accountsPanelModel model =
                     [ text label ]
                 , div [ classes [ "popover-backdrop", openClosedClass model.targetPreviewOpen ], onClick TargetPreviewToggled ] []
                 , div [ classes [ "media-generator-panel-target-popover", "popover", openClosedClass model.targetPreviewOpen ] ]
-                    [ targetCardView time accountsPanelModel model.basePath model.targetHost target ]
+                    [ targetCardView time accountsPanelModel model.targetHost target ]
                 ]
 
 
-targetCardView : SharedTime.Model -> AccountsPanel.Model -> String -> String -> Target -> Html Msg
-targetCardView time accountsPanelModel basePath host target =
+targetCardView : SharedTime.Model -> AccountsPanel.Model -> String -> Target -> Html Msg
+targetCardView time accountsPanelModel host target =
     let
         maybeServer : Maybe RellmServer
         maybeServer =
@@ -504,10 +497,10 @@ targetCardView time accountsPanelModel basePath host target =
     in
     case target of
         TargetPost post ->
-            Posts.postCard time basePath accountsPanelModel.mainFrontendHost host maybeServer maybeAccount (\_ -> NoOp) MediaRenderer.init (\_ -> NoOp) True False False Nothing False Nothing (\_ -> False) (\_ -> Nothing) (\_ -> NoOp) (\_ _ -> NoOp) (text "") post
+            Posts.postCard time accountsPanelModel.mainFrontendHost host maybeServer maybeAccount (\_ -> NoOp) MediaRenderer.init (\_ -> NoOp) True False False Nothing False Nothing (\_ -> False) (\_ -> Nothing) (\_ -> NoOp) (\_ _ -> NoOp) (text "") post
 
         TargetEvent event occasion ->
-            Events.eventCard time basePath accountsPanelModel.mainFrontendHost host maybeServer maybeAccount (\_ -> NoOp) MediaRenderer.init (\_ -> NoOp) MediaRenderer.ExtraSmall False Nothing False False False Nothing (\_ -> False) (\_ -> Nothing) (\_ -> NoOp) (\_ _ -> NoOp) Events.noCardSlots event occasion
+            Events.eventCard time accountsPanelModel.mainFrontendHost host maybeServer maybeAccount (\_ -> NoOp) MediaRenderer.init (\_ -> NoOp) MediaRenderer.ExtraSmall False Nothing False False False Nothing (\_ -> False) (\_ -> Nothing) (\_ -> NoOp) (\_ _ -> NoOp) Events.noCardSlots event occasion
 
 
 modelChooserView : Maybe String -> List AIModel -> Model -> Html Msg

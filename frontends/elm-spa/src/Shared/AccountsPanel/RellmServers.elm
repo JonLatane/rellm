@@ -19,7 +19,7 @@ module Shared.AccountsPanel.RellmServers exposing
     , candidatePorts
     , isLocalNetworkHost
     , isLocalhost
-    , elmPrefix
+    , isElmDevServer
     , returnHost
     , isSecure
     , unsecureLocalhostAuthEnabled
@@ -789,16 +789,12 @@ returnHost host port_ =
             host
 
 
-{-| The path prefix of the Elm app at `host[:port]`: the Elm dev server (port 1234) serves it at
-the root, everything else (the Rust server) under `/elm`.
+{-| Whether `host[:port]` is the Elm dev server (port 1234), which -- unlike a Rellm server -- has no Rust server
+behind it.
 -}
-elmPrefix : String -> String
-elmPrefix host =
-    if String.endsWith ":1234" host then
-        ""
-
-    else
-        "/elm"
+isElmDevServer : String -> Bool
+isElmDevServer host =
+    String.endsWith ":1234" host
 
 
 {-| Whether `config`'s server has opted in (`FederationInfo.unsecure_localhost_federated_auth_enabled`)

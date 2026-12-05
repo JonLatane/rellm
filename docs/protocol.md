@@ -1119,8 +1119,8 @@ allows all crawling (`User-agent: * / Allow: /`) and points crawlers at `https:/
 
 ##### `GET /sitemap.xml`: Sitemap
 Generated on the fly (not a static file) from the request&#39;s `Host` header, publicly cacheable for 1 hour. Lists a
-fixed set of top-level, server-wide pages - `/`, `/posts`, `/events`, `/people`, `/about`, `/about_rellm`,
-`/elm` - plus any `CustomNavigationTabSet.tabs` paths configured on the server (excluding
+fixed set of top-level, server-wide pages - `/`, `/posts`, `/events`, `/people`, `/about`, `/about_rellm` -
+plus any `CustomNavigationTabSet.tabs` paths configured on the server (excluding
 the reserved `posts`/`events`/`people`/`about` paths, which are always included above), each qualified with the
 request&#39;s `Host`. It also enumerates individual pages: every [`Post`](#rellm-Post) from an unauthenticated [`GetPosts`](#grpc-api-GetPosts) (the same
 &#34;first page&#34; an anonymous visitor sees) as `/post/{id}`, and every [`Occasion`](#rellm-Occasion) from an unauthenticated
@@ -1201,7 +1201,7 @@ sit alongside it were removed; `ServerInfo.web_user_interface` and its `WebUserI
 them, are deprecated and ignored. Requests to `/tamagui/...` redirect to the same path at `/`, and `/flutter/...` to `/`,
 so old links keep working.)
 
-Elm is served at `/` (`/`, `/posts`, `/post/{postId}`, etc.) and, equivalently, under `/elm/*`. It is a genuine
+Elm is served at `/` (`/`, `/posts`, `/post/{postId}`, etc.); `/elm/*` redirects to the same path at `/`. It is a genuine
 single-page app - every path resolves to the same `index.html`, with in-app (client-side) routing taking over from
 there - but the server enriches that file with server-rendered, per-route social-preview (`&lt;title&gt;`/`og:*`) tags for
 the pages below before serving it.
@@ -3934,8 +3934,7 @@ Note: callers should resolve this the same way any other cross-server Rellm call
 Custom CSS for a Rellm server&#39;s Elm SPA, plus the appearance settings that go with it. Stored alongside the
 [`ServerConfiguration`](#rellm-ServerConfiguration) (so it is versioned the same way, with each
 [`ConfigureServer`](#grpc-api-ConfigureServer) or [`ConfigureCustomCSS`](#grpc-api-ConfigureCustomCSS) creating a
-new configuration version) and served to browsers as a stylesheet at `/custom_css.css` (`/elm/custom_css.css` when
-the Elm SPA is served under `/elm`).
+new configuration version) and served to browsers as a stylesheet at `/custom_css.css`.
 
 The stylesheet always starts with a `:root` block defining CSS variables for custom CSS to use: `--primary-color`
 and `--nav-color` (the server&#39;s configured `ServerColors.primary` and `ServerColors.navigation`, as `#rrggbb`),
@@ -4752,7 +4751,7 @@ React/Tamagui and Flutter Web apps were removed; the server redirects `/tamagui/
 | FLUTTER_WEB | 0 | Flutter Web, loaded from /app. Removed; ignored. |
 | HANDLEBARS_TEMPLATES | 1 | Handlebars templates. Removed long ago; ignored. |
 | REACT_TAMAGUI | 2 | React UI using Tamagui (a React Native UI library). Removed; ignored. |
-| ELM_SPA | 3 | The Elm SPA client. Loaded from / (and /elm). The only web UI. |
+| ELM_SPA | 3 | The Elm SPA client. Loaded from /. The only web UI. |
 
 
  

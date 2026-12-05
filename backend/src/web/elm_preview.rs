@@ -76,19 +76,6 @@ async fn index_template() -> Option<RellmResponder> {
 }
 
 
-/// Strips the `/elm` prefix (if the request path is under it) so route handlers that derive meaning from path
-/// segments (e.g. extracting a post/user/group id by index) can be written once, assuming no prefix -- otherwise
-/// everything under "/elm" resolves one segment off from what it should.
-///
-/// The Elm SPA is served both unprefixed ("/") and under "/elm" (see `ELM_PREVIEW_PAGES` in `elm_pages.rs`).
-pub fn strip_elm_prefix(path: &str) -> String {
-    match path.strip_prefix("/elm") {
-        Some(rest) if rest.is_empty() => "/".to_string(),
-        Some(rest) if rest.starts_with('/') => rest.to_string(),
-        _ => path.to_string(),
-    }
-}
-
 /// The first line of `text`, escaped for use as a double- or single-quoted HTML attribute value (`<meta
 /// property="og:title" content="…" />`) or as element text (`<title>…</title>`).
 ///
@@ -116,7 +103,7 @@ pub struct PreviewContext {
     /// `https://host` (no trailing slash) -- the request's own host, so subdomains and custom domains preview as
     /// themselves.
     pub origin: String,
-    /// The request path, as the browser sees it (including any `/elm` prefix).
+    /// The request path, as the browser sent it.
     pub path: String,
     pub site_name: String,
 }
@@ -165,8 +152,7 @@ pub fn og_title(title: &str, site_name: &str) -> String {
     without_site.replace(" | ", " \u{2013} ")
 }
 
-/// The link-preview summary shown for the SPA's home page. Shared so the "/" and "/elm" home routes render
-/// identical text.
+/// The link-preview summary shown for the SPA's home page.
 pub fn index_summary(server_name: &str, server_logo: Option<String>) -> Option<RellmSummary> {
     Some(RellmSummary {
         title: Some(server_name.to_string()),

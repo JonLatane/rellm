@@ -148,10 +148,9 @@ counterpart of `?messaging_group=`. `mainFrontendHost`'s own ids carry no `@host
 `Components.Messages.groupRouteId`. `noteIndex` (0-based) adds `#subscription-message-<n>` to scroll
 to one note.
 -}
-threadUrl : String -> String -> String -> String -> Maybe Int -> String
-threadUrl basePath mainFrontendHost host subscriptionId noteIndex =
-    basePath
-        ++ "/messages?"
+threadUrl : String -> String -> String -> Maybe Int -> String
+threadUrl mainFrontendHost host subscriptionId noteIndex =
+    "/messages?"
         ++ threadQuery mainFrontendHost host subscriptionId
         ++ (case noteIndex of
                 Just index ->
@@ -183,9 +182,9 @@ orderQuery mainFrontendHost host subscriptionId =
 
 {-| Link to one order on the Messages page's Fulfillment tab.
 -}
-orderUrl : String -> String -> String -> String -> String
-orderUrl basePath mainFrontendHost host subscriptionId =
-    basePath ++ "/messages?" ++ orderQuery mainFrontendHost host subscriptionId
+orderUrl : String -> String -> String -> String
+orderUrl mainFrontendHost host subscriptionId =
+    "/messages?" ++ orderQuery mainFrontendHost host subscriptionId
 
 
 
@@ -559,8 +558,8 @@ e.g. `RellmAccount.marketSubscriptions`/`User.marketSubscriptions`, all on `host
 count and a link to its thread on the Messages page. What the Accounts panel and the profile page's
 Subscriptions lists show.
 -}
-subscriptionLinks : String -> String -> String -> List MarketSubscription -> List { subscription : MarketSubscription, title : String, unread : Int, url : String }
-subscriptionLinks basePath mainFrontendHost host subscriptions =
+subscriptionLinks : String -> String -> List MarketSubscription -> List { subscription : MarketSubscription, title : String, unread : Int, url : String }
+subscriptionLinks mainFrontendHost host subscriptions =
     subscriptions
         |> List.filter (\s -> not (List.isEmpty (notesOf s)))
         |> List.map
@@ -568,7 +567,7 @@ subscriptionLinks basePath mainFrontendHost host subscriptions =
                 { subscription = s
                 , title = threadTitle { key = "", host = host, accountId = "", subscription = s, admin = False }
                 , unread = unreadCount s
-                , url = threadUrl basePath mainFrontendHost host s.id Nothing
+                , url = threadUrl mainFrontendHost host s.id Nothing
                 }
             )
 
@@ -757,7 +756,6 @@ type alias ViewConfig msg =
     { time : SharedTime.Model
 
     -- The app's mount prefix (`""` or `/elm`), for links.
-    , basePath : String
     , accountsPanelModel : AccountsPanel.Model
     , model : Model
     , selected : Maybe String
@@ -823,10 +821,10 @@ threadView config thread =
         url : String
         url =
             if thread.admin then
-                orderUrl config.basePath config.accountsPanelModel.mainFrontendHost thread.host subscription.id
+                orderUrl config.accountsPanelModel.mainFrontendHost thread.host subscription.id
 
             else
-                threadUrl config.basePath config.accountsPanelModel.mainFrontendHost thread.host subscription.id Nothing
+                threadUrl config.accountsPanelModel.mainFrontendHost thread.host subscription.id Nothing
 
         headerAttrs : List (Html.Attribute msg)
         headerAttrs =
@@ -982,7 +980,6 @@ detailHeaderView config thread =
     div [ class "fulfillment-detail-header" ]
         [ if thread.admin then
             Authors.link
-                config.basePath
                 config.accountsPanelModel.mainFrontendHost
                 thread.host
                 (buyerServer config thread)

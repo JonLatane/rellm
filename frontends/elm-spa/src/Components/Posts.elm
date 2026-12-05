@@ -778,24 +778,24 @@ push/delete controls render nowhere else. Ignored entirely by the `REPLY` fallba
 below -- a reply is never synced to anything.
 
 -}
-postCard : SharedTime.Model -> String -> String -> String -> Maybe RellmServer -> Maybe RellmAccount -> (String -> msg) -> MediaRenderer.Model -> (String -> msg) -> Bool -> Bool -> Bool -> Maybe msg -> Bool -> Maybe (List SyncDestination) -> (String -> Bool) -> (String -> Maybe String) -> (String -> msg) -> (String -> String -> msg) -> Html msg -> Post -> Html msg
-postCard time basePath viewingServerHost postServerHost maybeServer maybeAccount onMediaClicked mediaPlayState onMediaPlayClicked extraSmallMedia current starred onStarClicked showSyncDestinations availableSyncDestinations isPushing pushError onPush onDelete quoteView post =
+postCard : SharedTime.Model -> String -> String -> Maybe RellmServer -> Maybe RellmAccount -> (String -> msg) -> MediaRenderer.Model -> (String -> msg) -> Bool -> Bool -> Bool -> Maybe msg -> Bool -> Maybe (List SyncDestination) -> (String -> Bool) -> (String -> Maybe String) -> (String -> msg) -> (String -> String -> msg) -> Html msg -> Post -> Html msg
+postCard time viewingServerHost postServerHost maybeServer maybeAccount onMediaClicked mediaPlayState onMediaPlayClicked extraSmallMedia current starred onStarClicked showSyncDestinations availableSyncDestinations isPushing pushError onPush onDelete quoteView post =
     -- A federated reply still gets the full-card-link `postCardView` (content preview, no title) --
     -- `replyCard` has no card-wide link overlay, which a Starred/feed card needs; only a real thread
     -- (`Components.FederatedThread`) calls `replyCard` directly for federated replies.
     if post.context == REPLY && not (isFederatedHost postServerHost) then
-        replyCard time basePath viewingServerHost postServerHost maybeServer maybeAccount onMediaClicked mediaPlayState onMediaPlayClicked 0 True False False Nothing Nothing Nothing Nothing Nothing starred onStarClicked post
+        replyCard time viewingServerHost postServerHost maybeServer maybeAccount onMediaClicked mediaPlayState onMediaPlayClicked 0 True False False Nothing Nothing Nothing Nothing Nothing starred onStarClicked post
 
     else
-        postCardView time basePath viewingServerHost postServerHost maybeServer maybeAccount onMediaClicked mediaPlayState onMediaPlayClicked extraSmallMedia current starred onStarClicked showSyncDestinations availableSyncDestinations isPushing pushError onPush onDelete quoteView post
+        postCardView time viewingServerHost postServerHost maybeServer maybeAccount onMediaClicked mediaPlayState onMediaPlayClicked extraSmallMedia current starred onStarClicked showSyncDestinations availableSyncDestinations isPushing pushError onPush onDelete quoteView post
 
 
 {-| The plain (non-`REPLY`) rendering `postCard` falls back to -- see its own
 doc comment above for why `REPLY` posts instead defer entirely to
 `replyCard`.
 -}
-postCardView : SharedTime.Model -> String -> String -> String -> Maybe RellmServer -> Maybe RellmAccount -> (String -> msg) -> MediaRenderer.Model -> (String -> msg) -> Bool -> Bool -> Bool -> Maybe msg -> Bool -> Maybe (List SyncDestination) -> (String -> Bool) -> (String -> Maybe String) -> (String -> msg) -> (String -> String -> msg) -> Html msg -> Post -> Html msg
-postCardView time basePath viewingServerHost postServerHost maybeServer maybeAccount onMediaClicked mediaPlayState onMediaPlayClicked extraSmallMedia current starred onStarClicked showSyncDestinations availableSyncDestinations isPushing pushError onPush onDelete quoteView post =
+postCardView : SharedTime.Model -> String -> String -> Maybe RellmServer -> Maybe RellmAccount -> (String -> msg) -> MediaRenderer.Model -> (String -> msg) -> Bool -> Bool -> Bool -> Maybe msg -> Bool -> Maybe (List SyncDestination) -> (String -> Bool) -> (String -> Maybe String) -> (String -> msg) -> (String -> String -> msg) -> Html msg -> Post -> Html msg
+postCardView time viewingServerHost postServerHost maybeServer maybeAccount onMediaClicked mediaPlayState onMediaPlayClicked extraSmallMedia current starred onStarClicked showSyncDestinations availableSyncDestinations isPushing pushError onPush onDelete quoteView post =
     div
         [ classes
             ([ "post-card"
@@ -818,7 +818,7 @@ postCardView time basePath viewingServerHost postServerHost maybeServer maybeAcc
             )
         ]
         [ a
-            [ href (postHref basePath viewingServerHost postServerHost post)
+            [ href (postHref viewingServerHost postServerHost post)
             , class "post-card-link-overlay"
             , attribute "aria-label" (postTitleText post)
             ]
@@ -876,7 +876,7 @@ postCardView time basePath viewingServerHost postServerHost maybeServer maybeAcc
         , quoteView
         , case post.quotedPost of
             Just quoted ->
-                quotedPostCard time basePath viewingServerHost postServerHost Nothing Nothing mediaPlayState onMediaPlayClicked Nothing (unwrapPost quoted)
+                quotedPostCard time viewingServerHost postServerHost Nothing Nothing mediaPlayState onMediaPlayClicked Nothing (unwrapPost quoted)
 
             Nothing ->
                 text ""
@@ -888,8 +888,8 @@ postCardView time basePath viewingServerHost postServerHost maybeServer maybeAcc
                   else
                     []
                  )
-                    ++ (Authors.link basePath viewingServerHost postServerHost maybeServer maybeAccount post.author
-                            :: Authors.tagged basePath viewingServerHost postServerHost maybeServer maybeAccount post.tags
+                    ++ (Authors.link viewingServerHost postServerHost maybeServer maybeAccount post.author
+                            :: Authors.tagged viewingServerHost postServerHost maybeServer maybeAccount post.tags
                        )
                     ++ [ text
                             ((if postServerHost == viewingServerHost then
@@ -933,11 +933,11 @@ media (a post's own page), rendering small media previews like a card does. Ever
 whose own `onMediaClicked` is for the quoting post's media, not this one's) it's `Nothing`, and attached
 media is just noted -- the whole quote is one link to the page that shows it.
 -}
-quotedPostCard : SharedTime.Model -> String -> String -> String -> Maybe RellmServer -> Maybe RellmAccount -> MediaRenderer.Model -> (String -> msg) -> Maybe (Post -> String -> msg) -> Post -> Html msg
-quotedPostCard time basePath viewingServerHost postServerHost maybeServer maybeAccount mediaPlayState onMediaPlayClicked maybeOnMediaClicked quoted =
+quotedPostCard : SharedTime.Model -> String -> String -> Maybe RellmServer -> Maybe RellmAccount -> MediaRenderer.Model -> (String -> msg) -> Maybe (Post -> String -> msg) -> Post -> Html msg
+quotedPostCard time viewingServerHost postServerHost maybeServer maybeAccount mediaPlayState onMediaPlayClicked maybeOnMediaClicked quoted =
     div [ classes [ "post-card-quote", "border-color-primary-anchor-50" ] ]
         [ a
-            [ href (quotedHref basePath viewingServerHost postServerHost quoted)
+            [ href (quotedHref viewingServerHost postServerHost quoted)
             , class "post-card-link-overlay"
             , attribute "aria-label" (postTitleText quoted)
             ]
@@ -950,7 +950,7 @@ quotedPostCard time basePath viewingServerHost postServerHost maybeServer maybeA
                 text ""
         , div [ class "post-card-quote-meta" ]
             [ span [ class "post-meta-left" ]
-                [ Authors.link basePath viewingServerHost postServerHost Nothing Nothing quoted.author ]
+                [ Authors.link viewingServerHost postServerHost Nothing Nothing quoted.author ]
             , span [ class "post-meta-right" ] [ timestampsText time quoted ]
             ]
         , if hasHiddenSensitiveMedia quoted then
@@ -997,7 +997,7 @@ quotedPostCard time basePath viewingServerHost postServerHost maybeServer maybeA
                 text ""
         , case quoted.quotedPost of
             Just nested ->
-                quotedPostCard time basePath viewingServerHost postServerHost maybeServer maybeAccount mediaPlayState onMediaPlayClicked maybeOnMediaClicked (unwrapPost nested)
+                quotedPostCard time viewingServerHost postServerHost maybeServer maybeAccount mediaPlayState onMediaPlayClicked maybeOnMediaClicked (unwrapPost nested)
 
             Nothing ->
                 text ""
@@ -1008,11 +1008,10 @@ quotedPostCard time basePath viewingServerHost postServerHost maybeServer maybeA
 its own `/event/:id` page, same as `Components.Events.occasionHref`, since `/post/:id` would show it without
 any of the event.
 -}
-quotedHref : String -> String -> String -> Post -> String
-quotedHref basePath viewingServerHost postServerHost quoted =
+quotedHref : String -> String -> Post -> String
+quotedHref viewingServerHost postServerHost quoted =
     if quoted.context == EVENT || quoted.context == OCCASION then
-        basePath
-            ++ Gen.Route.toHref
+        Gen.Route.toHref
                 (Gen.Route.Event__PostId_
                     { postId =
                         if postServerHost == viewingServerHost then
@@ -1024,7 +1023,7 @@ quotedHref basePath viewingServerHost postServerHost quoted =
                 )
 
     else
-        postHref basePath viewingServerHost postServerHost quoted
+        postHref viewingServerHost postServerHost quoted
 
 
 {-| A single reply's card -- author, timestamps (`timestampsText`), content (or, for a deleted reply -- see
@@ -1049,7 +1048,6 @@ replyCard :
     SharedTime.Model
     -> String
     -> String
-    -> String
     -> Maybe RellmServer
     -> Maybe RellmAccount
     -> (String -> msg)
@@ -1068,14 +1066,14 @@ replyCard :
     -> Maybe msg
     -> Post
     -> Html msg
-replyCard time basePath viewingServerHost postServerHost maybeServer maybeAccount onMediaClicked mediaPlayState onMediaPlayClicked depth loaded loading collapsed onReplyClicked onEditClicked onDeleteClicked onLoadRepliesClicked onToggleCollapsedClicked starred onStarClicked post =
+replyCard time viewingServerHost postServerHost maybeServer maybeAccount onMediaClicked mediaPlayState onMediaPlayClicked depth loaded loading collapsed onReplyClicked onEditClicked onDeleteClicked onLoadRepliesClicked onToggleCollapsedClicked starred onStarClicked post =
     div
         [ class "post-reply-item"
         , style "margin-left" (String.fromInt (min depth 8 * 20) ++ "px")
         ]
         [ div [ class "post-reply-meta" ]
             [ span [ class "post-meta-left" ]
-                (Authors.link basePath viewingServerHost postServerHost maybeServer maybeAccount post.author
+                (Authors.link viewingServerHost postServerHost maybeServer maybeAccount post.author
                     :: (if showPostVisibility maybeAccount post then
                             [ text (" · " ++ postVisibilityText post) ]
 
@@ -1086,7 +1084,7 @@ replyCard time basePath viewingServerHost postServerHost maybeServer maybeAccoun
             , span [ class "post-meta-right" ]
                 [ timestampsText time post
                 , a
-                    [ href (postHref basePath viewingServerHost postServerHost post)
+                    [ href (postHref viewingServerHost postServerHost post)
                     , class "post-reply-permalink"
                     , attribute "aria-label" "Permalink"
                     ]
@@ -1097,7 +1095,7 @@ replyCard time basePath viewingServerHost postServerHost maybeServer maybeAccoun
             div [ class "post-reply-deleted" ] [ text "This reply has been deleted." ]
 
           else
-            replyBody basePath viewingServerHost postServerHost maybeServer maybeAccount onMediaClicked mediaPlayState onMediaPlayClicked post
+            replyBody viewingServerHost postServerHost maybeServer maybeAccount onMediaClicked mediaPlayState onMediaPlayClicked post
         , div [ class "post-reply-actions" ]
             [ case onReplyClicked of
                 Just msg ->
@@ -1125,12 +1123,12 @@ replyCard time basePath viewingServerHost postServerHost maybeServer maybeAccoun
 
 {-| A reply card's media and content (what `isDeleted` replaces with a placeholder).
 -}
-replyBody : String -> String -> String -> Maybe RellmServer -> Maybe RellmAccount -> (String -> msg) -> MediaRenderer.Model -> (String -> msg) -> Post -> Html msg
-replyBody basePath viewingServerHost postServerHost maybeServer maybeAccount onMediaClicked mediaPlayState onMediaPlayClicked post =
+replyBody : String -> String -> Maybe RellmServer -> Maybe RellmAccount -> (String -> msg) -> MediaRenderer.Model -> (String -> msg) -> Post -> Html msg
+replyBody viewingServerHost postServerHost maybeServer maybeAccount onMediaClicked mediaPlayState onMediaPlayClicked post =
     div []
         [ if hasHiddenSensitiveMedia post then
             a
-                [ href (postHref basePath viewingServerHost postServerHost post)
+                [ href (postHref viewingServerHost postServerHost post)
                 , class "post-reply-sensitive-media-notice"
                 ]
                 [ text "This post contains sensitive media. Click to view." ]
@@ -1302,8 +1300,8 @@ a Post's own dedicated page) always renders the content in full, with no toggle 
 caller's own measurement, not decided in here.
 
 -}
-postDetail : SharedTime.Model -> String -> String -> String -> Maybe RellmServer -> Maybe RellmAccount -> (String -> msg) -> MediaRenderer.Model -> (String -> msg) -> Bool -> msg -> Maybe msg -> (String -> msg) -> Bool -> Maybe msg -> msg -> Maybe msg -> Html msg -> Html msg -> Html msg -> Maybe (List SyncDestination) -> (String -> Bool) -> (String -> Maybe String) -> (String -> msg) -> (String -> String -> msg) -> Maybe (ContentCollapse msg) -> Html msg -> Post -> Html msg
-postDetail time basePath viewingServerHost postServerHost maybeServer maybeAccount onMediaClicked mediaPlayState onMediaPlayClicked readOnly onMediaEditClicked onGenerateMediaClicked onMediaLayoutChanged starred onStarClicked onEditClicked onQuoteClicked visibilityView moderationView tagsEditView availableSyncDestinations isPushing pushError onPush onDelete contentCollapse quoteView post =
+postDetail : SharedTime.Model -> String -> String -> Maybe RellmServer -> Maybe RellmAccount -> (String -> msg) -> MediaRenderer.Model -> (String -> msg) -> Bool -> msg -> Maybe msg -> (String -> msg) -> Bool -> Maybe msg -> msg -> Maybe msg -> Html msg -> Html msg -> Html msg -> Maybe (List SyncDestination) -> (String -> Bool) -> (String -> Maybe String) -> (String -> msg) -> (String -> String -> msg) -> Maybe (ContentCollapse msg) -> Html msg -> Post -> Html msg
+postDetail time viewingServerHost postServerHost maybeServer maybeAccount onMediaClicked mediaPlayState onMediaPlayClicked readOnly onMediaEditClicked onGenerateMediaClicked onMediaLayoutChanged starred onStarClicked onEditClicked onQuoteClicked visibilityView moderationView tagsEditView availableSyncDestinations isPushing pushError onPush onDelete contentCollapse quoteView post =
     div [ classes [ "post-detail", hostnameToCSSClass postServerHost, "border-color-primary-anchor-50" ] ]
         [ div [ class "post-detail-title-row" ]
             [ if post.context == POST then
@@ -1314,7 +1312,7 @@ postDetail time basePath viewingServerHost postServerHost maybeServer maybeAccou
                 in
                 if readOnly then
                     a
-                        [ href (postHref basePath viewingServerHost postServerHost post)
+                        [ href (postHref viewingServerHost postServerHost post)
                         , class "post-detail-title-link"
                         ]
                         [ titleHeading ]
@@ -1373,8 +1371,8 @@ postDetail time basePath viewingServerHost postServerHost maybeServer maybeAccou
         , div [ class "post-detail-meta" ]
             [ span [ class "post-meta-left" ]
                 [ text "by "
-                , Authors.link basePath viewingServerHost postServerHost maybeServer maybeAccount post.author
-                , span [ class "post-detail-tagged" ] (Authors.tagged basePath viewingServerHost postServerHost maybeServer maybeAccount post.tags)
+                , Authors.link viewingServerHost postServerHost maybeServer maybeAccount post.author
+                , span [ class "post-detail-tagged" ] (Authors.tagged viewingServerHost postServerHost maybeServer maybeAccount post.tags)
                 , visibilityView
                 , moderationView
                 ]
@@ -1394,7 +1392,7 @@ postDetail time basePath viewingServerHost postServerHost maybeServer maybeAccou
         , quoteView
         , case post.quotedPost of
             Just quoted ->
-                quotedPostCard time basePath viewingServerHost postServerHost Nothing Nothing mediaPlayState onMediaPlayClicked Nothing (unwrapPost quoted)
+                quotedPostCard time viewingServerHost postServerHost Nothing Nothing mediaPlayState onMediaPlayClicked Nothing (unwrapPost quoted)
 
             Nothing ->
                 text ""
@@ -1509,11 +1507,10 @@ postDetailContentPreviewHeight =
 {-| The href for `post`, as seen from `viewingServerHost` (typically
 `shared.accounts.mainFrontendHost`) -- a post on that same server links
 as plain `/post/:id`; anything else includes its host, `/post/:id@host`, so
-`Pages.Post.PostId_` knows which server to fetch it from. `basePath` is
-`Shared.Model.basePath`, same as `UI.navLink`.
+`Pages.Post.PostId_` knows which server to fetch it from.
 -}
-postHref : String -> String -> String -> Post -> String
-postHref basePath viewingServerHost postServerHost post =
+postHref : String -> String -> Post -> String
+postHref viewingServerHost postServerHost post =
     let
         -- A Bluesky post's id is an `at://did:.../app.bsky.feed.post/rkey` URI -- its slashes would
         -- otherwise split the one `:postId` route segment into several (a "Page not found"), so it's
@@ -1530,7 +1527,7 @@ postHref basePath viewingServerHost postServerHost post =
             else
                 Url.percentEncode post.id ++ "@" ++ postServerHost
     in
-    basePath ++ Gen.Route.toHref (Gen.Route.Post__PostId_ { postId = postId })
+    Gen.Route.toHref (Gen.Route.Post__PostId_ { postId = postId })
 
 
 

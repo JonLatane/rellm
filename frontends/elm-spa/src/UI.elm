@@ -485,7 +485,7 @@ navLink shared currentRoute content linkRoute =
             isHome && mainServer shared /= Nothing
     in
     a
-        ([ href (shared.basePath ++ Route.toHref linkRoute)
+        ([ href (Route.toHref linkRoute)
          , classes
             ("nav-link"
                 :: (if isHomeWithLogo then
@@ -554,7 +554,7 @@ peopleLink shared currentRoute =
             currentRoute == Route.People
     in
     a
-        [ href (shared.basePath ++ Route.toHref Route.People)
+        [ href (Route.toHref Route.People)
         , classes
             ("nav-link"
                 :: (if isCurrent then
@@ -583,7 +583,7 @@ eventsLink shared currentRoute =
             currentRoute == Route.Events
     in
     a
-        [ href (shared.basePath ++ Route.toHref Route.Events)
+        [ href (Route.toHref Route.Events)
         , classes
             ("nav-link"
                 :: (if isCurrent then
@@ -612,7 +612,7 @@ postsLink shared currentRoute =
             currentRoute == Route.Posts
     in
     a
-        [ href (shared.basePath ++ Route.toHref Route.Posts)
+        [ href (Route.toHref Route.Posts)
         , classes
             ("nav-link"
                 :: (if isCurrent then
@@ -723,7 +723,7 @@ aboutLink shared currentRoute =
             currentRoute == Route.About
     in
     a
-        [ href (shared.basePath ++ Route.toHref Route.About)
+        [ href (Route.toHref Route.About)
         , classes
             ("nav-link"
                 :: (if isCurrent then
@@ -745,8 +745,8 @@ aboutLink shared currentRoute =
 `Route.About`, which is always `mainFrontendHost`) so a chip for any known
 server can be inspected the same way.
 -}
-serverInfoButton : Shared.Model -> RellmServer -> Html Shared.Msg
-serverInfoButton shared server =
+serverInfoButton : RellmServer -> Html Shared.Msg
+serverInfoButton server =
     let
         -- Disconnected servers (see `RellmServer.connected`) default to
         -- `https:` -- `ServerInformationPage`'s own probe re-negotiates anyway.
@@ -762,7 +762,7 @@ serverInfoButton shared server =
     in
     a
         [ classes [ "panel-icon-button", "info-button", "server-chip-info-button" ]
-        , href (shared.basePath ++ Route.toHref (Route.Server__ServerIdentifier_ { serverIdentifier = serverIdentifier }))
+        , href (Route.toHref (Route.Server__ServerIdentifier_ { serverIdentifier = serverIdentifier }))
         , stopPropagationAndPreventDefaultOnClick (Shared.AccountsPanelMsg AccountsPanel.CloseAccountsPanel)
         , title ("About " ++ server.frontendHost)
         ]
@@ -1616,7 +1616,7 @@ serverChip shared count index server =
                 ]
             , div [ class "server-chip-host-row" ]
                 [ div [ class "server-chip-host" ] [ text server.frontendHost ]
-                , serverInfoButton shared server
+                , serverInfoButton server
                 ]
             , if isDisconnected then
                 div [ class "server-chip-disconnected-badge" ] [ text "Disconnected" ]
@@ -2374,7 +2374,7 @@ accountsList shared =
             (List.indexedMap
                 (\index item -> ( AccountsPanel.combinedAccountItemKey item, combinedAccountItemRowFlip shared count mainCount index item ))
                 items
-                ++ [ ( "manage-sessions", manageSessionsLink shared ) ]
+                ++ [ ( "manage-sessions", manageSessionsLink ) ]
                 -- A fixed-position child, so it's out of the list's flow (see `UI.Drag.overlay`).
                 ++ (UI.Drag.overlay (Shared.AccountsPanelMsg << AccountsPanel.AccountDragMsg) UI.Flip.Vertical shared.accounts.accountDrag
                         |> List.map (Tuple.pair "drag-overlay")
@@ -2388,10 +2388,10 @@ out. Shown whenever there is any Rellm account (`accountsList` only renders it t
 still has sessions, it is just not in use -- and whatever else the panel is doing (the Add Account form included). A keyed
 child like the rows, but not one of them (no `.flip-animated-item`), so it takes no part in their reorder animation.
 -}
-manageSessionsLink : Shared.Model -> Html Shared.Msg
-manageSessionsLink shared =
+manageSessionsLink : Html Shared.Msg
+manageSessionsLink =
     div [ class "accounts-manage-sessions" ]
-        [ a [ class "accounts-manage-sessions-link", href (shared.basePath ++ Route.toHref Route.Sessions) ]
+        [ a [ class "accounts-manage-sessions-link", href (Route.toHref Route.Sessions) ]
             [ text "Manage Sessions..." ]
         ]
 
@@ -2629,7 +2629,7 @@ accountAvatarMenuView shared account =
         let
             profileHref : String
             profileHref =
-                Users.profileHref shared.basePath shared.accounts.mainFrontendHost account.server { userId = account.userId, username = account.username }
+                Users.profileHref shared.accounts.mainFrontendHost account.server { userId = account.userId, username = account.username }
 
             -- Unlike `navigateAndClose` (a plain `href` click, left to elm/browser's
             -- own SPA link interception), this fires `Shared.ProfileSectionLinkClicked`
@@ -2718,7 +2718,7 @@ accountAvatarMenuView shared account =
                         )
                     )
                 , div [ class "account-avatar-menu-subscription-links" ]
-                    (Fulfillment.subscriptionLinks shared.basePath "" account.server account.marketSubscriptions
+                    (Fulfillment.subscriptionLinks "" account.server account.marketSubscriptions
                         |> List.map
                             (\link ->
                                 a
@@ -2786,7 +2786,7 @@ contactMethodsMenuItem shared account =
 
         profileHref : String
         profileHref =
-            Users.profileHref shared.basePath shared.accounts.mainFrontendHost account.server { userId = account.userId, username = account.username }
+            Users.profileHref shared.accounts.mainFrontendHost account.server { userId = account.userId, username = account.username }
     in
     div [ class "account-avatar-menu-contact-methods" ]
         [ div
@@ -3295,7 +3295,7 @@ accountRow shared count mainCount index account =
               if account.needsPassword then
                 a
                     [ class "account-row-profile-link"
-                    , href (Users.profileHref shared.basePath shared.accounts.mainFrontendHost account.server { userId = account.userId, username = account.username })
+                    , href (Users.profileHref shared.accounts.mainFrontendHost account.server { userId = account.userId, username = account.username })
                     , stopPropagationAndPreventDefaultOnClick (Shared.AccountsPanelMsg AccountsPanel.CloseAccountsPanel)
                     ]
                     avatarAndLabel
@@ -3504,7 +3504,7 @@ federatedAccountMenuView shared key account extraItems =
         [ div [ class "account-avatar-menu-list" ]
             (a
                 [ class "account-avatar-menu-item"
-                , href (shared.basePath ++ "/media?tab=my&account=" ++ Url.percentEncode (FederationActions.accountId account))
+                , href ("/media?tab=my&account=" ++ Url.percentEncode (FederationActions.accountId account))
                 , stopPropagationAndPreventDefaultOnClick (Shared.AccountsPanelMsg AccountsPanel.CloseAccountsPanel)
                 ]
                 [ span [ class "account-avatar-menu-item-label" ] [ text "Media" ]
@@ -4525,7 +4525,7 @@ fieldClearButton fieldDisabled visible domId clearMsg titleText =
 already signed into the Server field's host, elsewhere, sign in here without
 retyping that host's password into this origin. Sends this origin's public
 key (once generated -- near-instant after app load) to
-`https://{form.server}/elm/auth/to/{publicKey}@{browsingHost}`, which is
+`https://{form.server}/auth/to/{publicKey}@{browsingHost}`, which is
 `Pages.Auth.To.Key_` on that host -- a plain cross-origin `<a>` is enough,
 `Main.elm`'s `onUrlRequest` already falls through to a full page load for it.
 
@@ -4561,7 +4561,7 @@ signInFromButton shared currentRoute accountFieldsDisabled =
                             (Shared.NavigateExternal
                                 ("https://"
                                     ++ server
-                                    ++ "/elm/auth/to/"
+                                    ++ "/auth/to/"
                                     ++ FederatedAuth.publicKeyToUrlString publicKey
                                     ++ "@"
                                     ++ RellmServers.returnHost accountsPanelModel.browsingHost accountsPanelModel.browsingPort
@@ -5037,7 +5037,6 @@ starredPanel shared currentRoute =
     Html.map Shared.StarredPanelMsg
         (StarredPanel.view
             shared.time
-            shared.basePath
             (BrowserInfo.name shared.browser)
             shared.accounts
             (currentStarredPostKey shared currentRoute)
@@ -5161,7 +5160,7 @@ cycle-avoidance reasoning as `Shared.StarredPanel`) into `Shared.Msg`.
 -}
 messagingPanel : Shared.Model -> Html Shared.Msg
 messagingPanel shared =
-    Html.map Shared.MessagingPanelMsg (MessagingPanel.view shared.time shared.basePath shared.accounts shared.panels.messagingPanel)
+    Html.map Shared.MessagingPanelMsg (MessagingPanel.view shared.time shared.accounts shared.panels.messagingPanel)
 
 
 {-| The "New Post" composer (see `Shared.CreateNewPanel`) -- toggled from its
@@ -5176,7 +5175,7 @@ it (see `create_new_panel.css`'s own z-index comment).
 -}
 createNewPanel : Shared.Model -> Html Shared.Msg
 createNewPanel shared =
-    Html.map Shared.CreateNewPanelMsg (CreateNewPanel.view shared.time shared.basePath shared.accounts shared.quoteLinks shared.userPreferences shared.panels.createNewPanel)
+    Html.map Shared.CreateNewPanelMsg (CreateNewPanel.view shared.time shared.accounts shared.quoteLinks shared.userPreferences shared.panels.createNewPanel)
 
 
 {-| The app-wide Markdown editor (see `Shared.MarkdownPanel`) -- unlike the
@@ -5242,7 +5241,7 @@ see nav.css) resolves against `.navbar` itself.
 -}
 breadcrumbsReplyPanel : Shared.Model -> Html Shared.Msg
 breadcrumbsReplyPanel shared =
-    Html.map Shared.BreadcrumbsMsg (Breadcrumbs.previewPanel shared.basePath shared.accounts shared.breadcrumbs)
+    Html.map Shared.BreadcrumbsMsg (Breadcrumbs.previewPanel shared.accounts shared.breadcrumbs)
 
 
 {-| The post/event counts row (see `Shared.Countabilibar`) at the bottom of `.navbar`, below
@@ -5276,7 +5275,7 @@ countabilibarEnabled shared =
 countabilibarPanel : Shared.Model -> Html Shared.Msg
 countabilibarPanel shared =
     if countabilibarEnabled shared then
-        Html.map Shared.CountabilibarMsg (Countabilibar.panel shared.basePath shared.accounts shared.countabilibar)
+        Html.map Shared.CountabilibarMsg (Countabilibar.panel shared.accounts shared.countabilibar)
 
     else
         text ""

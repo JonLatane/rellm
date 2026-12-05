@@ -13,19 +13,19 @@ use crate::{
 };
 
 use super::short_url_preview::{is_short_url_segment, short_url_summary};
-use super::{render_elm_index, strip_elm_prefix, PreviewContext, RellmResponder, RellmSummary, ServerSummaryInfo};
+use super::{render_elm_index, PreviewContext, RellmResponder, RellmSummary, ServerSummaryInfo};
 
 /// Fallback for username/custom-tab shortcut links (e.g. "/someuser", or "/weddings" once a `CustomNavigationTab` in
 /// the server's own `ServerConfiguration.custom_tabs` claims that path -- see `Pages.UsernameOrCustomTab_` on the Elm
 /// side, which this route's social-preview rendering mirrors). Serves the Elm SPA's `index.html` with a link preview
-/// for the profile/tab the path names. Only ever mounted at root (see rocket.rs).
+/// for the profile/tab the path names.
 ///
-/// `rank = 20`: this route's own shape ("/<file..>", fully dynamic) gives it
-/// a better default Rocket rank than `elm_web::elm_file`'s ("/elm/<file..>",
-/// static + dynamic), so without an explicit override it would steal asset
-/// requests like "/elm/dist/elm.js" out from under that route -- this is
-/// meant to be the last-resort fallback of the whole route table (it matches
-/// literally any path), so it should always lose ties.
+/// `rank = 20`: this is the last-resort fallback of the whole route table (it matches literally any path), so it
+/// must lose to every other route -- Rocket's default ranks, which come from a route's own shape, would otherwise
+/// let a fully dynamic "/<_..>" beat, say, the static-plus-dynamic asset routes in `elm_web`.
+///
+/// It takes no `PathBuf` (the path is ignored in the signature and read from `origin`) because Rocket's `PathBuf`
+/// guard refuses a final segment ending in `:`.
 #[rocket::get("/<_..>", rank = 20)]
 pub async fn elm_username_or_custom_tab(
     state: &State<RocketState>,
@@ -52,7 +52,7 @@ pub async fn elm_username_or_custom_tab(
         .unwrap_or_default()
         .square_media_id
         .map(|id| format!("/media/{}", id));
-    let path = strip_elm_prefix(origin.path().as_str());
+    let path = origin.path().as_str().to_string();
     let path_components = path.split('/').collect_vec();
     // Only `/<one segment>` can be a username or custom tab; anything deeper is an SPA route with no preview of its own.
     if path_components.len() != 2 {

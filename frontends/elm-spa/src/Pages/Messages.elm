@@ -287,7 +287,7 @@ view shared req model =
         UI.layout shared
             req.route
             SharedMsg
-            [ Html.map PageMsg (MessagesPage.view shared.time shared.basePath shared.accounts model) ]
+            [ Html.map PageMsg (MessagesPage.view shared.time shared.accounts model) ]
     }
 
 

@@ -6,13 +6,11 @@ module Shared exposing
     , NavAnimationState
     , PageSlide(..)
     , ThemePreference(..)
-    , basePathFromPath
     , effectiveDarkMode
     , forcedDarkMode
     , init
     , isCountabilibarSync
     , notifiesPages
-    , normalizeUrl
     , subscriptions
     , themePreferenceLabel
     , update
@@ -117,16 +115,6 @@ type alias Model =
 
     -- See `Shared.UserPreferences` for `prefersCalendar` itself.
     , userPreferences : UserPreferences.Model
-
-    -- The path prefix the app is being served under -- "" from `/`, "/elm"
-    -- from `/elm` (see `backend/src/web/elm_web.rs`) -- immutable for the
-    -- session, same as `AccountsPanel.Model`'s `browsingHost`. `Main.elm`
-    -- strips this from every `Url` before routing (see `normalizeUrl`) so
-    -- `Gen.Route.fromUrl` always sees app-relative paths regardless of which
-    -- host route served it; view code (see `UI.navLink`) prepends it back
-    -- onto any `Gen.Route.toHref` output so links/history stay under the
-    -- right mount.
-    , basePath : String
 
     -- Detected once from `navigator.userAgent` (flag `userAgent`) -- display-only, see
     -- `Shared.BrowserInfo`.
@@ -538,11 +526,9 @@ accounts/servers blob), `blueskyAccounts`, and `mastodonAccountsAndServers` are 
 `AccountsPanel.init` un-decoded, as three separate values (mirroring their three separate
 `Ports.persist*` calls) -- appearance has its own, separate persisted key (`themePreference`) so
 changing it doesn't need to know anything about `AccountsPanel`'s persisted shape, or vice versa.
-`req.url` is assumed already-normalized (see `normalizeUrl`) -- `basePath` is passed alongside it only
-because view code (see `UI.navLink`) needs it back to build hrefs.
 -}
-init : String -> Request -> Flags -> ( Model, Cmd Msg )
-init basePath req flags =
+init : Request -> Flags -> ( Model, Cmd Msg )
+init req flags =
     let
         accountsPanelFlags : Decode.Value
         accountsPanelFlags =
@@ -642,7 +628,6 @@ init basePath req flags =
             , eventsCache = EventsCache.empty
             , theme = { preference = themePreference, systemPrefersDark = systemPrefersDark }
             , userPreferences = UserPreferences.init userPreferencesFlags
-            , basePath = basePath
             , browser = browser
             , scrollPreserverVisible = False
             , pageSlide = Nothing
@@ -786,14 +771,7 @@ update req msg model =
         ( viewedModel, viewedCmd ) =
             viewerVideoSync req model (eventsCacheSync msg model (postsCacheSync msg model quotedModel))
     in
-    case rootRedirectCmd req msg model of
-        Just redirect ->
-            -- Leaving the page anyway: skip the rest (notably hiding the splash, which would flash
-            -- this soon-to-be-replaced page).
-            ( viewedModel, Cmd.batch [ cmd, redirect ] )
-
-        Nothing ->
-            ( viewedModel, Cmd.batch [ cmd, viewedCmd, followCmd, linkCmd, previewCmd, hashCmd, quoteCmd, navBarColorCmd model newModel, themeCmd model newModel, splashHiddenCmd model newModel ] )
+    ( viewedModel, Cmd.batch [ cmd, viewedCmd, followCmd, linkCmd, previewCmd, hashCmd, quoteCmd, navBarColorCmd model newModel, themeCmd model newModel, splashHiddenCmd model newModel ] )
 
 
 {-| Keeps `Shared.PostsCache` honest after every message (see its module doc): feeds fetched as an account
@@ -1144,19 +1122,7 @@ trackHashSync req before after =
                 Cmd.none
 
             else
-                let
-                    fullPath : String
-                    fullPath =
-                        if after.basePath == "" then
-                            url.path
-
-                        else if url.path == "/" then
-                            after.basePath ++ "/"
-
-                        else
-                            after.basePath ++ url.path
-                in
-                Nav.replaceUrl req.key (Url.toString { url | path = fullPath, fragment = fragment })
+                Nav.replaceUrl req.key (Url.toString { url | fragment = fragment })
 
         withSaved : Maybe (Maybe String) -> Model
         withSaved saved =
@@ -1193,51 +1159,6 @@ trackHashSync req before after =
 
         _ ->
             ( after, Cmd.none )
-
-
-{-| When the app is being served at `/elm`, `location.replace`s to the same path/query/fragment at the root, where
-the backend serves it too, once `browsingHost`'s own freshly-fetched `ServerConfiguration`
-(`GotMainServerResult`'s `Ok` -- never a persisted/cached one, which could be stale) arrives. Skipped when the config belongs to a different host than we're browsing
-(`resolvedFrontendHost` -- the CDN-backend case), and for `/elm/auth/*` and the OAuth callback, which
-are mid-flow and must finish where they started.
--}
-rootRedirectCmd : Request -> Msg -> Model -> Maybe (Cmd Msg)
-rootRedirectCmd req msg model =
-    case msg of
-        AccountsPanelMsg (AccountsPanel.GotMainServerResult (Ok ( _, config ))) ->
-            let
-                -- `req.url` is already normalized (`basePath` stripped -- see `normalizeUrl`), so this is the
-                -- page's path as it'd be served from the root: exactly where to redirect to. (It used to
-                -- strip four more characters off it, as if it still began with "/elm" -- turning
-                -- `/elm/about` into `/ut`, and the `/elm/auth/` exemption below could never match.)
-                path : String
-                path =
-                    req.url.path
-
-                exempt : Bool
-                exempt =
-                    String.startsWith "/auth/" path || path == "/oauth-callback.html"
-            in
-            if
-                model.basePath
-                    == "/elm"
-                    && not exempt
-                    && RellmServers.resolvedFrontendHost model.accounts.browsingHost config
-                    == model.accounts.browsingHost
-            then
-                Just
-                    (Ports.replaceLocation
-                        (path
-                            ++ (req.url.query |> Maybe.map ((++) "?") |> Maybe.withDefault "")
-                            ++ (req.url.fragment |> Maybe.map ((++) "#") |> Maybe.withDefault "")
-                        )
-                    )
-
-            else
-                Nothing
-
-        _ ->
-            Nothing
 
 
 {-| Follow-on messages between the audio player, the viewer and the media chooser, dispatched after
@@ -2524,7 +2445,7 @@ sharedUpdate req msg model =
             let
                 profileHref : String
                 profileHref =
-                    Users.profileHref model.basePath model.accounts.mainFrontendHost account.server { userId = account.userId, username = account.username }
+                    Users.profileHref model.accounts.mainFrontendHost account.server { userId = account.userId, username = account.username }
 
                 ( closedModel, closeCmd ) =
                     sharedUpdate req (AccountsPanelMsg AccountsPanel.CloseAccountsPanel) model
@@ -3637,7 +3558,7 @@ sharedUpdate req msg model =
         PushNotificationClicked rawUrl ->
             case PushNotificationLink.toInAppPath model.accounts.mainFrontendHost rawUrl of
                 Just path ->
-                    ( model, Nav.pushUrl req.key (model.basePath ++ path) )
+                    ( model, Nav.pushUrl req.key path )
 
                 Nothing ->
                     ( model, Cmd.none )
@@ -3739,22 +3660,6 @@ themePreferenceToString pref =
 
         ThemeDark ->
             "dark"
-
-
-{-| The `/elm`-or-`/`-style mount prefix for a raw (un-normalized) URL path --
-see `Model`'s `basePath` field. Only ever `""` or `"/elm"` today (the only two
-hosts `backend/src/web/elm_web.rs`/`main_index.rs` serve this app from), found
-by checking whether `path` is exactly `/elm` or starts with `/elm/` -- "elm" is
-a reserved username (see `validate_username`), so this can never collide with
-a real in-app route or federated-user path.
--}
-basePathFromPath : String -> String
-basePathFromPath path =
-    if path == "/elm" || String.startsWith "/elm/" path then
-        "/elm"
-
-    else
-        ""
 
 
 {-| Whether the app should currently render in dark mode: the theme the page's own server forces (see
@@ -3870,25 +3775,6 @@ nextThemePreference pref =
 
         ThemeDark ->
             ThemeAuto
-
-
-{-| Strips `basePath` off `url.path`, so `Gen.Route.fromUrl` can parse it as
-if the app were served from `/` -- see `Main.elm`, which calls this on every
-`Url` before it touches routing.
--}
-normalizeUrl : String -> Url -> Url
-normalizeUrl basePath url =
-    if basePath == "" then
-        url
-
-    else if url.path == basePath then
-        { url | path = "/" }
-
-    else if String.startsWith (basePath ++ "/") url.path then
-        { url | path = String.dropLeft (String.length basePath) url.path }
-
-    else
-        url
 
 
 {-| The browser's local `Time.Zone`, DST-aware -- unlike plain `Time.here`

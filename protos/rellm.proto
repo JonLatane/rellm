@@ -847,8 +847,8 @@ import "contact_integrations.proto";
 //
 // ##### `GET /sitemap.xml`: Sitemap
 // Generated on the fly (not a static file) from the request's `Host` header, publicly cacheable for 1 hour. Lists a
-// fixed set of top-level, server-wide pages - `/`, `/posts`, `/events`, `/people`, `/about`, `/about_rellm`,
-// `/elm` - plus any `CustomNavigationTabSet.tabs` paths configured on the server (excluding
+// fixed set of top-level, server-wide pages - `/`, `/posts`, `/events`, `/people`, `/about`, `/about_rellm` -
+// plus any `CustomNavigationTabSet.tabs` paths configured on the server (excluding
 // the reserved `posts`/`events`/`people`/`about` paths, which are always included above), each qualified with the
 // request's `Host`. It also enumerates individual pages: every [`Post`](#rellm-Post) from an unauthenticated [`GetPosts`](#grpc-api-GetPosts) (the same
 // "first page" an anonymous visitor sees) as `/post/{id}`, and every [`Occasion`](#rellm-Occasion) from an unauthenticated
@@ -929,7 +929,7 @@ import "contact_integrations.proto";
 // them, are deprecated and ignored. Requests to `/tamagui/...` redirect to the same path at `/`, and `/flutter/...` to `/`,
 // so old links keep working.)
 //
-// Elm is served at `/` (`/`, `/posts`, `/post/{postId}`, etc.) and, equivalently, under `/elm/*`. It is a genuine
+// Elm is served at `/` (`/`, `/posts`, `/post/{postId}`, etc.); `/elm/*` redirects to the same path at `/`. It is a genuine
 // single-page app - every path resolves to the same `index.html`, with in-app (client-side) routing taking over from
 // there - but the server enriches that file with server-rendered, per-route social-preview (`<title>`/`og:*`) tags for
 // the pages below before serving it.

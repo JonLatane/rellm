@@ -1849,7 +1849,7 @@ fetchServerPreviews req hosts model =
     )
 
 
-{-| The Elm dev server (`RellmServers.elmPrefix` == `""`, i.e. port 1234) has no Rust server behind
+{-| The Elm dev server (`RellmServers.isElmDevServer`, i.e. port 1234) has no Rust server behind
 `index.html`'s `<link>` to `/custom_css.css` (it just answers with `index.html`), so there the page's
 own server's Custom CSS is fetched with `GetCustomCSS` and rendered by `UI.CustomCssStylesheet`
 instead -- see `Model.customCssOverride`. A no-op everywhere else. Fired from both ways the page's own server
@@ -1858,7 +1858,7 @@ gets connected at startup: `GotMainServerResult` (first time this browser has se
 -}
 devCustomCssCmd : Model -> RellmServer -> Cmd Msg
 devCustomCssCmd model server =
-    if RellmServers.elmPrefix (RellmServers.returnHost model.browsingHost model.browsingPort) == "" && server.frontendHost == model.mainFrontendHost then
+    if RellmServers.isElmDevServer (RellmServers.returnHost model.browsingHost model.browsingPort) && server.frontendHost == model.mainFrontendHost then
         Grpc.new Rellm.getCustomCSS {}
             |> Grpc.setHost (RellmServers.rellmServerUrl server)
             |> Grpc.toTask

@@ -167,8 +167,7 @@ type alias Outcome =
 
 
 type alias ViewConfig =
-    { basePath : String
-    , viewingServerHost : String
+    { viewingServerHost : String
     , eventServerHost : String
     , maybeServer : Maybe RellmServer
     , maybeAccount : Maybe RellmAccount
@@ -1215,7 +1214,7 @@ formView cfg isPast mode model currentUser currentAnon =
                 let
                     occasionPath : String
                     occasionPath =
-                        Events.occasionHref cfg.basePath cfg.viewingServerHost cfg.eventServerHost cfg.occasion
+                        Events.occasionHref cfg.viewingServerHost cfg.eventServerHost cfg.occasion
                 in
                 p [ class "rsvp-note" ]
                     [ text "Save "
@@ -1621,7 +1620,7 @@ cardView cfg isPast isOwner model editMode rsvp =
         attendeeView =
             case rsvp.attendee of
                 Just (Attendee.UserAttendee user) ->
-                    Authors.link cfg.basePath
+                    Authors.link
                         cfg.viewingServerHost
                         cfg.eventServerHost
                         cfg.maybeServer
