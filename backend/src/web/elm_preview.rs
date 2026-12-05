@@ -1,14 +1,87 @@
-use rocket::http::Status;
+use lazy_static::lazy_static;
+use rocket::{
+    http::{ContentType, Status},
+    tokio::sync::RwLock,
+    Responder,
+};
 use rocket_cache_response::CacheResponse;
 
-use super::{rellm_path_responder, RellmResponder, RellmSummary};
+#[derive(Responder, Clone)]
+pub struct RellmResponder {
+    pub inner: String,
+    pub content_type: ContentType,
+}
+
+// Used to provide post/event/group/user link previews for Rellm pages.
+#[derive(Clone)]
+pub struct RellmSummary {
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub image: Option<String>,
+}
+
+/// What link-preview summaries (`RellmSummary`) call a server and show for it -- derived from its
+/// `ServerConfiguration`, which `elm_pages`' summary closures are handed whole.
+pub trait ServerSummaryInfo {
+    /// `ServerInfo.name`, else "Rellm" -- used in titles ("Videos | Server Name").
+    fn display_name(&self) -> String;
+    /// `ServerInfo.short_name` if set, else `display_name` -- used in descriptions
+    /// ("Videos from Server").
+    fn short_name(&self) -> String;
+    /// `/media/{id}` of the server's square logo, if it has one.
+    fn logo_url(&self) -> Option<String>;
+}
+
+impl ServerSummaryInfo for crate::protos::ServerConfiguration {
+    fn display_name(&self) -> String {
+        non_blank(self.server_info.as_ref().and_then(|i| i.name.as_deref())).unwrap_or_else(|| "Rellm".to_string())
+    }
+
+    fn short_name(&self) -> String {
+        non_blank(self.server_info.as_ref().and_then(|i| i.short_name.as_deref()))
+            .unwrap_or_else(|| self.display_name())
+    }
+
+    fn logo_url(&self) -> Option<String> {
+        self.server_info
+            .as_ref()
+            .and_then(|i| i.logo.as_ref())
+            .and_then(|l| l.square_media_id.as_ref())
+            .map(|id| format!("/media/{}", id))
+    }
+}
+
+fn non_blank(value: Option<&str>) -> Option<String> {
+    value.map(str::trim).filter(|v| !v.is_empty()).map(str::to_string)
+}
+
+// `index.html` is read from disk once (the server's own copy, else the monorepo checkout's, for local dev) and kept.
+lazy_static! {
+    static ref INDEX_TEMPLATE: RwLock<Option<String>> = RwLock::new(None);
+}
+
+async fn index_template() -> Option<RellmResponder> {
+    let cached = INDEX_TEMPLATE.read().await.clone();
+    let body = match cached {
+        Some(body) => body,
+        None => {
+            let body = std::fs::read_to_string("opt/elm_web/index.html")
+                .or_else(|_| std::fs::read_to_string("../frontends/elm-spa/public/index.html"))
+                .ok()?;
+            *INDEX_TEMPLATE.write().await = Some(body.clone());
+            body
+        }
+    };
+    Some(RellmResponder { inner: body, content_type: ContentType::HTML })
+}
+
 
 /// Strips the `/elm` prefix (if the request path is under it) so route handlers that derive meaning from path
 /// segments (e.g. extracting a post/user/group id by index) can be written once, assuming no prefix -- otherwise
 /// everything under "/elm" resolves one segment off from what it should.
 ///
-/// The Elm SPA is served both unprefixed ("/") and under "/elm" (see `SPA_PAGES` in `spa_pages.rs`).
-pub fn strip_spa_prefix(path: &str) -> String {
+/// The Elm SPA is served both unprefixed ("/") and under "/elm" (see `ELM_PREVIEW_PAGES` in `elm_pages.rs`).
+pub fn strip_elm_prefix(path: &str) -> String {
     match path.strip_prefix("/elm") {
         Some(rest) if rest.is_empty() => "/".to_string(),
         Some(rest) if rest.starts_with('/') => rest.to_string(),
@@ -105,16 +178,11 @@ pub fn index_summary(server_name: &str, server_logo: Option<String>) -> Option<R
 /// Render a page of the Elm SPA. Interpolates `RellmSummary` data into the `<title/>`,
 /// `<meta property="og:title"/>`, etc. tags of `frontends/elm-spa/public/index.html`'s `<head>`. Elm is a true SPA,
 /// so every route serves the same `index.html`; only the link-preview tags differ.
-pub async fn spa_web_path(
+pub async fn render_elm_index(
     summary: Option<RellmSummary>,
     context: &PreviewContext,
 ) -> CacheResponse<Result<RellmResponder, Status>> {
-    let mut template = rellm_path_responder(
-        "elm_web/index.html",
-        "opt/elm_web/index.html",
-        "../frontends/elm-spa/public/index.html",
-    )
-    .await;
+    let mut template = index_template().await;
     match (summary, template.as_mut()) {
         (Some(summary), Some(template)) => {
             if let Some(title) = summary.title {

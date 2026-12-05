@@ -35,7 +35,7 @@ mod rsvp_attendee_limit_tests;
 mod media_hls_routes_tests;
 mod media_hls_setting_tests;
 mod spa_path_tests;
-mod spa_web_path_tests;
+mod elm_preview_tests;
 mod stellarwp_sync_tests;
 mod sms_email_auth_tests;
 mod sync_source_user_agent_tests;

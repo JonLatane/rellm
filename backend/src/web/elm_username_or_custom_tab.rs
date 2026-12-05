@@ -13,7 +13,7 @@ use crate::{
 };
 
 use super::short_url_preview::{is_short_url_segment, short_url_summary};
-use super::{spa_web_path, strip_spa_prefix, PreviewContext, RellmResponder, RellmSummary, ServerSummaryInfo};
+use super::{render_elm_index, strip_elm_prefix, PreviewContext, RellmResponder, RellmSummary, ServerSummaryInfo};
 
 /// Fallback for username/custom-tab shortcut links (e.g. "/someuser", or "/weddings" once a `CustomNavigationTab` in
 /// the server's own `ServerConfiguration.custom_tabs` claims that path -- see `Pages.UsernameOrCustomTab_` on the Elm
@@ -27,7 +27,7 @@ use super::{spa_web_path, strip_spa_prefix, PreviewContext, RellmResponder, Rell
 /// meant to be the last-resort fallback of the whole route table (it matches
 /// literally any path), so it should always lose ties.
 #[rocket::get("/<_..>", rank = 20)]
-pub async fn spa_file_or_username_or_custom_tab(
+pub async fn elm_username_or_custom_tab(
     state: &State<RocketState>,
     origin: &Origin<'_>,
     host: &rocket::http::uri::Host<'_>,
@@ -52,11 +52,11 @@ pub async fn spa_file_or_username_or_custom_tab(
         .unwrap_or_default()
         .square_media_id
         .map(|id| format!("/media/{}", id));
-    let path = strip_spa_prefix(origin.path().as_str());
+    let path = strip_elm_prefix(origin.path().as_str());
     let path_components = path.split('/').collect_vec();
     // Only `/<one segment>` can be a username or custom tab; anything deeper is an SPA route with no preview of its own.
     if path_components.len() != 2 {
-        return spa_web_path(None, &context).await;
+        return render_elm_index(None, &context).await;
     }
 
     let path_segment = path.split('/').last().unwrap().to_string();
@@ -78,7 +78,7 @@ pub async fn spa_file_or_username_or_custom_tab(
         let summary =
             short_url_summary(&path_segment, &configuration, &mut connection)
                 .await;
-        return spa_web_path(summary, &context).await;
+        return render_elm_index(summary, &context).await;
     }
 
     let (page_title, description, avatar) = match matched_tab
@@ -236,5 +236,5 @@ pub async fn spa_file_or_username_or_custom_tab(
         description,
         image: avatar,
     });
-    spa_web_path(summary, &context).await
+    render_elm_index(summary, &context).await
 }

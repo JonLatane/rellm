@@ -5,7 +5,7 @@ use std::path::*;
 use crate::web::RocketState;
 
 use super::spa_path::SpaPath;
-use super::{index_summary, spa_web_path, PreviewContext, RellmResponder};
+use super::{index_summary, render_elm_index, PreviewContext, RellmResponder};
 
 lazy_static! {
     pub static ref ELM_PAGES: Vec<Route> = routes![
@@ -25,15 +25,15 @@ lazy_static! {
 
 // `rank = 1`: Rocket computes a route's rank from its own declared segment
 // shape ("elm" static + dynamic trailing = "Partial" color, in Rocket's
-// terms), which happens to tie (default rank -5) with every `SPA_PAGES`
+// terms), which happens to tie (default rank -5) with every `ELM_PREVIEW_PAGES`
 // route that mixes static and dynamic segments (e.g. "/post/<_..>",
 // "/event/<_>") once those are remounted under "/elm" (see
 // `servers/rocket.rs`) -- Rocket ranks purely on the route's own unmounted
 // pattern, not the final mounted URI, so it can't tell apart e.g.
 // "elm"+wildcard from "post"+wildcard on its own. An explicit rank breaks
-// those ties in favor of the more specific `SPA_PAGES` routes (this is a
+// those ties in favor of the more specific `ELM_PREVIEW_PAGES` routes (this is a
 // fallback -- see below). It just needs to be worse than -5; it still needs
-// to beat `spa_file_or_username_or_custom_tab`'s rank (see that route's own doc comment),
+// to beat `elm_username_or_custom_tab`'s rank (see that route's own doc comment),
 // which is also explicit for the same reason.
 #[rocket::get("/elm/<file..>", rank = 1)]
 async fn elm_file(file: SpaPath) -> CacheResponse<Result<NamedFile, Status>> {
@@ -51,13 +51,23 @@ async fn elm_file(file: SpaPath) -> CacheResponse<Result<NamedFile, Status>> {
     CacheResponse::public(result, 60)
 }
 
-/// The Elm home page at the literal "/elm" path (unlike the rest of `SPA_PAGES`
-/// in `spa_pages.rs`, this isn't remounted under "/elm" -- it *is* the "/elm"
+/// The Elm home page at the literal "/elm" path (unlike the rest of `ELM_PREVIEW_PAGES`
+/// in `elm_pages.rs`, this isn't remounted under "/elm" -- it *is* the "/elm"
 /// route). The unprefixed "/" home page is `main_index.rs`.
 #[rocket::get("/elm")]
 pub async fn elm_index(
     state: &State<RocketState>,
     host: &rocket::http::uri::Host<'_>,
+) -> CacheResponse<Result<RellmResponder, Status>> {
+    home_page(state, host, "/elm").await
+}
+
+/// The Elm home page, however it was reached: `path` is the request path (`/` or `/elm`), which is what link previews
+/// point back at.
+pub async fn home_page(
+    state: &State<RocketState>,
+    host: &rocket::http::uri::Host<'_>,
+    path: &str,
 ) -> CacheResponse<Result<RellmResponder, Status>> {
     let mut connection = state.pool.get().unwrap();
     let configuration = crate::web::subdomain_web::request_configuration(&mut connection, host);
@@ -69,9 +79,9 @@ pub async fn elm_index(
         .unwrap_or_default()
         .square_media_id
         .map(|id| format!("/media/{}", id));
-    spa_web_path(
+    render_elm_index(
         index_summary(&server_name, server_logo),
-        &PreviewContext::new(host, "/elm", &server_name),
+        &PreviewContext::new(host, path, &server_name),
     )
     .await
 }
@@ -79,7 +89,7 @@ pub async fn elm_index(
 /// The Elm SPA is served at the server's *root* -- but `index.html` there references its assets at plain
 /// `/style/*`, `/dist/elm.js`, `/vendor/*`, and `/markdown.js`, `/rellm-media.js`, `/rellm-video.js`,
 /// `/rellm-inbox-stream.js` (see `index.html`'s base-path bootstrap script), which would otherwise only ever reach
-/// `spa_file_or_username_or_custom_tab`'s `/<file..>` catch-all (there is no other root route for them). These routes
+/// `elm_username_or_custom_tab`'s `/<file..>` catch-all (there is no other root route for them). These routes
 /// claim those paths first -- literal/mostly-literal routes outrank a bare `/<file..>` wildcard under Rocket's default
 /// ranking.
 #[rocket::get("/style/<file..>")]
@@ -140,7 +150,7 @@ async fn elm_root_rellm_inbox_stream_js() -> CacheResponse<Result<NamedFile, Sta
 /// client-side as `window.location.origin + rellmBasePath + "/oauth-callback.html"`, so when Elm is
 /// served at root (`rellmBasePath == ""`) this needs its own root-mounted route the same reason
 /// `elm_root_markdown_js`/etc do: without one, `/oauth-callback.html` falls through to
-/// `spa_file_or_username_or_custom_tab`'s catch-all and gets misinterpreted as a username lookup. (Under
+/// `elm_username_or_custom_tab`'s catch-all and gets misinterpreted as a username lookup. (Under
 /// `/elm`, `elm_file`'s own asset fallback already serves it -- no separate route needed there.)
 #[rocket::get("/oauth-callback.html")]
 async fn elm_root_oauth_callback() -> CacheResponse<Result<NamedFile, Status>> {
@@ -151,7 +161,7 @@ async fn elm_root_oauth_callback() -> CacheResponse<Result<NamedFile, Status>> {
 /// The service worker script `index.html` registers for Web Push (see `Ports.subscribeToPush`'s
 /// own doc comment) -- same reasoning as `elm_root_oauth_callback` just above: when Elm is
 /// served at root, `rellmBasePath == ""`, so the browser fetches this at the literal root
-/// `/service-worker.js`, which would otherwise fall through to `spa_file_or_username_or_custom_tab`'s
+/// `/service-worker.js`, which would otherwise fall through to `elm_username_or_custom_tab`'s
 /// catch-all and get served `index.html` -- the wrong content (and MIME type: browsers refuse to
 /// register a service worker whose script doesn't come back as JavaScript). Also load-bearing for
 /// *scope*, not just content: a service worker's default max scope is everything at or below its

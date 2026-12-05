@@ -27,7 +27,7 @@ use crate::{
     models,
 };
 
-use super::{PreviewContext, RellmResponder, RellmSummary, spa_web_path, strip_spa_prefix};
+use super::{PreviewContext, RellmResponder, RellmSummary, render_elm_index, strip_elm_prefix};
 
 // The Elm SPA's pages: each of these is mounted twice (see `create_rocket` in
 // `servers/rocket.rs`) -- unprefixed ("/") and under "/elm" -- so e.g.
@@ -36,7 +36,7 @@ use super::{PreviewContext, RellmResponder, RellmSummary, spa_web_path, strip_sp
 // the app's own internal (client-side) router doesn't yet understand the
 // path, that's a separate problem.
 lazy_static! {
-    pub static ref SPA_PAGES: Vec<Route> = routes![
+    pub static ref ELM_PREVIEW_PAGES: Vec<Route> = routes![
         posts,
         events,
         market,
@@ -126,9 +126,9 @@ async fn serve_page(
     let mut connection = connection;
     let configuration = crate::web::subdomain_web::request_configuration(&mut connection, host);
     let context = PreviewContext::new(host, origin.path().as_str(), &configuration.display_name());
-    let path = strip_spa_prefix(origin.path().as_str());
+    let path = strip_elm_prefix(origin.path().as_str());
     let summary = summary(connection, &configuration, &path);
-    spa_web_path(summary, &context).await
+    render_elm_index(summary, &context).await
 }
 
 webui!(
@@ -272,9 +272,9 @@ pub async fn post(
     let mut connection = state.pool.get().unwrap();
     let configuration = crate::web::subdomain_web::request_configuration(&mut connection, host);
     let context = PreviewContext::new(host, origin.path().as_str(), &configuration.display_name());
-    let path = strip_spa_prefix(origin.path().as_str());
+    let path = strip_elm_prefix(origin.path().as_str());
     let summary = post_page_summary(&path, &configuration, &mut connection).await;
-    spa_web_path(summary, &context).await
+    render_elm_index(summary, &context).await
 }
 
 async fn post_page_summary(

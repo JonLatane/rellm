@@ -2,7 +2,7 @@
 //!
 //! `PathBuf`'s `FromSegments` refuses any path with a segment that *ends in `:`* (a Windows drive-letter
 //! precaution). A short Post URL to a Bluesky post, `/~did:plc:…~rkey@bluesky:`, ends in exactly that -- so the
-//! SPA catch-alls (`spa_file_or_username_or_custom_tab`, `elm_file`), which serve every client-side route, forwarded
+//! SPA catch-alls (`elm_username_or_custom_tab`, `elm_file`), which serve every client-side route, forwarded
 //! it to a 422 instead of the app, while `/post/did:plc:…~rkey@bluesky:` (a route with its own `<id>` segment, not
 //! a `PathBuf`) worked.
 //!

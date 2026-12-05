@@ -11,7 +11,7 @@ use crate::{
 use super::{
     RellmSummary, ServerSummaryInfo,
     federated_preview::{federated_summary, parse_federated_id},
-    spa_pages::{get_event_from_post, get_post, post_summary},
+    elm_pages::{get_event_from_post, get_post, post_summary},
 };
 
 /// `-._~:/?[]@!$&'()*+,;%=` -- what `validate_username` refuses a username or custom tab to start with.

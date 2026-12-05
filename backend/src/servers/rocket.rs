@@ -133,7 +133,7 @@ fn create_rocket<T: rocket::figment::Provider>(
     routes.append(&mut (*web::CUSTOM_CSS_PAGES).clone());
     routes.append(&mut (*web::ELM_PAGES).clone());
     routes.append(&mut (*web::LEGACY_FRONTEND_REDIRECTS).clone());
-    routes.append(&mut (*web::SPA_PAGES).clone());
+    routes.append(&mut (*web::ELM_PREVIEW_PAGES).clone());
     let server = rocket::custom(figment)
         .attach(web::cors::CORS)
         .manage(web::RocketState {
@@ -142,10 +142,10 @@ fn create_rocket<T: rocket::figment::Provider>(
             tempdir,
         })
         .mount("/", routes)
-        // SPA_PAGES (post/event/group/etc. pages -- see spa_pages.rs) are also
+        // ELM_PREVIEW_PAGES (post/event/group/etc. pages -- see elm_pages.rs) are also
         // reachable under the "/elm" prefix, so e.g. "/post/x" and
         // "/elm/post/x" resolve identically.
-        .mount("/elm", (*web::SPA_PAGES).clone())
+        .mount("/elm", (*web::ELM_PREVIEW_PAGES).clone())
         .register("/", catchers![web::catchers::not_found]);
     // Delete the "false &&" to disable compression in debug mode. Useful for debugging.
     if false && cfg!(debug_assertions) {

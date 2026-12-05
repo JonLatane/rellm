@@ -1,11 +1,11 @@
-//! Link-preview metadata (`web::spa_web_path`) is user-controlled text interpolated into a page's `<head>`: it must
+//! Link-preview metadata (`web::elm_preview`) is user-controlled text interpolated into a page's `<head>`: it must
 //! never be able to leave the `<meta content="…">` attribute (or `<title>`) it's written into.
 
 use rocket::{get, http::Status, local::blocking::Client, routes};
 use rocket_cache_response::CacheResponse;
 
 use crate::web::{
-    PreviewContext, RellmResponder, RellmSummary, meta_text, og_title, origin_for_host, spa_web_path,
+    PreviewContext, RellmResponder, RellmSummary, meta_text, og_title, origin_for_host, render_elm_index,
 };
 
 fn context() -> PreviewContext {
@@ -22,7 +22,7 @@ const HOSTILE_IMAGE: &str = "/media/x\" onerror=\"window.__pwned3=1";
 
 #[get("/hostile")]
 async fn hostile() -> CacheResponse<Result<RellmResponder, Status>> {
-    spa_web_path(
+    render_elm_index(
         Some(RellmSummary {
             title: Some(HOSTILE_TITLE.to_string()),
             description: Some(HOSTILE_DESCRIPTION.to_string()),
@@ -35,7 +35,7 @@ async fn hostile() -> CacheResponse<Result<RellmResponder, Status>> {
 
 #[get("/plain")]
 async fn plain() -> CacheResponse<Result<RellmResponder, Status>> {
-    spa_web_path(
+    render_elm_index(
         Some(RellmSummary {
             title: Some("Fish & Chips | Post Details | Bull City | Social".to_string()),
             description: Some("First line\nsecond line".to_string()),
@@ -48,7 +48,7 @@ async fn plain() -> CacheResponse<Result<RellmResponder, Status>> {
 
 #[get("/marker")]
 async fn marker() -> CacheResponse<Result<RellmResponder, Status>> {
-    spa_web_path(
+    render_elm_index(
         Some(RellmSummary {
             title: Some("Rellm Social Link".to_string()),
             description: None,
