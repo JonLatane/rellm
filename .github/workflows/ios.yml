@@ -76,7 +76,7 @@ jobs:
   # Generates the Xcode project and builds the whole app (SwiftUI included) for the simulator, for every brand.
   # Unsigned: needs no secrets, so it runs on every PR touching the app.
   build:
-    name: Build ${{ matrix.brand.brand }}
+    name: Build ${{ matrix.brand }}
     needs: brands
     runs-on: macos-26
     strategy:
@@ -94,7 +94,7 @@ jobs:
       - name: Generate project
         working-directory: frontends/ios
         env:
-          BRAND: ${{ matrix.brand.brand }}
+          BRAND: ${{ matrix.brand }}
         run: scripts/generate.sh "$BRAND"
       - name: swift test
         working-directory: frontends/ios
@@ -114,7 +114,7 @@ jobs:
   # Archives, signs (automatically, with the App Store Connect API key) and uploads to TestFlight. Main and manual
   # runs only, so PRs (and forks) never see the secrets.
   testflight:
-    name: TestFlight ${{ matrix.brand.brand }}
+    name: TestFlight ${{ matrix.brand }}
     needs: [brands, test_core, build]
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: macos-26
@@ -123,9 +123,9 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJson(needs.brands.outputs.matrix) }}
-    environment: ios-${{ matrix.brand.brand }}
+    environment: ios-${{ matrix.brand }}
     env:
-      BRAND: ${{ matrix.brand.brand }}
+      BRAND: ${{ matrix.brand }}
       TEAM_ID: ${{ secrets.IOS_APPLE_TEAM_ID }}
       ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
       ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}

@@ -81,6 +81,17 @@ final class ServerBrandingTests: XCTestCase {
         XCTAssertEqual(Set(tabs.map(\.id)).count, tabs.count)
     }
 
+    func testOutOfRangeEnumValuesDropTheTabInsteadOfTrapping() throws {
+        // -1 as a protobuf enum is a 10-byte varint (UInt64.max); 2^63 doesn't fit an Int either.
+        let bytes = PB.serverConfiguration(tabs: [
+            PB.uint(1, UInt64.max) + PB.string(13, "negative"),
+            PB.uint(1, UInt64(Int.max) + 1) + PB.string(13, "huge"),
+            PB.tab(page: 11, path: "posts"),
+        ])
+        let tabs = try ServerBranding.decode(serverConfiguration: bytes).tabs.effectiveTabs
+        XCTAssertEqual(tabs.map(\.webPath), ["/posts"])
+    }
+
     func testTruncatedConfigurationThrows() {
         let bytes = PB.serverConfiguration(primary: 0xFF11_2233)
         XCTAssertThrowsError(try ServerBranding.decode(serverConfiguration: Array(bytes.prefix(12))))

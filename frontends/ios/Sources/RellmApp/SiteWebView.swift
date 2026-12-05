@@ -145,39 +145,41 @@ struct SiteWebView: UIViewRepresentable {
             for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures
         ) -> WKWebView? {
             guard let url = navigationAction.request.url else { return nil }
-            switch parent.policy.decision(for: url) {
+            let decision = parent.policy.decision(for: url)
+            // A *script* opening a window (`window.open`) needs a real window, linked back to its opener so the page
+            // can keep talking to it -- the web app's Mastodon and Bluesky sign-in does exactly that, and starts with
+            // `about:blank` before it knows the authorization URL. So this is decided before the same-site shortcut
+            // below, which would otherwise navigate the *current* page to the blank one.
+            if navigationAction.navigationType == .other, decision != .block,
+                ["https", "about"].contains(url.scheme?.lowercased() ?? ""),
+                let presenter = webView.window?.rootViewController
+            {
+                return PopupWindow.present(configuration: configuration, from: presenter)
+            }
+            switch decision {
             case .inApp:
                 // `target="_blank"` to our own site: just navigate here.
                 webView.load(navigationAction.request)
-                return nil
-            case .block:
-                return nil
             case .external:
-                // A *script* opening a window to another site (`window.open`, as the web app does for Mastodon and
-                // Bluesky sign-in) needs a real window, linked back to its opener so the sign-in can report in.
-                // A tapped link to another site just opens in Safari.
-                guard navigationAction.navigationType == .other, ["https", "about"].contains(url.scheme?.lowercased() ?? ""),
-                    let presenter = webView.window?.rootViewController
-                else {
-                    if navigationAction.navigationType != .other {
-                        UIApplication.shared.open(url, options: [:], completionHandler: nil)
-                    }
-                    return nil
-                }
-                return PopupWindow.present(configuration: configuration, from: presenter)
+                // A tapped link to another site opens in Safari.
+                UIApplication.shared.open(url, options: [:], completionHandler: nil)
+            case .block:
+                break
             }
+            return nil
         }
     }
 }
 
 /// A sheet hosting a page's `window.open` popup (e.g. a sign-in with another Rellm, Mastodon or Bluesky server).
-final class PopupWindow: UIViewController, WKUIDelegate {
+final class PopupWindow: UIViewController, WKUIDelegate, WKNavigationDelegate {
     private let webView: WKWebView
 
     private init(configuration: WKWebViewConfiguration) {
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init(nibName: nil, bundle: nil)
         webView.uiDelegate = self
+        webView.navigationDelegate = self
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -205,6 +207,13 @@ final class PopupWindow: UIViewController, WKUIDelegate {
             webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
+    }
+
+    /// A popup is for web sign-in pages: nothing else (`tel:`, app deep links, ...) may be launched from it.
+    func webView(
+        _ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction
+    ) async -> WKNavigationActionPolicy {
+        ["https", "about"].contains(navigationAction.request.url?.scheme?.lowercased() ?? "") ? .allow : .cancel
     }
 
     /// The page called `window.close()` (a finished sign-in does).

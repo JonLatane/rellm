@@ -267,7 +267,8 @@ extension NavigationTab {
         while let field = try reader.next() {
             switch field.number {
             case 1:
-                target = field.value.uint.flatMap { PredefinedPage(rawValue: Int($0)) }.map(Target.page)
+                // An enum is a varint; a negative or oversized value (from a hostile or broken server) must not trap in `Int(_:)`.
+                target = field.value.uint.flatMap { Int(exactly: $0) }.flatMap { PredefinedPage(rawValue: $0) }.map(Target.page)
             case 2:
                 if let postId = field.value.string { target = .post(postId) }
             case 3:
