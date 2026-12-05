@@ -13,7 +13,7 @@ titleOf content =
 
 suite : Test
 suite =
-    describe "Components.Posts.postTitleText (untitled posts read as their content)"
+    describe "Components.Posts plain-text views of content (titles, preview fade)"
         [ test "a Mastodon post's tags are stripped and its entities decoded" <|
             \_ ->
                 titleOf "<p>Fish &amp; <a href=\"https://x/y\">chips</a></p>"
@@ -30,4 +30,19 @@ suite =
             \_ ->
                 titleOf "<p>x<img src=\"https://x/a.png\">y</p>"
                     |> Expect.equal "xy"
+        , test "a short post of several emoji images isn't cut off, however long their markup is" <|
+            \_ ->
+                String.repeat 4 "<img class=\"custom-emoji\" src=\"https://files.example/emoji/blobcat.png\" alt=\":blobcat:\" title=\":blobcat:\">"
+                    |> (\imgs -> "<p>" ++ imgs ++ "</p>")
+                    |> Posts.contentPreviewIsCutOff
+                    |> Expect.equal False
+        , test "long visible text in HTML content is cut off" <|
+            \_ ->
+                ("<p>" ++ String.repeat 300 "x" ++ "</p>")
+                    |> Posts.contentPreviewIsCutOff
+                    |> Expect.equal True
+        , test "Markdown is measured as written" <|
+            \_ ->
+                ( Posts.contentPreviewIsCutOff (String.repeat 100 "x"), Posts.contentPreviewIsCutOff (String.repeat 300 "x") )
+                    |> Expect.equal ( False, True )
         ]

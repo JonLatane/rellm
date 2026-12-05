@@ -5,7 +5,7 @@ module Components.Posts exposing
     , allModerations
     , allowedVisibilities
     , commentCountText
-    , contentPreviewFadeThreshold
+    , contentPreviewIsCutOff
     , deletePost
     , deletePostSyncDestination
     , fetchAncestors
@@ -862,7 +862,7 @@ postCardView time basePath viewingServerHost postServerHost maybeServer maybeAcc
             Just content ->
                 Markdown.view
                     [ classes
-                        (if String.length content > contentPreviewFadeThreshold then
+                        (if contentPreviewIsCutOff content then
                             [ "post-card-content-preview", "post-card-content-preview-fade" ]
 
                          else
@@ -2232,12 +2232,21 @@ postStarCount post =
     int64ToInt post.unauthenticatedStarCount
 
 
-{-| Below this many characters of raw Markdown, a content preview (this
-module's own `postCardView`, and `Components.Events.eventCard`, which reuses
-it) shows the whole (short) message without fading its bottom edge -- the
-fade exists to signal "there's more below the cutoff", which would be
-misleading to show over a preview that isn't actually being truncated.
+{-| Whether a content preview (this module's own `postCardView`, and `Components.Events.eventCard`, which
+reuses it) is long enough to be cut off, so its bottom edge should fade -- the fade says "there's more
+below the cutoff", which would be misleading over a short message that isn't being truncated. Measured in
+characters of what's *shown*: HTML content (a Mastodon post) is counted without its tags, so markup -- an
+emoji's `<img>` is ~100 characters for one glyph -- doesn't make a one-line post fade. The raw length is
+checked first, so only content that could be long pays for the tag stripping.
 -}
+contentPreviewIsCutOff : String -> Bool
+contentPreviewIsCutOff content =
+    String.length content
+        > contentPreviewFadeThreshold
+        && String.length (stripHtmlTagsIfPresent content)
+        > contentPreviewFadeThreshold
+
+
 contentPreviewFadeThreshold : Int
 contentPreviewFadeThreshold =
     220
