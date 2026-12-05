@@ -92,6 +92,16 @@ suite =
                             ( "<p>:a:</p>"
                             , "<p><img class=\"custom-emoji\" src=\"https://x/a.png?&quot;onerror=1\" alt=\":a:\" title=\":a:\"></p>"
                             )
+            , test "a '>' inside a quoted attribute doesn't expose the rest of the tag to substitution" <|
+                \_ ->
+                    Mastodon.renderCustomEmoji (Dict.fromList [ ( "a", "https://x/a.png" ) ]) "<a title=\"x > :a:\" href=\"/\">:a:</a>"
+                        |> Expect.equal "<a title=\"x > :a:\" href=\"/\"><img class=\"custom-emoji\" src=\"https://x/a.png\" alt=\":a:\" title=\":a:\"></a>"
+            , test "a hostile shortcode from the emojis list is dropped, never written into the HTML" <|
+                \_ ->
+                    """{"id":"1","content":"<p>:a\\" onerror=\\"alert(1): :ok:</p>","created_at":"2023-04-05T12:00:00.000Z","account":{"username":"bob","display_name":"Bob","avatar":""},"emojis":[{"shortcode":"a\\" onerror=\\"alert(1)","url":"https://x/e.png"},{"shortcode":"ok","url":"https://x/ok.png"}]}"""
+                        |> Decode.decodeString Mastodon.decoder
+                        |> Result.map .content
+                        |> Expect.equal (Ok "<p>:a\" onerror=\"alert(1): <img class=\"custom-emoji\" src=\"https://x/ok.png\" alt=\":ok:\" title=\":ok:\"></p>")
             , test "a status decoded from the API gets its emoji from its own `emojis` list" <|
                 \_ ->
                     """{"id":"1","content":"<p>wow :blobcat:</p>","created_at":"2023-04-05T12:00:00.000Z","account":{"username":"bob","display_name":"Bob","avatar":""},"emojis":[{"shortcode":"blobcat","url":"https://files.example/blobcat.png","static_url":"https://files.example/s.png"}]}"""

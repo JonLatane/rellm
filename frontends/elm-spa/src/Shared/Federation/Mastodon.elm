@@ -250,15 +250,24 @@ emojisDecoder =
                     (Decode.field "url" Decode.string)
                 )
             )
-            |> Decode.map Dict.fromList
+            |> Decode.map (List.filter (Tuple.first >> isShortcode) >> Dict.fromList)
         , Decode.succeed Dict.empty
         ]
+
+
+{-| Mastodon's own rule for a shortcode: letters, digits and underscores. The `emojis` list comes from a
+remote (untrusted) server, so anything else is dropped rather than ever being pasted into HTML.
+-}
+isShortcode : String -> Bool
+isShortcode shortcode =
+    shortcode /= "" && String.all (\c -> Char.isAlphaNum c && Char.toCode c < 128 || c == '_') shortcode
 
 
 {-| Replaces each known `:shortcode:` in Mastodon's HTML `content` with an inline
 `<img class="custom-emoji">` (sized by `main.css`; the shortcode is its `alt`/`title`, so it still reads
 as text when the image doesn't load or in a screen reader). Only text between tags is touched, never a tag's
-attributes, so a `:word:` inside an `href` stays as it is; an unknown `:name:` (and a time like `10:30`)
+attributes (a `>` inside a quoted value doesn't end the tag), so a `:word:` inside an `href` stays as it is;
+shortcodes must be `[A-Za-z0-9_]+` and are escaped like the URL; an unknown `:name:` (and a time like `10:30`)
 is left alone. Only `https` image URLs are used. The result still goes through DOMPurify when rendered.
 -}
 renderCustomEmoji : Dict String String -> String -> String
@@ -267,24 +276,81 @@ renderCustomEmoji emojis html =
         html
 
     else
-        case String.split "<" html of
-            [] ->
-                html
+        htmlSegments html
+            |> List.map
+                (\segment ->
+                    case segment of
+                        Markup markup ->
+                            markup
 
-            leading :: tagged ->
-                String.concat (emojiInText emojis leading :: List.map (emojiAfterTag emojis) tagged)
+                        Text text ->
+                            emojiInText emojis text
+                )
+            |> String.concat
 
 
-{-| One `tag attrs>text` piece of the HTML split on `<`: only the text after the first `>` is rewritten.
+type HtmlSegment
+    = Text String
+    | Markup String
+
+
+type TagState
+    = InText
+    | InTag (Maybe Char)
+
+
+{-| `html` cut into the text between tags and the tags themselves (`<` up to the `>` that ends it, which
+isn't one inside a quoted attribute value). An unterminated tag at the end counts as markup.
 -}
-emojiAfterTag : Dict String String -> String -> String
-emojiAfterTag emojis piece =
-    case String.indices ">" piece |> List.head of
-        Just at ->
-            "<" ++ String.left (at + 1) piece ++ emojiInText emojis (String.dropLeft (at + 1) piece)
+htmlSegments : String -> List HtmlSegment
+htmlSegments html =
+    let
+        flush : TagState -> List Char -> List HtmlSegment -> List HtmlSegment
+        flush state current out =
+            if List.isEmpty current then
+                out
 
-        Nothing ->
-            "<" ++ piece
+            else
+                (case state of
+                    InText ->
+                        Text (String.fromList (List.reverse current))
+
+                    InTag _ ->
+                        Markup (String.fromList (List.reverse current))
+                )
+                    :: out
+
+        step : Char -> ( TagState, List Char, List HtmlSegment ) -> ( TagState, List Char, List HtmlSegment )
+        step c ( state, current, out ) =
+            case state of
+                InText ->
+                    if c == '<' then
+                        ( InTag Nothing, [ c ], flush InText current out )
+
+                    else
+                        ( InText, c :: current, out )
+
+                InTag Nothing ->
+                    if c == '>' then
+                        ( InText, [], flush state (c :: current) out )
+
+                    else if c == '"' || c == '\'' then
+                        ( InTag (Just c), c :: current, out )
+
+                    else
+                        ( state, c :: current, out )
+
+                InTag (Just quote) ->
+                    if c == quote then
+                        ( InTag Nothing, c :: current, out )
+
+                    else
+                        ( state, c :: current, out )
+
+        ( finalState, finalCurrent, finalOut ) =
+            String.foldl step ( InText, [], [] ) html
+    in
+    List.reverse (flush finalState finalCurrent finalOut)
 
 
 emojiInText : Dict String String -> String -> String
@@ -326,7 +392,12 @@ emojiInPieces emojis pieces =
 
 emojiImage : String -> String -> String
 emojiImage shortcode url =
-    "<img class=\"custom-emoji\" src=\"" ++ attributeEscape url ++ "\" alt=\":" ++ shortcode ++ ":\" title=\":" ++ shortcode ++ ":\">"
+    let
+        label : String
+        label =
+            attributeEscape (":" ++ shortcode ++ ":")
+    in
+    "<img class=\"custom-emoji\" src=\"" ++ attributeEscape url ++ "\" alt=\"" ++ label ++ "\" title=\"" ++ label ++ "\">"
 
 
 attributeEscape : String -> String
