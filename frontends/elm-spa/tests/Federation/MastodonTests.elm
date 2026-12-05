@@ -1,5 +1,6 @@
 module Federation.MastodonTests exposing (suite)
 
+import Dict
 import Expect
 import Json.Decode as Decode
 import Proto.Rellm exposing (unwrapMediaReference, unwrapPost)
@@ -57,6 +58,52 @@ suite =
                 \_ ->
                     Mastodon.maxIdParam (Just (Time.millisToPosix 1000)) (Just "12345")
                         |> Expect.equal "&max_id=12345"
+            ]
+        , describe "custom emoji"
+            [ test "swaps a known :shortcode: in the text for an inline image" <|
+                \_ ->
+                    Mastodon.renderCustomEmoji (Dict.fromList [ ( "blobcat", "https://files.example/blobcat.png" ) ]) "<p>hi :blobcat: there</p>"
+                        |> Expect.equal "<p>hi <img class=\"custom-emoji\" src=\"https://files.example/blobcat.png\" alt=\":blobcat:\" title=\":blobcat:\"> there</p>"
+            , test "swaps every one, including back to back and across paragraphs" <|
+                \_ ->
+                    Mastodon.renderCustomEmoji (Dict.fromList [ ( "a", "https://x/a.png" ), ( "b", "https://x/b.png" ) ]) "<p>:a::b: :a:</p><p>:b:</p>"
+                        |> String.indices "<img "
+                        |> List.length
+                        |> Expect.equal 4
+            , test "leaves an unknown shortcode and ordinary colons alone" <|
+                \_ ->
+                    Mastodon.renderCustomEmoji (Dict.fromList [ ( "a", "https://x/a.png" ) ]) "<p>at 10:30 :nope: ok: yes</p>"
+                        |> Expect.equal "<p>at 10:30 :nope: ok: yes</p>"
+            , test "a time right before an emoji doesn't swallow it" <|
+                \_ ->
+                    Mastodon.renderCustomEmoji (Dict.fromList [ ( "a", "https://x/a.png" ) ]) "<p>10:30 :a:</p>"
+                        |> String.contains "<img "
+                        |> Expect.equal True
+            , test "never touches a tag's attributes" <|
+                \_ ->
+                    Mastodon.renderCustomEmoji (Dict.fromList [ ( "a", "https://x/a.png" ) ]) "<a href=\"https://e.com/x:a:y\">link</a>"
+                        |> Expect.equal "<a href=\"https://e.com/x:a:y\">link</a>"
+            , test "refuses a non-https image url and escapes the ones it uses" <|
+                \_ ->
+                    ( Mastodon.renderCustomEmoji (Dict.fromList [ ( "a", "javascript:alert(1)" ) ]) "<p>:a:</p>"
+                    , Mastodon.renderCustomEmoji (Dict.fromList [ ( "a", "https://x/a.png?\"onerror=1" ) ]) "<p>:a:</p>"
+                    )
+                        |> Expect.equal
+                            ( "<p>:a:</p>"
+                            , "<p><img class=\"custom-emoji\" src=\"https://x/a.png?&quot;onerror=1\" alt=\":a:\" title=\":a:\"></p>"
+                            )
+            , test "a status decoded from the API gets its emoji from its own `emojis` list" <|
+                \_ ->
+                    """{"id":"1","content":"<p>wow :blobcat:</p>","created_at":"2023-04-05T12:00:00.000Z","account":{"username":"bob","display_name":"Bob","avatar":""},"emojis":[{"shortcode":"blobcat","url":"https://files.example/blobcat.png","static_url":"https://files.example/s.png"}]}"""
+                        |> Decode.decodeString Mastodon.decoder
+                        |> Result.map (.content >> String.contains "src=\"https://files.example/blobcat.png\"")
+                        |> Expect.equal (Ok True)
+            , test "a status with no `emojis` key is unchanged" <|
+                \_ ->
+                    """{"id":"1","content":"<p>wow :blobcat:</p>","created_at":"2023-04-05T12:00:00.000Z","account":{"username":"bob","display_name":"Bob","avatar":""}}"""
+                        |> Decode.decodeString Mastodon.decoder
+                        |> Result.map .content
+                        |> Expect.equal (Ok "<p>wow :blobcat:</p>")
             ]
         , describe "decoder"
             [ test "decodes a real-shaped Status into the same value `toPost` would get directly" <|

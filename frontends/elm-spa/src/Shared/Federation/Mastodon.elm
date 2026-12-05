@@ -22,6 +22,7 @@ module Shared.Federation.Mastodon exposing
     , MediaAttachment
     , Status
     , decoder
+    , renderCustomEmoji
     , fetchAccountStatuses
     , fetchFollowers
     , fetchFollowing
@@ -185,8 +186,18 @@ decoder =
         ]
 
 
+{-| A status with its `:shortcode:`s turned into `<img>`s (see `renderCustomEmoji`): the status' own
+`emojis` list says which shortcodes this instance defines and where their images live.
+-}
 statusDecoder : Decoder Status
 statusDecoder =
+    Decode.map2 (\emojis status -> { status | content = renderCustomEmoji emojis status.content })
+        emojisDecoder
+        rawStatusDecoder
+
+
+rawStatusDecoder : Decoder Status
+rawStatusDecoder =
     Decode.map8
         (\id url content createdAt inReplyToId authorUsername authorDisplayName authorAvatarUrl ->
             \mediaAttachments sensitive favouritesCount repliesCount quote authorAcct uri ->
@@ -223,6 +234,104 @@ statusDecoder =
         |> Decode.andThen (\f -> Decode.map f quoteDecoder)
         |> Decode.andThen (\f -> Decode.map f (Decode.oneOf [ Decode.at [ "account", "acct" ] Decode.string, Decode.at [ "account", "username" ] Decode.string ]))
         |> Decode.andThen (\f -> Decode.map f (Decode.maybe (Decode.field "uri" Decode.string)))
+
+
+{-| `emojis` (on a status and on an account): the custom emoji its text may use, shortcode -> image URL.
+Mastodon puts the shortcodes in the text as plain `:name:` and expects the client to swap in the image.
+Absent (an older server, or a Mastodon-compatible one that doesn't send it) is just "none".
+-}
+emojisDecoder : Decoder (Dict String String)
+emojisDecoder =
+    Decode.oneOf
+        [ Decode.field "emojis"
+            (Decode.list
+                (Decode.map2 Tuple.pair
+                    (Decode.field "shortcode" Decode.string)
+                    (Decode.field "url" Decode.string)
+                )
+            )
+            |> Decode.map Dict.fromList
+        , Decode.succeed Dict.empty
+        ]
+
+
+{-| Replaces each known `:shortcode:` in Mastodon's HTML `content` with an inline
+`<img class="custom-emoji">` (sized by `main.css`; the shortcode is its `alt`/`title`, so it still reads
+as text when the image doesn't load or in a screen reader). Only text between tags is touched, never a tag's
+attributes, so a `:word:` inside an `href` stays as it is; an unknown `:name:` (and a time like `10:30`)
+is left alone. Only `https` image URLs are used. The result still goes through DOMPurify when rendered.
+-}
+renderCustomEmoji : Dict String String -> String -> String
+renderCustomEmoji emojis html =
+    if Dict.isEmpty emojis || not (String.contains ":" html) then
+        html
+
+    else
+        case String.split "<" html of
+            [] ->
+                html
+
+            leading :: tagged ->
+                String.concat (emojiInText emojis leading :: List.map (emojiAfterTag emojis) tagged)
+
+
+{-| One `tag attrs>text` piece of the HTML split on `<`: only the text after the first `>` is rewritten.
+-}
+emojiAfterTag : Dict String String -> String -> String
+emojiAfterTag emojis piece =
+    case String.indices ">" piece |> List.head of
+        Just at ->
+            "<" ++ String.left (at + 1) piece ++ emojiInText emojis (String.dropLeft (at + 1) piece)
+
+        Nothing ->
+            "<" ++ piece
+
+
+emojiInText : Dict String String -> String -> String
+emojiInText emojis text =
+    if String.contains ":" text then
+        emojiInPieces emojis (String.split ":" text)
+
+    else
+        text
+
+
+{-| `text` split on `:`: a piece is a shortcode when it's a known one with a piece after it (the closing
+colon). Anything else keeps its colon and the next piece gets its own chance, so `10:30 :smile:` works.
+-}
+emojiInPieces : Dict String String -> List String -> String
+emojiInPieces emojis pieces =
+    case pieces of
+        before :: candidate :: after :: rest ->
+            case Dict.get candidate emojis of
+                Just url ->
+                    if String.startsWith "https://" url then
+                        before ++ emojiImage candidate url ++ emojiInPieces emojis (after :: rest)
+
+                    else
+                        before ++ ":" ++ emojiInPieces emojis (candidate :: after :: rest)
+
+                Nothing ->
+                    before ++ ":" ++ emojiInPieces emojis (candidate :: after :: rest)
+
+        [ before, candidate ] ->
+            before ++ ":" ++ candidate
+
+        [ only ] ->
+            only
+
+        [] ->
+            ""
+
+
+emojiImage : String -> String -> String
+emojiImage shortcode url =
+    "<img class=\"custom-emoji\" src=\"" ++ attributeEscape url ++ "\" alt=\":" ++ shortcode ++ ":\" title=\":" ++ shortcode ++ ":\">"
+
+
+attributeEscape : String -> String
+attributeEscape =
+    String.replace "&" "&amp;" >> String.replace "\"" "&quot;" >> String.replace "<" "&lt;" >> String.replace ">" "&gt;"
 
 
 {-| `quote.quoted_status` (a full `Status`) if the server inlined it, else just `quote.quoted_status_id`
@@ -960,6 +1069,13 @@ type alias Account =
 
 accountDecoder : Decoder Account
 accountDecoder =
+    Decode.map2 (\emojis account -> { account | note = Maybe.map (renderCustomEmoji emojis) account.note })
+        emojisDecoder
+        rawAccountDecoder
+
+
+rawAccountDecoder : Decoder Account
+rawAccountDecoder =
     Decode.map8
         (\id username displayName note avatarUrl followersCount followingCount statusesCount locked ->
             { id = id
