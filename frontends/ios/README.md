@@ -113,7 +113,7 @@ Add these secrets (repository or organization):
 | `IOS_APPLE_TEAM_ID` | Apple Developer Team ID |
 | `IOS_ASC_KEY_ID` | App Store Connect API key ID |
 | `IOS_ASC_ISSUER_ID` | App Store Connect API issuer ID |
-| `IOS_ASC_API_KEY` | the key's `.p8` file, as text or base64. Create it under *App Store Connect -> Users and Access -> Integrations* with the **Admin** role: Xcode uses it to create and manage the distribution certificate and provisioning profiles itself, so there's no certificate to export or renew |
+| `IOS_ASC_API_KEY` | the key's `.p8` file, as text or base64. Create it under *App Store Connect -> Users and Access -> Integrations* with the least privilege that works: the **App Manager** role, with *Access to Cloud Managed Distribution Certificates* enabled. Xcode then creates and manages the distribution certificate and provisioning profiles itself, so there's no certificate to export or renew. Use **Admin** only if the archive step reports it can't create a certificate -- an Admin key can also manage the team and delete apps, so a leak costs far more |
 
 A brand published from a different Apple account gets its own GitHub environment named `ios-<brand>` (*Settings ->
 Environments*; the job creates it if it doesn't exist) holding secrets with the same four names -- environment secrets

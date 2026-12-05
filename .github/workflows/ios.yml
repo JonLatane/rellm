@@ -6,8 +6,10 @@
 #   IOS_APPLE_TEAM_ID    Apple Developer Team ID (10 characters)
 #   IOS_ASC_KEY_ID       App Store Connect API key ID
 #   IOS_ASC_ISSUER_ID    App Store Connect API issuer ID
-#   IOS_ASC_API_KEY      the API key's .p8 file: its text, or base64 of it. Needs the Admin role so Xcode can
-#                        create/manage the distribution certificate and profiles itself (no p12 to maintain).
+#   IOS_ASC_API_KEY      the API key's .p8 file: its text, or base64 of it. Create it with the least privilege that
+#                        works: the App Manager role, with "Access to Cloud Managed Distribution Certificates" enabled,
+#                        lets Xcode manage the distribution certificate and profiles itself (no p12 to maintain)
+#                        and upload. Use Admin only if signing reports it can't create the certificate.
 # A brand that ships from a different Apple account gets its own GitHub environment named "ios-<brand>" (Settings ->
 # Environments; the job creates it if absent) holding secrets with the same four names: environment secrets override
 # repository ones. (Not `secrets[format(...)]`: a dynamic lookup hands the runner *every* secret.)
