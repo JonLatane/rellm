@@ -1,0 +1,219 @@
+# Rellm iOS app (frontends/ios): tests, a simulator build of every white-label brand, and -- on main, once the
+# App Store Connect secrets exist -- a TestFlight upload per brand. See frontends/ios/README.md.
+#
+# Secrets (repository or organization level). Until they're set, the TestFlight job logs a notice and skips itself;
+# nothing else here needs a secret.
+#   IOS_APPLE_TEAM_ID    Apple Developer Team ID (10 characters)
+#   IOS_ASC_KEY_ID       App Store Connect API key ID
+#   IOS_ASC_ISSUER_ID    App Store Connect API issuer ID
+#   IOS_ASC_API_KEY      the API key's .p8 file: its text, or base64 of it. Needs the Admin role so Xcode can
+#                        create/manage the distribution certificate and profiles itself (no p12 to maintain).
+# A brand that ships from a different Apple account can override each with IOS_<BRAND>_<NAME>, where <BRAND> is the
+# brand's directory name upper-cased with "-" as "_" (Brands/acme-co -> IOS_ACME_CO_ASC_KEY_ID).
+name: iOS
+
+on:
+  push:
+    branches: ["main"]
+    paths: ["frontends/ios/**", ".github/workflows/ios.yml"]
+  pull_request:
+    branches: ["main"]
+    paths: ["frontends/ios/**", ".github/workflows/ios.yml"]
+  workflow_dispatch:
+    inputs:
+      brand:
+        description: "Only this brand (a directory under frontends/ios/Brands). Empty: every brand."
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  brands:
+    name: List brands
+    runs-on: ubuntu-26.04
+    outputs:
+      matrix: ${{ steps.list.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: list
+        working-directory: frontends/ios/Brands
+        env:
+          INPUT_BRAND: ${{ inputs.brand }}
+        run: |
+          set -euo pipefail
+          if [ -n "$INPUT_BRAND" ]; then
+            if ! [[ "$INPUT_BRAND" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || [ ! -d "$INPUT_BRAND" ]; then
+              echo "::error::No such brand: Brands/$INPUT_BRAND"
+              exit 1
+            fi
+            names="$INPUT_BRAND"
+          else
+            names="$(ls -d */ | tr -d /)"
+          fi
+          matrix="$(for name in $names; do
+            key="$(echo "$name" | tr 'a-z-' 'A-Z_')"
+            jq -nc --arg brand "$name" --arg key "$key" '{brand: $brand, key: $key}'
+          done | jq -sc .)"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
+  # The Foundation-only core (protobuf/gRPC-Web decoding, branding model, colors, cache, link policy): fast, on Linux.
+  test_core:
+    name: Test core (Linux)
+    runs-on: ubuntu-26.04
+    container: swift:6.2
+    steps:
+      - uses: actions/checkout@v7
+      - name: swift test
+        working-directory: frontends/ios
+        run: swift test
+
+  # Generates the Xcode project and builds the whole app (SwiftUI included) for the simulator, for every brand.
+  # Unsigned: needs no secrets, so it runs on every PR touching the app.
+  build:
+    name: Build ${{ matrix.brand.brand }}
+    needs: brands
+    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.brands.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+      # Liquid Glass needs the iOS 26 SDK (Xcode 26).
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate project
+        working-directory: frontends/ios
+        env:
+          BRAND: ${{ matrix.brand.brand }}
+        run: scripts/generate.sh "$BRAND"
+      - name: swift test
+        working-directory: frontends/ios
+        run: swift test
+      - name: Build for iOS Simulator
+        working-directory: frontends/ios
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project Rellm.xcodeproj \
+            -scheme Rellm \
+            -configuration Release \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO \
+            -quiet
+
+  # Archives, signs (automatically, with the App Store Connect API key) and uploads to TestFlight. Main and manual
+  # runs only, so PRs (and forks) never see the secrets.
+  testflight:
+    name: TestFlight ${{ matrix.brand.brand }}
+    needs: [brands, test_core, build]
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: macos-26
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.brands.outputs.matrix) }}
+    env:
+      BRAND: ${{ matrix.brand.brand }}
+      TEAM_ID: ${{ secrets[format('IOS_{0}_APPLE_TEAM_ID', matrix.brand.key)] || secrets.IOS_APPLE_TEAM_ID }}
+      ASC_KEY_ID: ${{ secrets[format('IOS_{0}_ASC_KEY_ID', matrix.brand.key)] || secrets.IOS_ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets[format('IOS_{0}_ASC_ISSUER_ID', matrix.brand.key)] || secrets.IOS_ASC_ISSUER_ID }}
+      ASC_API_KEY: ${{ secrets[format('IOS_{0}_ASC_API_KEY', matrix.brand.key)] || secrets.IOS_ASC_API_KEY }}
+    steps:
+      - name: Check for App Store Connect credentials
+        id: credentials
+        run: |
+          if [ -n "$TEAM_ID" ] && [ -n "$ASC_KEY_ID" ] && [ -n "$ASC_ISSUER_ID" ] && [ -n "$ASC_API_KEY" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=TestFlight skipped ($BRAND)::Set IOS_APPLE_TEAM_ID, IOS_ASC_KEY_ID, IOS_ASC_ISSUER_ID and IOS_ASC_API_KEY (or their IOS_<BRAND>_ variants) to upload this brand. See frontends/ios/README.md."
+          fi
+
+      - uses: actions/checkout@v7
+        if: steps.credentials.outputs.ready == 'true'
+      - uses: maxim-lobanov/setup-xcode@v1
+        if: steps.credentials.outputs.ready == 'true'
+        with:
+          xcode-version: latest-stable
+      - name: Install XcodeGen
+        if: steps.credentials.outputs.ready == 'true'
+        run: brew install xcodegen
+      - name: Generate project
+        if: steps.credentials.outputs.ready == 'true'
+        working-directory: frontends/ios
+        run: scripts/generate.sh "$BRAND"
+
+      - name: Write the App Store Connect API key
+        if: steps.credentials.outputs.ready == 'true'
+        run: |
+          set -euo pipefail
+          key_path="$RUNNER_TEMP/AuthKey_${ASC_KEY_ID}.p8"
+          if printf '%s' "$ASC_API_KEY" | grep -q 'BEGIN PRIVATE KEY'; then
+            printf '%s\n' "$ASC_API_KEY" > "$key_path"
+          else
+            printf '%s' "$ASC_API_KEY" | base64 --decode > "$key_path"
+          fi
+          chmod 600 "$key_path"
+          echo "ASC_KEY_PATH=$key_path" >> "$GITHUB_ENV"
+
+      - name: Archive
+        if: steps.credentials.outputs.ready == 'true'
+        working-directory: frontends/ios
+        run: |
+          set -o pipefail
+          xcodebuild archive \
+            -project Rellm.xcodeproj \
+            -scheme Rellm \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/Rellm.xcarchive" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            DEVELOPMENT_TEAM="$TEAM_ID" \
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+            -quiet
+
+      # `destination: upload` makes the export step itself send the build to App Store Connect (TestFlight).
+      - name: Export and upload to TestFlight
+        if: steps.credentials.outputs.ready == 'true'
+        run: |
+          set -o pipefail
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>${TEAM_ID}</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>uploadSymbols</key><true/>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict>
+          </plist>
+          PLIST
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/Rellm.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+      - name: Remove the API key
+        if: always() && steps.credentials.outputs.ready == 'true'
+        run: rm -f "$ASC_KEY_PATH"

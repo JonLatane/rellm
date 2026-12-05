@@ -1,0 +1,59 @@
+import XCTest
+
+@testable import RellmCore
+
+final class ColorTests: XCTestCase {
+    func testArgbUsesLow24BitsOnly() {
+        XCTAssertEqual(RGBColor(argb: 0xFF80_4020).hex, "#804020")
+        XCTAssertEqual(RGBColor(argb: 0x0080_4020).hex, "#804020")
+    }
+
+    func testContrastExtremes() {
+        XCTAssertEqual(RGBColor.black.contrast(with: .white), 21, accuracy: 0.001)
+        XCTAssertEqual(RGBColor.white.contrast(with: .white), 1, accuracy: 0.001)
+    }
+
+    func testReadableForeground() {
+        XCTAssertEqual(RGBColor(argb: 0x111111).readableForeground, .white)
+        XCTAssertEqual(RGBColor(argb: 0xEEEEEE).readableForeground, .black)
+    }
+
+    func testPaletteUsesNavigationColorOnPrimaryWhenReadable() {
+        var branding = ServerBranding()
+        branding.primaryColor = 0x1B3A57
+        branding.navigationColor = 0xF5C542
+        let palette = BrandPalette(branding: branding, dark: false)
+        XCTAssertEqual(palette.primary.hex, "#1b3a57")
+        XCTAssertEqual(palette.onPrimary.hex, "#f5c542")
+    }
+
+    func testPaletteFallsBackToBlackOrWhiteWhenNavigationIsUnreadableOnPrimary() {
+        var branding = ServerBranding()
+        branding.primaryColor = 0xFAFAFA
+        branding.navigationColor = 0xFFFFFF  // white on near-white
+        XCTAssertEqual(BrandPalette(branding: branding, dark: false).onPrimary, .black)
+    }
+
+    func testDefaultServerColorsGiveReadableTintInBothAppearances() {
+        let branding = ServerBranding()  // #424242 primary, white navigation
+        let light = BrandPalette(branding: branding, dark: false)
+        let dark = BrandPalette(branding: branding, dark: true)
+        XCTAssertGreaterThanOrEqual(light.tint.contrast(with: .white), BrandPalette.minimumContrast)
+        XCTAssertGreaterThanOrEqual(dark.tint.contrast(with: .darkBackground), BrandPalette.minimumContrast)
+    }
+
+    func testTintIsAdjustedWhenNeitherColorStandsOut() {
+        var branding = ServerBranding()
+        branding.primaryColor = 0xFFF3B0  // pale yellow
+        branding.navigationColor = 0xFFFFFF
+        let tint = BrandPalette(branding: branding, dark: false).tint
+        XCTAssertGreaterThanOrEqual(tint.contrast(with: .white), BrandPalette.minimumContrast)
+        XCTAssertNotEqual(tint, RGBColor(argb: 0xFFF3B0))
+    }
+
+    func testSaturatedPrimaryIsUsedAsIs() {
+        var branding = ServerBranding()
+        branding.primaryColor = 0x0A4FA8
+        XCTAssertEqual(BrandPalette(branding: branding, dark: false).tint.hex, "#0a4fa8")
+    }
+}
