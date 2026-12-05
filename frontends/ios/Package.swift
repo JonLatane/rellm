@@ -17,7 +17,8 @@ let package = Package(
         .testTarget(
             name: "RellmCoreTests",
             dependencies: ["RellmCore"],
-            path: "Tests/RellmCoreTests"
+            path: "Tests/RellmCoreTests",
+            exclude: ["server_configuration.textproto"]
         ),
     ]
 )
