@@ -1,6 +1,6 @@
 {
   "dependencies": {
-    "dompurify": "^3.4.12",
+    "dompurify": "^3.5.0",
     "elm-spa": "^6.0.6",
     "fullcalendar": "^6.1.21",
     "highlight.js": "^11.11.1",
