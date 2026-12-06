@@ -4,7 +4,7 @@
 const path = require("path");
 
 const PASSWORD = require("../grpc_web.cjs").PASSWORD;
-const EMBLEM = path.resolve(__dirname, "../../docs/rellm_emblem.png");
+const EMBLEM = path.resolve(__dirname, "../../docs/branding/rellm/emblem.png");
 
 /** The start of some Markdown as the page shows it (no `*`/`_` markers, no stray edge whitespace), for `h.waitText`. */
 const plainStart = (markdown, n = 18) => markdown.replace(/[*_`]/g, "").slice(0, n).trim();

@@ -8,8 +8,10 @@
 # A brand directory holds:
 #   brand.xcconfig   app name, bundle ID, server host, version   (see Brands/rellm/brand.xcconfig)
 #   AppIcon.png      1024x1024 PNG, opaque (no transparency) -- the App Store rejects icons with an alpha channel
-#   Logo.png         square PNG, at least 512x512, transparent background is fine -- the launch screen's logo and the
-#                    stand-in for the server's own logo until it has been downloaded
+#   Logo.png         optional: square PNG, at least 512x512, transparent background is fine -- the launch screen's logo
+#                    and the stand-in for the server's own logo until it has been downloaded. Without one, AppIcon.png
+#                    is the logo too.
+# Either may be a symlink: the brands in this repo link to their artwork in docs/branding, its one source.
 #
 # Writes (all git-ignored):
 #   Generated/Brand.xcconfig   the brand's settings
@@ -34,9 +36,14 @@ die() { echo "error: $*" >&2; exit 1; }
 [[ "$brand" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || die "brand names are lower-case letters, digits, - and _ (got '$brand')"
 brand_dir="$root/Brands/$brand"
 [[ -d "$brand_dir" ]] || die "no such brand: Brands/$brand (available: $(ls "$root/Brands" | tr '\n' ' '))"
-for required in brand.xcconfig AppIcon.png Logo.png; do
-  [[ -f "$brand_dir/$required" ]] || die "Brands/$brand/$required is missing"
+for required in brand.xcconfig AppIcon.png; do
+  [[ -f "$brand_dir/$required" ]] || die "Brands/$brand/$required is missing (or is a symlink to a file that isn't there)"
 done
+logo="$brand_dir/Logo.png"
+if [[ ! -e "$logo" ]]; then
+  [[ -L "$logo" ]] && die "Brands/$brand/Logo.png is a symlink to a file that isn't there"
+  logo="$brand_dir/AppIcon.png"
+fi
 
 # --- brand.xcconfig -----------------------------------------------------------------------------------------------
 setting() { # value of an active (non-commented) `KEY = value` line
@@ -56,16 +63,16 @@ server_host="$(setting BRAND_SERVER_HOST)"
   || die "MARKETING_VERSION '$(setting MARKETING_VERSION)' must look like 1.2.3"
 
 # --- images -------------------------------------------------------------------------------------------------------
-png_info() { file -b "$1"; }
+png_info() { file -bL "$1"; }
 icon_info="$(png_info "$brand_dir/AppIcon.png")"
 [[ "$icon_info" == PNG* && "$icon_info" == *"1024 x 1024"* ]] \
   || die "Brands/$brand/AppIcon.png must be a 1024x1024 PNG (it is: $icon_info)"
 [[ "$icon_info" != *RGBA* && "$icon_info" != *"gray+alpha"* && "$icon_info" != *"colormap"* ]] \
   || die "Brands/$brand/AppIcon.png has transparency (or a palette); the App Store requires an opaque RGB icon with square corners -- iOS rounds them itself"
-logo_info="$(png_info "$brand_dir/Logo.png")"
-[[ "$logo_info" == PNG* ]] || die "Brands/$brand/Logo.png must be a PNG (it is: $logo_info)"
+logo_info="$(png_info "$logo")"
+[[ "$logo_info" == PNG* ]] || die "${logo#"$root/"} (the logo) must be a PNG (it is: $logo_info)"
 [[ "$logo_info" =~ ([0-9]+)\ x\ ([0-9]+) && "${BASH_REMATCH[1]}" == "${BASH_REMATCH[2]}" && "${BASH_REMATCH[1]}" -ge 512 ]] \
-  || die "Brands/$brand/Logo.png must be square and at least 512x512 (it is: $logo_info)"
+  || die "${logo#"$root/"} (the logo) must be square and at least 512x512 (it is: $logo_info)"
 
 resize() { # resize <size-in-px> <in> <out>
   if command -v sips >/dev/null 2>&1; then
@@ -73,7 +80,7 @@ resize() { # resize <size-in-px> <in> <out>
   elif command -v convert >/dev/null 2>&1; then
     convert "$2" -resize "${1}x${1}" "$3"
   else
-    die "need 'sips' (macOS) or ImageMagick's 'convert' to resize Logo.png"
+    die "need 'sips' (macOS) or ImageMagick's 'convert' to resize the logo"
   fi
 }
 
@@ -102,9 +109,9 @@ cat > "$assets/AppIcon.appiconset/Contents.json" <<'JSON'
 JSON
 
 # The logo is drawn 128pt wide in the app and on the launch screen: 1x/2x/3x = 128/256/384 px.
-resize 128 "$brand_dir/Logo.png" "$assets/BrandLogo.imageset/Logo@1x.png"
-resize 256 "$brand_dir/Logo.png" "$assets/BrandLogo.imageset/Logo@2x.png"
-resize 384 "$brand_dir/Logo.png" "$assets/BrandLogo.imageset/Logo@3x.png"
+resize 128 "$logo" "$assets/BrandLogo.imageset/Logo@1x.png"
+resize 256 "$logo" "$assets/BrandLogo.imageset/Logo@2x.png"
+resize 384 "$logo" "$assets/BrandLogo.imageset/Logo@3x.png"
 cat > "$assets/BrandLogo.imageset/Contents.json" <<'JSON'
 {
   "images" : [

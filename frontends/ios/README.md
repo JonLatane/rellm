@@ -19,7 +19,7 @@ Requires Xcode 26 (the iOS 26 SDK) to build with Liquid Glass; the deployment ta
 | Name in the UI, logo (light/dark), primary + navigation colors, tabs (titles, emoji/uploaded icons, paths) | the server: `GetServerConfiguration` (`ServerInfo`, `ServerColors`, `CustomNavigationTabSet`) | nothing -- next launch (or return to the app after 15 min) |
 | Pages | the server's web app | nothing |
 | Name under the home-screen icon, app icon, bundle ID, the server's host, version | `Brands/<brand>/` | a new build (iOS requires these at build time) |
-| The static launch screen (before the app can run code) | the brand's `Logo.png` on a neutral background | a new build |
+| The static launch screen (before the app can run code) | the brand's logo (`Logo.png`, else `AppIcon.png`) on a neutral background | a new build |
 
 **Startup** (`AppModel`): paint at once from what the server said last time (cached on disk), falling back to the
 brand's bundled logo and Rellm's default colors -> fetch the server's configuration in the background (`GET
@@ -50,7 +50,7 @@ Package.swift           SwiftPM package for the Foundation-only core, so it buil
 Sources/RellmCore/      protobuf + gRPC-Web decoding, branding model, color math, cache, link policy  (no UIKit)
 Sources/RellmApp/       the SwiftUI app: splash, tab bar, web views
 Tests/RellmCoreTests/   unit tests (incl. a ServerConfiguration encoded by real protoc from protos/)
-Brands/<brand>/         one white-label: brand.xcconfig, AppIcon.png, Logo.png
+Brands/<brand>/         one white-label: brand.xcconfig, AppIcon.png, optional Logo.png
 project.yml             XcodeGen spec; the .xcodeproj is generated, never committed
 scripts/generate.sh     validates a brand, writes Generated/ (assets, xcconfig) and runs XcodeGen
 ```
@@ -83,14 +83,19 @@ cd frontends/ios && swift test
 
 Brands in the repo: `Brands/rellm` (Rellm, `rellm.org`), `Brands/bullcity` (Bull City Social, `bullcity.social`) and
 `Brands/oakcity` (Oak City Social, `oakcity.social`). The bundle IDs under `org.rellm.*` are placeholders -- change each
-to the identifier of the app record you create in App Store Connect. `Oak City`'s artwork is the small (320 px) favicon
-its server publishes, enlarged; swap in a higher-resolution `AppIcon.png`/`Logo.png` when there is one.
+to the identifier of the app record you create in App Store Connect.
+
+Their artwork has one source, [`docs/branding`](../../docs/branding/README.md): each brand's `AppIcon.png` (and Rellm's
+`Logo.png`) is a symlink to a PNG rendered there from an SVG. To change a brand's icon, edit its SVG and run
+`make -C docs/branding`; nothing in `frontends/ios` changes. Bull City and Oak City have no `Logo.png`, so their icon is
+their logo too (the splash rounds its corners).
 
 1. Copy `Brands/rellm` to `Brands/<yourbrand>` (lower-case letters, digits, `-`, `_`).
 2. Edit `brand.xcconfig`: `BRAND_APP_NAME`, `BRAND_BUNDLE_ID`, `BRAND_SERVER_HOST` (e.g. `jon.bullcity.social`),
    `MARKETING_VERSION`. One setting per line, no trailing comments.
-3. Replace `AppIcon.png` (1024x1024, **opaque** -- no transparency, square corners; iOS rounds them) and `Logo.png`
-   (square, 512 px or more, transparent is fine).
+3. Replace `AppIcon.png` (1024x1024, **opaque** -- no transparency, square corners; iOS rounds them) and, if the logo
+   should differ from the icon, `Logo.png` (square, 512 px or more, transparent is fine) -- or delete `Logo.png` to use
+   the icon as the logo. Either can be a file or a symlink (to `docs/branding`, say).
 4. `scripts/generate.sh <yourbrand>` -- it checks all of the above and says what's wrong.
 5. In App Store Connect, create an app record with that bundle ID (an upload can't create one).
 

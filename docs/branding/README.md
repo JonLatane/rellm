@@ -1,0 +1,40 @@
+# Branding
+
+The artwork of Rellm and the Rellm servers we run, one directory per brand. Each brand's **SVG is the source**; every
+PNG and ICO here is rendered from it by this directory's [`Makefile`](./Makefile), so an edit to the SVG is the whole
+change: run `make -C docs/branding` (it needs `rsvg-convert` and ImageMagick; see the Makefile) and commit the results.
+The PNGs carry no timestamps, so re-running it without an SVG change changes nothing (given the same versions of those
+tools; another version may rasterize a few edge pixels differently).
+
+| Brand | Site | Primary color | Icon |
+|---|---|---|---|
+| [`rellm`](./rellm) | [rellm.org](https://rellm.org) | `#5fb6d9` | <img src="./rellm/icon-rounded.png" width="64"> |
+| [`bullcity`](./bullcity) | [bullcity.social](https://bullcity.social) | `#004882` | <img src="./bullcity/icon-rounded.png" width="64"> |
+| [`oakcity`](./oakcity) | [oakcity.social](https://oakcity.social) | `#019c56` | <img src="./oakcity/icon-rounded.png" width="64"> |
+
+## Files, in every brand
+
+| File | What it is | Use it for |
+|---|---|---|
+| `icon.svg` | The source: square, full bleed, no rounded corners. | Editing. |
+| `icon.png` | 1024 px, square, opaque. | App icons (iOS and the App Store round the corners themselves; they reject transparency), a server's logo (the web app, favicons and link previews take it from there), anywhere that crops or masks a logo. |
+| `icon-rounded.png` | 1024 px, with iOS's rounded corners, transparent outside them. | Places that show an image as-is and should show it as an app icon: READMEs, slides, store-like listings. |
+| `favicon.ico` | 16-256 px, every size rendered from the SVG. | A site's `/favicon.ico` where it's served as a static file. (A Rellm server makes its own favicon from its logo.) |
+
+Rellm also has an **emblem**, its shield without the night-sky backdrop (`emblem.svg`, `emblem.png`, transparent): for
+light or dark backgrounds, and the source of Rellm's `favicon.ico`, which reads better at 16 px without the backdrop.
+
+Corners are never part of the artwork: whoever shows a square icon rounds it (iOS, the iOS app's splash screen) or
+uses `icon-rounded.png`, which is rendered with the same radius as iOS (22.37% of the width).
+
+## Who uses these
+
+- **The iOS app** (`frontends/ios`): each brand's `Brands/<brand>/AppIcon.png` is a symlink to `icon.png` here (Rellm's
+  `Logo.png` to `emblem.png`), so the app's icons have no copy of their own.
+- **The e2e videos** upload `rellm/emblem.png` as a profile picture.
+- **The servers** use whatever logo an admin uploads in their configuration; upload `icon.png` to match the apps.
+
+## Adding a brand
+
+Make `<brand>/icon.svg` (a square, full-bleed, 1024-unit `viewBox` is easiest), add the brand to `BRANDS` in the
+Makefile, run `make`, and add a row to the table above.

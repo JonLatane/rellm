@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Oak City Social (oakcity.social) icon. A pedunculate oak leaf and an acorn for Raleigh, the City of Oaks,
+       on the site's primary green (#019c56). Square and full bleed: icon-rounded.png and iOS round the corners.
+       Rendered by docs/branding/Makefile. -->
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="30%" r="85%">
+      <stop offset="0" stop-color="#14bd76"/><stop offset="1" stop-color="#016a39"/>
+    </radialGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffd84d"/><stop offset="1" stop-color="#f0a500"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <!-- the oak leaf (pedunculate oak) -->
+  <g transform="translate(478 456) rotate(-40) translate(0 -500)">
+    <g fill="#fff"><path d="M0.0 110.0 C14.7 110.0 30.0 115.0 44.0 130.0 C58.0 145.0 74.7 171.7 84.0 200.0 C93.3 228.3 97.3 263.3 100.0 300.0 C102.7 336.7 102.3 380.0 100.0 420.0 C97.7 460.0 92.3 501.7 86.0 540.0 C79.7 578.3 70.3 616.7 62.0 650.0 C53.7 683.3 44.3 716.7 36.0 740.0 C27.7 763.3 24.0 790.0 12.0 790.0 C0.0 790.0 -23.7 763.3 -36.0 740.0 C-48.3 716.7 -53.7 683.3 -62.0 650.0 C-70.3 616.7 -79.7 578.3 -86.0 540.0 C-92.3 501.7 -97.7 460.0 -100.0 420.0 C-102.3 380.0 -102.7 336.7 -100.0 300.0 C-97.3 263.3 -93.3 228.3 -84.0 200.0 C-74.7 171.7 -58.0 145.0 -44.0 130.0 C-30.0 115.0 -14.7 110.0 0.0 110.0 Z"/><ellipse cx="0" cy="150" rx="74" ry="78"/><ellipse cx="105" cy="240" rx="83" ry="60" transform="rotate(-20 105 240)"/><ellipse cx="112" cy="376" rx="88" ry="64" transform="rotate(-20 112 376)"/><ellipse cx="99" cy="504" rx="77" ry="58" transform="rotate(-20 99 504)"/><ellipse cx="77" cy="612" rx="61" ry="50" transform="rotate(-20 77 612)"/><ellipse cx="54" cy="700" rx="42" ry="40" transform="rotate(-20 54 700)"/><ellipse cx="-99" cy="206" rx="77" ry="58" transform="rotate(20 -99 206)"/><ellipse cx="-114" cy="342" rx="90" ry="64" transform="rotate(20 -114 342)"/><ellipse cx="-105" cy="472" rx="83" ry="60" transform="rotate(20 -105 472)"/><ellipse cx="-83" cy="588" rx="65" ry="52" transform="rotate(20 -83 588)"/><ellipse cx="-58" cy="686" rx="46" ry="42" transform="rotate(20 -58 686)"/><ellipse cx="34" cy="772" rx="22" ry="16"/><ellipse cx="-32" cy="768" rx="22" ry="16"/></g>
+    <path d="M0 784 Q6 846 22 896" fill="none" stroke="#fff" stroke-width="20" stroke-linecap="round"/>
+    <g fill="none" stroke="#0a9e5b" stroke-linecap="round">
+      <path d="M0 118 Q-6 460 0 800" stroke-width="13"/>
+      <g stroke-width="8"><path d="M0 296 Q75 252 158 226"/><path d="M0 432 Q80 388 168 362"/><path d="M0 560 Q70 516 148 490"/><path d="M0 668 Q55 624 116 598"/><path d="M0 756 Q38 712 81 686"/><path d="M0 262 Q-70 218 -148 192"/><path d="M0 398 Q-82 354 -171 328"/><path d="M0 528 Q-75 484 -158 458"/><path d="M0 644 Q-59 600 -124 574"/><path d="M0 742 Q-42 698 -87 672"/></g>
+    </g>
+  </g>
+  <!-- the acorn -->
+  <g transform="translate(778 742) rotate(14) scale(.8)">
+    <path d="M-92 -8 C-92 120 -40 190 0 214 C40 190 92 120 92 -8 Z" fill="url(#gold)" stroke="#016a39" stroke-width="14" stroke-linejoin="round"/>
+    <path d="M-110 -6 C-110 -96 -56 -142 0 -142 C56 -142 110 -96 110 -6 Z" fill="#8a5a00" stroke="#016a39" stroke-width="14" stroke-linejoin="round"/>
+    <rect x="-9" y="-186" width="18" height="52" rx="9" fill="#8a5a00" stroke="#016a39" stroke-width="10"/>
+    <g stroke="#6b4300" stroke-width="7" stroke-linecap="round" opacity=".6"><path d="M-64 -40 H64 M-84 -80 H84" /></g>
+  </g>
+</svg>

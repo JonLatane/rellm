@@ -20,10 +20,10 @@ name: iOS
 on:
   push:
     branches: ["main"]
-    paths: ["frontends/ios/**", ".github/workflows/ios.yml"]
+    paths: ["frontends/ios/**", "docs/branding/**", ".github/workflows/ios.yml"]
   pull_request:
     branches: ["main"]
-    paths: ["frontends/ios/**", ".github/workflows/ios.yml"]
+    paths: ["frontends/ios/**", "docs/branding/**", ".github/workflows/ios.yml"]
   workflow_dispatch:
     inputs:
       brand:

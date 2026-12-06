@@ -20,8 +20,8 @@
     </filter>
   </defs>
 
-  <!-- Background: rounded square, dusk sky -->
-  <rect x="0" y="0" width="512" height="512" rx="92" fill="url(#bg)"/>
+  <!-- Background: dusk sky, full bleed (square: icon-rounded.png and iOS round the corners) -->
+  <rect x="0" y="0" width="512" height="512" fill="url(#bg)"/>
 
   <!-- Faint distant stars -->
   <g fill="#FFFFFF" opacity="0.35">

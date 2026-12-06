@@ -18,6 +18,9 @@ struct SplashView: View {
                     .resizable()
                     .scaledToFit()
                     .frame(width: 128, height: 128)
+                    // An app-icon-style logo (square, full bleed) gets iOS's rounded corners, like its home-screen
+                    // icon, rather than sharp ones inside the rounded card; a transparent logo is unaffected.
+                    .clipShape(.rect(cornerRadius: 128 * 0.2237, style: .continuous))
                     .padding(28)
                     .glassCard(cornerRadius: 44)
                     .accessibilityHidden(true)
