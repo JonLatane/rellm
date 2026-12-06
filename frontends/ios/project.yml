@@ -1,0 +1,68 @@
+# XcodeGen spec -- `scripts/generate.sh <brand>` creates `Generated/` (the brand's asset catalog, Info.plist and build
+# settings) and then runs `xcodegen` on this file to produce `Rellm.xcodeproj`. Nothing generated is committed.
+name: Rellm
+
+options:
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+  generateEmptyDirectories: false
+
+# The brand's build settings (app name, bundle ID, server host, version) -- copied from Brands/<brand>/brand.xcconfig.
+configFiles:
+  Debug: Generated/Brand.xcconfig
+  Release: Generated/Brand.xcconfig
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    CURRENT_PROJECT_VERSION: 1
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    CODE_SIGN_STYLE: Automatic
+
+targets:
+  Rellm:
+    type: application
+    platform: iOS
+    sources:
+      # The same Foundation-only core `Package.swift` builds and tests, plus the SwiftUI app.
+      - path: Sources/RellmCore
+      - path: Sources/RellmApp
+      - path: Generated/Brand.xcassets
+    settings:
+      base:
+        PRODUCT_NAME: Rellm
+        PRODUCT_BUNDLE_IDENTIFIER: $(BRAND_BUNDLE_ID)
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "1,2"
+    info:
+      path: Generated/Info.plist
+      properties:
+        CFBundleDisplayName: $(BRAND_APP_NAME)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # The server this build is for. Everything else about the server is read from it at launch.
+        RellmServerHost: $(BRAND_SERVER_HOST)
+        # iOS's static launch screen (the app can't draw anything before it is running): the brand's logo on a
+        # neutral background. `SplashView` takes over the instant the app is up, with the *server's* logo and colors.
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+          UIImageName: BrandLogo
+          UIImageRespectsSafeAreaInsets: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        # The app only talks HTTPS (App Transport Security stays on); this is standard TLS, so exempt from export paperwork.
+        ITSAppUsesNonExemptEncryption: false
+        # The web app lets people attach photos/videos and record audio/video to posts.
+        NSCameraUsageDescription: Take photos and videos to attach to your posts.
+        NSMicrophoneUsageDescription: Record audio and video to attach to your posts.
+        NSPhotoLibraryUsageDescription: Choose photos and videos to attach to your posts.

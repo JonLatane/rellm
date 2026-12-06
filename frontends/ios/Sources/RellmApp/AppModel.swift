@@ -1,0 +1,228 @@
+import Foundation
+import SwiftUI
+import UIKit
+import os
+
+/// One entry of the native tab bar.
+struct AppTabItem: Identifiable {
+    let id: String
+    let title: String
+    /// Path of the web page the tab shows, e.g. `/events` (`/` for Home).
+    let path: String
+    /// Fallback icon (an SF Symbol) when there's no custom image.
+    let systemImage: String
+    /// A custom icon: the server's logo (Home), an emoji, or an uploaded image.
+    let image: UIImage?
+    /// The same for dark mode, where the server has a separate (dark) logo.
+    let darkImage: UIImage?
+}
+
+/// App-wide state: which server this is, and what that server says it looks like.
+///
+/// Branding is loaded in three layers so the app never waits on the network to look right:
+/// 1. the brand bundled at build time (name, logo, default server) -- always there;
+/// 2. what the server said last time (`BrandingCache`) -- there from the second launch on;
+/// 3. what the server says right now (`GetServerConfiguration`), fetched at every launch and whenever the app
+///    returns to the foreground after a while -- applied live, no rebuild or App Store update involved.
+@MainActor
+final class AppModel: ObservableObject {
+    enum Phase { case splash, ready }
+
+    /// How long the branded splash is shown at minimum, so it never just flashes.
+    private static let minimumSplash: Duration = .milliseconds(900)
+    /// How long a *first-ever* launch waits for the server before showing the app with default branding.
+    private static let firstLaunchPatience: Duration = .seconds(4)
+    /// Foregrounding the app refreshes the branding if it is older than this.
+    private static let staleAfter: TimeInterval = 15 * 60
+
+    private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "rellm", category: "branding")
+
+    let configuration: AppConfiguration
+    let endpoint: ServerEndpoint
+
+    @Published private(set) var phase: Phase = .splash
+    @Published private(set) var branding: ServerBranding
+    /// The server's square logos (`[false]` light, `[true]` dark), when loaded.
+    @Published private(set) var logos: [Bool: UIImage] = [:]
+    @Published private(set) var tabItems: [AppTabItem] = []
+    /// Where gRPC for this server lives (`/backend_host`), once known; web links to it stay in the app.
+    @Published private(set) var backendHost: String?
+
+    private let client: RellmServerClient
+    private let cache: BrandingCache
+    private let hadCachedBranding: Bool
+    private var started = false
+    private var isRefreshing = false
+    private var firstAttemptFinished = false
+    private var lastSuccessfulRefresh: Date?
+    private var logoIds: [Bool: String] = [:]
+    /// Uploaded tab icons by media ID.
+    private var uploadedIcons: [String: UIImage] = [:]
+
+    init(
+        configuration: AppConfiguration = AppConfiguration(),
+        client: RellmServerClient = RellmServerClient(),
+        cache: BrandingCache? = nil
+    ) {
+        self.configuration = configuration
+        self.endpoint = configuration.endpoint
+        self.client = client
+        let cache =
+            cache
+            ?? BrandingCache(
+                directory: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                    .appendingPathComponent("Rellm", isDirectory: true))
+        self.cache = cache
+
+        let cached = cache.load(for: configuration.endpoint)
+        self.hadCachedBranding = cached != nil
+        self.branding = cached ?? .fallback
+        applyCachedImages()
+        rebuildTabItems()
+    }
+
+    // MARK: Derived
+
+    /// The server's name, or the white-label app name before it has ever answered.
+    var displayName: String { branding.displayName(fallback: configuration.appName) }
+
+    func palette(dark: Bool) -> BrandPalette { BrandPalette(branding: branding, dark: dark) }
+
+    func logo(dark: Bool) -> UIImage? { logos[dark] ?? logos[!dark] }
+
+    /// What decides which links stay in the app's web views.
+    var navigationPolicy: WebNavigationPolicy { WebNavigationPolicy(endpoint: endpoint, backendHost: backendHost) }
+
+    // MARK: Launch
+
+    /// Runs the splash: paints right away from cache/bundle, refreshes from the server, then reveals the app.
+    func start() async {
+        guard !started else { return }
+        started = true
+
+        let minimum = Task { try? await Task.sleep(for: Self.minimumSplash) }
+        Task { await self.refresh() }
+
+        if !hadCachedBranding {
+            // First launch on this device: give the server a moment, so even the first screen is branded.
+            let deadline = ContinuousClock.now + Self.firstLaunchPatience
+            while !firstAttemptFinished && ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+        }
+        await minimum.value
+        withAnimation(.easeOut(duration: 0.4)) { phase = .ready }
+    }
+
+    /// Called when the app comes to the foreground.
+    func refreshIfStale() async {
+        guard phase == .ready else { return }
+        if let last = lastSuccessfulRefresh, Date().timeIntervalSince(last) < Self.staleAfter { return }
+        await refresh()
+    }
+
+    private func refresh() async {
+        guard !isRefreshing else { return }
+        isRefreshing = true
+        defer {
+            isRefreshing = false
+            firstAttemptFinished = true
+        }
+        do {
+            let backend = await client.backendHost(for: endpoint)
+            let fresh = try await client.fetchBranding(backendHost: backend)
+            lastSuccessfulRefresh = Date()
+            backendHost = backend
+            cache.save(fresh, for: endpoint)
+            if fresh != branding {
+                branding = fresh
+                rebuildTabItems()
+            }
+            await refreshImages()
+        } catch {
+            // Offline or the server is having a moment: keep what we have (cache or defaults) and try again
+            // the next time the app is foregrounded. Only the error's kind is logged: `String(describing:)` of a
+            // `URLError` carries the failing URL.
+            let nsError = error as NSError
+            Self.log.error("branding refresh failed: \(nsError.domain, privacy: .public) \(nsError.code)")
+        }
+    }
+
+    // MARK: Images
+
+    private func applyCachedImages() {
+        for dark in [false, true] {
+            guard let id = branding.squareLogoMediaId(dark: dark) else { continue }
+            if let data = cache.loadImageData(key: "logo-\(id)"), let image = UIImage(data: data) {
+                logos[dark] = image
+                logoIds[dark] = id
+            }
+        }
+        for tab in branding.tabs.effectiveTabs {
+            if let id = tab.iconMediaId, let data = cache.loadImageData(key: "icon-\(id)"), let image = UIImage(data: data) {
+                uploadedIcons[id] = TabIconRenderer.scaled(image)
+            }
+        }
+    }
+
+    private func refreshImages() async {
+        var changed = false
+        for dark in [false, true] {
+            guard let id = branding.squareLogoMediaId(dark: dark) else {
+                if logos.removeValue(forKey: dark) != nil { changed = true }
+                logoIds[dark] = nil
+                continue
+            }
+            if logoIds[dark] == id, logos[dark] != nil { continue }
+            // `large` is a raster conversion even of an SVG upload; a bare ID may be an original UIImage can't draw.
+            if let image = await loadImage(key: "logo-\(id)", mediaId: id, size: "large") {
+                logos[dark] = image
+                logoIds[dark] = id
+                changed = true
+            }
+        }
+        for tab in branding.tabs.effectiveTabs where tab.emoji == nil {
+            guard let id = tab.iconMediaId, uploadedIcons[id] == nil else { continue }
+            if let image = await loadImage(key: "icon-\(id)", mediaId: id, size: "small") {
+                uploadedIcons[id] = TabIconRenderer.scaled(image)
+                changed = true
+            }
+        }
+        if changed { rebuildTabItems() }
+    }
+
+    /// Cache first, then the network (saving what it returns). `nil` when the image can't be had or drawn.
+    private func loadImage(key: String, mediaId: String, size: String) async -> UIImage? {
+        if let data = cache.loadImageData(key: key), let image = UIImage(data: data) { return image }
+        guard let url = endpoint.mediaURL(id: mediaId, size: size),
+            let data = await client.fetchImage(url), let image = UIImage(data: data)
+        else { return nil }
+        cache.saveImageData(data, key: key)
+        return image
+    }
+
+    // MARK: Tabs
+
+    private func rebuildTabItems() {
+        var items = [
+            AppTabItem(
+                id: "home", title: "Home", path: "/", systemImage: "house",
+                image: logo(dark: false).map(TabIconRenderer.scaled),
+                darkImage: logo(dark: true).map(TabIconRenderer.scaled))
+        ]
+        var seen: Set<String> = ["home"]
+        for tab in branding.tabs.effectiveTabs where seen.insert(tab.id).inserted {
+            let image: UIImage?
+            if let emoji = tab.emoji, !emoji.isEmpty {
+                image = TabIconRenderer.emoji(emoji)
+            } else {
+                image = tab.iconMediaId.flatMap { uploadedIcons[$0] }
+            }
+            items.append(
+                AppTabItem(
+                    id: tab.id, title: tab.resolvedTitle, path: tab.webPath, systemImage: tab.systemImage, image: image,
+                    darkImage: nil))
+        }
+        tabItems = items
+    }
+}
