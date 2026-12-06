@@ -35,6 +35,14 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(BRAND_BUNDLE_ID)
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1,2"
+        # The Mac version is Mac Catalyst: this same target, run as a Mac app. It keeps the iOS bundle ID (not a derived
+        # `maccatalyst.` one), so iOS and macOS are one app in App Store Connect ("universal purchase"). The Mac app
+        # is sandboxed, signed with the hardened runtime, and uses the Mac icons in the asset catalog.
+        SUPPORTS_MACCATALYST: YES
+        DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER: NO
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        CODE_SIGN_ENTITLEMENTS[sdk=macosx*]: Resources/Rellm.macOS.entitlements
+        ENABLE_HARDENED_RUNTIME[sdk=macosx*]: YES
     info:
       path: Generated/Info.plist
       properties:
@@ -43,12 +51,15 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         # The server this build is for. Everything else about the server is read from it at launch.
         RellmServerHost: $(BRAND_SERVER_HOST)
-        # iOS's static launch screen (the app can't draw anything before it is running): the brand's logo on a
-        # neutral background. `SplashView` takes over the instant the app is up, with the *server's* logo and colors.
+        # iOS's static launch screen (the app can't draw anything before it is running): the brand's launch image
+        # (Brands/<brand>/LaunchImage.png, the rounded icon) on a neutral background. `SplashView` takes over the
+        # instant the app is up, with the *server's* logo and colors. (A Mac app has no launch screen.)
         UILaunchScreen:
           UIColorName: LaunchBackground
-          UIImageName: BrandLogo
+          UIImageName: LaunchLogo
           UIImageRespectsSafeAreaInsets: false
+        # The App Store category: required of a Mac app, and where the app is listed on iOS too.
+        LSApplicationCategoryType: public.app-category.social-networking
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft

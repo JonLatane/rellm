@@ -19,6 +19,7 @@ tools; another version may rasterize a few edge pixels differently).
 | `icon.svg` | The source: square, full bleed, no rounded corners. | Editing. |
 | `icon.png` | 1024 px, square, opaque. | App icons (iOS and the App Store round the corners themselves; they reject transparency), a server's logo (the web app, favicons and link previews take it from there), anywhere that crops or masks a logo. |
 | `icon-rounded.png` | 1024 px, with iOS's rounded corners, transparent outside them. | Places that show an image as-is and should show it as an app icon: READMEs, slides, store-like listings. |
+| `icon-macos.png` | 1024 px, transparent: the icon scaled to a rounded 824 px body in the middle, as macOS app icons are drawn. | macOS apps (the iOS app's Mac version). |
 | `favicon.ico` | 16-256 px, every size rendered from the SVG. | A site's `/favicon.ico` where it's served as a static file. (A Rellm server makes its own favicon from its logo.) |
 
 Rellm also has an **emblem**, its shield without the night-sky backdrop (`emblem.svg`, `emblem.png`, transparent): for

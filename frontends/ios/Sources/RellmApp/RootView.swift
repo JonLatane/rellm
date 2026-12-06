@@ -21,6 +21,10 @@ struct RootView: View {
             }
         }
         .background(palette.primary.color.ignoresSafeArea())
+        #if targetEnvironment(macCatalyst)
+            // The Mac version's window never gets smaller than a phone-sized page.
+            .frame(minWidth: 420, minHeight: 560)
+        #endif
         .task { await model.start() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await model.refreshIfStale() } }

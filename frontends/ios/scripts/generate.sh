@@ -8,14 +8,18 @@
 # A brand directory holds:
 #   brand.xcconfig   app name, bundle ID, server host, version   (see Brands/rellm/brand.xcconfig)
 #   AppIcon.png      1024x1024 PNG, opaque (no transparency) -- the App Store rejects icons with an alpha channel
-#   Logo.png         optional: square PNG, at least 512x512, transparent background is fine -- the launch screen's logo
-#                    and the stand-in for the server's own logo until it has been downloaded. Without one, AppIcon.png
-#                    is the logo too.
-# Either may be a symlink: the brands in this repo link to their artwork in docs/branding, its one source.
+#   Logo.png         optional: square PNG, at least 512x512, transparent background is fine -- the stand-in for the
+#                    server's own logo until it has been downloaded (and the launch image's, below). Default: AppIcon.png.
+#   LaunchImage.png  optional: square PNG, at least 512x512 -- the image on the static launch screen, shown before the app
+#                    can run (it is the app's name-less first impression, so it should look like the icon). Default:
+#                    Logo.png, else AppIcon.png.
+#   AppIconMac.png   optional: 1024x1024 PNG with transparency -- the icon for the Mac version, drawn as macOS draws icons
+#                    (rounded, with a margin: docs/branding's icon-macos.png). Default: AppIcon.png, scaled.
+# Any of these may be a symlink: the brands in this repo link to their artwork in docs/branding, its one source.
 #
 # Writes (all git-ignored):
 #   Generated/Brand.xcconfig   the brand's settings
-#   Generated/Brand.xcassets   AppIcon, BrandLogo and LaunchBackground
+#   Generated/Brand.xcassets   AppIcon (iOS and Mac), BrandLogo, LaunchLogo and LaunchBackground
 # then runs `xcodegen` to produce Rellm.xcodeproj.
 set -euo pipefail
 
@@ -39,11 +43,17 @@ brand_dir="$root/Brands/$brand"
 for required in brand.xcconfig AppIcon.png; do
   [[ -f "$brand_dir/$required" ]] || die "Brands/$brand/$required is missing (or is a symlink to a file that isn't there)"
 done
-logo="$brand_dir/Logo.png"
-if [[ ! -e "$logo" ]]; then
-  [[ -L "$logo" ]] && die "Brands/$brand/Logo.png is a symlink to a file that isn't there"
-  logo="$brand_dir/AppIcon.png"
-fi
+# An optional image of the brand: its own file if present, else `fallback`. (A symlink to nothing is an error, not absent.)
+optional_image() { # optional_image <name> <fallback-path>
+  local path="$brand_dir/$1"
+  if [[ -e "$path" ]]; then echo "$path"
+  elif [[ -L "$path" ]]; then die "Brands/$brand/$1 is a symlink to a file that isn't there"
+  else echo "$2"
+  fi
+}
+logo="$(optional_image Logo.png "$brand_dir/AppIcon.png")"
+launch_image="$(optional_image LaunchImage.png "$logo")"
+mac_icon="$(optional_image AppIconMac.png "$brand_dir/AppIcon.png")"
 
 # --- brand.xcconfig -----------------------------------------------------------------------------------------------
 setting() { # value of an active (non-commented) `KEY = value` line
@@ -80,10 +90,16 @@ icon_info="$(png_info "$brand_dir/AppIcon.png")"
   || die "Brands/$brand/AppIcon.png must be a 1024x1024 PNG (it is: $icon_info)"
 [[ "$icon_info" != *RGBA* && "$icon_info" != *"gray+alpha"* && "$icon_info" != *"colormap"* ]] \
   || die "Brands/$brand/AppIcon.png has transparency (or a palette); the App Store requires an opaque RGB icon with square corners -- iOS rounds them itself"
-logo_info="$(png_info "$logo")"
-[[ "$logo_info" == PNG* ]] || die "${logo#"$root/"} (the logo) must be a PNG (it is: $logo_info)"
-[[ "$logo_info" =~ ([0-9]+)\ x\ ([0-9]+) && "${BASH_REMATCH[1]}" == "${BASH_REMATCH[2]}" && "${BASH_REMATCH[1]}" -ge 512 ]] \
-  || die "${logo#"$root/"} (the logo) must be square and at least 512x512 (it is: $logo_info)"
+check_square_png() { # check_square_png <path> <what> <minimum-size-in-px>
+  local info
+  info="$(png_info "$1")"
+  [[ "$info" == PNG* ]] || die "${1#"$root/"} ($2) must be a PNG (it is: $info)"
+  [[ "$info" =~ ([0-9]+)\ x\ ([0-9]+) && "${BASH_REMATCH[1]}" == "${BASH_REMATCH[2]}" && "${BASH_REMATCH[1]}" -ge "$3" ]] \
+    || die "${1#"$root/"} ($2) must be square and at least ${3}x${3} (it is: $info)"
+}
+check_square_png "$logo" "the logo" 512
+check_square_png "$launch_image" "the launch image" 512
+check_square_png "$mac_icon" "the Mac icon" 1024
 
 resize() { # resize <size-in-px> <in> <out>
   if command -v sips >/dev/null 2>&1; then
@@ -91,14 +107,15 @@ resize() { # resize <size-in-px> <in> <out>
   elif command -v convert >/dev/null 2>&1; then
     convert "$2" -resize "${1}x${1}" "$3"
   else
-    die "need 'sips' (macOS) or ImageMagick's 'convert' to resize the logo"
+    die "need 'sips' (macOS) or ImageMagick's 'convert' to resize images"
   fi
 }
 
 gen="$root/Generated"
 rm -rf "$gen"
 assets="$gen/Brand.xcassets"
-mkdir -p "$assets/AppIcon.appiconset" "$assets/BrandLogo.imageset" "$assets/LaunchBackground.colorset"
+mkdir -p "$assets/AppIcon.appiconset" "$assets/BrandLogo.imageset" "$assets/LaunchLogo.imageset" \
+  "$assets/LaunchBackground.colorset"
 
 {
   cat "$brand_dir/brand.xcconfig"
@@ -109,30 +126,47 @@ cat > "$assets/Contents.json" <<'JSON'
 { "info" : { "author" : "xcode", "version" : 1 } }
 JSON
 
+# One 1024 px icon for iOS, and the sizes macOS wants for the Mac version (16-512 pt at 1x and 2x).
 cp "$brand_dir/AppIcon.png" "$assets/AppIcon.appiconset/AppIcon.png"
-cat > "$assets/AppIcon.appiconset/Contents.json" <<'JSON'
+mac_entries=""
+for points in 16 32 128 256 512; do
+  for scale in 1 2; do
+    pixels=$((points * scale))
+    file="Mac-${points}@${scale}x.png"
+    resize "$pixels" "$mac_icon" "$assets/AppIcon.appiconset/$file"
+    mac_entries+=$',\n'"    { \"filename\" : \"$file\", \"idiom\" : \"mac\", \"scale\" : \"${scale}x\", \"size\" : \"${points}x${points}\" }"
+  done
+done
+cat > "$assets/AppIcon.appiconset/Contents.json" <<JSON
 {
   "images" : [
-    { "filename" : "AppIcon.png", "idiom" : "universal", "platform" : "ios", "size" : "1024x1024" }
+    { "filename" : "AppIcon.png", "idiom" : "universal", "platform" : "ios", "size" : "1024x1024" }$mac_entries
   ],
   "info" : { "author" : "xcode", "version" : 1 }
 }
 JSON
 
-# The logo is drawn 128pt wide in the app and on the launch screen: 1x/2x/3x = 128/256/384 px.
-resize 128 "$logo" "$assets/BrandLogo.imageset/Logo@1x.png"
-resize 256 "$logo" "$assets/BrandLogo.imageset/Logo@2x.png"
-resize 384 "$logo" "$assets/BrandLogo.imageset/Logo@3x.png"
-cat > "$assets/BrandLogo.imageset/Contents.json" <<'JSON'
+# The logo (in the app, until the server's own is downloaded) and the launch image (on iOS's static launch screen) are
+# drawn 128pt wide -- the same size as the splash screen's logo, so nothing jumps when it takes over: 1x/2x/3x =
+# 128/256/384 px.
+write_imageset() { # write_imageset <imageset-name> <source-image>
+  local dir="$assets/$1.imageset"
+  resize 128 "$2" "$dir/Image@1x.png"
+  resize 256 "$2" "$dir/Image@2x.png"
+  resize 384 "$2" "$dir/Image@3x.png"
+  cat > "$dir/Contents.json" <<'JSON'
 {
   "images" : [
-    { "filename" : "Logo@1x.png", "idiom" : "universal", "scale" : "1x" },
-    { "filename" : "Logo@2x.png", "idiom" : "universal", "scale" : "2x" },
-    { "filename" : "Logo@3x.png", "idiom" : "universal", "scale" : "3x" }
+    { "filename" : "Image@1x.png", "idiom" : "universal", "scale" : "1x" },
+    { "filename" : "Image@2x.png", "idiom" : "universal", "scale" : "2x" },
+    { "filename" : "Image@3x.png", "idiom" : "universal", "scale" : "3x" }
   ],
   "info" : { "author" : "xcode", "version" : 1 }
 }
 JSON
+}
+write_imageset BrandLogo "$logo"
+write_imageset LaunchLogo "$launch_image"
 
 # The static launch screen's background: neutral (white / the web app's dark background), since it is shown before
 # the app can know anything about the server's colors.

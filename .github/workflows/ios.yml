@@ -1,5 +1,6 @@
-# Rellm iOS app (frontends/ios): tests, a simulator build of every white-label brand, and -- on main, once the
-# App Store Connect secrets exist -- a TestFlight upload per brand. See frontends/ios/README.md.
+# Rellm iOS and macOS app (frontends/ios; the Mac version is Mac Catalyst): tests, an iOS Simulator build and a Mac
+# build of every white-label brand, and -- on main, once the App Store Connect secrets exist -- a TestFlight upload
+# of both per brand. See frontends/ios/README.md.
 #
 # Secrets: one set per brand, in that brand's own GitHub environment "ios-<brand>" (Settings -> Environments: ios-rellm,
 # ios-bullcity, ios-oakcity, ...; the job creates an environment if it's absent). Each environment holds four secrets
@@ -122,6 +123,18 @@ jobs:
             -destination 'generic/platform=iOS Simulator' \
             CODE_SIGNING_ALLOWED=NO \
             -quiet
+      # The Mac version is the same target built as Mac Catalyst.
+      - name: Build for macOS (Mac Catalyst)
+        working-directory: frontends/ios
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project Rellm.xcodeproj \
+            -scheme Rellm \
+            -configuration Release \
+            -destination 'generic/platform=macOS,variant=Mac Catalyst' \
+            CODE_SIGNING_ALLOWED=NO \
+            -quiet
 
   # Archives, signs (automatically, with the App Store Connect API key) and uploads to TestFlight. Main and manual
   # runs only, so PRs (and forks) never see the secrets.
@@ -187,7 +200,7 @@ jobs:
           chmod 600 "$key_path"
           echo "ASC_KEY_PATH=$key_path" >> "$GITHUB_ENV"
 
-      - name: Archive
+      - name: Archive (iOS)
         if: steps.credentials.outputs.ready == 'true'
         working-directory: frontends/ios
         env:
@@ -210,8 +223,32 @@ jobs:
             CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
             -quiet
 
+      # The Mac version (Mac Catalyst): the same app, archived for macOS.
+      - name: Archive (macOS)
+        if: steps.credentials.outputs.ready == 'true'
+        working-directory: frontends/ios
+        env:
+          TEAM_ID: ${{ secrets.IOS_APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
+        run: |
+          set -o pipefail
+          xcodebuild archive \
+            -project Rellm.xcodeproj \
+            -scheme Rellm \
+            -configuration Release \
+            -destination 'generic/platform=macOS,variant=Mac Catalyst' \
+            -archivePath "$RUNNER_TEMP/Rellm-macOS.xcarchive" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            DEVELOPMENT_TEAM="$TEAM_ID" \
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+            -quiet
+
       # `destination: upload` makes the export step itself send the build to App Store Connect (TestFlight).
-      - name: Export and upload to TestFlight
+      - name: Export and upload to TestFlight (iOS)
         if: steps.credentials.outputs.ready == 'true'
         env:
           TEAM_ID: ${{ secrets.IOS_APPLE_TEAM_ID }}
@@ -241,6 +278,28 @@ jobs:
             -authenticationKeyPath "$ASC_KEY_PATH" \
             -authenticationKeyID "$ASC_KEY_ID" \
             -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+      # The Mac build goes to the same App Store Connect app (one bundle ID: universal purchase), but only once the app
+      # record has the macOS platform (App Store Connect -> the app -> add macOS). Until then the upload is refused:
+      # that is reported as a warning rather than failing the run, since the iOS build above is already uploaded.
+      - name: Export and upload to TestFlight (macOS)
+        if: steps.credentials.outputs.ready == 'true'
+        env:
+          TEAM_ID: ${{ secrets.IOS_APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
+        run: |
+          set -o pipefail
+          if ! xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/Rellm-macOS.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -exportPath "$RUNNER_TEMP/export-macOS" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID"; then
+            echo "::warning title=macOS upload failed ($BRAND)::The iOS build was uploaded, but the Mac build was not. If this brand's App Store Connect app has no macOS platform yet, add it (the app's page -> add macOS, same bundle ID). See frontends/ios/README.md."
+          fi
 
       - name: Remove the API key
         if: always() && steps.credentials.outputs.ready == 'true'

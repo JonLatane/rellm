@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The Mac version (Mac Catalyst) runs in the App Sandbox, as the Mac App Store and TestFlight require. Used only for
+     the macOS SDK (see CODE_SIGN_ENTITLEMENTS[sdk=macosx*] in project.yml); the iOS build has no entitlements.
+     Each one is what the web app, inside its web view, needs: -->
+<plist version="1.0">
+<dict>
+  <!-- Required of every Mac App Store app. -->
+  <key>com.apple.security.app-sandbox</key><true/>
+  <!-- Talking to the server (HTTPS). -->
+  <key>com.apple.security.network.client</key><true/>
+  <!-- Taking photos/videos and recording audio/video to attach to a post (NSCamera/NSMicrophoneUsageDescription). -->
+  <key>com.apple.security.device.camera</key><true/>
+  <key>com.apple.security.device.audio-input</key><true/>
+  <!-- Choosing photos and videos to attach, and saving a download wherever the person picks. -->
+  <key>com.apple.security.personal-information.photos-library</key><true/>
+  <key>com.apple.security.files.user-selected.read-write</key><true/>
+</dict>
+</plist>

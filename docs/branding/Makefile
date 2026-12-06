@@ -12,10 +12,12 @@ MAGICK ?= $(if $(shell command -v magick),magick,convert)
 PNG_OPTS := -strip -define png:exclude-chunk=date,time,tEXt,zTXt,iTXt
 # iOS's app-icon corner radius, as a fraction of the icon's size (0.2237 x 1024).
 ROUNDED_RADIUS := 229
+# The same proportion on the macOS icon's 824 px body.
+MACOS_RADIUS := 184
 FAVICON_SIZES := 16 32 48 64 128 256
 
 .PHONY: all clean
-all: $(foreach b,$(BRANDS),$(b)/icon.png $(b)/icon-rounded.png $(b)/favicon.ico) rellm/emblem.png
+all: $(foreach b,$(BRANDS),$(b)/icon.png $(b)/icon-rounded.png $(b)/icon-macos.png $(b)/favicon.ico) rellm/emblem.png
 
 # The master: square, full bleed, 1024 px and opaque (the App Store rejects an icon with an alpha channel).
 %/icon.png: %/icon.svg
@@ -26,6 +28,13 @@ all: $(foreach b,$(BRANDS),$(b)/icon.png $(b)/icon-rounded.png $(b)/favicon.ico)
 	$(MAGICK) $< -alpha set \
 		\( -size 1024x1024 xc:none -fill white -draw "roundrectangle 0,0,1023,1023,$(ROUNDED_RADIUS),$(ROUNDED_RADIUS)" \) \
 		-compose DstIn -composite $(PNG_OPTS) PNG32:$@
+
+# The macOS flavor: macOS draws app icons as they are, with no rounding of its own and a margin around the shape, so
+# the artwork is scaled to Apple's 824 px body on the 1024 px canvas (macOS icon grid) with rounded corners.
+%/icon-macos.png: %/icon.png
+	$(MAGICK) $< -resize 824x824 -alpha set \
+		\( -size 824x824 xc:none -fill white -draw "roundrectangle 0,0,823,823,$(MACOS_RADIUS),$(MACOS_RADIUS)" \) \
+		-compose DstIn -composite -compose Over -background none -gravity center -extent 1024x1024 $(PNG_OPTS) PNG32:$@
 
 # Rellm's bare emblem (no backdrop, transparent): for READMEs, over light/dark themes, etc.
 rellm/emblem.png: rellm/emblem.svg
@@ -43,4 +52,4 @@ favicon_source = $(or $(FAVICON_SOURCE_$(1)),$(1)/icon.svg)
 	status=$$?; rm -rf $$tmpdir; exit $$status
 
 clean:
-	rm -f $(foreach b,$(BRANDS),$(b)/icon.png $(b)/icon-rounded.png $(b)/favicon.ico) rellm/emblem.png
+	rm -f $(foreach b,$(BRANDS),$(b)/icon.png $(b)/icon-rounded.png $(b)/icon-macos.png $(b)/favicon.ico) rellm/emblem.png
