@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
   <!-- Bull City Social (bullcity.social) icon. A bull for Durham, the Bull City, on the site's primary navy
-       (#004882), with the stars and the red and gold stripes of the flag-style logo the site used before.
+       (#004882), with Durham's seven stars and the red and gold stripes of the flag-style logo the site used before.
        Square and full bleed: icon-rounded.png and iOS round the corners. Rendered by docs/branding/Makefile. -->
   <defs>
     <radialGradient id="bg" cx="50%" cy="38%" r="75%">
@@ -12,10 +12,15 @@
     <path id="star" d="M0-34 9-11 34-11 14 4 21 28 0 14-21 28-14 4-34-11-9-11z"/>
   </defs>
   <rect width="1024" height="1024" fill="url(#bg)"/>
+  <!-- seven stars, for Durham -->
   <g fill="#fff" opacity=".92">
-    <use href="#star" transform="translate(288 168) scale(.6) rotate(-12)"/>
-    <use href="#star" transform="translate(512 120) scale(.72)"/>
-    <use href="#star" transform="translate(736 168) scale(.6) rotate(12)"/>
+    <use href="#star" transform="translate(230 246) scale(.6)"/>
+    <use href="#star" transform="translate(311 178) scale(.6)"/>
+    <use href="#star" transform="translate(407 135) scale(.6)"/>
+    <use href="#star" transform="translate(512 120) scale(.6)"/>
+    <use href="#star" transform="translate(617 135) scale(.6)"/>
+    <use href="#star" transform="translate(713 178) scale(.6)"/>
+    <use href="#star" transform="translate(794 246) scale(.6)"/>
   </g>
   <!-- horns: thick, sweeping up -->
   <path d="M346 470 C190 480 104 380 96 214 C168 308 248 330 340 318 C372 350 370 420 346 470 Z" fill="url(#horn)"/>
