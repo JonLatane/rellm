@@ -13,6 +13,7 @@ lazy_static! {
         elm_root_rellm_inbox_stream_js,
         elm_root_oauth_callback,
         elm_root_service_worker,
+        super::elm_username_or_custom_tab::elm_username_or_custom_tab,
     ];
 }
 
@@ -114,6 +115,18 @@ async fn elm_asset(relative: &Path) -> Result<NamedFile, Status> {
 
 #[cfg(test)]
 mod tests {
+    /// The catch-all (`/<_..>`, rank 20) that serves `/username`, `/~short`, custom tabs and `/auth/from/...` must be in
+    /// `ELM_PAGES`: nothing else registers it, and without it those direct links 404.
+    #[test]
+    fn the_spa_catch_all_is_registered() {
+        assert!(
+            super::ELM_PAGES.iter().any(|route| route.method == rocket::http::Method::Get
+                && route.uri.path() == "/<_..>"
+                && route.rank == 20),
+            "ELM_PAGES lacks the `/<_..>` catch-all (elm_username_or_custom_tab)"
+        );
+    }
+
     /// `index.html` loads its top-level scripts from `/x.js` -- a path only an
     /// `elm_root_*` route above serves (anything else gets the SPA's HTML, the script is refused, and the app dies at startup with a
     /// blank page). So every top-level script `index.html` references needs such a route, *registered* in `ELM_PAGES`.
