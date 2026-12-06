@@ -3,8 +3,6 @@ pub mod subdomain_web;
 pub mod rocket_state;
 pub use rocket_state::*;
 
-pub mod rellm_path;
-pub use rellm_path::*;
 
 // This module contains Rocket routes and handlers for the web interface.
 
@@ -14,25 +12,21 @@ pub mod headers;
 pub mod catchers;
 pub use catchers::*;
 
-pub mod flutter_web;
-pub use flutter_web::*;
-
 pub mod elm_web;
 pub use elm_web::*;
 
 pub mod custom_css;
 pub use custom_css::*;
 
-pub mod spa_web_path;
-pub use spa_web_path::*;
-pub mod spa_pages;
-pub use spa_pages::*;
-pub mod spa_file_or_username_or_custom_tab;
-pub mod spa_path;
+pub mod elm_preview;
+pub use elm_preview::*;
+pub mod elm_pages;
+pub use elm_pages::*;
+pub mod elm_username_or_custom_tab;
 pub mod federated_preview;
 pub mod short_url_preview;
-pub mod tamagui_web;
-pub use tamagui_web::*;
+pub mod legacy_frontends;
+pub use legacy_frontends::*;
 
 pub mod main_index;
 pub use main_index::*;

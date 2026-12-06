@@ -489,7 +489,6 @@ view :
     Shared.Model
     ->
         { time : SharedTime.Model
-        , basePath : String
         , viewingServerHost : String
         , maybeServer : Maybe RellmServer
         , maybeAccount : Maybe RellmAccount
@@ -564,7 +563,6 @@ openChevronClass collapsed =
 pinnedPostView :
     { r
         | time : SharedTime.Model
-        , basePath : String
         , viewingServerHost : String
         , maybeServer : Maybe RellmServer
         , maybeAccount : Maybe RellmAccount
@@ -616,7 +614,6 @@ pinnedPostView config model postId =
                     (div [ class "pinned-post-entry" ]
                         [ Posts.postDetail
                             config.time
-                            config.basePath
                             config.viewingServerHost
                             model.host
                             config.maybeServer
@@ -659,7 +656,6 @@ pinnedPostView config model postId =
 pinnedOccasionView :
     { r
         | time : SharedTime.Model
-        , basePath : String
         , viewingServerHost : String
         , maybeServer : Maybe RellmServer
         , maybeAccount : Maybe RellmAccount
@@ -691,7 +687,6 @@ pinnedOccasionView config model postId rawPost =
                 (div [ class "pinned-post-entry" ]
                     [ Events.eventCard
                         config.time
-                        config.basePath
                         config.viewingServerHost
                         model.host
                         config.maybeServer

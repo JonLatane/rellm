@@ -1,13 +1,12 @@
 # Rellm's Elm Frontend
 
-A new Rellm web frontend built in Elm, living alongside the existing React/Tamagui
-and Flutter clients. It's served at `/elm` by the Rust backend, and — once an admin
-picks "Elm" as a server's web UI (see below) — can be served at `/` too.
+Rellm's web frontend, built in Elm. It's the only one: it replaced the React/Tamagui
+and Flutter clients, which were removed. The Rust backend serves it at `/`;
+old `/elm/...` and `/tamagui/...` links redirect to the same path at `/`, and `/flutter/...` to `/`.
 
-The goal wasn't "port everything Tamagui does." It was to get a second, independent
-implementation of Rellm's auth model — accounts, servers, tokens, permissions — onto
-solid, boring, statically-typed ground, and see how far a much smaller surface area
-could go before it needed to reach for the same complexity the React app has.
+It was built to put Rellm's auth model — accounts, servers, tokens, permissions — on
+solid, boring, statically-typed ground, with a much smaller surface area than the React
+app it replaced.
 
 > 🌳  built with [elm-spa](https://elm-spa.dev)
 
@@ -28,7 +27,7 @@ real backend host behind a CDN (`GET /backend_host`), then try TLS/plaintext and
 
 **An Accounts Panel that looks like the servers it's showing.** Each server's card,
 badge, and buttons are tinted with that server's own primary/nav colors — computed
-with the same shading/luma math as the Tamagui app's theme hooks, ported byte-for-byte
+with the same shading/luma math as the retired Tamagui app's theme hooks, ported byte-for-byte
 (including one deliberately "buggy" color formula, kept faithful to the original
 rather than silently fixed). Since Elm's `Html.Attributes.style` can't set CSS custom
 properties, the per-server color classes are emitted as a real `<style>` tag instead
@@ -51,18 +50,8 @@ not just fresh logins — so permission changes made elsewhere (or on another de
 show up without the user doing anything.
 
 **Settings and Admin tabs on the Accounts Panel**, shown to anyone signed into an
-account with `ADMIN` on its server. Today they hold:
-- a Settings tab with a "tap a server chip to make it the main server" toggle, and
-- an Admin tab with a **Web UI switcher**: one collapsible panel per admin-capable signed-in account
-  (showing that account's username/avatar, since the change is authenticated
-  *as that account*, not "whichever one's active"), letting them flip which frontend
-  — Flutter, React, or Elm — the server hands out at `/`. Flutter's option is always
-  shown, always disabled, for parity with the other two without suggesting it's a
-  live choice. The same three-way switcher also shipped to the React app's
-  `server_details_screen.tsx` in this pass, and along the way surfaced that both
-  frontends' generated protobuf bindings for `WebUserInterface` predated the `ELM_SPA`
-  enum value — regenerating them was step zero for either UI to be able to offer
-  itself as an option.
+account with `ADMIN` on its server. Today they hold a Settings tab with a "tap a
+server chip to make it the main server" toggle, and an Admin tab.
 
 **A full-width, sticky, on-brand nav.** The top nav spans the page (unlike the
 narrower, centered body content below it), stays pinned via `position: sticky`
@@ -79,9 +68,7 @@ one recency-sorted feed, with each post's card tinted in *its own* server's
 colors (not the browsing server's) so a mixed feed still reads as "which
 server is this from" at a glance. The Post page (`/post/:id`, or
 `/post/:id@host` for a post that's from some other, federated server) will
-connect to that other server on the fly if it isn't already. Comments aren't
-implemented here yet — a full post links out to "View N comments from the
-React app" instead.
+connect to that other server on the fly if it isn't already.
 
 **Starring, without accounts.** `StarPost`/`UnstarPost` (see `rellm.proto`)
 are anonymous, friendly counters — the backend keeps no per-user record of who

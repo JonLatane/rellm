@@ -1,7 +1,7 @@
 //! Human-readable `MarketProduct` descriptions (e.g. "1.5GB storage for $1/mo", "100k tokens of
 //! Nano Banana Pro image generation for $2/mo", "Rellm hosting, 1GB DB + 5GB Object Storage for $15/mo",
 //! "1GB lifetime storage for $10,000") -- `market_product_summary`/`market_product_headline` are
-//! used by `web::spa_pages`'s `/market/product/<_>` preview (`og:description`), not exposed via
+//! used by `web::elm_pages`'s `/market/product/<_>` preview (`og:description`), not exposed via
 //! any RPC (a client can build the same string itself from the raw `MarketProduct` fields if it
 //! ever needs to; this only exists for the SSR preview, where there's no client-side rendering to
 //! lean on). `stripe_product_name` is this module's one function actually reachable from an RPC

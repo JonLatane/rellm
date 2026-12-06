@@ -5,8 +5,7 @@
 //! Facebook sync over, so every failure path here (bad address, network error, unparseable
 //! response) just returns `None` -- callers fall back to UTC:
 //! 1. Geocode the address via OpenStreetMap's public Nominatim API -- the same service the
-//!    Tamagui frontend's location picker already uses (`packages/app/hooks/use_nominatim.ts`),
-//!    just server-side here. Per Nominatim's usage policy
+//!    (since removed) Tamagui frontend's location picker used client-side, just server-side here. Per Nominatim's usage policy
 //!    (<https://operations.osmfoundation.org/policies/nominatim/>), requests must carry a
 //!    descriptive `User-Agent` and stay within ~1 req/s -- fine for this on-demand, per-sync-click
 //!    use, not for bulk geocoding.

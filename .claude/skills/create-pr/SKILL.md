@@ -9,7 +9,7 @@ Process for opening and driving a Rellm PR. Only create a PR when the user asks.
 - Work on the designated branch; commit with the session's attribution lines and push (`git push -u origin <branch>`).
 - Keep the branch current: when `main` has moved (the user says so, or before opening/updating a PR), `git fetch origin main` and **merge** it in (never rebase a pushed branch). Resolve conflicts keeping both sides' intent. After a PR has been merged, merge `main` into the branch (it picks up the squash cleanly) and carry on there; new work gets a new PR from it. Don't reset or force-push to tidy history.
 - Check work into a PR and keep that PR updated as you go (push each fix to it) rather than letting changes pile up unpushed or unreviewed.
-- Run what you can locally first: Elm `make build` / `make test` (needs Elm 0.19.3), `cargo test`, `make typecheck_tamagui`. Say so in the PR if something couldn't be run.
+- Run what you can locally first: Elm `make build` / `make test` (needs Elm 0.19.3), `cargo test`. Say so in the PR if something couldn't be run.
 - There is no PR template; write **Summary** (what + why/root cause) and **Test plan** (checklist) sections, ending with the attribution lines from the session reminder.
 
 ## 2. Open it

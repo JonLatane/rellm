@@ -21,8 +21,6 @@
     return /^\s*</.test(content);
   }
 
-  var basePath = /^\/elm(\/|$)/.test(window.location.pathname) ? "/elm" : "";
-
   // In-app profile route for an `@` mention, or null if it isn't one. Shapes (profile routes are
   // `/:username[@host]`, see `Components.Users.parseFederatedUserId`):
   //   @server.tld/user     Rellm server    -> /user@server.tld
@@ -37,7 +35,7 @@
   var LOCAL_USERNAME_RE = new RegExp("^[" + W + "-]+$", "u");
 
   function profilePath(username, host) {
-    return basePath + "/" + encodeURIComponent(username) + (host ? "@" + host : "");
+    return "/" + encodeURIComponent(username) + (host ? "@" + host : "");
   }
 
   function mentionHref(mention) {
@@ -99,7 +97,7 @@
     root.querySelectorAll("a.mention").forEach(function (a) {
       var m = /^https?:\/\/([^/]+)\/(?:@|users\/)([\w.-]+)\/?$/.exec(a.getAttribute("href") || "");
       if (m) {
-        a.setAttribute("href", basePath + "/" + m[2] + "@mastodon:" + m[1]);
+        a.setAttribute("href", "/" + m[2] + "@mastodon:" + m[1]);
         a.removeAttribute("target");
       }
     });

@@ -1032,7 +1032,7 @@ targetHeadingView shared model =
                     let
                         profileUrl : String
                         profileUrl =
-                            Users.usernameHref "" shared.accounts.mainFrontendHost host targetUser.username
+                            Users.usernameHref shared.accounts.mainFrontendHost host targetUser.username
                     in
                     div [ class "posts-page-heading" ]
                         [ h2 [] [ text (listingTypeHeading listingType) ]
@@ -1076,7 +1076,7 @@ federatedTargetHeadingView shared target =
 
         profileUrl : String
         profileUrl =
-            Users.usernameHref "" shared.accounts.mainFrontendHost info.userServerHost info.username
+            Users.usernameHref shared.accounts.mainFrontendHost info.userServerHost info.username
     in
     div [ class "posts-page-heading" ]
         [ h2 [] [ text info.heading ]
@@ -1177,7 +1177,7 @@ userCardView shared model ( host, listedUser ) =
                         maybeAccount =
                             RellmAccounts.enabledRellmAccountForServer shared.accounts.accounts host
                     in
-                    Users.userCard shared.basePath
+                    Users.userCard
                         shared.accounts.mainFrontendHost
                         server
                         maybeAccount
@@ -1209,7 +1209,7 @@ mastodonUserCard shared instanceHost account =
             account.username ++ "@" ++ instanceHost
     in
     a
-        [ href (Users.usernameHref shared.basePath shared.accounts.mainFrontendHost ("mastodon:" ++ instanceHost) account.username)
+        [ href (Users.usernameHref shared.accounts.mainFrontendHost ("mastodon:" ++ instanceHost) account.username)
         , class "user-card"
         ]
         [ Users.userCardAvatar handle account.avatarUrl
@@ -1225,7 +1225,7 @@ mastodonUserCard shared instanceHost account =
 blueskyUserCard : Shared.Model -> Bluesky.ActorProfile -> Html Msg
 blueskyUserCard shared profile =
     a
-        [ href (Users.usernameHref shared.basePath shared.accounts.mainFrontendHost ("bluesky:" ++ profile.handle) profile.handle)
+        [ href (Users.usernameHref shared.accounts.mainFrontendHost ("bluesky:" ++ profile.handle) profile.handle)
         , class "user-card"
         ]
         [ Users.userCardAvatar profile.handle profile.avatarUrl

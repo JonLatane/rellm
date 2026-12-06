@@ -418,7 +418,7 @@ rowView shared model subscription =
             div [ classes [ "market-fulfillment-row", openClosedClass expanded ] ]
                 [ div [ class "market-fulfillment-row-summary", onClick (RowToggled subscription.id) ]
                     [ span [ class "market-fulfillment-row-buyer" ]
-                        [ Authors.link shared.basePath model.host model.host maybeServer maybeAccount subscription.buyer ]
+                        [ Authors.link model.host model.host maybeServer maybeAccount subscription.buyer ]
                     , domainLinkView model.host details.domain
                     , contactEmailLinkView model.host details.contactEmail
                     , fulfillmentStatusBadge details.fulfillmentStatus

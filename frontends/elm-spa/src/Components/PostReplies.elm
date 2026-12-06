@@ -302,7 +302,6 @@ Post. `toMsg` wraps this module's own `Msg` into the caller's.
 -}
 view :
     { time : SharedTime.Model
-    , basePath : String
     , viewingServerHost : String
     , postServerHost : String
     , maybeServer : Maybe RellmServer
@@ -358,7 +357,6 @@ view config model =
 replyAnimationView :
     { r
         | time : SharedTime.Model
-        , basePath : String
         , viewingServerHost : String
         , postServerHost : String
         , maybeServer : Maybe RellmServer
@@ -415,7 +413,6 @@ replyAnimationView config model ( depth, animPost, flip ) =
         [ div pointerEventsAttr
             [ Posts.replyCard
                 config.time
-                config.basePath
                 config.viewingServerHost
                 config.postServerHost
                 config.maybeServer

@@ -20,11 +20,9 @@ ever stretches or crops it into a fixed box:
     (used by `Shared.StarredPanel`'s post rows, see
     `Components.MultiMediaRenderer.previewExtraSmall`).
 
-Mirrors the Tamagui app's `media_renderer.tsx`, minus its social embed
-providers (Twitter/Instagram/etc. -- those key off `Post.link`, not
-`MediaReference`, and are handled one level up by the Tamagui
-`PostMediaRenderer`; not ported here) and its `ReactPlayer` dependency for
-video -- a plain HTML5 `<video>` covers the same MIME types Rellm
+Social embed providers (Twitter/Instagram/etc.) key off `Post.link`, not
+`MediaReference`, and are handled one level up (see `SocialMediaEmbed`); video
+uses no player library -- a plain HTML5 `<video>` covers the same MIME types Rellm
 actually serves media as (plus Bluesky's HLS playlists, which `public/index.html`
 hands to hls.js). Playback controls come from `<rellm-video>`, the custom element
 every video is wrapped in (see `public/rellm-video.js`): the same bottom bar -- play/pause,

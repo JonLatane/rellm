@@ -71,7 +71,7 @@ message ServerConfiguration {
 
   // If set, enables External CDN support for the server. This means that the
   // non-secure HTTP server (on port 80) will *not* redirect to the secure server,
-  // and instead serve up Tamagui Web/Flutter clients directly. This allows you
+  // and instead serve up the web client directly. This allows you
   // to point Cloudflare's "CNAME HTTPS Proxy" feature at your Rellm server to serve
   // up HTML/CS/JS and Media files with caching from Cloudflare's CDN.
   // See ExternalCDNConfig for more details on securing this setup.
@@ -469,7 +469,7 @@ enum ClusterResource {
 
 // Useful for setting your Rellm instance up to run underneath a CDN.
 // By default, the web client uses `window.location.hostname` to determine the backend server.
-// If set, the web client will use this value instead. NOTE: Only applies to Tamagui web client for now.
+// If set, the web client will use this value instead.
 message ExternalCDNConfig {
   // The domain where the frontend is hosted. For example, jonline.io. Typically
   // your CDN (like Cloudflare) should own the DNS for this domain.
@@ -828,8 +828,9 @@ message ServerInfo {
   optional string privacy_policy = 4;
   // Multi-size logo data for the server.
   optional ServerLogo logo = 5;
-  // The web UI to use (React/Tamagui (default) vs. Flutter Web)
-  optional WebUserInterface web_user_interface = 6;
+  // The web UI to use. Deprecated: the Elm SPA is the only web UI, so this no longer has any effect -- stored
+  // values (including the retired `REACT_TAMAGUI` and `FLUTTER_WEB`) are ignored.
+  optional WebUserInterface web_user_interface = 6 [deprecated = true];
   // The color scheme for the server.
   optional ServerColors colors = 7;
   // The media policy for the server. Will be displayed during account creation
@@ -854,24 +855,24 @@ message ServerLogo {
   optional string wideMediaIdDark = 4;
 }
 
-// Offers a choice of web UIs. Generally though, React/Tamagui is
-// a century ahead of Flutter Web, so it's the default.
+// Formerly offered a choice of web UIs. Deprecated along with `ServerInfo.web_user_interface`: the Elm SPA is the only
+// web UI Rellm servers have, and serves every path, so no value of this enum changes anything anymore. (The
+// React/Tamagui and Flutter Web apps were removed; the server redirects `/tamagui/...` and `/flutter/...` to Elm.)
 enum WebUserInterface {
-  // Uses Flutter Web. Loaded from /app.
-  FLUTTER_WEB = 0;
-  // Uses Handlebars templates. Deprecated; will revert to Tamagui UI if chosen.
+  // Flutter Web, loaded from /app. Removed; ignored.
+  FLUTTER_WEB = 0 [deprecated = true];
+  // Handlebars templates. Removed long ago; ignored.
   HANDLEBARS_TEMPLATES = 1 [deprecated = true];
-  // React UI using Tamagui (a React Native UI library).
-  REACT_TAMAGUI = 2;
-  // Uses the Elm SPA client. Loaded from /elm.
+  // React UI using Tamagui (a React Native UI library). Removed; ignored.
+  REACT_TAMAGUI = 2 [deprecated = true];
+  // The Elm SPA client. Loaded from /. The only web UI.
   ELM_SPA = 3;
 }
 
 // Custom CSS for a Rellm server's Elm SPA, plus the appearance settings that go with it. Stored alongside the
 // [`ServerConfiguration`](#rellm-ServerConfiguration) (so it is versioned the same way, with each
 // [`ConfigureServer`](#grpc-api-ConfigureServer) or [`ConfigureCustomCSS`](#grpc-api-ConfigureCustomCSS) creating a
-// new configuration version) and served to browsers as a stylesheet at `/custom_css.css` (`/elm/custom_css.css` when
-// the Elm SPA is served under `/elm`).
+// new configuration version) and served to browsers as a stylesheet at `/custom_css.css`.
 //
 // The stylesheet always starts with a `:root` block defining CSS variables for custom CSS to use: `--primary-color`
 // and `--nav-color` (the server's configured `ServerColors.primary` and `ServerColors.navigation`, as `#rrggbb`),

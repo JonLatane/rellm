@@ -433,8 +433,8 @@ view shared model =
                 , profileActionsView shared model profile
                 , div [ class "profile-counts" ]
                     [ profileCountView Nothing "Posts" profile.postsCount
-                    , profileCountView (Just (Users.followersHref "" shared.accounts.mainFrontendHost ("bluesky:" ++ profile.handle) profile.handle)) "Followers" profile.followersCount
-                    , profileCountView (Just (Users.followingHref "" shared.accounts.mainFrontendHost ("bluesky:" ++ profile.handle) profile.handle)) "Following" profile.followsCount
+                    , profileCountView (Just (Users.followersHref shared.accounts.mainFrontendHost ("bluesky:" ++ profile.handle) profile.handle)) "Followers" profile.followersCount
+                    , profileCountView (Just (Users.followingHref shared.accounts.mainFrontendHost ("bluesky:" ++ profile.handle) profile.handle)) "Following" profile.followsCount
                     ]
                 , case profile.description of
                     Just description ->

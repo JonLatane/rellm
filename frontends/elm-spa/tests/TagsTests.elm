@@ -29,7 +29,7 @@ tag name moderation =
 
 rendered : List Tag -> Query.Single msg
 rendered tags =
-    div [] (Authors.tagged "" "rellm.org" "rellm.org" Nothing Nothing (List.map wrapTag tags))
+    div [] (Authors.tagged "rellm.org" "rellm.org" Nothing Nothing (List.map wrapTag tags))
         |> Query.fromHtml
 
 
@@ -44,7 +44,7 @@ suite =
         [ describe "Authors.tagged"
             [ test "renders nothing when nobody is tagged" <|
                 \_ ->
-                    Authors.tagged "" "rellm.org" "rellm.org" Nothing Nothing []
+                    Authors.tagged "rellm.org" "rellm.org" Nothing Nothing []
                         |> Expect.equal []
             , test "lists approved tags after a \"with\"" <|
                 \_ ->

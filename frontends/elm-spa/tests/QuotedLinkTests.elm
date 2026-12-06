@@ -105,7 +105,6 @@ accounts =
 config : QuoteLinks.Model -> QuotedLink.Config Msg
 config quotes =
     { time = { browserTimeZone = { zone = Time.utc, name = "UTC", abbreviation = "UTC", uses24Hour = True }, now = Time.millisToPosix 0 }
-    , basePath = ""
     , accounts = accounts
     , quotes = quotes
     , mediaPlayState = MediaRenderer.init
@@ -210,7 +209,7 @@ quotedWithMedia =
 
 quoteCard : Maybe (Post -> String -> Msg) -> Maybe RellmServer -> String -> Post -> Query.Single Msg
 quoteCard maybeOnMediaClicked maybeServer postServerHost post =
-    Query.fromHtml (div [] [ Posts.quotedPostCard timeModel "" "rellm.org" postServerHost maybeServer Nothing MediaRenderer.init (\_ -> PlayMedia) maybeOnMediaClicked post ])
+    Query.fromHtml (div [] [ Posts.quotedPostCard timeModel "rellm.org" postServerHost maybeServer Nothing MediaRenderer.init (\_ -> PlayMedia) maybeOnMediaClicked post ])
 
 
 
@@ -487,7 +486,7 @@ suite =
             , test "on a post's own page (a click handler is given) the media is the usual clickable preview" <|
                 \_ ->
                     Query.fromHtml
-                        (div [] [ Posts.quotedPostCard timeModel "" "rellm.org" "bluesky:" Nothing Nothing MediaRenderer.init (\_ -> PlayMedia) (Just (\_ _ -> NoOp)) quotedWithMedia ])
+                        (div [] [ Posts.quotedPostCard timeModel "rellm.org" "bluesky:" Nothing Nothing MediaRenderer.init (\_ -> PlayMedia) (Just (\_ _ -> NoOp)) quotedWithMedia ])
                         |> lacks [ Selector.class "post-card-quote-media", Selector.class "post-card-quote-media-note" ]
             , test "a quote with no media shows neither" <|
                 \_ ->

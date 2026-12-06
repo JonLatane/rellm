@@ -2,7 +2,7 @@ syntax = "proto3";
 
 // Rellm's *internal* services: how a Rellm server talks to the infrastructure services that run next
 // to it in a cluster. These are not part of the public API (`protos/`), so they are not in the
-// generated docs or the Elm/Tamagui/Flutter clients, and nothing outside a deployment should reach
+// generated docs or the Elm client, and nothing outside a deployment should reach
 // them. Both services authenticate callers with a shared secret in the `x-rellm-internal-secret` gRPC
 // metadata header, and neither should be exposed beyond the cluster network.
 package rellm_internal;
