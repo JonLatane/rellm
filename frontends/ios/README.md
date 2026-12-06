@@ -47,7 +47,9 @@ sign-in) gets a sheet, so the sign-in can report back.
 
 **Downloads**: a download from the server's own site (the web app's media Download links -- `<a download>`, or a
 response served as an attachment, like `/media/<id>?download=true`) is saved to a temporary file and offered in the share
-sheet (Save to Files, AirDrop, another app, ...); the file is deleted when the sheet closes. `DownloadController`.
+sheet (Save to Files, AirDrop, another app, ...); the file is deleted when the sheet closes. One that finishes after the person has switched tabs is offered from the
+frontmost window, and one that finishes while the app is in the background waits until it is active again.
+`DownloadController`.
 
 ## Layout
 
