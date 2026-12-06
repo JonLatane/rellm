@@ -22,10 +22,9 @@ treat all-but-the-first as thumbnails. Only `view` (the full, non-preview
 rendering used by `Components.Posts.postDetail`) honors the layout choice --
 `preview`/`previewExtraSmall` (`Components.PostCard`'s compact cards,
 `Shared.StarredPanel`'s rows) always use the standard strip regardless, since
-a card's fixed-height layout has no room for a tall image gallery. Mirrors
-the Tamagui app's `post_media_renderer.tsx`, minus its embed-link
-(Twitter/Instagram/etc., which key off `Post.link` rather than `Post.media`)
-handling.
+a card's fixed-height layout has no room for a tall image gallery. Embed links
+(Twitter/Instagram/etc.) key off `Post.link` rather than `Post.media`, so
+they're handled elsewhere.
 
 `playState`/`onPlayClicked` are `Components.MediaRenderer`'s own click-to-play state/action,
 threaded straight through -- see its module doc (`playState` is read internally by

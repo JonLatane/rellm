@@ -331,8 +331,8 @@ decideCmd accountsPanelModel feed id tag moderation =
 
 {-| The tab's body: one section per signed-in account.
 -}
-view : String -> String -> AccountsPanel.Model -> Model -> Html Msg
-view basePath viewingServerHost accountsPanelModel model =
+view : String -> AccountsPanel.Model -> Model -> Html Msg
+view viewingServerHost accountsPanelModel model =
     let
         feeds : List ( String, Feed )
         feeds =
@@ -350,12 +350,12 @@ view basePath viewingServerHost accountsPanelModel model =
                 Nothing ->
                     []
             )
-                ++ List.map (feedView basePath viewingServerHost accountsPanelModel model (List.length feeds > 1)) feeds
+                ++ List.map (feedView viewingServerHost accountsPanelModel model (List.length feeds > 1)) feeds
         )
 
 
-feedView : String -> String -> AccountsPanel.Model -> Model -> Bool -> ( String, Feed ) -> Html Msg
-feedView basePath viewingServerHost accountsPanelModel model showHeading ( id, feed ) =
+feedView : String -> AccountsPanel.Model -> Model -> Bool -> ( String, Feed ) -> Html Msg
+feedView viewingServerHost accountsPanelModel model showHeading ( id, feed ) =
     div [ classes [ "tag-approvals-feed", hostnameToCSSClass feed.host ] ]
         [ if showHeading then
             div [ class "tag-approvals-feed-heading" ] [ text (feed.account.username ++ " on " ++ feed.host) ]
@@ -377,7 +377,7 @@ feedView basePath viewingServerHost accountsPanelModel model showHeading ( id, f
                         RellmServers.rellmServerForHost accountsPanelModel.servers feed.host
                 in
                 div [ class "tag-approvals-list" ]
-                    (List.map (tagView basePath viewingServerHost model maybeServer feed.account id) tags)
+                    (List.map (tagView viewingServerHost model maybeServer feed.account id) tags)
         ]
 
 
@@ -405,8 +405,8 @@ friendSettingView id feed =
         ]
 
 
-tagView : String -> String -> Model -> Maybe RellmServers.RellmServer -> RellmAccount -> String -> Tag -> Html Msg
-tagView basePath viewingServerHost model maybeServer account id tag =
+tagView : String -> Model -> Maybe RellmServers.RellmServer -> RellmAccount -> String -> Tag -> Html Msg
+tagView viewingServerHost model maybeServer account id tag =
     let
         deciding : Bool
         deciding =
@@ -430,14 +430,14 @@ tagView basePath viewingServerHost model maybeServer account id tag =
         [ div [ class "tag-approvals-tag-main" ]
             [ case maybePost of
                 Just post ->
-                    a [ class "tag-approvals-post-link", href (Posts.postHref basePath viewingServerHost account.server post) ]
+                    a [ class "tag-approvals-post-link", href (Posts.postHref viewingServerHost account.server post) ]
                         [ text (Posts.postTitleText post) ]
 
                 Nothing ->
                     span [ class "tag-approvals-post-link" ] [ text "A post you can't see" ]
             , div [ class "tag-approvals-tag-meta" ]
                 [ text "Tagged by "
-                , Authors.link basePath viewingServerHost account.server maybeServer (Just account) tag.taggedBy
+                , Authors.link viewingServerHost account.server maybeServer (Just account) tag.taggedBy
                 , span [ class "tag-approvals-status" ] [ text (" · " ++ statusText tag.moderation) ]
                 ]
             ]

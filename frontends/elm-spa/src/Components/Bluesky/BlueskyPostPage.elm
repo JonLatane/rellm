@@ -311,7 +311,6 @@ view shared model =
 threadConfig : Shared.Model -> FederatedThread.Config Msg
 threadConfig shared =
     { time = shared.time
-    , basePath = shared.basePath
     , viewingServerHost = shared.accounts.mainFrontendHost
     , postServerHost = starHost
     , mediaPlayState = shared.mediaRenderer
@@ -366,7 +365,7 @@ federatedPostView shared sensitiveMediaRevealed sensitive post =
     div []
         [ div [ class "post-detail" ]
             [ div [ class "federated-service-label" ] [ text "⇄ Bluesky" ]
-            , div [ class "post-reply-meta" ] [ Authors.link "" "" starHost Nothing Nothing post.author ]
+            , div [ class "post-reply-meta" ] [ Authors.link "" starHost Nothing Nothing post.author ]
             , Markdown.view [ class "post-detail-content" ] (Maybe.withDefault "" post.content)
             , if gated then
                 button
@@ -385,7 +384,7 @@ federatedPostView shared sensitiveMediaRevealed sensitive post =
                 QuotedLink.embedFromContent shared.userPreferences post
             , case post.quotedPost of
                 Just quoted ->
-                    Posts.quotedPostCard shared.time shared.basePath shared.accounts.mainFrontendHost starHost Nothing Nothing shared.mediaRenderer MediaPlayClicked (Just ThreadMediaClicked) (unwrapPost quoted)
+                    Posts.quotedPostCard shared.time shared.accounts.mainFrontendHost starHost Nothing Nothing shared.mediaRenderer MediaPlayClicked (Just ThreadMediaClicked) (unwrapPost quoted)
 
                 Nothing ->
                     text ""

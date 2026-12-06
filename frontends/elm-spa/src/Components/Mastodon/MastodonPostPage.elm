@@ -273,7 +273,6 @@ view shared model =
 threadConfig : Shared.Model -> String -> FederatedThread.Config Msg
 threadConfig shared instanceHost =
     { time = shared.time
-    , basePath = shared.basePath
     , viewingServerHost = shared.accounts.mainFrontendHost
     , postServerHost = starHost instanceHost
     , mediaPlayState = shared.mediaRenderer
@@ -321,7 +320,7 @@ federatedPostView shared instanceHost sensitiveMediaRevealed sensitive post =
     div []
         [ div [ class "post-detail" ]
             [ div [ class "federated-service-label" ] [ text "⇄ Mastodon" ]
-            , div [ class "post-reply-meta" ] [ Authors.link "" "" host Nothing Nothing post.author ]
+            , div [ class "post-reply-meta" ] [ Authors.link "" host Nothing Nothing post.author ]
             , Markdown.view [ class "post-detail-content" ] (Maybe.withDefault "" post.content)
             , if sensitive && not sensitiveMediaRevealed && not (List.isEmpty post.media) then
                 button
@@ -335,7 +334,7 @@ federatedPostView shared instanceHost sensitiveMediaRevealed sensitive post =
 
             , case post.quotedPost of
                 Just quoted ->
-                    Posts.quotedPostCard shared.time shared.basePath shared.accounts.mainFrontendHost host Nothing Nothing shared.mediaRenderer MediaPlayClicked (Just ThreadMediaClicked) (unwrapPost quoted)
+                    Posts.quotedPostCard shared.time shared.accounts.mainFrontendHost host Nothing Nothing shared.mediaRenderer MediaPlayClicked (Just ThreadMediaClicked) (unwrapPost quoted)
 
                 Nothing ->
                     text ""

@@ -70,30 +70,9 @@ jobs:
           protos/check_protoc_version.sh
       # - name: Install Graphviz
       #   run: sudo apt-get update && sudo apt-get install -y graphviz
-      # - uses: subosito/flutter-action@v2
       - uses: actions/setup-node@v7
         with:
           node-version: 22.x
-
-      - run: npm install --global yarn
-
-      - name: Get yarn cache directory path
-        working-directory: frontends/tamagui
-        id: yarn-cache-dir-path
-        run: 'echo "dir=$(yarn config get cacheFolder)" >> $GITHUB_OUTPUT'
-
-      - uses: actions/cache@v6
-        # id: yarn-cache
-        with:
-          path: ${{ steps.yarn-cache-dir-path.outputs.dir }}
-          key: rellm-consistency-test-${{ runner.os }}-${{ hashFiles('**/yarn.lock') }}
-          restore-keys: |
-            rellm-consistency-test-${{ runner.os }}-${{ hashFiles('**/yarn.lock') }}
-
-      - working-directory: frontends/tamagui
-        run: yarn install
-      - working-directory: frontends/tamagui
-        run: yarn version:install
 
       - name: Build Markdown & HTML docs
         # run: make documentation html_docs
@@ -110,21 +89,7 @@ jobs:
       #   run: make graphs
 
       - name: Install protoc-gen-elm
-        run: yarn global add protoc-gen-elm
-
-      - name: Install FVM
-        run: |
-          curl -fsSL https://fvm.app/install.sh | bash
-          echo "$HOME/fvm/bin" >> $GITHUB_PATH
-
-      - name: Cache pinned Flutter SDK (FVM)
-        uses: actions/cache@v6
-        with:
-          path: ~/fvm/versions
-          key: fvm-flutter-${{ hashFiles('frontends/flutter/.fvmrc') }}
-
-      - working-directory: frontends/flutter
-        run: fvm install
+        run: npm install --global protoc-gen-elm
 
       - name: Build Protos
         run: make protos
@@ -143,121 +108,6 @@ jobs:
       - uses: actions/checkout@v7
       # No cluster needed: the tests run the deploys/ Makefiles and scripts against stub kubectl/tmux.
       - run: make -C deploys test
-
-  build_flutter_ui:
-    name: Build Flutter Web UI
-    runs-on: ubuntu-26.04
-
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Extract Versioning Data
-        id: vars
-        run: |-
-          echo "be_version=$(cat backend/Cargo.toml | grep 'version =' | sed -n 1p | awk '{print $3;}' | sed 's/"//g')" >> $GITHUB_OUTPUT
-          echo "dated_sha_short=$(TZ=UTC0 git show -s --format=%cd --date=format-local:%Y%m%d%H%M%S HEAD)-$(git rev-parse --short=7 HEAD)" >> $GITHUB_OUTPUT
-      - name: Store Versioning Data for release ${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}
-        run: echo ${{ steps.vars.outputs.dated_sha_short }} > deploys/docker/continuous_delivery_hash
-
-      # frontends/flutter is frozen and pinned via FVM (see frontends/flutter/.fvmrc
-      # and frontends/flutter/README.md) rather than tracking the `stable` channel,
-      # so it's set up here instead of via subosito/flutter-action.
-      - name: Install FVM
-        run: |
-          curl -fsSL https://fvm.app/install.sh | bash
-          echo "$HOME/fvm/bin" >> $GITHUB_PATH
-
-      - name: Cache pinned Flutter SDK (FVM)
-        uses: actions/cache@v6
-        with:
-          path: ~/fvm/versions
-          key: fvm-flutter-${{ hashFiles('frontends/flutter/.fvmrc') }}
-
-      - working-directory: frontends/flutter
-        run: fvm install
-
-      - name: Build Flutter Web UI
-        run: make -C frontends/flutter build_web
-
-      - name: Upload Flutter web build
-        uses: actions/upload-artifact@v7
-        with:
-          name: flutter-web-build
-          path: frontends/flutter/build/web
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 1
-
-  build_tamagui_ui:
-    name: Build Tamagui Web UI
-    runs-on: ubuntu-26.04
-
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Extract Versioning Data
-        id: vars
-        run: |-
-          echo "be_version=$(cat backend/Cargo.toml | grep 'version =' | sed -n 1p | awk '{print $3;}' | sed 's/"//g')" >> $GITHUB_OUTPUT
-          echo "dated_sha_short=$(TZ=UTC0 git show -s --format=%cd --date=format-local:%Y%m%d%H%M%S HEAD)-$(git rev-parse --short=7 HEAD)" >> $GITHUB_OUTPUT
-      - name: Store Versioning Data for release ${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}
-        run: echo ${{ steps.vars.outputs.dated_sha_short }} > deploys/docker/continuous_delivery_hash
-
-      - name: Cache Tamagui web build output
-        uses: actions/cache@v6
-        id: tamagui-build-cache
-        with:
-          path: |
-            frontends/tamagui/apps/next/out
-            frontends/tamagui/apps/next/out-tamagui
-          key: tamagui-web-build-${{ runner.os }}-${{ hashFiles('frontends/tamagui/**', 'protos/**') }}
-
-      - uses: actions/setup-node@v7
-        if: steps.tamagui-build-cache.outputs.cache-hit != 'true'
-        with:
-          node-version: 22.x
-
-      - run: npm install --global yarn
-        if: steps.tamagui-build-cache.outputs.cache-hit != 'true'
-
-      - name: Get yarn cache directory path
-        if: steps.tamagui-build-cache.outputs.cache-hit != 'true'
-        working-directory: frontends/tamagui
-        id: yarn-cache-dir-path
-        run: 'echo "dir=$(yarn config get cacheFolder)" >> $GITHUB_OUTPUT'
-
-      - uses: actions/cache@v6
-        if: steps.tamagui-build-cache.outputs.cache-hit != 'true'
-        # id: yarn-cache
-        with:
-          path: ${{ steps.yarn-cache-dir-path.outputs.dir }}
-          key: rellm-tamagui-build-${{ runner.os }}-${{ hashFiles('**/yarn.lock') }}
-          restore-keys: |
-            rellm-tamagui-build-${{ runner.os }}-${{ hashFiles('**/yarn.lock') }}
-
-      - working-directory: frontends/tamagui
-        if: steps.tamagui-build-cache.outputs.cache-hit != 'true'
-        run: yarn install
-      - working-directory: frontends/tamagui
-        if: steps.tamagui-build-cache.outputs.cache-hit != 'true'
-        run: yarn version:install
-      - working-directory: frontends/tamagui
-        if: steps.tamagui-build-cache.outputs.cache-hit != 'true'
-        run: yarn tsc
-      - working-directory: frontends/tamagui
-        if: steps.tamagui-build-cache.outputs.cache-hit != 'true'
-        run: yarn web:prod:build
-
-      - name: Upload tamagui-web-build
-        uses: actions/upload-artifact@v7
-        with:
-          name: tamagui-web-build
-          path: |
-            frontends/tamagui/apps/next/out
-            frontends/tamagui/apps/next/out-tamagui
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 1
 
   build_elm_ui:
     name: Test & Build Elm SPA Web UI
@@ -660,84 +510,6 @@ jobs:
       # No separate `cargo build` here: the release jobs above already compile every binary, and a
       # debug build of the same code cost ~2.5 minutes (a third full compile of the rellm crate).
 
-  test_tamagui_ui:
-    name: Test Tamagui Web UI
-    runs-on: ubuntu-26.04
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Cache Tamagui test result
-        uses: actions/cache@v6
-        id: tamagui-test-cache
-        with:
-          path: frontends/tamagui/.test-passed
-          key: tamagui-web-test-${{ runner.os }}-${{ hashFiles('frontends/tamagui/**', 'protos/**') }}
-
-      - uses: actions/setup-node@v7
-        if: steps.tamagui-test-cache.outputs.cache-hit != 'true'
-        with:
-          node-version: 22.x
-      - run: npm install --global yarn
-        if: steps.tamagui-test-cache.outputs.cache-hit != 'true'
-
-      - name: Get yarn cache directory path
-        if: steps.tamagui-test-cache.outputs.cache-hit != 'true'
-        working-directory: frontends/tamagui
-        id: yarn-cache-dir-path
-        run: 'echo "dir=$(yarn config get cacheFolder)" >> $GITHUB_OUTPUT'
-
-      - uses: actions/cache@v6
-        if: steps.tamagui-test-cache.outputs.cache-hit != 'true'
-        # id: yarn-cache
-        with:
-          path: ${{ steps.yarn-cache-dir-path.outputs.dir }}
-          key: rellm-tamagui-test-${{ runner.os }}-${{ hashFiles('**/yarn.lock') }}
-          restore-keys: |
-            rellm-tamagui-test-${{ runner.os }}-${{ hashFiles('**/yarn.lock') }}
-
-      - working-directory: frontends/tamagui
-        if: steps.tamagui-test-cache.outputs.cache-hit != 'true'
-        run: yarn install
-      - working-directory: frontends/tamagui
-        if: steps.tamagui-test-cache.outputs.cache-hit != 'true'
-        run: yarn version:install
-      - working-directory: frontends/tamagui
-        if: steps.tamagui-test-cache.outputs.cache-hit != 'true'
-        run: yarn build
-      - working-directory: frontends/tamagui
-        if: steps.tamagui-test-cache.outputs.cache-hit != 'true'
-        run: yarn tsc
-      - working-directory: frontends/tamagui
-        if: steps.tamagui-test-cache.outputs.cache-hit != 'true'
-        run: yarn test
-
-      - name: Mark Tamagui tests passed
-        if: steps.tamagui-test-cache.outputs.cache-hit != 'true'
-        run: touch frontends/tamagui/.test-passed
-
-  test_flutter_ui:
-    name: Test Flutter Web UI
-    runs-on: ubuntu-26.04
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Install FVM
-        run: |
-          curl -fsSL https://fvm.app/install.sh | bash
-          echo "$HOME/fvm/bin" >> $GITHUB_PATH
-
-      - name: Cache pinned Flutter SDK (FVM)
-        uses: actions/cache@v6
-        with:
-          path: ~/fvm/versions
-          key: fvm-flutter-${{ hashFiles('frontends/flutter/.fvmrc') }}
-
-      - working-directory: frontends/flutter
-        run: fvm install
-
-      - name: Test Flutter Web UI
-        run: make -C frontends/flutter test
-
   # Full-stack end-to-end test (e2e/README.md): two real servers, each with its own Postgres database and Silo bucket,
   # plus the real Elm SPA in headless Chromium. Runs the *same release binary and Elm build that get deployed* (the
   # artifacts of build_rust_binaries / build_elm_ui), so it adds no compile time and runs alongside the other test jobs.
@@ -1015,8 +787,6 @@ jobs:
     if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/experiments/elm-spa'
     runs-on: ubuntu-26.04
     needs:
-      - build_flutter_ui
-      - build_tamagui_ui
       - build_elm_ui
       - build_rust_binaries
       - test_consistency
@@ -1032,17 +802,6 @@ jobs:
       - name: Store Versioning Data for release ${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}
         run: echo ${{ steps.vars.outputs.dated_sha_short }} > deploys/docker/continuous_delivery_hash
 
-      - name: Download Flutter web build
-        uses: actions/download-artifact@v7
-        with:
-          name: flutter-web-build
-          path: frontends/flutter/build/web
-      - name: Download tamagui-web-build
-        uses: actions/download-artifact@v7
-        with:
-          name: tamagui-web-build
-          # The artifact holds `out` and `out-tamagui`, rooted at their common parent.
-          path: frontends/tamagui/apps/next
       - name: Download elm-web-build
         uses: actions/download-artifact@v7
         with:
@@ -1236,8 +995,6 @@ jobs:
       - test_e2e
       - test_deploys
       - test_rust_binaries
-      - test_flutter_ui
-      - test_tamagui_ui
       - push_server
     runs-on: ubuntu-26.04
 
@@ -1337,8 +1094,6 @@ jobs:
       - test_rust_binaries
       - test_e2e
       - e2e_videos # the release links the videos it records (the best-effort Jonline.io legs finish "successfully" even when they fail)
-      - test_flutter_ui
-      - test_tamagui_ui
     steps:
       - uses: actions/checkout@v7
         with:
@@ -1502,8 +1257,6 @@ jobs:
     needs:
       - create_github_release
       - build_rust_binaries_macos
-      - build_flutter_ui
-      - build_tamagui_ui
       - build_elm_ui
       - test_consistency
 
@@ -1521,22 +1274,11 @@ jobs:
       - name: Store Versioning Data for release ${{ steps.vars.outputs.full_version }}
         run: echo ${{ steps.vars.outputs.dated_sha_short }} > deploys/docker/continuous_delivery_hash
 
-      - name: Download tamagui-web-build
-        uses: actions/download-artifact@v7
-        with:
-          name: tamagui-web-build
-          # The artifact holds `out` and `out-tamagui`, rooted at their common parent.
-          path: frontends/tamagui/apps/next
       - name: Download elm-web-build
         uses: actions/download-artifact@v7
         with:
           name: elm-web-build
           path: frontends/elm-spa/public
-      - name: Download Flutter web build
-        uses: actions/download-artifact@v7
-        with:
-          name: flutter-web-build
-          path: frontends/flutter/build/web
       - name: Download rust-macos-arm64-binaries
         uses: actions/download-artifact@v7
         with:
@@ -1575,13 +1317,10 @@ jobs:
           # cd's into this package dir before exec'ing the server, so those
           # assets need to live under an "opt/" subdir here too, not the
           # package root.
-          mkdir -p "$PKG/opt/docs" "$PKG/opt/tamagui_web" "$PKG/opt/tamagui_web_tamagui" "$PKG/opt/elm_web" "$PKG/opt/flutter_web" "$PKG/opt/deploys"
+          mkdir -p "$PKG/opt/docs" "$PKG/opt/elm_web" "$PKG/opt/deploys"
           cp deploys/docker/continuous_delivery_hash "$PKG/opt/continuous_delivery_hash"
           cp docs/protocol.html "$PKG/opt/docs/protocol.html"
-          cp -R frontends/tamagui/apps/next/out/. "$PKG/opt/tamagui_web/"
-          cp -R frontends/tamagui/apps/next/out-tamagui/. "$PKG/opt/tamagui_web_tamagui/"
           cp -R frontends/elm-spa/public/. "$PKG/opt/elm_web/"
-          cp -R frontends/flutter/build/web/. "$PKG/opt/flutter_web/"
 
           # Bundled so `rellm deploy <targets...>` (docs/rellm_homebrew.sh) can run these
           # Makefile targets against your own K8s cluster -- see deploys/distributables.sh.
@@ -1702,8 +1441,6 @@ jobs:
       - create_github_release
       - build_rust_binaries_linux_amd64_static
       - build_rust_binaries_linux_arm64_static
-      - build_flutter_ui
-      - build_tamagui_ui
       - build_elm_ui
       - test_consistency
 
@@ -1721,22 +1458,11 @@ jobs:
       - name: Store Versioning Data for release ${{ steps.vars.outputs.full_version }}
         run: echo ${{ steps.vars.outputs.dated_sha_short }} > deploys/docker/continuous_delivery_hash
 
-      - name: Download tamagui-web-build
-        uses: actions/download-artifact@v7
-        with:
-          name: tamagui-web-build
-          # The artifact holds `out` and `out-tamagui`, rooted at their common parent.
-          path: frontends/tamagui/apps/next
       - name: Download elm-web-build
         uses: actions/download-artifact@v7
         with:
           name: elm-web-build
           path: frontends/elm-spa/public
-      - name: Download Flutter web build
-        uses: actions/download-artifact@v7
-        with:
-          name: flutter-web-build
-          path: frontends/flutter/build/web
 
       # Both cached builds were saved from the same "backend/target/release"
       # path, so they're restored one at a time and moved aside immediately --
@@ -1798,13 +1524,10 @@ jobs:
           # cd's into this package dir before exec'ing the server, so those
           # assets need to live under an "opt/" subdir here too, not the
           # package root.
-          mkdir -p "$PKG/opt/docs" "$PKG/opt/tamagui_web" "$PKG/opt/tamagui_web_tamagui" "$PKG/opt/elm_web" "$PKG/opt/flutter_web" "$PKG/opt/deploys"
+          mkdir -p "$PKG/opt/docs" "$PKG/opt/elm_web" "$PKG/opt/deploys"
           cp deploys/docker/continuous_delivery_hash "$PKG/opt/continuous_delivery_hash"
           cp docs/protocol.html "$PKG/opt/docs/protocol.html"
-          cp -R frontends/tamagui/apps/next/out/. "$PKG/opt/tamagui_web/"
-          cp -R frontends/tamagui/apps/next/out-tamagui/. "$PKG/opt/tamagui_web_tamagui/"
           cp -R frontends/elm-spa/public/. "$PKG/opt/elm_web/"
-          cp -R frontends/flutter/build/web/. "$PKG/opt/flutter_web/"
 
           # Bundled so `rellm deploy <targets...>` (docs/rellm_linux.sh) can run these
           # Makefile targets against your own K8s cluster -- see deploys/distributables.sh.

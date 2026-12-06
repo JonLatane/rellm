@@ -1,7 +1,7 @@
 name: CodeQL
 
 # Replaces GitHub's "default setup", which auto-detected java-kotlin, swift and
-# ruby from the Flutter platform scaffolding (frontends/flutter/{android,ios,...})
+# ruby from the (since removed) Flutter app's platform scaffolding
 # and failed on every run. Only languages with real, analyzable source are listed.
 on:
   push:

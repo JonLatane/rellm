@@ -35,9 +35,7 @@ a drop target (`view`'s root `on "drop"`) -- both funnel into the same
 (see `protos/media.proto`'s doc comment on `Media`) -- it's a plain
 `POST {backendHost}/media` with the raw file bytes as the body, an
 `Authorization` header, and an optional `Filename` header, returning the new
-media's ID as a plaintext body on success. This mirrors
-`frontends/tamagui`'s `media_uploader.tsx`, minus the client-side image
-downscaling (`resize_media.ts`). Upload progress comes from a tracked
+media's ID as a plaintext body on success. Upload progress comes from a tracked
 `Http.request` (`uploadTrackerId`) + `Http.track` subscription, so the token
 is first resolved/refreshed via a `Task` (`GotUploadCredentials`) and the
 request itself is then sent as a plain `Cmd`.
@@ -1057,10 +1055,8 @@ takeSmallest files =
             Just ( smallest, List.take index files ++ List.drop (index + 1) files )
 
 
-{-| By extension, same allowlist `frontends/tamagui`'s `media_uploader.tsx`
-passes its `<FileUploader>` -- purely a hint to the OS file picker's own
-filter, not enforced server-side (and not consulted by `Drop` at all, same as
-the React version).
+{-| By extension, the allowlist -- purely a hint to the OS file picker's own
+filter, not enforced server-side (and not consulted by `Drop` at all).
 -}
 searchDebounceMs : Float
 searchDebounceMs =

@@ -24,7 +24,6 @@ import Shared.Federation.Common exposing (Thread)
 
 type alias Config msg =
     { time : SharedTime.Model
-    , basePath : String
     , viewingServerHost : String
 
     -- The `"mastodon:" ++ instanceHost` / `"bluesky:"` tag every post in the thread is rendered
@@ -114,7 +113,6 @@ repliesView : Config msg -> (PostReplies.Msg -> msg) -> PostReplies.Model -> Htm
 repliesView config toMsg model =
     PostReplies.view
         { time = config.time
-        , basePath = config.basePath
         , viewingServerHost = config.viewingServerHost
         , postServerHost = config.postServerHost
         , maybeServer = Nothing
@@ -161,7 +159,6 @@ card config depth post =
     in
     Posts.replyCard
         config.time
-        config.basePath
         config.viewingServerHost
         config.postServerHost
         Nothing

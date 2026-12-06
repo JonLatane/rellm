@@ -81,9 +81,7 @@ A Rust HTTP (80/443/8000) and gRPC (27707) server for Rellm services
 privacy-conscious design), plus an internal-only HTTP mail delivery endpoint
 (27705, see deploys/email) used by a Stalwart mail server.
 
-Serves up its React FE by default at \"/\" (configurable) and always at \"/tamagui\";
-its Elm FE at \"/elm\" (also configurable to run from \"/\"), and
-its Flutter FE at \"/flutter\" (deprecated/experimental and not really suitable to run from \"/\").
+Serves up its Elm FE at \"/\".
 
 Serves up media and accepts Media uploads from users on its HTTP ports from \"/media\".
 

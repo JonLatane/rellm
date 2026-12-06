@@ -1309,7 +1309,6 @@ quoteRequestEffect shared model =
 quoteConfig : Shared.Model -> QuotedLink.Config Msg
 quoteConfig shared =
     { time = shared.time
-    , basePath = shared.basePath
     , accounts = QuotedLink.accountsInfo shared.accounts
     , quotes = shared.quoteLinks
     , mediaPlayState = shared.mediaRenderer
@@ -3392,7 +3391,7 @@ fullscreenButtonView shared model =
         , href
             ((case model.author of
                 Just ( host, author ) ->
-                    usernameHref shared.basePath shared.accounts.mainFrontendHost host author.username ++ "/posts"
+                    usernameHref shared.accounts.mainFrontendHost host author.username ++ "/posts"
 
                 Nothing ->
                     CustomNav.tabHref shared POSTSTAB
@@ -3506,7 +3505,7 @@ authorHeadingView shared model =
             let
                 profileUrl : String
                 profileUrl =
-                    usernameHref "" shared.accounts.mainFrontendHost host author.username
+                    usernameHref shared.accounts.mainFrontendHost host author.username
 
                 headingText : String
                 headingText =
@@ -3917,7 +3916,6 @@ postCardView shared showSyncDestinations availableSyncDestinations pushStatuses 
     in
     Posts.postCard
         shared.time
-        shared.basePath
         shared.accounts.mainFrontendHost
         host
         maybeServer

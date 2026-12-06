@@ -49,7 +49,6 @@ import SocialMediaEmbed
 
 type alias Config msg =
     { time : SharedTime.Model
-    , basePath : String
     , accounts : AccountsInfo
     , quotes : QuoteLinks.Model
     , mediaPlayState : MediaRenderer.Model
@@ -210,7 +209,6 @@ viewFederated config target =
             div [ class "quoted-post" ]
                 [ Posts.quotedPostCard
                     config.time
-                    config.basePath
                     config.accounts.mainFrontendHost
                     (federatedHost target)
                     Nothing
@@ -301,7 +299,6 @@ card : Config msg -> Target -> Post -> Html msg
 card config target quoted =
     Posts.quotedPostCard
         config.time
-        config.basePath
         config.accounts.mainFrontendHost
         target.host
         -- What the quote's media needs to be addressed: the server's own record when the user has added it, else
@@ -327,7 +324,6 @@ eventCard : Config msg -> Target -> Event -> Occasion -> Html msg
 eventCard config target event occasion =
     Events.eventCard
         config.time
-        config.basePath
         config.accounts.mainFrontendHost
         target.host
         (RellmServers.rellmServerForHost config.accounts.servers target.host)

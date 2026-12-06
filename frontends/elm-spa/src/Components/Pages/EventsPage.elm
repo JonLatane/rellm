@@ -3558,7 +3558,7 @@ fullscreenButtonView shared model =
         , href
             ((case model.author of
                 Just ( host, author ) ->
-                    usernameHref shared.basePath shared.accounts.mainFrontendHost host author.username ++ "/events"
+                    usernameHref shared.accounts.mainFrontendHost host author.username ++ "/events"
 
                 Nothing ->
                     CustomNav.tabHref shared EVENTSTAB
@@ -3592,7 +3592,7 @@ authorHeadingView shared maybeAuthor =
             let
                 profileUrl : String
                 profileUrl =
-                    usernameHref "" shared.accounts.mainFrontendHost host author.username
+                    usernameHref shared.accounts.mainFrontendHost host author.username
             in
             div [ class "posts-page-heading" ]
                 [ h2 [] [ text "Events" ]
@@ -4327,8 +4327,7 @@ eventCardView shared embeddedPage current showSyncSources showSyncDestinations a
         rsvpSlot : Html Msg
         rsvpSlot =
             Rsvps.view (RsvpsMsg host occasionPostId)
-                { basePath = shared.basePath
-                , viewingServerHost = shared.accounts.mainFrontendHost
+                { viewingServerHost = shared.accounts.mainFrontendHost
                 , eventServerHost = host
                 , maybeServer = maybeServer
                 , maybeAccount = maybeAccount
@@ -4341,7 +4340,6 @@ eventCardView shared embeddedPage current showSyncSources showSyncDestinations a
     in
     Events.eventCard
         shared.time
-        shared.basePath
         shared.accounts.mainFrontendHost
         host
         maybeServer

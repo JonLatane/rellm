@@ -71,7 +71,7 @@ lazy_static! {
         "rss.xml",
         "atom.xml",
         "contact_integrations",
-        // The signed-in user's session-management page (`/sessions` in the Elm SPA, see `web::spa_pages`).
+        // The signed-in user's session-management page (`/sessions` in the Elm SPA, see `web::elm_pages`).
         "sessions",
     ];
     // Custom tab paths share the RESERVED_PATHS namespace, but these specific values are

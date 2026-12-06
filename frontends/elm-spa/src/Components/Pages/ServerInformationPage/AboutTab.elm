@@ -600,7 +600,7 @@ module doc) and doesn't track any per-card `FollowStatusAndButton.Model` state t
 -}
 adminCardView : Shared.Model -> RellmServer -> User -> Html Msg
 adminCardView shared server user =
-    Users.userCard shared.basePath
+    Users.userCard
         shared.accounts.mainFrontendHost
         server
         (RellmAccounts.enabledRellmAccountForServer shared.accounts.accounts server.frontendHost)

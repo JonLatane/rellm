@@ -78,9 +78,9 @@ two keyless, free steps, chained on every sync (never cached/persisted - see "fu
 below):
 
 1. **Address -> lat/lng**: OpenStreetMap's public Nominatim API (`nominatim.openstreetmap.org`) --
-   the same service the Tamagui frontend's location picker already calls client-side
-   (`packages/app/hooks/use_nominatim.ts`), just used server-side here too. Its response already
-   includes `lat`/`lon`, which the Tamagui picker currently fetches and discards - only
+   the same service the (since removed) Tamagui frontend's location picker called client-side,
+   just used server-side here too. Its response already
+   includes `lat`/`lon`, which a picker would have to discard - only
    `display_name` gets saved into the [`Location`](https://rellm.org/docs/protocol#rellm-Location).
 2. **lat/lng -> IANA timezone**: the [`tzf-rs`](https://github.com/ringsaturn/tzf-rs) crate, an
    offline polygon-based dataset bundled into the binary - no second network call, no rate limit,
@@ -94,8 +94,8 @@ This is entirely best-effort: any failure (bad address, network error, unparseab
 geocoding match) makes `resolve_timezone` return `None`, and the post just falls back to UTC --
 never a reason to fail the sync itself.
 
-**Possible future work**: since Tamagui's Nominatim call already has `lat`/`lon` in hand at
-location-pick time, persisting those on [`Location`](https://rellm.org/docs/protocol#rellm-Location) (proto + DB + both frontends) would let syncs
+**Possible future work**: since a location picker's Nominatim call already has `lat`/`lon` in hand at
+location-pick time, persisting those on [`Location`](https://rellm.org/docs/protocol#rellm-Location) (proto + DB + frontend) would let syncs
 skip the live geocoding call entirely and use `tzf-rs` directly - faster, no dependency on
 Nominatim's uptime/policy, and it would also cover Elm-created locations if Elm ever gains its own
 address picker (today Elm's location field is plain free text with no geocoding at all).

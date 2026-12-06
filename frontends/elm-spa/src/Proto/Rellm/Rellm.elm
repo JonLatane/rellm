@@ -27,7 +27,7 @@ To run it, add a dependency via `elm install` on [`elm-protocol-buffers`](https:
  * gRPC (27707) - The main [Rellm gRPC API](#grpc-api). This is the primary port for all Rellm clients. It may or may not be TLS-enabled (443).
       * Clients are expected to negotiate the gRPC host via the [`backend_host` HTTP endpoint (see below)](#http-based-client-host-negotiation-for-external-cdns) on port 80/443.
  * HTTP (80, 8000, 27705), HTTPS (443) - The main Rellm HTTP API. This is used for some endpoints, including media upload/download, and for negotiating the gRPC host.
-      * [Public HTTP Endpoints](#external-http-servers-80-8000-443) and the Elm, React and Flutter [Web UI](#web-ui-paths)s are served up on multiple ports:
+      * [Public HTTP Endpoints](#external-http-servers-80-8000-443) and the Elm [Web UI](#web-ui-paths) are served up on multiple ports:
           * Port 443 will serve up a secure HTTPS server. If it fails to startup, Rellm handles this gracefully and degrades to plain HTTP.
           * Port 80 will serve up either an unsecured set of Rellm's HTTP endpoints, or a redirect to the HTTPS/443 server if that one launched successfully.
           * Port 8000 *always* serves up an unsecured Rellm UI, in case something goes horribly wrong with 80 and 443. It can probably not be exposed in your load balancer/to the web.
@@ -90,7 +90,7 @@ To run it, add a dependency via `elm install` on [`elm-protocol-buffers`](https:
  #### Composition Over Inheritance
  Rellm's APIs are designed using composition over inheritance. For instance, an [`Event`](#rellm-Event) contains
  a [`Post`](#rellm-Post) rather than extending it. This pattern fits well all the way from the data model (very boring, safe, and normalized), 
- through Rust code implementing APIs, to both functional React code and more-OOP Flutter code equally well.
+ through Rust code implementing APIs, to functional (Elm) and more-OOP client code equally well.
 
  #### Predictable Atomicity
  The use of composition over inheritance also means that Rellm APIs can be *predictably* non-atomic based on their compositional structure.
@@ -129,8 +129,7 @@ To run it, add a dependency via `elm install` on [`elm-protocol-buffers`](https:
  `short_name`, `description`, `privacy_policy` and `media_policy` text shown during account creation and on the
  `/about` page, a multi-size [`ServerLogo`](#rellm-ServerLogo) (separate light/dark, square/wide media IDs), a
  [`ServerColors`](#rellm-ServerColors) scheme (primary/navigation accents plus author/admin/moderator name
- colors), and `web_user_interface` choosing which UI a browser is served (React/Tamagui by default, or the Elm
- SPA/Flutter Web alternatives).
+ colors), and `web_user_interface`, which is deprecated and ignored (the Elm SPA is the only web UI).
 
  ##### Custom Tabs
  [`CustomNavigationTabSet`](#rellm-CustomNavigationTabSet) (`custom_tabs`) lets a server admin override the Elm
@@ -205,8 +204,8 @@ To run it, add a dependency via `elm install` on [`elm-protocol-buffers`](https:
  ##### CDN Configuration
  [`ExternalCDNConfig`](#rellm-ExternalCDNConfig) (`external_cdn_config`) enables running Rellm behind a CDN
  (e.g. Cloudflare's "CNAME HTTPS Proxy"): when set, the unsecured HTTP server (port 80) stops redirecting to
- HTTPS and instead serves the Tamagui Web client directly, with `frontend_host`/`backend_host` telling the web
- client which domains to use instead of `window.location.hostname` (Tamagui web only, for now). `secure_media`
+ HTTPS and instead serves the web client directly, with `frontend_host`/`backend_host` telling the web
+ client which domains to use instead of `window.location.hostname`. `secure_media`
  plus its `media_ipv4_allowlist`/`media_ipv6_allowlist` are a (TODO, not yet enforced) way to restrict media
  downloads on the unsecured server to the CDN's own IP ranges; `cdn_grpc` is a further (TODO) mode that would move
  the gRPC server itself onto port 443 to ride along Cloudflare's gRPC support.
@@ -830,9 +829,8 @@ To run it, add a dependency via `elm install` on [`elm-protocol-buffers`](https:
  `jonline.io`.
 
  This negotiation enables support for external CDNs as frontends. See https://jonline.io/about?section=cdn for
- more information about external CDN setup. Developers may wish to review the [React/Tamagui](https://github.com/JonLatane/rellm/blob/main/frontends/tamagui/packages/app/store/clients.ts#L116) 
- and [Flutter](https://github.com/JonLatane/rellm/blob/main/frontends/flutter/lib/models/rellm_clients.dart#L26) 
- client implementations of this negotiation.
+ more information about external CDN setup. Developers may wish to review the
+ [Elm client's implementation](https://github.com/JonLatane/rellm/blob/main/frontends/elm-spa/src/Shared/AccountsPanel/RellmServers.elm) of this negotiation.
 
  ##### `GET /robots.txt`: Robots
  Generated on the fly (not a static file) from the request's `Host` header, publicly cacheable for 1 hour. Always
@@ -840,8 +838,8 @@ To run it, add a dependency via `elm install` on [`elm-protocol-buffers`](https:
 
  ##### `GET /sitemap.xml`: Sitemap
  Generated on the fly (not a static file) from the request's `Host` header, publicly cacheable for 1 hour. Lists a
- fixed set of top-level, server-wide pages - `/`, `/posts`, `/events`, `/people`, `/about`, `/about_rellm`,
- `/flutter`, `/tamagui`, `/elm` - plus any `CustomNavigationTabSet.tabs` paths configured on the server (excluding
+ fixed set of top-level, server-wide pages - `/`, `/posts`, `/events`, `/people`, `/about`, `/about_rellm` -
+ plus any `CustomNavigationTabSet.tabs` paths configured on the server (excluding
  the reserved `posts`/`events`/`people`/`about` paths, which are always included above), each qualified with the
  request's `Host`. It also enumerates individual pages: every [`Post`](#rellm-Post) from an unauthenticated [`GetPosts`](#grpc-api-GetPosts) (the same
  "first page" an anonymous visitor sees) as `/post/{id}`, and every [`Occasion`](#rellm-Occasion) from an unauthenticated
@@ -851,7 +849,7 @@ To run it, add a dependency via `elm install` on [`elm-protocol-buffers`](https:
  ##### `GET /favicon.ico`: ICO Favicon
  Serves the server's configured logo (`ServerConfiguration.server_info.logo.square_media_id`, a [`Media`](#rellm-Media)
  reference) as an `.ico`, publicly cacheable for 12 hours (`must-revalidate`), converting on the fly if the
- stored rendition is a `.png`. If no logo is configured, falls back to the bundled Tamagui frontend's default
+ stored rendition is a `.png`. If no logo is configured, falls back to the bundled Elm frontend's default
  favicon instead. Whichever converted rendition of the logo is served, it's picked in size preference order
  Medium, then Small, then Large, then the original upload if none of those conversions exist (favicons are small,
  so there's no reason to prefer a bigger one).
@@ -881,7 +879,7 @@ To run it, add a dependency via `elm install` on [`elm-protocol-buffers`](https:
  ##### `GET /calendar.ics`: Server Calendar
  Rellm events support iCalendar/RFC5545; only public events are included. "Subscribe" to a Rellm server at,
  for instance, `https://jonline.io/calendar.ics` to get a calendar of all public events on the server. In the
- Tamagui/React frontend, links to these endpoints are provided in the Upcoming Events section of the home page,
+ Elm frontend, links to these endpoints are provided in the Upcoming Events section of the home page,
  the Events page, and the user profile pages for all users with events in the last 3 months (or in the future).
 
  ##### `GET /calendar.ics?user_id={id}`: User Calendar
@@ -917,25 +915,17 @@ To run it, add a dependency via `elm install` on [`elm-protocol-buffers`](https:
  to get a feed of all public posts for that user.
 
  ### Web UI paths
- Rellm serves three web frontends from the same backend: Tamagui (React/Next.js), Elm, and Flutter.
+ Rellm serves one web frontend, the Elm SPA, from the same backend. (The React/Tamagui and Flutter apps that used to
+ sit alongside it were removed; `ServerInfo.web_user_interface` and its `WebUserInterface` enum, which picked between
+ them, are deprecated and ignored. Requests to `/tamagui/...` redirect to the same path at `/`, and `/flutter/...` to `/`,
+ so old links keep working.)
 
- Tamagui and Elm share one page structure (below) and are always *both* reachable, explicitly, at `/tamagui/*`
- and `/elm/*` respectively; unprefixed requests (`/`, `/posts`, `/post/{postId}`, etc.) render whichever of the
- two the server's `ServerConfiguration.server_info.web_user_interface` selects (`ELM_SPA` picks Elm; every other
- setting, including no preference at all, picks Tamagui). Elm is a genuine single-page app - every Elm-served
- path, prefixed or not, resolves to the same `index.html`, with in-app (client-side) routing taking over from
- there - whereas Tamagui's Next.js build is statically exported one HTML file per route, so the server picks
- between actual distinct files below, each enriched with server-rendered, per-route social-preview
- (`<title>`/`og:*`) tags before being served.
+ Elm is served at `/` (`/`, `/posts`, `/post/{postId}`, etc.); `/elm/*` redirects to the same path at `/`. It is a genuine
+ single-page app - every path resolves to the same `index.html`, with in-app (client-side) routing taking over from
+ there - but the server enriches that file with server-rendered, per-route social-preview (`<title>`/`og:*`) tags for
+ the pages below before serving it.
 
- **Flutter does not participate in any of this.** It has no page structure of its own to speak of: no per-route
- pages, no server-rendered social-preview metadata, and no unprefixed presence at all - a server configured to
- prefer it doesn't route "/" through the Tamagui/Elm machinery below and then render Flutter, it instead serves
- Flutter's own `index.html` directly, bypassing that machinery entirely. Flutter is otherwise reached only at the
- literal `/flutter` and `/flutter/*` paths, which serve its compiled static assets; from there, all further
- in-app navigation is handled entirely client-side by Flutter's own router and is invisible to the server.
-
- The shared Tamagui/Elm page structure, grouped the way the [Elm app's `Pages`
+ The page structure, grouped the way the [Elm app's `Pages`
  directory](https://github.com/JonLatane/rellm/tree/main/frontends/elm-spa/src/Pages) is (`{name}` denotes a
  dynamic path segment; `[@{host}]` marks where a [federated](#federated-profiles) `{username}@{host}`-style
  suffix is accepted for that segment):
@@ -968,7 +958,8 @@ To run it, add a dependency via `elm install` on [`elm-protocol-buffers`](https:
  An individual [`Event`](#rellm-Event), looked up by its own `post.id` or any of its [`Occasion`](#rellm-Occasion)s' `post.id`s.
 
  ##### `/event_ai`: AI Event Importer
- Tamagui-only, for now - an AI-assisted bulk [`Event`](#rellm-Event) importer. Elm doesn't have this page yet.
+ An AI-assisted bulk [`Event`](#rellm-Event) importer. Only the retired Tamagui app had this page; the server still
+ answers the path with the SPA (and a link preview), but the Elm app has no page for it yet.
 
  #### `/people`: People
  The People listing.
@@ -977,7 +968,7 @@ To run it, add a dependency via `elm install` on [`elm-protocol-buffers`](https:
  The current user's pending [`Follow`](#rellm-Follow) requests.
 
  #### `/sessions`: Sessions
- Elm-only, for now. The signed-in user's sessions -- one per device they're signed in on, as listed by
+ The signed-in user's sessions -- one per device they're signed in on, as listed by
  [`GetCurrentUserRefreshTokens`](#grpc-api-GetCurrentUserRefreshTokens) -- with the current one marked. Each can be renamed
  ([`UpdateRefreshToken`](#grpc-api-UpdateRefreshToken)) or signed out ([`DeleteRefreshToken`](#grpc-api-DeleteRefreshToken)), as
  can every other at once; each shows when it was last active. An admin also gets an Admin tab listing every account's sessions
@@ -1003,7 +994,7 @@ To run it, add a dependency via `elm install` on [`elm-protocol-buffers`](https:
  ##### `/{username}/following`: Following
 
  #### `/g/{shortname}`: Groups
- A [`Group`](#rellm-Group)'s pages. Tamagui-only for now - the Elm frontend doesn't have Group pages yet.
+ A [`Group`](#rellm-Group)'s pages. Only the retired Tamagui app had these; the Elm frontend doesn't have Group pages yet, though the server still answers these paths with the SPA (and a link preview).
 
  ##### `/g/{shortname}`: Home
  ##### `/g/{shortname}/posts`: Posts
@@ -1023,9 +1014,8 @@ To run it, add a dependency via `elm install` on [`elm-protocol-buffers`](https:
  This server's own About page, and a general "what is Rellm" page.
 
  #### `/auth/to/{public_key}@{requesting_host}` and `/auth/from/{encrypted_account_auth_tokens}`: Federated Sign-In
- **Elm-only** - unlike everything else in this section, these two paths have no Tamagui equivalent. They're Elm
- SPA pages (served like any other SPA route - under the `/elm` base path when the Elm frontend isn't the one
- mounted at `/`) rather than backend/gRPC handlers, driving the
+ They're Elm
+ SPA pages (served like any other SPA route) rather than backend/gRPC handlers, driving the
  [Federated Authentication](#federated-authentication) flow entirely in-browser via a pair of full-page redirects
  carrying an encrypted payload.
 

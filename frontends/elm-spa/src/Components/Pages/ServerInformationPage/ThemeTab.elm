@@ -2,8 +2,7 @@ module Components.Pages.ServerInformationPage.ThemeTab exposing (Model, Msg, app
 
 {-| The Theme tab of `Components.Pages.ServerInformationPage` -- the server's square logo and its
 Primary/Navigation colors (editable by an admin, via `AccountsPanel.updateServerConfig`'s own
-"fetch fresh copy, then write" dance), the Default Web UI picker, which directly reuses
-`UI.webUiToggleRow`, plus (at the bottom) the "Navigation Tabs"
+"fetch fresh copy, then write" dance), plus (at the bottom) the "Navigation Tabs"
 section, wired in as a sub-component -- see `Components.Pages.ServerInformationPage.ThemeTab.CustomTabsConfiguration`'s
 own module doc for why that one's split out -- and, below that, the "Custom CSS" section
 (`Components.Pages.ServerInformationPage.ThemeTab.CustomCssConfiguration`, likewise a sub-component).
@@ -22,10 +21,9 @@ import Html exposing (Html, div, h3, img, input, p, span, text)
 import Html.Attributes exposing (class, disabled, src, style, title, type_, value)
 import Html.Events exposing (onClick, onInput)
 import Proto.Rellm exposing (ServerConfiguration, defaultMediaReference, defaultServerColors, defaultServerInfo, defaultServerLogo)
-import Proto.Rellm.WebUserInterface exposing (WebUserInterface(..))
 import Shared
 import Shared.AccountsPanel as AccountsPanel
-import Shared.AccountsPanel.RellmAccounts as RellmAccounts exposing (RellmAccount)
+import Shared.AccountsPanel.RellmAccounts exposing (RellmAccount)
 import Shared.AccountsPanel.RellmServers as RellmServers exposing (RellmServer)
 import Shared.MyMediaPanel as MyMediaPanel
 import Task
@@ -589,14 +587,6 @@ serverView shared server maybeAdminAccount model =
         info : Proto.Rellm.ServerInfo
         info =
             RellmServers.rellmServerInfoOf server
-
-        config : ServerConfiguration
-        config =
-            RellmServers.configurationOf server
-
-        webUi : WebUserInterface
-        webUi =
-            config.serverInfo |> Maybe.andThen .webUserInterface |> Maybe.withDefault FLUTTERWEB
     in
     div [ class "server-details-tab-content server-details-theme" ]
         [ logoEditorView "Server Image" maybeAdminAccount model.logoEdit server (info.logo |> Maybe.andThen .squareMediaId)
@@ -605,15 +595,6 @@ serverView shared server maybeAdminAccount model =
         , colorEditorRow NavigationColor "Navigation Color" maybeAdminAccount model.navigationColorEdit (info.colors |> Maybe.andThen .navigation)
         , accentColorPreviewRow model info
         , colorMetaSection shared model info
-        , div [ class "server-details-setting" ]
-            [ h3 [] [ text "Default Web UI" ]
-            , case maybeAdminAccount of
-                Just account ->
-                    Html.map SharedMsg (UI.webUiToggleRow (RellmAccounts.rellmAccountId account) server.frontendHost webUi)
-
-                Nothing ->
-                    p [] [ text (webUserInterfaceText webUi) ]
-            ]
         , Html.map CustomTabsConfigurationMsg (CustomTabsConfiguration.view server maybeAdminAccount model.customTabsConfig)
         , countabilibarRow maybeAdminAccount model info
         , Html.map CustomCssConfigurationMsg (CustomCssConfiguration.view (server.frontendHost == shared.accounts.mainFrontendHost) server maybeAdminAccount model.customCssConfig)
@@ -647,25 +628,6 @@ countabilibarRow maybeAdminAccount model info =
             )
         , Common.editErrorView model.countabilibarStatus
         ]
-
-
-webUserInterfaceText : WebUserInterface -> String
-webUserInterfaceText ui =
-    case ui of
-        FLUTTERWEB ->
-            "Flutter (legacy)"
-
-        HANDLEBARSTEMPLATES ->
-            "Handlebars Templates (deprecated)"
-
-        REACTTAMAGUI ->
-            "React (Tamagui)"
-
-        ELMSPA ->
-            "Elm"
-
-        WebUserInterfaceUnrecognized_ _ ->
-            "Unknown"
 
 
 {-| One `ServerColorField`'s row: the plain swatch/hex (plus an Edit button, for an admin) when it

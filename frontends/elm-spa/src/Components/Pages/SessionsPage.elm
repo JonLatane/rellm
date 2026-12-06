@@ -52,7 +52,7 @@ server -- slide there, at both levels at once.
 
 Sessions are named when they sign in -- the browser and operating system for the Elm SPA, which doesn't send a name itself
 (the server describes it from the request's `User-Agent`, see `logic/device_names.rs`), and the app's own name for the
-Tamagui and Flutter apps -- so a list of them reads "Firefox 127 on Android 14", "Rellm Tamagui App ...", and so on; one the
+retired Tamagui and Flutter apps (sessions they made are still listed) -- so a list of them reads "Firefox 127 on Android 14", "Rellm Tamagui App ...", and so on; one the
 server couldn't make anything of shows as "Unnamed device" until renamed.
 
 State about one of *your* accounts is kept per account (`cardKey`) and tagged with the refresh token it was loaded under: an
@@ -386,7 +386,7 @@ init shared query navKey path =
             { tab = tabFromQuery query
             , adminServer = Dict.get "server" query |> Maybe.map (String.trim >> String.toLower) |> Maybe.andThen nonEmpty
             , navKey = navKey
-            , path = shared.basePath ++ path
+            , path = path
             , cards = Dict.empty
             , adminLoads = Dict.empty
             , adminRequests = 0

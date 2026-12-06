@@ -2687,8 +2687,8 @@ conversation still peeking out beside it dismiss the drawer too, the same
 "tap outside to close" gesture the hamburger's own toggle offers explicitly.
 
 -}
-view : SharedTime.Model -> String -> AccountsPanel.Model -> Model -> Html Msg
-view time basePath accountsPanelModel model =
+view : SharedTime.Model -> AccountsPanel.Model -> Model -> Html Msg
+view time accountsPanelModel model =
     let
         -- Subscriptions/Fulfillment only exist for someone with subscriptions / an admin account;
         -- Messages and Tags always do.
@@ -2734,13 +2734,13 @@ view time basePath accountsPanelModel model =
          )
             ++ (case activeTab of
                     SubscriptionsTab ->
-                        threadsTabView time basePath accountsPanelModel model SubscriptionsTab
+                        threadsTabView time accountsPanelModel model SubscriptionsTab
 
                     FulfillmentTab ->
-                        threadsTabView time basePath accountsPanelModel model FulfillmentTab
+                        threadsTabView time accountsPanelModel model FulfillmentTab
 
                     TagsTab ->
-                        [ Html.map TagsMsg (TagApprovals.view basePath accountsPanelModel.mainFrontendHost accountsPanelModel model.tags) ]
+                        [ Html.map TagsMsg (TagApprovals.view accountsPanelModel.mainFrontendHost accountsPanelModel model.tags) ]
 
                     MessagesTab ->
                         [ searchRowView accountsPanelModel model
@@ -2764,12 +2764,12 @@ on narrow screens, see `view`) beside that thread's notes (`.messages-detail`). 
 the ☰ toggle and the thread's heading. The embedded panel never goes two-pane (its rows are links
 out to the real page), same as its Messages tab.
 -}
-threadsTabView : SharedTime.Model -> String -> AccountsPanel.Model -> Model -> Tab -> List (Html Msg)
-threadsTabView time basePath accountsPanelModel model tab =
+threadsTabView : SharedTime.Model -> AccountsPanel.Model -> Model -> Tab -> List (Html Msg)
+threadsTabView time accountsPanelModel model tab =
     let
         config : Fulfillment.ViewConfig Msg
         config =
-            fulfillmentViewConfig time basePath accountsPanelModel model
+            fulfillmentViewConfig time accountsPanelModel model
 
         isAdminTab : Bool
         isAdminTab =
@@ -2832,12 +2832,10 @@ threadsTabView time basePath accountsPanelModel model tab =
 
 fulfillmentViewConfig :
     SharedTime.Model
-    -> String
     -> AccountsPanel.Model
     -> Model
     ->
         { time : SharedTime.Model
-        , basePath : String
         , accountsPanelModel : AccountsPanel.Model
         , model : Fulfillment.Model
         , selected : Maybe String
@@ -2845,9 +2843,8 @@ fulfillmentViewConfig :
         , onLinkClick : Maybe (String -> Msg)
         , toMsg : Fulfillment.Msg -> Msg
         }
-fulfillmentViewConfig time basePath accountsPanelModel model =
+fulfillmentViewConfig time accountsPanelModel model =
     { time = time
-    , basePath = basePath
     , accountsPanelModel = accountsPanelModel
     , model = model.fulfillment
     , selected = model.selectedThread

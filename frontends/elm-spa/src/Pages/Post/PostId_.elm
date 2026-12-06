@@ -138,7 +138,7 @@ redirectEvent shared before ( after, effect ) =
             ( after
             , Effect.batch
                 [ effect
-                , Browser.Navigation.replaceUrl target.navKey (Events.eventHref shared.basePath shared.accounts.mainFrontendHost target.host target.postId)
+                , Browser.Navigation.replaceUrl target.navKey (Events.eventHref shared.accounts.mainFrontendHost target.host target.postId)
                     |> Effect.fromCmd
                 ]
             )

@@ -58,7 +58,7 @@ Perhaps you have a `server.pem` and `server.key` from your own CA. Make sure to 
     * You can `make certs_delete_from_k8s restart_backend` to switch back to non-TLS mode.
 
 ## Use your own custom CA
-You probably don't want to do this. It's a *very* specific use case. The only time you'd want to use a custom CA is to deploy a custom version of the Flutter app that contains a community-specific encryption key. 
+You probably don't want to do this. It's a *very* specific use case. The only time you'd want to use a custom CA is to deploy a custom client app that contains a community-specific encryption key. 
 
 That said, to deploy with your own custom CA (i.e. generate your own `ca.key` and overwrite the existing `ca.pem` with your own here):
 

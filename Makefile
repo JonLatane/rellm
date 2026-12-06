@@ -24,10 +24,6 @@ run_vector_service:
 	$(MAKE) -C backend run_vector_service
 run_elm:
 	$(MAKE) -C frontends/elm-spa run
-run_tamagui:
-	$(MAKE) -C frontends/tamagui run
-run_flutter:
-	$(MAKE) -C frontends/flutter run
 
 stop_backend:
 	$(MAKE) -C backend local_instances_stop
@@ -43,12 +39,6 @@ stop_vector_service:
 	-pkill -TERM -f '[v]ector_search_service'
 stop_elm:
 	$(MAKE) -C frontends/elm-spa stop_background_servers
-# Next.js dev server (`yarn web`) listens on port 3000 by default.
-stop_tamagui:
-	-lsof -ti:3000 | xargs kill
-# `fvm flutter run` has no fixed port; kill the flutter tool process itself.
-stop_flutter:
-	-pkill -f 'flutter_tools.*run'
 
 # Tries every dev server; `-` ignores failures from ones that aren't running.
 stop_dev_servers:
@@ -58,8 +48,6 @@ stop_dev_servers:
 	-$(MAKE) stop_embedding_service
 	-$(MAKE) stop_vector_service
 	-$(MAKE) stop_elm
-	-$(MAKE) stop_tamagui
-	-$(MAKE) stop_flutter
 
 # Every run_tmux* target below takes these options, each adding a pane after Elm:
 #   WITH_EMBEDDINGS=1  the embedding model service (make run_embedding_service, port 8090)
@@ -167,19 +155,13 @@ build_backend:
 	$(MAKE) -C backend build
 build_elm:
 	$(MAKE) -C frontends/elm-spa build
-build_tamagui:
-	$(MAKE) -C frontends/tamagui build
-build_flutter:
-	$(MAKE) -C frontends/flutter build
 
-test: default test_backend test_elm test_tamagui test_flutter
+test: default test_backend test_elm
 
 test_backend:
 	$(MAKE) -C backend test
 test_elm:
 	$(MAKE) -C frontends/elm-spa test
-test_tamagui:
-	$(MAKE) -C frontends/tamagui test
 # Full-stack end-to-end test: two real servers (own DB + bucket each, on the shared local Postgres/Silo) plus the Elm SPA
 # in a headless browser. Not part of `make test`; see e2e/README.md (E2E_BUILD_ELM=1 builds the Elm SPA first).
 test_e2e:
@@ -187,10 +169,6 @@ test_e2e:
 local_e2e_create:
 	$(MAKE) -C backend local_e2e_create
 
-typecheck_tamagui:
-	$(MAKE) -C frontends/tamagui typecheck
-test_flutter:
-	$(MAKE) -C frontends/flutter test
 # Tests for deploys/'s Makefiles and scripts; no cluster needed (see deploys/README.md).
 test_deploys:
 	$(MAKE) -C deploys test
@@ -330,8 +308,6 @@ check_protoc_version:
 
 # Update frontend protos and docs
 protos: check_protoc_version
-	$(MAKE) -C frontends/flutter protos
-	cd frontends/tamagui && yarn protos
 	$(MAKE) -C frontends/elm-spa protos
 
 # Full-Stack dev targets

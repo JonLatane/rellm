@@ -46,10 +46,8 @@ suite =
             ]
         , describe "eventHref"
             [ test "on the viewing server, just the id" <|
-                \_ -> Events.eventHref "" "rellm.org" "rellm.org" "ev" |> Expect.equal "/event/ev"
+                \_ -> Events.eventHref "rellm.org" "rellm.org" "ev" |> Expect.equal "/event/ev"
             , test "on another server, id@host" <|
-                \_ -> Events.eventHref "" "rellm.org" "jonline.io" "ev" |> Expect.equal "/event/ev@jonline.io"
-            , test "under a base path" <|
-                \_ -> Events.eventHref "/elm" "rellm.org" "rellm.org" "ev" |> Expect.equal "/elm/event/ev"
+                \_ -> Events.eventHref "rellm.org" "jonline.io" "ev" |> Expect.equal "/event/ev@jonline.io"
             ]
         ]

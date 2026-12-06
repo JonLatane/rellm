@@ -546,18 +546,18 @@ startsWithReservedShortUrlCharacter segment =
 (typically `shared.accounts.mainFrontendHost`) -- mirrors
 `Components.Posts.postHref`.
 -}
-userIdHref : String -> String -> String -> String -> String
-userIdHref basePath viewingServerHost userServerHost userId =
-    basePath ++ Gen.Route.toHref (Gen.Route.User__UserId_ { userId = withHostSuffix viewingServerHost userServerHost userId })
+userIdHref : String -> String -> String -> String
+userIdHref viewingServerHost userServerHost userId =
+    Gen.Route.toHref (Gen.Route.User__UserId_ { userId = withHostSuffix viewingServerHost userServerHost userId })
 
 
 {-| The `/:username[@host]` href for a user -- only meaningful when
 `username` isn't reserved (see `isReservedUsername`); prefer `profileHref`
 where the username might not be usable.
 -}
-usernameHref : String -> String -> String -> String -> String
-usernameHref basePath viewingServerHost userServerHost username =
-    basePath ++ Gen.Route.toHref (Gen.Route.UsernameOrCustomTab_ { usernameOrCustomTab = withHostSuffix viewingServerHost userServerHost username })
+usernameHref : String -> String -> String -> String
+usernameHref viewingServerHost userServerHost username =
+    Gen.Route.toHref (Gen.Route.UsernameOrCustomTab_ { usernameOrCustomTab = withHostSuffix viewingServerHost userServerHost username })
 
 
 {-| The `/:username[@host]/followers` href for a user -- same username-routability caveat as
@@ -565,17 +565,17 @@ usernameHref basePath viewingServerHost userServerHost username =
 `Components.Mastodon.MastodonUserProfilePage`/`BlueskyUserProfilePage` (a federated profile always has a
 real, routable username -- there's no id-based fallback route for one, unlike a Rellm `User`).
 -}
-followersHref : String -> String -> String -> String -> String
-followersHref basePath viewingServerHost userServerHost username =
-    basePath ++ Gen.Route.toHref (Gen.Route.UsernameOrCustomTab___Followers { usernameOrCustomTab = withHostSuffix viewingServerHost userServerHost username })
+followersHref : String -> String -> String -> String
+followersHref viewingServerHost userServerHost username =
+    Gen.Route.toHref (Gen.Route.UsernameOrCustomTab___Followers { usernameOrCustomTab = withHostSuffix viewingServerHost userServerHost username })
 
 
 {-| The `/:username[@host]/following` href for a user -- `followersHref`'s own doc, just the other
 direction.
 -}
-followingHref : String -> String -> String -> String -> String
-followingHref basePath viewingServerHost userServerHost username =
-    basePath ++ Gen.Route.toHref (Gen.Route.UsernameOrCustomTab___Following { usernameOrCustomTab = withHostSuffix viewingServerHost userServerHost username })
+followingHref : String -> String -> String -> String
+followingHref viewingServerHost userServerHost username =
+    Gen.Route.toHref (Gen.Route.UsernameOrCustomTab___Following { usernameOrCustomTab = withHostSuffix viewingServerHost userServerHost username })
 
 
 {-| The best available profile link for a user: their `/:username[@host]`
@@ -583,13 +583,13 @@ route if they have one that's actually routable (non-empty, not reserved --
 see `isReservedUsername`), falling back to the always-routable
 `/user/:id[@host]` otherwise.
 -}
-profileHref : String -> String -> String -> { userId : String, username : String } -> String
-profileHref basePath viewingServerHost userServerHost user =
+profileHref : String -> String -> { userId : String, username : String } -> String
+profileHref viewingServerHost userServerHost user =
     if String.isEmpty (String.trim user.username) || isReservedUsername user.username then
-        userIdHref basePath viewingServerHost userServerHost user.userId
+        userIdHref viewingServerHost userServerHost user.userId
 
     else
-        usernameHref basePath viewingServerHost userServerHost user.username
+        usernameHref viewingServerHost userServerHost user.username
 
 
 withHostSuffix : String -> String -> String -> String
@@ -765,8 +765,8 @@ just sit visually behind the overlay and fall through to the same profile
 navigation either way -- mirrors `.post-card-title`'s identical treatment.
 
 -}
-userCard : String -> String -> RellmServer -> Maybe RellmAccount -> Html msg -> User -> Html msg
-userCard basePath viewingServerHost server maybeAccount followStatusAndButton user =
+userCard : String -> RellmServer -> Maybe RellmAccount -> Html msg -> User -> Html msg
+userCard viewingServerHost server maybeAccount followStatusAndButton user =
     div
         [ classes
             [ "user-card"
@@ -777,7 +777,7 @@ userCard basePath viewingServerHost server maybeAccount followStatusAndButton us
             ]
         ]
         [ a
-            [ href (profileHref basePath viewingServerHost server.frontendHost { userId = user.id, username = user.username })
+            [ href (profileHref viewingServerHost server.frontendHost { userId = user.id, username = user.username })
             , Html.Attributes.class "user-card-link-overlay"
             , Html.Attributes.attribute "aria-label" (displayName user)
             ]
@@ -1020,24 +1020,21 @@ moderationFromText text =
 
 
 {-| Whether a `Moderation` (e.g. a `Follow`'s `targetUserModeration`) counts
-as "in effect" -- the subject is visible/active. Mirrors the Tamagui app's
-`utils/moderation_utils.ts` `passes`.
+as "in effect" -- the subject is visible/active.
 -}
 moderationPasses : Moderation -> Bool
 moderationPasses moderation =
     moderation == UNMODERATED || moderation == APPROVED
 
 
-{-| Whether a `Moderation` is still awaiting a decision -- mirrors the
-Tamagui app's `utils/moderation_utils.ts` `pending`.
+{-| Whether a `Moderation` is still awaiting a decision.
 -}
 moderationPending : Moderation -> Bool
 moderationPending moderation =
     moderation == PENDING
 
 
-{-| Whether a `Moderation` has been explicitly declined -- mirrors the
-Tamagui app's `utils/moderation_utils.ts` `rejected`.
+{-| Whether a `Moderation` has been explicitly declined.
 -}
 moderationRejected : Moderation -> Bool
 moderationRejected moderation =
@@ -1293,9 +1290,7 @@ allPermissions =
 list), this excludes anything that only makes sense granted to one person at
 a time (`ADMIN`, `MODERATE*`, `GRANT_BASIC_PERMISSIONS`, `FOLLOW_USERS`,
 `INVITE_GROUP_MEMBERS`, `REPLY_TO_POSTS`, `BUSINESS`,
-`RUN_BOTS`, `VIEW_PRIVATE_CONTACT_METHODS`). Same list for all three sets --
-mirrors the Tamagui app's `server_details_screen.tsx` `configurableUserPermissions`,
-which likewise reuses one list across its Anonymous/Default/Basic editors
+`RUN_BOTS`, `VIEW_PRIVATE_CONTACT_METHODS`). Same list for all three sets
 (see `Components.Pages.ServerInformationPage.permissionsSection`).
 -}
 configurableServerPermissions : List Permission

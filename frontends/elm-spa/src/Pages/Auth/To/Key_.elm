@@ -11,7 +11,7 @@ token pair is transferred), then encrypts the resulting `RellmAccountAuthTokens`
 (just this server's hostname plus that fresh token pair -- everything else an
 `RellmAccount` needs is hydrated on the other end, via `GetCurrentUser`) to
 `requestingHost`'s public key and redirects back to
-`https://requestingHost/elm/auth/from/...`. The receiving side is
+`https://requestingHost/auth/from/...`. The receiving side is
 `Pages.Auth.From.EncryptedAccountAuthTokens_`.
 
 Optionally (`alsoSignInHere`), that same username/password is also used for a
@@ -87,7 +87,7 @@ type alias Model =
     , pendingTransferAccount : Maybe ( RellmAccountAuthTokens, FederatedAuth.PublicKey )
     , status : FormStatus
 
-    -- The path (app-relative, no `basePath`) the user was on when they
+    -- The path the user was on when they
     -- clicked "Sign in from <server>" (see `UI.signInFromButton`) -- passed
     -- through unchanged into the redirect back to `requestingHost` (see
     -- `GotEncryptResult`) so `Pages.Auth.From.EncryptedAccountAuthTokens_` can send them
@@ -272,8 +272,7 @@ update shared msg model =
                             "https://"
                          )
                             ++ model.requestingHost
-                            ++ RellmServers.elmPrefix model.requestingHost
-                            ++ "/auth/from/"
+                                            ++ "/auth/from/"
                             ++ ciphertext
                             ++ (case model.startPath of
                                     Just startPath ->

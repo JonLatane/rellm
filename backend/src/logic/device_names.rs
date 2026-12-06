@@ -2,7 +2,7 @@
 //! (`GetCurrentUserRefreshTokens`) and renameable there (`UpdateRefreshToken`).
 //!
 //! A client may say what to call the device it is signing in on (`device_name` on the login/create-account requests --
-//! the Tamagui and Flutter apps do, naming themselves). One that doesn't (the Elm SPA, `curl`) gets a description made from
+//! the retired Tamagui and Flutter apps did, naming themselves, and their sessions are still listed). One that doesn't (the Elm SPA, `curl`) gets a description made from
 //! the request's `User-Agent`, when that looks like a browser: "Firefox 127 on Android 14" -- plus " via rellm.org" when the
 //! request's `Origin` (which a browser sets itself, whatever the page's script does) shows it came through another frontend than this
 //! server's own (`via_host_of`). Whatever the source, a name is

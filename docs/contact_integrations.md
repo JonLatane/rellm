@@ -272,8 +272,7 @@ Rellm has three ways to sign in (and to create an account), all through `LoginRe
 `CreateAccountRequest`: **username + password** (always on), **SMS code** and **email code** (each
 needs its `*_WITH_SMS` / `*_WITH_EMAIL` authentication feature *and* a configured provider -- see
 below). The password path is the default and needs nothing from this page. The Elm account panel
-shows only the paths the server offers; the Tamagui and Flutter apps currently use the password
-path only. Only the SMS/email features are enforced server-side -- `LOGIN_WITH_PASSWORD` and
+shows only the paths the server offers. Only the SMS/email features are enforced server-side -- `LOGIN_WITH_PASSWORD` and
 `CREATE_ACCOUNT_WITH_PASSWORD` are advisory and the password path can't be switched off.
 
 Verified contact methods double as login credentials. Which flows a server offers is controlled by

@@ -1054,10 +1054,10 @@ relative URL); any other server's products link straight to that server's own
 `https://{host}/market/product/{id}` instead, a real page navigation -- buying always has to happen
 _on_ that server, not this one.
 -}
-productHref : Shared.Model -> Bool -> String -> MarketProduct -> String
-productHref shared isPrimary host product =
+productHref : Bool -> String -> MarketProduct -> String
+productHref isPrimary host product =
     if isPrimary then
-        shared.basePath ++ Route.toHref (Route.Market__Product__ProductId_ { productId = product.id })
+        Route.toHref (Route.Market__Product__ProductId_ { productId = product.id })
 
     else
         "https://" ++ host ++ "/market/product/" ++ product.id
@@ -1074,7 +1074,7 @@ tierCardView shared isPrimary isAdmin model product =
             div [ class "market-tier" ]
                 [ Html.a
                     [ class "market-tier-link"
-                    , Html.Attributes.href (productHref shared isPrimary model.host product)
+                    , Html.Attributes.href (productHref isPrimary model.host product)
                     ]
                     [ span [ class "market-tier-price" ] [ text (Market.priceLabel product) ]
                     , span [ class "market-tier-name" ] [ text (Market.productName product) ]

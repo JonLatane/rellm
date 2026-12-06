@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fails unless `protoc` on PATH is exactly the version in protos/PROTOC_VERSION -- the version CI's
 # "Test Proto/Docs Consistency" job installs and regenerates with. Generated bindings are committed
-# (Flutter, Tamagui, Elm), and protoc's own bundled .proto files (google/protobuf/timestamp.proto,
+# (Elm), and protoc's own bundled .proto files (google/protobuf/timestamp.proto,
 # field_mask.proto, ...) are embedded in them with comments that change between releases, so
 # generating with any other version makes that CI job fail on files you never touched.
 #

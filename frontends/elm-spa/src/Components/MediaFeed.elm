@@ -592,7 +592,7 @@ update shared msg model =
                 postLinks : Dict String String
                 postLinks =
                     items
-                        |> List.map (\item -> ( item.media.id, Posts.postHref shared.basePath shared.accounts.mainFrontendHost item.host item.post ))
+                        |> List.map (\item -> ( item.media.id, Posts.postHref shared.accounts.mainFrontendHost item.host item.post ))
                         |> Dict.fromList
 
                 references : List MediaReference
@@ -1228,7 +1228,7 @@ authorLinkWith shared host maybeServer withAvatar media =
     in
     case ( authorName media, media.author |> Maybe.andThen .username ) of
         ( Just name, Just username ) ->
-            a [ class authorClass, href (Users.usernameHref shared.basePath shared.accounts.mainFrontendHost host username) ] (contents name)
+            a [ class authorClass, href (Users.usernameHref shared.accounts.mainFrontendHost host username) ] (contents name)
 
         ( Just name, Nothing ) ->
             span [ class authorClass ] (contents name)
@@ -1369,7 +1369,7 @@ fedQueueVideo shared item =
                 , mediaId = Nothing
                 , host = ""
                 , downloads = []
-                , postUrl = Just (Posts.postHref shared.basePath shared.accounts.mainFrontendHost item.host item.post)
+                , postUrl = Just (Posts.postHref shared.accounts.mainFrontendHost item.host item.post)
                 }
             )
 
@@ -1569,7 +1569,7 @@ fedAuthorLink shared withAvatar item =
     in
     case ( name, item.post.author |> Maybe.andThen .username ) of
         ( Just shown, Just username ) ->
-            a [ class authorClass, href (Users.usernameHref shared.basePath shared.accounts.mainFrontendHost item.host username) ] (contents shown)
+            a [ class authorClass, href (Users.usernameHref shared.accounts.mainFrontendHost item.host username) ] (contents shown)
 
         ( Just shown, Nothing ) ->
             span [ class authorClass ] (contents shown)
