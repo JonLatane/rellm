@@ -360,19 +360,18 @@ make sense for a single already-in-hand Post shown out of its thread, and no
 close button of its own -- tapping the open segment again, another segment, or
 the shared backdrop all already close it, see `UI.sharedBackdrop`). Always
 rendered, even closed, same "opening/closing is a CSS transition" convention
-as every other panel here -- see `UI.Classes.openClosedClass`. `basePath` is
-`Shared.Model.basePath`, needed for the author/permalink links.
+as every other panel here -- see `UI.Classes.openClosedClass`.
 -}
-previewPanel : String -> AccountsPanel.Model -> Model -> Html Msg
-previewPanel basePath accountsPanelModel model =
+previewPanel : AccountsPanel.Model -> Model -> Html Msg
+previewPanel accountsPanelModel model =
     div [ classes [ "breadcrumb-reply-panel", "nav-panel", openClosedClass (model.viewingPost /= Nothing || model.viewingHost) ] ]
         (if model.viewingHost then
-            [ serverOverviewView basePath accountsPanelModel model ]
+            [ serverOverviewView accountsPanelModel model ]
 
          else
             case postFor model model.viewingPost of
                 Just post ->
-                    [ replyCardView basePath accountsPanelModel model post ]
+                    [ replyCardView accountsPanelModel model post ]
 
                 Nothing ->
                     []
@@ -388,8 +387,8 @@ its full `Components.Pages.ServerInformationPage` (`serverOverviewInfoButton`).
 Renders nothing if `model.host` isn't a known `RellmServer` yet, same
 as `serverSegment`.
 -}
-serverOverviewView : String -> AccountsPanel.Model -> Model -> Html Msg
-serverOverviewView basePath accountsPanelModel model =
+serverOverviewView : AccountsPanel.Model -> Model -> Html Msg
+serverOverviewView accountsPanelModel model =
     case RellmServers.rellmServerForHost accountsPanelModel.servers model.host of
         Just server ->
             let
@@ -400,7 +399,7 @@ serverOverviewView basePath accountsPanelModel model =
             div [ class "breadcrumb-server-overview" ]
                 [ div [ class "breadcrumb-server-overview-header" ]
                     [ RellmServers.rellmServerNameAndLogo server RellmServers.HorizontalServerLogo
-                    , serverOverviewInfoButton basePath server
+                    , serverOverviewInfoButton server
                     ]
                 , case info.description of
                     Just description ->
@@ -420,8 +419,8 @@ cycle; closes this panel's own viewer (`CloseViewer`) rather than the Accounts
 Panel on click, same `stopPropagationAndPreventDefaultOnClick` reasoning
 (nested inside `previewPanel`, not another link).
 -}
-serverOverviewInfoButton : String -> RellmServer -> Html Msg
-serverOverviewInfoButton basePath server =
+serverOverviewInfoButton : RellmServer -> Html Msg
+serverOverviewInfoButton server =
     let
         -- Disconnected servers (see `RellmServer.connected`) default to
         -- `https:` -- `ServerInformationPage`'s own probe re-negotiates anyway.
@@ -437,15 +436,15 @@ serverOverviewInfoButton basePath server =
     in
     a
         [ classes [ "panel-icon-button", "info-button", "breadcrumb-server-overview-info-button" ]
-        , href (basePath ++ Route.toHref (Route.Server__ServerIdentifier_ { serverIdentifier = serverIdentifier }))
+        , href (Route.toHref (Route.Server__ServerIdentifier_ { serverIdentifier = serverIdentifier }))
         , stopPropagationAndPreventDefaultOnClick CloseViewer
         , title ("About " ++ server.frontendHost)
         ]
         [ text "i" ]
 
 
-replyCardView : String -> AccountsPanel.Model -> Model -> Post -> Html Msg
-replyCardView basePath accountsPanelModel model post =
+replyCardView : AccountsPanel.Model -> Model -> Post -> Html Msg
+replyCardView accountsPanelModel model post =
     let
         maybeServer : Maybe RellmServer
         maybeServer =
@@ -462,9 +461,9 @@ replyCardView basePath accountsPanelModel model post =
           else
             text ""
         , div [ class "breadcrumb-reply-card-meta" ]
-            [ Authors.link basePath accountsPanelModel.mainFrontendHost model.host maybeServer maybeAccount post.author
+            [ Authors.link accountsPanelModel.mainFrontendHost model.host maybeServer maybeAccount post.author
             , a
-                [ href (Posts.postHref basePath accountsPanelModel.mainFrontendHost model.host post)
+                [ href (Posts.postHref accountsPanelModel.mainFrontendHost model.host post)
                 , class "breadcrumb-reply-card-permalink"
                 ]
                 [ text "🔗" ]

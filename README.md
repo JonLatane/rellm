@@ -17,7 +17,7 @@
 [Rellm's Market](https://rellm.org/market)
 
 
-Rellm is an open-source, community-scale social network designed to be capable of "[delightfully federating](#delightful-federation)" with other Rellm instances/communities, Mastodon/ActivityPub servers, iCal calendars, RSS feeds, and more, making sharing between local-size instances easy. All web-facing features in Rellm - the Elm app, Tamagui/React app, the Flutter app, and Media endpoints - are written with easy-to-read AGPL code, `localStorage` (or system storage, for native Flutter apps), and neither set nor read cookies at all, ever. Thus, an unmodified Rellm server shouldn't need a cookie notice under the GDPR or CCPA. Moreover, any modified version of Rellm that *does* use cookies would violate the AGPL if the source weren't provided to users.
+Rellm is an open-source, community-scale social network designed to be capable of "[delightfully federating](#delightful-federation)" with other Rellm instances/communities, Mastodon/ActivityPub servers, iCal calendars, RSS feeds, and more, making sharing between local-size instances easy. All web-facing features in Rellm - the Elm app and Media endpoints - are written with easy-to-read AGPL code, `localStorage`, and neither set nor read cookies at all, ever. Thus, an unmodified Rellm server shouldn't need a cookie notice under the GDPR or CCPA. Moreover, any modified version of Rellm that *does* use cookies would violate the AGPL if the source weren't provided to users.
 
 Meanwhile, in support of media creators/providers who might want to self-host Rellm for themselves or in a consortium (whether in lieu of or in addition to monolithic social media presence like YouTube or Twitch), Rellm's CORS support does still afford private media holders a basic way to control who can see their content. If I want to require you be on `ato.band` to listen to my band's music instead of letting you listen from `bullcity.social`, that's already a Web thing, and Rellm can give you a switch for it. Further, better Media permission/visibility controls could definitely be added, should, say, video creators or streamers want to migrate to self-hosting using a Rellm instance as their decentralized video platform to charge for premium content.
 
@@ -32,7 +32,7 @@ Rellm can be run from source, via Homebrew, with a Linux binary package, or with
 
 At a high level, Rellm's CI/CD ([example run](https://github.com/JonLatane/rellm/actions/runs/29740971903)) is setup to do the following, stopping if there are issues:
 
-1. Build and test the Rust BE, Elm FE and Tamagui/React FE.
+1. Build and test the Rust BE and Elm FE.
 2. Build a server Docker image and deploy it to [jonline.io](https://jonline.io).
     * The Docker images are minimal Debian images with a `rellm` server binary, as well as binaries for various jobs, used for the live deployments currently at [jonline.io](https://jonline.io), [bullcity.social](https://bullcity.social), and [oakcity.social](https://oakcity.social). Environment variables allow fairly straightforward configuration with Kubernetes.
 3. Create a GitHub Release.
@@ -200,11 +200,11 @@ To set up a deployment yourself, see: [Quick deploy to your own cluster](#quick-
 
 | Deployment                                                                                                    | Purpose                          | Federated Servers                                                                              | Links                                                                                                                                           | Deployment Version |
 | ------------------------------------------------------------------------------------------------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
-| [Jonline.io ![Jonline.io](https://jonline.io/info_shield?b6713cbc8)](https://jonline.io)                      | Flagship demo/informational site | [BullCity.Social (pinned), OakCity.Social (pinned), ATO.Band (pinned)](https://jonline.io/about?tab=federation) | [About](https://jonline.io/about), [Elm UI](https://jonline.io/elm/), [Tamagui/React UI](https://jonline.io/tamagui/), [Flutter UI](https://jonline.io/flutter/), [Protocol Docs](https://rellm.org/docs/protocol/)                | Development/Canary        |
+| [Jonline.io ![Jonline.io](https://jonline.io/info_shield?b6713cbc8)](https://jonline.io)                      | Flagship demo/informational site | [BullCity.Social (pinned), OakCity.Social (pinned), ATO.Band (pinned)](https://jonline.io/about?tab=federation) | [About](https://jonline.io/about), [Elm UI](https://jonline.io/elm/), [Protocol Docs](https://rellm.org/docs/protocol/)                | Development/Canary        |
 | [Rellm.org ![Rellm.org](https://rellm.org/info_shield?b6713cbc8)](https://rellm.org)              | Flagship demo/informational site | TBD                                                                                                              | TBD                                                                                                                                                                                                                                    | Not yet deployed   |
-| [BullCity.Social ![BullCity.Social](https://BullCity.Social/info_shield?b6713cbc8)](https://BullCity.Social/) | Durham, NC Community Page        | [OakCity.Social (pinned), ATO.Band (pinned)](https://bullcity.social/about?tab=federation)                      | [About](https://BullCity.Social/about), [Elm UI](https://BullCity.Social/elm/), [Tamagui/React UI](https://BullCity.Social/tamagui/), [Flutter UI](https://BullCity.Social/flutter/), [Protocol Docs](https://BullCity.Social/docs/protocol/) | Production         |
-| [OakCity.Social  ![OakCity.Social](https://OakCity.Social/info_shield?b6713cbc8)](https://OakCity.Social/)     | Raleigh, NC Community Page       | [BullCity.Social (pinned), ATO.Band (pinned)](https://OakCity.Social/about?tab=federation)                      | [About](https://OakCity.Social/about), [Elm UI](https://OakCity.Social/elm/), [Tamagui/React UI](https://OakCity.Social/tamagui/), [Flutter UI](https://OakCity.Social/flutter/), [Protocol Docs](https://OakCity.Social/docs/protocol/)    | Production         |
-| [ATO.Band ![ato.band](https://ato.band/info_shield?b6713cbc8)](https://ato.band/)     | Site for my band, Against The Odds | [BullCity.Social, OakCity.Social](https://ato.band/about?tab=federation), Facebook                      | [About](https://ato.band/about), [Elm UI](https://ato.band/elm/), [Tamagui/React UI](https://ato.band/tamagui/), [Flutter UI](https://ato.band/flutter/), [Protocol Docs](https://ato.band/docs/protocol/)    | Production         |
+| [BullCity.Social ![BullCity.Social](https://BullCity.Social/info_shield?b6713cbc8)](https://BullCity.Social/) | Durham, NC Community Page        | [OakCity.Social (pinned), ATO.Band (pinned)](https://bullcity.social/about?tab=federation)                      | [About](https://BullCity.Social/about), [Elm UI](https://BullCity.Social/elm/), [Protocol Docs](https://BullCity.Social/docs/protocol/) | Production         |
+| [OakCity.Social  ![OakCity.Social](https://OakCity.Social/info_shield?b6713cbc8)](https://OakCity.Social/)     | Raleigh, NC Community Page       | [BullCity.Social (pinned), ATO.Band (pinned)](https://OakCity.Social/about?tab=federation)                      | [About](https://OakCity.Social/about), [Elm UI](https://OakCity.Social/elm/), [Protocol Docs](https://OakCity.Social/docs/protocol/)    | Production         |
+| [ATO.Band ![ato.band](https://ato.band/info_shield?b6713cbc8)](https://ato.band/)     | Site for my band, Against The Odds | [BullCity.Social, OakCity.Social](https://ato.band/about?tab=federation), Facebook                      | [About](https://ato.band/about), [Elm UI](https://ato.band/elm/), [Protocol Docs](https://ato.band/docs/protocol/)    | Production         |
 
 - [ Rellm  ](#-rellm--)
     - [Sites Powered By Rellm](#sites-powered-by-rellm)
@@ -279,8 +279,6 @@ To set up a deployment yourself, see: [Quick deploy to your own cluster](#quick-
     - [Rust Backend](#rust-backend)
     - [Frontends](#frontends)
       - [Elm Frontend](#elm-frontend)
-      - [Tamagui/React/Next.js Frontend](#tamaguireactnextjs-frontend)
-      - [Flutter Frontend (Deprecated/Frozen for Reference)](#flutter-frontend-deprecatedfrozen-for-reference)
   - [Quick deploy to your own cluster](#quick-deploy-to-your-own-cluster)
     - [Deployment management: domains and TLS certs; deploying multiple `rellm` instances to different K8s namespaces in the same cluster; and cross-namespace load balancing with Traefik](#deployment-management-domains-and-tls-certs-deploying-multiple-rellm-instances-to-different-k8s-namespaces-in-the-same-cluster-and-cross-namespace-load-balancing-with-traefik)
   - [Motivations](#motivations)
@@ -529,7 +527,7 @@ Rellm's bespoke resource management allows it to actually address the reesources
 
 ## Single-Instance Features 
 
-All of Rellm's features should be pretty familiar to most social media users. Notably, in both its web and Flutter UIs, Rellm is designed to present "My Media" as a top-level feature and let users delete and manage Media visibility independently of Posts, Events, Groups or anything else.
+All of Rellm's features should be pretty familiar to most social media users. Notably, Rellm's UI is designed to present "My Media" as a top-level feature and let users delete and manage Media visibility independently of Posts, Events, Groups or anything else.
 
 ### Rellm Identifiers: Usernames, Group Names, and IDs
 
@@ -577,7 +575,7 @@ Rellm allows users to create accounts and log in with nothing but a username/pas
 | **SMS code** | `LoginRequest.sms`: send a code to a verified `tel:` contact, then submit it | `CreateAccountRequest.phone` + `phone_verification_code` | `LOGIN_WITH_SMS` / `CREATE_ACCOUNT_WITH_SMS` and an SMS provider (Twilio, Bird or Telnyx) |
 | **Email code** | `LoginRequest.email`: send a code to a verified `mailto:` contact, then submit it | `CreateAccountRequest.email` + `email_verification_code` | `LOGIN_WITH_EMAIL` / `CREATE_ACCOUNT_WITH_EMAIL` and an email provider (Postmark, SendGrid, Mailgun or Stalwart) |
 
-SMS and email sign-in are two requests: the first sends a 6-digit code (valid 10 minutes, 5 attempts, one send per minute per contact) and returns a `VerificationChallenge`; the second submits the code and returns the usual tokens. A contact can only be used if its account already verified it, and creating an account requires proving the phone or email first. An account created that way can be passwordless (empty `password`). Server admins turn each path on and configure its providers on the Server Information page's **Sign In & Contact** tab; the Elm UI's account panel offers whichever paths the server enables, and the Tamagui and Flutter apps currently sign in with username/password only. Details, limits and the anti-enumeration behavior: [docs/contact_integrations.md](docs/contact_integrations.md#sms-and-email-login).
+SMS and email sign-in are two requests: the first sends a 6-digit code (valid 10 minutes, 5 attempts, one send per minute per contact) and returns a `VerificationChallenge`; the second submits the code and returns the usual tokens. A contact can only be used if its account already verified it, and creating an account requires proving the phone or email first. An account created that way can be passwordless (empty `password`). Server admins turn each path on and configure its providers on the Server Information page's **Sign In & Contact** tab; the Elm UI's account panel offers whichever paths the server enables. Details, limits and the anti-enumeration behavior: [docs/contact_integrations.md](docs/contact_integrations.md#sms-and-email-login).
 
 
 ### Groups and Memberships
@@ -727,9 +725,7 @@ Additionally, the following components are *themselves* documented in `README.md
   - [`protos/README.md`](https://github.com/JonLatane/rellm/blob/main/protos/README.md): gRPC APIs
   - [`backend/README.md`](https://github.com/JonLatane/rellm/blob/main/backend/README.md): Rust Backend
   - [`frontends/README.md`](https://github.com/JonLatane/rellm/blob/main/frontends/README.md): General Frontend Information
-    - [`frontends/elm/README.md`](https://github.com/JonLatane/rellm/blob/main/frontends/tamagui/README.md): Elm Frontend
-    - [`frontends/tamagui/README.md`](https://github.com/JonLatane/rellm/blob/main/frontends/tamagui/README.md): Tamagui/React/Next.js Frontend
-    - [`frontends/flutter/README.md`](https://github.com/JonLatane/rellm/blob/main/frontends/flutter/README.md): Flutter Frontend
+    - [`frontends/elm-spa/README.md`](https://github.com/JonLatane/rellm/blob/main/frontends/elm-spa/README.md): Elm Frontend
   - [`deploys/README.md`](https://github.com/JonLatane/rellm/blob/main/deploys/README.md): Deployment Management
     - [`deploys/generated_certs/README.md`](https://github.com/JonLatane/rellm/blob/main/deploys/generated_certs/README.md): TLS Certificate Generation
   - [`.github/workflows/README.md`](https://github.com/JonLatane/rellm/blob/main/.github/workflows/README.md): CI/CD (Continuous Integration and Delivery)
@@ -772,19 +768,7 @@ The [Rust backend, in `backend/`](https://github.com/JonLatane/rellm/tree/main/b
 
 #### Elm Frontend
 
-The [Elm frontend, in `frontends/elm-spa`](https://github.com/JonLatane/rellm/tree/main/frontends/elm-spa), is the new "public Web face" of any Rellm instance. It's built with [Elm](https://elm-lang.org/) and [Elm-Spa](https://www.elm-spa.dev).
-
-#### Tamagui/React/Next.js Frontend
-
-The [Tamagui frontend, in `frontends/tamagui`](https://github.com/JonLatane/rellm/tree/main/frontends/tamagui), was, until recently, the "public Web face" of any Rellm instance. It's the most "complete" UI, and some features can still only be edited in this UI. It's built with [Tamagui](https://tamagui.dev) (a somewhat Flutter-like UI toolkit and build system built atop [yarn](https://yarnpkg.com/), [React](https://react.dev), [React Native](https://reactnative.dev), and [Next.JS](https://nextjs.org)), along with [Redux](https://redux.js.org) among others.
-
-Notably, in the future, with Tamagui, it should be possible to build iOS/Android apps from the existing Rellm source (after some effort to port less-native-friendly third-party components).
-
-#### Flutter Frontend (Deprecated/Frozen for Reference)
-
-The Flutter frontend is deprecated, unless someone would like to maintain it. It's just not feasible to maintain a Flutter app long-term, IMO. I love the UI framework but its ecosystem changes rapidly underneath you as a developer. It's removed from CI/CD, including the server. At some point it will be deleted from the repo entirely.
-
-The [Flutter frontend, in `frontends/flutter`](https://github.com/JonLatane/rellm/tree/main/frontends/flutter), is built with vanilla Flutter, [Provider](https://pub.dev/packages/provider), [`auto_route`](https://pub.dev/packages/auto_route), and [`protoc_plugin`](https://pub.dev/packages/protoc_plugin), among others.
+The [Elm frontend, in `frontends/elm-spa`](https://github.com/JonLatane/rellm/tree/main/frontends/elm-spa), is the "public Web face" of any Rellm instance. (Rellm previously also had React/Tamagui and Flutter frontends; both were removed, and `/tamagui/...` links redirect to Elm.) It's built with [Elm](https://elm-lang.org/) and [Elm-Spa](https://www.elm-spa.dev).
 
 ## Quick deploy to your own cluster
 

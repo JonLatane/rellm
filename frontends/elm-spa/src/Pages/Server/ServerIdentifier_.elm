@@ -3,8 +3,7 @@ module Pages.Server.ServerIdentifier_ exposing (Model, Msg, fromShared, page)
 {-| `/server/:serverIdentifier` -- a read-only detail page for a Rellm
 server, identified by a `[http|https]:hostname` route segment (e.g.
 "<http:localhost">, "<https:jonline.io"> -- no slashes, since this is a single
-route param; mirrors the Tamagui app's `server_details_screen.tsx`, which
-parses its own `id` route param the same way). Thin wrapper around
+route param). Thin wrapper around
 `Components.Pages.ServerInformationPage`, which does all the actual work --
 mirrors `Pages.UsernameOrCustomTab_`'s own `Reserved`/`Profile` split around
 `Components.Pages.UserProfilePage`, for the same reason: parsing the route

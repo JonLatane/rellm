@@ -1,6 +1,6 @@
 ---
 name: run-backend
-description: Run or rebuild the local Rellm Rust backend, with or without a frontend baked in. Use when the user wants to start/restart the backend server, test backend changes, or check a Tamagui/Elm change as served by the Rust server itself.
+description: Run or rebuild the local Rellm Rust backend, with or without a frontend baked in. Use when the user wants to start/restart the backend server, test backend changes, or check an Elm change as served by the Rust server itself.
 ---
 
 Rellm's backend is a Rust (cargo) server, driven entirely through `backend/Makefile`.
@@ -18,14 +18,11 @@ cd backend && make local_object_storage_start run
 
 ## Rebuilding a frontend and serving it through the Rust server
 
-These are the right targets when you want to validate a Tamagui or Elm change *as served by the backend* (as opposed to that frontend's own standalone dev server):
+These are the right targets when you want to validate an Elm change *as served by the backend* (as opposed to that frontend's own standalone dev server):
 
 ```
-cd backend && make rebuild_tamagui_and_run   # rebuilds Tamagui FE, then cargo run
 cd backend && make rebuild_elm_and_run       # rebuilds Elm FE, then cargo run
 ```
-
-Prefer `rebuild_tamagui_and_run` over Tamagui's own dev server when sanity-checking a change — Tamagui's own dev loop (see the `run-tamagui` skill) is much slower to build/iterate with.
 
 ## Other useful backend targets
 

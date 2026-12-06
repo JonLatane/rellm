@@ -1,8 +1,8 @@
 module SocialMediaEmbed exposing (Embed, fromLink, fromMarkdown, network, view)
 
 {-| Embeds a link to a post on Facebook, Instagram, LinkedIn, Pinterest, TikTok, X (Twitter) or YouTube -- an Elm
-take on [`react-social-media-embed`](https://github.com/justinmahar/react-social-media-embed), which the Tamagui
-frontend uses. One module per network (`SocialMediaEmbed.YouTube`, ...), each with a pure `fromLink` that
+take on [`react-social-media-embed`](https://github.com/justinmahar/react-social-media-embed), which the retired Tamagui
+frontend used. One module per network (`SocialMediaEmbed.YouTube`, ...), each with a pure `fromLink` that
 recognizes its links and a `view`; `SocialMediaEmbed.Common` holds the shared pieces; this module picks the right
 network for a link.
 

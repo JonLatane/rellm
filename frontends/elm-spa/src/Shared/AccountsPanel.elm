@@ -75,7 +75,6 @@ import Proto.Rellm.LoginRequest.Request as LoginRequest
 import Proto.Rellm.Rellm as Rellm
 import Proto.Rellm.ContactConsentState exposing (ContactConsentState(..))
 import Proto.Rellm.Visibility exposing (Visibility(..))
-import Proto.Rellm.WebUserInterface exposing (WebUserInterface)
 import Request exposing (Request)
 import Set exposing (Set)
 import Shared.AccountsPanel.BlueskyAccounts as BlueskyAccounts exposing (BlueskyAccount)
@@ -549,8 +548,6 @@ type Msg
     | ServerChipClicked String
     | MastodonServerChipClicked String
     | BlueskyAppViewChipClicked
-    | SetWebUserInterfaceClicked String WebUserInterface
-    | GotSetWebUserInterfaceResult (Result Grpc.Error ( RellmAccount, ServerConfiguration ))
     | RenameServerClicked String String
     | GotRenameServerResult (Result Grpc.Error ( RellmAccount, ServerConfiguration ))
     | ChangeServerShortNameClicked String String
@@ -1852,7 +1849,7 @@ fetchServerPreviews req hosts model =
     )
 
 
-{-| The Elm dev server (`RellmServers.elmPrefix` == `""`, i.e. port 1234) has no Rust server behind
+{-| The Elm dev server (`RellmServers.isElmDevServer`, i.e. port 1234) has no Rust server behind
 `index.html`'s `<link>` to `/custom_css.css` (it just answers with `index.html`), so there the page's
 own server's Custom CSS is fetched with `GetCustomCSS` and rendered by `UI.CustomCssStylesheet`
 instead -- see `Model.customCssOverride`. A no-op everywhere else. Fired from both ways the page's own server
@@ -1861,7 +1858,7 @@ gets connected at startup: `GotMainServerResult` (first time this browser has se
 -}
 devCustomCssCmd : Model -> RellmServer -> Cmd Msg
 devCustomCssCmd model server =
-    if RellmServers.elmPrefix (RellmServers.returnHost model.browsingHost model.browsingPort) == "" && server.frontendHost == model.mainFrontendHost then
+    if RellmServers.isElmDevServer (RellmServers.returnHost model.browsingHost model.browsingPort) && server.frontendHost == model.mainFrontendHost then
         Grpc.new Rellm.getCustomCSS {}
             |> Grpc.setHost (RellmServers.rellmServerUrl server)
             |> Grpc.toTask
@@ -4074,51 +4071,6 @@ sendUpdate req msg model =
             , Cmd.none
             )
 
-        SetWebUserInterfaceClicked id ui ->
-            let
-                maybeAccount : Maybe RellmAccount
-                maybeAccount =
-                    model.accounts |> List.filter (\a -> rellmAccountId a == id) |> List.head
-
-                maybeServer : Maybe RellmServer
-                maybeServer =
-                    maybeAccount
-                        |> Maybe.andThen (\a -> RellmServers.rellmServerForHost model.servers a.server)
-            in
-            case ( maybeAccount, maybeServer ) of
-                ( Just account, Just server ) ->
-                    ( model, setWebUserInterface server account ui )
-
-                _ ->
-                    ( model, Cmd.none )
-
-        GotSetWebUserInterfaceResult result ->
-            case result of
-                Ok ( refreshedAccount, newConfig ) ->
-                    let
-                        newModel : Model
-                        newModel =
-                            { model
-                                | accounts = RellmAccounts.upsertRellmAccount refreshedAccount model.accounts
-                                , servers =
-                                    List.map
-                                        (\s ->
-                                            if s.frontendHost == refreshedAccount.server then
-                                                RellmServers.updateRellmServerConfiguration newConfig s
-
-                                            else
-                                                s
-                                        )
-                                        model.servers
-                            }
-                    in
-                    ( newModel, persist newModel )
-
-                Err _ ->
-                    -- RellmServer unreachable, refresh token rejected, etc. -- the toggle just
-                    -- doesn't visibly change; the admin can retry.
-                    ( model, Cmd.none )
-
         RenameServerClicked id newName ->
             let
                 maybeAccount : Maybe RellmAccount
@@ -5486,59 +5438,15 @@ federatedSignInNoticeDuration =
     5000
 
 
-{-| Sets which frontend (`/`, `/flutter`, or `/elm`) `server` serves at its
-root, via `ConfigureServer`, authenticated as `account` (refreshing its access
-token first if needed -- see `Shared.MaybeAccountRequest`). Only ever invoked
-for accounts with `ADMIN` on `server` (see `UI.elm`'s admin account panel);
-the server itself also validates that permission.
-
-`ConfigureServer` replaces the whole configuration rather than merging one
-field, so this starts from the server's actual last-known `configuration`
-(not any locally-edited-but-unsaved form state elsewhere) and only changes
-`webUserInterface` within it.
-
--}
-setWebUserInterface : RellmServer -> RellmAccount -> WebUserInterface -> Cmd Msg
-setWebUserInterface server account ui =
-    case ( RellmServers.connectionOf server, server.connected ) of
-        ( Just connection, Just { configuration } ) ->
-            let
-                info : ServerInfo
-                info =
-                    Maybe.withDefault Proto.Rellm.defaultServerInfo configuration.serverInfo
-
-                newConfig : ServerConfiguration
-                newConfig =
-                    { configuration | serverInfo = Just { info | webUserInterface = Just ui } }
-            in
-            RellmAccounts.performWithRellmAccount
-                connection
-                account
-                (\accessToken ->
-                    Grpc.new Rellm.configureServer newConfig
-                        |> Grpc.setHost (RellmServers.connectionUrl connection)
-                        |> RellmServers.withAccessToken (Just accessToken)
-                        |> Grpc.toTask
-                )
-                |> Task.attempt GotSetWebUserInterfaceResult
-
-        -- `server` is disconnected (see `RellmServer.connected`) -- callers only ever
-        -- reach this for a server the account panel shows as connected, so
-        -- this is unreachable in practice.
-        _ ->
-            Cmd.none
-
-
 {-| Sets `server`'s display name via `ConfigureServer`, authenticated as
-`account` -- same convention as `setWebUserInterface` just above (only ever
-invoked for accounts with `ADMIN` on `server`, see
+`account` (only ever invoked for accounts with `ADMIN` on `server`, see
 `Pages.RellmServer.ServerIdentifier_`'s rename button; the server itself also
-validates that permission). Unlike `setWebUserInterface`, this re-fetches the
+validates that permission). This re-fetches the
 server's configuration fresh (`GetServerConfiguration`) right before writing
 it back, rather than starting from `server.configuration` (this page's own
 possibly-stale cache) -- same reasoning as `Components.Posts.updatePost`'s
-own fetch-then-update -- so a config change made elsewhere (another tab, the
-Tamagui app, another admin) in between isn't clobbered by this one only
+own fetch-then-update -- so a config change made elsewhere (another tab or
+another admin) in between isn't clobbered by this one only
 changing `serverInfo.name`.
 -}
 renameServer : RellmServer -> RellmAccount -> String -> Cmd Msg

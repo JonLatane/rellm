@@ -21,12 +21,6 @@ The main CI jobs behind Rellm are:
 [![Server CI/CD Badge](https://github.com/jonlatane/rellm/actions/workflows/server_ci_cd.yml/badge.svg)](https://github.com/jonlatane/rellm/actions/workflows/server_ci_cd.yml)
 [![Proto Consistency Badge](https://github.com/jonlatane/rellm/actions/workflows/proto_consistency.yml/badge.svg)](https://github.com/jonlatane/rellm/actions/workflows/proto_consistency.yml)
 
-### CI For iOS, Android, macOS, Windows, and Linux
-[![Flutter iOS Build Badge](https://github.com/jonlatane/rellm/actions/workflows/flutter_ios.yml/badge.svg)](https://github.com/jonlatane/rellm/actions/workflows/flutter_ios.yml)
-[![Flutter Android Build Badge](https://github.com/jonlatane/rellm/actions/workflows/flutter_android.yml/badge.svg)](https://github.com/jonlatane/rellm/actions/workflows/flutter_android.yml)
-[![Flutter macOS Build Badge](https://github.com/jonlatane/rellm/actions/workflows/flutter_macos.yml/badge.svg)](https://github.com/jonlatane/rellm/actions/workflows/flutter_macos.yml)
-[![Flutter Windows Build Badge](https://github.com/jonlatane/rellm/actions/workflows/flutter_windows.yml/badge.svg)](https://github.com/jonlatane/rellm/actions/workflows/flutter_windows.yml)
-
 ## Example Kubernetes Cluster Setups
 ### K8s cluster with multiple Kubernetes LoadBalancers
 This is how Rellm is currently deployed.

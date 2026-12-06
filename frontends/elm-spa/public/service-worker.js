@@ -1,8 +1,8 @@
 // Rellm's service worker. Currently only used for Web Push notifications -- see
 // `Shared.AccountsPanel`'s "Enable notifications", `index.html`'s subscribeToPush/pushSubscribed/
 // unsubscribeFromPush port handlers, and `backend/src/web_push` (which sends the pushes this
-// reacts to). Registered unconditionally at page load (see index.html), scoped to wherever this
-// file itself is served from (`/` or `/elm/`, matching `rellmBasePath`) -- a no-op until a user
+// reacts to). Registered unconditionally at page load (see index.html), scoped to the whole origin
+// (it is served from `/`) -- a no-op until a user
 // actually opts into notifications.
 
 // Push payloads arrive already decrypted by the browser (Web Push's own encryption, handled

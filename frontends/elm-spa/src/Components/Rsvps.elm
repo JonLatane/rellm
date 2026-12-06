@@ -14,8 +14,7 @@ module Components.Rsvps exposing
     , viewAlways
     )
 
-{-| The RSVP UI for a single `Occasion` -- the Elm counterpart of the Tamagui app's
-`EventRsvpManager`/`RsvpCard`. Used by both `Components.Pages.EventPage` (the full detail view,
+{-| The RSVP UI for a single `Occasion` -- Used by both `Components.Pages.EventPage` (the full detail view,
 including the list of everyone's RSVPs) and `Components.Pages.EventsPage`'s cards (`compact`:
 just the RSVP buttons/form and a summary line linking through to the detail page).
 
@@ -168,8 +167,7 @@ type alias Outcome =
 
 
 type alias ViewConfig =
-    { basePath : String
-    , viewingServerHost : String
+    { viewingServerHost : String
     , eventServerHost : String
     , maybeServer : Maybe RellmServer
     , maybeAccount : Maybe RellmAccount
@@ -1216,7 +1214,7 @@ formView cfg isPast mode model currentUser currentAnon =
                 let
                     occasionPath : String
                     occasionPath =
-                        Events.occasionHref cfg.basePath cfg.viewingServerHost cfg.eventServerHost cfg.occasion
+                        Events.occasionHref cfg.viewingServerHost cfg.eventServerHost cfg.occasion
                 in
                 p [ class "rsvp-note" ]
                     [ text "Save "
@@ -1622,7 +1620,7 @@ cardView cfg isPast isOwner model editMode rsvp =
         attendeeView =
             case rsvp.attendee of
                 Just (Attendee.UserAttendee user) ->
-                    Authors.link cfg.basePath
+                    Authors.link
                         cfg.viewingServerHost
                         cfg.eventServerHost
                         cfg.maybeServer

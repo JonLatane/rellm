@@ -6,16 +6,7 @@ gitignored/regenerated, so this is the only place changes here persist).
 
 Four changes from the default:
 
-1.  This app can be served from `/` or from `/elm` (see
-    `backend/src/web/elm_web.rs`), so every `Url` gotten from the browser is
-    normalized (`Shared.normalizeUrl`) before it's handed to
-    `Gen.Route.fromUrl`/`Request.create`/`Pages.init`, stripping that mount's
-    `basePath` so routing always sees an app-relative path. `basePath` itself is
-    detected once, from the very first `Url` (immutable for the session, same as
-    `Shared.AccountsPanel`'s `browsingHost`), and threaded into `Shared.init` so
-    view code (`UI.navLink`) can prepend it back onto outgoing hrefs.
-
-2.  `Page pageMsg` applies any `Shared.Msg`s a page's `update` forwarded (via
+1.  `Page pageMsg` applies any `Shared.Msg`s a page's `update` forwarded (via
     `Effect.fromShared`) to `Shared.update` immediately, in this same call --
     see `Effect.partitionShared`. The default routes them through `Effect.toCmd`
     instead, which defers them to a `Task.perform` on a later `update`/`view`
@@ -26,16 +17,16 @@ Four changes from the default:
     pre-keystroke model -- snapping a mid-edit cursor to the end of the old text
     -- and then again with the correct model, snapping it again.
 
-3.  `Shared sharedMsg` (a top-level `Shared.Msg`, e.g. `GotReconnectResult`
+2.  `Shared sharedMsg` (a top-level `Shared.Msg`, e.g. `GotReconnectResult`
     firing from a `Cmd` kicked off in `Shared.init`) additionally forwards that
     same message into the currently active page via `notifyPageOfSharedMsg`, for
     pages that expose a `fromShared` hook (see `Pages.Home_`, `Pages.Post.PostId_`).
     The default only ever routes messages page -> shared (via `Page pageMsg`,
-    change 2 above); without this, a page has no way to notice state that changes
+    change 1 above); without this, a page has no way to notice state that changes
     outside of its own `update` -- e.g. a persisted server finishing its
     reconnect at startup -- short of polling for it.
 
-4.  `ChangedUrl` fires `Shared.ShowScrollPreserver` (see `UI.scrollPreserver`)
+3.  `ChangedUrl` fires `Shared.ShowScrollPreserver` (see `UI.scrollPreserver`)
     when, and only when, the navigation was the browser's own back button rather
     than an in-app link click, redirect, or typed/bookmarked url -- those always
     land on a fresh page starting at scroll top, but stepping back restores the
@@ -48,7 +39,7 @@ Four changes from the default:
     `ChangedUrl` treats landing back on its top entry as a back-nav (popping it),
     leaving any other url change untouched.
 
-5.  `ChangedUrl` special-cases one path change: `Pages.Event.PostId_` clicking
+4.  `ChangedUrl` special-cases one path change: `Pages.Event.PostId_` clicking
     from one `Occasion` to a sibling one of the very same `Event` (see
     `occasionSwitchMsg`). The default always reruns the newly-matched page's own
     `init` on any path change at all, which for that transition meant a visible
@@ -131,11 +122,8 @@ type alias Model =
     , shared : Shared.Model
     , page : Pages.Model
 
-    -- Detected once from the raw URL `init` was given -- see the module doc.
-    , basePath : String
-
     -- Urls navigated away from via an in-app link click, most-recently-left
-    -- first -- see change 4 in the module doc.
+    -- first -- see change 3 in the module doc.
     , backStack : List Url
     }
 
@@ -154,21 +142,13 @@ type Msg
 init : Shared.Flags -> Url -> Key -> ( Model, Cmd Msg )
 init flags url key =
     let
-        basePath : String
-        basePath =
-            Shared.basePathFromPath url.path
-
-        normalizedUrl : Url
-        normalizedUrl =
-            Shared.normalizeUrl basePath url
-
         ( shared, sharedCmd ) =
-            Shared.init basePath (Request.create () normalizedUrl key) flags
+            Shared.init (Request.create () url key) flags
 
         ( page, effect ) =
-            Pages.init (Route.fromUrl normalizedUrl) shared normalizedUrl key
+            Pages.init (Route.fromUrl url) shared url key
     in
-    ( Model normalizedUrl key shared page basePath []
+    ( Model url key shared page []
     , Cmd.batch
         [ Cmd.map Shared sharedCmd
         , Effect.toCmd ( Shared, Page ) effect
@@ -232,16 +212,11 @@ innerUpdate msg model =
             , Nav.load url
             )
 
-        ChangedUrl rawUrl ->
-            let
-                url : Url
-                url =
-                    Shared.normalizeUrl model.basePath rawUrl
-            in
+        ChangedUrl url ->
             if url.path /= model.url.path then
                 case occasionSwitchMsg model.page (Route.fromUrl url) of
                     -- Same page, just a sibling `Occasion`'s own `postId` (see
-                    -- `occasionSwitchMsg`'s own doc, change 5 below) -- deliver straight
+                    -- `occasionSwitchMsg`'s own doc, change 4 below) -- deliver straight
                     -- into the already-running page via `Pages.update` rather than
                     -- `Pages.init`, so it can reuse the `Event` it's already loaded instead
                     -- of clearing itself and re-fetching. Nothing here needs the
@@ -412,7 +387,7 @@ clearPageSlide shared =
     { shared | pageSlide = Nothing }
 
 
-{-| `ChangedUrl`'s own change 5 (see the module doc) -- `Just` only when both
+{-| `ChangedUrl`'s own change 4 (see the module doc) -- `Just` only when both
 `page` (whatever's currently running) and `newRoute` (the just-navigated-to
 url's own route) are `Route.Event__PostId_`, in which case this is a same-page
 "switched to a sibling `Occasion`" navigation (see `occasionChipView`'s own
@@ -587,7 +562,7 @@ notifyPageOfSharedMsg sharedMsg shared page url key =
 
 {-| `index.html`'s `#splash` overlay covers the app until `elm.js` loads and
 this first `view` runs -- but `Browser.application` takes ownership of
-`<body>`'s contents on every render (see `init`'s own module doc, change 1),
+`<body>`'s contents on every render,
 wiping out anything written there that Elm doesn't itself know about. So this
 prepends an Elm-rendered `#splash`/`<img>` node, identical in appearance, onto
 every `body` this produces from here on -- seamless the moment this first

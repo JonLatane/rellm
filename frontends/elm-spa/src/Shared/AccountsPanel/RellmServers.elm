@@ -19,7 +19,7 @@ module Shared.AccountsPanel.RellmServers exposing
     , candidatePorts
     , isLocalNetworkHost
     , isLocalhost
-    , elmPrefix
+    , isElmDevServer
     , returnHost
     , isSecure
     , unsecureLocalhostAuthEnabled
@@ -57,8 +57,7 @@ indirectly, wherever they need to resolve a Rellm connection) import this, never
 around.
 
 What's deliberately _not_ here, and stays in `Shared.AccountsPanel` itself: the `Model` field this
-lives in (`servers`), and every `Msg`/`Cmd Msg`-constructing operation (`setWebUserInterface`,
-`renameServer`, `changeServerShortName`, `updateServerConfig`, and the plain `serverForHost`/
+lives in (`servers`), and every `Msg`/`Cmd Msg`-constructing operation (`renameServer`, `changeServerShortName`, `updateServerConfig`, and the plain `serverForHost`/
 `isKnownServer`/`isMainServer`/`enabledServers`/etc. lookups that take the whole `Model`) -- those are
 `Shared.AccountsPanel.update`'s own coordinating logic.
 
@@ -790,16 +789,12 @@ returnHost host port_ =
             host
 
 
-{-| The path prefix of the Elm app at `host[:port]`: the Elm dev server (port 1234) serves it at
-the root, everything else (the Rust server) under `/elm`.
+{-| Whether `host[:port]` is the Elm dev server (port 1234), which -- unlike a Rellm server -- has no Rust server
+behind it.
 -}
-elmPrefix : String -> String
-elmPrefix host =
-    if String.endsWith ":1234" host then
-        ""
-
-    else
-        "/elm"
+isElmDevServer : String -> Bool
+isElmDevServer host =
+    String.endsWith ":1234" host
 
 
 {-| Whether `config`'s server has opted in (`FederationInfo.unsecure_localhost_federated_auth_enabled`)
@@ -941,11 +936,10 @@ upsertRellmServerWith insertNew newSortOrder server servers =
 
 
 {-| Patches a server's cached `configuration` (and re-derives `branding` from
-it) in place after a config-changing RPC succeeds (rename, web-UI toggle,
-settings save) -- shared by `GotSetWebUserInterfaceResult`/
-`GotRenameServerResult`/`GotServerConfigSaveResult`. A no-op if `server` is
-currently disconnected (see `RellmServer.connected`) -- unreachable in practice,
-since all three only fire after an RPC that itself required a live
+it) in place after a config-changing RPC succeeds (rename,
+settings save) -- shared by `GotRenameServerResult`/`GotServerConfigSaveResult`.
+A no-op if `server` is currently disconnected (see `RellmServer.connected`) --
+unreachable in practice, since both only fire after an RPC that itself required a live
 connection.
 -}
 updateRellmServerConfiguration : ServerConfiguration -> RellmServer -> RellmServer

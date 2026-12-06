@@ -802,9 +802,8 @@ resolveAccount accountsPanelModel model =
 permission, `PUBLISHPOSTSGLOBALLY`/`PUBLISHPOSTSLOCALLY` in `PostMode` or
 `PUBLISHEVENTSGLOBALLY`/`PUBLISHEVENTSLOCALLY` in `EventMode`
 (`backend/src/rpcs/posts/create_post.rs`/`backend/src/rpcs/events/create_event.rs`),
-same `ADMIN`-bypasses-everything reasoning as `eligibleAccounts` -- mirrors
-`frontends/tamagui`'s `base_create_post_sheet.tsx` picking the most-public
-default visibility `account` can actually publish at. What `visibilityField`
+same `ADMIN`-bypasses-everything reasoning as `eligibleAccounts` -- picking the
+most-public default visibility `account` can actually publish at. What `visibilityField`
 seeds its `<select>` with before the user's made an explicit choice of their
 own (`model.visibility == Nothing`), and what `resolvedVisibility` falls back
 to.
@@ -1005,8 +1004,8 @@ subscriptions model =
 `hostnameToCSSClass` (see module doc) so its Save button/mode chrome matches
 the server the draft will actually be posted to.
 -}
-view : SharedTime.Model -> String -> AccountsPanel.Model -> QuoteLinks.Model -> UserPreferences.Model -> Model -> Html Msg
-view time basePath accountsPanelModel quotes userPreferences model =
+view : SharedTime.Model -> AccountsPanel.Model -> QuoteLinks.Model -> UserPreferences.Model -> Model -> Html Msg
+view time accountsPanelModel quotes userPreferences model =
     let
         host : String
         host =
@@ -1074,7 +1073,7 @@ view time basePath accountsPanelModel quotes userPreferences model =
                 , case shownQuote model of
                     -- A quote takes the place of the link: a post has the one `link`, and this is it.
                     Just quotedLink ->
-                        [ quotedPostField time basePath accountsPanelModel quotes userPreferences quotedLink ]
+                        [ quotedPostField time accountsPanelModel quotes userPreferences quotedLink ]
 
                     Nothing ->
                         [ linkField model ]
@@ -1266,8 +1265,8 @@ drop it (`QuotedPostCleared`), and below them the same embedded card the quoting
 can't be seen, or its server isn't reachable -- so the X is never the only thing there. The card's own link
 opens the quoted post's page; the draft survives that (see module doc).
 -}
-quotedPostField : SharedTime.Model -> String -> AccountsPanel.Model -> QuoteLinks.Model -> UserPreferences.Model -> String -> Html Msg
-quotedPostField time basePath accountsPanelModel quotes userPreferences quotedLink =
+quotedPostField : SharedTime.Model -> AccountsPanel.Model -> QuoteLinks.Model -> UserPreferences.Model -> String -> Html Msg
+quotedPostField time accountsPanelModel quotes userPreferences quotedLink =
     div [ class "create-new-panel-field" ]
         [ div [ class "create-new-panel-field-header" ]
             [ label [ class "create-new-panel-label" ] [ text "Quoting" ]
@@ -1282,7 +1281,6 @@ quotedPostField time basePath accountsPanelModel quotes userPreferences quotedLi
         , div [ class "create-new-panel-quoted-link" ] [ text quotedLink ]
         , QuotedLink.viewLink
             { time = time
-            , basePath = basePath
             , accounts = QuotedLink.accountsInfo accountsPanelModel
             , quotes = quotes
             , mediaPlayState = MediaRenderer.init

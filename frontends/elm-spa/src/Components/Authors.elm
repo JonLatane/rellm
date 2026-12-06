@@ -123,8 +123,8 @@ link (fine as-is); `postCard`'s needs the "stretched link" dance in its own
 doc comment to keep this independently clickable without nesting an `<a>`
 inside `postCard`'s own enclosing one.
 -}
-link : String -> String -> String -> Maybe RellmServer -> Maybe RellmAccount -> Maybe Author -> Html msg
-link basePath viewingServerHost hostServerHost maybeServer maybeAccount maybeAuthor =
+link : String -> String -> Maybe RellmServer -> Maybe RellmAccount -> Maybe Author -> Html msg
+link viewingServerHost hostServerHost maybeServer maybeAccount maybeAuthor =
     let
         authorName : String
         authorName =
@@ -136,7 +136,7 @@ link basePath viewingServerHost hostServerHost maybeServer maybeAccount maybeAut
                 :: text authorName
                 :: (maybeAuthor |> Maybe.map compactBadges |> Maybe.withDefault [])
     in
-    case href basePath viewingServerHost hostServerHost maybeAuthor of
+    case href viewingServerHost hostServerHost maybeAuthor of
         Just profileHref ->
             a [ Html.Attributes.href profileHref, class "post-author-link" ] content
 
@@ -149,8 +149,8 @@ nobody is -- so callers can just append it. Only what the server let the viewer 
 tags, the post's author also sees the ones still `PENDING` (marked as awaiting approval), and a tagged user sees their
 own `PENDING`/`REJECTED` one (marked too).
 -}
-tagged : String -> String -> String -> Maybe RellmServer -> Maybe RellmAccount -> List Tag_ -> List (Html msg)
-tagged basePath viewingServerHost hostServerHost maybeServer maybeAccount wrappedTags =
+tagged : String -> String -> Maybe RellmServer -> Maybe RellmAccount -> List Tag_ -> List (Html msg)
+tagged viewingServerHost hostServerHost maybeServer maybeAccount wrappedTags =
     case List.map unwrapTag wrappedTags of
         [] ->
             []
@@ -160,7 +160,7 @@ tagged basePath viewingServerHost hostServerHost maybeServer maybeAccount wrappe
                 taggedUser : Tag -> Html msg
                 taggedUser tag =
                     span [ classes [ "post-tagged-user", "post-tagged-" ++ moderationClass tag.moderation ] ]
-                        (link basePath viewingServerHost hostServerHost maybeServer maybeAccount tag.taggedUser
+                        (link viewingServerHost hostServerHost maybeServer maybeAccount tag.taggedUser
                             :: (case tag.moderation of
                                     PENDING ->
                                         [ span [ class "post-tagged-note", title "Waiting for them to approve the tag" ] [ text " (pending)" ] ]
@@ -233,12 +233,12 @@ from; `Author` has no host of its own to look elsewhere) -- see
 `Components.Users.profileHref`, which already falls back to `/user/:id` if
 the username isn't routable.
 -}
-href : String -> String -> String -> Maybe Author -> Maybe String
-href basePath viewingServerHost hostServerHost maybeAuthor =
+href : String -> String -> Maybe Author -> Maybe String
+href viewingServerHost hostServerHost maybeAuthor =
     maybeAuthor
         |> Maybe.map
             (\author ->
-                Users.profileHref basePath
+                Users.profileHref
                     viewingServerHost
                     hostServerHost
                     { userId = author.userId, username = routeUsername hostServerHost (Maybe.withDefault "" author.username) }

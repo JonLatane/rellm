@@ -676,7 +676,6 @@ pinnedPostsView shared pinnedPosts =
     PinnedPosts.view
         shared
         { time = shared.time
-        , basePath = shared.basePath
         , viewingServerHost = host
         , maybeServer = RellmServers.rellmServerForHost shared.accounts.servers host
         , maybeAccount = RellmAccounts.enabledRellmAccountForServer shared.accounts.accounts host

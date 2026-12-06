@@ -19,8 +19,7 @@ but there's no reason to special-case it out.)
 Almost everything shown lives in `Server.configuration` (a `ServerConfiguration`)
 -- the sole exception is the About tab's admin list, which needs its own
 `GetUsers` fetch (there's no dedicated "list admins" RPC yet, so this fetches
-a page of users and filters for `ADMIN` client-side, same as the Tamagui
-screen does).
+a page of users and filters for `ADMIN` client-side).
 
 This module is purely an orchestrator -- an admin's actual mutations (renaming,
 editing the description/privacy policy/media policy, the Default Web UI, the

@@ -2728,8 +2728,8 @@ directly -- unlike those other panels' view code, which lives in `UI.elm`
 itself and so can reach `Shared.Msg` freely, this one can't (`Shared` imports
 `Shared.StarredPanel`, so the reverse import would be a cycle).
 -}
-view : SharedTime.Model -> String -> String -> AccountsPanel.Model -> Maybe String -> Maybe String -> Model -> MediaRenderer.Model -> Html Msg
-view time basePath browserName accountsPanelModel currentPostKey currentOccasionId model mediaRendererModel =
+view : SharedTime.Model -> String -> AccountsPanel.Model -> Maybe String -> Maybe String -> Model -> MediaRenderer.Model -> Html Msg
+view time browserName accountsPanelModel currentPostKey currentOccasionId model mediaRendererModel =
     let
         stateClass : String
         stateClass =
@@ -2804,7 +2804,7 @@ view time basePath browserName accountsPanelModel currentPostKey currentOccasion
                     [ Html.Keyed.node "div"
                         [ classes [ "starred-panel-list", "flip-animated-column" ] ]
                         (List.map
-                            (\( item, shown ) -> renderStarredItem time basePath accountsPanelModel currentPostKey currentOccasionId model mediaRendererModel (rowTab model tab item) shown item)
+                            (\( item, shown ) -> renderStarredItem time accountsPanelModel currentPostKey currentOccasionId model mediaRendererModel (rowTab model tab item) shown item)
                             (orderedItems model)
                         )
                     ]
@@ -2920,8 +2920,8 @@ effectiveFlipState model tab shown key =
 on star/unstar, or `hiddenFlipState` when the showing tab doesn't show it), same two-layer reasoning
 as `UI.accountRowFlip` (that fade/collapse vs. `starredPostRow`'s own, independent slide).
 -}
-renderStarredItem : SharedTime.Model -> String -> AccountsPanel.Model -> Maybe String -> Maybe String -> Model -> MediaRenderer.Model -> StarredTab -> Bool -> StarredItem -> ( String, Html Msg )
-renderStarredItem time basePath accountsPanelModel currentPostKey currentOccasionId model mediaRendererModel tab shown item =
+renderStarredItem : SharedTime.Model -> AccountsPanel.Model -> Maybe String -> Maybe String -> Model -> MediaRenderer.Model -> StarredTab -> Bool -> StarredItem -> ( String, Html Msg )
+renderStarredItem time accountsPanelModel currentPostKey currentOccasionId model mediaRendererModel tab shown item =
     let
         key : String
         key =
@@ -2948,7 +2948,7 @@ renderStarredItem time basePath accountsPanelModel currentPostKey currentOccasio
         [ div pointerEventsAttr
             [ case item of
                 PostRowItem postKey ->
-                    starredPostRow time basePath accountsPanelModel currentPostKey currentOccasionId model mediaRendererModel tab postKey
+                    starredPostRow time accountsPanelModel currentPostKey currentOccasionId model mediaRendererModel tab postKey
 
                 ChipRowItem host ->
                     serverChipView accountsPanelModel model host
@@ -3011,8 +3011,8 @@ serverChipView accountsPanelModel model host =
 transform and the up/down reorder buttons (mirrors `UI.accountRow`'s equivalent for Accounts). On the
 Server tab those buttons fade out and the same left slot shows the section's colored bar instead.
 -}
-starredPostRow : SharedTime.Model -> String -> AccountsPanel.Model -> Maybe String -> Maybe String -> Model -> MediaRenderer.Model -> StarredTab -> String -> Html Msg
-starredPostRow time basePath accountsPanelModel currentPostKey currentOccasionId model mediaRendererModel tab key =
+starredPostRow : SharedTime.Model -> AccountsPanel.Model -> Maybe String -> Maybe String -> Model -> MediaRenderer.Model -> StarredTab -> String -> Html Msg
+starredPostRow time accountsPanelModel currentPostKey currentOccasionId model mediaRendererModel tab key =
     let
         moveAttrs : List (Html.Attribute Msg)
         moveAttrs =
@@ -3071,16 +3071,16 @@ starredPostRow time basePath accountsPanelModel currentPostKey currentOccasionId
                 else
                     []
             }
-        , starredPostView time basePath accountsPanelModel currentPostKey currentOccasionId model mediaRendererModel key
+        , starredPostView time accountsPanelModel currentPostKey currentOccasionId model mediaRendererModel key
         ]
 
 
-starredPostView : SharedTime.Model -> String -> AccountsPanel.Model -> Maybe String -> Maybe String -> Model -> MediaRenderer.Model -> String -> Html Msg
-starredPostView time basePath accountsPanelModel currentPostKey currentOccasionId model mediaRendererModel key =
+starredPostView : SharedTime.Model -> AccountsPanel.Model -> Maybe String -> Maybe String -> Model -> MediaRenderer.Model -> String -> Html Msg
+starredPostView time accountsPanelModel currentPostKey currentOccasionId model mediaRendererModel key =
     case postStatusFor model key of
         Just (PostFetchLoaded host post) ->
             if post.context == OCCASION then
-                starredOccasionView time basePath accountsPanelModel currentOccasionId model mediaRendererModel key host post
+                starredOccasionView time accountsPanelModel currentOccasionId model mediaRendererModel key host post
 
             else
                 let
@@ -3119,7 +3119,7 @@ starredPostView time basePath accountsPanelModel currentPostKey currentOccasionI
 
                         Nothing ->
                             text ""
-                    , Posts.postCard time basePath accountsPanelModel.mainFrontendHost host maybeServer maybeAccount onMediaClicked mediaRendererModel onMediaPlayClicked True current starred onStarClicked False Nothing (\_ -> False) (\_ -> Nothing) (\_ -> NoOp) (\_ _ -> NoOp) (text "") post
+                    , Posts.postCard time accountsPanelModel.mainFrontendHost host maybeServer maybeAccount onMediaClicked mediaRendererModel onMediaPlayClicked True current starred onStarClicked False Nothing (\_ -> False) (\_ -> Nothing) (\_ -> NoOp) (\_ _ -> NoOp) (text "") post
                     ]
 
         Just FetchingPost ->
@@ -3196,8 +3196,8 @@ which updates `model.posts` directly) shows immediately without waiting on a
 whole fresh `GetEvents` round-trip, mirroring
 `Components.Pages.EventsPage.eventCardView`'s own `displayOccasion` swap.
 -}
-starredOccasionView : SharedTime.Model -> String -> AccountsPanel.Model -> Maybe String -> Model -> MediaRenderer.Model -> String -> String -> Post -> Html Msg
-starredOccasionView time basePath accountsPanelModel currentOccasionId model mediaRendererModel key host post =
+starredOccasionView : SharedTime.Model -> AccountsPanel.Model -> Maybe String -> Model -> MediaRenderer.Model -> String -> String -> Post -> Html Msg
+starredOccasionView time accountsPanelModel currentOccasionId model mediaRendererModel key host post =
     case Dict.get key model.events of
         Just (EventFetchLoaded event occasion) ->
             let
@@ -3245,7 +3245,7 @@ starredOccasionView time basePath accountsPanelModel currentOccasionId model med
 
                     Nothing ->
                         text ""
-                , Events.eventCard time basePath accountsPanelModel.mainFrontendHost host maybeServer maybeAccount onMediaClicked mediaRendererModel onMediaPlayClicked MediaRenderer.ExtraSmall starred onStarClicked current False False Nothing (\_ -> False) (\_ -> Nothing) (\_ -> NoOp) (\_ _ -> NoOp) Events.noCardSlots event displayOccasion
+                , Events.eventCard time accountsPanelModel.mainFrontendHost host maybeServer maybeAccount onMediaClicked mediaRendererModel onMediaPlayClicked MediaRenderer.ExtraSmall starred onStarClicked current False False Nothing (\_ -> False) (\_ -> Nothing) (\_ -> NoOp) (\_ _ -> NoOp) Events.noCardSlots event displayOccasion
                 ]
 
         Just FetchingEvent ->

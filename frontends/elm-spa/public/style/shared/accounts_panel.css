@@ -341,22 +341,6 @@
   transform: rotate(180deg);
 }
 
-.web-ui-toggle-row {
-  display: flex;
-  gap: 0.4rem;
-  padding: 0 0.5rem 0.5rem 0.5rem;
-}
-
-.web-ui-button {
-  flex: 1;
-  padding: 0.3rem 0.4rem;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background: var(--chip-bg);
-  color: var(--fg);
-  font-size: 0.8rem;
-}
-
 .host-mismatch-warning {
   cursor: pointer;
   font-size: 1.1rem;

@@ -743,7 +743,7 @@ updateInner shared msg model =
                                     in
                                     ( updatedParam
                                     , Browser.Navigation.replaceUrl model.navKey
-                                        (Events.occasionHref shared.basePath shared.accounts.mainFrontendHost model.targetHost occasion
+                                        (Events.occasionHref shared.accounts.mainFrontendHost model.targetHost occasion
                                             ++ (case updatedParam of
                                                     Just param ->
                                                         "?anonymousAuthToken=" ++ param
@@ -908,7 +908,7 @@ updateInner shared msg model =
             ( { model | mediaGeneratorActive = True }
             , Effect.fromShared
                 (Shared.MediaGeneratorPanelMsg
-                    (MediaGeneratorPanel.Open (Just (MediaGeneratorPanel.TargetEvent event occasion)) model.targetHost shared.basePath)
+                    (MediaGeneratorPanel.Open (Just (MediaGeneratorPanel.TargetEvent event occasion)) model.targetHost)
                 )
             )
 
@@ -2653,8 +2653,7 @@ rsvpAreaView shared model maybeServer maybeAccount event eventPost occasion =
 
         rsvpsConfig : Rsvps.ViewConfig
         rsvpsConfig =
-            { basePath = shared.basePath
-            , viewingServerHost = shared.accounts.mainFrontendHost
+            { viewingServerHost = shared.accounts.mainFrontendHost
             , eventServerHost = model.targetHost
             , maybeServer = maybeServer
             , maybeAccount = maybeAccount
@@ -2954,8 +2953,8 @@ eventDetailView shared model event occasion =
                         , linkView editable model.postFieldEdit maybeAccount eventPost
                         , div [ class "event-post-meta" ]
                             [ text "by "
-                            , Authors.link shared.basePath shared.accounts.mainFrontendHost model.targetHost maybeServer maybeAccount eventPost.author
-                            , span [ class "post-detail-tagged" ] (Authors.tagged shared.basePath shared.accounts.mainFrontendHost model.targetHost maybeServer maybeAccount eventPost.tags)
+                            , Authors.link shared.accounts.mainFrontendHost model.targetHost maybeServer maybeAccount eventPost.author
+                            , span [ class "post-detail-tagged" ] (Authors.tagged shared.accounts.mainFrontendHost model.targetHost maybeServer maybeAccount eventPost.tags)
                             , visibilityView maybeAccount model.visibilityEdit eventPost
                             , moderationView maybeAccount model.moderationEdit event eventPost
                             ]
@@ -3055,7 +3054,7 @@ eventDetailView shared model event occasion =
                         , if meaningful then
                             div [ class "event-post-meta" ]
                                 [ text "by "
-                                , Authors.link shared.basePath shared.accounts.mainFrontendHost model.targetHost maybeServer maybeAccount occasionPost.author
+                                , Authors.link shared.accounts.mainFrontendHost model.targetHost maybeServer maybeAccount occasionPost.author
                                 , if Posts.showPostVisibility maybeAccount occasionPost then
                                     text (" · " ++ Posts.postVisibilityText occasionPost)
 
@@ -4160,7 +4159,7 @@ occasionChipView shared model currentOccasion { occasion, flip } =
     in
     div (UI.Flip.itemAttributes UI.Flip.Horizontal flip False)
         [ a
-            [ href (Events.occasionHref shared.basePath shared.accounts.mainFrontendHost model.targetHost occasion)
+            [ href (Events.occasionHref shared.accounts.mainFrontendHost model.targetHost occasion)
             , id (occasionChipDomId occasionPostId)
             , classes
                 ([ "event-occasion-chip", hostnameToCSSClass model.targetHost ]

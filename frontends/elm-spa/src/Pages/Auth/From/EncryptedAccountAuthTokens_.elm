@@ -153,7 +153,7 @@ update shared req msg model =
             , Effect.batch
                 [ Effect.fromShared (Shared.AccountsPanelMsg (AccountsPanel.FederatedAccountReceived account))
                 , Effect.fromShared (Shared.FederatedAuthMsg FederatedAuth.Discarded)
-                , Nav.replaceUrl req.key (shared.basePath ++ model.startPath) |> Effect.fromCmd
+                , Nav.replaceUrl req.key model.startPath |> Effect.fromCmd
                 ]
             )
 

@@ -48,7 +48,7 @@ needs to know which server it's authenticating against.
 
 What's deliberately _not_ here, and stays in `Shared.AccountsPanel` itself: the `Model` field this
 lives in (`accounts`), and every `Msg`/`Cmd Msg`-constructing operation (`refreshPermissions`,
-`refreshPermissionsForServer`, `setWebUserInterface`, `renameServer`, `changeServerShortName`,
+`refreshPermissionsForServer`, `renameServer`, `changeServerShortName`,
 `performWithAccountServer`, `performWithOptionalAccountServer`, and the plain `enabledAccounts`/
 `hasAdminAccount`/etc. lookups that take the whole `Model`) -- those are `Shared.AccountsPanel.update`'s
 own coordinating logic.

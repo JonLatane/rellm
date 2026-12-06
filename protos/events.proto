@@ -115,10 +115,8 @@ enum EventListingType {
 // This semantically means: "Event A has both occasions X and Y in the time frame the client asked for."
 // The client should be able to handle this.
 //
-// In the React/Tamagui client, this is handled by the Redux store, which
-// effectively "compacts" all response into its own internal Events store, in a form something like:
+// A client typically "compacts" all responses into its own internal Events store, in a form something like:
 // `{events: {a: {id: a, occasions: [{id: x}, {id: y}]}, ...}, occasionEventIds: {x:a, y:a}}`.
-// (In reality it uses `EntityAdapter` which is a bit more complicated, but the idea is the same.)
 message GetEventsResponse {
   repeated Event events = 1;
 }

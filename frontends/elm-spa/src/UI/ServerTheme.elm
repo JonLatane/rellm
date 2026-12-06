@@ -7,7 +7,7 @@ module UI.ServerTheme exposing
     , neutralColorMeta
     )
 
-{-| Ported from the Tamagui frontend's `packages/app/hooks/server_theme_hooks.ts`
+{-| Ported from the (since retired) Tamagui frontend's server theme hooks
 (`ColorMeta`, `colorIntMeta`/`colorMeta`, `shadeColor`, `getServerTheme`), so a
 server's colors are decided the same way -- same text-color choice, same
 light/dark variants -- on both frontends.
@@ -43,8 +43,8 @@ type alias ColorMeta =
 
 
 {-| A server's full color scheme, combining its cached `primary`/`nav`
-`ColorMeta`s with the app's current dark/light mode. Field names match the
-Tamagui `ServerTheme` type, except for the `*Saturation`/`*ContrastColor`
+`ColorMeta`s with the app's current dark/light mode. Field names match that
+`ServerTheme` type, except for the `*Saturation`/`*ContrastColor`
 fields, which are Elm-only: `*ContrastColor` is the raw `*Color` when it's
 saturated enough to read as itself against the background, falling back to
 `*AnchorColor` (the darkened/lightened variant) when it's too washed out.
@@ -312,7 +312,7 @@ fromColorMetas darkMode primary nav =
 
 
 {-| Repeatedly darkens a color (in -20% steps) until it's dark enough to pair
-with white text, matching the Tamagui app's search exactly. Capped well above
+with white text, matching the original Tamagui app's search exactly. Capped well above
 what the loop should ever need, purely as a termination guarantee.
 -}
 darken : String -> String
@@ -365,7 +365,7 @@ lightenHelper color iterations =
 
 
 {-| Shades a `#rrggbb` color by `percent` (e.g. `-20` or `20`), matching the
-Tamagui app's `shadeColor` channel math (including its "nudge by 1 if
+original Tamagui app's `shadeColor` channel math (including its "nudge by 1 if
 rounding would otherwise be a no-op" step) exactly.
 
 Deliberately does _not_ floor/ceiling-clamp each channel to `[10, 245]`
@@ -454,9 +454,9 @@ saturationOfRgb { r, g, b } =
         (maxChannel - minChannel) / maxChannel
 
 
-{-| The Tamagui app's simple (non-gamma-corrected) luma formula -- distinct
+{-| The original Tamagui app's simple (non-gamma-corrected) luma formula -- distinct
 from, and simpler than, the WCAG relative-luminance formula, since the
-"which text color reads better" decisions need to match across frontends.
+"which text color reads better" decisions need to stay stable.
 -}
 lumaOfRgb : { r : Int, g : Int, b : Int } -> Float
 lumaOfRgb { r, g, b } =
