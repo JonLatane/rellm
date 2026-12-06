@@ -59,9 +59,39 @@ struct RellmServerClient: Sendable {
         try await fetchBranding(backendHost: await backendHost(for: endpoint))
     }
 
-    /// `GetServerConfiguration` from an already-resolved `backendHost` (see `backendHost(for:)`).
-    func fetchBranding(backendHost backend: String) async throws -> ServerBranding {
-        guard let url = URL(string: "https://\(backend)/rellm.Rellm/GetServerConfiguration") else {
+    /// Where a Rellm backend serves gRPC-Web over TLS, in the order the web clients try them (Elm's `candidatePorts`):
+    /// 27707 is the dedicated gRPC port production servers use; 443 is for a server whose HTTPS port speaks gRPC too.
+    /// (A production server's 443 is its *web* server, which answers a gRPC path with a 404.)
+    static let grpcPorts = [27707, 443]
+
+    /// How long a port that isn't the last candidate gets: a wrong guess has to fail fast (a closed port may just
+    /// hang), or every launch on a 443-only server would wait out the full timeout first.
+    static let probeTimeout: TimeInterval = 4
+
+    /// `GetServerConfiguration` from an already-resolved `backendHost`, on the first of `ports` that answers as a
+    /// gRPC-Web server. A backend host that names its own port is used as given.
+    func fetchBranding(backendHost backend: String, ports: [Int] = RellmServerClient.grpcPorts) async throws
+        -> ServerBranding
+    {
+        let authorities = backend.contains(":") ? [backend] : ports.map { "\(backend):\($0)" }
+        var lastError: Error = RellmClientError.emptyResponse
+        for (index, authority) in authorities.enumerated() {
+            let isLast = index == authorities.count - 1
+            do {
+                return try await fetchBranding(authority: authority, timeout: isLast ? timeout : min(timeout, Self.probeTimeout))
+            } catch let error as RellmClientError {
+                // The server *is* a gRPC server and said no: another port won't change its answer.
+                if case .grpcStatus = error { throw error }
+                lastError = error
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError
+    }
+
+    private func fetchBranding(authority: String, timeout: TimeInterval) async throws -> ServerBranding {
+        guard let url = URL(string: "https://\(authority)/rellm.Rellm/GetServerConfiguration") else {
             throw RellmClientError.emptyResponse
         }
         var request = URLRequest(url: url, timeoutInterval: timeout)

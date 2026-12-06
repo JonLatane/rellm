@@ -52,7 +52,7 @@ final class RellmServerClientTests: XCTestCase {
 
         let requests = transport.requests
         XCTAssertEqual(requests.map { $0.url!.absoluteString }, [
-            "https://rellm.org/backend_host", "https://backend.rellm.org/rellm.Rellm/GetServerConfiguration",
+            "https://rellm.org/backend_host", "https://backend.rellm.org:27707/rellm.Rellm/GetServerConfiguration",
         ])
         let call = requests[1]
         XCTAssertEqual(call.httpMethod, "POST")
@@ -60,6 +60,64 @@ final class RellmServerClientTests: XCTestCase {
         XCTAssertEqual(call.value(forHTTPHeaderField: "X-Grpc-Web"), "1")
         XCTAssertEqual(call.httpBody.map { [UInt8]($0) }, [0, 0, 0, 0, 0])
         XCTAssertNil(call.value(forHTTPHeaderField: "Authorization"), "branding is fetched anonymously")
+    }
+
+    /// What a production server does: gRPC-Web on 27707, a plain web server (404) on 443.
+    func testUsesTheGrpcPortAndFallsBackTo443() async throws {
+        let on27707 = FakeTransport { request in
+            switch (request.url!.path, request.url!.port) {
+            case ("/backend_host", _): return (Data(), 404, [:])
+            case (_, 27707): return (Self.grpcOK(PB.serverConfiguration(name: "On 27707")), 200, [:])
+            default: return (Data("not found".utf8), 404, [:])
+            }
+        }
+        let first = try await RellmServerClient(transport: on27707).fetchBranding(for: endpoint)
+        XCTAssertEqual(first.name, "On 27707")
+        XCTAssertEqual(on27707.requests.compactMap(\.url?.port), [27707], "no second attempt once one answers")
+
+        // 27707 closed (the connection fails), 443 speaks gRPC-Web.
+        let on443 = FakeTransport { request in
+            switch (request.url!.path, request.url!.port) {
+            case ("/backend_host", _): return (Data(), 404, [:])
+            case (_, 443): return (Self.grpcOK(PB.serverConfiguration(name: "On 443")), 200, [:])
+            default: throw URLError(.cannotConnectToHost)
+            }
+        }
+        let second = try await RellmServerClient(transport: on443).fetchBranding(for: endpoint)
+        XCTAssertEqual(second.name, "On 443")
+        XCTAssertEqual(on443.requests.filter { $0.url!.path != "/backend_host" }.compactMap(\.url?.port), [27707, 443])
+    }
+
+    func testAllPortsFailingThrowsTheLastError() async {
+        let transport = FakeTransport { request in
+            request.url!.path == "/backend_host" ? (Data(), 404, [:]) : (Data(), 404, [:])
+        }
+        do {
+            _ = try await RellmServerClient(transport: transport).fetchBranding(for: endpoint)
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertEqual(error as? RellmClientError, .httpStatus(404))
+        }
+    }
+
+    func testAGrpcErrorStopsTheProbe() async {
+        let transport = FakeTransport { request in
+            request.url!.path == "/backend_host" ? (Data(), 404, [:]) : (Data(), 200, ["grpc-status": "14"])
+        }
+        do {
+            _ = try await RellmServerClient(transport: transport).fetchBranding(for: endpoint)
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertEqual(error as? RellmClientError, .grpcStatus(14))
+        }
+        XCTAssertEqual(transport.requests.filter { $0.url!.path != "/backend_host" }.count, 1)
+    }
+
+    func testABackendHostWithAPortIsUsedAsGiven() async throws {
+        let transport = FakeTransport { _ in (Self.grpcOK(PB.serverConfiguration()), 200, [:]) }
+        _ = try await RellmServerClient(transport: transport).fetchBranding(backendHost: "localhost:8443")
+        XCTAssertEqual(transport.requests.map { $0.url!.absoluteString },
+            ["https://localhost:8443/rellm.Rellm/GetServerConfiguration"])
     }
 
     func testBackendHostFallsBackToTheServerItself() async {

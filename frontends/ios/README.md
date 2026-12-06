@@ -81,6 +81,11 @@ cd frontends/ios && swift test
 
 ## White-labeling
 
+Brands in the repo: `Brands/rellm` (Rellm, `rellm.org`), `Brands/bullcity` (Bull City Social, `bullcity.social`) and
+`Brands/oakcity` (Oak City Social, `oakcity.social`). The bundle IDs under `org.rellm.*` are placeholders -- change each
+to the identifier of the app record you create in App Store Connect. `Oak City`'s artwork is the small (320 px) favicon
+its server publishes, enlarged; swap in a higher-resolution `AppIcon.png`/`Logo.png` when there is one.
+
 1. Copy `Brands/rellm` to `Brands/<yourbrand>` (lower-case letters, digits, `-`, `_`).
 2. Edit `brand.xcconfig`: `BRAND_APP_NAME`, `BRAND_BUNDLE_ID`, `BRAND_SERVER_HOST` (e.g. `jon.bullcity.social`),
    `MARKETING_VERSION`. One setting per line, no trailing comments.

@@ -1,0 +1,18 @@
+// A white-label brand: the handful of things that must be fixed when the app is built. Everything else about the
+// look of the app -- name shown in the UI, logo, colors, tabs -- is read from the server at launch, so changing it
+// never needs a new build. See README.md ("White-labeling") for how to add a brand.
+
+// Name under the app icon on the home screen. (The server's own name is used inside the app.)
+BRAND_APP_NAME = Oak City Social
+
+// Reverse-DNS bundle identifier -- must match the app record in App Store Connect.
+BRAND_BUNDLE_ID = org.rellm.oakcity
+
+// The server this app is for: the host its web app is served from (no scheme, no path).
+BRAND_SERVER_HOST = oakcity.social
+
+// App version shown in the App Store. (The build number is set by CI, from the workflow run number.)
+MARKETING_VERSION = 1.0.0
+
+// Apple Developer Team ID. Leave unset to have CI supply it (IOS_APPLE_TEAM_ID); set it to sign from Xcode locally.
+// DEVELOPMENT_TEAM = ABCDE12345
