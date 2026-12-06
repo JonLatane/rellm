@@ -43,11 +43,15 @@ system's mail/phone/messages. Every other scheme (another app's deep link, `itms
 is dropped, since posts contain links written by ordinary users. A script's `window.open` (the web app's Mastodon/Bluesky
 sign-in) gets a sheet, so the sign-in can report back.
 
+**Downloads**: a download from the server's own site (the web app's media Download links -- `<a download>`, or a
+response served as an attachment, like `/media/<id>?download=true`) is saved to a temporary file and offered in the share
+sheet (Save to Files, AirDrop, another app, ...); the file is deleted when the sheet closes. `DownloadController`.
+
 ## Layout
 
 ```
 Package.swift           SwiftPM package for the Foundation-only core, so it builds/tests anywhere (swift test)
-Sources/RellmCore/      protobuf + gRPC-Web decoding, branding model, color math, cache, link policy  (no UIKit)
+Sources/RellmCore/      protobuf + gRPC-Web decoding, branding model, color math, cache, link + download policy  (no UIKit)
 Sources/RellmApp/       the SwiftUI app: splash, tab bar, web views
 Tests/RellmCoreTests/   unit tests (incl. a ServerConfiguration encoded by real protoc from protos/)
 Brands/<brand>/         one white-label: brand.xcconfig, AppIcon.png, optional Logo.png

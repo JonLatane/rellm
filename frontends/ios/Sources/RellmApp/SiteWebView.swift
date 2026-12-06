@@ -75,10 +75,12 @@ struct SiteWebView: UIViewRepresentable {
         var parent: SiteWebView
         private(set) var requestedURL: URL?
         var handledReloadToken: Int
+        private let downloads: DownloadController
 
         init(_ parent: SiteWebView) {
             self.parent = parent
             self.handledReloadToken = parent.reloadToken
+            self.downloads = DownloadController()
         }
 
         func load(_ url: URL, in webView: WKWebView) {
@@ -98,13 +100,38 @@ struct SiteWebView: UIViewRepresentable {
             if navigationAction.targetFrame == nil, navigationAction.navigationType == .other { return .allow }
             switch parent.policy.decision(for: url) {
             case .inApp:
-                return .allow
+                // `<a download>` to our own site: save it (a download link to another site goes to Safari, below).
+                return navigationAction.shouldPerformDownload ? .download : .allow
             case .external:
                 UIApplication.shared.open(url, options: [:], completionHandler: nil)
                 return .cancel
             case .block:
                 return .cancel
             }
+        }
+
+        /// A page that turns out to be a file to save (`Content-Disposition: attachment`, as `?download=true` is
+        /// served) or that WebKit can't show is downloaded instead of replacing the page.
+        func webView(
+            _ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse
+        ) async -> WKNavigationResponsePolicy {
+            guard navigationResponse.isForMainFrame else { return .allow }
+            let disposition = (navigationResponse.response as? HTTPURLResponse)?
+                .value(forHTTPHeaderField: "Content-Disposition")
+            if Downloads.isAttachment(contentDisposition: disposition) || !navigationResponse.canShowMIMEType {
+                return .download
+            }
+            return .allow
+        }
+
+        func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+            downloads.adopt(download)
+        }
+
+        func webView(
+            _ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload
+        ) {
+            downloads.adopt(download)
         }
 
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
@@ -116,20 +143,24 @@ struct SiteWebView: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-            handleFailure(error)
+            handleFailure(error, in: webView)
         }
 
         func webView(
             _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error
         ) {
-            handleFailure(error)
+            handleFailure(error, in: webView)
         }
 
-        private func handleFailure(_ error: Error) {
-            // A navigation superseded by another (`NSURLErrorCancelled`) or turned into a download is no failure.
+        private func handleFailure(_ error: Error, in webView: WKWebView) {
             let nsError = error as NSError
+            // Superseded by another navigation: that one reports how it went.
             if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled { return }
-            if nsError.domain == "WebKitErrorDomain" && nsError.code == 102 { return }
+            // "Frame load interrupted": the navigation became a download. The page it started from is still there.
+            if nsError.domain == "WebKitErrorDomain" && nsError.code == 102 {
+                if webView.url != nil, !webView.isLoading { parent.loadState = .loaded }
+                return
+            }
             parent.loadState = .failed
         }
 
@@ -158,8 +189,14 @@ struct SiteWebView: UIViewRepresentable {
             }
             switch decision {
             case .inApp:
-                // `target="_blank"` to our own site: just navigate here.
-                webView.load(navigationAction.request)
+                if navigationAction.shouldPerformDownload {
+                    // `<a download target="_blank">` (the web app's Download links): save it, don't open it.
+                    webView.startDownload(using: navigationAction.request) { [downloads] in downloads.adopt($0) }
+                } else {
+                    // `target="_blank"` to our own site: just navigate here. (If it turns out to be an attachment,
+                    // the navigation response policy above downloads it.)
+                    webView.load(navigationAction.request)
+                }
             case .external:
                 // A tapped link to another site opens in Safari.
                 UIApplication.shared.open(url, options: [:], completionHandler: nil)

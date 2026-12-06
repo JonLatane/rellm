@@ -57,8 +57,19 @@ bundle_id="$(setting BRAND_BUNDLE_ID)"
 [[ "$bundle_id" =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$ ]] \
   || die "BRAND_BUNDLE_ID '$bundle_id' is not a reverse-DNS identifier like com.example.app"
 server_host="$(setting BRAND_SERVER_HOST)"
-[[ "$server_host" =~ ^[A-Za-z0-9.-]+(:[0-9]+)?$ && "$server_host" != *..* ]] \
-  || die "BRAND_SERVER_HOST '$server_host' must be a bare host like rellm.org (no https://, no path)"
+# The same rules as the app's ServerEndpoint (Sources/RellmCore/ServerEndpoint.swift), which would otherwise turn a host
+# it rejects into rellm.org at launch: letters, digits, '-' and '.', not starting or ending with '.', no '..', and an
+# optional port from 1 to 65535. Keep the two in step.
+valid_server_host() {
+  local host="$1" name port
+  name="${host%%:*}"
+  [[ "$name" =~ ^[A-Za-z0-9.-]+$ && "$name" != .* && "$name" != *. && "$name" != *..* ]] || return 1
+  [[ "$host" == *:* ]] || return 0
+  port="${host#*:}"
+  [[ "$port" =~ ^[0-9]{1,5}$ ]] && (( 10#$port >= 1 && 10#$port <= 65535 ))
+}
+valid_server_host "$server_host" \
+  || die "BRAND_SERVER_HOST '$server_host' must be a bare host like rellm.org or host:port (no https://, no path, no trailing dot, a port from 1 to 65535)"
 [[ "$(setting MARKETING_VERSION)" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] \
   || die "MARKETING_VERSION '$(setting MARKETING_VERSION)' must look like 1.2.3"
 
