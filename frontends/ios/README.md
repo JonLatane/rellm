@@ -111,7 +111,10 @@ raster) -- the app asks for the server's `large` converted size and shows the bu
 * **TestFlight `<brand>`** -- on pushes to `main` and manual runs (`Actions -> iOS -> Run workflow`, optionally one
   brand): archives, signs automatically, uploads to TestFlight. **Skips itself with a notice until the secrets exist.**
 
-Add these secrets (repository or organization):
+Every brand has **its own secrets**, in its own GitHub environment named `ios-<brand>` -- `ios-rellm`, `ios-bullcity`,
+`ios-oakcity`, ... (*Settings -> Environments -> New environment*; the job creates the environment if it doesn't exist,
+but it will be empty). Each holds the same four secrets, so each brand can use its own Apple team and App Store Connect
+key, and a brand's job can't read another's:
 
 | Secret | Value |
 |---|---|
@@ -120,10 +123,11 @@ Add these secrets (repository or organization):
 | `IOS_ASC_ISSUER_ID` | App Store Connect API issuer ID |
 | `IOS_ASC_API_KEY` | the key's `.p8` file, as text or base64. Create it under *App Store Connect -> Users and Access -> Integrations* with the least privilege that works: the **App Manager** role, with *Access to Cloud Managed Distribution Certificates* enabled. Xcode then creates and manages the distribution certificate and provisioning profiles itself, so there's no certificate to export or renew. Use **Admin** only if the archive step reports it can't create a certificate -- an Admin key can also manage the team and delete apps, so a leak costs far more |
 
-A brand published from a different Apple account gets its own GitHub environment named `ios-<brand>` (*Settings ->
-Environments*; the job creates it if it doesn't exist) holding secrets with the same four names -- environment secrets
-override repository ones. (The workflow deliberately doesn't look secrets up dynamically by name: that exposes every
-secret to the runner.)
+Add them **only** to the environments. A repository- or organization-level secret with one of these names would be
+inherited by every brand's environment as a fallback, silently sending a brand with no secrets of its own to someone
+else's account. A brand whose environment lacks any of the four skips its upload with a notice. (An environment can
+also require reviewers before its job runs, if a brand should need sign-off per upload. The workflow deliberately
+doesn't look secrets up dynamically by name: that exposes every secret to the runner.)
 
 The build number is the workflow run number (`CURRENT_PROJECT_VERSION`), the version is `MARKETING_VERSION`. If an app
 already has higher build numbers in App Store Connect, bump `MARKETING_VERSION` or the upload is rejected.

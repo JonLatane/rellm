@@ -1,8 +1,13 @@
 # Rellm iOS app (frontends/ios): tests, a simulator build of every white-label brand, and -- on main, once the
 # App Store Connect secrets exist -- a TestFlight upload per brand. See frontends/ios/README.md.
 #
-# Secrets (repository or organization level). Until they're set, the TestFlight job logs a notice and skips itself;
-# nothing else here needs a secret.
+# Secrets: one set per brand, in that brand's own GitHub environment "ios-<brand>" (Settings -> Environments: ios-rellm,
+# ios-bullcity, ios-oakcity, ...; the job creates an environment if it's absent). Each environment holds four secrets
+# of the same names, so every brand has its own Apple team and App Store Connect key, and a brand never sees another's.
+# Set them *only* there: a repository- or organization-level secret of the same name would be inherited by every
+# brand's environment as a fallback. Until a brand's secrets are set, its TestFlight job logs a notice and skips itself;
+# nothing else here needs a secret. (The workflow doesn't use `secrets[format(...)]`: a dynamic lookup hands the runner
+# *every* secret.)
 #   IOS_APPLE_TEAM_ID    Apple Developer Team ID (10 characters)
 #   IOS_ASC_KEY_ID       App Store Connect API key ID
 #   IOS_ASC_ISSUER_ID    App Store Connect API issuer ID
@@ -10,9 +15,6 @@
 #                        works: the App Manager role, with "Access to Cloud Managed Distribution Certificates" enabled,
 #                        lets Xcode manage the distribution certificate and profiles itself (no p12 to maintain)
 #                        and upload. Use Admin only if signing reports it can't create the certificate.
-# A brand that ships from a different Apple account gets its own GitHub environment named "ios-<brand>" (Settings ->
-# Environments; the job creates it if absent) holding secrets with the same four names: environment secrets override
-# repository ones. (Not `secrets[format(...)]`: a dynamic lookup hands the runner *every* secret.)
 name: iOS
 
 on:
@@ -149,7 +151,7 @@ jobs:
             echo "ready=true" >> "$GITHUB_OUTPUT"
           else
             echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "::notice title=TestFlight skipped ($BRAND)::Set IOS_APPLE_TEAM_ID, IOS_ASC_KEY_ID, IOS_ASC_ISSUER_ID and IOS_ASC_API_KEY (repository secrets, or secrets of the ios-<brand> environment) to upload this brand. See frontends/ios/README.md."
+            echo "::notice title=TestFlight skipped ($BRAND)::Set IOS_APPLE_TEAM_ID, IOS_ASC_KEY_ID, IOS_ASC_ISSUER_ID and IOS_ASC_API_KEY as secrets of the ios-$BRAND environment to upload this brand. See frontends/ios/README.md."
           fi
 
       - uses: actions/checkout@v7
