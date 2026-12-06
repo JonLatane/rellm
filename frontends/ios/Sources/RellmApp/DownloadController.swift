@@ -7,13 +7,21 @@ import WebKit
 ///
 /// Files go to a temporary directory of their own and are deleted once the share sheet closes. One that finishes
 /// while the page that asked is off screen (another tab is showing) is offered from the frontmost window instead, and
-/// one that finishes with no window to show anything in waits until the app is active again.
+/// one that finishes with no window to show anything in waits until the app is active again. Sheets are shown one at a
+/// time, in the order the downloads finished.
 @MainActor
 final class DownloadController: NSObject, WKDownloadDelegate {
     /// Where each download in progress is being written.
     private var destinations: [ObjectIdentifier: URL] = [:]
-    /// Finished downloads waiting for somewhere to be offered from, and what wakes us to try again.
-    private var pending: [URL] = []
+    /// A download that finished and hasn't been offered yet (and the page it came from, if that still exists).
+    private struct Finished {
+        let file: URL
+        weak var webView: WKWebView?
+    }
+    /// Finished downloads waiting their turn (or for somewhere to be offered from), whether one of our share sheets is
+    /// open, and what wakes us to try again when there was no window to show one in.
+    private var finished: [Finished] = []
+    private var sharing = false
     private var activeObserver: NSObjectProtocol?
 
     /// Takes over a download WebKit started (from a navigation, or `WKWebView.startDownload`).
@@ -40,34 +48,36 @@ final class DownloadController: NSObject, WKDownloadDelegate {
 
     func downloadDidFinish(_ download: WKDownload) {
         guard let file = destinations.removeValue(forKey: ObjectIdentifier(download)) else { return }
+        finished.append(Finished(file: file, webView: download.webView))
+        offerNext()
+    }
+
+    /// Offers the oldest finished download, if no share sheet of ours is open (UIKit shows one sheet at a time, and a
+    /// second one presented during the first's animation is silently dropped: the next waits for the first to close).
+    private func offerNext() {
+        guard !sharing, let next = finished.first else { return }
         // The page that started it may be off screen by now (the person switched tabs while it downloaded): the file is
         // still theirs, so offer it from whatever is on screen rather than dropping it.
-        if !present(file, from: download.webView) {
+        guard present(next.file, from: next.webView) else {
             // Nothing to present from (the app is in the background, say): keep the file, offer it when we're back.
-            pending.append(file)
             if activeObserver == nil {
                 activeObserver = NotificationCenter.default.addObserver(
                     forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
                 ) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.presentPending() }
+                    MainActor.assumeIsolated { self?.offerNext() }
                 }
             }
+            return
         }
-    }
-
-    /// Offers every download that finished while there was nothing to present from.
-    private func presentPending() {
-        let files = pending
-        pending = []
-        for file in files where !present(file, from: nil) { pending.append(file) }
-        if pending.isEmpty, let observer = activeObserver {
+        finished.removeFirst()
+        if finished.isEmpty, let observer = activeObserver {
             NotificationCenter.default.removeObserver(observer)
             activeObserver = nil
         }
     }
 
-    /// Shows the share sheet for `file` from `webView`'s window if it has one, else from the app's frontmost window.
-    /// False if there is nowhere to show it.
+    /// Shows the share sheet for `file` from `webView`'s window if it has one, else from the app's frontmost window,
+    /// and offers the next download when it closes. False if there is nowhere to show it.
     private func present(_ file: URL, from webView: UIView?) -> Bool {
         let anchor: UIView
         let presenter: UIViewController
@@ -81,11 +91,18 @@ final class DownloadController: NSObject, WKDownloadDelegate {
             return false
         }
         let share = UIActivityViewController(activityItems: [file], applicationActivities: nil)
-        share.completionWithItemsHandler = { _, _, _, _ in Self.removeDirectory(of: file) }
+        share.completionWithItemsHandler = { [weak self] _, _, _, _ in
+            Self.removeDirectory(of: file)
+            MainActor.assumeIsolated {
+                self?.sharing = false
+                self?.offerNext()
+            }
+        }
         // On iPad the sheet is a popover, and needs something to point at.
         share.popoverPresentationController?.sourceView = anchor
         share.popoverPresentationController?.sourceRect = CGRect(
             x: anchor.bounds.midX, y: anchor.bounds.midY, width: 0, height: 0)
+        sharing = true
         presenter.present(share, animated: true)
         return true
     }
