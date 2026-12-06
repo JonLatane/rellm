@@ -3405,7 +3405,6 @@ A client typically &#34;compacts&#34; all responses into its own internal Events
 `{events: {a: {id: a, occasions: [{id: x}, {id: y}]}, ...}, occasionEventIds: {x:a, y:a}}`.
 
 
-
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
 | events | [Event](#rellm-Event) | repeated |  |
@@ -4398,7 +4397,7 @@ User-facing information about the server displayed on the &#34;about&#34; page.
 | description | [string](#string) | optional | Description of the server. |
 | privacy_policy | [string](#string) | optional | The server&#39;s privacy policy. Will be displayed during account creation and on the `/about` page. |
 | logo | [ServerLogo](#rellm-ServerLogo) | optional | Multi-size logo data for the server. |
-| web_user_interface | [WebUserInterface](#rellm-WebUserInterface) | optional | The web UI to use. Deprecated: the Elm SPA is the only web UI, so this no longer has any effect -- stored values (including the retired `REACT_TAMAGUI` and `FLUTTER_WEB`) are ignored. |
+| web_user_interface | [WebUserInterface](#rellm-WebUserInterface) | optional | **Deprecated.** The web UI to use. Deprecated: the Elm SPA is the only web UI, so this no longer has any effect -- stored values (including the retired `REACT_TAMAGUI` and `FLUTTER_WEB`) are ignored. |
 | colors | [ServerColors](#rellm-ServerColors) | optional | The color scheme for the server. |
 | media_policy | [string](#string) | optional | The media policy for the server. Will be displayed during account creation and on the `/about` page. |
 | disable_countabilibar | [bool](#bool) | optional | If set, the Elm SPA&#39;s &#34;Countabilibar&#34; -- the row under the breadcrumbs counting the posts and events a page shows per server/user, with checkboxes to hide them -- is not shown. (Field 9 was formerly `repeated string recommended_server_hosts`, replaced by `FederationInfo.servers`; stored configurations may still carry that old value, which is ignored.) |
