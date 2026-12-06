@@ -1,6 +1,6 @@
 import Foundation
 
-/// gRPC-Web (`application/grpc-web+proto`) framing -- the same wire protocol the Elm SPA and Tamagui app use
+/// gRPC-Web (`application/grpc-web+proto`) framing -- the same wire protocol the Elm SPA uses
 /// against a Rellm server's HTTP(S) port, so no HTTP/2 or gRPC library is needed.
 enum GrpcWeb {
     static let contentType = "application/grpc-web+proto"

@@ -74,7 +74,7 @@ enum PredefinedPage: Int, Codable, Sendable {
     case audio = 19
     case images = 20
 
-    /// The reserved URL path the Elm/Tamagui web apps serve the page at.
+    /// The reserved URL path the Elm web app serves the page at.
     var defaultPath: String {
         switch self {
         case .home: return ""
