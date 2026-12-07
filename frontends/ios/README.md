@@ -54,9 +54,10 @@ the first switch to a tab doesn't wait for it, and switching slides the pages le
 * With that class the web app hides its own Login button (only the button: the "wrong server" warning beside it stays)
   and keeps the rest of its top navigation: the Starred, Messages and New Post buttons, the breadcrumbs and the
   Countabilibar. Its Home link and tabs are hidden
-  only when the page says explicitly that it is showing the server the app is for (`data-rellm-host-mismatch="false"`,
-  `html.rellm-native-hosts-match`): if the main server was switched in the Accounts panel the bar's tabs would be the
-  wrong server's, and an older web app says nothing, so in both cases the page's own tabs stay.
+  unless the app sets `html.rellm-native-mismatch`, which it does whenever the page doesn't say explicitly that it is
+  showing the server the app is for (`data-rellm-host-mismatch="false"`): if the main server was switched in the
+  Accounts panel the bar's tabs would be the wrong server's, and an older web app says nothing, so in both cases the
+  page's own tabs stay. (This is the class every app build and stylesheet version has used, so they work in any pairing.)
 * The native Login/Profiles button presses the web app's own (hidden) accounts button. The **Accounts panel** then
   comes up in the bottom-right, just above the button as if out of it (top-right corner rounded, the corner against the
   button square, fading in and *up*). The web app tells the shell whether the panel is open and whether anyone is signed

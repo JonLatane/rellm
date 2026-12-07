@@ -192,10 +192,10 @@ enum NativeShell {
                   signedIn: flag('data-rellm-signed-in', 'has-avatars')
                 };
                 root.classList.toggle('rellm-native-nav', !!toggle());
-                // The bar's tabs replace the page's own only when the page says -- explicitly -- that it is showing the
-                // server the app is for. An older web app says nothing, and keeps its tabs.
-                var mismatch = menu().getAttribute('data-rellm-host-mismatch');
-                root.classList.toggle('rellm-native-hosts-match', mismatch === 'false');
+                // `rellm-native-mismatch` keeps the page's own Home link and tabs: set unless the page says -- explicitly --
+                // that it is showing the server the app is for. (An older web app says nothing, and keeps its tabs.)
+                // The class every version of native_app.css keys on, so any app build works with any stylesheet.
+                root.classList.toggle('rellm-native-mismatch', menu().getAttribute('data-rellm-host-mismatch') !== 'false');
                 var json = JSON.stringify(state);
                 if (json === last) { return; }
                 last = json;
