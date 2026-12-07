@@ -40,7 +40,8 @@ final class NativeSession: ObservableObject {
         book = await accounts.book
         storageProblem = await accounts.storageProblem
         isLoaded = true
-        await refreshMediaAuthorization()
+        // Not awaited: an unreachable saved server must not hold the app on the splash screen.
+        Task { [weak self] in await self?.refreshMediaAuthorization() }
         // Access tokens last 15 minutes and `accessToken(for:)` mints a new one only when the saved one is near its end.
         mediaTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -54,8 +55,8 @@ final class NativeSession: ObservableObject {
     func refreshMediaAuthorization() async {
         var tokens: [String: String] = [:]
         let latest = await accounts.book
-        for account in latest.rellm where account.enabled && !account.needsPassword && tokens[account.host.lowercased()] == nil {
-            if let token = try? await accounts.accessToken(for: account.id) { tokens[account.host.lowercased()] = token }
+        for account in latest.rellm where account.enabled && !account.needsPassword && tokens[MediaAuthorizer.key(host: account.host)] == nil {
+            if let token = try? await accounts.accessToken(for: account.id) { tokens[MediaAuthorizer.key(host: account.host)] = token }
         }
         let next = MediaAuthorizer(tokens: tokens)
         if next != mediaAuthorizer { mediaAuthorizer = next }
@@ -68,7 +69,7 @@ final class NativeSession: ObservableObject {
         let problem = await accounts.storageProblem
         if problem != storageProblem { storageProblem = problem }
         // Signing in/out or disabling an account changes whose private media can be shown.
-        if accountsChanged { await refreshMediaAuthorization() }
+        if accountsChanged { Task { [weak self] in await self?.refreshMediaAuthorization() } }
     }
 
     var mainHost: String { endpoint.host }
