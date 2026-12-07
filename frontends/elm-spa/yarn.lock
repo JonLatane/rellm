@@ -9,22 +9,22 @@
 
 "@elm_binaries/darwin_x64@0.19.3-0":
   version "0.19.3-0"
-  resolved "https://registry.yarnpkg.com/@elm_binaries/darwin_x64/-/darwin_x64-0.19.3-0.tgz#17e901d5c0957cb9f29b80652922fddc5f9e34fb"
+  resolved "https://registry.npmjs.org/@elm_binaries/darwin_x64/-/darwin_x64-0.19.3-0.tgz"
   integrity sha512-sAoiyg/fcwbhQzep0dpoV54y8qIVGRHjDssgTBI6hsptLJfQcCXmcNyvwJNqYeXqBYMMPw1fxlna2QFfXVwdvA==
 
 "@elm_binaries/linux_arm64@0.19.3-0":
   version "0.19.3-0"
-  resolved "https://registry.yarnpkg.com/@elm_binaries/linux_arm64/-/linux_arm64-0.19.3-0.tgz#b31fb4531c9fd163adb2b7181898db5ed091f9d3"
+  resolved "https://registry.npmjs.org/@elm_binaries/linux_arm64/-/linux_arm64-0.19.3-0.tgz"
   integrity sha512-MRIBxYsHw3jyjXBFRcawADDVM+zn3RqgPPfmHLbhvRDBXrNfbIH1iXh0jMBH4ykBOtGvihk2UGvP0LAwytrOjA==
 
 "@elm_binaries/linux_x64@0.19.3-0":
   version "0.19.3-0"
-  resolved "https://registry.yarnpkg.com/@elm_binaries/linux_x64/-/linux_x64-0.19.3-0.tgz#ca73878ceb4b9c86e77395a16cd631700714799f"
+  resolved "https://registry.npmjs.org/@elm_binaries/linux_x64/-/linux_x64-0.19.3-0.tgz"
   integrity sha512-x+WXNkRZUOuyGPdcRo137rNW1+7KBVXLf2L9oul21tj3MKpE7HC7Kl5VpyWj859YLdYv9M42S2O6YiO9t+MJeQ==
 
 "@elm_binaries/win32_x64@0.19.3-0":
   version "0.19.3-0"
-  resolved "https://registry.yarnpkg.com/@elm_binaries/win32_x64/-/win32_x64-0.19.3-0.tgz#d5fc8c1055e5b981d69a49d829ffa79bebf9c949"
+  resolved "https://registry.npmjs.org/@elm_binaries/win32_x64/-/win32_x64-0.19.3-0.tgz"
   integrity sha512-spoFyfLUq5+sFCuTei3nGgslYMnxuZJAbto/mBd5jbFgZqaf+GGmmuW49YlvMI///S7G+VFR4fn3bgRZJJ1Q7w==
 
 "@fullcalendar/core@~6.1.21":
@@ -104,27 +104,27 @@
 
 "@mattpiz/elm-test-rs-darwin-x64@3.2.0-0":
   version "3.2.0-0"
-  resolved "https://registry.yarnpkg.com/@mattpiz/elm-test-rs-darwin-x64/-/elm-test-rs-darwin-x64-3.2.0-0.tgz#6c4e09b4aecc5d82680e6bccdc6582c1e3d273e4"
+  resolved "https://registry.npmjs.org/@mattpiz/elm-test-rs-darwin-x64/-/elm-test-rs-darwin-x64-3.2.0-0.tgz"
   integrity sha512-OrULwzIm+8II/lIuxlakT32wnzNU6KZ/UbkkYIkORllLfBsaMmit6Pk08FmNgGroUZ4uYaqfLMFrx5KsgVxE2g==
-
-"@mattpiz/elm-test-rs-linux-arm64@3.2.0-0":
-  version "3.2.0-0"
-  resolved "https://registry.yarnpkg.com/@mattpiz/elm-test-rs-linux-arm64/-/elm-test-rs-linux-arm64-3.2.0-0.tgz#fb92a161eceb31eef45487055aa189e116df6454"
-  integrity sha512-XRt7Se2ksJdliiSuRa6Cij10KlxyeTcWubRxQrnkWrqfHQLayprsg+QZPYx69DR7kNxZSjHY1OxcelPTX9ayZA==
 
 "@mattpiz/elm-test-rs-linux-arm@3.2.0-0":
   version "3.2.0-0"
-  resolved "https://registry.yarnpkg.com/@mattpiz/elm-test-rs-linux-arm/-/elm-test-rs-linux-arm-3.2.0-0.tgz#a7d5239e97d53aeb05692629034c7abbbc074019"
+  resolved "https://registry.npmjs.org/@mattpiz/elm-test-rs-linux-arm/-/elm-test-rs-linux-arm-3.2.0-0.tgz"
   integrity sha512-JUcda6mf5SVxmVvHO+9yybjUfpUjE0sOYvXwFUJNdP/gGzWyMku2UbnD/RC25l4n2fJDVNXcsuhGe/8ypEe8hA==
+
+"@mattpiz/elm-test-rs-linux-arm64@3.2.0-0":
+  version "3.2.0-0"
+  resolved "https://registry.npmjs.org/@mattpiz/elm-test-rs-linux-arm64/-/elm-test-rs-linux-arm64-3.2.0-0.tgz"
+  integrity sha512-XRt7Se2ksJdliiSuRa6Cij10KlxyeTcWubRxQrnkWrqfHQLayprsg+QZPYx69DR7kNxZSjHY1OxcelPTX9ayZA==
 
 "@mattpiz/elm-test-rs-linux-x64@3.2.0-0":
   version "3.2.0-0"
-  resolved "https://registry.yarnpkg.com/@mattpiz/elm-test-rs-linux-x64/-/elm-test-rs-linux-x64-3.2.0-0.tgz#6235aa008ead75ec0ba8b158dc91719a97ef672e"
+  resolved "https://registry.npmjs.org/@mattpiz/elm-test-rs-linux-x64/-/elm-test-rs-linux-x64-3.2.0-0.tgz"
   integrity sha512-9SG9UlzeXzpF4RjFLF0sO1IdWrDdRtaxk8aTh7nqqkMY2E2ItZsFJWm7EP0PXFTvQeWnp0JNXQ6q8raHkc4QLg==
 
 "@mattpiz/elm-test-rs-win32-x64@3.2.0-0":
   version "3.2.0-0"
-  resolved "https://registry.yarnpkg.com/@mattpiz/elm-test-rs-win32-x64/-/elm-test-rs-win32-x64-3.2.0-0.tgz#97af520e65d93d24064aa0cea2b3290a5eb40f1e"
+  resolved "https://registry.npmjs.org/@mattpiz/elm-test-rs-win32-x64/-/elm-test-rs-win32-x64-3.2.0-0.tgz"
   integrity sha512-G7ZjdzFJ/HOxUhlEBM7nnzzoM6KS6jDPROmY9Tg0zPO02+MN3/qWHwIg+W7IBo4mhTuaIHgIfRhkOz35OLj5rQ==
 
 "@sindresorhus/is@^4.0.0":
@@ -328,21 +328,6 @@ chalk@^4.0.0, chalk@^4.1.0, chalk@^4.1.2:
     ansi-styles "^4.1.0"
     supports-color "^7.1.0"
 
-chokidar@3.4.2:
-  version "3.4.2"
-  resolved "https://registry.npmjs.org/chokidar/-/chokidar-3.4.2.tgz"
-  integrity sha512-IZHaDeBeI+sZJRX7lGcXsdzgvZqKv6sECqsbErJA4mHWfpRrD8B97kSFN4cQz6nGBGiuFia1MKR4d6c1o8Cv7A==
-  dependencies:
-    anymatch "~3.1.1"
-    braces "~3.0.2"
-    glob-parent "~5.1.0"
-    is-binary-path "~2.1.0"
-    is-glob "~4.0.1"
-    normalize-path "~3.0.0"
-    readdirp "~3.4.0"
-  optionalDependencies:
-    fsevents "~2.1.2"
-
 chokidar@^3.5.2:
   version "3.6.0"
   resolved "https://registry.npmjs.org/chokidar/-/chokidar-3.6.0.tgz"
@@ -357,6 +342,21 @@ chokidar@^3.5.2:
     readdirp "~3.6.0"
   optionalDependencies:
     fsevents "~2.3.2"
+
+chokidar@3.4.2:
+  version "3.4.2"
+  resolved "https://registry.npmjs.org/chokidar/-/chokidar-3.4.2.tgz"
+  integrity sha512-IZHaDeBeI+sZJRX7lGcXsdzgvZqKv6sECqsbErJA4mHWfpRrD8B97kSFN4cQz6nGBGiuFia1MKR4d6c1o8Cv7A==
+  dependencies:
+    anymatch "~3.1.1"
+    braces "~3.0.2"
+    glob-parent "~5.1.0"
+    is-binary-path "~2.1.0"
+    is-glob "~4.0.1"
+    normalize-path "~3.0.0"
+    readdirp "~3.4.0"
+  optionalDependencies:
+    fsevents "~2.1.2"
 
 ci-info@^3.7.0:
   version "3.9.0"
@@ -409,16 +409,14 @@ concat-map@0.0.1:
   resolved "https://registry.npmjs.org/concat-map/-/concat-map-0.0.1.tgz"
   integrity sha512-/Srv4dswyQNBfohGpz9o6Yb3Gz3SrUDqBH5rTuhGR7ahtlbYKnVxw2bCFMRljaA7EXHaXZ8wsHdodFvbkhKmqg==
 
-cross-spawn@6.0.5:
-  version "6.0.5"
-  resolved "https://registry.yarnpkg.com/cross-spawn/-/cross-spawn-6.0.5.tgz#4a5ec7c64dfae22c3a14124dbacdee846d80cbc4"
-  integrity sha512-eTVLrBSt7fjbDygz805pMnstIs2VTBNkRm0qxZd+M7A5XDdxVRWO5MxGBXZhjY4cqLYLdtrGqRf8mBPmzwSpWQ==
+cross-spawn@^7.0.3:
+  version "7.0.6"
+  resolved "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.0.6.tgz"
+  integrity sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==
   dependencies:
-    nice-try "^1.0.4"
-    path-key "^2.0.1"
-    semver "^5.5.0"
-    shebang-command "^1.2.0"
-    which "^1.2.9"
+    path-key "^3.1.0"
+    shebang-command "^2.0.0"
+    which "^2.0.1"
 
 cross-spawn@6.0.6:
   version "6.0.6"
@@ -431,16 +429,7 @@ cross-spawn@6.0.6:
     shebang-command "^1.2.0"
     which "^1.2.9"
 
-cross-spawn@^7.0.3:
-  version "7.0.6"
-  resolved "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.0.6.tgz"
-  integrity sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==
-  dependencies:
-    path-key "^3.1.0"
-    shebang-command "^2.0.0"
-    which "^2.0.1"
-
-d@1, d@^1.0.1, d@^1.0.2:
+d@^1.0.1, d@^1.0.2, d@1:
   version "1.0.2"
   resolved "https://registry.npmjs.org/d/-/d-1.0.2.tgz"
   integrity sha512-MOqHvMWF9/9MX6nza0KgvFH4HpMU0EF5uUDXqX/BtxtU8NfB0QzRtJ8Oe/6SuS4kbhyzVJwjd97EA4PKrzJ8bw==
@@ -491,9 +480,9 @@ define-data-property@^1.1.4:
     gopd "^1.0.1"
 
 dompurify@^3.5.0:
-  version "3.5.0"
-  resolved "https://registry.yarnpkg.com/dompurify/-/dompurify-3.5.0.tgz#4df6b4440b60c8ce3de64d743a11aef9fd4a2891"
-  integrity sha512-LYC0ZkE8P1V42JsRYTwMdme/2ET8SpOc5AA2eOFjP/IadvRd2fwiT4TVz5vkfy0XUx12aS2UaRkTnfVPNOv9vw==
+  version "3.5.1"
+  resolved "https://registry.npmjs.org/dompurify/-/dompurify-3.5.1.tgz"
+  integrity sha512-9fRTM0QJhaSDzR2y4Ym59AW3J3wvNIsQrFQmDilCsExEA/Daks2t5UXh75tE38PB7v8S2/3+JP1UT89Zo9YvEg==
   optionalDependencies:
     "@types/trusted-types" "^2.0.7"
 
@@ -877,7 +866,7 @@ inflight@^1.0.4:
     once "^1.3.0"
     wrappy "1"
 
-inherits@2, inherits@^2.0.3, inherits@^2.0.4:
+inherits@^2.0.3, inherits@^2.0.4, inherits@2:
   version "2.0.4"
   resolved "https://registry.npmjs.org/inherits/-/inherits-2.0.4.tgz"
   integrity sha512-k/vGaX4/Yla3WzyMCvTQOXYeIHvqOKtnqBduzTHpzpQZzAskKMhZ2K+EnBiSM9zGSoIFeMpXKxa4dYeZIQqewQ==
@@ -1079,15 +1068,15 @@ mkdirp@^0.5.1:
   dependencies:
     minimist "^1.2.6"
 
-ms@2.0.0:
-  version "2.0.0"
-  resolved "https://registry.npmjs.org/ms/-/ms-2.0.0.tgz"
-  integrity sha512-Tpp60P6IUJDTuOq/5Z8cdskzJujfwqfOTkrwIwj7IRISpnkJnT6SyJ4PCPnGMoFjC9ddhal5KVIYtAt97ix05A==
-
 ms@^2.1.3:
   version "2.1.3"
   resolved "https://registry.npmjs.org/ms/-/ms-2.1.3.tgz"
   integrity sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==
+
+ms@2.0.0:
+  version "2.0.0"
+  resolved "https://registry.npmjs.org/ms/-/ms-2.0.0.tgz"
+  integrity sha512-Tpp60P6IUJDTuOq/5Z8cdskzJujfwqfOTkrwIwj7IRISpnkJnT6SyJ4PCPnGMoFjC9ddhal5KVIYtAt97ix05A==
 
 next-tick@^1.1.0:
   version "1.1.0"
@@ -1230,7 +1219,7 @@ picomatch@^2.0.4, picomatch@^2.2.1, picomatch@^2.3.1:
   resolved "https://registry.npmjs.org/picomatch/-/picomatch-2.3.2.tgz"
   integrity sha512-V7+vQEJ06Z+c5tSye8S+nHUfI51xoXIXjHQ99cQtKUkQqqO1kO/KCJUfZXuB47h/YBlDhah2H3hdUGXn8ie0oA==
 
-picomatch@^4.0.4:
+"picomatch@^3 || ^4", picomatch@^4.0.4:
   version "4.0.7"
   resolved "https://registry.npmjs.org/picomatch/-/picomatch-4.0.7.tgz"
   integrity sha512-qcJu88Q2IWqJsDD529JKMdwGm/dvInW4HvQnRwiH9JtihJvzGOscDtHE3x1pBKeUOTysQ8kVmLnJ2kJu7yhcGA==
@@ -1395,6 +1384,13 @@ source-map@^0.6.0:
   resolved "https://registry.npmjs.org/source-map/-/source-map-0.6.1.tgz"
   integrity sha512-UjgapumWlbMhkBgzT7Ykc5YXUT46F0iKu8SGXq0bcwP5dz/h0Plj6enJqjz1Zbq2l5WaqYnrVbwWOWMyF3F47g==
 
+string_decoder@^1.1.1:
+  version "1.3.0"
+  resolved "https://registry.npmjs.org/string_decoder/-/string_decoder-1.3.0.tgz"
+  integrity sha512-hkRX8U1WjJFd8LsDJ2yQ/wWWxaopEsABU1XfkM8A+j0+85JAGppt16cr1Whg6KIbb4okU6Mql6BOj+uup/wKeA==
+  dependencies:
+    safe-buffer "~5.2.0"
+
 string-width@^4.1.0:
   version "4.2.3"
   resolved "https://registry.npmjs.org/string-width/-/string-width-4.2.3.tgz"
@@ -1403,13 +1399,6 @@ string-width@^4.1.0:
     emoji-regex "^8.0.0"
     is-fullwidth-code-point "^3.0.0"
     strip-ansi "^6.0.1"
-
-string_decoder@^1.1.1:
-  version "1.3.0"
-  resolved "https://registry.npmjs.org/string_decoder/-/string_decoder-1.3.0.tgz"
-  integrity sha512-hkRX8U1WjJFd8LsDJ2yQ/wWWxaopEsABU1XfkM8A+j0+85JAGppt16cr1Whg6KIbb4okU6Mql6BOj+uup/wKeA==
-  dependencies:
-    safe-buffer "~5.2.0"
 
 strip-ansi@^6.0.0, strip-ansi@^6.0.1:
   version "6.0.1"
@@ -1449,7 +1438,7 @@ terminal-link@^2.1.1:
     ansi-escapes "^4.2.1"
     supports-hyperlinks "^2.0.0"
 
-terser@5.3.8, terser@^5.14.2:
+terser@^5.14.2:
   version "5.51.2"
   resolved "https://registry.npmjs.org/terser/-/terser-5.51.2.tgz"
   integrity sha512-bWnjSNscmuI+GJze6ZupnHP8G/cTcsJF+bXCeQknk2SHQsgbNJnLrqiH9jZ2W4STPVXH2mDKKRX3iwPhc9Cn/Q==
