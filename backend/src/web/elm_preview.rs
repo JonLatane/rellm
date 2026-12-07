@@ -7,6 +7,7 @@ use rocket::{
 };
 use rocket_cache_response::CacheResponse;
 use std::{io::Cursor, time::{Duration, Instant}};
+use rocket::tokio;
 
 use super::spa_cache;
 
@@ -89,25 +90,44 @@ const INDEX_TEMPLATE_TTL: Duration = Duration::from_secs(10);
 
 lazy_static! {
     static ref INDEX_TEMPLATE: RwLock<Option<(Instant, String)>> = RwLock::new(None);
+    /// Held while the template is reloaded, so requests that find it expired together don't each reload it.
+    static ref INDEX_RELOAD: tokio::sync::Mutex<()> = tokio::sync::Mutex::new(());
 }
 
-async fn index_template() -> Option<RellmResponder> {
-    let cached = INDEX_TEMPLATE
+/// The cached template, if there is one and it is younger than `INDEX_TEMPLATE_TTL` (or, with `stale_ok`, whatever age).
+async fn cached_index_template(stale_ok: bool) -> Option<String> {
+    INDEX_TEMPLATE
         .read()
         .await
         .as_ref()
-        .filter(|(loaded, _)| loaded.elapsed() < INDEX_TEMPLATE_TTL)
-        .map(|(_, body)| body.clone());
-    let body = match cached {
+        .filter(|(loaded, _)| stale_ok || loaded.elapsed() < INDEX_TEMPLATE_TTL)
+        .map(|(_, body)| body.clone())
+}
+
+async fn index_template() -> Option<RellmResponder> {
+    let body = match cached_index_template(false).await {
         Some(body) => body,
         None => {
-            let body = std::fs::read_to_string("opt/elm_web/index.html")
-                .or_else(|_| std::fs::read_to_string("../frontends/elm-spa/public/index.html"))
-                .ok()?;
-            // Its stylesheets and scripts get `?v=<content hash>` URLs, which `spa_cache` serves cached for a year.
-            let body = spa_cache::version_asset_urls(&body).await;
-            *INDEX_TEMPLATE.write().await = Some((Instant::now(), body.clone()));
-            body
+            // One request reloads; the rest wait for it, then find the fresh copy.
+            let _reloading = INDEX_RELOAD.lock().await;
+            match cached_index_template(false).await {
+                Some(body) => body,
+                None => {
+                    let read = std::fs::read_to_string("opt/elm_web/index.html")
+                        .or_else(|_| std::fs::read_to_string("../frontends/elm-spa/public/index.html"));
+                    match read {
+                        Ok(body) => {
+                            // Its stylesheets and scripts get `?v=<content hash>` URLs, which `spa_cache` serves
+                            // cached for a year.
+                            let body = spa_cache::version_asset_urls(&body).await;
+                            *INDEX_TEMPLATE.write().await = Some((Instant::now(), body.clone()));
+                            body
+                        }
+                        // A failed reload (the file mid-replacement) keeps serving the last good shell.
+                        Err(_) => cached_index_template(true).await?,
+                    }
+                }
+            }
         }
     };
     Some(RellmResponder { inner: body, content_type: ContentType::HTML })

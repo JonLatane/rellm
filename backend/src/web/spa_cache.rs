@@ -21,7 +21,7 @@
 //! fairing re-encodes the body (brotli, gzip, identity) without touching headers, so no single strong tag could be
 //! right for all of them (and the `Vary: Accept-Encoding` every response here carries says the encoding matters).
 
-use std::{collections::HashMap, io::Cursor, path::{Path, PathBuf}, sync::{Arc, Mutex}, time::SystemTime};
+use std::{collections::HashMap, io::Cursor, path::{Path, PathBuf}, sync::{Arc, Mutex}, time::{Duration, SystemTime}};
 
 use ring::digest::{digest, SHA256};
 use rocket::{
@@ -36,6 +36,11 @@ use crate::logic::if_none_match_matches;
 pub const REVALIDATE: &str = "no-cache";
 /// `Cache-Control` for a file at a URL that names its exact content.
 pub const IMMUTABLE: &str = "public, max-age=31536000, immutable";
+/// How long a file must have been unchanged before its URL is trusted for a year: one being written -- an update
+/// extracting over the installed files -- can be read half-finished, and those bytes must not be pinned under their own
+/// version. (Until then it is `no-cache`; the next change of the file is a new version anyway.)
+const SETTLE: Duration = Duration::from_secs(5);
+
 /// `Cache-Control` for a file requested at a version it doesn't have: the right bytes for the client's *request*, but
 /// nothing may keep them under that URL.
 pub const NO_STORE: &str = "no-store";
@@ -56,7 +61,17 @@ pub fn content_version(bytes: &[u8]) -> String {
 }
 
 fn hex_prefix(bytes: &[u8], take: usize) -> String {
-    digest(&SHA256, bytes).as_ref().iter().take(take).map(|byte| format!("{byte:02x}")).collect()
+    hex(digest(&SHA256, bytes).as_ref(), take)
+}
+
+fn hex(digest: &[u8], take: usize) -> String {
+    digest.iter().take(take).map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// `(content_etag, content_version)` of `bytes` from a single pass over them.
+fn fingerprint(bytes: &[u8]) -> (String, String) {
+    let digest = digest(&SHA256, bytes);
+    (format!("W/\"{}\"", hex(digest.as_ref(), 16)), hex(digest.as_ref(), 6))
 }
 
 /// Whether the request's `If-None-Match` names `etag` (weakly, as RFC 9110 requires -- a CDN that compresses a
@@ -99,6 +114,13 @@ struct Snapshot {
     version: String,
 }
 
+impl Snapshot {
+    /// Whether the file has been unchanged for `SETTLE` (not one that is, or just was, being written).
+    fn settled(&self) -> bool {
+        self.modified.and_then(|modified| modified.elapsed().ok()).is_some_and(|age| age >= SETTLE)
+    }
+}
+
 lazy_static! {
     static ref SNAPSHOTS: Mutex<HashMap<PathBuf, Snapshot>> = Mutex::new(HashMap::new());
 }
@@ -113,13 +135,8 @@ async fn snapshot(path: &Path) -> Option<Snapshot> {
         }
     }
     let bytes = rocket::tokio::fs::read(path).await.ok()?;
-    let entry = Snapshot {
-        modified,
-        len,
-        etag: content_etag(&bytes),
-        version: content_version(&bytes),
-        bytes: Arc::from(bytes),
-    };
+    let (etag, version) = fingerprint(&bytes);
+    let entry = Snapshot { modified, len, etag, version, bytes: Arc::from(bytes) };
     SNAPSHOTS.lock().ok()?.insert(path.to_path_buf(), entry.clone());
     Some(entry)
 }
@@ -174,8 +191,9 @@ async fn spa_asset_in(
     let cache_control = match version {
         None => REVALIDATE,
         // The URL names these exact bytes (they come from the same read as the version), and only a deployed copy
-        // is stable enough to trust for a year -- a dev checkout is edited under a running server.
-        Some(v) if v == known.version && deployed => IMMUTABLE,
+        // that has stopped changing is trusted for a year -- a dev checkout is edited under a running server, and an
+        // update may still be writing the file.
+        Some(v) if v == known.version && deployed && known.settled() => IMMUTABLE,
         Some(v) if v == known.version => REVALIDATE,
         // A request for a build this server doesn't have (a stale page, a replica mid-rollout, a made-up number).
         Some(_) => NO_STORE,
@@ -231,7 +249,13 @@ mod tests {
         assert_ne!(content_version(b"a"), content_version(b"b"));
     }
 
-    /// A scratch `public/` (with `style/a.css` and `app.js`) as the deployed copy, and an empty checkout.
+    /// Makes `path` look like it was last written a minute ago (a file has to have settled to be trusted for a year).
+    fn backdate(path: &Path) {
+        let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        file.set_modified(SystemTime::now() - Duration::from_secs(60)).unwrap();
+    }
+
+    /// A scratch `public/` (with `style/a.css` and `app.js`, both settled) as the deployed copy, and an empty checkout.
     fn scratch(name: &str) -> (PathBuf, PathBuf) {
         let root = std::env::temp_dir().join(format!("rellm-spa-cache-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -239,6 +263,8 @@ mod tests {
         std::fs::create_dir_all(deployed.join("style")).unwrap();
         std::fs::write(deployed.join("style/a.css"), "a { color: red }").unwrap();
         std::fs::write(deployed.join("app.js"), "console.log(1)").unwrap();
+        backdate(&deployed.join("style/a.css"));
+        backdate(&deployed.join("app.js"));
         let checkout = root.join("checkout");
         std::fs::create_dir_all(&checkout).unwrap();
         (deployed, checkout)
@@ -319,11 +345,18 @@ mod tests {
 
         // The file replaced in place (the Linux updater does): the bytes, `ETag` and version all follow the new content,
         // and the old version is no longer immutable -- it can't pin the replacement's bytes for a year.
-        std::fs::write(dirs_deployed.join("style/a.css"), "a { color: blue; margin: 0 }").unwrap();
-        let replaced = client.get(format!("/style/a.css?v={}", content_version(b"a { color: blue; margin: 0 }"))).dispatch().await;
+        let replacement = "a { color: blue; margin: 0 }";
+        std::fs::write(dirs_deployed.join("style/a.css"), replacement).unwrap();
+        let url = format!("/style/a.css?v={}", content_version(replacement.as_bytes()));
+        // Just written (an update may still be writing it): the right URL, but not yet trusted for a year.
+        let fresh = client.get(url.clone()).dispatch().await;
+        assert_eq!((fresh.status(), cache(&fresh).as_deref()), (Status::Ok, Some(REVALIDATE)));
+        assert_eq!(fresh.headers().get_one("ETag"), Some(content_etag(replacement.as_bytes()).as_str()));
+        assert_eq!(fresh.into_string().await.as_deref(), Some(replacement));
+        // Settled:
+        backdate(&dirs_deployed.join("style/a.css"));
+        let replaced = client.get(url).dispatch().await;
         assert_eq!((replaced.status(), cache(&replaced).as_deref()), (Status::Ok, Some(IMMUTABLE)));
-        assert_eq!(replaced.headers().get_one("ETag"), Some(content_etag(b"a { color: blue; margin: 0 }").as_str()));
-        assert_eq!(replaced.into_string().await.as_deref(), Some("a { color: blue; margin: 0 }"));
         let old = client.get(format!("/style/a.css?v={current}")).dispatch().await;
         assert_eq!((old.status(), cache(&old).as_deref()), (Status::Ok, Some(NO_STORE)));
     }
