@@ -125,6 +125,8 @@ final class AppModel: ObservableObject {
             }
         }
         await minimum.value
+        // Before any web view loads: a build that updated the app mustn't run the previous build's cached web app.
+        await WebCache.purgeIfAppUpdated()
         withAnimation(.easeOut(duration: 0.4)) { phase = .ready }
     }
 
@@ -174,7 +176,7 @@ final class AppModel: ObservableObject {
         }
         for tab in branding.tabs.effectiveTabs {
             if let id = tab.iconMediaId, let data = cache.loadImageData(key: "icon-\(id)"), let image = UIImage(data: data) {
-                uploadedIcons[id] = TabIconRenderer.scaled(image)
+                uploadedIcons[id] = TabIconRenderer.squared(image)
             }
         }
     }
@@ -198,7 +200,7 @@ final class AppModel: ObservableObject {
         for tab in branding.tabs.effectiveTabs where tab.emoji == nil {
             guard let id = tab.iconMediaId, uploadedIcons[id] == nil else { continue }
             if let image = await loadImage(key: "icon-\(id)", mediaId: id, size: "small") {
-                uploadedIcons[id] = TabIconRenderer.scaled(image)
+                uploadedIcons[id] = TabIconRenderer.squared(image)
                 changed = true
             }
         }
@@ -221,8 +223,8 @@ final class AppModel: ObservableObject {
         var items = [
             AppTabItem(
                 id: "home", title: "Home", path: "/", systemImage: "house",
-                image: logo(dark: false).map(TabIconRenderer.scaled),
-                darkImage: logo(dark: true).map(TabIconRenderer.scaled))
+                image: logo(dark: false).map(TabIconRenderer.logo),
+                darkImage: logo(dark: true).map(TabIconRenderer.logo))
         ]
         var seen: Set<String> = ["home"]
         for tab in branding.tabs.effectiveTabs where seen.insert(tab.id).inserted {

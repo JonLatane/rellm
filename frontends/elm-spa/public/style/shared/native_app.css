@@ -1,5 +1,8 @@
-/* The native iOS/macOS app (frontends/ios) loads this web app inside its own Liquid Glass navigation, and tells
-   the page so with a `rellm-ios-app` class on <html> (`SiteWebView.nativeShellScript`). In there:
+/* The native iOS/macOS app (frontends/ios) loads this web app inside its own Liquid Glass navigation. Its script
+   (`NativeShell.script`) puts two classes on <html>: `rellm-ios-app` (the platform, for anything iOS-specific) and
+   `rellm-native-nav`, which this file keys on, added once the page has an Accounts button for the native one to press
+   (`.accounts-menu-toggle`, which every version of the web app has), so a page that hasn't rendered yet keeps its
+   navigation. In there:
 
    - The top navigation is the app's job, not ours: the Home link, the tabs and the Login button are hidden (the
      native bar has Home, the server's tabs and a Login/Profiles button). Everything else in `.navbar` stays -- the
@@ -8,8 +11,9 @@
    - The Accounts panel opens from that native button, so it comes up in the bottom-right corner, just above the
      bar, as if coming out of the button: top-right corner rounded and bottom-right square (the corner touching the
      button), fading in and *up* instead of the web's fade in and down.
-   - The page leaves room at the bottom for the bar, and so do the fixed bottom surfaces (the audio player and
-     the Markdown / media panels, the Messages chat panes and Reply button, the floating video): they are raised above it, since the bar floats over the page.
+   - The page leaves room at the bottom for the bar, and so do the fixed bottom surfaces (the audio player and the
+     Markdown / media panels, the Messages chat panes and Reply button, the floating video): they are raised above
+     it, since the bar floats over the page.
 
    The app tells the page where its bar is with custom properties on <html> (all in px, set from Swift whenever
    the layout changes; the fallbacks are a typical iPhone bar):
@@ -17,8 +21,9 @@
      --rellm-native-panel-bottom  where the Accounts panel's bottom edge goes (the top of the Login/Profiles button)
      --rellm-native-panel-right   where its right edge goes (the button's right edge)
    and reads `data-rellm-accounts-open` / `data-rellm-signed-in` / `data-rellm-host-mismatch` on `.accounts-menu`
-   (UI.accountsMenu) to show the button's state (and to know when the bar's tabs aren't the page's), and presses `[data-rellm-accounts-toggle]` to open and close
-   the panel.
+   (UI.accountsMenu) to show the button's state (and to know when the bar's tabs aren't the page's), and presses
+   the Accounts button (`[data-rellm-accounts-toggle]`, else `.accounts-menu-toggle`; the `is-open` / `has-avatars`
+   classes tell an older web app's state) to open and close the panel.
 
    `!important` where a server's custom CSS or a navigation template (Standard Side Navigation, ...) might otherwise
    put these back. */
@@ -40,7 +45,7 @@ html.rellm-native-nav:not(.rellm-native-mismatch) .nav-links-scroll > a.nav-link
 }
 
 /* The Login button is the native bar's, always (only the button: the "wrong server" warning beside it stays). */
-html.rellm-native-nav .accounts-menu-toggle[data-rellm-accounts-toggle] {
+html.rellm-native-nav .accounts-menu-toggle {
   display: none !important;
 }
 

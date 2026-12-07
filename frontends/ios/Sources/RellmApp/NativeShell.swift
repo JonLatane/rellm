@@ -39,9 +39,6 @@ final class PageShell: ObservableObject {
     @Published private(set) var accountsOpen = false
     /// Someone is signed in (the Login button then reads "Profiles").
     @Published private(set) var signedIn = false
-    /// The page has the Accounts button the native one presses. Assumed until the page says otherwise: a server
-    /// running an older web app than this one has none (and keeps its own top navigation, so nothing is lost).
-    @Published private(set) var supported = true
 
     private weak var webView: WKWebView?
     private var layout = NativeLayout()
@@ -97,15 +94,13 @@ final class PageShell: ObservableObject {
             "window.rellmNative && window.rellmNative.setActive(\(active ? "true" : "false"))", completionHandler: nil)
     }
 
-    /// A message from the page's injected script: `{ supported, accountsOpen, signedIn }`. Only the tab's own main
+    /// A message from the page's injected script: `{ accountsOpen, signedIn }`. Only the tab's own main
     /// frame is believed -- a popup (a Mastodon or Bluesky sign-in) shares the script and the handler.
     func receive(_ message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame, message.webView === webView,
             let body = message.body as? [String: Any],
-            let supported = body["supported"] as? Bool,
             let open = body["accountsOpen"] as? Bool, let signedIn = body["signedIn"] as? Bool
         else { return }
-        if self.supported != supported { self.supported = supported }
         if accountsOpen != open { accountsOpen = open }
         if self.signedIn != signedIn { self.signedIn = signedIn }
     }
@@ -133,9 +128,11 @@ enum NativeShell {
     /// Accounts panel's state to the app; and lets the app press its button.
     ///
     /// `rellm-native-nav` -- the class `native_app.css` keys on to hide the web app's own top navigation -- is
-    /// added only while the page really has the Accounts button the native bar presses, so a server running an
-    /// older web app (or the page before it has rendered) keeps its navigation. (`rellm-ios-app` alone says no
-    /// more than the earlier builds' shell did, which had no bar of its own.)
+    /// added only while the page has an Accounts button to press (`[data-rellm-accounts-toggle]`, or `.accounts-menu-toggle`,
+    /// which every version of the web app has), so a page that hasn't rendered yet keeps its navigation. (`rellm-ios-app`
+    /// alone says no more than the earlier builds' shell did, which had no bar of its own.) The native Login/Profiles
+    /// button works with whichever web app the server runs: the `data-rellm-*` attributes of newer ones are preferred,
+    /// the toggle's own `is-open` / `has-avatars` classes tell the same to older ones.
     ///
     /// - Parameter active: whether the tab starts out as the one on screen.
     static func script(active: Bool) -> String {
@@ -150,15 +147,23 @@ enum NativeShell {
                 && window.webkit.messageHandlers.\(messageName);
               var inactive = \(active ? "false" : "true");
               function menu() { return document.querySelector('.accounts-menu'); }
-              function attr(name) {
+              function toggle() {
+                return document.querySelector('[data-rellm-accounts-toggle], .accounts-menu-toggle');
+              }
+              // A flag of the accounts menu: the newer web app's attribute, else what the toggle's classes say.
+              function flag(name, legacyClass) {
                 var m = menu();
-                return !!m && m.getAttribute(name) === 'true';
+                if (!m) { return false; }
+                var value = m.getAttribute(name);
+                if (value !== null) { return value === 'true'; }
+                var t = toggle();
+                return !!t && t.classList.contains(legacyClass);
               }
               // Presses the web app's own (hidden) Login button. `wantOpen` undefined toggles.
               function press(wantOpen) {
-                var toggle = document.querySelector('[data-rellm-accounts-toggle]');
-                if (!toggle) { return; }
-                if (wantOpen === undefined || attr('data-rellm-accounts-open') !== wantOpen) { toggle.click(); }
+                var t = toggle();
+                if (!t) { return; }
+                if (wantOpen === undefined || flag('data-rellm-accounts-open', 'is-open') !== wantOpen) { t.click(); }
               }
               window.rellmNative = Object.freeze({
                 platform: 'ios',
@@ -177,18 +182,17 @@ enum NativeShell {
                 }
               });
 
-              // Tell the app when the panel opens or closes, when someone signs in or out, and whether the page has
-              // the button at all; and switch the page's native-navigation styles on and off to match.
+              // Tell the app when the panel opens or closes and when someone signs in or out; and switch the page's
+              // native-navigation styles on and off to match.
               var last = '';
               function sync() {
                 if (!menu()) { return; } // nothing to say until the app has rendered
                 var state = {
-                  supported: !!document.querySelector('[data-rellm-accounts-toggle]'),
-                  accountsOpen: attr('data-rellm-accounts-open'),
-                  signedIn: attr('data-rellm-signed-in')
+                  accountsOpen: flag('data-rellm-accounts-open', 'is-open'),
+                  signedIn: flag('data-rellm-signed-in', 'has-avatars')
                 };
-                root.classList.toggle('rellm-native-nav', state.supported);
-                root.classList.toggle('rellm-native-mismatch', attr('data-rellm-host-mismatch'));
+                root.classList.toggle('rellm-native-nav', !!toggle());
+                root.classList.toggle('rellm-native-mismatch', flag('data-rellm-host-mismatch', ''));
                 var json = JSON.stringify(state);
                 if (json === last) { return; }
                 last = json;
@@ -199,6 +203,8 @@ enum NativeShell {
                 var m = menu();
                 if (!m) { return false; }
                 new MutationObserver(sync).observe(m, { attributes: true, attributeFilter: attributes });
+                var t = toggle();
+                if (t) { new MutationObserver(sync).observe(t, { attributes: true, attributeFilter: ['class'] }); }
                 sync();
                 return true;
               }
@@ -211,5 +217,22 @@ enum NativeShell {
               setInterval(sync, 2000);
             })();
             """
+    }
+}
+
+/// The web views' HTTP cache, which can outlive the app version that filled it: the server serves its scripts and
+/// stylesheets with a cache lifetime of hours, so right after an app update a page could still run an older web app
+/// than this app expects. The first launch of each build clears that cache (only the cache: not cookies or the
+/// signed-in accounts the web app keeps in local storage).
+@MainActor
+enum WebCache {
+    private static let buildKey = "webCacheBuild"
+
+    static func purgeIfAppUpdated() async {
+        let build = (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String) ?? "0"
+        guard UserDefaults.standard.string(forKey: buildKey) != build else { return }
+        await WKWebsiteDataStore.default().removeData(
+            ofTypes: [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache], modifiedSince: .distantPast)
+        UserDefaults.standard.set(build, forKey: buildKey)
     }
 }

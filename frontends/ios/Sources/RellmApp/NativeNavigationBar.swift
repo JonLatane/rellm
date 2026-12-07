@@ -35,9 +35,7 @@ struct NativeNavigationBar: View {
         GlassGroup(spacing: NavBarMetrics.gap) {
             HStack(spacing: NavBarMetrics.gap) {
                 TabStrip(items: items, selection: $selection, palette: palette, dark: dark)
-                if shell.supported {
-                    AccountsButton(shell: shell, palette: palette)
-                }
+                AccountsButton(shell: shell, palette: palette)
             }
         }
         .padding(.horizontal, NavBarMetrics.horizontalPadding)
@@ -101,7 +99,8 @@ private struct TabStrip: View {
     @ViewBuilder
     private func icon(_ item: AppTabItem) -> some View {
         if let image = (dark ? item.darkImage : nil) ?? item.image {
-            Image(uiImage: image).renderingMode(.original)
+            // Every icon is drawn at one size, whatever it is (`TabIconRenderer` made them all the same square).
+            Image(uiImage: image).renderingMode(.original).resizable().scaledToFit()
         } else {
             Image(systemName: item.systemImage).font(.system(size: 21))
         }
