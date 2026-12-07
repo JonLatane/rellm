@@ -1,0 +1,186 @@
+import Foundation
+
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+enum MastodonError: Error, Equatable {
+    case invalidInstance
+    case http(Int)
+    /// 401 (the token was revoked or expired) or 403.
+    case unauthorized
+    case malformed
+    case registrationFailed
+}
+
+/// The slice of Mastodon's REST API the app uses (https://docs.joinmastodon.org/methods/): OAuth sign-in (PKCE, with
+/// a throwaway app registered on the instance), `verify_credentials`, and timelines. Plain `HTTPTransport` underneath,
+/// so tests answer it from fixtures.
+struct MastodonAPI: Sendable {
+    /// What the app asks the account for (the same set the web app asks).
+    static let scopes = "read write:favourites write:statuses write:follows write:accounts write:media"
+
+    let transport: any HTTPTransport
+    var timeout: TimeInterval = 20
+
+    init(transport: any HTTPTransport = URLSessionTransport(), timeout: TimeInterval = 20) {
+        self.transport = transport
+        self.timeout = timeout
+    }
+
+    // MARK: OAuth
+
+    struct RegisteredApp: Equatable, Sendable {
+        var clientId: String
+        var clientSecret: String?
+    }
+
+    /// `POST /api/v1/apps`: registers this app on the instance, for this redirect URI.
+    func registerApp(instance: String, redirectURI: String, clientName: String, website: String?) async throws -> RegisteredApp {
+        var fields = [("client_name", clientName), ("redirect_uris", redirectURI), ("scopes", Self.scopes)]
+        if let website { fields.append(("website", website)) }
+        let json = try await send(instance: instance, path: "/api/v1/apps", method: "POST", form: fields)
+        guard let id = json["client_id"]?.text else { throw MastodonError.registrationFailed }
+        return RegisteredApp(clientId: id, clientSecret: json["client_secret"]?.text)
+    }
+
+    /// Where to send the person to approve the app.
+    static func authorizeURL(instance: String, clientId: String, redirectURI: String, challenge: String, state: String) -> URL? {
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = instance
+        components.path = "/oauth/authorize"
+        components.queryItems = [
+            URLQueryItem(name: "client_id", value: clientId),
+            URLQueryItem(name: "redirect_uri", value: redirectURI),
+            URLQueryItem(name: "response_type", value: "code"),
+            URLQueryItem(name: "scope", value: scopes),
+            URLQueryItem(name: "code_challenge", value: challenge),
+            URLQueryItem(name: "code_challenge_method", value: "S256"),
+            URLQueryItem(name: "state", value: state),
+        ]
+        return components.url
+    }
+
+    struct Tokens: Equatable, Sendable {
+        var accessToken: String
+        var refreshToken: String?
+    }
+
+    /// `POST /oauth/token` (authorization code + PKCE verifier; no client secret -- a public client).
+    func exchangeCode(instance: String, clientId: String, clientSecret: String?, code: String, verifier: String, redirectURI: String) async throws -> Tokens {
+        var fields = [("grant_type", "authorization_code"), ("client_id", clientId), ("code", code), ("redirect_uri", redirectURI), ("code_verifier", verifier)]
+        if let clientSecret { fields.append(("client_secret", clientSecret)) }
+        return try tokens(from: try await send(instance: instance, path: "/oauth/token", method: "POST", form: fields))
+    }
+
+    /// The refresh grant, for the instances that issue refresh tokens.
+    func refresh(instance: String, clientId: String, clientSecret: String?, refreshToken: String) async throws -> Tokens {
+        var fields = [("grant_type", "refresh_token"), ("client_id", clientId), ("refresh_token", refreshToken)]
+        if let clientSecret { fields.append(("client_secret", clientSecret)) }
+        var tokens = try tokens(from: try await send(instance: instance, path: "/oauth/token", method: "POST", form: fields))
+        if tokens.refreshToken == nil { tokens.refreshToken = refreshToken }
+        return tokens
+    }
+
+    func revoke(instance: String, clientId: String, clientSecret: String?, token: String) async {
+        var fields = [("client_id", clientId), ("token", token)]
+        if let clientSecret { fields.append(("client_secret", clientSecret)) }
+        _ = try? await send(instance: instance, path: "/oauth/revoke", method: "POST", form: fields)
+    }
+
+    private func tokens(from json: JSON) throws -> Tokens {
+        guard let access = json["access_token"]?.text else { throw MastodonError.malformed }
+        return Tokens(accessToken: access, refreshToken: json["refresh_token"]?.text)
+    }
+
+    // MARK: Account
+
+    /// `GET /api/v1/accounts/verify_credentials`.
+    func verifyCredentials(instance: String, token: String) async throws -> JSON {
+        try await send(instance: instance, path: "/api/v1/accounts/verify_credentials", token: token)
+    }
+
+    // MARK: Timelines
+
+    enum Timeline: Equatable, Sendable {
+        case home
+        /// This instance's own public posts.
+        case local
+        /// What is trending on the instance.
+        case trending
+        case account(id: String)
+    }
+
+    struct Page: Equatable, Sendable {
+        var statuses: [JSON]
+        /// What to pass as `cursor` for the next (older) page; nil at the end.
+        var next: String?
+    }
+
+    /// One page of a timeline. `cursor` is a `max_id` (or, for trending, an offset).
+    func timeline(_ timeline: Timeline, instance: String, token: String?, cursor: String? = nil, limit: Int = 20) async throws -> Page {
+        var query = [("limit", String(limit))]
+        let path: String
+        switch timeline {
+        case .home: path = "/api/v1/timelines/home"
+        case .local:
+            path = "/api/v1/timelines/public"
+            query.append(("local", "true"))
+        case .trending: path = "/api/v1/trends/statuses"
+        case .account(let id):
+            path = "/api/v1/accounts/\(id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id)/statuses"
+            query.append(("exclude_replies", "true"))
+            query.append(("exclude_reblogs", "true"))
+        }
+        if let cursor {
+            query.append((timeline == .trending ? "offset" : "max_id", cursor))
+        }
+        let json = try await send(instance: instance, path: path, token: token, query: query)
+        let statuses = json.array
+        let next: String?
+        if timeline == .trending {
+            next = statuses.isEmpty ? nil : String((Int(cursor ?? "0") ?? 0) + statuses.count)
+        } else {
+            next = statuses.last?["id"]?.text
+        }
+        return Page(statuses: statuses, next: next)
+    }
+
+    // MARK: Transport
+
+    private func send(
+        instance: String, path: String, method: String = "GET", token: String? = nil,
+        query: [(String, String)] = [], form: [(String, String)]? = nil
+    ) async throws -> JSON {
+        guard let endpoint = ServerEndpoint(instance) else { throw MastodonError.invalidInstance }
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = endpoint.host.split(separator: ":").first.map(String.init)
+        components.port = endpoint.host.contains(":") ? Int(endpoint.host.split(separator: ":").last ?? "") : nil
+        components.path = path
+        if !query.isEmpty { components.queryItems = query.map { URLQueryItem(name: $0.0, value: $0.1) } }
+        guard let url = components.url else { throw MastodonError.invalidInstance }
+        var request = URLRequest(url: url, timeoutInterval: timeout)
+        request.httpMethod = method
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        if let form {
+            request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            request.httpBody = Data(Self.formEncode(form).utf8)
+        }
+        let (data, response) = try await transport.send(request)
+        switch response.statusCode {
+        case 200..<300: break
+        case 401, 403: throw MastodonError.unauthorized
+        default: throw MastodonError.http(response.statusCode)
+        }
+        do { return try JSON.parse(data) } catch { throw MastodonError.malformed }
+    }
+
+    static func formEncode(_ fields: [(String, String)]) -> String {
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+        func escape(_ text: String) -> String { text.addingPercentEncoding(withAllowedCharacters: allowed) ?? text }
+        return fields.map { "\(escape($0.0))=\(escape($0.1))" }.joined(separator: "&")
+    }
+}

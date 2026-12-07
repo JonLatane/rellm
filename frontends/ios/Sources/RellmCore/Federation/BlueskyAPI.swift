@@ -1,0 +1,215 @@
+import Foundation
+
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+enum BlueskyError: Error, Equatable {
+    case invalidHandle
+    /// The handle or DID points at a PDS the app won't send an App Password to (not HTTPS, or an internal address).
+    case unsafePDS
+    case couldNotFindAccount
+    /// Wrong handle or App Password.
+    case invalidCredentials
+    /// The access token expired (`ExpiredToken`): refresh and retry.
+    case expiredToken
+    /// The refresh token itself is dead: the account must be connected again.
+    case sessionEnded
+    case rateLimited
+    case http(Int)
+    case malformed
+}
+
+/// The slice of AT Protocol / Bluesky the app uses: sign-in with a handle and an **App Password** (never the account
+/// password -- Bluesky's own recommendation for third-party apps), session refresh, and feeds.
+struct BlueskyAPI: Sendable {
+    /// Bluesky's public AppView: reads that need no account.
+    static let publicHost = "public.api.bsky.app"
+    /// Bluesky's own "What's Hot" feed generator.
+    static let whatsHotFeed = "at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.generator/whats-hot"
+    static let defaultPDS = "bsky.social"
+
+    let transport: any HTTPTransport
+    var timeout: TimeInterval = 20
+
+    init(transport: any HTTPTransport = URLSessionTransport(), timeout: TimeInterval = 20) {
+        self.transport = transport
+        self.timeout = timeout
+    }
+
+    // MARK: Finding the PDS
+
+    /// A host the app will send an App Password to: a public-looking DNS name, never an address or internal name.
+    static func isSafePDSHost(_ host: String) -> Bool {
+        let lower = host.lowercased()
+        guard lower.contains("."), lower.count <= 253, !lower.hasPrefix("."), !lower.hasSuffix("."), !lower.contains("..") else { return false }
+        guard lower.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == ".") }) else { return false }
+        // Not an IPv4 literal.
+        if lower.split(separator: ".").allSatisfy({ $0.allSatisfy(\.isNumber) }) { return false }
+        let internalSuffixes = [".local", ".internal", ".localhost", ".lan", ".home", ".corp", ".intranet", ".test", ".invalid", ".example"]
+        if internalSuffixes.contains(where: lower.hasSuffix) || lower == "localhost" { return false }
+        return true
+    }
+
+    /// Normalizes what a person types (`@alice.bsky.social`, `alice.bsky.social`) into a handle.
+    static func normalizeHandle(_ input: String) -> String? {
+        var handle = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if handle.hasPrefix("@") { handle.removeFirst() }
+        if handle.hasPrefix("at://") { handle.removeFirst(5) }
+        guard handle.contains("."), handle.count <= 253,
+            handle.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == ".") })
+        else { return nil }
+        return handle
+    }
+
+    /// The PDS hosting `handle`: handle -> DID (`resolveHandle`) -> DID document -> its `#atproto_pds` service.
+    func resolvePDS(handle: String) async throws -> String {
+        guard let handle = Self.normalizeHandle(handle) else { throw BlueskyError.invalidHandle }
+        let resolved = try await get(host: Self.publicHost, method: "com.atproto.identity.resolveHandle", query: [("handle", handle)])
+        guard let did = resolved["did"]?.text else { throw BlueskyError.couldNotFindAccount }
+        return try await pds(for: did)
+    }
+
+    func pds(for did: String) async throws -> String {
+        let documentURL: URL?
+        if did.hasPrefix("did:plc:") {
+            documentURL = URL(string: "https://plc.directory/\(did)")
+        } else if did.hasPrefix("did:web:") {
+            let host = String(did.dropFirst("did:web:".count)).replacingOccurrences(of: "%3A", with: ":")
+            guard Self.isSafePDSHost(host) else { throw BlueskyError.unsafePDS }
+            documentURL = URL(string: "https://\(host)/.well-known/did.json")
+        } else {
+            throw BlueskyError.couldNotFindAccount
+        }
+        guard let documentURL else { throw BlueskyError.couldNotFindAccount }
+        var request = URLRequest(url: documentURL, timeoutInterval: timeout)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let (data, response) = try await transport.send(request)
+        guard response.statusCode == 200, let document = try? JSON.parse(data) else { throw BlueskyError.couldNotFindAccount }
+        for service in document["service"]?.array ?? [] {
+            guard service["id"]?.text?.hasSuffix("#atproto_pds") == true, let endpoint = service["serviceEndpoint"]?.text,
+                let url = URL(string: endpoint), url.scheme == "https", let host = url.host, Self.isSafePDSHost(host)
+            else { continue }
+            return host
+        }
+        throw BlueskyError.unsafePDS
+    }
+
+    // MARK: Sessions
+
+    struct Session: Equatable, Sendable {
+        var did: String
+        var handle: String
+        var accessJwt: String
+        var refreshJwt: String
+    }
+
+    /// `com.atproto.server.createSession` on the account's own PDS.
+    func createSession(pds: String, identifier: String, appPassword: String) async throws -> Session {
+        guard Self.isSafePDSHost(pds) else { throw BlueskyError.unsafePDS }
+        let body = try JSONSerialization.data(withJSONObject: ["identifier": identifier, "password": appPassword])
+        return try session(from: try await post(host: pds, method: "com.atproto.server.createSession", body: body, bearer: nil))
+    }
+
+    /// `com.atproto.server.refreshSession`: the refresh JWT in, a new access/refresh pair out.
+    func refreshSession(pds: String, refreshJwt: String) async throws -> Session {
+        guard Self.isSafePDSHost(pds) else { throw BlueskyError.unsafePDS }
+        do {
+            return try session(from: try await post(host: pds, method: "com.atproto.server.refreshSession", body: nil, bearer: refreshJwt))
+        } catch BlueskyError.invalidCredentials, BlueskyError.expiredToken {
+            throw BlueskyError.sessionEnded
+        }
+    }
+
+    private func session(from json: JSON) throws -> Session {
+        guard let did = json["did"]?.text, let access = json["accessJwt"]?.text, let refresh = json["refreshJwt"]?.text else {
+            throw BlueskyError.malformed
+        }
+        return Session(did: did, handle: json["handle"]?.text ?? did, accessJwt: access, refreshJwt: refresh)
+    }
+
+    // MARK: Reads
+
+    struct FeedPage: Equatable, Sendable {
+        var items: [JSON]
+        var cursor: String?
+    }
+
+    enum Feed: Equatable, Sendable {
+        /// The signed-in account's following timeline.
+        case timeline
+        /// Bluesky's "What's Hot" feed.
+        case whatsHot
+        case author(actor: String)
+    }
+
+    /// One page of a feed. With an `accessJwt` the call goes to the account's PDS (which serves it as that account);
+    /// without one, to the public AppView.
+    func feed(_ feed: Feed, host: String?, accessJwt: String?, cursor: String? = nil, limit: Int = 30) async throws -> FeedPage {
+        var query = [("limit", String(limit))]
+        let method: String
+        switch feed {
+        case .timeline:
+            method = "app.bsky.feed.getTimeline"
+            query.append(("algorithm", "reverse-chronological"))
+        case .whatsHot:
+            method = "app.bsky.feed.getFeed"
+            query.append(("feed", Self.whatsHotFeed))
+        case .author(let actor):
+            method = "app.bsky.feed.getAuthorFeed"
+            query.append(("actor", actor))
+            query.append(("filter", "posts_no_replies"))
+        }
+        if let cursor { query.append(("cursor", cursor)) }
+        let json = try await get(host: accessJwt == nil ? Self.publicHost : (host ?? Self.defaultPDS), method: method, query: query, bearer: accessJwt)
+        return FeedPage(items: json["feed"]?.array ?? [], cursor: json["cursor"]?.text)
+    }
+
+    /// `app.bsky.actor.getProfile`.
+    func profile(actor: String, host: String?, accessJwt: String?) async throws -> JSON {
+        try await get(host: accessJwt == nil ? Self.publicHost : (host ?? Self.defaultPDS), method: "app.bsky.actor.getProfile", query: [("actor", actor)], bearer: accessJwt)
+    }
+
+    // MARK: Transport
+
+    private func get(host: String, method: String, query: [(String, String)], bearer: String? = nil) async throws -> JSON {
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = host
+        components.path = "/xrpc/\(method)"
+        components.queryItems = query.map { URLQueryItem(name: $0.0, value: $0.1) }
+        guard let url = components.url else { throw BlueskyError.malformed }
+        var request = URLRequest(url: url, timeoutInterval: timeout)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let bearer { request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization") }
+        return try await run(request)
+    }
+
+    private func post(host: String, method: String, body: Data?, bearer: String?) async throws -> JSON {
+        guard let url = URL(string: "https://\(host)/xrpc/\(method)") else { throw BlueskyError.malformed }
+        var request = URLRequest(url: url, timeoutInterval: timeout)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = body
+        }
+        if let bearer { request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization") }
+        return try await run(request)
+    }
+
+    private func run(_ request: URLRequest) async throws -> JSON {
+        let (data, response) = try await transport.send(request)
+        guard (200..<300).contains(response.statusCode) else {
+            let error = (try? JSON.parse(data))?["error"]?.text
+            switch (response.statusCode, error) {
+            case (_, "ExpiredToken"): throw BlueskyError.expiredToken
+            case (_, "InvalidToken"), (_, "AuthenticationRequired"): throw BlueskyError.expiredToken
+            case (401, _), (400, "AuthFactorTokenRequired"): throw BlueskyError.invalidCredentials
+            case (429, _): throw BlueskyError.rateLimited
+            default: throw BlueskyError.http(response.statusCode)
+            }
+        }
+        do { return try JSON.parse(data) } catch { throw BlueskyError.malformed }
+    }
+}

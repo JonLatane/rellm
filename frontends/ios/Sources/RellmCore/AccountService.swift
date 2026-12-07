@@ -27,14 +27,21 @@ actor AccountService {
     private(set) var book = AccountBook()
     private let store: any SecretStore
     private let rpc: RellmRPC
+    let mastodonAPI: MastodonAPI
+    let blueskyAPI: BlueskyAPI
     private let now: @Sendable () -> Date
     private let deviceName: String?
     /// One refresh at a time per account: concurrent callers wait for it and share its result.
     private var refreshes: [String: Task<String, Error>] = [:]
 
-    init(store: any SecretStore, rpc: RellmRPC = RellmRPC(), deviceName: String? = nil, now: @escaping @Sendable () -> Date = { Date() }) {
+    init(
+        store: any SecretStore, rpc: RellmRPC = RellmRPC(), mastodon: MastodonAPI = MastodonAPI(), bluesky: BlueskyAPI = BlueskyAPI(),
+        deviceName: String? = nil, now: @escaping @Sendable () -> Date = { Date() }
+    ) {
         self.store = store
         self.rpc = rpc
+        self.mastodonAPI = mastodon
+        self.blueskyAPI = bluesky
         self.deviceName = deviceName
         self.now = now
     }

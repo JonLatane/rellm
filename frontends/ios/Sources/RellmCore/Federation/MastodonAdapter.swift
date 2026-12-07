@@ -1,0 +1,82 @@
+import Foundation
+
+/// Turns Mastodon's JSON (statuses, accounts) into the app's source-neutral models.
+struct MastodonAdapter: Sendable {
+    /// The instance the JSON came from (an account's own `acct` omits it for local users).
+    let instance: String
+
+    var source: FeedSource { FeedSource(kind: .mastodon, host: instance) }
+
+    func author(_ account: JSON) -> FeedAuthor {
+        let username = account["username"]?.text ?? "unknown"
+        let acct = account["acct"]?.text ?? username
+        let host = acct.contains("@") ? String(acct.split(separator: "@").last ?? "") : instance
+        let name = account["display_name"]?.text ?? username
+        return FeedAuthor(
+            id: account["id"]?.text ?? acct, source: source, name: name, handle: "@\(username)@\(host)",
+            avatarURL: Self.imageURL(account["avatar"]?.text),
+            profile: .mastodon(username: username, instance: host.lowercased()),
+            emoji: Self.emoji(account["emojis"]))
+    }
+
+    func post(_ status: JSON) -> FeedPost? {
+        // A boost wraps the original: show the original, say who boosted it.
+        if let original = status["reblog"] {
+            guard var boosted = post(original) else { return nil }
+            boosted.boostedBy = author(status["account"] ?? .null)
+            return boosted
+        }
+        guard let id = status["id"]?.text, let account = status["account"] else { return nil }
+        let emoji = Self.emoji(status["emojis"])
+        let parser = HTMLContentParser(emoji: emoji, base: URL(string: "https://\(instance)"))
+        let warning = status["spoiler_text"]?.text
+        let link = status["url"]?.text ?? status["uri"]?.text
+        return FeedPost(
+            id: "\(source.id)/\(id)", sourceId: id, source: source, author: author(account),
+            createdAt: status["created_at"]?.date ?? Date(timeIntervalSince1970: 0), title: nil,
+            content: parser.parse(status["content"]?.string ?? ""), contentWarning: warning,
+            sensitive: status["sensitive"]?.bool ?? false,
+            media: status["media_attachments"]?.array.compactMap(Self.media) ?? [],
+            card: Self.card(status["card"]),
+            replyCount: status["replies_count"]?.int ?? 0, likeCount: status["favourites_count"]?.int ?? 0,
+            shareCount: status["reblogs_count"]?.int ?? 0,
+            permalink: link.flatMap { LinkSafety.safeURL($0) }.flatMap { URL(string: $0) })
+    }
+
+    static func emoji(_ json: JSON?) -> [String: String] {
+        var result: [String: String] = [:]
+        for item in json?.array ?? [] {
+            guard let shortcode = item["shortcode"]?.text, let url = imageURL(item["url"]?.text)?.absoluteString else { continue }
+            result[shortcode] = url
+        }
+        return result
+    }
+
+    /// Only http(s) images are ever loaded.
+    static func imageURL(_ raw: String?) -> URL? {
+        guard let raw, let safe = LinkSafety.safeURL(raw), safe.hasPrefix("http") else { return nil }
+        return URL(string: safe)
+    }
+
+    static func media(_ attachment: JSON) -> FeedMedia? {
+        guard let url = imageURL(attachment["url"]?.text) else { return nil }
+        let kind: FeedMediaKind
+        switch attachment["type"]?.text {
+        case "image": kind = .image
+        case "video", "gifv": kind = .video
+        case "audio": kind = .audio
+        default: kind = .other
+        }
+        let aspect = attachment["meta"]?["original"]?["aspect"]?.double
+        return FeedMedia(
+            kind: kind, url: url, previewURL: imageURL(attachment["preview_url"]?.text),
+            alt: attachment["description"]?.text ?? "", aspectRatio: aspect)
+    }
+
+    static func card(_ json: JSON?) -> FeedLinkCard? {
+        guard let json, let raw = json["url"]?.text, let safe = LinkSafety.safeURL(raw), let url = URL(string: safe) else { return nil }
+        let title = json["title"]?.text ?? ""
+        guard !title.isEmpty || json["description"]?.text != nil else { return nil }
+        return FeedLinkCard(url: url, title: title, summary: json["description"]?.text ?? "", imageURL: imageURL(json["image"]?.text))
+    }
+}
