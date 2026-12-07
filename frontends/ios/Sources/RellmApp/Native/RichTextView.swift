@@ -16,8 +16,8 @@ struct RichInlineText: View {
     }
 
     var body: some View {
-        _ = emoji.revision  // redraw when an emoji lands
-        return build(inlines, link: nil)
+        let _ = emoji.revision  // redraw when an emoji lands
+        build(inlines, link: nil)
             .fixedSize(horizontal: false, vertical: true)
     }
 

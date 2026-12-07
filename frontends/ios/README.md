@@ -1,12 +1,14 @@
 # Rellm for iOS and macOS
 
-A native iOS and macOS shell around a Rellm server's web app, with a **Liquid Glass** navigation bar, and **white-labelable**: one
-codebase builds the Rellm app, or an app for any single Rellm server under that server's own name and icon.
+A **fully native** iOS and macOS app for a Rellm server -- no web views -- with a **Liquid Glass** navigation bar, and
+**white-labelable**: one codebase builds the Rellm app, or an app for any single Rellm server under that server's own
+name and icon. Its pages parallel the web app's (the Elm SPA in `frontends/elm-spa`).
 
-* **The pages are the web app.** Each tab is a `WKWebView` showing the server's own site (`/events`, `/posts`, ...), all
-  sharing one cookie jar, so you sign in once.
-* **The chrome is native.** A Liquid Glass bar (iOS 26; a frosted material on iOS 17-18) with the server's tabs and a
-  Login/Profiles button, a branded splash screen, and an offline screen.
+* **Pages are SwiftUI**: Home, Posts, Events (a month calendar and an agenda), People, About, profiles, and the Accounts
+  panel, with the server's colors run through the web app's contrast rules ([Theme](#theme)).
+* **One feed from several networks.** Posts come from every Rellm server you've added, and from the Mastodon and Bluesky
+  accounts you've connected, merged into one list (Recent / Popular / Following) with the **Countabilibar** over it: a
+  chip per source (and person) with its post count and a checkbox to hide it.
 * **The brand is read from the server at launch.** The app doesn't need rebuilding when a server's name, logo, colors
   or navigation change.
 * **One app, iPhone, iPad and Mac.** The Mac version is the same target built as Mac Catalyst
@@ -19,88 +21,105 @@ target is still iOS 17 (macOS 14 for the Mac), so the app runs on older systems 
 
 | | Source | Changes need |
 |---|---|---|
-| Name in the UI, logo (light/dark), primary + navigation colors, tabs (titles, emoji/uploaded icons, paths) | the server: `GetServerConfiguration` (`ServerInfo`, `ServerColors`, `CustomNavigationTabSet`) | nothing -- next launch (or return to the app after 15 min) |
-| Pages | the server's web app | nothing |
+| Name in the UI, logo (light/dark), primary + navigation colors, tabs (titles, emoji/uploaded icons, targets) | the server: `GetServerConfiguration` (`ServerInfo`, `ServerColors`, `CustomNavigationTabSet`) | nothing -- next launch (or return to the app after 15 min) |
+| Posts, events, people | the Rellm servers you use (gRPC-Web, `Sources/RellmCore/Feed`), plus your Mastodon/Bluesky accounts | nothing |
 | Name under the home-screen icon, app icon, bundle ID, the server's host, version | `Brands/<brand>/` | a new build (iOS requires these at build time) |
 | The static launch screen (before the app can run code) | the brand's launch image (`LaunchImage.png`: the rounded icon) on a neutral background | a new build |
 
 **Startup** (`AppModel`): paint at once from what the server said last time (cached on disk), falling back to the
 brand's bundled logo and Rellm's default colors -> fetch the server's configuration in the background (`GET
 /backend_host`, then gRPC-Web `GetServerConfiguration`, anonymously, over plain `URLSession`) -> apply it live and cache
-it. On the very first launch the splash waits up to 4 seconds for the server so even the first screen is branded.
+it. On the very first launch the splash waits up to 4 seconds for the server so even the first screen is branded. The
+account book is read from the Keychain before the first page appears.
 
-**Colors** (`BrandPalette`): the server's *primary* color is the splash background, what shows behind a page while it
-loads and in the gap an overscroll (pulling down at the top of a page) opens; the splash's name and spinner on it are
-always black or white, whichever contrasts better with it. The glass bar floats over page content rather than over the
-primary color, so the selected-tab tint is whichever server color is readable on the page background, in light and
-dark mode -- darkened/lightened toward the primary color if neither is. The splash shows the server's *short* name.
+## Theme
 
-**Navigation** (`NativeNavigationBar`): a floating Liquid Glass bar at the bottom: Home (the server's logo), then the
-server's tabs -- by default Events, Posts, People, About -- with its titles and emoji or uploaded icons, in a strip that
-scrolls sideways when there are more tabs than fit; and, fixed beside it, a **Login/Profiles** button (it reads
-"Profiles" once someone is signed in). Every tab's icon is drawn at one size, whatever was uploaded (photos are cropped to the same rounded square the emoji sit in).
-**Every tab's page is loaded at launch** (they sit side by side, off screen), so
-the first switch to a tab doesn't wait for it, and switching slides the pages left or right.
+`Sources/RellmCore/ServerTheme.swift` is a port of the web app's `ColorMeta`/`UI.ServerTheme`: from the server's primary and
+navigation colors it derives the text color that contrasts with each, a link/accent color that is readable on the page in
+light and dark, and a wash for cards -- with the same rounding and search steps, so the app and the web app agree.
+`AppTheme` (app side) turns those into `Color`s: the navigation bar is the primary color with its contrasting text; links,
+buttons and selection use the accent. `BrandPalette` (splash, tab-bar tint) predates it and stays for the splash.
 
-**The shell and the web app** share a small contract, so the page needs no sniffing of the `User-Agent`
-(`NativeShell.swift`; the web app's side is `frontends/elm-spa/public/style/shared/native_app.css`):
+## Navigation
 
-* The page gets `html.rellm-ios-app` (the platform) and `window.rellmNative` (`{platform: 'ios', appVersion,
-  inactive, toggleAccounts(), closeAccounts(), setActive(bool)}`) at document start, and `RellmApp/<version>` in the
-  `User-Agent`. The shell adds **`html.rellm-native-nav`** -- the class `native_app.css` keys on -- only once the page
-  has an Accounts button for the native one to press (`[data-rellm-accounts-toggle]`, else `.accounts-menu-toggle`,
-  which every version of the web app has), so an older app build that has no bar of its own, or a page that hasn't
-  rendered yet, keeps its navigation.
-* With that class the web app hides its own Login button (only the button: the "wrong server" warning beside it stays)
-  and keeps the rest of its top navigation: the Starred, Messages and New Post buttons, the breadcrumbs and the
-  Countabilibar. Its Home link and tabs are hidden
-  unless the app sets `html.rellm-native-mismatch`, which it does whenever the page doesn't say explicitly that it is
-  showing the server the app is for (`data-rellm-host-mismatch="false"`): if the main server was switched in the
-  Accounts panel the bar's tabs would be the wrong server's, and an older web app says nothing, so in both cases the
-  page's own tabs stay. (This is the class every app build and stylesheet version has used, so they work in any pairing.)
-* The native Login/Profiles button presses the web app's own (hidden) accounts button. The **Accounts panel** then
-  comes up in the bottom-right, just above the button as if out of it (top-right corner rounded, the corner against the
-  button square, fading in and *up*). The web app tells the shell whether the panel is open and whether anyone is signed
-  in with `data-rellm-accounts-open` / `data-rellm-signed-in` on `.accounts-menu`; the shell asks a tab's page to close
-  its panel when you move to another tab. The button works with an older web app too: it falls back to the page's own accounts button and reads
-  its `is-open` / `has-avatars` classes for the state. The first launch of each app build (each local Xcode build too) clears the web views' HTTP
-  cache (the server serves its scripts for hours, so a page could otherwise still run the previous build's web app).
-* The shell tells each page where its bar is -- `--rellm-native-bottom`, `--rellm-native-panel-bottom`,
-  `--rellm-native-panel-right` on `<html>`, in px -- so the page leaves room under its last line, the panel lines up
-  with the button, and the surfaces docked to the bottom of the screen (the audio player, the Markdown / media panels, the Messages chat and Reply button, the floating video,
-  the media viewer's toolbar) sit above the bar.
-* Preloaded tabs that aren't on screen tell their page so (`setActive(false)`, also dropping the keyboard the page
-  may hold): the page treats that like a hidden browser tab, so it lets go of its inbox stream after the usual
-  minute instead of every tab holding a connection.
+`NativeNavigationBar`: a floating Liquid Glass bar at the bottom: Home (the server's logo), then the server's tabs -- by
+default Events, Posts, People, About -- with its titles and emoji or uploaded icons, in a strip that scrolls sideways when
+there are more tabs than fit; and, fixed beside it, a **Login/Profiles** button (it reads "Profiles" once any account is
+connected) that opens the Accounts panel. The bar sits close to the bottom edge (`NavBarMetrics.bottomPadding`, following
+the screen's corner as the system's tab bar does). Pages are created when their tab is first shown and then kept, so
+switching tabs never loses your place; switching slides them left or right.
 
-A server running an older web app than the app expects just keeps its own top navigation as well.
+What each of the server's tabs shows:
 
-**Links**: the server's own hosts stay in the app; other sites open in Safari, and `mailto:`/`tel:`/`sms:` open the
-system's mail/phone/messages. Every other scheme (another app's deep link, `itms-apps:`, `data:`, `blob:`, `javascript:`)
-is dropped, since posts contain links written by ordinary users. A script's `window.open` (the web app's Mastodon/Bluesky
-sign-in) gets a sheet, so the sign-in can report back.
+| Tab | Page |
+|---|---|
+| Home | the server's name and description over its posts and events |
+| Posts | the merged feed + Countabilibar |
+| Events | month calendar / agenda + Countabilibar |
+| People | searchable list of a server's users; tapping one opens the profile |
+| About | the server's description (Markdown) |
+| a pinned post | that post |
+| a profile | that user's profile |
+| Market, Media, Video, Audio, Images | not in the app yet: says so and offers "Open in browser" (Safari, never an in-app web view) |
 
-**Downloads**: a download from the server's own site (the web app's media Download links -- `<a download>`, or a
-response served as an attachment, like `/media/<id>?download=true`) is saved to a temporary file and offered in the share
-sheet (Save to Files, AirDrop, another app, ...); the file is deleted when the sheet closes. One that finishes after the person has switched tabs is offered from the
-frontmost window, and one that finishes while the app is in the background waits until it is active again. Sheets open one at a time, in the order the downloads finished.
-`DownloadController`.
+`@mentions` (Rellm `@user@host`, Mastodon, Bluesky) and tapped names push the person's profile onto the tab's own stack
+(`ProfileRef` <-> a `rellm-profile:` URL that the tab's `openURL` handler recognizes); every other link opens in the
+browser. Link schemes are checked when content is parsed: only `http`, `https` and `mailto` ever become links.
+
+## Accounts
+
+`AccountService` (an actor in `RellmCore`; the app's `NativeSession`/`AccountsModel` wrap it) keeps the **account book**
+in the Keychain (`KeychainSecretStore`: after-first-unlock, this-device-only):
+
+* **Rellm**: username + password sign-in (and sign-up) per server, any number of servers (the app's own first). The refresh
+  token is stored; short-lived access tokens are minted from it, refreshed a minute before they expire, once per account at a
+  time. A server returning a renewed refresh token has it stored; only `AccessToken` failing `not_authorized` marks the
+  account as needing a password -- network errors never sign you out. Signing out also deletes the session on the server.
+* **Mastodon**: OAuth with PKCE through `ASWebAuthenticationSession` (the app registers itself on the instance, callback
+  `<bundle id>:/oauth/mastodon`). The app never sees the password. A refresh token, when the instance gives one, is used when a
+  call is rejected; otherwise the account asks to be connected again.
+* **Bluesky**: handle + **App Password** (never the account password). The handle's PDS is resolved from its DID document and
+  must be HTTPS and a public hostname before any credential is sent to it; `refreshSession` rotates the refresh token.
+
+Each account can be switched off without signing out; an account that needs attention says so in the panel.
+
+## Content
+
+Everything is turned into one model before it reaches a view (`RichBlock`/`RichInline`, `FeedPost`, `FeedEvent`): Rellm's
+Markdown (`MarkdownParser`, `gfm` + `breaks` like the web app), Mastodon's sanitized HTML (`HTMLContentParser`) and Bluesky's
+text with facets (byte ranges in UTF-8). Mastodon **custom emoji** are drawn inline in text (names, content warnings, bios);
+**user tags** on Rellm posts show as chips (pending ones dimmed; rejected ones hidden); content warnings and sensitive media
+hide behind a button; boosts, quoted posts, link cards and media are shown. Links and image URLs from other servers are
+only ever fetched over HTTPS, and a Rellm access token goes only to its own server's media URLs.
+
+**Feeds** (`FeedPager`, `FeedLoader`): each source is paged separately (Rellm pages of 200, Mastodon `max_id`/offset, Bluesky
+cursor). The merged list only shows posts that no source still holding more pages could precede (the web app's
+`PostsPage.Paging` "frontier"), so the list never reorders under your thumb; it grows by 25 as you scroll. Hiding a person
+on a Rellm server sends their ID as `excluded_author_user_ids` and refetches. Pull to refresh starts over.
+
+**Events** (`EventCalendar`): the month grid (whole weeks), multi-day events on every day they cover in *your* time zone, and
+an agenda; the zone is shown when an event's own differs.
 
 ## Layout
 
 ```
 Package.swift           SwiftPM package for the Foundation-only core, so it builds/tests anywhere (swift test)
-Sources/RellmCore/      protobuf + gRPC-Web decoding, branding model, color math, cache, link + download policy  (no UIKit)
-Sources/RellmApp/       the SwiftUI app: splash, glass navigation bar, web views, the page/shell bridge
+Sources/RellmCore/      protobuf + gRPC-Web, accounts, Mastodon/Bluesky clients, content parsers, feed/calendar models,
+                        branding, color math (no UIKit/SwiftUI). Protos/ is generated (scripts/generate-protos.sh).
+Sources/RellmApp/       the SwiftUI app: splash, glass navigation bar, Native/ (pages, Accounts panel, Keychain store)
 Tests/RellmCoreTests/   unit tests (incl. a ServerConfiguration encoded by real protoc from protos/)
 Brands/<brand>/         one white-label: brand.xcconfig, AppIcon.png; optional Logo.png, LaunchImage.png, AppIconMac.png
 Resources/              the Mac version's entitlements (App Sandbox)
 project.yml             XcodeGen spec; the .xcodeproj is generated, never committed
 scripts/generate.sh     validates a brand, writes Generated/ (assets, xcconfig) and runs XcodeGen
+scripts/generate-protos.sh   regenerates Sources/RellmCore/Protos from ../../protos (needs protoc at protos/PROTOC_VERSION)
 ```
 
 `Sources/RellmCore` is compiled into the app target directly, so app code doesn't `import RellmCore`; `Package.swift`
-exists for tests.
+exists for tests. Both depend on SwiftProtobuf (pinned to the version that generated `Protos/`). After editing anything under
+`protos/`, run `scripts/generate-protos.sh` and commit the result.
+
+
 
 ## Build and run
 
@@ -119,20 +138,20 @@ To sign locally, set `DEVELOPMENT_TEAM` in your brand's `brand.xcconfig` (or in 
 
 ## macOS
 
-The Mac version is **Mac Catalyst**: the same SwiftUI app and `WKWebView`s, built for macOS by choosing *My Mac (Mac
+The Mac version is **Mac Catalyst**: the same SwiftUI app, built for macOS by choosing *My Mac (Mac
 Catalyst)* as the run destination (or `-destination 'generic/platform=macOS,variant=Mac Catalyst'`). There is no
-separate Mac code to maintain -- the tab bar, branding, links and downloads all work as on the iPad -- and the Mac gets
+separate Mac code to maintain -- the tab bar, branding, accounts and pages all work as on the iPad -- and the Mac gets
 Liquid Glass on macOS 26 and later and the regular look on macOS 14-15.
 
 * **One App Store Connect app.** The Mac build keeps the iOS bundle ID (`DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER =
   NO`), so in App Store Connect you add the **macOS** platform to the same app record (*the app -> add macOS*): iOS and
   macOS builds then share one listing, and a purchase covers both. CI uploads both from `main` (below).
-* **Sandboxed.** The Mac app runs in the App Sandbox with only what the web app needs (`Resources/Rellm.macOS.entitlements`:
-  network, camera and microphone for recording posts, photos, and the files a person picks or saves to); it is signed
-  with the hardened runtime. Change a capability there and in the web app's needs together.
+* **Sandboxed.** The Mac app runs in the App Sandbox with only what it needs (`Resources/Rellm.macOS.entitlements`:
+  outgoing network connections); it is signed with the hardened runtime. Add a capability there when a feature needs one
+  (posting with photos will want the camera and photo-library entitlements back).
 * **Icons.** macOS draws app icons as they are, with a margin and rounded corners, so the Mac icons come from
   `AppIconMac.png` (`docs/branding`'s `icon-macos.png`), not the iOS icon. A Mac app has no launch screen.
-* **Window.** It never gets narrower than 420 pt; a wider window simply gives the web app a wider page.
+* **Window.** It never gets narrower than 420 pt; a wider window simply gives the pages more room.
 
 Catalyst reuses UIKit; if the Mac version ever needs to differ a lot (menu bar commands, multiple windows), a native
 macOS target sharing `Sources/RellmCore` would be the next step.
@@ -214,7 +233,14 @@ build is signed with the same cloud-managed distribution certificate (Xcode make
 
 ## Not (yet) supported
 
-* Push notifications (the web app's service-worker push doesn't exist in `WKWebView`; would need APNs support server-side).
+The native app reads and browses; it does **not yet**:
+
+* Compose or edit posts and events, reply, like, boost, follow, RSVP, or approve/reject user tags (the data model carries tags
+  and their moderation state; `UpdateTag` isn't called yet).
+* Show Messages, Starred posts, the Market, Media/Video/Audio/Images galleries, or Rellm group pages (those tabs show
+  "Open in browser").
+* Sign in to Rellm with an SMS/email code (password only) or handle two-factor challenges.
+* Receive push notifications, or hold an inbox stream open (`StreamInbox`).
 * Mac-specific polish: a menu bar with real commands, multiple windows, keyboard shortcuts for the tabs.
 * The server's "tab style" (icon-only / text-only / ...) -- the native tab bar always shows icon and title.
 * Per-subdomain Rellm sites need no special handling: set `BRAND_SERVER_HOST` to the subdomain's host.

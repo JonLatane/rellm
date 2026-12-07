@@ -1,0 +1,161 @@
+import SwiftUI
+
+/// Loads a `ProfileRef` and keeps its result for the page.
+@MainActor
+final class ProfileModel: ObservableObject {
+    enum State { case loading, loaded(ProfileSummary), failed(String) }
+    @Published private(set) var state: State = .loading
+    let ref: ProfileRef
+    private let session: NativeSession
+    private var started = false
+
+    init(session: NativeSession, ref: ProfileRef) {
+        self.session = session
+        self.ref = ref
+    }
+
+    func load(force: Bool = false) async {
+        if started && !force { return }
+        started = true
+        state = .loading
+        let loader = ProfileLoader(accounts: session.accounts, rpc: session.rpc, mainHost: session.mainHost)
+        do {
+            state = .loaded(try await loader.load(ref))
+        } catch let error as ProfileError {
+            state = .failed(error == .notFound ? "We couldn't find that person." : "That kind of profile isn't supported.")
+        } catch {
+            state = .failed(FeedFailure.message(for: error))
+        }
+        await session.reload()
+    }
+}
+
+/// A person: their header, with their posts and (on Rellm) their events beneath it -- the same feed and calendar views
+/// the tabs use, narrowed to them.
+struct ProfilePage: View {
+    let ref: ProfileRef
+    @EnvironmentObject private var session: NativeSession
+    @StateObject private var holder = Holder()
+    @Environment(\.barInset) private var barInset
+
+    var body: some View {
+        let model = holder.model(session: session, ref: ref)
+        ProfileBody(model: model)
+            .contentMargins(.bottom, barInset, for: .scrollContent)
+            .contentMargins(.bottom, barInset, for: .scrollIndicators)
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .task { await model.load() }
+    }
+
+    private var title: String {
+        switch ref {
+        case .rellm(let username, _), .mastodon(let username, _): return "@" + username
+        case .bluesky(let handle): return "@" + handle
+        }
+    }
+
+    @MainActor
+    final class Holder: ObservableObject {
+        private var created: ProfileModel?
+        func model(session: NativeSession, ref: ProfileRef) -> ProfileModel {
+            if let created, created.ref == ref { return created }
+            let model = ProfileModel(session: session, ref: ref)
+            created = model
+            return model
+        }
+    }
+}
+
+private struct ProfileBody: View {
+    @ObservedObject var model: ProfileModel
+
+    var body: some View {
+        switch model.state {
+        case .loading:
+            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .failed(let message):
+            ContentUnavailableView {
+                Label("Can't open profile", systemImage: "person.crop.circle.badge.exclamationmark")
+            } description: {
+                Text(message)
+            } actions: {
+                Button("Try Again") { Task { await model.load(force: true) } }
+            }
+        case .loaded(let summary):
+            ProfileLoaded(summary: summary)
+        }
+    }
+}
+
+/// What a page that embeds both feeds shows under its header.
+enum FeedSection: String, CaseIterable, Identifiable {
+    case posts = "Posts", events = "Events"
+    var id: String { rawValue }
+}
+
+/// What a loaded profile shows. Also the Home tab's body when the tab is a person (a server's custom "profile" tab).
+struct ProfileLoaded: View {
+    let summary: ProfileSummary
+    @EnvironmentObject private var session: NativeSession
+    @StateObject private var holder = Holder()
+    @State private var section: FeedSection = .posts
+    @Environment(\.appTheme) private var theme
+
+    var body: some View {
+        let models = holder.models(session: session, summary: summary)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                header
+                if summary.isRellm {
+                    Picker("Show", selection: $section) { ForEach(FeedSection.allCases) { Text($0.rawValue).tag($0) } }
+                        .pickerStyle(.segmented)
+                        .padding(.horizontal, 12)
+                }
+                switch section {
+                case .posts: PostsFeedContent(model: models.posts, showControls: false)
+                case .events: EventsContent(model: models.events, showControls: false)
+                }
+            }
+            .padding(.top, 8)
+        }
+        .refreshable {
+            if section == .posts { await models.posts.refresh() } else { await models.events.reload() }
+        }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 14) {
+                AvatarView(url: summary.author.avatarURL, name: summary.author.name, size: 72)
+                VStack(alignment: .leading, spacing: 2) {
+                    RichInlineText(Linkifier.apply(to: summary.author.name, style: [.bold], emoji: summary.author.emoji, detectMentions: false))
+                        .font(.title2)
+                    Text(summary.author.handle).foregroundStyle(.secondary)
+                }
+            }
+            if !summary.bio.isEmpty { RichBlocksView(blocks: summary.bio) }
+            if let url = summary.webURL {
+                Link(destination: url) { Label("Open in browser", systemImage: "safari") }.font(.subheadline)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
+        .padding(.horizontal, 12)
+    }
+
+    @MainActor
+    final class Holder: ObservableObject {
+        struct Models { let posts: PostsModel; let events: EventsModel }
+        private var created: Models?
+        func models(session: NativeSession, summary: ProfileSummary) -> Models {
+            if let created { return created }
+            let made = Models(
+                posts: PostsModel(session: session, filter: summary.filter),
+                events: EventsModel(session: session, filter: summary.filter))
+            created = made
+            return made
+        }
+    }
+}

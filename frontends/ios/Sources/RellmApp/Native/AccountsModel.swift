@@ -1,0 +1,182 @@
+import AuthenticationServices
+import SwiftUI
+import UIKit
+
+/// What the Accounts panel does: signing in, creating accounts, connecting Mastodon and Bluesky, and managing what is
+/// connected. Every operation reports a short, PII-free message on failure.
+@MainActor
+final class AccountsModel: ObservableObject {
+    @Published private(set) var isBusy = false
+    @Published var message: String?
+
+    private let session: NativeSession
+    private let clientName: String
+    private let presenter = WebAuthPresenter()
+
+    init(session: NativeSession, clientName: String) {
+        self.session = session
+        self.clientName = clientName
+    }
+
+    private func run(_ work: () async throws -> Void) async -> Bool {
+        isBusy = true
+        message = nil
+        defer { isBusy = false }
+        do {
+            try await work()
+            await session.reload()
+            return true
+        } catch is CancellationError {
+            return false
+        } catch {
+            message = Self.describe(error)
+            await session.reload()
+            return false
+        }
+    }
+
+    // MARK: Rellm
+
+    func signIn(host: String, username: String, password: String) async -> Bool {
+        await run {
+            guard ServerEndpoint(host) != nil else { throw AccountsFormError.badServer }
+            await session.accounts.addServer(host)
+            try await session.accounts.signIn(host: ServerEndpoint(host)?.host ?? host, username: username.trimmed, password: password)
+        }
+    }
+
+    func createAccount(host: String, username: String, password: String) async -> Bool {
+        await run {
+            guard ServerEndpoint(host) != nil else { throw AccountsFormError.badServer }
+            await session.accounts.addServer(host)
+            try await session.accounts.createAccount(host: ServerEndpoint(host)?.host ?? host, username: username.trimmed, password: password)
+        }
+    }
+
+    func signOut(_ account: RellmAccount) async {
+        _ = await run { await session.accounts.signOut(accountId: account.id) }
+    }
+
+    func remove(server host: String) async {
+        _ = await run {
+            await session.accounts.update { $0.extraServers.removeAll { $0 == host } }
+        }
+    }
+
+    // MARK: Mastodon
+
+    func connectMastodon(instance: String) async -> Bool {
+        await run {
+            let redirect = Self.redirectURI
+            let request = try await session.accounts.beginMastodon(
+                instance: instance, redirectURI: redirect, clientName: clientName, website: nil)
+            let callback = try await presenter.authenticate(url: request.authorizeURL, callbackScheme: Self.callbackScheme)
+            try await session.accounts.finishMastodon(request, callbackURL: callback)
+        }
+    }
+
+    func disconnect(_ account: MastodonAccount) async {
+        _ = await run { await session.accounts.disconnectMastodon(accountId: account.id) }
+    }
+
+    // MARK: Bluesky
+
+    func connectBluesky(handle: String, appPassword: String) async -> Bool {
+        await run { try await session.accounts.connectBluesky(handle: handle, appPassword: appPassword) }
+    }
+
+    // MARK: Any account
+
+    func setEnabled(_ enabled: Bool, id: String) async {
+        await session.accounts.setEnabled(enabled, accountId: id)
+        await session.reload()
+    }
+
+    func removeLocal(id: String) async {
+        await session.accounts.remove(accountId: id)
+        await session.reload()
+    }
+
+    // MARK: Messages
+
+    static var callbackScheme: String { Bundle.main.bundleIdentifier ?? "org.rellm.app" }
+    static var redirectURI: String { callbackScheme + ":/oauth/mastodon" }
+
+    /// A short message fit to show, never one that echoes what the person typed.
+    static func describe(_ error: Error) -> String {
+        if let error = error as? RPCError {
+            switch error.message ?? "" {
+            case "not_authorized", "invalid_credentials": return "That username or password isn't right."
+            case "too_many_attempts": return "Too many attempts. Try again in a few minutes."
+            case "username_taken", "username_already_exists": return "That username is taken."
+            case "invalid_username": return "That isn't a valid username."
+            case "weak_password", "password_too_short": return "Choose a longer password."
+            case "account_creation_disabled", "creating_accounts_disabled": return "This server isn't accepting new accounts."
+            default:
+                if error.code == RPCError.unauthenticated { return "That username or password isn't right." }
+                return "The server couldn't do that."
+            }
+        }
+        if let error = error as? AccountError {
+            switch error {
+            case .verificationRequired: return "This account needs a verification step the app doesn't support yet. Use the website to sign in once."
+            case .sessionEnded, .notSignedIn: return "Sign in again."
+            case .unknownAccount: return "That server isn't valid."
+            }
+        }
+        if let error = error as? MastodonError {
+            switch error {
+            case .invalidInstance: return "That isn't a valid Mastodon server."
+            case .unauthorized: return "Mastodon didn't approve the sign-in."
+            default: return "Couldn't reach that Mastodon server."
+            }
+        }
+        if let error = error as? BlueskyError {
+            switch error {
+            case .invalidHandle: return "That isn't a valid Bluesky handle."
+            case .invalidCredentials, .expiredToken: return "Bluesky didn't accept that handle and App Password."
+            case .unsafePDS: return "That account's server can't be used."
+            case .rateLimited: return "Bluesky says to slow down. Try again soon."
+            case .sessionEnded: return "Connect that account again."
+            default: return "Couldn't reach Bluesky."
+            }
+        }
+        if let error = error as? AccountsFormError {
+            switch error { case .badServer: return "That isn't a valid server address." }
+        }
+        if error is URLError { return "Can't reach the server. Check your connection." }
+        if let error = error as? ASWebAuthenticationSessionError, error.code == .canceledLogin { return "" }
+        return "Something went wrong."
+    }
+}
+
+enum AccountsFormError: Error { case badServer }
+
+private extension String {
+    var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+}
+
+/// Runs the system's sign-in sheet (Safari's cookies, so a Mastodon login there is reused) and returns where it ended up.
+@MainActor
+final class WebAuthPresenter: NSObject, ASWebAuthenticationPresentationContextProviding {
+    private var current: ASWebAuthenticationSession?
+
+    func authenticate(url: URL, callbackScheme: String) async throws -> URL {
+        try await withCheckedThrowingContinuation { continuation in
+            let session = ASWebAuthenticationSession(url: url, callbackURLScheme: callbackScheme) { callback, error in
+                if let callback { continuation.resume(returning: callback) } else { continuation.resume(throwing: error ?? CancellationError()) }
+            }
+            session.presentationContextProvider = self
+            session.prefersEphemeralWebBrowserSession = false
+            current = session
+            if !session.start() { continuation.resume(throwing: CancellationError()) }
+        }
+    }
+
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first { $0.isKeyWindow } ?? ASPresentationAnchor()
+    }
+}
