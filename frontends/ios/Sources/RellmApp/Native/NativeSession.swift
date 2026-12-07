@@ -70,7 +70,13 @@ final class NativeSession: ObservableObject {
         let problem = await accounts.storageProblem
         if problem != storageProblem { storageProblem = problem }
         // Signing in/out or disabling an account changes whose private media can be shown.
-        if accountsChanged { Task { [weak self] in await self?.refreshMediaAuthorization() } }
+        if accountsChanged {
+            // Whoever's token was in use stops being sent *now* (an account signed out, disabled, or swapped for another on
+            // the same server); the refresh that follows adds back the current accounts' tokens, which are already minted
+            // and so arrive without a network request.
+            if !mediaAuthorizer.tokens.isEmpty { mediaAuthorizer = MediaAuthorizer() }
+            Task { [weak self] in await self?.refreshMediaAuthorization() }
+        }
     }
 
     var mainHost: String { endpoint.host }
