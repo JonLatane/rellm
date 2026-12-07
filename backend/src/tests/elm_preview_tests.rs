@@ -140,3 +140,26 @@ fn origins_are_https_except_for_local_development() {
     assert_eq!(origin_for_host("localhost", Some(8000)), "http://localhost:8000");
     assert_eq!(origin_for_host("127.0.0.1", None), "http://127.0.0.1");
 }
+
+/// A rendered page is `no-cache` with an `ETag` of its exact content (the link preview included), and a browser that
+/// already has it gets a bodiless `304` -- so a deploy shows on the next load, and a CDN can't stretch a `max-age`.
+#[test]
+fn a_rendered_page_revalidates_and_answers_304() {
+    use rocket::http::Header;
+
+    let client = Client::tracked(rocket::build().mount("/", routes![hostile, plain, marker])).expect("valid rocket instance");
+    let first = client.get("/plain").dispatch();
+    assert_eq!(first.status(), Status::Ok);
+    assert_eq!(first.headers().get_one("Cache-Control"), Some("no-cache"));
+    let etag = first.headers().get_one("ETag").expect("an ETag").to_string();
+    assert!(first.into_string().is_some_and(|body| !body.is_empty()));
+
+    let again = client.get("/plain").header(Header::new("If-None-Match", etag.clone())).dispatch();
+    assert_eq!(again.status(), Status::NotModified);
+    assert_eq!(again.headers().get_one("Cache-Control"), Some("no-cache"));
+    assert!(again.into_string().unwrap_or_default().is_empty());
+
+    // A different page (another preview) has another ETag, so it is never answered with the first one's `304`.
+    let other = client.get("/marker").header(Header::new("If-None-Match", etag)).dispatch();
+    assert_eq!(other.status(), Status::Ok);
+}
