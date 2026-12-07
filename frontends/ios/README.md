@@ -12,7 +12,8 @@ codebase builds the Rellm app, or an app for any single Rellm server under that 
 * **One app, iPhone, iPad and Mac.** The Mac version is the same target built as Mac Catalyst
   ([below](#macos)), under the same bundle ID, so it's one app (and one purchase) in App Store Connect.
 
-Requires Xcode 26 (the iOS 26 SDK) to build with Liquid Glass; the deployment target is iOS 17 (macOS 14 for the Mac).
+CI builds with Xcode 27 (the iOS and macOS 27 SDKs). Liquid Glass needs at least Xcode 26 (the iOS 26 SDK); the deployment
+target is still iOS 17 (macOS 14 for the Mac), so the app runs on older systems than it is built with.
 
 ## What comes from where
 
@@ -115,7 +116,7 @@ To sign locally, set `DEVELOPMENT_TEAM` in your brand's `brand.xcconfig` (or in 
 The Mac version is **Mac Catalyst**: the same SwiftUI app and `WKWebView`s, built for macOS by choosing *My Mac (Mac
 Catalyst)* as the run destination (or `-destination 'generic/platform=macOS,variant=Mac Catalyst'`). There is no
 separate Mac code to maintain -- the tab bar, branding, links and downloads all work as on the iPad -- and the Mac gets
-Liquid Glass on macOS 26 and the regular look on macOS 14-15.
+Liquid Glass on macOS 26 and later and the regular look on macOS 14-15.
 
 * **One App Store Connect app.** The Mac build keeps the iOS bundle ID (`DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER =
   NO`), so in App Store Connect you add the **macOS** platform to the same app record (*the app -> add macOS*): iOS and
@@ -176,7 +177,7 @@ raster) -- the app asks for the server's `large` converted size and shows the bu
 `.github/workflows/ios.yml` (only runs when `frontends/ios/**` or `docs/branding/**` changes):
 
 * **Test core (Linux)** -- `swift test` in a `swift:6.2` container.
-* **Build `<brand>`** (macOS, Xcode 26) -- generates the project, runs the tests, builds unsigned for the iOS
+* **Build `<brand>`** (the `xcode-27` runner image: macOS 27, Xcode 27) -- generates the project, runs the tests, builds unsigned for the iOS
   Simulator and for the Mac (Catalyst). Needs no secrets; runs on PRs.
 * **TestFlight `<brand>`** -- on pushes to `main` and manual runs (`Actions -> iOS -> Run workflow`, optionally one
   brand): archives for iOS and for the Mac, signs automatically, uploads both to TestFlight. **Skips itself with a

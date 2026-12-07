@@ -83,20 +83,20 @@ jobs:
   build:
     name: Build ${{ matrix.brand }}
     needs: brands
-    runs-on: macos-26
+    runs-on: xcode-27
     strategy:
       fail-fast: false
       matrix:
         include: ${{ fromJson(needs.brands.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v7
-      # Liquid Glass needs the iOS 26 SDK (Xcode 26): select the newest 26.x the runner image ships. (No third-party
-      # action: this job holds signing credentials.)
-      - name: Select Xcode 26
+      # The iOS / macOS 27 SDK (Xcode 27, on the `xcode-27` runner image): select the newest 27.x the image ships. (No
+      # third-party action: this job holds signing credentials.)
+      - name: Select Xcode 27
         run: |
-          xcode="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1)"
+          xcode="$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -n 1)"
           if [ -z "$xcode" ]; then
-            echo "::error::No Xcode 26 on this runner image"
+            echo "::error::No Xcode 27 on this runner image"
             ls -d /Applications/Xcode*.app
             exit 1
           fi
@@ -142,7 +142,7 @@ jobs:
     name: TestFlight ${{ matrix.brand }}
     needs: [brands, test_core, build]
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -169,11 +169,11 @@ jobs:
 
       - uses: actions/checkout@v7
         if: steps.credentials.outputs.ready == 'true'
-      - name: Select Xcode 26
+      - name: Select Xcode 27
         if: steps.credentials.outputs.ready == 'true'
         run: |
-          xcode="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1)"
-          [ -n "$xcode" ] || { echo "::error::No Xcode 26 on this runner image"; exit 1; }
+          xcode="$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -n 1)"
+          [ -n "$xcode" ] || { echo "::error::No Xcode 27 on this runner image"; exit 1; }
           sudo xcode-select -s "$xcode"
           xcodebuild -version
       - name: Install XcodeGen
