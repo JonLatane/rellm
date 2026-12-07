@@ -17,6 +17,8 @@ struct ServerEndpoint: Equatable, Sendable {
         }
         if text.contains("@") { return nil }
         guard !text.isEmpty, Self.isPlausibleHost(text) else { return nil }
+        // `rellm.org:443` and `rellm.org` are one server: keep one spelling, so accounts, feeds and media agree on it.
+        if text.hasSuffix(":443") { text = String(text.dropLast(4)) }
         self.host = text
     }
 

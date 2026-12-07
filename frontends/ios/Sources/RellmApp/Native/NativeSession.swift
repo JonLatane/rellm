@@ -21,6 +21,8 @@ final class NativeSession: ObservableObject {
     /// Bumped whenever the account list changes, so a refresh that started before the change can't publish its (now
     /// possibly signed-out account's) tokens afterwards.
     private var mediaEpoch = 0
+    /// Which account each published token (by server key) was minted for.
+    private var mediaTokenAccounts: [String: String] = [:]
     /// The Accounts panel (the floating sheet over the page) is open.
     @Published var accountsOpen = false
 
@@ -55,17 +57,49 @@ final class NativeSession: ObservableObject {
         }
     }
 
-    /// Reads (minting if needed) the access token of each server's active account, for `MediaAuthorizer`.
+    /// Reads (minting if needed) the access token of each server's active account, for `MediaAuthorizer`. Servers are asked
+    /// at the same time and each token is published as it arrives, so a slow or unreachable server holds up only itself.
     func refreshMediaAuthorization() async {
         let epoch = mediaEpoch
-        var tokens: [String: String] = [:]
         let latest = await accounts.book
-        for account in latest.rellm where account.enabled && !account.needsPassword && tokens[MediaAuthorizer.key(host: account.host)] == nil {
-            if let token = try? await accounts.accessToken(for: account.id) { tokens[MediaAuthorizer.key(host: account.host)] = token }
+        guard epoch == mediaEpoch else { return }
+        pruneMediaTokens(for: latest)
+        var wanted: [(key: String, accountId: String)] = []
+        var seen = Set<String>()
+        for host in latest.rellm.map(\.host) {
+            let key = MediaAuthorizer.key(host: host)
+            if seen.insert(key).inserted, let active = latest.activeRellmAccount(on: host) { wanted.append((key, active.id)) }
         }
-        guard epoch == mediaEpoch else { return }  // accounts changed meanwhile; the refresh that change started is the one that counts
-        let next = MediaAuthorizer(tokens: tokens)
-        if next != mediaAuthorizer { mediaAuthorizer = next }
+        let accounts = self.accounts
+        await withTaskGroup(of: (String, String, String)?.self) { group in
+            for item in wanted {
+                group.addTask {
+                    guard let token = try? await accounts.accessToken(for: item.accountId) else { return nil }
+                    return (item.key, item.accountId, token)
+                }
+            }
+            for await result in group {
+                // The accounts changed while this was in flight: what that change started is what counts.
+                guard let (key, accountId, token) = result, epoch == mediaEpoch else { continue }
+                var tokens = mediaAuthorizer.tokens
+                tokens[key] = token
+                mediaTokenAccounts[key] = accountId
+                if tokens != mediaAuthorizer.tokens { mediaAuthorizer = MediaAuthorizer(tokens: tokens) }
+            }
+        }
+    }
+
+    /// Stops sending a token the moment the account it belongs to is no longer a server's active one (signed out, disabled,
+    /// swapped for another on the same server). Tokens of untouched servers stay.
+    private func pruneMediaTokens(for book: AccountBook) {
+        var active: [String: String] = [:]
+        for account in book.rellm {
+            let key = MediaAuthorizer.key(host: account.host)
+            if active[key] == nil, let current = book.activeRellmAccount(on: account.host) { active[key] = current.id }
+        }
+        let kept = mediaAuthorizer.tokens.filter { active[$0.key] != nil && mediaTokenAccounts[$0.key] == active[$0.key] }
+        mediaTokenAccounts = mediaTokenAccounts.filter { kept[$0.key] != nil }
+        if kept.count != mediaAuthorizer.tokens.count { mediaAuthorizer = MediaAuthorizer(tokens: kept) }
     }
 
     func reload() async {
@@ -76,11 +110,8 @@ final class NativeSession: ObservableObject {
         if problem != storageProblem { storageProblem = problem }
         // Signing in/out or disabling an account changes whose private media can be shown.
         if accountsChanged {
-            // Whoever's token was in use stops being sent *now* (an account signed out, disabled, or swapped for another on
-            // the same server); the refresh that follows adds back the current accounts' tokens, which are already minted
-            // and so arrive without a network request.
             mediaEpoch += 1
-            if !mediaAuthorizer.tokens.isEmpty { mediaAuthorizer = MediaAuthorizer() }
+            pruneMediaTokens(for: latest)  // a signed-out account's token stops being sent *now*
             Task { [weak self] in await self?.refreshMediaAuthorization() }
         }
     }

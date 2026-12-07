@@ -9,6 +9,12 @@ final class ServerEndpointTests: XCTestCase {
         XCTAssertEqual(ServerEndpoint("localhost:8443")?.host, "localhost:8443")
     }
 
+    func testTheDefaultHttpsPortIsDroppedSoOneServerHasOneSpelling() {
+        XCTAssertEqual(ServerEndpoint("rellm.org:443")?.host, "rellm.org")
+        XCTAssertEqual(ServerEndpoint("https://Rellm.org:443/about")?.host, "rellm.org")
+        XCTAssertEqual(ServerEndpoint("rellm.org:8443")?.host, "rellm.org:8443")
+    }
+
     func testRejectsNonsense() {
         for bad in ["", "   ", "https://", "user@rellm.org", "https://user:pw@rellm.org", "rellm .org", "a..b",
             ".rellm.org", "rellm.org.", "rellm.org:notaport", "rellm.org:99999", "a:1:2", "exa_mple.com", "☃.example"]
