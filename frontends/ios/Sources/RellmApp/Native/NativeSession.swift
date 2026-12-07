@@ -18,6 +18,9 @@ final class NativeSession: ObservableObject {
     /// Tokens for private media, kept fresh while the app is in use (`refreshMediaAuthorization`).
     @Published private(set) var mediaAuthorizer = MediaAuthorizer()
     private var mediaTask: Task<Void, Never>?
+    /// Bumped whenever the account list changes, so a refresh that started before the change can't publish its (now
+    /// possibly signed-out account's) tokens afterwards.
+    private var mediaEpoch = 0
     /// The Accounts panel (the floating sheet over the page) is open.
     @Published var accountsOpen = false
 
@@ -54,11 +57,13 @@ final class NativeSession: ObservableObject {
 
     /// Reads (minting if needed) the access token of each server's active account, for `MediaAuthorizer`.
     func refreshMediaAuthorization() async {
+        let epoch = mediaEpoch
         var tokens: [String: String] = [:]
         let latest = await accounts.book
         for account in latest.rellm where account.enabled && !account.needsPassword && tokens[MediaAuthorizer.key(host: account.host)] == nil {
             if let token = try? await accounts.accessToken(for: account.id) { tokens[MediaAuthorizer.key(host: account.host)] = token }
         }
+        guard epoch == mediaEpoch else { return }  // accounts changed meanwhile; the refresh that change started is the one that counts
         let next = MediaAuthorizer(tokens: tokens)
         if next != mediaAuthorizer { mediaAuthorizer = next }
     }
@@ -74,6 +79,7 @@ final class NativeSession: ObservableObject {
             // Whoever's token was in use stops being sent *now* (an account signed out, disabled, or swapped for another on
             // the same server); the refresh that follows adds back the current accounts' tokens, which are already minted
             // and so arrive without a network request.
+            mediaEpoch += 1
             if !mediaAuthorizer.tokens.isEmpty { mediaAuthorizer = MediaAuthorizer() }
             Task { [weak self] in await self?.refreshMediaAuthorization() }
         }
