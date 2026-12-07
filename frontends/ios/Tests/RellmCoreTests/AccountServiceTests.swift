@@ -113,6 +113,22 @@ final class AccountServiceTests: XCTestCase {
         XCTAssertTrue(problem)
     }
 
+    func testFeedContextTracksWhoIsInUseButNotTokens() {
+        var book = AccountBook()
+        book.rellm = [RellmAccount(host: "a.example", userId: "1", username: "u", refreshToken: "r1", accessToken: "x")]
+        let before = book.feedContext
+        book.rellm[0].refreshToken = "r2"
+        book.rellm[0].accessToken = "y"
+        XCTAssertEqual(book.feedContext, before, "a token refresh is not a reason to reload feeds")
+        book.rellm[0].enabled = false
+        XCTAssertNotEqual(book.feedContext, before)
+        book.rellm[0].enabled = true
+        book.rellm[0].needsPassword = true
+        XCTAssertNotEqual(book.feedContext, before)
+        book.extraServers = ["b.example"]
+        XCTAssertTrue(book.feedContext.contains("server:b.example"))
+    }
+
     func testSignInStoresTheAccountAndSendsCredentialsAndDeviceName() async throws {
         let fake = FakeRellm()
         let expiry = Date().addingTimeInterval(900)

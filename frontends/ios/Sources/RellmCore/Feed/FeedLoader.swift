@@ -86,13 +86,23 @@ struct FeedLoader: Sendable {
         case .popular: request.listing = .recentlyPopularPosts
         case .following: request.listing = .followingPosts
         }
-        let page = Int(cursor ?? "0") ?? 0
+        // The cursor is the next page number, plus -- for Popular, whose ranking moves with the clock -- the moment the
+        // first page was asked at ("2@1767800000"), sent as `published_or_created_before` so the pages stay one ranking.
+        let parts = (cursor ?? "0").split(separator: "@", maxSplits: 1).map(String.init)
+        let page = Int(parts.first ?? "0") ?? 0
+        var pin: Date?
+        if mode == .popular {
+            pin = parts.count > 1 ? Double(parts[1]).map { Date(timeIntervalSince1970: $0) } : nil
+            pin = pin ?? Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))  // whole seconds: the cursor keeps them
+            request.publishedOrCreatedBefore = pin
+        }
         request.page = page
         request.excludedAuthorUserIds = excluded
         request.searchText = search
         if let filter, filter.rellmHost == source.host { request.authorUserId = filter.rellmUserId }
         let result = try await RellmDataSource(endpoint: endpoint, rpc: rpc, accounts: accounts).posts(request)
-        return Page(posts: result.posts, next: result.hasMore ? String(page + 1) : nil)
+        let next = pin.map { "\(page + 1)@\(Int($0.timeIntervalSince1970))" } ?? String(page + 1)
+        return Page(posts: result.posts, next: result.hasMore ? next : nil)
     }
 
     private func mastodonPage(_ source: FeedSource, _ mode: FeedMode, _ cursor: String?, _ filter: FeedAuthorFilter?) async throws -> Page {

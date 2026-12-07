@@ -87,14 +87,24 @@ final class RellmFeedTests: XCTestCase {
         XCTAssertNil(items[2].previewURL, "no poster conversion yet")
     }
 
-    func testTheAccessTokenRidesOnMediaUrlsButNeverOnFederatedOnes() {
+    func testMediaUrlsCarryNoTokenAndTheAuthorizerAddsItOnlyForTheServersOwnMedia() {
         var raw = post()
         var external = media(id: "x1", type: "image/png")
         external.url = "https://files.mastodon.example/a.png"
         raw.media = [media(id: "i1", type: "image/png"), external]
-        let items = RellmAdapter(endpoint: endpoint, token: "tok/en+1").post(raw).media
-        XCTAssertEqual(items[0].url.absoluteString, "https://rellm.org/media/i1?size=large&authorization=tok%2Fen%2B1")
-        XCTAssertEqual(items[1].url.absoluteString, "https://files.mastodon.example/a.png", "a foreign host must never see the Rellm token")
+        let items = RellmAdapter(endpoint: endpoint).post(raw).media
+        XCTAssertEqual(items[0].url.absoluteString, "https://rellm.org/media/i1?size=large", "a stored URL never holds a token")
+        let authorizer = MediaAuthorizer(tokens: ["rellm.org": "tok/en+1"])
+        XCTAssertEqual(authorizer.authorize(items[0].url).absoluteString, "https://rellm.org/media/i1?size=large&authorization=tok%2Fen%2B1")
+        XCTAssertEqual(authorizer.authorize(items[1].url).absoluteString, "https://files.mastodon.example/a.png", "a foreign host must never see the Rellm token")
+        XCTAssertEqual(
+            authorizer.authorize(URL(string: "https://rellm.org/user/1")!).absoluteString, "https://rellm.org/user/1", "only /media/ URLs are authorized")
+        let plain = URL(string: "https://rellm.org/media/m1")!
+        XCTAssertEqual(authorizer.authorize(plain).absoluteString, "https://rellm.org/media/m1?authorization=tok%2Fen%2B1")
+        let already = URL(string: "https://rellm.org/media/m1?authorization=x")!
+        XCTAssertEqual(authorizer.authorize(already), already, "an existing token is left alone")
+        XCTAssertEqual(MediaAuthorizer().authorize(plain), plain, "no token known: unchanged")
+        XCTAssertEqual(authorizer.authorize(URL(string: "https://other.example/media/m1")!).absoluteString, "https://other.example/media/m1")
     }
 
     func testAnUnsafeExternalMediaUrlIsIgnored() {
@@ -205,6 +215,36 @@ final class RellmDataSourceTests: XCTestCase {
         let request = try Rellm_GetPostsRequest(serializedBytes: call.body)
         XCTAssertEqual(request.listingType, .recentlyPopularPosts)
         XCTAssertEqual(request.page, 2)
+    }
+
+    func testPopularPagingPinsTheRankingToTheMomentTheFirstPageWasAsked() async throws {
+        let fake = FakeRellm()
+        let rpc = RellmRPC(transport: fake)
+        let accounts = AccountService(store: InMemorySecretStore(), rpc: rpc)
+        fake.on("GetPosts") { _ in
+            var response = Rellm_GetPostsResponse()
+            response.posts = (0..<RellmDataSource.pageSize).map { index in
+                var post = Rellm_Post()
+                post.id = "p\(index)"
+                return post
+            }
+            return response
+        }
+        let loader = FeedLoader(accounts: accounts, rpc: rpc, mainHost: "rellm.org")
+        let source = FeedSource(kind: .rellm, host: "rellm.org")
+        let first = try await loader.page(source: source, mode: .popular, cursor: nil)
+        let cursor = try XCTUnwrap(first.next)
+        XCTAssertTrue(cursor.hasPrefix("1@"), cursor)
+        _ = try await loader.page(source: source, mode: .popular, cursor: cursor)
+        let requests = try fake.calls("GetPosts").map { try Rellm_GetPostsRequest(serializedBytes: $0.body) }
+        XCTAssertEqual(requests[1].page, 1)
+        XCTAssertTrue(requests[0].hasPublishedOrCreatedBefore)
+        XCTAssertEqual(requests[1].publishedOrCreatedBefore, requests[0].publishedOrCreatedBefore, "later pages use the first page's moment")
+
+        let recent = try await loader.page(source: source, mode: .recent, cursor: nil)
+        XCTAssertEqual(recent.next, "1", "recent paging needs no pin")
+        let last = try Rellm_GetPostsRequest(serializedBytes: fake.calls("GetPosts").last!.body)
+        XCTAssertFalse(last.hasPublishedOrCreatedBefore)
     }
 
     func testAFullPageMeansThereIsMore() async throws {

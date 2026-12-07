@@ -16,11 +16,9 @@ struct RellmDataSource: Sendable {
     /// The signed-in account used for this server, if any.
     func activeAccount() async -> RellmAccount? { await accounts.book.activeRellmAccount(on: endpoint.host) }
 
-    /// The adapter for this server with the signed-in account's token (so private media loads).
+    /// The adapter for this server. (It carries no token: private media is authorized when drawn, `MediaAuthorizer`.)
     func adapter() async -> RellmAdapter {
-        var token: String?
-        if let account = await activeAccount() { token = try? await accounts.accessToken(for: account.id) }
-        return RellmAdapter(endpoint: endpoint, token: token)
+        RellmAdapter(endpoint: endpoint)
     }
 
     private func call<Request: SwiftProtobuf.Message, Response: SwiftProtobuf.Message>(_ method: String, _ request: Request) async throws -> Response {
@@ -44,6 +42,8 @@ struct RellmDataSource: Sendable {
         var authorUserId: String?
         var excludedAuthorUserIds: [String] = []
         var searchText: String?
+        /// Only posts published or created before this time: pins a popularity ranking (it moves with the clock) while paging.
+        var publishedOrCreatedBefore: Date?
     }
 
     struct PostsResult: Sendable {
@@ -58,6 +58,7 @@ struct RellmDataSource: Sendable {
         request.page = UInt32(options.page)
         if let author = options.authorUserId { request.authorUserID = author }
         request.excludedAuthorUserIds = options.excludedAuthorUserIds
+        if let before = options.publishedOrCreatedBefore { request.publishedOrCreatedBefore = .init(date: before) }
         if let text = options.searchText, !text.isEmpty {
             request.searchText = text
             if options.listing == .allAccessiblePosts { request.listingType = .textSearch }

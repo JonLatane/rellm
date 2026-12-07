@@ -62,6 +62,13 @@ What each of the server's tabs shows:
 | a profile | that user's profile |
 | Market, Media, Video, Audio, Images | not in the app yet: says so and offers "Open in browser" (Safari, never an in-app web view) |
 
+**Known limitation:** accounts signed in to the *old* (web-view) app live in that web view's storage, which a native
+app can't read, so after updating you sign in to each account again (the Accounts panel opens on first launch for that).
+
+Private media: models hold plain media URLs; the signed-in account's access token is added only when an image is drawn
+(`MediaAuthorizer`, kept fresh by the session), so it never outlives itself in a stored model or leaks into a link
+that is opened in Safari (a private image opened there asks you to sign in).
+
 `@mentions` (Rellm `@user@host`, Mastodon, Bluesky) and tapped names push the person's profile onto the tab's own stack
 (`ProfileRef` <-> a `rellm-profile:` URL that the tab's `openURL` handler recognizes); every other link opens in the
 browser. Link schemes are checked when content is parsed: only `http`, `https` and `mailto` ever become links.

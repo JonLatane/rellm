@@ -45,6 +45,10 @@ private struct AccountsPanelContent: View {
             .padding(.bottom, 8)
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    if session.storageProblem {
+                        Label("This device's secure storage isn't working, so accounts may be signed out when the app closes.", systemImage: "lock.trianglebadge.exclamationmark")
+                            .font(.footnote).foregroundStyle(.orange)
+                    }
                     rellmSection
                     mastodonSection
                     blueskySection

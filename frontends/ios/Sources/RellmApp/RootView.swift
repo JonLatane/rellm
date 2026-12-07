@@ -12,7 +12,7 @@ struct RootView: View {
         let theme = AppTheme(branding: model.branding, dark: dark)
         ZStack {
             if model.phase == .ready {
-                MainTabs(palette: palette, dark: dark)
+                MediaAuthorization(session: model.session) { MainTabs(palette: palette, dark: dark) }
                     .environmentObject(model.session)
                     .environment(\.appTheme, theme)
                     .transition(.opacity)
@@ -171,7 +171,7 @@ private struct TabPage: View {
         case .page(_)?:
             UnavailablePage(title: item.title, path: item.path)
         case .post(let id)?: PostTabPage(postId: id)
-        case .profile?: ProfilePage(ref: .rellm(username: item.path, host: nil))
+        case .profile?: ProfilePage(ref: .rellm(username: item.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")), host: nil))
         }
     }
 }

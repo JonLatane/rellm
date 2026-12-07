@@ -237,7 +237,7 @@ private struct MediaTile: View {
     }
 
     private func picture(_ url: URL) -> some View {
-        AsyncImage(url: url) { phase in
+        MediaImage(url: url) { phase in
             switch phase {
             case .success(let image):
                 image.resizable().scaledToFill()

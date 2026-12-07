@@ -26,7 +26,9 @@ final class EmojiStore: ObservableObject {
         guard url.scheme == "https",
             let (data, response) = try? await URLSession.shared.data(from: url),
             (response as? HTTPURLResponse)?.statusCode == 200, data.count < 1_000_000,
-            let image = UIImage(data: data), image.size.height > 0
+            let image = UIImage(data: data), image.size.height > 0, image.size.width > 0,
+            // Custom emoji are small. A huge or absurdly shaped image would cost memory and break the line it sits in.
+            image.size.width <= 1024, image.size.height <= 1024, image.size.width / image.size.height <= 6
         else {
             failed.insert(url)
             return
@@ -36,6 +38,32 @@ final class EmojiStore: ObservableObject {
         images[url] = UIGraphicsImageRenderer(size: size).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
         revision += 1
     }
+}
+
+private struct MediaAuthorizerKey: EnvironmentKey { static let defaultValue = MediaAuthorizer() }
+
+extension EnvironmentValues {
+    /// Adds the signed-in account's token to the server's own media URLs as they are drawn.
+    var mediaAuthorizer: MediaAuthorizer {
+        get { self[MediaAuthorizerKey.self] }
+        set { self[MediaAuthorizerKey.self] = newValue }
+    }
+}
+
+/// Puts the session's current media tokens into the environment for everything below (so `MediaImage` can use them).
+struct MediaAuthorization<Content: View>: View {
+    @ObservedObject var session: NativeSession
+    @ViewBuilder var content: () -> Content
+    var body: some View { content().environment(\.mediaAuthorizer, session.mediaAuthorizer) }
+}
+
+/// `AsyncImage` for a model's (token-less) media URL: the token private media needs is added here, at draw time.
+struct MediaImage<Content: View>: View {
+    let url: URL
+    @ViewBuilder var content: (AsyncImagePhase) -> Content
+    @Environment(\.mediaAuthorizer) private var authorizer
+
+    var body: some View { AsyncImage(url: authorizer.authorize(url), content: content) }
 }
 
 /// An avatar: the image in a circle, or the first letter of the name until (or if) it loads.
@@ -48,7 +76,7 @@ struct AvatarView: View {
     var body: some View {
         Group {
             if let url {
-                AsyncImage(url: url) { phase in
+                MediaImage(url: url) { phase in
                     switch phase {
                     case .success(let image): image.resizable().scaledToFill()
                     default: placeholder

@@ -67,6 +67,15 @@ struct AccountBook: Codable, Equatable, Sendable {
     var mastodon: [MastodonAccount] = []
     var bluesky: [BlueskyAccount] = []
 
+    /// What decides which feeds are loaded and as whom: who is signed in, and whether each is in use. Tokens aren't part
+    /// of it (a refresh isn't a reason to reload), but disabling an account or ending its session is.
+    var feedContext: [String] {
+        extraServers.map { "server:\($0)" }
+            + rellm.map { "\($0.id):\($0.enabled):\($0.needsPassword)" }
+            + mastodon.map { "\($0.id):\($0.enabled):\($0.needsReauth)" }
+            + bluesky.map { "\($0.id):\($0.enabled):\($0.needsReauth)" }
+    }
+
     var isEmpty: Bool { rellm.isEmpty && mastodon.isEmpty && bluesky.isEmpty }
 
     func rellmAccounts(on host: String) -> [RellmAccount] { rellm.filter { $0.host == host } }

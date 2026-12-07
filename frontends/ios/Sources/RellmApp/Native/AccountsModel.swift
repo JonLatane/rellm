@@ -40,16 +40,19 @@ final class AccountsModel: ObservableObject {
     func signIn(host: String, username: String, password: String) async -> Bool {
         await run {
             guard ServerEndpoint(host) != nil else { throw AccountsFormError.badServer }
+            let server = ServerEndpoint(host)?.host ?? host
+            try await session.accounts.signIn(host: server, username: username.trimmed, password: password)
+            // Only a server that took the login is worth remembering (a typo shouldn't leave a dead one in the list).
             await session.accounts.addServer(host)
-            try await session.accounts.signIn(host: ServerEndpoint(host)?.host ?? host, username: username.trimmed, password: password)
         }
     }
 
     func createAccount(host: String, username: String, password: String) async -> Bool {
         await run {
             guard ServerEndpoint(host) != nil else { throw AccountsFormError.badServer }
+            let server = ServerEndpoint(host)?.host ?? host
+            try await session.accounts.createAccount(host: server, username: username.trimmed, password: password)
             await session.accounts.addServer(host)
-            try await session.accounts.createAccount(host: ServerEndpoint(host)?.host ?? host, username: username.trimmed, password: password)
         }
     }
 

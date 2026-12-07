@@ -56,7 +56,7 @@ struct PostsPage: View {
         .contentMargins(.bottom, barInset, for: .scrollContent)
         .contentMargins(.bottom, barInset, for: .scrollIndicators)
         .refreshable { await model.refresh() }
-        .onChange(of: session.book.rellm.map(\.id) + session.book.mastodon.map(\.id) + session.book.bluesky.map(\.id)) { _, _ in
+        .onChange(of: session.book.feedContext) { _, _ in
             model.reload()
         }
     }

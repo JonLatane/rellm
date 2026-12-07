@@ -2,11 +2,10 @@ import Foundation
 import SwiftProtobuf
 
 /// Turns Rellm protobuf messages into the app's source-neutral models. `endpoint` is the server the messages came from
-/// (media and permalinks are relative to it); `token` is the viewer's access token, appended to media URLs so media
-/// that isn't public still loads (`?authorization=`, exactly as the web app does).
+/// (media and permalinks are relative to it). Media URLs are plain: the token private media needs is added when an
+/// image is drawn (`MediaAuthorizer`), so it never outlives itself inside a stored model.
 struct RellmAdapter: Sendable {
     let endpoint: ServerEndpoint
-    var token: String?
 
     var source: FeedSource { FeedSource(kind: .rellm, host: endpoint.host) }
     private var markdown: MarkdownParser { MarkdownParser(base: endpoint.origin) }
@@ -18,14 +17,9 @@ struct RellmAdapter: Sendable {
         if media.hasURL, let url = LinkSafety.safeURL(media.url).flatMap(URL.init(string:)) { return url }
         var parts: [String] = []
         if let size { parts.append("size=\(size)") }
-        if let token, !token.isEmpty { parts.append("authorization=\(Self.queryEncode(token))") }
         guard var url = endpoint.mediaURL(id: media.id) else { return nil }
         if !parts.isEmpty { url = URL(string: url.absoluteString + "?" + parts.joined(separator: "&")) ?? url }
         return url
-    }
-
-    private static func queryEncode(_ value: String) -> String {
-        value.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-._~"))) ?? value
     }
 
     func feedMedia(_ media: Rellm_MediaReference) -> FeedMedia? {

@@ -30,7 +30,7 @@ struct HomePage: View {
         .refreshable {
             if section == .posts { await models.posts.refresh() } else { await models.events.reload() }
         }
-        .onChange(of: session.book.rellm.map(\.id) + session.book.mastodon.map(\.id) + session.book.bluesky.map(\.id)) { _, _ in
+        .onChange(of: session.book.feedContext) { _, _ in
             models.posts.reload()
             Task { await models.events.reload() }
         }
@@ -112,18 +112,24 @@ struct PostTabPage: View {
             switch state {
             case .loading: ProgressView().padding(40)
             case .failed:
-                ContentUnavailableView("Couldn't load this page", systemImage: "doc.text")
+                ContentUnavailableView {
+                    Label("Couldn't load this page", systemImage: "doc.text")
+                } actions: {
+                    Button("Try Again") { Task { await load() } }
+                }
             case .loaded(let post): PostCard(post: post).padding(12)
             }
         }
         .contentMargins(.bottom, barInset, for: .scrollContent)
-        .task {
-            guard case .loading = state else { return }
-            do {
-                if let post = try await session.dataSource(host: nil)?.post(id: postId) { state = .loaded(post) } else { state = .failed }
-            } catch { state = .failed }
-            await session.reload()
-        }
+        .task { await load() }
+    }
+
+    private func load() async {
+        state = .loading
+        do {
+            if let post = try await session.dataSource(host: nil)?.post(id: postId) { state = .loaded(post) } else { state = .failed }
+        } catch { state = .failed }
+        await session.reload()
     }
 }
 

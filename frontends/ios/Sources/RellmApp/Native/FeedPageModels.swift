@@ -51,6 +51,8 @@ final class PostsModel: ObservableObject {
 
     func reload() {
         started = true
+        // "Following" needs an account; if the last one went away, fall back rather than show an empty list for good.
+        if mode == .following && !followingAvailable { mode = .recent }
         generation += 1
         task?.cancel()
         let sources = FeedLoader.sources(book: session.book, mainHost: session.mainHost, mode: mode, filter: filter)
@@ -150,13 +152,13 @@ final class PostsModel: ObservableObject {
         case .failure(let error):
             if error is CancellationError { pager.fail(source, message: "Cancelled") } else { pager.fail(source, message: FeedFailure.message(for: error)) }
         }
-        bar.register(pager.sorted(), sources: sources)
+        bar.register(pager.everything(), sources: sources)
         recompute()
     }
 
     private func recompute() {
         shown = bar.filtered(pager.safe())
-        chips = bar.counts(for: pager.sorted(), sources: sources)
+        chips = bar.counts(for: pager.everything(), sources: sources)
     }
 
     // MARK: Countabilibar
@@ -206,6 +208,9 @@ final class EventsModel: ObservableObject {
     private let session: NativeSession
     private let filter: FeedAuthorFilter?
     private var loaded: [FeedSource: [FeedEvent]] = [:]
+    /// The window the loaded events were asked for: servers may send more (an event that merely touches it), and the
+    /// page only shows what overlaps what is on screen.
+    private var loadedRange: Range<Date>?
     private var generation = 0
 
     init(session: NativeSession, filter: FeedAuthorFilter? = nil, calendar: EventCalendar = EventCalendar(), now: Date = Date()) {
@@ -216,7 +221,10 @@ final class EventsModel: ObservableObject {
     }
 
     var weeks: [[CalendarDay]] { calendar.weeks(of: month, events: events, now: Date()) }
-    var agenda: [(day: Date, events: [FeedEvent])] { calendar.agenda(events.filter { $0.endsAt >= Date() || calendar.calendar.isDateInToday($0.startsAt) }) }
+    var agenda: [(day: Date, events: [FeedEvent])] {
+        let now = Date()
+        return calendar.agenda(events.filter { $0.endsAt >= now || calendar.calendar.isDateInToday($0.startsAt) }, from: now)
+    }
     var sources: [FeedSource] {
         if let filter { return filter.rellmHost.map { [FeedSource(kind: .rellm, host: $0)] } ?? [] }
         return session.rellmServers.map { FeedSource(kind: .rellm, host: $0) }
@@ -239,10 +247,14 @@ final class EventsModel: ObservableObject {
         let gen = generation
         isLoading = true
         failedHosts = []
-        loaded = [:]
         // The calendar shows the month's grid; the agenda shows what's coming.
         let range = layout == .calendar ? calendar.gridRange(for: month) : (Date().addingTimeInterval(-86_400))..<(Date().addingTimeInterval(86_400 * 120))
+        loadedRange = range
         let sources = self.sources.filter { bar.shouldFetch($0) }
+        // A hidden server isn't fetched, but what it already sent stays (so its count in the Countabilibar doesn't vanish
+        // and turning it back on is instant); only what is being refetched is dropped.
+        for source in sources { loaded[source] = nil }
+        loaded = loaded.filter { self.sources.contains($0.key) }
         let session = self.session
         let filter = self.filter
         let bar = self.bar
@@ -296,7 +308,11 @@ final class EventsModel: ObservableObject {
     }
 
     func recompute() {
-        let all = sources.flatMap { loaded[$0] ?? [] }
+        let range = loadedRange
+        let all = sources.flatMap { loaded[$0] ?? [] }.filter { event in
+            guard let range else { return true }
+            return event.endsAt > range.lowerBound && event.startsAt < range.upperBound
+        }
         bar.register(all, sources: sources)
         events = bar.filtered(all)
         chips = bar.counts(for: all, sources: sources)
@@ -317,14 +333,22 @@ final class UsersModel: ObservableObject {
     private let session: NativeSession
     private var page = 0
     private var generation = 0
+    /// What the loaded pages were asked with. Later pages must use the same, even if the field has changed since.
+    private var activeSearch = ""
+    private var activeListing: Rellm_UserListingType = .everyone
+    private var activeHost: String
 
     init(session: NativeSession) {
         self.session = session
         self.host = session.mainHost
+        self.activeHost = session.mainHost
     }
 
     func reload() async {
         generation += 1
+        activeSearch = search
+        activeListing = listing
+        activeHost = host
         page = 0
         users = []
         hasMore = false
@@ -337,13 +361,13 @@ final class UsersModel: ObservableObject {
     }
 
     private func loadPage() async {
-        guard let data = session.dataSource(host: host) else { return }
+        guard let data = session.dataSource(host: activeHost) else { return }
         let gen = generation
         isLoading = true
         failed = false
         defer { if gen == generation { isLoading = false } }
         do {
-            let result = try await data.users(listing: listing, search: search, page: page)
+            let result = try await data.users(listing: activeListing, search: activeSearch, page: page)
             guard gen == generation else { return }
             let known = Set(users.map(\.id))
             users += result.users.filter { !known.contains($0.id) }

@@ -180,7 +180,7 @@ struct EventsPage: View {
         .contentMargins(.bottom, barInset, for: .scrollContent)
         .contentMargins(.bottom, barInset, for: .scrollIndicators)
         .refreshable { await model.reload() }
-        .onChange(of: session.book.rellm.map(\.id)) { _, _ in Task { await model.reload() } }
+        .onChange(of: session.book.feedContext) { _, _ in Task { await model.reload() } }
     }
 
     @MainActor

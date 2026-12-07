@@ -13,6 +13,11 @@ final class NativeSession: ObservableObject {
     /// A snapshot of the accounts: refreshed after anything that can change them (`reload()`).
     @Published private(set) var book = AccountBook()
     @Published private(set) var isLoaded = false
+    /// Secure storage couldn't be read or written, so what is signed in may not survive a relaunch.
+    @Published private(set) var storageProblem = false
+    /// Tokens for private media, kept fresh while the app is in use (`refreshMediaAuthorization`).
+    @Published private(set) var mediaAuthorizer = MediaAuthorizer()
+    private var mediaTask: Task<Void, Never>?
     /// The Accounts panel (the floating sheet over the page) is open.
     @Published var accountsOpen = false
 
@@ -33,12 +38,37 @@ final class NativeSession: ObservableObject {
     func start() async {
         await accounts.load()
         book = await accounts.book
+        storageProblem = await accounts.storageProblem
         isLoaded = true
+        await refreshMediaAuthorization()
+        // Access tokens last 15 minutes and `accessToken(for:)` mints a new one only when the saved one is near its end.
+        mediaTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(240))
+                await self?.refreshMediaAuthorization()
+            }
+        }
+    }
+
+    /// Reads (minting if needed) the access token of each server's active account, for `MediaAuthorizer`.
+    func refreshMediaAuthorization() async {
+        var tokens: [String: String] = [:]
+        let latest = await accounts.book
+        for account in latest.rellm where account.enabled && !account.needsPassword && tokens[account.host.lowercased()] == nil {
+            if let token = try? await accounts.accessToken(for: account.id) { tokens[account.host.lowercased()] = token }
+        }
+        let next = MediaAuthorizer(tokens: tokens)
+        if next != mediaAuthorizer { mediaAuthorizer = next }
     }
 
     func reload() async {
         let latest = await accounts.book
+        let accountsChanged = latest.feedContext != book.feedContext
         if latest != book { book = latest }
+        let problem = await accounts.storageProblem
+        if problem != storageProblem { storageProblem = problem }
+        // Signing in/out or disabling an account changes whose private media can be shown.
+        if accountsChanged { await refreshMediaAuthorization() }
     }
 
     var mainHost: String { endpoint.host }
