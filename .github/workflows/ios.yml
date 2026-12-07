@@ -200,6 +200,45 @@ jobs:
           chmod 600 "$key_path"
           echo "ASC_KEY_PATH=$key_path" >> "$GITHUB_ENV"
 
+      # Archives are signed with an Apple Development certificate, and a fresh runner has none: with only the API key,
+      # Xcode creates a *new* one on every run until the team hits Apple's limit ("Choose a certificate to revoke.
+      # Your account has reached the maximum number of certificates") and the archive fails. So keep one development
+      # certificate (with its private key) as a secret and put it in a throwaway keychain; Xcode finds and reuses it.
+      # Optional: without the secrets this step does nothing, and the old behaviour (a new certificate per run) stays.
+      - name: Import the development signing certificate
+        id: signing_cert
+        if: steps.credentials.outputs.ready == 'true'
+        env:
+          CERT_P12: ${{ secrets.IOS_DEVELOPMENT_CERT_P12 }}
+          CERT_PASSWORD: ${{ secrets.IOS_DEVELOPMENT_CERT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$CERT_P12" ]; then
+            echo "::notice title=No development certificate ($BRAND)::IOS_DEVELOPMENT_CERT_P12 is not set, so Xcode makes a new development certificate on every run and will eventually hit Apple's limit. See frontends/ios/README.md."
+            exit 0
+          fi
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          keychain_password="$(uuidgen)"
+          cert_path="$RUNNER_TEMP/development.p12"
+          printf '%s' "$CERT_P12" | base64 --decode > "$cert_path"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$cert_path" -k "$keychain" -P "$CERT_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+          rm -f "$cert_path"
+          # Lets codesign use the private key without a UI prompt (there is nobody to click it).
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" >/dev/null
+          # Put it in the search list ahead of the others so Xcode sees it.
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          echo "KEYCHAIN_PATH=$keychain" >> "$GITHUB_ENV"
+          valid="$(security find-identity -v -p codesigning "$keychain" | grep -c 'Apple Development' || true)"
+          echo "Valid Apple Development identities imported: $valid"
+          if [ "$valid" -lt 1 ]; then
+            echo "::error title=Development certificate unusable ($BRAND)::IOS_DEVELOPMENT_CERT_P12 imported no valid 'Apple Development' identity (expired, revoked, missing its private key, or the wrong certificate type). See frontends/ios/README.md."
+            exit 1
+          fi
+
       - name: Archive (iOS)
         if: steps.credentials.outputs.ready == 'true'
         working-directory: frontends/ios
@@ -301,6 +340,8 @@ jobs:
             echo "::warning title=macOS upload failed ($BRAND)::The iOS build was uploaded, but the Mac build was not. If this brand's App Store Connect app has no macOS platform yet, add it (the app's page -> add macOS, same bundle ID). See frontends/ios/README.md."
           fi
 
-      - name: Remove the API key
+      - name: Remove the API key and certificate
         if: always() && steps.credentials.outputs.ready == 'true'
-        run: rm -f "$ASC_KEY_PATH"
+        run: |
+          rm -f "$ASC_KEY_PATH" "$RUNNER_TEMP/development.p12"
+          if [ -n "${KEYCHAIN_PATH:-}" ]; then security delete-keychain "$KEYCHAIN_PATH" || true; fi
