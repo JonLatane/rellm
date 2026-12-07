@@ -192,7 +192,10 @@ enum NativeShell {
                   signedIn: flag('data-rellm-signed-in', 'has-avatars')
                 };
                 root.classList.toggle('rellm-native-nav', !!toggle());
-                root.classList.toggle('rellm-native-mismatch', flag('data-rellm-host-mismatch', ''));
+                // The bar's tabs replace the page's own only when the page says -- explicitly -- that it is showing the
+                // server the app is for. An older web app says nothing, and keeps its tabs.
+                var mismatch = menu().getAttribute('data-rellm-host-mismatch');
+                root.classList.toggle('rellm-native-hosts-match', mismatch === 'false');
                 var json = JSON.stringify(state);
                 if (json === last) { return; }
                 last = json;
@@ -228,8 +231,17 @@ enum NativeShell {
 enum WebCache {
     private static let buildKey = "webCacheBuild"
 
+    /// The build number alone isn't enough: a local Xcode build keeps number 1. The executable's modification time
+    /// changes with every build.
+    private static var buildStamp: String {
+        let number = (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String) ?? "0"
+        let modified = Bundle.main.executableURL
+            .flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date }
+        return "\(number)@\(Int(modified?.timeIntervalSince1970 ?? 0))"
+    }
+
     static func purgeIfAppUpdated() async {
-        let build = (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String) ?? "0"
+        let build = buildStamp
         guard UserDefaults.standard.string(forKey: buildKey) != build else { return }
         await WKWebsiteDataStore.default().removeData(
             ofTypes: [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache], modifiedSince: .distantPast)

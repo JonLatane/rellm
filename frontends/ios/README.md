@@ -51,17 +51,18 @@ the first switch to a tab doesn't wait for it, and switching slides the pages le
   has an Accounts button for the native one to press (`[data-rellm-accounts-toggle]`, else `.accounts-menu-toggle`,
   which every version of the web app has), so an older app build that has no bar of its own, or a page that hasn't
   rendered yet, keeps its navigation.
-* With that class the web app hides its own top navigation -- the Home link, the tabs and its Login button (only the
-  button: the "wrong server" warning beside it stays) -- and keeps the rest: the Starred, Messages and New Post
-  buttons, the breadcrumbs and the Countabilibar. If the page is showing another server's navigation than the one the
-  app is built for (the main server was switched in the Accounts panel, `data-rellm-host-mismatch`,
-  `html.rellm-native-mismatch`), the bar's tabs would be the wrong server's, so the page's own Home link and tabs stay.
+* With that class the web app hides its own Login button (only the button: the "wrong server" warning beside it stays)
+  and keeps the rest of its top navigation: the Starred, Messages and New Post buttons, the breadcrumbs and the
+  Countabilibar. Its Home link and tabs are hidden
+  only when the page says explicitly that it is showing the server the app is for (`data-rellm-host-mismatch="false"`,
+  `html.rellm-native-hosts-match`): if the main server was switched in the Accounts panel the bar's tabs would be the
+  wrong server's, and an older web app says nothing, so in both cases the page's own tabs stay.
 * The native Login/Profiles button presses the web app's own (hidden) accounts button. The **Accounts panel** then
   comes up in the bottom-right, just above the button as if out of it (top-right corner rounded, the corner against the
   button square, fading in and *up*). The web app tells the shell whether the panel is open and whether anyone is signed
   in with `data-rellm-accounts-open` / `data-rellm-signed-in` on `.accounts-menu`; the shell asks a tab's page to close
   its panel when you move to another tab. The button works with an older web app too: it falls back to the page's own accounts button and reads
-  its `is-open` / `has-avatars` classes for the state. The first launch of each app build clears the web views' HTTP
+  its `is-open` / `has-avatars` classes for the state. The first launch of each app build (each local Xcode build too) clears the web views' HTTP
   cache (the server serves its scripts for hours, so a page could otherwise still run the previous build's web app).
 * The shell tells each page where its bar is -- `--rellm-native-bottom`, `--rellm-native-panel-bottom`,
   `--rellm-native-panel-right` on `<html>`, in px -- so the page leaves room under its last line, the panel lines up

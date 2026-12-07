@@ -34,13 +34,14 @@ html.rellm-native-nav {
   --rellm-native-panel-right: 12px;
 }
 
-/* Home and the tabs are the native bar's -- unless the page is showing another server's navigation than the one the
-   app was built for (`rellm-native-mismatch`: the main server was switched in the Accounts panel), in which case the
-   bar's tabs are the wrong server's and the page's own stay. */
-html.rellm-native-nav:not(.rellm-native-mismatch) .nav-links > .nav-link,
-html.rellm-native-nav:not(.rellm-native-mismatch) .nav-link-home,
-html.rellm-native-nav:not(.rellm-native-mismatch) .nav-tabs,
-html.rellm-native-nav:not(.rellm-native-mismatch) .nav-links-scroll > a.nav-link {
+/* Home and the tabs are the native bar's -- but only when the page says, explicitly, that it is showing the server the
+   app is for (`rellm-native-hosts-match`, from `data-rellm-host-mismatch="false"`). If the main server was switched
+   in the Accounts panel the bar's tabs are the wrong server's, and an older web app doesn't say at all: in both
+   cases the page's own tabs stay. */
+html.rellm-native-nav.rellm-native-hosts-match .nav-links > .nav-link,
+html.rellm-native-nav.rellm-native-hosts-match .nav-link-home,
+html.rellm-native-nav.rellm-native-hosts-match .nav-tabs,
+html.rellm-native-nav.rellm-native-hosts-match .nav-links-scroll > a.nav-link {
   display: none !important;
 }
 
