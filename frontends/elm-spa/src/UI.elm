@@ -908,6 +908,17 @@ accountsMenu shared currentRoute =
                 "true"
             )
 
+        -- The web app is showing another server's navigation than the one it is served from (the main server was
+        -- switched in the panel), so the native bar's tabs -- the serving server's -- would not match: the app then
+        -- leaves the web app's own tabs in place.
+        , attribute "data-rellm-host-mismatch"
+            (if hostMismatch shared then
+                "true"
+
+             else
+                "false"
+            )
+
         -- Stops both the toggle and everything in the dropdown it wraps
         -- (`accountsPanel`, below) from also bubbling up into `headerNav`'s
         -- own tap-anywhere `Shared.ScrollToTop`.

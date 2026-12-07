@@ -8,7 +8,8 @@
 //   JS -> Elm   inboxStreamEvent { key, generation, type: "open" }
 //                                { key, generation, type: "frame", data }    (one protobuf message, base64)
 //                                { key, generation, type: "end", status, reason }
-//   JS -> Elm   pageVisibilityChanged  true | false                          (so hidden tabs can drop their streams)
+//   JS -> Elm   pageVisibilityChanged  true | false                          (so hidden tabs can drop their streams;
+//                                                                              the native app's inactive tabs count as hidden)
 //
 // `status` on "end" is the gRPC status code (0 = the server ended the stream cleanly), or null when there is none
 // (a network failure, or an HTTP error that never reached gRPC; `reason` says which).
@@ -199,8 +200,22 @@
 
     // Elm needs to know when the tab is hidden for a while (to stop holding a connection per account open for
     // nobody) and when it comes back.
-    document.addEventListener('visibilitychange', function () {
-      app.ports.pageVisibilityChanged.send(document.visibilityState !== 'hidden');
-    });
+    //
+    // The native iOS/macOS app (frontends/ios) keeps every tab's page loaded side by side, so a page can be "hidden"
+    // without the document knowing: it says so through `window.rellmNative.inactive` and a `rellm-native-active`
+    // event. (Preloaded tabs must not each hold their own connection -- a user may have only a few.)
+    function visible() {
+      return document.visibilityState !== 'hidden' && !(window.rellmNative && window.rellmNative.inactive);
+    }
+    var lastVisible = true; // what Elm assumes at startup
+    function sendVisibility() {
+      var now = visible();
+      if (now === lastVisible) { return; }
+      lastVisible = now;
+      app.ports.pageVisibilityChanged.send(now);
+    }
+    document.addEventListener('visibilitychange', sendVisibility);
+    document.addEventListener('rellm-native-active', sendVisibility);
+    sendVisibility(); // a page that starts out hidden (a preloaded tab)
   };
 })();

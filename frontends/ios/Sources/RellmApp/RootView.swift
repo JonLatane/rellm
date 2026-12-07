@@ -44,21 +44,12 @@ private struct MainTabs: View {
     @State private var selection = "home"
 
     var body: some View {
-        GeometryReader { proxy in
-            let layout = NavBarMetrics.layout(safeBottom: proxy.safeAreaInsets.bottom)
-            ZStack(alignment: .bottom) {
-                pages(size: proxy.size, layout: layout)
-                NativeNavigationBar(
-                    items: model.tabItems, selection: $selection, palette: palette, dark: dark,
-                    shell: model.shell(for: selection)
-                )
-                .padding(.bottom, NavBarMetrics.bottomPadding(safeBottom: proxy.safeAreaInsets.bottom))
-            }
-            .frame(width: proxy.size.width, height: proxy.size.height)
+        // The container respects the safe area, so *it* knows the home indicator's height; what is drawn inside
+        // it doesn't (full-bleed: the pages scroll under the status bar and under the bar).
+        GeometryReader { container in
+            content(safeBottom: container.safeAreaInsets.bottom)
+                .ignoresSafeArea()
         }
-        // Full-bleed: the pages scroll under the status bar and under the bar. The page keeps clear of the bar
-        // itself, from the layout it is told (`NativeLayout`).
-        .ignoresSafeArea()
         .tint(palette.tint.color)
         .onChange(of: model.tabItems.map(\.id)) { _, ids in
             // The server changed its navigation and the selected tab is gone.
@@ -70,12 +61,29 @@ private struct MainTabs: View {
         }
     }
 
+    private func content(safeBottom: CGFloat) -> some View {
+        let layout = NavBarMetrics.layout(safeBottom: safeBottom)
+        return GeometryReader { proxy in
+            ZStack(alignment: .bottom) {
+                pages(size: proxy.size, layout: layout)
+                NativeNavigationBar(
+                    items: model.tabItems, selection: $selection, palette: palette, dark: dark,
+                    shell: model.shell(for: selection)
+                )
+                .padding(.bottom, NavBarMetrics.bottomPadding(safeBottom: safeBottom))
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+        }
+    }
+
     private func pages(size: CGSize, layout: NativeLayout) -> some View {
         let items = model.tabItems
         let selected = items.firstIndex { $0.id == selection } ?? 0
         return ZStack {
             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                TabPage(item: item, palette: palette, shell: model.shell(for: item.id), layout: layout)
+                TabPage(
+                    item: item, palette: palette, shell: model.shell(for: item.id), layout: layout,
+                    active: item.id == selection)
                     .frame(width: size.width, height: size.height)
                     .offset(x: CGFloat(index - selected) * size.width)
                     .allowsHitTesting(index == selected)
@@ -95,6 +103,7 @@ private struct TabPage: View {
     let palette: BrandPalette
     let shell: PageShell
     let layout: NativeLayout
+    let active: Bool
 
     @State private var loadState: WebLoadState = .loading
     @State private var reloadToken = 0
@@ -104,7 +113,7 @@ private struct TabPage: View {
             if let url = model.endpoint.url(path: item.path) {
                 SiteWebView(
                     url: url, policy: model.navigationPolicy, underPageColor: palette.primary.uiColor,
-                    reloadToken: reloadToken, shell: shell, layout: layout, loadState: $loadState
+                    reloadToken: reloadToken, shell: shell, layout: layout, active: active, loadState: $loadState
                 )
                 // Full-bleed: the page scrolls under the status bar and under the glass bar. The status bar's
                 // height reaches it as `env(safe-area-inset-top)`, which the web app already honors; the bar's

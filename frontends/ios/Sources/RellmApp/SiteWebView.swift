@@ -20,6 +20,8 @@ struct SiteWebView: UIViewRepresentable {
     let shell: PageShell
     /// Where the native navigation bar is (the page keeps clear of it).
     let layout: NativeLayout
+    /// This tab is the one on screen (the others are loaded but hidden).
+    let active: Bool
     @Binding var loadState: WebLoadState
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -29,8 +31,12 @@ struct SiteWebView: UIViewRepresentable {
         configuration.allowsInlineMediaPlayback = true
         configuration.applicationNameForUserAgent = AppConfiguration.userAgentSuffix
         let controller = WKUserContentController()
+        // A tab that starts out hidden (every one but the first, which are all loaded at launch) says so from its
+        // first line, so it never opens the connections only a visible page needs.
+        shell.setActive(active)
         controller.addUserScript(
-            WKUserScript(source: NativeShell.script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            WKUserScript(
+                source: NativeShell.script(active: active), injectionTime: .atDocumentStart, forMainFrameOnly: true))
         controller.add(ShellMessageHandler(shell: shell), name: NativeShell.messageName)
         configuration.userContentController = controller
 
@@ -61,6 +67,7 @@ struct SiteWebView: UIViewRepresentable {
         webView.scrollView.backgroundColor = underPageColor
         webView.underPageBackgroundColor = underPageColor
         shell.apply(layout)
+        shell.setActive(active)
         if coordinator.requestedURL != url {
             coordinator.load(url, in: webView)
         } else if coordinator.handledReloadToken != reloadToken {
@@ -138,8 +145,8 @@ struct SiteWebView: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-            // The new document needs the bar's layout again.
-            parent.shell.reapplyLayout()
+            // The new document needs the bar's layout (and whether it is the tab on screen) again.
+            parent.shell.reapplyDocumentState()
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

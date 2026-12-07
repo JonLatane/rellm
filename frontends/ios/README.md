@@ -43,18 +43,28 @@ the first switch to a tab doesn't wait for it, and switching slides the pages le
 **The shell and the web app** share a small contract, so the page needs no sniffing of the `User-Agent`
 (`NativeShell.swift`; the web app's side is `frontends/elm-spa/public/style/shared/native_app.css`):
 
-* The page gets `html.rellm-ios-app` and `window.rellmNative` (`{platform: 'ios', appVersion, toggleAccounts(),
-  closeAccounts()}`) at document start, and `RellmApp/<version>` in the `User-Agent`.
-* In the app the web app hides its own top navigation -- the Home link, the tabs and its Login button -- and keeps the
-  rest: the Starred, Messages and New Post buttons, the breadcrumbs and the Countabilibar.
+* The page gets `html.rellm-ios-app` (the platform) and `window.rellmNative` (`{platform: 'ios', appVersion,
+  inactive, toggleAccounts(), closeAccounts(), setActive(bool)}`) at document start, and `RellmApp/<version>` in the
+  `User-Agent`. The shell adds **`html.rellm-native-nav`** -- the class `native_app.css` keys on -- only while the page
+  has the Accounts button the native one presses (`[data-rellm-accounts-toggle]`), so an older web app, or an older
+  app build that has no bar of its own, keeps its navigation.
+* With that class the web app hides its own top navigation -- the Home link, the tabs and its Login button (only the
+  button: the "wrong server" warning beside it stays) -- and keeps the rest: the Starred, Messages and New Post
+  buttons, the breadcrumbs and the Countabilibar. If the page is showing another server's navigation than the one the
+  app is built for (the main server was switched in the Accounts panel, `data-rellm-host-mismatch`,
+  `html.rellm-native-mismatch`), the bar's tabs would be the wrong server's, so the page's own Home link and tabs stay.
 * The native Login/Profiles button presses the web app's own (hidden) accounts button. The **Accounts panel** then
   comes up in the bottom-right, just above the button as if out of it (top-right corner rounded, the corner against the
   button square, fading in and *up*). The web app tells the shell whether the panel is open and whether anyone is signed
-  in with `data-rellm-accounts-open` / `data-rellm-signed-in` on `.accounts-menu`; the shell closes a tab's panel when
-  you move to another tab.
+  in with `data-rellm-accounts-open` / `data-rellm-signed-in` on `.accounts-menu`; the shell asks a tab's page to close
+  its panel when you move to another tab. The button is only shown while the page has something to press.
 * The shell tells each page where its bar is -- `--rellm-native-bottom`, `--rellm-native-panel-bottom`,
-  `--rellm-native-panel-right` on `<html>`, in px -- so the page leaves room under its last line and the panel lines up
-  with the button.
+  `--rellm-native-panel-right` on `<html>`, in px -- so the page leaves room under its last line, the panel lines up
+  with the button, and the surfaces docked to the bottom of the screen (the audio player, the Markdown / media panels,
+  the media viewer's toolbar) sit above the bar.
+* Preloaded tabs that aren't on screen tell their page so (`setActive(false)`, also dropping the keyboard the page
+  may hold): the page treats that like a hidden browser tab, so it lets go of its inbox stream after the usual
+  minute instead of every tab holding a connection.
 
 A server running an older web app than the app expects just keeps its own top navigation as well.
 

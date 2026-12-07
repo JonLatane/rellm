@@ -29,13 +29,15 @@ struct NativeNavigationBar: View {
     let palette: BrandPalette
     let dark: Bool
     /// The selected tab's page: what its Accounts panel is doing, and the way to press its button.
-    let shell: PageShell
+    @ObservedObject var shell: PageShell
 
     var body: some View {
         GlassGroup(spacing: NavBarMetrics.gap) {
             HStack(spacing: NavBarMetrics.gap) {
                 TabStrip(items: items, selection: $selection, palette: palette, dark: dark)
-                AccountsButton(shell: shell, palette: palette)
+                if shell.supported {
+                    AccountsButton(shell: shell, palette: palette)
+                }
             }
         }
         .padding(.horizontal, NavBarMetrics.horizontalPadding)

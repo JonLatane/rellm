@@ -3,45 +3,55 @@
 
    - The top navigation is the app's job, not ours: the Home link, the tabs and the Login button are hidden (the
      native bar has Home, the server's tabs and a Login/Profiles button). Everything else in `.navbar` stays -- the
-     Starred / Messages / New Post buttons, the breadcrumbs and the Countabilibar.
+     Starred / Messages / New Post buttons, the breadcrumbs, the Countabilibar and the "wrong server" warning that
+     sits beside the Login button.
    - The Accounts panel opens from that native button, so it comes up in the bottom-right corner, just above the
      bar, as if coming out of the button: top-right corner rounded and bottom-right square (the corner touching the
      button), fading in and *up* instead of the web's fade in and down.
-   - The page leaves room at the bottom for the bar.
+   - The page leaves room at the bottom for the bar, and so do the fixed bottom surfaces (the audio player and
+     the Markdown / media panels): they are raised above it, since the bar floats over the page.
 
    The app tells the page where its bar is with custom properties on <html> (all in px, set from Swift whenever
    the layout changes; the fallbacks are a typical iPhone bar):
      --rellm-native-bottom        the bar's whole height from the bottom of the screen
      --rellm-native-panel-bottom  where the Accounts panel's bottom edge goes (the top of the Login/Profiles button)
      --rellm-native-panel-right   where its right edge goes (the button's right edge)
-   and reads `data-rellm-accounts-open` / `data-rellm-signed-in` on `.accounts-menu` (UI.accountsMenu) to show
-   the button's state, and presses `[data-rellm-accounts-toggle]` to open and close the panel.
+   and reads `data-rellm-accounts-open` / `data-rellm-signed-in` / `data-rellm-host-mismatch` on `.accounts-menu`
+   (UI.accountsMenu) to show the button's state (and to know when the bar's tabs aren't the page's), and presses `[data-rellm-accounts-toggle]` to open and close
+   the panel.
 
    `!important` where a server's custom CSS or a navigation template (Standard Side Navigation, ...) might otherwise
    put these back. */
 
-html.rellm-ios-app {
+html.rellm-native-nav {
   --rellm-native-bottom: 96px;
   --rellm-native-panel-bottom: 96px;
   --rellm-native-panel-right: 12px;
 }
 
-html.rellm-ios-app .nav-links > .nav-link,
-html.rellm-ios-app .nav-link-home,
-html.rellm-ios-app .nav-tabs,
-html.rellm-ios-app .nav-links-scroll > a.nav-link,
-html.rellm-ios-app .accounts-menu-row {
+/* Home and the tabs are the native bar's -- unless the page is showing another server's navigation than the one the
+   app was built for (`rellm-native-mismatch`: the main server was switched in the Accounts panel), in which case the
+   bar's tabs are the wrong server's and the page's own stay. */
+html.rellm-native-nav:not(.rellm-native-mismatch) .nav-links > .nav-link,
+html.rellm-native-nav:not(.rellm-native-mismatch) .nav-link-home,
+html.rellm-native-nav:not(.rellm-native-mismatch) .nav-tabs,
+html.rellm-native-nav:not(.rellm-native-mismatch) .nav-links-scroll > a.nav-link {
+  display: none !important;
+}
+
+/* The Login button is the native bar's, always (only the button: the "wrong server" warning beside it stays). */
+html.rellm-native-nav .accounts-menu-toggle[data-rellm-accounts-toggle] {
   display: none !important;
 }
 
 /* Room for the bar under the last of the page. */
-html.rellm-ios-app body {
+html.rellm-native-nav body {
   padding-bottom: calc(var(--rellm-native-bottom) + 0.75rem);
 }
 
 /* The Accounts panel, bottom-right above the bar. `fixed` (not `absolute` against the hidden nav): the panel sits
    in `.navbar`'s stacking context, which is above the page and `.shared-backdrop`, as it is on the web. */
-html.rellm-ios-app .accounts-panel {
+html.rellm-native-nav .accounts-panel {
   position: fixed !important;
   top: auto !important;
   left: auto !important;
@@ -54,6 +64,39 @@ html.rellm-ios-app .accounts-panel {
 }
 
 /* Fade in and up: closed, it sits a little *below* its place (the web's panel is a little above and comes down). */
-html.rellm-ios-app .accounts-panel.is-closed {
+html.rellm-native-nav .accounts-panel.is-closed {
   transform: translateY(12px);
+}
+
+/* Fixed surfaces that dock to the bottom of the screen would sit *under* the bar (it floats over the page, so there
+   is no safe-area inset to push them up). Raise them by the bar's height instead. */
+
+/* The now-playing bar. (The bar already clears the home indicator, so its own safe-area padding goes.) */
+html.rellm-native-nav .audio-player-panel {
+  bottom: var(--rellm-native-bottom);
+  padding-bottom: 0;
+  height: 4.5rem;
+}
+
+html.rellm-native-nav .audio-player-panel.is-expanded {
+  height: min(60dvh, calc(100dvh - var(--rellm-native-bottom) - env(safe-area-inset-top) - 1rem));
+}
+
+/* Sheets that rise from the bottom: stop above the bar, and fit what is left. */
+html.rellm-native-nav .markdown-panel.nav-panel,
+html.rellm-native-nav .media-generator-panel.nav-panel,
+html.rellm-native-nav .my-media-panel.nav-panel {
+  bottom: var(--rellm-native-bottom);
+  height: min(75vh, calc(100vh - var(--rellm-native-bottom) - env(safe-area-inset-top) - 1rem));
+  max-height: calc(100vh - var(--rellm-native-bottom) - env(safe-area-inset-top) - 1rem);
+}
+
+/* The fullscreen media viewer reaches the bottom edge, where the bar floats: keep its toolbar (and, with the audio
+   player docked above the bar, the viewer itself) clear of it. */
+html.rellm-native-nav .media-viewer-panel.nav-panel:not(.has-audio-player) .media-viewer-panel-toolbar {
+  padding-bottom: calc(0.75rem + var(--rellm-native-bottom));
+}
+
+html.rellm-native-nav .media-viewer-panel.nav-panel.has-audio-player {
+  bottom: calc(4.5rem + var(--rellm-native-bottom));
 }
