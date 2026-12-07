@@ -237,7 +237,7 @@ enum WebCache {
         let number = (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String) ?? "0"
         let modified = Bundle.main.executableURL
             .flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date }
-        return "\(number)@\(Int(modified?.timeIntervalSince1970 ?? 0))"
+        return "\(number)@\(Int((modified?.timeIntervalSince1970 ?? 0) * 1000))"
     }
 
     static func purgeIfAppUpdated() async {
