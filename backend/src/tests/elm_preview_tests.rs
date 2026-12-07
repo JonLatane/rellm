@@ -152,11 +152,14 @@ fn a_rendered_page_revalidates_and_answers_304() {
     assert_eq!(first.status(), Status::Ok);
     assert_eq!(first.headers().get_one("Cache-Control"), Some("no-cache"));
     let etag = first.headers().get_one("ETag").expect("an ETag").to_string();
+    assert!(etag.starts_with("W/\""), "weak: the body is re-encoded by the compression fairing");
+    assert_eq!(first.headers().get_one("Vary"), Some("Accept-Encoding"));
     assert!(first.into_string().is_some_and(|body| !body.is_empty()));
 
     let again = client.get("/plain").header(Header::new("If-None-Match", etag.clone())).dispatch();
     assert_eq!(again.status(), Status::NotModified);
     assert_eq!(again.headers().get_one("Cache-Control"), Some("no-cache"));
+    assert_eq!(again.headers().get_one("Vary"), Some("Accept-Encoding"));
     assert!(again.into_string().unwrap_or_default().is_empty());
 
     // A different page (another preview) has another ETag, so it is never answered with the first one's `304`.

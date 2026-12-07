@@ -6,7 +6,7 @@ use rocket::{
     Request, Response,
 };
 use rocket_cache_response::CacheResponse;
-use std::io::Cursor;
+use std::{io::Cursor, time::{Duration, Instant}};
 
 use super::spa_cache;
 
@@ -23,11 +23,16 @@ impl<'r> Responder<'r, 'static> for RellmResponder {
         let etag = spa_cache::content_etag(self.inner.as_bytes());
         // The `Cache-Control` is the `CacheResponse` around this (the callers set it).
         if spa_cache::not_modified(request, &etag) {
-            return Response::build().status(Status::NotModified).raw_header("ETag", etag).ok();
+            return Response::build()
+                .status(Status::NotModified)
+                .raw_header("ETag", etag)
+                .raw_header("Vary", "Accept-Encoding")
+                .ok();
         }
         Response::build()
             .header(self.content_type)
             .raw_header("ETag", etag)
+            .raw_header("Vary", "Accept-Encoding")
             .sized_body(self.inner.len(), Cursor::new(self.inner))
             .ok()
     }
@@ -76,13 +81,23 @@ fn non_blank(value: Option<&str>) -> Option<String> {
     value.map(str::trim).filter(|v| !v.is_empty()).map(str::to_string)
 }
 
-// `index.html` is read from disk once (the server's own copy, else the monorepo checkout's, for local dev) and kept.
+// `index.html` is read from disk (the server's own copy, else the monorepo checkout's, for local dev) and kept for a few
+// seconds, not for the life of the process: the shell names its stylesheets and scripts by content hash
+// (`spa_cache::version_asset_urls`), and the files can be replaced under a running server (the Linux updater does), so
+// the references have to follow them. (A request that still names the old version gets the new bytes, never stored.)
+const INDEX_TEMPLATE_TTL: Duration = Duration::from_secs(10);
+
 lazy_static! {
-    static ref INDEX_TEMPLATE: RwLock<Option<String>> = RwLock::new(None);
+    static ref INDEX_TEMPLATE: RwLock<Option<(Instant, String)>> = RwLock::new(None);
 }
 
 async fn index_template() -> Option<RellmResponder> {
-    let cached = INDEX_TEMPLATE.read().await.clone();
+    let cached = INDEX_TEMPLATE
+        .read()
+        .await
+        .as_ref()
+        .filter(|(loaded, _)| loaded.elapsed() < INDEX_TEMPLATE_TTL)
+        .map(|(_, body)| body.clone());
     let body = match cached {
         Some(body) => body,
         None => {
@@ -91,7 +106,7 @@ async fn index_template() -> Option<RellmResponder> {
                 .ok()?;
             // Its stylesheets and scripts get `?v=<content hash>` URLs, which `spa_cache` serves cached for a year.
             let body = spa_cache::version_asset_urls(&body).await;
-            *INDEX_TEMPLATE.write().await = Some(body.clone());
+            *INDEX_TEMPLATE.write().await = Some((Instant::now(), body.clone()));
             body
         }
     };

@@ -13,15 +13,19 @@
 //!   ([`version_asset_urls`]). When the version in the URL is the file's current one -- and the file is the deployed
 //!   copy, not a dev checkout's -- the file is `public, max-age=31536000, immutable`: it can't change under that
 //!   URL, and a new deploy's shell names a new one. A request whose version is *not* the current one (a stale page,
-//!   or a made-up number) is answered with the current file but `no-cache`, so it can't plant the wrong bytes under
-//!   a year-long cache entry.
+//!   or a made-up number) is answered with the current file but `no-store`, so it can't plant the wrong bytes under
+//!   a year-long cache entry (or any entry) -- mid-rollout, a request can reach a replica that has another build.
+//!
+//! A file's bytes, `ETag` and version always come from one read (`Snapshot`), so a file replaced in place -- the Linux
+//! updater does -- is never served under another content's validator or version. `ETag`s are *weak*: the compression
+//! fairing re-encodes the body (brotli, gzip, identity) without touching headers, so no single strong tag could be
+//! right for all of them (and the `Vary: Accept-Encoding` every response here carries says the encoding matters).
 
-use std::{collections::HashMap, path::{Path, PathBuf}, sync::Mutex, time::SystemTime};
+use std::{collections::HashMap, io::Cursor, path::{Path, PathBuf}, sync::{Arc, Mutex}, time::SystemTime};
 
 use ring::digest::{digest, SHA256};
 use rocket::{
-    fs::NamedFile,
-    http::Status,
+    http::{ContentType, Status},
     response::{self, Responder},
     Request, Response,
 };
@@ -32,14 +36,18 @@ use crate::logic::if_none_match_matches;
 pub const REVALIDATE: &str = "no-cache";
 /// `Cache-Control` for a file at a URL that names its exact content.
 pub const IMMUTABLE: &str = "public, max-age=31536000, immutable";
+/// `Cache-Control` for a file requested at a version it doesn't have: the right bytes for the client's *request*, but
+/// nothing may keep them under that URL.
+pub const NO_STORE: &str = "no-store";
 
 /// Where the server's own copy of the SPA lives (the Docker image), then the monorepo checkout's (local dev).
 const DEPLOYED_DIR: &str = "opt/elm_web/";
 const CHECKOUT_DIR: &str = "../frontends/elm-spa/public/";
 
-/// A strong `ETag` for `bytes`: the start of their SHA-256.
+/// A weak `ETag` for `bytes`: the start of their SHA-256 (weak because the body is re-encoded on its way out, see the
+/// module doc).
 pub fn content_etag(bytes: &[u8]) -> String {
-    format!("\"{}\"", hex_prefix(bytes, 16))
+    format!("W/\"{}\"", hex_prefix(bytes, 16))
 }
 
 /// The `v` in `?v=` for a file with this content.
@@ -57,7 +65,8 @@ pub fn not_modified(request: &Request<'_>, etag: &str) -> bool {
     request.headers().get_one("If-None-Match").is_some_and(|header| if_none_match_matches(header, etag))
 }
 
-/// `response` (or a bodiless `304` if the client already has this version) with its `ETag` and `Cache-Control`.
+/// `response` (or a bodiless `304` if the client already has this version) with its `ETag`, `Cache-Control` and
+/// `Vary: Accept-Encoding` (on the `304` too).
 pub fn validated<'r>(
     request: &Request<'_>,
     etag: &str,
@@ -69,39 +78,49 @@ pub fn validated<'r>(
             .status(Status::NotModified)
             .raw_header("ETag", etag.to_string())
             .raw_header("Cache-Control", cache_control)
+            .raw_header("Vary", "Accept-Encoding")
             .ok();
     }
     Response::build_from(response()?)
         .raw_header("ETag", etag.to_string())
         .raw_header("Cache-Control", cache_control)
+        .raw_header("Vary", "Accept-Encoding")
         .ok()
 }
 
-/// What is known about one file's content, remembered while the file (its length and modification time) is unchanged.
+/// One read of a file: the bytes and everything derived from them, kept together so what is served, its `ETag` and its
+/// `?v=` version can never disagree. Valid while the file's length and modification time are unchanged.
 #[derive(Clone)]
-struct Hashed {
+struct Snapshot {
     modified: Option<SystemTime>,
     len: u64,
+    bytes: Arc<[u8]>,
     etag: String,
     version: String,
 }
 
 lazy_static! {
-    static ref HASHES: Mutex<HashMap<PathBuf, Hashed>> = Mutex::new(HashMap::new());
+    static ref SNAPSHOTS: Mutex<HashMap<PathBuf, Snapshot>> = Mutex::new(HashMap::new());
 }
 
-/// A file's `ETag` and `?v=` version, reading it only the first time (and again whenever it changes on disk).
-async fn hashed(path: &Path) -> Option<Hashed> {
+/// The file's current snapshot, reading it only the first time (and again whenever it changes on disk).
+async fn snapshot(path: &Path) -> Option<Snapshot> {
     let metadata = rocket::tokio::fs::metadata(path).await.ok()?;
     let (modified, len) = (metadata.modified().ok(), metadata.len());
-    if let Some(known) = HASHES.lock().ok()?.get(path) {
+    if let Some(known) = SNAPSHOTS.lock().ok()?.get(path) {
         if known.modified == modified && known.len == len {
             return Some(known.clone());
         }
     }
     let bytes = rocket::tokio::fs::read(path).await.ok()?;
-    let entry = Hashed { modified, len, etag: content_etag(&bytes), version: content_version(&bytes) };
-    HASHES.lock().ok()?.insert(path.to_path_buf(), entry.clone());
+    let entry = Snapshot {
+        modified,
+        len,
+        etag: content_etag(&bytes),
+        version: content_version(&bytes),
+        bytes: Arc::from(bytes),
+    };
+    SNAPSHOTS.lock().ok()?.insert(path.to_path_buf(), entry.clone());
     Some(entry)
 }
 
@@ -117,15 +136,20 @@ fn locate(deployed_dir: &Path, checkout_dir: &Path, relative: &Path) -> Option<(
 
 /// One of the SPA's files, with the headers described in the module doc.
 pub struct SpaAsset {
-    file: NamedFile,
+    bytes: Arc<[u8]>,
+    content_type: ContentType,
     etag: String,
-    immutable: bool,
+    cache_control: &'static str,
 }
 
 impl<'r> Responder<'r, 'static> for SpaAsset {
     fn respond_to(self, request: &'r Request<'_>) -> response::Result<'static> {
-        let cache_control = if self.immutable { IMMUTABLE } else { REVALIDATE };
-        validated(request, &self.etag, cache_control, || self.file.respond_to(request))
+        validated(request, &self.etag, self.cache_control, || {
+            Response::build()
+                .header(self.content_type)
+                .sized_body(self.bytes.len(), Cursor::new(self.bytes))
+                .ok()
+        })
     }
 }
 
@@ -141,12 +165,22 @@ async fn spa_asset_in(
     version: Option<&str>,
 ) -> Result<SpaAsset, Status> {
     let (path, deployed) = locate(deployed_dir, checkout_dir, relative).ok_or(Status::NotFound)?;
-    let known = hashed(&path).await.ok_or(Status::NotFound)?;
-    let file = NamedFile::open(&path).await.map_err(|_| Status::NotFound)?;
-    // Immutable only for the deployed copy (a dev checkout is edited under a running server) and only when the URL
-    // names the content actually served.
-    let immutable = deployed && version == Some(known.version.as_str());
-    Ok(SpaAsset { file, etag: known.etag, immutable })
+    let known = snapshot(&path).await.ok_or(Status::NotFound)?;
+    let content_type = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .and_then(ContentType::from_extension)
+        .unwrap_or(ContentType::Binary);
+    let cache_control = match version {
+        None => REVALIDATE,
+        // The URL names these exact bytes (they come from the same read as the version), and only a deployed copy
+        // is stable enough to trust for a year -- a dev checkout is edited under a running server.
+        Some(v) if v == known.version && deployed => IMMUTABLE,
+        Some(v) if v == known.version => REVALIDATE,
+        // A request for a build this server doesn't have (a stale page, a replica mid-rollout, a made-up number).
+        Some(_) => NO_STORE,
+    };
+    Ok(SpaAsset { bytes: known.bytes, content_type, etag: known.etag, cache_control })
 }
 
 /// Files the shell references that must keep their plain URLs: the stylesheet is generated per server (and already
@@ -170,7 +204,7 @@ async fn version_asset_urls_in(deployed_dir: &Path, checkout_dir: &Path, html: &
         }
         let relative = path.trim_start_matches('/');
         if let Some((file, _)) = locate(deployed_dir, checkout_dir, Path::new(relative)) {
-            if let Some(known) = hashed(&file).await {
+            if let Some(known) = snapshot(&file).await {
                 versions.insert(path, known.version);
             }
         }
@@ -191,7 +225,8 @@ mod tests {
     fn etags_and_versions_follow_content() {
         assert_eq!(content_etag(b"a"), content_etag(b"a"));
         assert_ne!(content_etag(b"a"), content_etag(b"b"));
-        assert!(content_etag(b"a").starts_with('"') && content_etag(b"a").ends_with('"'));
+        // Weak: the compression fairing re-encodes bodies, so no strong tag could be right for every encoding.
+        assert!(content_etag(b"a").starts_with("W/\"") && content_etag(b"a").ends_with('"'));
         assert_eq!(content_version(b"a").len(), 12);
         assert_ne!(content_version(b"a"), content_version(b"b"));
     }
@@ -224,9 +259,10 @@ mod tests {
         assert!(versioned.contains(r#"href="/style/a.css.html""#) && versioned.contains(r#"src="https://cdn.test/x.js""#));
     }
 
-    /// Plain URLs revalidate; the current `?v=` of a deployed file is immutable; any other `?v=` (a stale page's, or a
-    /// made-up one) is answered with the current bytes but never a year-long cache entry; a dev checkout's files are
-    /// never immutable; and a matching `If-None-Match` is a bodiless `304`.
+    /// Plain URLs revalidate; the current `?v=` of a deployed file is immutable; any other `?v=` (a stale page's, a
+    /// replica's mid-rollout, or a made-up one) is answered with the current bytes but never stored; a dev checkout's
+    /// files are never immutable; and a matching `If-None-Match` is a bodiless `304`. Every response says
+    /// `Vary: Accept-Encoding`.
     #[rocket::async_test]
     async fn assets_are_cached_by_what_the_url_promises() {
         use rocket::{http::Header, local::asynchronous::Client};
@@ -246,6 +282,7 @@ mod tests {
         ) -> Result<SpaAsset, Status> {
             spa_asset_in(&dirs.0, &dirs.1, &Path::new(dir).join(name), v).await
         }
+        let dirs_deployed = deployed.clone();
         let rocket = rocket::build().manage((deployed, checkout)).mount("/", rocket::routes![one]);
         let client = Client::tracked(rocket).await.unwrap();
         let cache = |response: &rocket::local::asynchronous::LocalResponse<'_>| {
@@ -258,18 +295,37 @@ mod tests {
         let versioned = client.get(format!("/style/a.css?v={current}")).dispatch().await;
         assert_eq!((versioned.status(), cache(&versioned).as_deref()), (Status::Ok, Some(IMMUTABLE)));
 
+        assert_eq!(versioned.headers().get_one("Vary"), Some("Accept-Encoding"));
+        assert_eq!(versioned.headers().get_one("Content-Type"), Some("text/css; charset=utf-8"));
+        assert_eq!(versioned.into_string().await.as_deref(), Some("a { color: red }"));
+
         let stale = client.get("/style/a.css?v=000000000000").dispatch().await;
-        assert_eq!((stale.status(), cache(&stale).as_deref()), (Status::Ok, Some(REVALIDATE)));
+        assert_eq!((stale.status(), cache(&stale).as_deref()), (Status::Ok, Some(NO_STORE)));
+        assert_eq!(stale.into_string().await.as_deref(), Some("a { color: red }"), "the bytes the server has");
 
         let dev_version = content_version(b"dev");
         let dev = client.get(format!("/style/dev.css?v={dev_version}")).dispatch().await;
         assert_eq!((dev.status(), cache(&dev).as_deref()), (Status::Ok, Some(REVALIDATE)), "a checkout's file is edited in place");
 
-        let again = client.get("/style/a.css").header(Header::new("If-None-Match", format!("W/{etag}"))).dispatch().await;
-        assert_eq!((again.status(), cache(&again).as_deref()), (Status::NotModified, Some(REVALIDATE)));
-        assert!(again.into_string().await.unwrap_or_default().is_empty());
+        // A CDN may hand the tag back strong or weak; either is the same content.
+        for tag in [etag.clone(), etag.trim_start_matches("W/").to_string()] {
+            let again = client.get("/style/a.css").header(Header::new("If-None-Match", tag)).dispatch().await;
+            assert_eq!((again.status(), cache(&again).as_deref()), (Status::NotModified, Some(REVALIDATE)));
+            assert_eq!(again.headers().get_one("Vary"), Some("Accept-Encoding"));
+            assert!(again.into_string().await.unwrap_or_default().is_empty());
+        }
 
         assert_eq!(client.get("/style/none.css").dispatch().await.status(), Status::NotFound);
+
+        // The file replaced in place (the Linux updater does): the bytes, `ETag` and version all follow the new content,
+        // and the old version is no longer immutable -- it can't pin the replacement's bytes for a year.
+        std::fs::write(dirs_deployed.join("style/a.css"), "a { color: blue; margin: 0 }").unwrap();
+        let replaced = client.get(format!("/style/a.css?v={}", content_version(b"a { color: blue; margin: 0 }"))).dispatch().await;
+        assert_eq!((replaced.status(), cache(&replaced).as_deref()), (Status::Ok, Some(IMMUTABLE)));
+        assert_eq!(replaced.headers().get_one("ETag"), Some(content_etag(b"a { color: blue; margin: 0 }").as_str()));
+        assert_eq!(replaced.into_string().await.as_deref(), Some("a { color: blue; margin: 0 }"));
+        let old = client.get(format!("/style/a.css?v={current}")).dispatch().await;
+        assert_eq!((old.status(), cache(&old).as_deref()), (Status::Ok, Some(NO_STORE)));
     }
 
     /// The shell's real `index.html`: its stylesheets and scripts are versioned, and nothing else about it changes.
