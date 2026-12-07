@@ -1,0 +1,205 @@
+import Foundation
+import SwiftProtobuf
+
+enum AccountError: Error, Equatable {
+    case unknownAccount
+    /// A two-phase (SMS/email) login or sign-up wants a code; the app only offers passwords.
+    case verificationRequired
+    case notSignedIn
+    /// The session has ended: sign in again.
+    case sessionEnded
+}
+
+/// The Accounts panel's brain, minus any UI: signs accounts in and out, keeps their tokens fresh and persisted, and
+/// runs authenticated calls (`perform`) that recover from an expired access token by themselves.
+///
+/// Token rules (the same the web app follows; see CLAUDE.md "Auth tokens"):
+/// - a login yields a refresh token (kept) and a 15-minute access token (kept in memory *and* the store);
+/// - an access token is refreshed with `AccessToken` shortly before it expires, or when a call fails with
+///   `invalid_auth_token`, then the call is retried once;
+/// - a refresh token the server returns from `AccessToken` is the *same* token with a later expiry: it is stored;
+/// - `AccessToken` failing with `not_authorized` (and only that) means the session is over: the account is marked
+///   `needsPassword`, never deleted, and the app asks for the password again. A network error changes nothing.
+actor AccountService {
+    /// Refresh this long before the access token's expiry, so a call that starts now doesn't expire mid-flight.
+    static let refreshMargin: TimeInterval = 60
+
+    private(set) var book = AccountBook()
+    private let store: any SecretStore
+    private let rpc: RellmRPC
+    private let now: @Sendable () -> Date
+    private let deviceName: String?
+    /// One refresh at a time per account: concurrent callers wait for it and share its result.
+    private var refreshes: [String: Task<String, Error>] = [:]
+
+    init(store: any SecretStore, rpc: RellmRPC = RellmRPC(), deviceName: String? = nil, now: @escaping @Sendable () -> Date = { Date() }) {
+        self.store = store
+        self.rpc = rpc
+        self.deviceName = deviceName
+        self.now = now
+    }
+
+    // MARK: Persistence
+
+    /// Reads the saved accounts. A damaged blob is treated as empty rather than crashing the app on launch.
+    func load() {
+        guard let data = try? store.read(), let loaded = try? JSONDecoder().decode(AccountBook.self, from: data) else { return }
+        book = loaded
+    }
+
+    private func save() {
+        // A failure to write isn't recoverable by the caller and the in-memory book is still right; the next change retries.
+        try? store.write(try? JSONEncoder().encode(book))
+    }
+
+    func update(_ change: (inout AccountBook) -> Void) {
+        change(&book)
+        save()
+    }
+
+    // MARK: Rellm accounts
+
+    /// Signs in with a username and password. A second account on a server is allowed; signing in again to one
+    /// that is already there replaces its tokens.
+    @discardableResult
+    func signIn(host: String, username: String, password: String) async throws -> RellmAccount {
+        var login = Rellm_LoginRequest()
+        var credentials = Rellm_UsernamePasswordLoginRequest()
+        credentials.username = username
+        credentials.password = password
+        if let deviceName { credentials.deviceName = deviceName }
+        login.usernamePassword = credentials
+        let response: Rellm_RefreshTokenResponse = try await rpc.call("Login", login, on: try endpoint(host))
+        return try adopt(response, host: host)
+    }
+
+    @discardableResult
+    func createAccount(host: String, username: String, password: String) async throws -> RellmAccount {
+        var request = Rellm_CreateAccountRequest()
+        request.username = username
+        request.password = password
+        if let deviceName { request.deviceName = deviceName }
+        let response: Rellm_RefreshTokenResponse = try await rpc.call("CreateAccount", request, on: try endpoint(host))
+        return try adopt(response, host: host)
+    }
+
+    private func adopt(_ response: Rellm_RefreshTokenResponse, host: String) throws -> RellmAccount {
+        if response.hasVerificationChallenge || response.refreshToken.token.isEmpty { throw AccountError.verificationRequired }
+        let user = response.user
+        var account = RellmAccount(
+            host: host, userId: user.id, username: user.username,
+            displayName: nonEmpty(user.realName),
+            avatarMediaId: user.hasAvatar ? nonEmpty(user.avatar.id) : nil,
+            refreshToken: response.refreshToken.token)
+        if response.hasAccessToken {
+            account.accessToken = response.accessToken.token
+            account.accessTokenExpiresAt = response.accessToken.hasExpiresAt ? response.accessToken.expiresAt.date : nil
+        }
+        if let index = book.rellm.firstIndex(where: { $0.id == account.id }) {
+            account.enabled = book.rellm[index].enabled
+            book.rellm[index] = account
+        } else {
+            book.rellm.append(account)
+        }
+        save()
+        return account
+    }
+
+    /// A usable access token for the account, refreshing it first if it is missing or about to expire.
+    func accessToken(for accountId: String) async throws -> String {
+        guard let account = book.rellm.first(where: { $0.id == accountId }) else { throw AccountError.unknownAccount }
+        if account.needsPassword { throw AccountError.sessionEnded }
+        if let token = account.accessToken, let expiry = account.accessTokenExpiresAt,
+            expiry.timeIntervalSince(now()) > Self.refreshMargin
+        {
+            return token
+        }
+        return try await refresh(accountId)
+    }
+
+    private func refresh(_ accountId: String) async throws -> String {
+        if let running = refreshes[accountId] { return try await running.value }
+        guard let account = book.rellm.first(where: { $0.id == accountId }) else { throw AccountError.unknownAccount }
+        let task = Task<String, Error> { try await self.refreshNow(account) }
+        refreshes[accountId] = task
+        defer { refreshes[accountId] = nil }
+        return try await task.value
+    }
+
+    private func refreshNow(_ account: RellmAccount) async throws -> String {
+        var request = Rellm_AccessTokenRequest()
+        request.refreshToken = account.refreshToken
+        if let deviceName { request.deviceName = deviceName }
+        do {
+            let response: Rellm_AccessTokenResponse = try await rpc.call("AccessToken", request, on: try endpoint(account.host))
+            guard let index = book.rellm.firstIndex(where: { $0.id == account.id }) else { throw AccountError.unknownAccount }
+            book.rellm[index].accessToken = response.accessToken.token
+            book.rellm[index].accessTokenExpiresAt = response.accessToken.hasExpiresAt ? response.accessToken.expiresAt.date : nil
+            // A renewed refresh token (a sliding expiry) is returned only when there is one to store.
+            if response.hasRefreshToken, !response.refreshToken.token.isEmpty {
+                book.rellm[index].refreshToken = response.refreshToken.token
+            }
+            save()
+            return response.accessToken.token
+        } catch let error as RPCError where error.isSessionEnded {
+            if let index = book.rellm.firstIndex(where: { $0.id == account.id }) {
+                book.rellm[index].needsPassword = true
+                book.rellm[index].accessToken = nil
+                book.rellm[index].accessTokenExpiresAt = nil
+                save()
+            }
+            throw AccountError.sessionEnded
+        }
+    }
+
+    /// Runs `body` with a valid access token for the account; if the server says the token is invalid anyway (it was
+    /// revoked, or the clock is off), refreshes once and tries again.
+    func perform<T: Sendable>(as accountId: String, _ body: @Sendable (String) async throws -> T) async throws -> T {
+        let token = try await accessToken(for: accountId)
+        do {
+            return try await body(token)
+        } catch let error as RPCError where error.isInvalidAuthToken {
+            return try await body(try await refresh(accountId))
+        }
+    }
+
+    /// Signs the account out of the server (best effort -- the refresh token is deleted there so a copy stops
+    /// working) and forgets it here, whatever the server says.
+    func signOut(accountId: String) async {
+        guard let account = book.rellm.first(where: { $0.id == accountId }) else { return }
+        if !account.needsPassword, let token = try? await accessToken(for: accountId), let endpoint = try? endpoint(account.host) {
+            let _: Google_Protobuf_Empty? = try? await rpc.call("DeleteRefreshToken", Rellm_DeleteRefreshTokenRequest(), on: endpoint, accessToken: token)
+        }
+        book.rellm.removeAll { $0.id == accountId }
+        save()
+    }
+
+    // MARK: Other accounts and servers
+
+    func setEnabled(_ enabled: Bool, accountId: String) {
+        update { book in
+            if let i = book.rellm.firstIndex(where: { $0.id == accountId }) { book.rellm[i].enabled = enabled }
+            if let i = book.mastodon.firstIndex(where: { $0.id == accountId }) { book.mastodon[i].enabled = enabled }
+            if let i = book.bluesky.firstIndex(where: { $0.id == accountId }) { book.bluesky[i].enabled = enabled }
+        }
+    }
+
+    func remove(accountId: String) {
+        update { book in
+            book.mastodon.removeAll { $0.id == accountId }
+            book.bluesky.removeAll { $0.id == accountId }
+        }
+    }
+
+    func addServer(_ host: String) {
+        guard let endpoint = ServerEndpoint(host) else { return }
+        update { if !$0.extraServers.contains(endpoint.host) { $0.extraServers.append(endpoint.host) } }
+    }
+
+    private func endpoint(_ host: String) throws -> ServerEndpoint {
+        guard let endpoint = ServerEndpoint(host) else { throw AccountError.unknownAccount }
+        return endpoint
+    }
+
+    private func nonEmpty(_ text: String) -> String? { text.isEmpty ? nil : text }
+}

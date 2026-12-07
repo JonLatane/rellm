@@ -12,8 +12,16 @@ let package = Package(
     products: [
         .library(name: "RellmCore", targets: ["RellmCore"])
     ],
+    dependencies: [
+        // The wire format of the API (`protos/*.proto`): the generated messages in `Sources/RellmCore/Protos` are
+        // compiled against exactly this version (`scripts/generate-protos.sh` builds its plugin from the same one).
+        .package(url: "https://github.com/apple/swift-protobuf.git", exact: "1.42.1")
+    ],
     targets: [
-        .target(name: "RellmCore", path: "Sources/RellmCore"),
+        .target(
+            name: "RellmCore",
+            dependencies: [.product(name: "SwiftProtobuf", package: "swift-protobuf")],
+            path: "Sources/RellmCore"),
         .testTarget(
             name: "RellmCoreTests",
             dependencies: ["RellmCore"],
