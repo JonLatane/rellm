@@ -1,0 +1,59 @@
+/* The native iOS/macOS app (frontends/ios) loads this web app inside its own Liquid Glass navigation, and tells
+   the page so with a `rellm-ios-app` class on <html> (`SiteWebView.nativeShellScript`). In there:
+
+   - The top navigation is the app's job, not ours: the Home link, the tabs and the Login button are hidden (the
+     native bar has Home, the server's tabs and a Login/Profiles button). Everything else in `.navbar` stays -- the
+     Starred / Messages / New Post buttons, the breadcrumbs and the Countabilibar.
+   - The Accounts panel opens from that native button, so it comes up in the bottom-right corner, just above the
+     bar, as if coming out of the button: top-right corner rounded and bottom-right square (the corner touching the
+     button), fading in and *up* instead of the web's fade in and down.
+   - The page leaves room at the bottom for the bar.
+
+   The app tells the page where its bar is with custom properties on <html> (all in px, set from Swift whenever
+   the layout changes; the fallbacks are a typical iPhone bar):
+     --rellm-native-bottom        the bar's whole height from the bottom of the screen
+     --rellm-native-panel-bottom  where the Accounts panel's bottom edge goes (the top of the Login/Profiles button)
+     --rellm-native-panel-right   where its right edge goes (the button's right edge)
+   and reads `data-rellm-accounts-open` / `data-rellm-signed-in` on `.accounts-menu` (UI.accountsMenu) to show
+   the button's state, and presses `[data-rellm-accounts-toggle]` to open and close the panel.
+
+   `!important` where a server's custom CSS or a navigation template (Standard Side Navigation, ...) might otherwise
+   put these back. */
+
+html.rellm-ios-app {
+  --rellm-native-bottom: 96px;
+  --rellm-native-panel-bottom: 96px;
+  --rellm-native-panel-right: 12px;
+}
+
+html.rellm-ios-app .nav-links > .nav-link,
+html.rellm-ios-app .nav-link-home,
+html.rellm-ios-app .nav-tabs,
+html.rellm-ios-app .nav-links-scroll > a.nav-link,
+html.rellm-ios-app .accounts-menu-row {
+  display: none !important;
+}
+
+/* Room for the bar under the last of the page. */
+html.rellm-ios-app body {
+  padding-bottom: calc(var(--rellm-native-bottom) + 0.75rem);
+}
+
+/* The Accounts panel, bottom-right above the bar. `fixed` (not `absolute` against the hidden nav): the panel sits
+   in `.navbar`'s stacking context, which is above the page and `.shared-backdrop`, as it is on the web. */
+html.rellm-ios-app .accounts-panel {
+  position: fixed !important;
+  top: auto !important;
+  left: auto !important;
+  right: var(--rellm-native-panel-right) !important;
+  bottom: var(--rellm-native-panel-bottom) !important;
+  max-height: calc(100vh - var(--rellm-native-panel-bottom) - env(safe-area-inset-top) - 3rem);
+  /* top-left, top-right, bottom-right, bottom-left: the corner against the button is square. */
+  border-radius: 10px 10px 0 10px;
+  transform-origin: bottom right;
+}
+
+/* Fade in and up: closed, it sits a little *below* its place (the web's panel is a little above and comes down). */
+html.rellm-ios-app .accounts-panel.is-closed {
+  transform: translateY(12px);
+}

@@ -37,6 +37,16 @@ struct ServerBranding: Codable, Equatable, Sendable {
         return fallbackName
     }
 
+    /// The server's short name (the splash screen shows it); its full name, then `fallbackName`, when it has none.
+    func shortDisplayName(fallback fallbackName: String) -> String {
+        for candidate in [shortName, name] {
+            if let trimmed = candidate?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty {
+                return trimmed
+            }
+        }
+        return fallbackName
+    }
+
     var primary: RGBColor { RGBColor(argb: primaryColor ?? Self.defaultPrimaryColor) }
     var navigation: RGBColor { RGBColor(argb: navigationColor ?? Self.defaultNavigationColor) }
 

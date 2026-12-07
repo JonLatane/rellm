@@ -41,6 +41,17 @@ final class ServerBrandingTests: XCTestCase {
         XCTAssertEqual(branding.displayName(fallback: "App"), "App")
     }
 
+    func testShortDisplayNamePrefersShortNameThenNameThenFallback() {
+        var branding = ServerBranding()
+        XCTAssertEqual(branding.shortDisplayName(fallback: "App"), "App")
+        branding.name = "Full Name"
+        XCTAssertEqual(branding.shortDisplayName(fallback: "App"), "Full Name")
+        branding.shortName = " Short "
+        XCTAssertEqual(branding.shortDisplayName(fallback: "App"), "Short")
+        branding.shortName = "  "
+        XCTAssertEqual(branding.shortDisplayName(fallback: "App"), "Full Name")
+    }
+
     func testLogoChoosesByAppearanceAndFallsBackToTheOther() {
         var branding = ServerBranding()
         branding.logo.squareMediaId = "light"

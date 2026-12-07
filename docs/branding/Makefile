@@ -4,7 +4,7 @@
 # Needs rsvg-convert (librsvg: `brew install librsvg`, `apt-get install librsvg2-bin`) and ImageMagick
 # (`magick` from 7, or `convert` from 6).
 
-BRANDS := rellm bullcity oakcity
+BRANDS := rellm bullcity oakcity jonline
 
 MAGICK ?= $(if $(shell command -v magick),magick,convert)
 # No timestamps in the PNGs, so re-rendering an unchanged SVG changes no committed file. (ImageMagick 6 writes a

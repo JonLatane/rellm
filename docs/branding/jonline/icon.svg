@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Jonline's icon is the photo jonline.io uses as its own favicon/logo (photo.jpg, 320 px square), scaled to fill
+       the icon. This SVG is only the wrapper, so the Makefile renders Jonline's PNGs and favicon the same way it does
+       every other brand's. Swap photo.jpg for a larger original and re-run `make -C docs/branding` for a sharper icon. -->
+  <image href="photo.jpg" xlink:href="photo.jpg" x="0" y="0" width="1024" height="1024" preserveAspectRatio="xMidYMid slice"/>
+</svg>

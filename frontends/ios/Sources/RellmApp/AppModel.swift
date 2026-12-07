@@ -48,6 +48,10 @@ final class AppModel: ObservableObject {
     /// Where gRPC for this server lives (`/backend_host`), once known; web links to it stay in the app.
     @Published private(set) var backendHost: String?
 
+    /// Each tab's conversation with its page, by tab ID. Created when a tab is first shown and kept, so a tab
+    /// that disappears and comes back (the server re-sent its navigation) finds its page's state still there.
+    private var shells: [String: PageShell] = [:]
+
     private let client: RellmServerClient
     private let cache: BrandingCache
     private let hadCachedBranding: Bool
@@ -86,12 +90,22 @@ final class AppModel: ObservableObject {
     /// The server's name, or the white-label app name before it has ever answered.
     var displayName: String { branding.displayName(fallback: configuration.appName) }
 
+    /// The server's short name, which the splash screen shows (its full name, then the app name, if it has none).
+    var shortName: String { branding.shortDisplayName(fallback: configuration.appName) }
+
     func palette(dark: Bool) -> BrandPalette { BrandPalette(branding: branding, dark: dark) }
 
     func logo(dark: Bool) -> UIImage? { logos[dark] ?? logos[!dark] }
 
     /// What decides which links stay in the app's web views.
     var navigationPolicy: WebNavigationPolicy { WebNavigationPolicy(endpoint: endpoint, backendHost: backendHost) }
+
+    func shell(for tabId: String) -> PageShell {
+        if let shell = shells[tabId] { return shell }
+        let shell = PageShell()
+        shells[tabId] = shell
+        return shell
+    }
 
     // MARK: Launch
 

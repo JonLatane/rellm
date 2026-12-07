@@ -18,20 +18,19 @@ final class ColorTests: XCTestCase {
         XCTAssertEqual(RGBColor(argb: 0xEEEEEE).readableForeground, .black)
     }
 
-    func testPaletteUsesNavigationColorOnPrimaryWhenReadable() {
+    func testTextOnPrimaryIsBlackOrWhiteNeverTheNavigationColor() {
         var branding = ServerBranding()
-        branding.primaryColor = 0x1B3A57
-        branding.navigationColor = 0xF5C542
+        branding.primaryColor = 0x1B3A57  // dark blue
+        branding.navigationColor = 0xF5C542  // a readable gold: still not used
         let palette = BrandPalette(branding: branding, dark: false)
         XCTAssertEqual(palette.primary.hex, "#1b3a57")
-        XCTAssertEqual(palette.onPrimary.hex, "#f5c542")
-    }
+        XCTAssertEqual(palette.onPrimary, .white)
 
-    func testPaletteFallsBackToBlackOrWhiteWhenNavigationIsUnreadableOnPrimary() {
-        var branding = ServerBranding()
         branding.primaryColor = 0xFAFAFA
-        branding.navigationColor = 0xFFFFFF  // white on near-white
+        branding.navigationColor = 0xFFFFFF
         XCTAssertEqual(BrandPalette(branding: branding, dark: false).onPrimary, .black)
+        branding.primaryColor = 0xFFD700  // bright yellow
+        XCTAssertEqual(BrandPalette(branding: branding, dark: true).onPrimary, .black)
     }
 
     func testDefaultServerColorsGiveReadableTintInBothAppearances() {

@@ -890,6 +890,24 @@ accountsMenu shared currentRoute =
     div
         [ class "accounts-menu"
 
+        -- What the native iOS/macOS app's own Login/Profiles button reads (see `public/style/shared/native_app.css`
+        -- and `frontends/ios`): whether the panel is open, and whether anyone is signed in. Plain attributes, so
+        -- the shell needs no port or message of its own to follow them.
+        , attribute "data-rellm-accounts-open"
+            (if shared.accounts.showAccountsPanel then
+                "true"
+
+             else
+                "false"
+            )
+        , attribute "data-rellm-signed-in"
+            (if List.isEmpty menuAccounts then
+                "false"
+
+             else
+                "true"
+            )
+
         -- Stops both the toggle and everything in the dropdown it wraps
         -- (`accountsPanel`, below) from also bubbling up into `headerNav`'s
         -- own tap-anywhere `Shared.ScrollToTop`.
@@ -899,6 +917,9 @@ accountsMenu shared currentRoute =
             [ button
                 [ classes toggleClasses
                 , onClick (Shared.AccountsPanelMsg AccountsPanel.ToggleAccountsPanel)
+
+                -- The native app's Login/Profiles button presses this one (it's hidden there, see `native_app.css`).
+                , attribute "data-rellm-accounts-toggle" ""
                 ]
                 (if singleAccountSingleServer then
                     [ accountsMenuButtonContent shared menuAccounts ]

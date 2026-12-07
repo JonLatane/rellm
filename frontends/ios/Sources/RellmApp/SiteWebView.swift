@@ -16,6 +16,10 @@ struct SiteWebView: UIViewRepresentable {
     let underPageColor: UIColor
     /// Bumped to ask for a reload (the error screen's Retry).
     let reloadToken: Int
+    /// This tab's conversation with its page: Accounts panel state in, layout and button presses out.
+    let shell: PageShell
+    /// Where the native navigation bar is (the page keeps clear of it).
+    let layout: NativeLayout
     @Binding var loadState: WebLoadState
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -26,18 +30,23 @@ struct SiteWebView: UIViewRepresentable {
         configuration.applicationNameForUserAgent = AppConfiguration.userAgentSuffix
         let controller = WKUserContentController()
         controller.addUserScript(
-            WKUserScript(source: Self.nativeShellScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            WKUserScript(source: NativeShell.script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        controller.add(ShellMessageHandler(shell: shell), name: NativeShell.messageName)
         configuration.userContentController = controller
 
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = true
-        // Transparent, so the primary color behind it shows until the page paints (no white flash).
+        // The server's primary color behind the page: it shows until the page paints (no white flash) and, being
+        // the scroll view's own background too, in the gap an overscroll (a pull down at the top) opens up --
+        // which would otherwise be black.
         webView.isOpaque = false
-        webView.backgroundColor = .clear
-        webView.scrollView.backgroundColor = .clear
+        webView.backgroundColor = underPageColor
+        webView.scrollView.backgroundColor = underPageColor
         webView.underPageBackgroundColor = underPageColor
+        shell.attach(webView)
+        shell.apply(layout)
         #if DEBUG
             webView.isInspectable = true
         #endif
@@ -48,26 +57,16 @@ struct SiteWebView: UIViewRepresentable {
     func updateUIView(_ webView: WKWebView, context: Context) {
         let coordinator = context.coordinator
         coordinator.parent = self
+        webView.backgroundColor = underPageColor
+        webView.scrollView.backgroundColor = underPageColor
         webView.underPageBackgroundColor = underPageColor
+        shell.apply(layout)
         if coordinator.requestedURL != url {
             coordinator.load(url, in: webView)
         } else if coordinator.handledReloadToken != reloadToken {
             coordinator.handledReloadToken = reloadToken
             if webView.url == nil { coordinator.load(url, in: webView) } else { webView.reload() }
         }
-    }
-
-    /// Runs before the page's own scripts. Lets the web app know it is inside the native shell (a `rellm-ios-app`
-    /// class on `<html>`, and `window.rellmNative`), so it can adapt without sniffing the `User-Agent`.
-    static var nativeShellScript: String {
-        let version = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "0"
-        let escaped = version.filter { $0.isNumber || $0 == "." || $0.isLetter || $0 == "-" }
-        return """
-            (function () {
-              document.documentElement.classList.add('rellm-ios-app');
-              window.rellmNative = Object.freeze({ platform: 'ios', appVersion: '\(escaped)' });
-            })();
-            """
     }
 
     @MainActor
@@ -136,6 +135,11 @@ struct SiteWebView: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
             parent.loadState = .loading
+        }
+
+        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            // The new document needs the bar's layout again.
+            parent.shell.reapplyLayout()
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

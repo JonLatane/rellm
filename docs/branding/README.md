@@ -11,6 +11,7 @@ tools; another version may rasterize a few edge pixels differently).
 | [`rellm`](./rellm) | [rellm.org](https://rellm.org) | `#5fb6d9` | <img src="./rellm/icon-rounded.png" width="64"> |
 | [`bullcity`](./bullcity) | [bullcity.social](https://bullcity.social) | `#004882` | <img src="./bullcity/icon-rounded.png" width="64"> |
 | [`oakcity`](./oakcity) | [oakcity.social](https://oakcity.social) | `#019c56` | <img src="./oakcity/icon-rounded.png" width="64"> |
+| [`jonline`](./jonline) | [jonline.io](https://jonline.io) | `#988b6e` | <img src="./jonline/icon-rounded.png" width="64"> |
 
 ## Files, in every brand
 
@@ -21,6 +22,10 @@ tools; another version may rasterize a few edge pixels differently).
 | `icon-rounded.png` | 1024 px, with iOS's rounded corners, transparent outside them. | Places that show an image as-is and should show it as an app icon: READMEs, slides, store-like listings. |
 | `icon-macos.png` | 1024 px, transparent: the icon scaled to a rounded 824 px body in the middle, as macOS app icons are drawn. | macOS apps (the iOS app's Mac version). |
 | `favicon.ico` | 16-256 px, every size rendered from the SVG. | A site's `/favicon.ico` where it's served as a static file. (A Rellm server makes its own favicon from its logo.) |
+
+Jonline's icon is a photograph, jonline.io's own favicon (`jonline/photo.jpg`, 320 px square): its `icon.svg` only
+embeds the photo at full bleed, so the same Makefile renders its PNGs and favicon like any other brand's. The source is
+small for a 1024 px icon, so it is a little soft; drop a larger original in as `photo.jpg` and re-run `make` to sharpen it.
 
 Rellm also has an **emblem**, its shield without the night-sky backdrop (`emblem.svg`, `emblem.png`, transparent): for
 light or dark backgrounds, and the source of Rellm's `favicon.ico`, which reads better at 16 px without the backdrop.

@@ -9,4 +9,4 @@ Pertinent Rellm documentation files:
 * [`stripe_integration.md`](./stripe_integration.md) explains how to set up Stripe for Rellm's Market (API key permissions, webhook registration) and what the integration does/doesn't automatically sync onto the Checkout page.
 * [`contact_integrations.md`](./contact_integrations.md) explains Rellm's per-`ContactMethod` consent model (SMS/email) and how to set up Twilio/Telnyx/Bird (API keys, inbound "STOP" webhook registration).
 * [`sms_verification_providers.md`](./sms_verification_providers.md) is a pricing/fee comparison across SMS providers, for choosing which one(s) to configure.
-* [`branding/`](./branding/README.md) holds the icons and logos of Rellm, Bull City Social and Oak City Social: SVG sources and the PNGs/favicons rendered from them.
+* [`branding/`](./branding/README.md) holds the icons and logos of Rellm, Bull City Social, Oak City Social and Jonline: SVG sources and the PNGs/favicons rendered from them.
