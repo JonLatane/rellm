@@ -42,10 +42,11 @@ final class NativeSession: ObservableObject {
         isLoaded = true
         // Not awaited: an unreachable saved server must not hold the app on the splash screen.
         Task { [weak self] in await self?.refreshMediaAuthorization() }
-        // Access tokens last 15 minutes and `accessToken(for:)` mints a new one only when the saved one is near its end.
+        // Access tokens last 15 minutes and `accessToken(for:)` returns the saved one until its last minute, then mints a new one:
+        // checking twice a minute can't step over that window (and a check that mints nothing makes no request).
         mediaTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(240))
+                try? await Task.sleep(for: .seconds(30))
                 await self?.refreshMediaAuthorization()
             }
         }
