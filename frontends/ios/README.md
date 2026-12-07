@@ -229,6 +229,12 @@ certificate on every run; Apple caps those per team, and once the cap is reached
 therefore imports one stable certificate from `IOS_DEVELOPMENT_CERT_P12` into a throwaway keychain (deleted at the end
 of the job), and Xcode reuses it for every run.
 
+Before adding any signing secret (this one or the API key), **restrict each `ios-<brand>` environment to `main`**:
+*Settings -> Environments -> `ios-<brand>` -> Deployment branches and tags -> Selected branches and tags -> `main`*.
+Otherwise anyone who can push a branch and run the workflow from it (`workflow_dispatch` accepts any ref, and a branch
+can change its own copy of the workflow) could print the secrets. Turn on *Required reviewers* there as well if you
+want a sign-off before each upload.
+
 To set it up, per Apple team (brands that share a team can use the same `.p12`, but each environment needs its own copy
 of the secrets):
 
@@ -241,8 +247,8 @@ of the secrets):
 4. `base64 -i Certificates.p12 | pbcopy` and paste as `IOS_DEVELOPMENT_CERT_P12`; the password is
    `IOS_DEVELOPMENT_CERT_PASSWORD`.
 
-A development certificate lasts a year: when it expires the step fails ("imported no valid 'Apple Development'
-identity"); repeat 2-4 (revoke the expired one first). It only signs the archive: it can't distribute the app.
+A development certificate lasts a year: when it expires the step fails ("no valid 'Apple Development' identity for
+team ..."); repeat 2-4 (revoke the expired one first). It only signs the archive: it can't distribute the app.
 
 ## Not (yet) supported
 

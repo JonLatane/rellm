@@ -211,6 +211,7 @@ jobs:
         env:
           CERT_P12: ${{ secrets.IOS_DEVELOPMENT_CERT_P12 }}
           CERT_PASSWORD: ${{ secrets.IOS_DEVELOPMENT_CERT_PASSWORD }}
+          TEAM_ID: ${{ secrets.IOS_APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
           if [ -z "$CERT_P12" ]; then
@@ -220,6 +221,8 @@ jobs:
           keychain="$RUNNER_TEMP/signing.keychain-db"
           keychain_password="$(uuidgen)"
           cert_path="$RUNNER_TEMP/development.p12"
+          # Exported first, so the always-run cleanup step removes the keychain even if a later command here fails.
+          echo "KEYCHAIN_PATH=$keychain" >> "$GITHUB_ENV"
           printf '%s' "$CERT_P12" | base64 --decode > "$cert_path"
           security create-keychain -p "$keychain_password" "$keychain"
           security set-keychain-settings -lut 3600 "$keychain"
@@ -231,11 +234,20 @@ jobs:
           # Put it in the search list ahead of the others so Xcode sees it.
           # shellcheck disable=SC2046
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
-          echo "KEYCHAIN_PATH=$keychain" >> "$GITHUB_ENV"
-          valid="$(security find-identity -v -p codesigning "$keychain" | grep -c 'Apple Development' || true)"
-          echo "Valid Apple Development identities imported: $valid"
+          # Count the valid (unexpired, private key present) Apple Development identities that belong to *this brand's*
+          # team: the team ID is the OU of the certificate's subject. A certificate copied from another brand's team
+          # would import fine but never be used for this team's archive.
+          certs="$(security find-certificate -a -Z -p "$keychain")"
+          valid=0
+          for hash in $(security find-identity -v -p codesigning "$keychain" | awk '/Apple Development/ {print $2}'); do
+            team="$(printf '%s\n' "$certs" | awk -v h="$hash" '/^SHA-1 hash:/ {cur=$3; next} cur==h {print}' \
+              | openssl x509 -noout -subject -nameopt multiline 2>/dev/null \
+              | awk '/organizationalUnitName/ {print $3}')"
+            if [ "$team" = "$TEAM_ID" ]; then valid=$((valid + 1)); fi
+          done
+          echo "Valid Apple Development identities for this brand's team: $valid"
           if [ "$valid" -lt 1 ]; then
-            echo "::error title=Development certificate unusable ($BRAND)::IOS_DEVELOPMENT_CERT_P12 imported no valid 'Apple Development' identity (expired, revoked, missing its private key, or the wrong certificate type). See frontends/ios/README.md."
+            echo "::error title=Development certificate unusable ($BRAND)::IOS_DEVELOPMENT_CERT_P12 has no valid 'Apple Development' identity for team IOS_APPLE_TEAM_ID (expired, revoked, missing its private key, the wrong certificate type, or from another Apple team). See frontends/ios/README.md."
             exit 1
           fi
 
