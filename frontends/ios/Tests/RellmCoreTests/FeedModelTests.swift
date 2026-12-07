@@ -237,3 +237,36 @@ final class EventCalendarTests: XCTestCase {
         XCTAssertFalse(same2.contains("("), same2)
     }
 }
+
+final class ProfileRefURLTests: XCTestCase {
+    func testRoundTrip() {
+        let refs: [ProfileRef] = [
+            .rellm(username: "ann", host: nil), .rellm(username: "ann", host: "rellm.org"),
+            .mastodon(username: "bob", instance: "mastodon.social"), .bluesky(handle: "cy.bsky.social"),
+            .rellm(username: "ünï&=?", host: "x.example"),
+        ]
+        for ref in refs { XCTAssertEqual(ref.url.flatMap { ProfileRef(url: $0) }, ref, "\(ref)") }
+    }
+
+    func testForeignURLsAreNotProfiles() {
+        XCTAssertNil(ProfileRef(url: URL(string: "https://example.com/?kind=rellm&user=x")!))
+        XCTAssertNil(ProfileRef(url: URL(string: "rellm-profile://open?kind=rellm")!))
+        XCTAssertNil(ProfileRef(url: URL(string: "rellm-profile://open?kind=mastodon&user=x")!))
+        XCTAssertNil(ProfileRef(url: URL(string: "rellm-profile://open?kind=other&user=x")!))
+    }
+}
+
+final class FeedPagerIgnoredTests: XCTestCase {
+    func testAnIgnoredSourceIsNeitherShownNorLoadedNorHoldingBack() {
+        var pager = FeedPager(sources: [rellmA, mastodon])
+        pager.land(rellmA, posts: [post("a1", rellmA, at: 100)], next: nil)
+        pager.land(mastodon, posts: [post("m9", mastodon, at: 900)], next: "more")
+        XCTAssertEqual(pager.safe().map(\.sourceId), ["m9"])
+        pager.ignored = [mastodon]
+        XCTAssertEqual(pager.safe().map(\.sourceId), ["a1"])
+        XCTAssertNil(pager.sourceToLoadNext())
+        XCTAssertTrue(pager.isFinished)
+        pager.ignored = []
+        XCTAssertEqual(pager.sourceToLoadNext(), mastodon)
+    }
+}

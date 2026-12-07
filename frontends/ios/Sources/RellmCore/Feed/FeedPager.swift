@@ -30,6 +30,10 @@ struct SourceFeed: Equatable, Sendable {
 struct FeedPager: Equatable, Sendable {
     var feeds: [SourceFeed]
     var order: FeedOrder = .recency
+    /// Sources the reader unchecked in the Countabilibar: not shown, not loaded, and they never hold the list back.
+    var ignored: Set<FeedSource> = []
+    private var active: [SourceFeed] { feeds.filter { !ignored.contains($0.source) } }
+
     /// `FeedPost.id`s that are the same post twice (a Rellm post quoted twice, ...) are shown once.
     var deduplicate = true
 
@@ -88,12 +92,12 @@ struct FeedPager: Equatable, Sendable {
 
     /// Frontiers of the sources that still have pages to give.
     private var openFrontiers: [(rank: Int, millis: Double)] {
-        feeds.filter(\.hasMore).compactMap { frontier(of: $0) }
+        active.filter(\.hasMore).compactMap { frontier(of: $0) }
     }
 
     /// Every loaded post in display order, regardless of what is still to come.
     func sorted() -> [FeedPost] {
-        var entries = feeds.flatMap(Self.ranked)
+        var entries = active.flatMap(Self.ranked)
         switch order {
         case .recency:
             entries.sort { $0.post.createdAt != $1.post.createdAt ? $0.post.createdAt > $1.post.createdAt : $0.post.id < $1.post.id }
@@ -114,13 +118,13 @@ struct FeedPager: Equatable, Sendable {
         switch order {
         case .recency:
             // A source not heard from yet (or with pages left but nothing delivered) could precede anything.
-            if feeds.contains(where: { !$0.started || ($0.hasMore && $0.posts.isEmpty) }) { return [] }
+            if active.contains(where: { !$0.started || ($0.hasMore && $0.posts.isEmpty) }) { return [] }
             guard let bound = frontiers.map(\.millis).max() else { return all }
             return all.filter { $0.createdAt.timeIntervalSince1970 >= bound }
         case .rank:
-            if feeds.contains(where: { !$0.started || ($0.hasMore && $0.posts.isEmpty) }) { return [] }
+            if active.contains(where: { !$0.started || ($0.hasMore && $0.posts.isEmpty) }) { return [] }
             guard let bound = frontiers.map(\.rank).min() else { return all }
-            let ranks = Dictionary(uniqueKeysWithValues: feeds.flatMap(Self.ranked).map { ($0.post.id, $0.rank) })
+            let ranks = Dictionary(uniqueKeysWithValues: active.flatMap(Self.ranked).map { ($0.post.id, $0.rank) })
             return all.filter { (ranks[$0.id] ?? 0) <= bound }
         }
     }
@@ -128,8 +132,8 @@ struct FeedPager: Equatable, Sendable {
     /// The source whose next page is the next thing worth fetching: the one holding the safe list back. Sources that
     /// haven't started come first (they hold everything back).
     func sourceToLoadNext() -> FeedSource? {
-        if let fresh = feeds.first(where: { !$0.started && !$0.loading }) { return fresh.source }
-        let open = feeds.filter { $0.hasMore && !$0.loading }
+        if let fresh = active.first(where: { !$0.started && !$0.loading }) { return fresh.source }
+        let open = active.filter { $0.hasMore && !$0.loading }
         guard !open.isEmpty else { return nil }
         switch order {
         case .recency:
@@ -140,7 +144,7 @@ struct FeedPager: Equatable, Sendable {
     }
 
     /// Every source is in and out of pages (or failed).
-    var isFinished: Bool { feeds.allSatisfy { $0.started && !$0.loading && !$0.hasMore } }
+    var isFinished: Bool { active.allSatisfy { $0.started && !$0.loading && !$0.hasMore } }
     var isLoading: Bool { feeds.contains { $0.loading } }
     var failures: [(source: FeedSource, message: String)] { feeds.compactMap { f in f.failure.map { (f.source, $0) } } }
     var loadedCount: Int { feeds.reduce(0) { $0 + $1.posts.count } }

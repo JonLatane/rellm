@@ -67,6 +67,15 @@ struct RellmDataSource: Sendable {
         return PostsResult(posts: response.posts.map(adapter.post), hasMore: response.posts.count >= Self.pageSize)
     }
 
+    /// One post by ID (a custom tab that shows a post).
+    func post(id: String) async throws -> FeedPost? {
+        var request = Rellm_GetPostsRequest()
+        request.postID = id
+        let response: Rellm_GetPostsResponse = try await call("GetPosts", request)
+        let adapter = await adapter()
+        return response.posts.first.map(adapter.post)
+    }
+
     // MARK: Events
 
     struct EventsRequest: Equatable, Sendable {

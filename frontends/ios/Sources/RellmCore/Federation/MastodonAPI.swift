@@ -103,6 +103,11 @@ struct MastodonAPI: Sendable {
 
     // MARK: Timelines
 
+    /// An account by `acct` (`user` or `user@host`), as its own instance knows it.
+    func lookupAccount(acct: String, instance: String, token: String?) async throws -> JSON {
+        try await send(instance: instance, path: "/api/v1/accounts/lookup", token: token, query: [("acct", acct)])
+    }
+
     enum Timeline: Equatable, Sendable {
         case home
         /// This instance's own public posts.

@@ -1,5 +1,16 @@
 import Foundation
 
+/// Anything the Countabilibar can count: a post or an event.
+protocol Countable {
+    var source: FeedSource { get }
+    var author: FeedAuthor { get }
+    /// Who boosted it into the feed, if anyone: hiding the booster hides it too.
+    var boostedBy: FeedAuthor? { get }
+}
+
+extension FeedPost: Countable {}
+extension FeedEvent: Countable { var boostedBy: FeedAuthor? { nil } }
+
 /// The model behind the Countabilibar: a row of per-source chips ("rellm.org 12", "mastodon.social 7") with
 /// checkboxes, and per-author counts inside each. Unchecking a source or an author hides their posts, and for a Rellm
 /// server it also becomes `excluded_author_user_ids` in the next fetch so the server doesn't send them at all.
@@ -37,7 +48,7 @@ struct Countabilibar: Equatable, Sendable {
 
     func isHidden(_ source: FeedSource) -> Bool { hiddenSources.contains(source) }
     func isHidden(_ author: FeedAuthor) -> Bool { hiddenAuthors[author.source]?.contains(author.id) ?? false }
-    func isHidden(_ post: FeedPost) -> Bool {
+    func isHidden<Item: Countable>(_ post: Item) -> Bool {
         // A boost is shown under the original's author but the post is "from" the booster in the reader's feed;
         // hiding either hides it, as in Elm.
         isHidden(post.source) || isHidden(post.author) || (post.boostedBy.map(isHidden) ?? false)
@@ -69,14 +80,14 @@ struct Countabilibar: Equatable, Sendable {
 
     /// Counts what the page shows. `sources` is every source in play, in the page's own order: one with no posts yet
     /// still gets a chip (with 0), so the reader sees it is there.
-    mutating func register(_ posts: [FeedPost], sources: [FeedSource]) {
+    mutating func register<Item: Countable>(_ posts: [Item], sources: [FeedSource]) {
         knownSources = sources
         for post in posts { knownAuthors[post.source, default: [:]][post.author.id] = post.author }
     }
 
     /// The chips, most posts first (ties by name), with each source's authors under it in the same order. A hidden
     /// source or author keeps its place with its count of *loaded* posts, so re-checking brings them back.
-    func counts(for posts: [FeedPost], sources: [FeedSource]) -> [SourceCount] {
+    func counts<Item: Countable>(for posts: [Item], sources: [FeedSource]) -> [SourceCount] {
         var perSource: [FeedSource: [String: (author: FeedAuthor, count: Int)]] = [:]
         for post in posts {
             var authors = perSource[post.source] ?? [:]
@@ -105,7 +116,7 @@ struct Countabilibar: Equatable, Sendable {
     }
 
     /// Posts the page should show (hidden ones removed).
-    func filtered(_ posts: [FeedPost]) -> [FeedPost] { posts.filter { !isHidden($0) } }
+    func filtered<Item: Countable>(_ posts: [Item]) -> [Item] { posts.filter { !isHidden($0) } }
 
     /// The one-source case the Elm bar handles: with a single source the chips are the *authors*.
     func isSingleSource(_ chips: [SourceCount]) -> Bool { chips.count == 1 }

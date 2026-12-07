@@ -41,6 +41,41 @@ enum ProfileRef: Equatable, Hashable, Sendable {
     case bluesky(handle: String)
 }
 
+extension ProfileRef {
+    /// A link the text view can carry for this mention (`rellm-profile:` is handled inside the app, never opened).
+    static let urlScheme = "rellm-profile"
+
+    var url: URL? {
+        var components = URLComponents()
+        components.scheme = Self.urlScheme
+        components.host = "open"
+        switch self {
+        case .rellm(let username, let host):
+            components.queryItems = [URLQueryItem(name: "kind", value: "rellm"), URLQueryItem(name: "user", value: username)]
+                + (host.map { [URLQueryItem(name: "host", value: $0)] } ?? [])
+        case .mastodon(let username, let instance):
+            components.queryItems = [URLQueryItem(name: "kind", value: "mastodon"), URLQueryItem(name: "user", value: username), URLQueryItem(name: "host", value: instance)]
+        case .bluesky(let handle):
+            components.queryItems = [URLQueryItem(name: "kind", value: "bluesky"), URLQueryItem(name: "user", value: handle)]
+        }
+        return components.url
+    }
+
+    init?(url: URL) {
+        guard url.scheme == Self.urlScheme, let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return nil }
+        func value(_ name: String) -> String? { items.first { $0.name == name }?.value.flatMap { $0.isEmpty ? nil : $0 } }
+        guard let user = value("user") else { return nil }
+        switch value("kind") {
+        case "rellm": self = .rellm(username: user, host: value("host"))
+        case "mastodon":
+            guard let host = value("host") else { return nil }
+            self = .mastodon(username: user, instance: host)
+        case "bluesky": self = .bluesky(handle: user)
+        default: return nil
+        }
+    }
+}
+
 indirect enum RichInline: Equatable, Sendable {
     case text(String, RichStyle)
     /// A web link; `url` is always http(s) or mailto (anything else is dropped to plain text).
