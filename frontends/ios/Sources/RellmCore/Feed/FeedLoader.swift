@@ -29,7 +29,6 @@ struct FeedLoader: Sendable {
     let accounts: AccountService
     let rpc: RellmRPC
     let mainHost: String
-    let mastodonFallbackToPublic = true
 
     init(accounts: AccountService, rpc: RellmRPC, mainHost: String) {
         self.accounts = accounts

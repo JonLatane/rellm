@@ -13,6 +13,13 @@ configFiles:
   Debug: Generated/Brand.xcconfig
   Release: Generated/Brand.xcconfig
 
+packages:
+  # The generated Swift bindings for the protos (`Sources/RellmCore/Protos`, `scripts/generate-protos.sh`) need it. The same
+  # version `Package.swift` pins, which is also what generated them.
+  SwiftProtobuf:
+    url: https://github.com/apple/swift-protobuf.git
+    exactVersion: 1.42.1
+
 settings:
   base:
     SWIFT_VERSION: "5.0"
@@ -24,6 +31,8 @@ targets:
   Rellm:
     type: application
     platform: iOS
+    dependencies:
+      - package: SwiftProtobuf
     sources:
       # The same Foundation-only core `Package.swift` builds and tests, plus the SwiftUI app.
       - path: Sources/RellmCore
@@ -73,7 +82,3 @@ targets:
           UIApplicationSupportsMultipleScenes: false
         # The app only talks HTTPS (App Transport Security stays on); this is standard TLS, so exempt from export paperwork.
         ITSAppUsesNonExemptEncryption: false
-        # The web app lets people attach photos/videos and record audio/video to posts.
-        NSCameraUsageDescription: Take photos and videos to attach to your posts.
-        NSMicrophoneUsageDescription: Record audio and video to attach to your posts.
-        NSPhotoLibraryUsageDescription: Choose photos and videos to attach to your posts.

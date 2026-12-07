@@ -98,3 +98,59 @@ final class FeedLoaderTests: XCTestCase {
         XCTAssertEqual(FeedFailure.message(for: CocoaError(.fileReadUnknown)), "Couldn't load")
     }
 }
+
+final class ProfileLoaderTests: XCTestCase {
+    private func loader(_ accounts: AccountService) -> ProfileLoader {
+        ProfileLoader(accounts: accounts, rpc: RellmRPC(transport: FakeTransport { _ in (Data(), 500, [:]) }), mainHost: "rellm.org")
+    }
+
+    func testMastodonProfile() async throws {
+        let transport = FakeTransport { _ in
+            (Data(#"{"id":"77","username":"ann","acct":"ann","display_name":"Ann :cat:","avatar":"https://f.example/a.png","url":"https://m.example/@ann","note":"<p>Hi <a href=\"https://x.example\">x</a></p>","emojis":[{"shortcode":"cat","url":"https://f.example/cat.png"}]}"#.utf8), 200, [:])
+        }
+        let accounts = AccountService(store: InMemorySecretStore(), mastodon: MastodonAPI(transport: transport))
+        let profile = try await loader(accounts).load(.mastodon(username: "ann", instance: "m.example"))
+        XCTAssertEqual(transport.requests[0].url?.path, "/api/v1/accounts/lookup")
+        XCTAssertEqual(transport.requests[0].url?.query, "acct=ann")
+        XCTAssertEqual(profile.filter, FeedAuthorFilter(mastodonInstance: "m.example", mastodonAccountId: "77"))
+        XCTAssertEqual(profile.author.emoji["cat"], "https://f.example/cat.png")
+        XCTAssertEqual(profile.bio.first?.plainText, "Hi x")
+        XCTAssertEqual(profile.webURL?.absoluteString, "https://m.example/@ann")
+        XCTAssertFalse(profile.isRellm)
+    }
+
+    func testMastodonLookupMissIsNotFound() async {
+        let accounts = AccountService(store: InMemorySecretStore(), mastodon: MastodonAPI(transport: FakeTransport { _ in (Data(#"{"error":"nope"}"#.utf8), 200, [:]) }))
+        do {
+            _ = try await loader(accounts).load(.mastodon(username: "ghost", instance: "m.example"))
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertEqual(error as? ProfileError, .notFound)
+        }
+    }
+
+    func testBlueskyProfileUsesTheDidForTheFeed() async throws {
+        let transport = FakeTransport { _ in
+            (Data(#"{"did":"did:plc:abc","handle":"ann.test","displayName":"Ann","description":"Hello there","avatar":"https://cdn.bsky.app/a.jpg"}"#.utf8), 200, [:])
+        }
+        let accounts = AccountService(store: InMemorySecretStore(), bluesky: BlueskyAPI(transport: transport))
+        let profile = try await loader(accounts).load(.bluesky(handle: "@Ann.Test"))
+        XCTAssertEqual(profile.filter.blueskyActor, "did:plc:abc")
+        XCTAssertEqual(profile.author.name, "Ann")
+        XCTAssertEqual(profile.bio.first?.plainText, "Hello there")
+        XCTAssertEqual(profile.webURL?.absoluteString, "https://bsky.app/profile/ann.test")
+        XCTAssertTrue(transport.requests[0].url!.query!.contains("actor=ann.test"))
+    }
+
+    func testABadBlueskyHandleNeverMakesARequest() async {
+        let transport = FakeTransport { _ in (Data(), 200, [:]) }
+        let accounts = AccountService(store: InMemorySecretStore(), bluesky: BlueskyAPI(transport: transport))
+        do {
+            _ = try await loader(accounts).load(.bluesky(handle: "no dots"))
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertEqual(error as? ProfileError, .notFound)
+        }
+        XCTAssertTrue(transport.requests.isEmpty)
+    }
+}
