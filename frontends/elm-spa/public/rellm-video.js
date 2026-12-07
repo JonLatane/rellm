@@ -1129,6 +1129,11 @@
     var height = width / ratio;
     var hidden = false;
     var lifted = document.querySelector(".audio-player-spacer.is-active") ? 5.5 * rem : gutter;
+    // In the native iOS/macOS app a bar floats over the bottom of the screen (and the audio player sits above it): keep
+    // clear of it too. (`--rellm-native-bottom` only means something while `rellm-native-nav` is on <html>.)
+    if (document.documentElement.classList.contains("rellm-native-nav")) {
+      lifted += parseFloat(window.getComputedStyle(document.documentElement).getPropertyValue("--rellm-native-bottom")) || 0;
+    }
     // With the expanded player open (its queue pane fills a phone's screen, so the video stays down here), never reach up over its
     // close button, however short the screen: shrink to fit under it.
     var close = document.querySelector(".audio-player-panel.is-expanded .audio-player-close");

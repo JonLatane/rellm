@@ -22,7 +22,7 @@ graphs:
 	cd architecture && dot -Gdpi=150 -Twebp Service_Architecture.dot -o Service_Architecture.webp
 #	cd architecture && neato -Tsvg Service_Architecture.dot -o Service_Architecture.svg
 
-# Brand artwork (icons, logos, favicons for Rellm, Bull City Social, Oak City Social) lives in branding/,
+# Brand artwork (icons, logos, favicons for Rellm, Bull City Social, Oak City Social, Jonline) lives in branding/,
 # with its own Makefile: see branding/README.md.
 branding:
 	$(MAKE) -C branding

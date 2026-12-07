@@ -37,3 +37,45 @@ extension View {
         #endif
     }
 }
+
+/// Liquid Glass surfaces for the app's own navigation: the same look on iOS 26+, a system material before it.
+extension View {
+    /// `self` on a glass (or frosted) `shape`; `interactive` glass reacts to touch.
+    @ViewBuilder
+    func glassSurface<S: Shape>(in shape: S, interactive: Bool = false) -> some View {
+        #if compiler(>=6.2)
+            if #available(iOS 26.0, *) {
+                let glass: Glass = interactive ? Glass.regular.interactive() : Glass.regular
+                self.glassEffect(glass, in: shape)
+            } else {
+                self.background(.ultraThinMaterial, in: shape)
+            }
+        #else
+            self.background(.ultraThinMaterial, in: shape)
+        #endif
+    }
+}
+
+/// Glass surfaces inside it are drawn as one piece of glass that blends where they come close (iOS 26+); a plain
+/// container before that.
+struct GlassGroup<Content: View>: View {
+    private let spacing: CGFloat
+    private let content: Content
+
+    init(spacing: CGFloat, @ViewBuilder content: () -> Content) {
+        self.spacing = spacing
+        self.content = content()
+    }
+
+    var body: some View {
+        #if compiler(>=6.2)
+            if #available(iOS 26.0, *) {
+                GlassEffectContainer(spacing: spacing) { content }
+            } else {
+                content
+            }
+        #else
+            content
+        #endif
+    }
+}

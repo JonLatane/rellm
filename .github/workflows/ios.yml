@@ -3,7 +3,7 @@
 # of both per brand. See frontends/ios/README.md.
 #
 # Secrets: one set per brand, in that brand's own GitHub environment "ios-<brand>" (Settings -> Environments: ios-rellm,
-# ios-bullcity, ios-oakcity, ...; the job creates an environment if it's absent). Each environment holds four secrets
+# ios-bullcity, ios-oakcity, ios-jonline, ...; the job creates an environment if it's absent). Each environment holds four secrets
 # of the same names, so every brand has its own Apple team and App Store Connect key, and a brand never sees another's.
 # Set them *only* there: a repository- or organization-level secret of the same name would be inherited by every
 # brand's environment as a fallback. Until a brand's secrets are set, its TestFlight job logs a notice and skips itself;

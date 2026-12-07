@@ -1,12 +1,12 @@
 # Rellm for iOS and macOS
 
-A native iOS and macOS shell around a Rellm server's web app, with a **Liquid Glass** tab bar, and **white-labelable**: one
+A native iOS and macOS shell around a Rellm server's web app, with a **Liquid Glass** navigation bar, and **white-labelable**: one
 codebase builds the Rellm app, or an app for any single Rellm server under that server's own name and icon.
 
 * **The pages are the web app.** Each tab is a `WKWebView` showing the server's own site (`/events`, `/posts`, ...), all
   sharing one cookie jar, so you sign in once.
-* **The chrome is native.** A SwiftUI `TabView` -- Liquid Glass on iOS 26, the regular tab bar on iOS 17-18 -- a branded
-  splash screen, and an offline screen.
+* **The chrome is native.** A Liquid Glass bar (iOS 26; a frosted material on iOS 17-18) with the server's tabs and a
+  Login/Profiles button, a branded splash screen, and an offline screen.
 * **The brand is read from the server at launch.** The app doesn't need rebuilding when a server's name, logo, colors
   or navigation change.
 * **One app, iPhone, iPad and Mac.** The Mac version is the same target built as Mac Catalyst
@@ -28,17 +28,45 @@ brand's bundled logo and Rellm's default colors -> fetch the server's configurat
 /backend_host`, then gRPC-Web `GetServerConfiguration`, anonymously, over plain `URLSession`) -> apply it live and cache
 it. On the very first launch the splash waits up to 4 seconds for the server so even the first screen is branded.
 
-**Colors** (`BrandPalette`): the server's *primary* color is the splash background and what shows behind the page
-while it loads; its *navigation* color is the text/icon color on top of it (as in the web app's navbar). The glass
-tab bar floats over page content rather than over the primary color, so the selected-tab tint is whichever server
-color is readable on the page background, in light and dark mode -- darkened/lightened toward the primary color if
-neither is.
+**Colors** (`BrandPalette`): the server's *primary* color is the splash background, what shows behind a page while it
+loads and in the gap an overscroll (pulling down at the top of a page) opens; the splash's name and spinner on it are
+always black or white, whichever contrasts better with it. The glass bar floats over page content rather than over the
+primary color, so the selected-tab tint is whichever server color is readable on the page background, in light and
+dark mode -- darkened/lightened toward the primary color if neither is. The splash shows the server's *short* name.
 
-**Navigation**: Home (the server's logo), then the server's tabs -- by default Events, Posts, People, About -- with
-its titles and emoji or uploaded icons. The server's web app still has its own top bar (accounts, messages,
-...) -- the native tab bar adds to it rather than replacing it. The page gets `html.rellm-ios-app` and
-`window.rellmNative` (`{platform: 'ios', appVersion}`) at document start, and `RellmApp/<version>` in the
-`User-Agent`, so the web app can hide whatever the native shell makes redundant.
+**Navigation** (`NativeNavigationBar`): a floating Liquid Glass bar at the bottom: Home (the server's logo), then the
+server's tabs -- by default Events, Posts, People, About -- with its titles and emoji or uploaded icons, in a strip that
+scrolls sideways when there are more tabs than fit; and, fixed beside it, a **Login/Profiles** button (it reads
+"Profiles" once someone is signed in). **Every tab's page is loaded at launch** (they sit side by side, off screen), so
+the first switch to a tab doesn't wait for it, and switching slides the pages left or right.
+
+**The shell and the web app** share a small contract, so the page needs no sniffing of the `User-Agent`
+(`NativeShell.swift`; the web app's side is `frontends/elm-spa/public/style/shared/native_app.css`):
+
+* The page gets `html.rellm-ios-app` (the platform) and `window.rellmNative` (`{platform: 'ios', appVersion,
+  inactive, toggleAccounts(), closeAccounts(), setActive(bool)}`) at document start, and `RellmApp/<version>` in the
+  `User-Agent`. The shell adds **`html.rellm-native-nav`** -- the class `native_app.css` keys on -- only while the page
+  has the Accounts button the native one presses (`[data-rellm-accounts-toggle]`), so an older web app, or an older
+  app build that has no bar of its own, keeps its navigation.
+* With that class the web app hides its own top navigation -- the Home link, the tabs and its Login button (only the
+  button: the "wrong server" warning beside it stays) -- and keeps the rest: the Starred, Messages and New Post
+  buttons, the breadcrumbs and the Countabilibar. If the page is showing another server's navigation than the one the
+  app is built for (the main server was switched in the Accounts panel, `data-rellm-host-mismatch`,
+  `html.rellm-native-mismatch`), the bar's tabs would be the wrong server's, so the page's own Home link and tabs stay.
+* The native Login/Profiles button presses the web app's own (hidden) accounts button. The **Accounts panel** then
+  comes up in the bottom-right, just above the button as if out of it (top-right corner rounded, the corner against the
+  button square, fading in and *up*). The web app tells the shell whether the panel is open and whether anyone is signed
+  in with `data-rellm-accounts-open` / `data-rellm-signed-in` on `.accounts-menu`; the shell asks a tab's page to close
+  its panel when you move to another tab. The button is only shown while the page has something to press.
+* The shell tells each page where its bar is -- `--rellm-native-bottom`, `--rellm-native-panel-bottom`,
+  `--rellm-native-panel-right` on `<html>`, in px -- so the page leaves room under its last line, the panel lines up
+  with the button, and the surfaces docked to the bottom of the screen (the audio player, the Markdown / media panels, the Messages chat and Reply button, the floating video,
+  the media viewer's toolbar) sit above the bar.
+* Preloaded tabs that aren't on screen tell their page so (`setActive(false)`, also dropping the keyboard the page
+  may hold): the page treats that like a hidden browser tab, so it lets go of its inbox stream after the usual
+  minute instead of every tab holding a connection.
+
+A server running an older web app than the app expects just keeps its own top navigation as well.
 
 **Links**: the server's own hosts stay in the app; other sites open in Safari, and `mailto:`/`tel:`/`sms:` open the
 system's mail/phone/messages. Every other scheme (another app's deep link, `itms-apps:`, `data:`, `blob:`, `javascript:`)
@@ -56,7 +84,7 @@ frontmost window, and one that finishes while the app is in the background waits
 ```
 Package.swift           SwiftPM package for the Foundation-only core, so it builds/tests anywhere (swift test)
 Sources/RellmCore/      protobuf + gRPC-Web decoding, branding model, color math, cache, link + download policy  (no UIKit)
-Sources/RellmApp/       the SwiftUI app: splash, tab bar, web views
+Sources/RellmApp/       the SwiftUI app: splash, glass navigation bar, web views, the page/shell bridge
 Tests/RellmCoreTests/   unit tests (incl. a ServerConfiguration encoded by real protoc from protos/)
 Brands/<brand>/         one white-label: brand.xcconfig, AppIcon.png; optional Logo.png, LaunchImage.png, AppIconMac.png
 Resources/              the Mac version's entitlements (App Sandbox)
@@ -110,14 +138,15 @@ cd frontends/ios && swift test
 
 ## White-labeling
 
-Brands in the repo: `Brands/rellm` (Rellm, `rellm.org`), `Brands/bullcity` (Bull City Social, `bullcity.social`) and
-`Brands/oakcity` (Oak City Social, `oakcity.social`). The bundle IDs under `org.rellm.*` are placeholders -- change each
-to the identifier of the app record you create in App Store Connect.
+Brands in the repo: `Brands/rellm` (Rellm, `rellm.org`), `Brands/bullcity` (Bull City Social, `bullcity.social`),
+`Brands/oakcity` (Oak City Social, `oakcity.social`) and `Brands/jonline` (Jonline, `jonline.io`, bundle ID
+`org.rellm.jonline`). The other bundle IDs under `org.rellm.*` are placeholders -- change each to the identifier of the
+app record you create in App Store Connect.
 
 Their artwork has one source, [`docs/branding`](../../docs/branding/README.md): each brand's `AppIcon.png`,
 `LaunchImage.png` and `AppIconMac.png` (and Rellm's `Logo.png`) are symlinks to PNGs rendered there from an SVG. To
-change a brand's icon, edit its SVG and run `make -C docs/branding`; nothing in `frontends/ios` changes. Bull City and
-Oak City have no `Logo.png`, so their icon is their logo too (the splash rounds its corners).
+change a brand's icon, edit its SVG and run `make -C docs/branding`; nothing in `frontends/ios` changes. Bull City,
+Oak City and Jonline have no `Logo.png`, so their icon is their logo too (the splash rounds its corners).
 
 | File | What | Default |
 |---|---|---|
@@ -155,7 +184,7 @@ raster) -- the app asks for the server's `large` converted size and shows the bu
   it's there that step reports a warning (the iOS upload is unaffected).
 
 Every brand has **its own secrets**, in its own GitHub environment named `ios-<brand>` -- `ios-rellm`, `ios-bullcity`,
-`ios-oakcity`, ... (*Settings -> Environments -> New environment*; the job creates the environment if it doesn't exist,
+`ios-oakcity`, `ios-jonline`, ... (*Settings -> Environments -> New environment*; the job creates the environment if it doesn't exist,
 but it will be empty). Each holds the same four secrets, so each brand can use its own Apple team and App Store Connect
 key, and a brand's job can't read another's:
 

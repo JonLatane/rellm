@@ -4,7 +4,7 @@
 # Needs rsvg-convert (librsvg: `brew install librsvg`, `apt-get install librsvg2-bin`) and ImageMagick
 # (`magick` from 7, or `convert` from 6).
 
-BRANDS := rellm bullcity oakcity
+BRANDS := rellm bullcity oakcity jonline
 
 MAGICK ?= $(if $(shell command -v magick),magick,convert)
 # No timestamps in the PNGs, so re-rendering an unchanged SVG changes no committed file. (ImageMagick 6 writes a
@@ -50,6 +50,10 @@ favicon_source = $(or $(FAVICON_SOURCE_$(1)),$(1)/icon.svg)
 	for size in $(FAVICON_SIZES); do rsvg-convert -w $$size -h $$size $< -o $$tmpdir/$$size.png; done; \
 	$(MAGICK) $(foreach s,$(FAVICON_SIZES),$$tmpdir/$(s).png) $@; \
 	status=$$?; rm -rf $$tmpdir; exit $$status
+
+# Jonline's icon is a photograph embedded in its SVG (`<image href="photo.jpg">`, which `make` can't see): replacing
+# the photo must re-render the master (and the PNGs derived from it) and the favicon.
+jonline/icon.png jonline/favicon.ico: jonline/photo.jpg
 
 clean:
 	rm -f $(foreach b,$(BRANDS),$(b)/icon.png $(b)/icon-rounded.png $(b)/icon-macos.png $(b)/favicon.ico) rellm/emblem.png
