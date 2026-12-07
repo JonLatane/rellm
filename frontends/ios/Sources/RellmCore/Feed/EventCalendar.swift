@@ -1,0 +1,124 @@
+import Foundation
+
+/// A day cell in the month grid.
+struct CalendarDay: Equatable, Identifiable, Sendable {
+    var date: Date  // start of the day in the calendar's zone
+    var inMonth: Bool
+    var isToday: Bool
+    var events: [FeedEvent]
+    var id: Date { date }
+}
+
+/// Pure calendar maths for the Events page: the month grid, which events fall on which day (multi-day events appear on
+/// every day they cover, in the *viewer's* zone), and the agenda grouping. Nothing here touches the clock or the
+/// device's zone -- both are passed in -- so it is testable on Linux in any zone.
+struct EventCalendar: Sendable {
+    var calendar: Calendar
+
+    init(timeZone: TimeZone = .current, firstWeekday: Int? = nil, locale: Locale = .current) {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        calendar.locale = locale
+        calendar.firstWeekday = firstWeekday ?? locale.calendar.firstWeekday
+        self.calendar = calendar
+    }
+
+    func startOfMonth(containing date: Date) -> Date {
+        calendar.date(from: calendar.dateComponents([.year, .month], from: date)) ?? date
+    }
+
+    func month(_ date: Date, offset: Int) -> Date {
+        calendar.date(byAdding: .month, value: offset, to: startOfMonth(containing: date)) ?? date
+    }
+
+    /// Weekday header labels, in the calendar's week order ("S", "M", ...).
+    func weekdaySymbols(short: Bool = true) -> [String] {
+        let symbols = short ? calendar.veryShortStandaloneWeekdaySymbols : calendar.standaloneWeekdaySymbols
+        let first = calendar.firstWeekday - 1
+        return Array(symbols[first...] + symbols[..<first])
+    }
+
+    /// The first and last instants the grid for `month` covers (whole weeks, so leading/trailing days show too) --
+    /// what to ask the server for.
+    func gridRange(for month: Date) -> Range<Date> {
+        let start = startOfMonth(containing: month)
+        let weekStart = weekStartOnOrBefore(start)
+        let end = calendar.date(byAdding: .month, value: 1, to: start)!
+        let lastDay = calendar.date(byAdding: .day, value: -1, to: end)!
+        let gridEnd = calendar.date(byAdding: .day, value: 7, to: weekStartOnOrBefore(lastDay))!
+        return weekStart..<gridEnd
+    }
+
+    private func weekStartOnOrBefore(_ date: Date) -> Date {
+        let day = calendar.startOfDay(for: date)
+        let weekday = calendar.component(.weekday, from: day)
+        let back = (weekday - calendar.firstWeekday + 7) % 7
+        return calendar.date(byAdding: .day, value: -back, to: day)!
+    }
+
+    /// The month as weeks of seven days.
+    func weeks(of month: Date, events: [FeedEvent], now: Date) -> [[CalendarDay]] {
+        let monthStart = startOfMonth(containing: month)
+        let range = gridRange(for: month)
+        let byDay = eventsByDay(events)
+        let today = calendar.startOfDay(for: now)
+        var days: [CalendarDay] = []
+        var day = range.lowerBound
+        while day < range.upperBound {
+            days.append(CalendarDay(
+                date: day, inMonth: calendar.isDate(day, equalTo: monthStart, toGranularity: .month),
+                isToday: day == today, events: byDay[day] ?? []))
+            day = calendar.date(byAdding: .day, value: 1, to: day)!
+        }
+        return stride(from: 0, to: days.count, by: 7).map { Array(days[$0..<$0 + 7]) }
+    }
+
+    /// Start-of-day -> events touching it, each day's list in start order. An event ending exactly at midnight does not
+    /// spill onto the next day; an event ending before it starts (bad data) is treated as an instant. Capped so a
+    /// bogus multi-year event can't make this loop for ever.
+    func eventsByDay(_ events: [FeedEvent], maxDays: Int = 62) -> [Date: [FeedEvent]] {
+        var result: [Date: [FeedEvent]] = [:]
+        for event in events.sorted(by: { ($0.startsAt, $0.id) < ($1.startsAt, $1.id) }) {
+            var day = calendar.startOfDay(for: event.startsAt)
+            let end = max(event.endsAt, event.startsAt)
+            var count = 0
+            repeat {
+                result[day, default: []].append(event)
+                day = calendar.date(byAdding: .day, value: 1, to: day)!
+                count += 1
+            } while day < end && count < maxDays
+        }
+        return result
+    }
+
+    /// The agenda: upcoming days with events, in order. Days with nothing don't appear.
+    func agenda(_ events: [FeedEvent]) -> [(day: Date, events: [FeedEvent])] {
+        eventsByDay(events).map { ($0.key, $0.value) }.sorted { $0.0 < $1.0 }
+    }
+
+    func isAllDay(_ event: FeedEvent) -> Bool {
+        let start = calendar.startOfDay(for: event.startsAt)
+        return event.startsAt == start && event.endsAt >= event.startsAt && event.endsAt.timeIntervalSince(event.startsAt) >= 86_400 - 1
+            && calendar.component(.second, from: event.endsAt) == calendar.component(.second, from: event.startsAt)
+    }
+
+    /// "9:00 – 10:30 AM", "All day", "Fri 9:00 AM – Sat 1:00 AM"; the zone suffix when the event's own zone differs from the viewer's.
+    func timeRange(_ event: FeedEvent, locale: Locale = .current) -> String {
+        if isAllDay(event) { return "All day" }
+        let sameDay = calendar.isDate(event.startsAt, inSameDayAs: event.endsAt) || event.endsAt <= event.startsAt
+        func style(_ withDay: Bool) -> Date.FormatStyle {
+            var s = Date.FormatStyle(date: .omitted, time: .shortened, locale: locale, calendar: calendar, timeZone: calendar.timeZone)
+            if withDay { s = s.weekday(.abbreviated) }
+            return s
+        }
+        var text: String
+        if event.endsAt <= event.startsAt { text = event.startsAt.formatted(style(false)) }
+        else if sameDay { text = "\(event.startsAt.formatted(style(false))) – \(event.endsAt.formatted(style(false)))" }
+        else { text = "\(event.startsAt.formatted(style(true))) – \(event.endsAt.formatted(style(true)))" }
+        if let id = event.timeZoneId, let zone = TimeZone(identifier: id), zone != calendar.timeZone,
+            zone.secondsFromGMT(for: event.startsAt) != calendar.timeZone.secondsFromGMT(for: event.startsAt) {
+            text += " (\(zone.abbreviation(for: event.startsAt) ?? id))"
+        }
+        return text
+    }
+}
