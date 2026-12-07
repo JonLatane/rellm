@@ -30,6 +30,7 @@ struct BlueskyAdapter: Sendable {
         if let quoted = Self.quotedRecord(embed), let quote = self.post(quoted) { post.quoted = [quote] }
         if item["reason"]?["$type"]?.text == "app.bsky.feed.defs#reasonRepost", let by = item["reason"]?["by"] {
             post.boostedBy = author(by)
+            post.listedAt = item["reason"]?["indexedAt"]?.date
         }
         return post
     }
@@ -56,8 +57,10 @@ struct BlueskyAdapter: Sendable {
                     }
                 case "app.bsky.richtext.facet#mention":
                     let label = String(decoding: bytes[start..<end], as: UTF8.self)
+                    // The facet's DID is what the mention points at: the visible text can be abbreviated, and a handle can change.
+                    let did = feature["did"]?.text.flatMap { $0.hasPrefix("did:") ? $0 : nil }
                     let handle = label.hasPrefix("@") ? String(label.dropFirst()) : label
-                    spans.append(Span(start: start, end: end) { _ in .mention(label: label, profile: .bluesky(handle: handle.lowercased())) })
+                    spans.append(Span(start: start, end: end) { _ in .mention(label: label, profile: .bluesky(handle: did ?? handle.lowercased())) })
                 case "app.bsky.richtext.facet#tag":
                     if let tag = feature["tag"]?.text {
                         spans.append(Span(start: start, end: end) { _ in .hashtag(tag) })

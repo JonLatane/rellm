@@ -52,7 +52,7 @@ final class RellmFeedTests: XCTestCase {
         XCTAssertEqual(feed.permalink?.absoluteString, "https://rellm.org/post/p1")
         XCTAssertEqual(feed.createdAt, Date(timeIntervalSince1970: 1000))
         XCTAssertEqual(feed.content, [.paragraph([
-            .text("Hi ", []), .text("there", .bold), .text(" ", []), .mention(label: "@ann", profile: .rellm(username: "ann", host: nil)),
+            .text("Hi ", []), .text("there", .bold), .text(" ", []), .mention(label: "@ann", profile: .rellm(username: "ann", host: "rellm.org")),
         ])])
     }
 

@@ -80,6 +80,10 @@ struct FeedPost: Identifiable, Equatable, Sendable {
     var boostedBy: FeedAuthor?
     /// A quoted post or event (shown embedded).
     var quoted: [FeedPost] = []
+    /// When the post reached the reader's feed, if that differs from when it was written: a boost or repost is listed at
+    /// the time of the boost, not the original's. Ordering and paging use this (a timeline is in listing order).
+    var listedAt: Date?
+    var sortDate: Date { listedAt ?? createdAt }
     /// Used by "Popular" ordering: replies + likes + shares.
     var popularity: Int { replyCount + likeCount + shareCount }
 }

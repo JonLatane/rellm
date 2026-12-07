@@ -37,7 +37,7 @@ final class FeedPagerTests: XCTestCase {
         // Both can still hold older posts: the safe list stops at the *newer* of their last posts (250).
         XCTAssertEqual(pager.safe().map(\.sourceId), ["m5", "m4", "a3", "m2"])
         XCTAssertEqual(pager.sorted().map(\.sourceId), ["m5", "m4", "a3", "m2", "a2", "a1"])
-        XCTAssertEqual(pager.sourceToLoadNext(), rellmA, "the one whose frontier is oldest... holds the list back")
+        XCTAssertEqual(pager.sourceToLoadNext(), mastodon, "the list stops at the newer frontier (250), so mastodon is what holds it there")
         // mastodon finishes: only rellmA holds anything back now (its frontier is 100).
         pager.land(mastodon, posts: [post("m1", mastodon, at: 50)], next: nil)
         XCTAssertEqual(pager.safe().map(\.sourceId), ["m5", "m4", "a3", "m2", "a2", "a1"])
@@ -222,6 +222,27 @@ final class EventCalendarTests: XCTestCase {
         let agenda = cal.agenda([next, late, early])
         XCTAssertEqual(agenda.map(\.day), [date("2026-12-10T00:00:00Z"), date("2026-12-14T00:00:00Z")])
         XCTAssertEqual(agenda[0].events.map(\.id), ["early", "late"])
+    }
+
+    func testAgendaStartsAtTodayAndAllDayFollowsLocalMidnights() {
+        let cal = calendar()
+        let old = event("old", "2026-12-01T08:00:00Z", "2026-12-01T09:00:00Z")
+        let today = event("today", "2026-12-07T20:00:00Z", "2026-12-07T21:00:00Z")
+        let agenda = cal.agenda([old, today], from: date("2026-12-07T08:00:00Z"))
+        XCTAssertEqual(agenda.map(\.day), [date("2026-12-07T00:00:00Z")], "days before today are not part of the agenda")
+        XCTAssertEqual(cal.agenda([old, today]).count, 2, "without a start, every day is listed")
+
+        // A spring-forward day is 23 hours long and a fall-back day 25: both are still "all day".
+        let ny = TimeZone(identifier: "America/New_York")!
+        let nyCal = calendar(ny)
+        func local(_ id: String, _ start: String, _ end: String) -> FeedEvent {
+            event(id, start, end, zone: "America/New_York")
+        }
+        XCTAssertTrue(nyCal.isAllDay(local("spring", "2026-03-08T00:00:00-05:00", "2026-03-09T00:00:00-04:00")))
+        XCTAssertTrue(nyCal.isAllDay(local("fall", "2026-11-01T00:00:00-04:00", "2026-11-02T00:00:00-05:00")))
+        XCTAssertTrue(nyCal.isAllDay(local("two", "2026-12-10T00:00:00-05:00", "2026-12-12T00:00:00-05:00")))
+        XCTAssertFalse(nyCal.isAllDay(local("part", "2026-12-10T00:00:00-05:00", "2026-12-10T12:00:00-05:00")))
+        XCTAssertFalse(nyCal.isAllDay(local("late", "2026-12-10T01:00:00-05:00", "2026-12-11T01:00:00-05:00")))
     }
 
     func testTimeRangeText() {

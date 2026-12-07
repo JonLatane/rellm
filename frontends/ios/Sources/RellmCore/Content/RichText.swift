@@ -41,6 +41,29 @@ enum ProfileRef: Equatable, Hashable, Sendable {
     case bluesky(handle: String)
 }
 
+extension RichBlock {
+    /// Mentions with no server (`@user`) mean a user of the server the content came from: say which.
+    func resolvingLocalHost(_ host: String) -> RichBlock {
+        switch self {
+        case .paragraph(let inlines): return .paragraph(inlines.map { $0.resolvingLocalHost(host) })
+        case .heading(let level, let inlines): return .heading(level: level, inlines.map { $0.resolvingLocalHost(host) })
+        case .quote(let blocks): return .quote(blocks.map { $0.resolvingLocalHost(host) })
+        case .list(let ordered, let start, let items): return .list(ordered: ordered, start: start, items: items.map { $0.map { $0.resolvingLocalHost(host) } })
+        case .code, .rule, .image: return self
+        }
+    }
+}
+
+extension RichInline {
+    func resolvingLocalHost(_ host: String) -> RichInline {
+        switch self {
+        case .mention(let label, .rellm(let username, nil)): return .mention(label: label, profile: .rellm(username: username, host: host))
+        case .link(let children, let url): return .link(children.map { $0.resolvingLocalHost(host) }, url: url)
+        default: return self
+        }
+    }
+}
+
 extension ProfileRef {
     /// A link the text view can carry for this mention (`rellm-profile:` is handled inside the app, never opened).
     static let urlScheme = "rellm-profile"

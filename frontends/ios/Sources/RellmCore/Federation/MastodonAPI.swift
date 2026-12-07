@@ -7,7 +7,7 @@ import FoundationNetworking
 enum MastodonError: Error, Equatable {
     case invalidInstance
     case http(Int)
-    /// 401 (the token was revoked or expired) or 403.
+    /// 401: the token was revoked or expired.
     case unauthorized
     case malformed
     case registrationFailed
@@ -177,7 +177,9 @@ struct MastodonAPI: Sendable {
         let (data, response) = try await transport.send(request)
         switch response.statusCode {
         case 200..<300: break
-        case 401, 403: throw MastodonError.unauthorized
+        // Only a 401 says the token is dead: a 403 is the server refusing *this* request (a scope, a private timeline),
+        // which says nothing about the account.
+        case 401: throw MastodonError.unauthorized
         default: throw MastodonError.http(response.statusCode)
         }
         do { return try JSON.parse(data) } catch { throw MastodonError.malformed }

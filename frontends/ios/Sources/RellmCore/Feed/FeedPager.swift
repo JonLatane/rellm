@@ -87,7 +87,7 @@ struct FeedPager: Equatable, Sendable {
     /// How far one source's loaded posts reach (its last post's rank / oldest time), `nil` if it has none.
     private func frontier(of feed: SourceFeed) -> (rank: Int, millis: Double)? {
         guard !feed.posts.isEmpty else { return nil }
-        return (feed.posts.count - 1, feed.posts.map { $0.createdAt.timeIntervalSince1970 }.min() ?? 0)
+        return (feed.posts.count - 1, feed.posts.map { $0.sortDate.timeIntervalSince1970 }.min() ?? 0)
     }
 
     /// Frontiers of the sources that still have pages to give.
@@ -100,15 +100,22 @@ struct FeedPager: Equatable, Sendable {
         var entries = active.flatMap(Self.ranked)
         switch order {
         case .recency:
-            entries.sort { $0.post.createdAt != $1.post.createdAt ? $0.post.createdAt > $1.post.createdAt : $0.post.id < $1.post.id }
+            entries.sort { $0.post.sortDate != $1.post.sortDate ? $0.post.sortDate > $1.post.sortDate : $0.post.id < $1.post.id }
         case .rank:
             entries.sort {
                 if $0.rank != $1.rank { return $0.rank < $1.rank }
-                return $0.post.createdAt != $1.post.createdAt ? $0.post.createdAt > $1.post.createdAt : $0.post.id < $1.post.id
+                return $0.post.sortDate != $1.post.sortDate ? $0.post.sortDate > $1.post.sortDate : $0.post.id < $1.post.id
             }
         }
         var seen = Set<String>()
         return entries.map(\.post).filter { !deduplicate || seen.insert($0.id).inserted }
+    }
+
+    /// Every loaded post of every source, hidden ones included: what the Countabilibar counts.
+    func everything() -> [FeedPost] {
+        var copy = self
+        copy.ignored = []
+        return copy.sorted()
     }
 
     /// The posts that nothing unloaded can come before.
@@ -120,7 +127,7 @@ struct FeedPager: Equatable, Sendable {
             // A source not heard from yet (or with pages left but nothing delivered) could precede anything.
             if active.contains(where: { !$0.started || ($0.hasMore && $0.posts.isEmpty) }) { return [] }
             guard let bound = frontiers.map(\.millis).max() else { return all }
-            return all.filter { $0.createdAt.timeIntervalSince1970 >= bound }
+            return all.filter { $0.sortDate.timeIntervalSince1970 >= bound }
         case .rank:
             if active.contains(where: { !$0.started || ($0.hasMore && $0.posts.isEmpty) }) { return [] }
             guard let bound = frontiers.map(\.rank).min() else { return all }
@@ -137,7 +144,9 @@ struct FeedPager: Equatable, Sendable {
         guard !open.isEmpty else { return nil }
         switch order {
         case .recency:
-            return open.min { (frontier(of: $0)?.millis ?? 0) < (frontier(of: $1)?.millis ?? 0) }?.source
+            // The list is safe down to the *newest* frontier, so the source that stops it there (not the one furthest
+            // behind) is the one whose next page reveals more.
+            return open.max { (frontier(of: $0)?.millis ?? 0) < (frontier(of: $1)?.millis ?? 0) }?.source
         case .rank:
             return open.min { $0.posts.count < $1.posts.count }?.source
         }

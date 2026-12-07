@@ -50,13 +50,30 @@ actor AccountService {
 
     /// Reads the saved accounts. A damaged blob is treated as empty rather than crashing the app on launch.
     func load() {
-        guard let data = try? store.read(), let loaded = try? JSONDecoder().decode(AccountBook.self, from: data) else { return }
-        book = loaded
+        do {
+            guard let data = try store.read() else { return }
+            book = try JSONDecoder().decode(AccountBook.self, from: data)
+        } catch {
+            // Secure storage is unavailable, or the saved book is damaged. Keep going with an empty book, but never write
+            // over what is stored (it may be readable again later), and let the app say sign-ins won't last.
+            storageProblem = true
+            writesBlocked = true
+        }
     }
 
+    /// Secure storage couldn't be read or written: what is signed in now may not survive a relaunch. The Accounts panel says so.
+    private(set) var storageProblem = false
+    private var writesBlocked = false
+
     private func save() {
-        // A failure to write isn't recoverable by the caller and the in-memory book is still right; the next change retries.
-        try? store.write(try? JSONEncoder().encode(book))
+        guard !writesBlocked else { return }
+        do {
+            try store.write(try JSONEncoder().encode(book))
+            storageProblem = false
+        } catch {
+            // The in-memory book is still right and the next change retries; the caller can't do more than tell the person.
+            storageProblem = true
+        }
     }
 
     func update(_ change: (inout AccountBook) -> Void) {

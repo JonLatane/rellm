@@ -68,8 +68,16 @@ extension AccountService {
         do {
             return try await body(account)
         } catch MastodonError.unauthorized {
+            // Another call may have refreshed this account while this one was in flight (an instance that invalidates a
+            // refresh token once it is used would then reject a second refresh): use what is stored now, if it is newer.
+            if let current = book.mastodon.first(where: { $0.id == accountId }), current.accessToken != account.accessToken {
+                do { return try await body(current) } catch MastodonError.unauthorized {
+                    markMastodonNeedsReauth(accountId, ifTokenIs: current.accessToken)
+                    throw AccountError.sessionEnded
+                }
+            }
             guard let refreshToken = account.refreshToken else {
-                markMastodonNeedsReauth(accountId)
+                markMastodonNeedsReauth(accountId, ifTokenIs: account.accessToken)
                 throw AccountError.sessionEnded
             }
             do {
@@ -82,22 +90,26 @@ extension AccountService {
                     }
                 }
             } catch MastodonError.unauthorized, MastodonError.http(400) {
-                markMastodonNeedsReauth(accountId)
+                // A failed refresh only ends the account if nobody has replaced the credential meanwhile.
+                markMastodonNeedsReauth(accountId, ifTokenIs: account.accessToken)
                 throw AccountError.sessionEnded
             }
             guard let refreshed = book.mastodon.first(where: { $0.id == accountId }) else { throw AccountError.unknownAccount }
             do {
                 return try await body(refreshed)
             } catch MastodonError.unauthorized {
-                markMastodonNeedsReauth(accountId)
+                markMastodonNeedsReauth(accountId, ifTokenIs: refreshed.accessToken)
                 throw AccountError.sessionEnded
             }
         }
     }
 
-    private func markMastodonNeedsReauth(_ accountId: String) {
+    /// Marks the account for reconnecting -- unless its credential is no longer the one that failed.
+    private func markMastodonNeedsReauth(_ accountId: String, ifTokenIs token: String) {
         update { book in
-            if let i = book.mastodon.firstIndex(where: { $0.id == accountId }) { book.mastodon[i].needsReauth = true }
+            if let i = book.mastodon.firstIndex(where: { $0.id == accountId }), book.mastodon[i].accessToken == token {
+                book.mastodon[i].needsReauth = true
+            }
         }
     }
 

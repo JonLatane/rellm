@@ -84,6 +84,35 @@ final class AccountServiceTests: XCTestCase {
         AccountService(store: store, rpc: RellmRPC(transport: fake), deviceName: "Test Phone", now: now)
     }
 
+    private struct BrokenStore: SecretStore {
+        func read() throws -> Data? { throw CocoaError(.fileReadNoPermission) }
+        func write(_ data: Data?) throws { throw CocoaError(.fileWriteNoPermission) }
+    }
+
+    private final class Spy: SecretStore, @unchecked Sendable {
+        var writes = 0
+        var failReads = true
+        func read() throws -> Data? { if failReads { throw CocoaError(.fileReadNoPermission) }; return nil }
+        func write(_ data: Data?) throws { writes += 1 }
+    }
+
+    func testUnreadableStorageIsReportedAndNeverOverwritten() async {
+        let spy = Spy()
+        let accounts = AccountService(store: spy, rpc: RellmRPC(transport: FakeRellm()), deviceName: "Test Phone")
+        await accounts.load()
+        let problem = await accounts.storageProblem
+        XCTAssertTrue(problem, "a store that can't be read is something the person should hear about")
+        await accounts.addServer("other.example")
+        XCTAssertEqual(spy.writes, 0, "what is stored may be readable again, so nothing is written over it")
+    }
+
+    func testStorageThatCannotBeWrittenIsReported() async {
+        let accounts = AccountService(store: BrokenStore(), rpc: RellmRPC(transport: FakeRellm()), deviceName: "Test Phone")
+        await accounts.addServer("other.example")
+        let problem = await accounts.storageProblem
+        XCTAssertTrue(problem)
+    }
+
     func testSignInStoresTheAccountAndSendsCredentialsAndDeviceName() async throws {
         let fake = FakeRellm()
         let expiry = Date().addingTimeInterval(900)

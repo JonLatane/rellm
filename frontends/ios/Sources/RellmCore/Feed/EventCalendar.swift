@@ -91,15 +91,21 @@ struct EventCalendar: Sendable {
         return result
     }
 
-    /// The agenda: upcoming days with events, in order. Days with nothing don't appear.
-    func agenda(_ events: [FeedEvent]) -> [(day: Date, events: [FeedEvent])] {
-        eventsByDay(events).map { ($0.key, $0.value) }.sorted { $0.0 < $1.0 }
+    /// The agenda: days with events from `now`'s day on, in order. Days with nothing don't appear, and neither do the
+    /// days an event that is still running began on -- it is listed under today.
+    func agenda(_ events: [FeedEvent], from now: Date? = nil) -> [(day: Date, events: [FeedEvent])] {
+        let first = now.map { calendar.startOfDay(for: $0) }
+        return eventsByDay(events).map { ($0.key, $0.value) }.filter { first == nil || $0.0 >= first! }.sorted { $0.0 < $1.0 }
     }
 
+    /// A whole number of local days, midnight to midnight (a spring-forward day is 23 hours long, a fall-back day 25).
     func isAllDay(_ event: FeedEvent) -> Bool {
         let start = calendar.startOfDay(for: event.startsAt)
-        return event.startsAt == start && event.endsAt >= event.startsAt && event.endsAt.timeIntervalSince(event.startsAt) >= 86_400 - 1
-            && calendar.component(.second, from: event.endsAt) == calendar.component(.second, from: event.startsAt)
+        guard event.startsAt == start, event.endsAt > event.startsAt else { return false }
+        // Ends at a midnight, or one second short of it (how some clients write "until the end of the day").
+        let end = event.endsAt.addingTimeInterval(1)
+        let endDay = calendar.startOfDay(for: end)
+        return (end == endDay || event.endsAt == endDay) && endDay > start
     }
 
     /// "9:00 – 10:30 AM", "All day", "Fri 9:00 AM – Sat 1:00 AM"; the zone suffix when the event's own zone differs from the viewer's.

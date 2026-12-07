@@ -149,7 +149,7 @@ final class MastodonAPITests: XCTestCase {
     }
 
     func testStatusCodes() async {
-        for (status, expected) in [(401, MastodonError.unauthorized), (403, .unauthorized), (500, .http(500)), (404, .http(404))] {
+        for (status, expected) in [(401, MastodonError.unauthorized), (403, .http(403)), (500, .http(500)), (404, .http(404))] {
             let api = MastodonAPI(transport: FakeTransport { _ in (Data("{}".utf8), status, [:]) })
             do {
                 _ = try await api.verifyCredentials(instance: "mastodon.example", token: "t")
@@ -340,7 +340,7 @@ final class BlueskyAdapterTests: XCTestCase {
         """
         let post = try XCTUnwrap(adapter.post(item(text: text, facets: facets)))
         XCTAssertEqual(post.content, [.paragraph([
-            .text("héllo 🌍 ", []), .mention(label: "@bob.test", profile: .bluesky(handle: "bob.test")), .text(" ", []),
+            .text("héllo 🌍 ", []), .mention(label: "@bob.test", profile: .bluesky(handle: "did:plc:bob")), .text(" ", []),
             .hashtag("tag"), .text(" ", []), .link([.text("https://x.example", [])], url: "https://x.example"),
         ])])
     }

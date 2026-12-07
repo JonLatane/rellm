@@ -24,6 +24,7 @@ struct MastodonAdapter: Sendable {
         if let original = status["reblog"] {
             guard var boosted = post(original) else { return nil }
             boosted.boostedBy = author(status["account"] ?? .null)
+            boosted.listedAt = status["created_at"]?.date
             return boosted
         }
         guard let id = status["id"]?.text, let account = status["account"] else { return nil }

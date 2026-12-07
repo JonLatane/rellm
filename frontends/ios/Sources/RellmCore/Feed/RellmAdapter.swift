@@ -86,7 +86,7 @@ struct RellmAdapter: Sendable {
 
     func post(_ post: Rellm_Post) -> FeedPost {
         let title = post.hasTitle && !post.title.isEmpty ? post.title : nil
-        var content = post.hasContent ? markdown.parse(post.content) : []
+        var content = post.hasContent ? markdown.parse(post.content).map { $0.resolvingLocalHost(endpoint.host) } : []
         // A bare link post (no text): show the link.
         if content.isEmpty, post.hasLink, let safe = LinkSafety.safeURL(post.link) {
             content = [.paragraph([.link([.text(post.link, [])], url: safe)])]

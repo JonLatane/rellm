@@ -33,9 +33,10 @@ struct ProfileLoader: Sendable {
         guard let user = try await source.user(username: username) else { throw ProfileError.notFound }
         return ProfileSummary(
             author: user.author,
-            bio: MarkdownParser(base: endpoint.url(path: "/"), emoji: [:]).parse(user.bio),
+            bio: MarkdownParser(base: endpoint.url(path: "/"), emoji: [:]).parse(user.bio).map { $0.resolvingLocalHost(endpoint.host) },
             filter: FeedAuthorFilter(rellmHost: endpoint.host, rellmUserId: user.id),
-            webURL: endpoint.url(path: "/\(username)"))
+            // By ID: a username the web app reserves for a page of its own would open that page instead.
+            webURL: endpoint.url(path: "/user/\(user.id)"))
     }
 
     private func mastodon(username: String, instance: String) async throws -> ProfileSummary {
@@ -62,7 +63,9 @@ struct ProfileLoader: Sendable {
     }
 
     private func bluesky(handle: String) async throws -> ProfileSummary {
-        guard let normalized = BlueskyAPI.normalizeHandle(handle) else { throw ProfileError.notFound }
+        // A mention carries the account's DID; a typed or linked name is a handle.
+        let isDID = handle.hasPrefix("did:") && handle.dropFirst(4).allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || ":._%-".contains($0)) }
+        guard let normalized = isDID ? handle : BlueskyAPI.normalizeHandle(handle) else { throw ProfileError.notFound }
         let api = accounts.blueskyAPI
         let book = await accounts.book
         let json: JSON
@@ -79,6 +82,6 @@ struct ProfileLoader: Sendable {
         let bio = description.isEmpty ? [] : BlueskyAdapter.content(text: description, facets: [])
         return ProfileSummary(
             author: author, bio: bio, filter: FeedAuthorFilter(blueskyActor: json["did"]?.text ?? normalized),
-            webURL: URL(string: "https://bsky.app/profile/\(normalized)"))
+            webURL: URL(string: "https://bsky.app/profile/\(json["handle"]?.text ?? normalized)"))
     }
 }
