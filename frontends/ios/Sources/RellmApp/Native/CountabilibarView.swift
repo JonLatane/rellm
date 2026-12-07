@@ -91,7 +91,7 @@ struct CountabilibarView: View {
     }
 }
 
-/// The three feeds, as a picker. Following is disabled when nobody is signed in anywhere.
+/// The three feeds, as a picker. Following is left out when nobody is signed in anywhere (a segmented control can't grey out one segment).
 struct FeedModePicker: View {
     let mode: FeedMode
     let followingAvailable: Bool
@@ -99,7 +99,7 @@ struct FeedModePicker: View {
 
     var body: some View {
         Picker("Feed", selection: Binding(get: { mode }, set: { select($0) })) {
-            ForEach(FeedMode.allCases) { entry in
+            ForEach(FeedMode.allCases.filter { $0 != .following || followingAvailable || mode == .following }) { entry in
                 Text(entry.title).tag(entry)
             }
         }

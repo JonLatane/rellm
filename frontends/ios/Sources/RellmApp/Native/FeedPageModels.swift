@@ -65,7 +65,7 @@ final class PostsModel: ObservableObject {
     }
 
     func setMode(_ newMode: FeedMode) {
-        guard newMode != mode else { return }
+        guard newMode != mode, newMode != .following || followingAvailable else { return }
         mode = newMode
         reload()
     }
