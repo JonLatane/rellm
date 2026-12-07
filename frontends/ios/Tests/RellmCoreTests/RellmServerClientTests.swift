@@ -62,6 +62,17 @@ final class RellmServerClientTests: XCTestCase {
         XCTAssertNil(call.value(forHTTPHeaderField: "Authorization"), "branding is fetched anonymously")
     }
 
+    func testAnExplicitPortOnTheBackendHostIsTheOnlyOneTried() async throws {
+        let transport = FakeTransport { request in
+            switch request.url!.path {
+            case "/backend_host": return (Data("backend.rellm.org:443\n".utf8), 200, [:])
+            default: return (Self.grpcOK(PB.serverConfiguration(name: "Rellm.org")), 200, [:])
+            }
+        }
+        _ = try await RellmServerClient(transport: transport).fetchBranding(for: endpoint)
+        XCTAssertEqual(transport.requests.compactMap(\.url?.port), [443], "the advertised :443 is used as given; 27707 is never probed")
+    }
+
     /// What a production server does: gRPC-Web on 27707, a plain web server (404) on 443.
     func testUsesTheGrpcPortAndFallsBackTo443() async throws {
         let on27707 = FakeTransport { request in

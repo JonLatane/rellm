@@ -111,7 +111,7 @@ actor AccountService {
         if response.hasVerificationChallenge || response.refreshToken.token.isEmpty { throw AccountError.verificationRequired }
         let user = response.user
         var account = RellmAccount(
-            host: host, userId: user.id, username: user.username,
+            host: ServerEndpoint(host)?.identity ?? host, userId: user.id, username: user.username,
             displayName: nonEmpty(user.realName),
             avatarMediaId: user.hasAvatar ? nonEmpty(user.avatar.id) : nil,
             refreshToken: response.refreshToken.token)
@@ -217,7 +217,7 @@ actor AccountService {
 
     func addServer(_ host: String) {
         guard let endpoint = ServerEndpoint(host) else { return }
-        update { if !$0.extraServers.contains(endpoint.host) { $0.extraServers.append(endpoint.host) } }
+        update { if !$0.extraServers.contains(endpoint.identity) { $0.extraServers.append(endpoint.identity) } }
     }
 
     private func endpoint(_ host: String) throws -> ServerEndpoint {

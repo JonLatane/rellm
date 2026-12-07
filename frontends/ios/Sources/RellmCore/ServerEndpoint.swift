@@ -17,8 +17,6 @@ struct ServerEndpoint: Equatable, Sendable {
         }
         if text.contains("@") { return nil }
         guard !text.isEmpty, Self.isPlausibleHost(text) else { return nil }
-        // `rellm.org:443` and `rellm.org` are one server: keep one spelling, so accounts, feeds and media agree on it.
-        if text.hasSuffix(":443") { text = String(text.dropLast(4)) }
         self.host = text
     }
 
@@ -32,6 +30,11 @@ struct ServerEndpoint: Equatable, Sendable {
         guard name.allSatisfy({ allowed.contains($0) }) else { return false }
         return !name.hasPrefix(".") && !name.hasSuffix(".") && !name.contains("..")
     }
+
+    /// The one spelling accounts, saved servers and media tokens use for this server: `rellm.org:443` and `rellm.org` are the
+    /// same place. (`host` itself stays as given, since an explicit `:443` on a *backend* address is a routing choice -- it
+    /// means "don't probe the dedicated gRPC port".)
+    var identity: String { host.hasSuffix(":443") ? String(host.dropLast(4)) : host }
 
     /// `https://host` -- the web app's origin.
     var origin: URL { URL(string: "https://\(host)")! }
