@@ -7,7 +7,7 @@ extension RGBColor {
 }
 
 /// Liquid Glass where the OS has it (iOS 26+), a system material elsewhere. The `#if` keeps the project buildable
-/// with an older Xcode too: only Xcode 26's SDK (Swift 6.2) has the glass APIs.
+/// with an older Xcode too: only Xcode 26 and later (Swift 6.2+) have the glass APIs.
 extension View {
     /// A glass (or frosted) rounded card behind `self`.
     @ViewBuilder

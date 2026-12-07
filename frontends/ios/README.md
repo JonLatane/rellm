@@ -12,7 +12,8 @@ codebase builds the Rellm app, or an app for any single Rellm server under that 
 * **One app, iPhone, iPad and Mac.** The Mac version is the same target built as Mac Catalyst
   ([below](#macos)), under the same bundle ID, so it's one app (and one purchase) in App Store Connect.
 
-Requires Xcode 26 (the iOS 26 SDK) to build with Liquid Glass; the deployment target is iOS 17 (macOS 14 for the Mac).
+CI builds with Xcode 27 (the iOS and macOS 27 SDKs). Liquid Glass needs at least Xcode 26 (the iOS 26 SDK); the deployment
+target is still iOS 17 (macOS 14 for the Mac), so the app runs on older systems than it is built with.
 
 ## What comes from where
 
@@ -37,7 +38,8 @@ dark mode -- darkened/lightened toward the primary color if neither is. The spla
 **Navigation** (`NativeNavigationBar`): a floating Liquid Glass bar at the bottom: Home (the server's logo), then the
 server's tabs -- by default Events, Posts, People, About -- with its titles and emoji or uploaded icons, in a strip that
 scrolls sideways when there are more tabs than fit; and, fixed beside it, a **Login/Profiles** button (it reads
-"Profiles" once someone is signed in). **Every tab's page is loaded at launch** (they sit side by side, off screen), so
+"Profiles" once someone is signed in). Every tab's icon is drawn at one size, whatever was uploaded (photos are cropped to the same rounded square the emoji sit in).
+**Every tab's page is loaded at launch** (they sit side by side, off screen), so
 the first switch to a tab doesn't wait for it, and switching slides the pages left or right.
 
 **The shell and the web app** share a small contract, so the page needs no sniffing of the `User-Agent`
@@ -45,19 +47,24 @@ the first switch to a tab doesn't wait for it, and switching slides the pages le
 
 * The page gets `html.rellm-ios-app` (the platform) and `window.rellmNative` (`{platform: 'ios', appVersion,
   inactive, toggleAccounts(), closeAccounts(), setActive(bool)}`) at document start, and `RellmApp/<version>` in the
-  `User-Agent`. The shell adds **`html.rellm-native-nav`** -- the class `native_app.css` keys on -- only while the page
-  has the Accounts button the native one presses (`[data-rellm-accounts-toggle]`), so an older web app, or an older
-  app build that has no bar of its own, keeps its navigation.
-* With that class the web app hides its own top navigation -- the Home link, the tabs and its Login button (only the
-  button: the "wrong server" warning beside it stays) -- and keeps the rest: the Starred, Messages and New Post
-  buttons, the breadcrumbs and the Countabilibar. If the page is showing another server's navigation than the one the
-  app is built for (the main server was switched in the Accounts panel, `data-rellm-host-mismatch`,
-  `html.rellm-native-mismatch`), the bar's tabs would be the wrong server's, so the page's own Home link and tabs stay.
+  `User-Agent`. The shell adds **`html.rellm-native-nav`** -- the class `native_app.css` keys on -- only once the page
+  has an Accounts button for the native one to press (`[data-rellm-accounts-toggle]`, else `.accounts-menu-toggle`,
+  which every version of the web app has), so an older app build that has no bar of its own, or a page that hasn't
+  rendered yet, keeps its navigation.
+* With that class the web app hides its own Login button (only the button: the "wrong server" warning beside it stays)
+  and keeps the rest of its top navigation: the Starred, Messages and New Post buttons, the breadcrumbs and the
+  Countabilibar. Its Home link and tabs are hidden
+  unless the app sets `html.rellm-native-mismatch`, which it does whenever the page doesn't say explicitly that it is
+  showing the server the app is for (`data-rellm-host-mismatch="false"`): if the main server was switched in the
+  Accounts panel the bar's tabs would be the wrong server's, and an older web app says nothing, so in both cases the
+  page's own tabs stay. (This is the class every app build and stylesheet version has used, so they work in any pairing.)
 * The native Login/Profiles button presses the web app's own (hidden) accounts button. The **Accounts panel** then
   comes up in the bottom-right, just above the button as if out of it (top-right corner rounded, the corner against the
   button square, fading in and *up*). The web app tells the shell whether the panel is open and whether anyone is signed
   in with `data-rellm-accounts-open` / `data-rellm-signed-in` on `.accounts-menu`; the shell asks a tab's page to close
-  its panel when you move to another tab. The button is only shown while the page has something to press.
+  its panel when you move to another tab. The button works with an older web app too: it falls back to the page's own accounts button and reads
+  its `is-open` / `has-avatars` classes for the state. The first launch of each app build (each local Xcode build too) clears the web views' HTTP
+  cache (the server serves its scripts for hours, so a page could otherwise still run the previous build's web app).
 * The shell tells each page where its bar is -- `--rellm-native-bottom`, `--rellm-native-panel-bottom`,
   `--rellm-native-panel-right` on `<html>`, in px -- so the page leaves room under its last line, the panel lines up
   with the button, and the surfaces docked to the bottom of the screen (the audio player, the Markdown / media panels, the Messages chat and Reply button, the floating video,
@@ -115,7 +122,7 @@ To sign locally, set `DEVELOPMENT_TEAM` in your brand's `brand.xcconfig` (or in 
 The Mac version is **Mac Catalyst**: the same SwiftUI app and `WKWebView`s, built for macOS by choosing *My Mac (Mac
 Catalyst)* as the run destination (or `-destination 'generic/platform=macOS,variant=Mac Catalyst'`). There is no
 separate Mac code to maintain -- the tab bar, branding, links and downloads all work as on the iPad -- and the Mac gets
-Liquid Glass on macOS 26 and the regular look on macOS 14-15.
+Liquid Glass on macOS 26 and later and the regular look on macOS 14-15.
 
 * **One App Store Connect app.** The Mac build keeps the iOS bundle ID (`DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER =
   NO`), so in App Store Connect you add the **macOS** platform to the same app record (*the app -> add macOS*): iOS and
@@ -176,7 +183,7 @@ raster) -- the app asks for the server's `large` converted size and shows the bu
 `.github/workflows/ios.yml` (only runs when `frontends/ios/**` or `docs/branding/**` changes):
 
 * **Test core (Linux)** -- `swift test` in a `swift:6.2` container.
-* **Build `<brand>`** (macOS, Xcode 26) -- generates the project, runs the tests, builds unsigned for the iOS
+* **Build `<brand>`** (the `xcode-27` runner image: macOS 27, Xcode 27) -- generates the project, runs the tests, builds unsigned for the iOS
   Simulator and for the Mac (Catalyst). Needs no secrets; runs on PRs.
 * **TestFlight `<brand>`** -- on pushes to `main` and manual runs (`Actions -> iOS -> Run workflow`, optionally one
   brand): archives for iOS and for the Mac, signs automatically, uploads both to TestFlight. **Skips itself with a

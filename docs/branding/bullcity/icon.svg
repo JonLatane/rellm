@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
   <!-- Bull City Social (bullcity.social) icon. A bull for Durham, the Bull City, on the site's primary navy
-       (#004882), with Durham's seven stars and the red and gold stripes of the flag-style logo the site used before.
+       (#004882), with Durham's seven stars and the gold-over-red stripes of the flag-style logo the site used before.
        Square and full bleed: icon-rounded.png and iOS round the corners. Rendered by docs/branding/Makefile. -->
   <defs>
     <radialGradient id="bg" cx="50%" cy="38%" r="75%">
@@ -43,6 +43,6 @@
   <ellipse cx="456" cy="762" rx="20" ry="27" fill="#003466" transform="rotate(12 456 762)"/>
   <ellipse cx="568" cy="762" rx="20" ry="27" fill="#003466" transform="rotate(-12 568 762)"/>
   <!-- flag stripes -->
-  <rect x="0" y="948" width="1024" height="38" fill="#e8112d"/>
-  <rect x="0" y="986" width="1024" height="38" fill="#ffc72c"/>
+  <rect x="0" y="948" width="1024" height="38" fill="#ffc72c"/>
+  <rect x="0" y="986" width="1024" height="38" fill="#e8112d"/>
 </svg>

@@ -18,6 +18,33 @@ enum TabIconRenderer {
         return image.withRenderingMode(.alwaysOriginal)
     }
 
+    /// An uploaded tab icon, made to look like its siblings: photos and artwork come in every shape, so each is
+    /// cropped to fill the same rounded square (an emoji icon's glyph sits in that square too).
+    static func squared(_ image: UIImage) -> UIImage {
+        guard image.size.width > 0, image.size.height > 0 else { return image }
+        let box = CGSize(width: pointSize, height: pointSize)
+        let side = pointSize - 4
+        let target = CGRect(x: (box.width - side) / 2, y: (box.height - side) / 2, width: side, height: side)
+        let ratio = max(side / image.size.width, side / image.size.height)
+        let drawn = CGSize(width: image.size.width * ratio, height: image.size.height * ratio)
+        let result = UIGraphicsImageRenderer(size: box).image { _ in
+            UIBezierPath(roundedRect: target, cornerRadius: side * 0.24).addClip()
+            image.draw(
+                in: CGRect(
+                    x: target.midX - drawn.width / 2, y: target.midY - drawn.height / 2,
+                    width: drawn.width, height: drawn.height))
+        }
+        return result.withRenderingMode(.alwaysOriginal)
+    }
+
+    /// The server's logo as the Home icon: the same rounded square when it is (nearly) square, so Home matches the
+    /// other tabs; a wide or tall logo (a wordmark) is fitted whole instead of cropped.
+    static func logo(_ image: UIImage) -> UIImage {
+        guard image.size.width > 0, image.size.height > 0 else { return image }
+        let aspect = image.size.width / image.size.height
+        return (0.75...1.34).contains(aspect) ? squared(image) : scaled(image)
+    }
+
     /// `image` fitted into a tab-bar-sized square, colors kept.
     static func scaled(_ image: UIImage) -> UIImage {
         let box = CGSize(width: pointSize, height: pointSize)
