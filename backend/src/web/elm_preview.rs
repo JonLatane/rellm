@@ -1,15 +1,42 @@
 use lazy_static::lazy_static;
 use rocket::{
     http::{ContentType, Status},
+    response::{self, Responder},
     tokio::sync::RwLock,
-    Responder,
+    Request, Response,
 };
 use rocket_cache_response::CacheResponse;
+use std::{io::Cursor, time::{Duration, Instant}};
+use rocket::tokio;
 
-#[derive(Responder, Clone)]
+use super::spa_cache;
+
+/// A rendered page of the SPA. Always sent with an `ETag` (a hash of the exact page, link preview included) and
+/// answered with a bodiless `304` when the browser already has it -- see `spa_cache`.
+#[derive(Clone)]
 pub struct RellmResponder {
     pub inner: String,
     pub content_type: ContentType,
+}
+
+impl<'r> Responder<'r, 'static> for RellmResponder {
+    fn respond_to(self, request: &'r Request<'_>) -> response::Result<'static> {
+        let etag = spa_cache::content_etag(self.inner.as_bytes());
+        // The `Cache-Control` is the `CacheResponse` around this (the callers set it).
+        if spa_cache::not_modified(request, &etag) {
+            return Response::build()
+                .status(Status::NotModified)
+                .raw_header("ETag", etag)
+                .raw_header("Vary", "Accept-Encoding")
+                .ok();
+        }
+        Response::build()
+            .header(self.content_type)
+            .raw_header("ETag", etag)
+            .raw_header("Vary", "Accept-Encoding")
+            .sized_body(self.inner.len(), Cursor::new(self.inner))
+            .ok()
+    }
 }
 
 // Used to provide post/event/group/user link previews for Rellm pages.
@@ -55,21 +82,52 @@ fn non_blank(value: Option<&str>) -> Option<String> {
     value.map(str::trim).filter(|v| !v.is_empty()).map(str::to_string)
 }
 
-// `index.html` is read from disk once (the server's own copy, else the monorepo checkout's, for local dev) and kept.
+// `index.html` is read from disk (the server's own copy, else the monorepo checkout's, for local dev) and kept for a few
+// seconds, not for the life of the process: the shell names its stylesheets and scripts by content hash
+// (`spa_cache::version_asset_urls`), and the files can be replaced under a running server (the Linux updater does), so
+// the references have to follow them. (A request that still names the old version gets the new bytes, never stored.)
+const INDEX_TEMPLATE_TTL: Duration = Duration::from_secs(10);
+
 lazy_static! {
-    static ref INDEX_TEMPLATE: RwLock<Option<String>> = RwLock::new(None);
+    static ref INDEX_TEMPLATE: RwLock<Option<(Instant, String)>> = RwLock::new(None);
+    /// Held while the template is reloaded, so requests that find it expired together don't each reload it.
+    static ref INDEX_RELOAD: tokio::sync::Mutex<()> = tokio::sync::Mutex::new(());
+}
+
+/// The cached template, if there is one and it is younger than `INDEX_TEMPLATE_TTL` (or, with `stale_ok`, whatever age).
+async fn cached_index_template(stale_ok: bool) -> Option<String> {
+    INDEX_TEMPLATE
+        .read()
+        .await
+        .as_ref()
+        .filter(|(loaded, _)| stale_ok || loaded.elapsed() < INDEX_TEMPLATE_TTL)
+        .map(|(_, body)| body.clone())
 }
 
 async fn index_template() -> Option<RellmResponder> {
-    let cached = INDEX_TEMPLATE.read().await.clone();
-    let body = match cached {
+    let body = match cached_index_template(false).await {
         Some(body) => body,
         None => {
-            let body = std::fs::read_to_string("opt/elm_web/index.html")
-                .or_else(|_| std::fs::read_to_string("../frontends/elm-spa/public/index.html"))
-                .ok()?;
-            *INDEX_TEMPLATE.write().await = Some(body.clone());
-            body
+            // One request reloads; the rest wait for it, then find the fresh copy.
+            let _reloading = INDEX_RELOAD.lock().await;
+            match cached_index_template(false).await {
+                Some(body) => body,
+                None => {
+                    let read = std::fs::read_to_string("opt/elm_web/index.html")
+                        .or_else(|_| std::fs::read_to_string("../frontends/elm-spa/public/index.html"));
+                    match read {
+                        Ok(body) => {
+                            // Its stylesheets and scripts get `?v=<content hash>` URLs, which `spa_cache` serves
+                            // cached for a year.
+                            let body = spa_cache::version_asset_urls(&body).await;
+                            *INDEX_TEMPLATE.write().await = Some((Instant::now(), body.clone()));
+                            body
+                        }
+                        // A failed reload (the file mid-replacement) keeps serving the last good shell.
+                        Err(_) => cached_index_template(true).await?,
+                    }
+                }
+            }
         }
     };
     Some(RellmResponder { inner: body, content_type: ContentType::HTML })
@@ -225,5 +283,7 @@ pub async fn render_elm_index(
         }
         _ => (),
     };
-    CacheResponse::public(template.map_or(Err(Status::NotFound), Ok), 60)
+    // `no-cache`: always ask (a `304` when unchanged), so a deploy -- or a CDN's idea of a browser TTL -- never keeps
+    // an old shell (and with it the old versioned asset URLs) around.
+    CacheResponse::no_cache(template.map_or(Err(Status::NotFound), Ok))
 }
