@@ -31,11 +31,6 @@ struct ServerEndpoint: Equatable, Sendable {
         return !name.hasPrefix(".") && !name.hasSuffix(".") && !name.contains("..")
     }
 
-    /// The one spelling accounts, saved servers and media tokens use for this server: `rellm.org:443` and `rellm.org` are the
-    /// same place. (`host` itself stays as given, since an explicit `:443` on a *backend* address is a routing choice -- it
-    /// means "don't probe the dedicated gRPC port".)
-    var identity: String { host.hasSuffix(":443") ? String(host.dropLast(4)) : host }
-
     /// `https://host` -- the web app's origin.
     var origin: URL { URL(string: "https://\(host)")! }
 

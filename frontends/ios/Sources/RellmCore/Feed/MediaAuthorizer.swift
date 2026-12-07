@@ -15,12 +15,9 @@ struct MediaAuthorizer: Equatable, Sendable {
         self.tokens = Dictionary(tokens.map { (Self.key(host: $0.key), $0.value) }, uniquingKeysWith: { first, _ in first })
     }
 
-    /// Lower-cased `host[:port]` with the default HTTPS port dropped, so `rellm.org` and `rellm.org:443` are one server and
-    /// `rellm.org:8443` is another.
-    static func key(host: String) -> String {
-        let lowered = host.lowercased()
-        return lowered.hasSuffix(":443") ? String(lowered.dropLast(4)) : lowered
-    }
+    /// Lower-cased `host[:port]`, exactly as the server's address is spelled everywhere else (accounts, saved servers and
+    /// the media URLs built from them all use the same string), so a token is only ever sent to the origin it was minted for.
+    static func key(host: String) -> String { host.lowercased() }
 
     /// `url` with the token for its server added, if it is one of the servers' media URLs (`/media/...`) and has none yet.
     /// Anything else -- another host, a federated image -- is returned unchanged: a foreign host never sees a Rellm token.

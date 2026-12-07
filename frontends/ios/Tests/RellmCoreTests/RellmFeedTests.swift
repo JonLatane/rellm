@@ -110,11 +110,12 @@ final class RellmFeedTests: XCTestCase {
     func testTheTokenBelongsToOneOriginHostAndPort() {
         let authorizer = MediaAuthorizer(tokens: ["rellm.org": "a", "dev.example:8443": "b"])
         func go(_ s: String) -> String { authorizer.authorize(URL(string: s)!).absoluteString }
-        XCTAssertEqual(go("https://rellm.org:443/media/m"), "https://rellm.org:443/media/m?authorization=a", "an explicit default port is the same server")
+        XCTAssertEqual(go("https://rellm.org/media/m"), "https://rellm.org/media/m?authorization=a")
         XCTAssertEqual(go("https://rellm.org:8443/media/m"), "https://rellm.org:8443/media/m", "another port is another server")
         XCTAssertEqual(go("https://dev.example:8443/media/m"), "https://dev.example:8443/media/m?authorization=b")
         XCTAssertEqual(go("https://dev.example/media/m"), "https://dev.example/media/m", "the default port isn't the 8443 server")
         XCTAssertEqual(go("http://rellm.org/media/m"), "http://rellm.org/media/m", "never over plain HTTP")
+        XCTAssertEqual(go("https://rellm.org:443/media/m"), "https://rellm.org:443/media/m", "a differently spelled address never borrows the token")
     }
 
     func testAnUnsafeExternalMediaUrlIsIgnored() {

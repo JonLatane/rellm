@@ -113,19 +113,6 @@ final class AccountServiceTests: XCTestCase {
         XCTAssertTrue(problem)
     }
 
-    func testAnExplicitDefaultPortIsTheSameServerAndTheSameAccount() async throws {
-        let fake = FakeRellm()
-        fake.on("Login") { _ in Self.tokenResponse(access: "a", expires: Date().addingTimeInterval(900)) }
-        let accounts = service(fake)
-        let first = try await accounts.signIn(host: "rellm.org:443", username: "jon", password: "x")
-        let second = try await accounts.signIn(host: "rellm.org", username: "jon", password: "x")
-        XCTAssertEqual(first.host, "rellm.org")
-        XCTAssertEqual(first.id, second.id, "one account, not two spellings of it")
-        await accounts.addServer("rellm.org:443")
-        let extra = await accounts.book.extraServers
-        XCTAssertEqual(extra, ["rellm.org"])
-    }
-
     func testFeedContextTracksWhoIsInUseButNotTokens() {
         var book = AccountBook()
         book.rellm = [RellmAccount(host: "a.example", userId: "1", username: "u", refreshToken: "r1", accessToken: "x")]
