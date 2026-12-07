@@ -1,15 +1,36 @@
 use lazy_static::lazy_static;
 use rocket::{
     http::{ContentType, Status},
+    response::{self, Responder},
     tokio::sync::RwLock,
-    Responder,
+    Request, Response,
 };
 use rocket_cache_response::CacheResponse;
+use std::io::Cursor;
 
-#[derive(Responder, Clone)]
+use super::spa_cache;
+
+/// A rendered page of the SPA. Always sent with an `ETag` (a hash of the exact page, link preview included) and
+/// answered with a bodiless `304` when the browser already has it -- see `spa_cache`.
+#[derive(Clone)]
 pub struct RellmResponder {
     pub inner: String,
     pub content_type: ContentType,
+}
+
+impl<'r> Responder<'r, 'static> for RellmResponder {
+    fn respond_to(self, request: &'r Request<'_>) -> response::Result<'static> {
+        let etag = spa_cache::content_etag(self.inner.as_bytes());
+        // The `Cache-Control` is the `CacheResponse` around this (the callers set it).
+        if spa_cache::not_modified(request, &etag) {
+            return Response::build().status(Status::NotModified).raw_header("ETag", etag).ok();
+        }
+        Response::build()
+            .header(self.content_type)
+            .raw_header("ETag", etag)
+            .sized_body(self.inner.len(), Cursor::new(self.inner))
+            .ok()
+    }
 }
 
 // Used to provide post/event/group/user link previews for Rellm pages.
@@ -68,6 +89,8 @@ async fn index_template() -> Option<RellmResponder> {
             let body = std::fs::read_to_string("opt/elm_web/index.html")
                 .or_else(|_| std::fs::read_to_string("../frontends/elm-spa/public/index.html"))
                 .ok()?;
+            // Its stylesheets and scripts get `?v=<content hash>` URLs, which `spa_cache` serves cached for a year.
+            let body = spa_cache::version_asset_urls(&body).await;
             *INDEX_TEMPLATE.write().await = Some(body.clone());
             body
         }
@@ -225,5 +248,7 @@ pub async fn render_elm_index(
         }
         _ => (),
     };
-    CacheResponse::public(template.map_or(Err(Status::NotFound), Ok), 60)
+    // `no-cache`: always ask (a `304` when unchanged), so a deploy -- or a CDN's idea of a browser TTL -- never keeps
+    // an old shell (and with it the old versioned asset URLs) around.
+    CacheResponse::no_cache(template.map_or(Err(Status::NotFound), Ok))
 }

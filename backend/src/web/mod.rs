@@ -15,6 +15,8 @@ pub use catchers::*;
 pub mod elm_web;
 pub use elm_web::*;
 
+pub mod spa_cache;
+
 pub mod custom_css;
 pub use custom_css::*;
 
