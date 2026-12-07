@@ -60,7 +60,7 @@ the first switch to a tab doesn't wait for it, and switching slides the pages le
   its panel when you move to another tab. The button is only shown while the page has something to press.
 * The shell tells each page where its bar is -- `--rellm-native-bottom`, `--rellm-native-panel-bottom`,
   `--rellm-native-panel-right` on `<html>`, in px -- so the page leaves room under its last line, the panel lines up
-  with the button, and the surfaces docked to the bottom of the screen (the audio player, the Markdown / media panels,
+  with the button, and the surfaces docked to the bottom of the screen (the audio player, the Markdown / media panels, the Messages chat and Reply button, the floating video,
   the media viewer's toolbar) sit above the bar.
 * Preloaded tabs that aren't on screen tell their page so (`setActive(false)`, also dropping the keyboard the page
   may hold): the page treats that like a hidden browser tab, so it lets go of its inbox stream after the usual

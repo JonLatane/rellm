@@ -9,7 +9,7 @@
      bar, as if coming out of the button: top-right corner rounded and bottom-right square (the corner touching the
      button), fading in and *up* instead of the web's fade in and down.
    - The page leaves room at the bottom for the bar, and so do the fixed bottom surfaces (the audio player and
-     the Markdown / media panels): they are raised above it, since the bar floats over the page.
+     the Markdown / media panels, the Messages chat panes and Reply button, the floating video): they are raised above it, since the bar floats over the page.
 
    The app tells the page where its bar is with custom properties on <html> (all in px, set from Swift whenever
    the layout changes; the fallbacks are a typical iPhone bar):
@@ -99,4 +99,24 @@ html.rellm-native-nav .media-viewer-panel.nav-panel:not(.has-audio-player) .medi
 
 html.rellm-native-nav .media-viewer-panel.nav-panel.has-audio-player {
   bottom: calc(4.5rem + var(--rellm-native-bottom));
+}
+
+/* Messages: the floating Reply button, the phone-width two-pane container (fixed to the visible area) and the
+   chat panes that are sized to the viewport (at wider widths) all end at the screen's bottom edge, which is under
+   the bar. */
+html.rellm-native-nav .messages-reply-button {
+  bottom: calc(1rem + var(--rellm-native-bottom));
+}
+
+html.rellm-native-nav .messages-two-pane {
+  bottom: var(--rellm-native-bottom);
+}
+
+@media (min-width: 640px) {
+  html.rellm-native-nav .messages-sidebar,
+  html.rellm-native-nav .messages-thread,
+  html.rellm-native-nav .fulfillment-detail {
+    height: calc(100vh - (env(safe-area-inset-top) + 69px + 44px + var(--messages-tabs-h)) - var(--rellm-native-bottom));
+    height: calc(100dvh - (env(safe-area-inset-top) + 69px + 44px + var(--messages-tabs-h)) - var(--rellm-native-bottom));
+  }
 }

@@ -61,11 +61,12 @@ final class PageShell: ObservableObject {
         runLayoutScript()
     }
 
-    /// A new document has replaced the old one: its `<html>` has none of the properties yet, and it starts out
-    /// believing it is the active tab.
+    /// A new document has replaced the old one: its `<html>` has none of the properties yet, and it starts out with
+    /// whatever the tab was when the web view was made (inactive, for a tab preloaded off screen -- even if it has been
+    /// selected since). It gets the current state either way.
     func reapplyDocumentState() {
         runLayoutScript()
-        if !active { runActiveScript() }
+        runActiveScript()
     }
 
     /// Whether this tab is the one on screen. Leaving a tab also drops the keyboard the page may be holding (it
