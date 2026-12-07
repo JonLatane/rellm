@@ -1,0 +1,306 @@
+# Rellm iOS and macOS app (frontends/ios; the Mac version is Mac Catalyst): tests, an iOS Simulator build and a Mac
+# build of every white-label brand, and -- on main, once the App Store Connect secrets exist -- a TestFlight upload
+# of both per brand. See frontends/ios/README.md.
+#
+# Secrets: one set per brand, in that brand's own GitHub environment "ios-<brand>" (Settings -> Environments: ios-rellm,
+# ios-bullcity, ios-oakcity, ...; the job creates an environment if it's absent). Each environment holds four secrets
+# of the same names, so every brand has its own Apple team and App Store Connect key, and a brand never sees another's.
+# Set them *only* there: a repository- or organization-level secret of the same name would be inherited by every
+# brand's environment as a fallback. Until a brand's secrets are set, its TestFlight job logs a notice and skips itself;
+# nothing else here needs a secret. (The workflow doesn't use `secrets[format(...)]`: a dynamic lookup hands the runner
+# *every* secret.)
+#   IOS_APPLE_TEAM_ID    Apple Developer Team ID (10 characters)
+#   IOS_ASC_KEY_ID       App Store Connect API key ID
+#   IOS_ASC_ISSUER_ID    App Store Connect API issuer ID
+#   IOS_ASC_API_KEY      the API key's .p8 file: its text, or base64 of it. Create it with the least privilege that
+#                        works: the App Manager role, with "Access to Cloud Managed Distribution Certificates" enabled,
+#                        lets Xcode manage the distribution certificate and profiles itself (no p12 to maintain)
+#                        and upload. Use Admin only if signing reports it can't create the certificate.
+name: iOS
+
+on:
+  push:
+    branches: ["main"]
+    paths: ["frontends/ios/**", "docs/branding/**", ".github/workflows/ios.yml"]
+  pull_request:
+    branches: ["main"]
+    paths: ["frontends/ios/**", "docs/branding/**", ".github/workflows/ios.yml"]
+  workflow_dispatch:
+    inputs:
+      brand:
+        description: "Only this brand (a directory under frontends/ios/Brands). Empty: every brand."
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  brands:
+    name: List brands
+    runs-on: ubuntu-26.04
+    outputs:
+      matrix: ${{ steps.list.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: list
+        working-directory: frontends/ios/Brands
+        env:
+          INPUT_BRAND: ${{ inputs.brand }}
+        run: |
+          set -euo pipefail
+          if [ -n "$INPUT_BRAND" ]; then
+            if ! [[ "$INPUT_BRAND" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || [ ! -d "$INPUT_BRAND" ]; then
+              echo "::error::No such brand: Brands/$INPUT_BRAND"
+              exit 1
+            fi
+            names="$INPUT_BRAND"
+          else
+            names="$(ls -d */ | tr -d /)"
+          fi
+          matrix="$(for name in $names; do
+            jq -nc --arg brand "$name" '{brand: $brand}'
+          done | jq -sc .)"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
+  # The Foundation-only core (protobuf/gRPC-Web decoding, branding model, colors, cache, link policy): fast, on Linux.
+  test_core:
+    name: Test core (Linux)
+    runs-on: ubuntu-26.04
+    container: swift:6.2
+    steps:
+      - uses: actions/checkout@v7
+      - name: swift test
+        working-directory: frontends/ios
+        run: swift test
+
+  # Generates the Xcode project and builds the whole app (SwiftUI included) for the simulator, for every brand.
+  # Unsigned: needs no secrets, so it runs on every PR touching the app.
+  build:
+    name: Build ${{ matrix.brand }}
+    needs: brands
+    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.brands.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+      # Liquid Glass needs the iOS 26 SDK (Xcode 26): select the newest 26.x the runner image ships. (No third-party
+      # action: this job holds signing credentials.)
+      - name: Select Xcode 26
+        run: |
+          xcode="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1)"
+          if [ -z "$xcode" ]; then
+            echo "::error::No Xcode 26 on this runner image"
+            ls -d /Applications/Xcode*.app
+            exit 1
+          fi
+          sudo xcode-select -s "$xcode"
+          xcodebuild -version
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate project
+        working-directory: frontends/ios
+        env:
+          BRAND: ${{ matrix.brand }}
+        run: scripts/generate.sh "$BRAND"
+      - name: swift test
+        working-directory: frontends/ios
+        run: swift test
+      - name: Build for iOS Simulator
+        working-directory: frontends/ios
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project Rellm.xcodeproj \
+            -scheme Rellm \
+            -configuration Release \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO \
+            -quiet
+      # The Mac version is the same target built as Mac Catalyst.
+      - name: Build for macOS (Mac Catalyst)
+        working-directory: frontends/ios
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project Rellm.xcodeproj \
+            -scheme Rellm \
+            -configuration Release \
+            -destination 'generic/platform=macOS,variant=Mac Catalyst' \
+            CODE_SIGNING_ALLOWED=NO \
+            -quiet
+
+  # Archives, signs (automatically, with the App Store Connect API key) and uploads to TestFlight. Main and manual
+  # runs only, so PRs (and forks) never see the secrets.
+  testflight:
+    name: TestFlight ${{ matrix.brand }}
+    needs: [brands, test_core, build]
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: macos-26
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.brands.outputs.matrix) }}
+    environment: ios-${{ matrix.brand }}
+    env:
+      BRAND: ${{ matrix.brand }}
+    steps:
+      - name: Check for App Store Connect credentials
+        id: credentials
+        env:
+          TEAM_ID: ${{ secrets.IOS_APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
+          ASC_API_KEY: ${{ secrets.IOS_ASC_API_KEY }}
+        run: |
+          if [ -n "$TEAM_ID" ] && [ -n "$ASC_KEY_ID" ] && [ -n "$ASC_ISSUER_ID" ] && [ -n "$ASC_API_KEY" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=TestFlight skipped ($BRAND)::Set IOS_APPLE_TEAM_ID, IOS_ASC_KEY_ID, IOS_ASC_ISSUER_ID and IOS_ASC_API_KEY as secrets of the ios-$BRAND environment to upload this brand. See frontends/ios/README.md."
+          fi
+
+      - uses: actions/checkout@v7
+        if: steps.credentials.outputs.ready == 'true'
+      - name: Select Xcode 26
+        if: steps.credentials.outputs.ready == 'true'
+        run: |
+          xcode="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1)"
+          [ -n "$xcode" ] || { echo "::error::No Xcode 26 on this runner image"; exit 1; }
+          sudo xcode-select -s "$xcode"
+          xcodebuild -version
+      - name: Install XcodeGen
+        if: steps.credentials.outputs.ready == 'true'
+        run: brew install xcodegen
+      - name: Generate project
+        if: steps.credentials.outputs.ready == 'true'
+        working-directory: frontends/ios
+        run: scripts/generate.sh "$BRAND"
+
+      - name: Write the App Store Connect API key
+        if: steps.credentials.outputs.ready == 'true'
+        env:
+          ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
+          ASC_API_KEY: ${{ secrets.IOS_ASC_API_KEY }}
+        run: |
+          set -euo pipefail
+          key_path="$RUNNER_TEMP/AuthKey_${ASC_KEY_ID}.p8"
+          if printf '%s' "$ASC_API_KEY" | grep -q 'BEGIN PRIVATE KEY'; then
+            printf '%s\n' "$ASC_API_KEY" > "$key_path"
+          else
+            printf '%s' "$ASC_API_KEY" | base64 --decode > "$key_path"
+          fi
+          chmod 600 "$key_path"
+          echo "ASC_KEY_PATH=$key_path" >> "$GITHUB_ENV"
+
+      - name: Archive (iOS)
+        if: steps.credentials.outputs.ready == 'true'
+        working-directory: frontends/ios
+        env:
+          TEAM_ID: ${{ secrets.IOS_APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
+        run: |
+          set -o pipefail
+          xcodebuild archive \
+            -project Rellm.xcodeproj \
+            -scheme Rellm \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/Rellm.xcarchive" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            DEVELOPMENT_TEAM="$TEAM_ID" \
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+            -quiet
+
+      # The Mac version (Mac Catalyst): the same app, archived for macOS.
+      - name: Archive (macOS)
+        if: steps.credentials.outputs.ready == 'true'
+        working-directory: frontends/ios
+        env:
+          TEAM_ID: ${{ secrets.IOS_APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
+        run: |
+          set -o pipefail
+          xcodebuild archive \
+            -project Rellm.xcodeproj \
+            -scheme Rellm \
+            -configuration Release \
+            -destination 'generic/platform=macOS,variant=Mac Catalyst' \
+            -archivePath "$RUNNER_TEMP/Rellm-macOS.xcarchive" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            DEVELOPMENT_TEAM="$TEAM_ID" \
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+            -quiet
+
+      # `destination: upload` makes the export step itself send the build to App Store Connect (TestFlight).
+      - name: Export and upload to TestFlight (iOS)
+        if: steps.credentials.outputs.ready == 'true'
+        env:
+          TEAM_ID: ${{ secrets.IOS_APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
+        run: |
+          set -o pipefail
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>${TEAM_ID}</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>uploadSymbols</key><true/>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict>
+          </plist>
+          PLIST
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/Rellm.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+      # The Mac build goes to the same App Store Connect app (one bundle ID: universal purchase), but only once the app
+      # record has the macOS platform (App Store Connect -> the app -> add macOS). Until then the upload is refused:
+      # that is reported as a warning rather than failing the run, since the iOS build above is already uploaded.
+      - name: Export and upload to TestFlight (macOS)
+        if: steps.credentials.outputs.ready == 'true'
+        env:
+          TEAM_ID: ${{ secrets.IOS_APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
+        run: |
+          set -o pipefail
+          if ! xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/Rellm-macOS.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -exportPath "$RUNNER_TEMP/export-macOS" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID"; then
+            echo "::warning title=macOS upload failed ($BRAND)::The iOS build was uploaded, but the Mac build was not. If this brand's App Store Connect app has no macOS platform yet, add it (the app's page -> add macOS, same bundle ID). See frontends/ios/README.md."
+          fi
+
+      - name: Remove the API key
+        if: always() && steps.credentials.outputs.ready == 'true'
+        run: rm -f "$ASC_KEY_PATH"

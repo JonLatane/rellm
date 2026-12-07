@@ -1,0 +1,294 @@
+import Foundation
+
+/// Everything the app shows that a server's admin controls: name, logo, colors and navigation. All of it is read
+/// from the server at launch (`GetServerConfiguration`), so a branding change never needs an app rebuild.
+struct ServerBranding: Codable, Equatable, Sendable {
+    /// The server's media IDs for its logo (see `ServerLogo` in `server_configuration.proto`).
+    struct Logo: Codable, Equatable, Sendable {
+        var squareMediaId: String?
+        var squareMediaIdDark: String?
+        var wideMediaId: String?
+        var wideMediaIdDark: String?
+    }
+
+    var name: String?
+    var shortName: String?
+    var description: String?
+    var logo = Logo()
+    /// `ServerColors.primary` / `.navigation`: ARGB `uint32`s of which, as everywhere in Rellm, only the low 24 bits count.
+    var primaryColor: UInt32?
+    var navigationColor: UInt32?
+    var tabs = NavigationTabs()
+
+    /// Used until a server has ever answered: Rellm's own defaults (`DEFAULT_PRIMARY_COLOR`/`DEFAULT_NAV_COLOR` in
+    /// the backend's `logic/custom_css.rs`) and the default tab set.
+    static let fallback = ServerBranding()
+
+    static let defaultPrimaryColor: UInt32 = 0x424242
+    static let defaultNavigationColor: UInt32 = 0xFFFFFF
+
+    /// The server's name for display; `fallbackName` (the white-label app name) when it has none.
+    func displayName(fallback fallbackName: String) -> String {
+        for candidate in [name, shortName] {
+            if let trimmed = candidate?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty {
+                return trimmed
+            }
+        }
+        return fallbackName
+    }
+
+    var primary: RGBColor { RGBColor(argb: primaryColor ?? Self.defaultPrimaryColor) }
+    var navigation: RGBColor { RGBColor(argb: navigationColor ?? Self.defaultNavigationColor) }
+
+    /// The square logo's media ID for the given appearance, falling back to the other appearance's.
+    func squareLogoMediaId(dark: Bool) -> String? {
+        let preferred = dark ? logo.squareMediaIdDark : logo.squareMediaId
+        let other = dark ? logo.squareMediaId : logo.squareMediaIdDark
+        return [preferred, other].compactMap { $0 }.first { !$0.isEmpty }
+    }
+}
+
+// MARK: - Navigation
+
+/// The server's navigation (`CustomNavigationTabSet`).
+struct NavigationTabs: Codable, Equatable, Sendable {
+    /// Empty means "the server didn't customize": the default Events/Posts/People/About set.
+    var tabs: [NavigationTab] = []
+
+    /// The tabs to show, after the always-present Home tab.
+    var effectiveTabs: [NavigationTab] {
+        tabs.isEmpty ? NavigationTab.defaults : tabs
+    }
+}
+
+/// The app's predefined pages (`NavigationTab` enum in `server_configuration.proto`).
+enum PredefinedPage: Int, Codable, Sendable {
+    case home = 0
+    case events = 10
+    case posts = 11
+    case people = 12
+    case about = 15
+    case market = 16
+    case media = 17
+    case video = 18
+    case audio = 19
+    case images = 20
+
+    /// The reserved URL path the Elm web app serves the page at.
+    var defaultPath: String {
+        switch self {
+        case .home: return ""
+        case .events: return "events"
+        case .posts: return "posts"
+        case .people: return "people"
+        case .about: return "about"
+        case .market: return "market"
+        case .media: return "media"
+        case .video: return "video"
+        case .audio: return "audio"
+        case .images: return "images"
+        }
+    }
+
+    var defaultTitle: String {
+        switch self {
+        case .home: return "Home"
+        case .events: return "Events"
+        case .posts: return "Posts"
+        case .people: return "People"
+        case .about: return "About"
+        case .market: return "Market"
+        case .media: return "Media"
+        case .video: return "Video"
+        case .audio: return "Audio"
+        case .images: return "Images"
+        }
+    }
+
+    /// The tab's icon when the server gives it none (an SF Symbol).
+    var systemImage: String {
+        switch self {
+        case .home: return "house"
+        case .events: return "calendar"
+        case .posts: return "text.bubble"
+        case .people: return "person.2"
+        case .about: return "info.circle"
+        case .market: return "cart"
+        case .media: return "photo.on.rectangle"
+        case .video: return "play.rectangle"
+        case .audio: return "music.note"
+        case .images: return "photo"
+        }
+    }
+}
+
+/// One tab of the server's navigation (`CustomNavigationTab`).
+struct NavigationTab: Codable, Equatable, Sendable, Identifiable {
+    enum Target: Codable, Equatable, Sendable {
+        case page(PredefinedPage)
+        /// A specific post, reachable at `path`.
+        case post(String)
+        /// A user's profile; `path` is their username.
+        case profile
+    }
+
+    var target: Target
+    var path: String
+    var title: String?
+    var emoji: String?
+    var iconMediaId: String?
+
+    var id: String { "tab:" + webPath }
+
+    /// The URL path (with leading slash) the tab's web page lives at.
+    var webPath: String {
+        if !path.isEmpty { return "/" + path }
+        if case .page(let page) = target { return "/" + page.defaultPath }
+        return "/"
+    }
+
+    var resolvedTitle: String {
+        if let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty { return title }
+        switch target {
+        case .page(let page):
+            return page.defaultTitle
+        case .post, .profile:
+            let words = path.replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "_", with: " ")
+            return words.isEmpty ? "Page" : words.prefix(1).uppercased() + words.dropFirst()
+        }
+    }
+
+    /// An SF Symbol to fall back on while (or if) a custom icon isn't available.
+    var systemImage: String {
+        switch target {
+        case .page(let page): return page.systemImage
+        case .post: return "doc.text"
+        case .profile: return "person.crop.circle"
+        }
+    }
+
+    /// The default Events/Posts/People/About set -- `CustomNavigationTabSet.tabs` unset.
+    static let defaults: [NavigationTab] = [.events, .posts, .people, .about].map {
+        NavigationTab(target: .page($0), path: $0.defaultPath)
+    }
+}
+
+// MARK: - Decoding `ServerConfiguration`
+
+extension ServerBranding {
+    /// Reads the branding out of a serialized `ServerConfiguration` message.
+    ///
+    /// Field numbers (`protos/server_configuration.proto`): `ServerConfiguration.server_info = 1`,
+    /// `.custom_tabs = 19`; `ServerInfo.name = 1`, `.short_name = 2`, `.description = 3`, `.logo = 5`,
+    /// `.colors = 7`; `ServerColors.primary = 1`, `.navigation = 2`; `CustomNavigationTabSet.tabs = 2`.
+    static func decode(serverConfiguration bytes: [UInt8]) throws -> ServerBranding {
+        var branding = ServerBranding()
+        var reader = ProtoReader(bytes)
+        while let field = try reader.next() {
+            switch field.number {
+            case 1:
+                if let info = field.value.message { try branding.merge(serverInfo: info) }
+            case 19:
+                if let tabs = field.value.message { branding.tabs = try NavigationTabs.decode(tabSet: tabs) }
+            default:
+                break
+            }
+        }
+        return branding
+    }
+
+    private mutating func merge(serverInfo bytes: [UInt8]) throws {
+        var reader = ProtoReader(bytes)
+        while let field = try reader.next() {
+            switch field.number {
+            case 1: name = field.value.string
+            case 2: shortName = field.value.string
+            case 3: description = field.value.string
+            case 5:
+                if let logoBytes = field.value.message { logo = try Self.decodeLogo(logoBytes) }
+            case 7:
+                if let colorBytes = field.value.message { try mergeColors(colorBytes) }
+            default: break
+            }
+        }
+    }
+
+    private static func decodeLogo(_ bytes: [UInt8]) throws -> Logo {
+        var logo = Logo()
+        var reader = ProtoReader(bytes)
+        while let field = try reader.next() {
+            switch field.number {
+            case 1: logo.squareMediaId = field.value.string
+            case 2: logo.squareMediaIdDark = field.value.string
+            case 3: logo.wideMediaId = field.value.string
+            case 4: logo.wideMediaIdDark = field.value.string
+            default: break
+            }
+        }
+        return logo
+    }
+
+    private mutating func mergeColors(_ bytes: [UInt8]) throws {
+        var reader = ProtoReader(bytes)
+        while let field = try reader.next() {
+            switch field.number {
+            case 1: primaryColor = field.value.uint.map { UInt32(truncatingIfNeeded: $0) }
+            case 2: navigationColor = field.value.uint.map { UInt32(truncatingIfNeeded: $0) }
+            default: break
+            }
+        }
+    }
+}
+
+extension NavigationTabs {
+    fileprivate static func decode(tabSet bytes: [UInt8]) throws -> NavigationTabs {
+        var result = NavigationTabs()
+        var reader = ProtoReader(bytes)
+        while let field = try reader.next() {
+            if field.number == 2, let tabBytes = field.value.message, let tab = try NavigationTab.decode(tabBytes) {
+                result.tabs.append(tab)
+            }
+        }
+        return result
+    }
+}
+
+extension NavigationTab {
+    /// `CustomNavigationTab`: `tab = 1`, `post_id = 2`, `is_profile = 3` (the `target` oneof), `emoji_icon = 10`,
+    /// `icon_media_id = 11`, `title = 12`, `path = 13`. A tab whose target this app doesn't know (a newer
+    /// server's page) is dropped, not shown as a broken tab.
+    fileprivate static func decode(_ bytes: [UInt8]) throws -> NavigationTab? {
+        var target: Target?
+        var path = ""
+        var title: String?
+        var emoji: String?
+        var iconMediaId: String?
+        var reader = ProtoReader(bytes)
+        while let field = try reader.next() {
+            switch field.number {
+            case 1:
+                // An enum is a varint; a negative or oversized value (from a hostile or broken server) must not trap in `Int(_:)`.
+                target = field.value.uint.flatMap { Int(exactly: $0) }.flatMap { PredefinedPage(rawValue: $0) }.map(Target.page)
+            case 2:
+                if let postId = field.value.string { target = .post(postId) }
+            case 3:
+                if field.value.uint == 1 { target = .profile }
+            case 10: emoji = field.value.string
+            case 11: iconMediaId = field.value.string
+            case 12: title = field.value.string
+            case 13: path = field.value.string ?? ""
+            default: break
+            }
+        }
+        guard let target else { return nil }
+        // A tab with no path can only be a predefined page at its reserved path -- except Home, which is `/`, is
+        // always shown first by the app, and would be duplicated. A post or profile tab with no path has nowhere to go.
+        if path.isEmpty {
+            switch target {
+            case .page(.home), .post, .profile: return nil
+            case .page: break
+            }
+        }
+        return NavigationTab(target: target, path: path, title: title, emoji: emoji, iconMediaId: iconMediaId)
+    }
+}

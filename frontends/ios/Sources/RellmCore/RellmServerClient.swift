@@ -1,0 +1,125 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+/// The one thing the client needs from the network, so tests can stand in for it.
+protocol HTTPTransport: Sendable {
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse)
+}
+
+struct URLSessionTransport: HTTPTransport {
+    let session: URLSession
+
+    init(session: URLSession = .shared) {
+        self.session = session
+    }
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw RellmClientError.notHTTP }
+        return (data, http)
+    }
+}
+
+enum RellmClientError: Error, Equatable {
+    case notHTTP
+    case httpStatus(Int)
+    case grpcStatus(Int)
+    case emptyResponse
+}
+
+/// Talks to a Rellm server the way every Rellm client does: ask the frontend host where the backend lives
+/// (`GET /backend_host`, for servers behind an external CDN), then call gRPC-Web on it.
+struct RellmServerClient: Sendable {
+    let transport: any HTTPTransport
+    var timeout: TimeInterval = 10
+
+    init(transport: any HTTPTransport = URLSessionTransport(), timeout: TimeInterval = 10) {
+        self.transport = transport
+        self.timeout = timeout
+    }
+
+    /// The host gRPC should be sent to for `endpoint`. Any trouble resolving it -- a server too old to have the
+    /// endpoint, an empty or nonsensical answer -- means "the server itself", as for the web clients.
+    func backendHost(for endpoint: ServerEndpoint) async -> String {
+        guard let url = endpoint.url(path: "/backend_host") else { return endpoint.host }
+        var request = URLRequest(url: url, timeoutInterval: timeout)
+        request.httpMethod = "GET"
+        request.setValue("text/plain", forHTTPHeaderField: "Accept")
+        guard let (data, response) = try? await transport.send(request), response.statusCode == 200,
+            let text = String(data: data, encoding: .utf8), let resolved = ServerEndpoint(text)
+        else { return endpoint.host }
+        return resolved.host
+    }
+
+    /// `GetServerConfiguration`, reduced to what the app displays. Anonymous: the colors, name, logo and tabs
+    /// are public (they're what a logged-out visitor's browser gets), and secrets are never serialized to clients.
+    func fetchBranding(for endpoint: ServerEndpoint) async throws -> ServerBranding {
+        try await fetchBranding(backendHost: await backendHost(for: endpoint))
+    }
+
+    /// Where a Rellm backend serves gRPC-Web over TLS, in the order the web clients try them (Elm's `candidatePorts`):
+    /// 27707 is the dedicated gRPC port production servers use; 443 is for a server whose HTTPS port speaks gRPC too.
+    /// (A production server's 443 is its *web* server, which answers a gRPC path with a 404.)
+    static let grpcPorts = [27707, 443]
+
+    /// How long a port that isn't the last candidate gets: a wrong guess has to fail fast (a closed port may just
+    /// hang), or every launch on a 443-only server would wait out the full timeout first.
+    static let probeTimeout: TimeInterval = 4
+
+    /// `GetServerConfiguration` from an already-resolved `backendHost`, on the first of `ports` that answers as a
+    /// gRPC-Web server. A backend host that names its own port is used as given.
+    func fetchBranding(backendHost backend: String, ports: [Int] = RellmServerClient.grpcPorts) async throws
+        -> ServerBranding
+    {
+        let authorities = backend.contains(":") ? [backend] : ports.map { "\(backend):\($0)" }
+        var lastError: Error = RellmClientError.emptyResponse
+        for (index, authority) in authorities.enumerated() {
+            let isLast = index == authorities.count - 1
+            do {
+                return try await fetchBranding(authority: authority, timeout: isLast ? timeout : min(timeout, Self.probeTimeout))
+            } catch let error as RellmClientError {
+                // The server *is* a gRPC server and said no: another port won't change its answer.
+                if case .grpcStatus = error { throw error }
+                lastError = error
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError
+    }
+
+    private func fetchBranding(authority: String, timeout: TimeInterval) async throws -> ServerBranding {
+        guard let url = URL(string: "https://\(authority)/rellm.Rellm/GetServerConfiguration") else {
+            throw RellmClientError.emptyResponse
+        }
+        var request = URLRequest(url: url, timeoutInterval: timeout)
+        request.httpMethod = "POST"
+        request.setValue(GrpcWeb.contentType, forHTTPHeaderField: "Content-Type")
+        request.setValue(GrpcWeb.contentType, forHTTPHeaderField: "Accept")
+        request.setValue("1", forHTTPHeaderField: "X-Grpc-Web")
+        // `google.protobuf.Empty` is a zero-length message.
+        request.httpBody = GrpcWeb.requestBody(message: [])
+
+        let (data, response) = try await transport.send(request)
+        guard response.statusCode == 200 else { throw RellmClientError.httpStatus(response.statusCode) }
+        // A refusal can arrive "trailers-only": the status in the headers and no body at all.
+        if let headerStatus = response.value(forHTTPHeaderField: "grpc-status").flatMap({ Int($0) }), headerStatus != 0 {
+            throw RellmClientError.grpcStatus(headerStatus)
+        }
+        let parsed = try GrpcWeb.parseResponseBody(data)
+        if let status = parsed.status, status != 0 { throw RellmClientError.grpcStatus(status) }
+        guard let message = parsed.messages.first else { throw RellmClientError.emptyResponse }
+        return try ServerBranding.decode(serverConfiguration: message)
+    }
+
+    /// Raw bytes of an image (logo, tab icon); `nil` on any failure -- images are never worth an error.
+    func fetchImage(_ url: URL) async -> Data? {
+        var request = URLRequest(url: url, timeoutInterval: timeout)
+        request.httpMethod = "GET"
+        guard let (data, response) = try? await transport.send(request), response.statusCode == 200, !data.isEmpty
+        else { return nil }
+        return data
+    }
+}

@@ -1,0 +1,11 @@
+# Produced by scripts/generate.sh
+/Generated/
+/Rellm.xcodeproj/
+# SwiftPM / Xcode
+/.build/
+/.swiftpm/
+/build/
+DerivedData/
+xcuserdata/
+*.xcarchive
+*.ipa

@@ -1,0 +1,19 @@
+server_info {
+  name: "Bull City Social"
+  short_name: "BCS"
+  description: "A social network ünïcode"
+  privacy_policy: "ignored"
+  logo { squareMediaId: "sq-light" squareMediaIdDark: "sq-dark" wideMediaId: "wide" }
+  web_user_interface: ELM_SPA
+  colors { primary: 4279379507 navigation: 16770000 author: 5 }
+  disable_countabilibar: true
+}
+anonymous_user_permissions: VIEW_POSTS
+custom_tabs {
+  home { tab: EVENTS_TAB }
+  tabs { tab: EVENTS_TAB emoji_icon: "🎪" title: "Gigs" path: "gigs" }
+  tabs { post_id: "pq12" icon_media_id: "ic-1" path: "weddings" }
+  tabs { is_profile: true path: "jon" }
+  tabs { tab: MARKET_TAB path: "market" }
+  tab_style: NAVIGATION_TAB_ICON_AND_TEXT_BELOW
+}

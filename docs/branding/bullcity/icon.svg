@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Bull City Social (bullcity.social) icon. A bull for Durham, the Bull City, on the site's primary navy
+       (#004882), with Durham's seven stars and the red and gold stripes of the flag-style logo the site used before.
+       Square and full bleed: icon-rounded.png and iOS round the corners. Rendered by docs/branding/Makefile. -->
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="38%" r="75%">
+      <stop offset="0" stop-color="#0b64ad"/><stop offset="1" stop-color="#003466"/>
+    </radialGradient>
+    <linearGradient id="horn" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffd84d"/><stop offset="1" stop-color="#f2a900"/>
+    </linearGradient>
+    <path id="star" d="M0-34 9-11 34-11 14 4 21 28 0 14-21 28-14 4-34-11-9-11z"/>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <!-- seven stars, for Durham -->
+  <g fill="#fff" opacity=".92">
+    <use href="#star" transform="translate(230 246) scale(.6)"/>
+    <use href="#star" transform="translate(311 178) scale(.6)"/>
+    <use href="#star" transform="translate(407 135) scale(.6)"/>
+    <use href="#star" transform="translate(512 120) scale(.6)"/>
+    <use href="#star" transform="translate(617 135) scale(.6)"/>
+    <use href="#star" transform="translate(713 178) scale(.6)"/>
+    <use href="#star" transform="translate(794 246) scale(.6)"/>
+  </g>
+  <!-- horns: thick, sweeping up -->
+  <path d="M346 470 C190 480 104 380 96 214 C168 308 248 330 340 318 C372 350 370 420 346 470 Z" fill="url(#horn)"/>
+  <path d="M678 470 C834 480 920 380 928 214 C856 308 776 330 684 318 C652 350 654 420 678 470 Z" fill="url(#horn)"/>
+  <!-- ears -->
+  <path d="M330 440 C260 420 200 440 176 486 C230 520 300 510 340 490 Z" fill="#fff"/>
+  <path d="M694 440 C764 420 824 440 848 486 C794 520 724 510 684 490 Z" fill="#fff"/>
+  <!-- head: broad brow, heavy jaw -->
+  <path d="M322 360 Q512 304 702 360 C730 470 690 590 664 680 C654 770 628 820 590 852 L434 852 C396 820 370 770 360 680 C334 590 294 470 322 360 Z" fill="#fff"/>
+  <!-- eyes: calm, with level brows and a highlight -->
+  <ellipse cx="428" cy="528" rx="30" ry="32" fill="#003466"/>
+  <ellipse cx="596" cy="528" rx="30" ry="32" fill="#003466"/>
+  <circle cx="438" cy="516" r="9" fill="#fff"/><circle cx="606" cy="516" r="9" fill="#fff"/>
+  <path d="M394 486 Q428 478 464 484" fill="none" stroke="#003466" stroke-width="13" stroke-linecap="round"/>
+  <path d="M630 486 Q596 478 560 484" fill="none" stroke="#003466" stroke-width="13" stroke-linecap="round"/>
+  <!-- muzzle -->
+  <path d="M388 704 Q512 668 636 704 C644 790 616 834 590 852 L434 852 C408 834 380 790 388 704 Z" fill="#cfe0f1"/>
+  <!-- nose ring: its two ends go up into the nostrils -->
+  <path d="M456 764.0 A 70 70 0 1 0 568 764.0" fill="none" stroke="#e8112d" stroke-width="20" stroke-linecap="round"/>
+  <ellipse cx="456" cy="762" rx="20" ry="27" fill="#003466" transform="rotate(12 456 762)"/>
+  <ellipse cx="568" cy="762" rx="20" ry="27" fill="#003466" transform="rotate(-12 568 762)"/>
+  <!-- flag stripes -->
+  <rect x="0" y="948" width="1024" height="38" fill="#e8112d"/>
+  <rect x="0" y="986" width="1024" height="38" fill="#ffc72c"/>
+</svg>
