@@ -482,6 +482,11 @@ pub fn check_label_for(user: &models::User, conn: &mut PgPooledConnection) -> Re
     if label_reserved_by_cdn(&label, &cdn.frontend_host, &cdn.backend_host) {
         return Err(Status::new(Code::FailedPrecondition, "subdomain_reserved"));
     }
+    // Someone with a recent, open App Store attempt at a subdomain product is about to pay for this label (Apple charges before
+    // the server settles it): it is theirs for that long.
+    if models::open_apple_subdomain_buyer_usernames(user.id, conn)?.iter().any(|other| label_for_username(other) == label) {
+        return Err(Status::new(Code::FailedPrecondition, "subdomain_taken"));
+    }
     if let Some(holder) = models::get_user_by_subdomain_label(&label, conn)? {
         if holder.id != user.id {
             let summary = models::get_subdomain_summary(holder.id, conn)?;

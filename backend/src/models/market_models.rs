@@ -10,7 +10,9 @@ use diesel::*;
 use tonic::{Code, Status};
 
 use crate::db_connection::PgPooledConnection;
-use crate::schema::{apple_purchase_intents, market_payments, market_products, market_purchases, market_subscriptions};
+use crate::marshaling::ToStringPurchaseType;
+use crate::protos::PurchaseType;
+use crate::schema::{apple_purchase_intents, market_payments, market_products, market_purchases, market_subscriptions, users};
 
 #[derive(Debug, Queryable, Identifiable, AsChangeset, Clone)]
 #[diesel(table_name = market_products)]
@@ -791,6 +793,30 @@ pub fn count_open_apple_intents(product_id: i64, except_buyer_id: i64, conn: &mu
         .map_err(|e| {
             log::error!("Failed to count open apple purchase intents: {:?}", crate::logic::log_redaction::safe_error(&e));
             Status::new(Code::Internal, "failed_to_start_purchase")
+        })
+}
+
+/// Usernames of the buyers (other than `except_user_id`) with a recent, still-open Apple attempt at a *subdomain* product -- people
+/// who may be paying for their subdomain right now. Their label is softly held for `APPLE_INTENT_HOLDS_SLOT_FOR` (see
+/// `logic::subdomains::check_label_for`), so a competing purchase can't take it between the attempt and its settlement, when Apple
+/// has already charged and there is nothing to refund from here.
+pub fn open_apple_subdomain_buyer_usernames(except_user_id: i64, conn: &mut PgConnection) -> Result<Vec<String>, Status> {
+    let product_ids = market_products::table
+        .filter(market_products::product_type.eq(PurchaseType::Subdomain.to_string_purchase_type()))
+        .select(market_products::id);
+    let buyer_ids = apple_purchase_intents::table
+        .filter(apple_purchase_intents::product_id.eq_any(product_ids))
+        .filter(apple_purchase_intents::buyer_id.ne(except_user_id))
+        .filter(apple_purchase_intents::subscription_id.is_null())
+        .filter(apple_purchase_intents::created_at.gt(SystemTime::now() - APPLE_INTENT_HOLDS_SLOT_FOR))
+        .select(apple_purchase_intents::buyer_id);
+    users::table
+        .filter(users::id.eq_any(buyer_ids))
+        .select(users::username)
+        .load::<String>(conn)
+        .map_err(|e| {
+            log::error!("Failed to list open subdomain purchase attempts: {:?}", crate::logic::log_redaction::safe_error(&e));
+            Status::new(Code::Internal, "db_error")
         })
 }
 
