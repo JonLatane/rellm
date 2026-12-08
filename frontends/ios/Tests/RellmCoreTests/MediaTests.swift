@@ -1,0 +1,329 @@
+import SwiftProtobuf
+import XCTest
+
+@testable import RellmCore
+
+final class MediaAdapterTests: XCTestCase {
+    private let endpoint = ServerEndpoint("rellm.org")!
+
+    private func size(_ conversion: Rellm_MediaConversion, _ type: String, bytes: UInt64 = 100) -> Rellm_MediaSize {
+        var size = Rellm_MediaSize()
+        size.conversion = conversion
+        size.contentType = type
+        size.sizeBytes = bytes
+        return size
+    }
+
+    private func media(_ id: String, _ sizes: [Rellm_MediaSize], name: String? = nil) -> Rellm_Media {
+        var media = Rellm_Media()
+        media.id = id
+        media.sizes = sizes
+        if let name { media.name = name }
+        media.createdAt = SwiftProtobuf.Google_Protobuf_Timestamp(date: Date(timeIntervalSince1970: 5000))
+        return media
+    }
+
+    func testKindsComeFromTheContentType() {
+        XCTAssertEqual(MediaKind(contentType: "video/mp4"), .video)
+        XCTAssertEqual(MediaKind(contentType: "Audio/MPEG"), .audio)
+        XCTAssertEqual(MediaKind(contentType: "image/png"), .image)
+        XCTAssertEqual(MediaKind(contentType: "application/pdf"), .other)
+        XCTAssertEqual(MediaKind.video.contentTypeFilter, "video/*")
+        XCTAssertNil(MediaKind.other.contentTypeFilter)
+    }
+
+    func testAnImageUsesItsMediumCopyWhenThereIsOne() {
+        let adapter = MediaAdapter(endpoint: endpoint)
+        let plain = adapter.item(media("a", [size(.original, "image/png")]))
+        XCTAssertEqual(plain.thumbnailURL?.absoluteString, "https://rellm.org/media/a")
+        let converted = adapter.item(media("b", [size(.original, "image/png"), size(.medium, "image/jpeg", bytes: 40)]))
+        XCTAssertEqual(converted.thumbnailURL?.absoluteString, "https://rellm.org/media/b?size=medium")
+        XCTAssertEqual(converted.fileURL?.absoluteString, "https://rellm.org/media/b")
+        XCTAssertEqual(converted.totalBytes, 140)
+        XCTAssertEqual(converted.originalBytes, 100)
+        XCTAssertEqual(converted.id, "rellm.org/b")
+    }
+
+    func testAVideoPosterIsOnlyAskedForWhenTheServerMadeOne() {
+        let adapter = MediaAdapter(endpoint: endpoint)
+        XCTAssertNil(adapter.item(media("v", [size(.original, "video/mp4")])).thumbnailURL, "no poster: an unknown size would be a different video")
+        let withPoster = adapter.item(media("v", [size(.original, "video/mp4"), size(.videoPreviewThumbnailMedium, "image/jpeg")]))
+        XCTAssertEqual(withPoster.thumbnailURL?.absoluteString, "https://rellm.org/media/v?size=video_preview_medium")
+        XCTAssertEqual(withPoster.kind, .video)
+    }
+
+    func testAnAudioTrackPrefersItsCoverArtMedia() {
+        let adapter = MediaAdapter(endpoint: endpoint)
+        var track = media("t", [size(.original, "audio/mpeg"), size(.audioPreviewThumbnailMedium, "image/jpeg")])
+        XCTAssertEqual(adapter.item(track).thumbnailURL?.absoluteString, "https://rellm.org/media/t?size=audio_preview_medium")
+        track.metadata.coverArtMediaID = "cover1"
+        track.metadata.artist = "  Ann  "
+        track.metadata.album = "Songs"
+        track.metadata.cast = "   "
+        let item = adapter.item(track)
+        XCTAssertEqual(item.thumbnailURL?.absoluteString, "https://rellm.org/media/cover1?size=medium")
+        XCTAssertEqual(item.credits, [.init(label: "Artist", value: "Ann"), .init(label: "Album", value: "Songs")], "blank credits are dropped")
+        XCTAssertEqual(item.byline, "Ann – Songs")
+    }
+
+    func testExternalMediaKeepsItsOwnHttpsURLAndNeverAnythingElse() {
+        let adapter = MediaAdapter(endpoint: endpoint)
+        var federated = media("f", [size(.original, "image/jpeg")])
+        federated.url = "https://files.example/pic.jpg"
+        let item = adapter.item(federated)
+        XCTAssertEqual(item.fileURL?.absoluteString, "https://files.example/pic.jpg")
+        XCTAssertTrue(item.isExternal)
+        federated.url = "http://insecure.example/pic.jpg"
+        let insecure = adapter.item(federated)
+        XCTAssertEqual(insecure.fileURL?.absoluteString, "https://rellm.org/media/f", "a non-https URL is ignored")
+        XCTAssertFalse(insecure.isExternal)
+    }
+
+    func testTitlesAndAuthors() {
+        let adapter = MediaAdapter(endpoint: endpoint)
+        XCTAssertEqual(adapter.item(media("a", [size(.original, "video/mp4")])).title, "Untitled video")
+        XCTAssertEqual(adapter.item(media("a", [size(.original, "audio/mpeg")], name: "  Song  ")).title, "Song")
+        var owned = media("a", [size(.original, "image/png")])
+        owned.author.userID = "u1"
+        owned.author.username = "jon"
+        XCTAssertEqual(adapter.item(owned).authorName, "jon")
+        owned.author.realName = "Jon L"
+        XCTAssertEqual(adapter.item(owned).authorName, "Jon L")
+    }
+}
+
+final class MediaFeedStateTests: XCTestCase {
+    private let a = FeedSource(kind: .rellm, host: "a.example")
+    private let b = FeedSource(kind: .rellm, host: "b.example")
+
+    private func item(_ id: String, _ source: FeedSource, at seconds: TimeInterval?) -> MediaItem {
+        MediaItem(
+            id: "\(source.host)/\(id)", mediaId: id, source: source, name: id, description: nil, contentType: "video/mp4", kind: .video,
+            authorId: nil, authorName: nil, createdAt: seconds.map { Date(timeIntervalSince1970: $0) }, totalBytes: 1, originalBytes: 1,
+            credits: [], thumbnailURL: nil, fileURL: nil, generated: false, visibility: .globalPublic, isExternal: false)
+    }
+
+    func testServersAreMergedNewestFirstAndPagedIndependently() {
+        var state = MediaFeedState()
+        state.reset(sources: [a, b])
+        XCTAssertEqual(state.pending, [a, b])
+        state.record([item("a2", a, at: 30), item("a1", a, at: 10)], hasMore: true, for: a)
+        state.record([item("b1", b, at: 20)], hasMore: false, for: b)
+        XCTAssertEqual(state.items.map(\.mediaId), ["a2", "b1", "a1"])
+        XCTAssertEqual(state.pending, [a], "b has no more pages")
+        XCTAssertEqual(state.page(for: a), 1)
+        XCTAssertTrue(state.hasMore)
+        state.record([item("a0", a, at: 5)], hasMore: false, for: a)
+        XCTAssertFalse(state.hasMore)
+    }
+
+    func testAFailedServerHoldsNothingUpAndIsReported() {
+        var state = MediaFeedState()
+        state.reset(sources: [a, b])
+        state.record([item("a1", a, at: 10)], hasMore: false, for: a)
+        state.fail(b)
+        XCTAssertEqual(state.failedSources, [b])
+        XCTAssertEqual(state.pending, [])
+        XCTAssertEqual(state.items.count, 1)
+    }
+
+    func testRepeatsAreShownOnceUndatedItemsGoLastAndResetDropsLateAnswers() {
+        var state = MediaFeedState()
+        state.reset(sources: [a])
+        state.record([item("x", a, at: nil), item("y", a, at: 1)], hasMore: true, for: a)
+        state.record([item("y", a, at: 1)], hasMore: true, for: a)
+        XCTAssertEqual(state.items.map(\.mediaId), ["y", "x"])
+        state.remove(id: "a.example/y")
+        XCTAssertEqual(state.items.map(\.mediaId), ["x"])
+        state.reset(sources: [b])
+        state.record([item("late", a, at: 1)], hasMore: false, for: a)  // asked before the reset
+        XCTAssertTrue(state.items.isEmpty)
+    }
+}
+
+final class MediaUploadTests: XCTestCase {
+    func testTheRequestCarriesTheTokenFilenameAndType() throws {
+        let request = try XCTUnwrap(MediaUpload.request(endpoint: ServerEndpoint("rellm.org")!, token: "tok", filename: "Holiday.mov", contentType: "video/quicktime"))
+        XCTAssertEqual(request.url?.absoluteString, "https://rellm.org/media")
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "tok")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Filename"), "Holiday.mov")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "video/quicktime")
+        XCTAssertNil(MediaUpload.request(endpoint: ServerEndpoint("rellm.org")!, token: "", filename: "a", contentType: "x/y"))
+    }
+
+    func testFilenamesAreMadeHeaderSafe() {
+        XCTAssertEqual(MediaUpload.headerSafe("Café – 1.png"), "Caf_ _ 1.png")
+        XCTAssertEqual(MediaUpload.headerSafe("a\r\nX-Evil: 1"), "a__X-Evil: 1", "no line breaks reach the header")
+        XCTAssertEqual(MediaUpload.headerSafe("   "), "upload")
+        XCTAssertEqual(MediaUpload.headerSafe(String(repeating: "a", count: 300)).count, 120)
+        XCTAssertEqual(MediaUpload.request(endpoint: ServerEndpoint("rellm.org")!, token: "t", filename: "f", contentType: "")?.value(forHTTPHeaderField: "Content-Type"), "application/octet-stream")
+    }
+
+    func testFailureMessagesDoNotEchoTheServer() {
+        XCTAssertEqual(MediaUpload.failureMessage(status: 413, body: "secret detail"), "That file is over your storage limit.")
+        XCTAssertEqual(MediaUpload.failureMessage(status: 403, body: ""), "You're not allowed to upload here.")
+        XCTAssertEqual(MediaUpload.failureMessage(status: 500, body: ""), "The upload failed. Try again.")
+    }
+}
+
+final class FormatTests: XCTestCase {
+    func testBytesAreBinary() {
+        XCTAssertEqual(ByteFormat.string(0), "0 B")
+        XCTAssertEqual(ByteFormat.string(1023), "1023 B")
+        XCTAssertEqual(ByteFormat.string(1024), "1 KB")
+        XCTAssertEqual(ByteFormat.string(1_572_864), "1.5 MB")
+        XCTAssertEqual(ByteFormat.string(5 * 1024 * 1024 * 1024), "5 GB")
+        XCTAssertEqual(ByteFormat.string(UInt64.max).hasSuffix("PB"), true)
+    }
+
+    func testMoneyUsesTheCurrencysOwnDecimals() {
+        XCTAssertEqual(Money.format(amount: 499, currency: 840), "$4.99")
+        XCTAssertEqual(Money.format(amount: 5, currency: 840), "$0.05")
+        XCTAssertEqual(Money.format(amount: 1200, currency: 392), "¥1200", "JPY has no minor unit")
+        XCTAssertEqual(Money.format(amount: 1000, currency: 978), "€10.00")
+        XCTAssertEqual(Money.format(amount: 7, currency: 999), "7 (currency 999)")
+    }
+}
+
+final class MarketAndAccountDetailsTests: XCTestCase {
+    private let endpoint = ServerEndpoint("rellm.org")!
+
+    private func harness() -> (FakeRellm, RellmDataSource, AccountService) {
+        let fake = FakeRellm()
+        let rpc = RellmRPC(transport: fake)
+        let accounts = AccountService(store: InMemorySecretStore(), rpc: rpc)
+        return (fake, RellmDataSource(endpoint: endpoint, rpc: rpc, accounts: accounts), accounts)
+    }
+
+    private static func product(_ id: String, _ type: Rellm_PurchaseType, amount: UInt32 = 500, period: Rellm_PurchasePeriod = .monthly) -> Rellm_MarketProduct {
+        var product = Rellm_MarketProduct()
+        product.id = id
+        product.type = type
+        product.amount = amount
+        product.currency = 840
+        product.period = period
+        return product
+    }
+
+    func testProductsAreDescribedByTheirDetailsAndDelistedOnesHidden() async throws {
+        let (fake, data, _) = harness()
+        fake.on("GetMarketProducts") { _ in
+            var storage = Self.product("s", .mediaStorage)
+            var details = Rellm_MediaStorageSubscriptionDetails()
+            details.allocationBytes = 5 * 1024 * 1024 * 1024
+            storage.mediaStorageSubscriptionDetails = details
+            var gone = Self.product("g", .aiGrants)
+            gone.delistedAt = SwiftProtobuf.Google_Protobuf_Timestamp(date: Date())
+            var hosting = Self.product("h", .rellmHosting, amount: 2000, period: .annual)
+            hosting.availableCount = 3
+            hosting.soldCount = 3
+            var response = Rellm_GetMarketProductsResponse()
+            response.marketProducts = [storage, gone, hosting]
+            return response
+        }
+        let products = try await data.products()
+        XCTAssertEqual(products.map(\.id), ["s", "h"])
+        XCTAssertEqual(products[0].title, "5 GB of media storage")
+        XCTAssertEqual(products[0].price, "$5.00 / month")
+        XCTAssertEqual(products[1].price, "$20.00 / year")
+        XCTAssertTrue(products[1].soldOut)
+        XCTAssertTrue(products[1].needsWebForm, "hosting is set up on the web")
+        XCTAssertFalse(products[0].soldOut)
+    }
+
+    func testCheckoutIsAnHttpsURLOrNothing() async throws {
+        let (fake, data, _) = harness()
+        fake.on("MakeMarketPurchase") { call in
+            var response = Rellm_MakeMarketPurchaseResponse()
+            response.checkoutURL = "https://checkout.stripe.com/c/pay/abc"
+            return response
+        }
+        let url = try await data.checkoutURL(productId: "p")
+        XCTAssertEqual(url?.host, "checkout.stripe.com")
+        fake.on("MakeMarketPurchase") { _ in
+            var response = Rellm_MakeMarketPurchaseResponse()
+            response.checkoutURL = "javascript:alert(1)"
+            return response
+        }
+        let bad = try await data.checkoutURL(productId: "p")
+        XCTAssertNil(bad)
+        fake.on("MakeMarketPurchase") { _ in Rellm_MakeMarketPurchaseResponse() }
+        let resumed = try await data.checkoutURL(productId: "p")
+        XCTAssertNil(resumed, "a resumed subscription has no checkout")
+    }
+
+    func testAccountDetailsCollectStorageSubscriptionsAndModelsAndEachMayFail() async throws {
+        let (fake, data, _) = harness()
+        fake.on("GetCurrentUser") { _ in
+            var user = Rellm_User()
+            user.id = "u1"
+            user.mediaStorageBytesUsed = 1024 * 1024 * 512
+            user.mediaStorageLimitBytes = 1024 * 1024 * 1024
+            return user
+        }
+        fake.on("GetMarketSubscriptions") { _ in
+            var active = Rellm_MarketSubscription()
+            active.id = "sub1"
+            active.type = .mediaStorage
+            active.period = .monthly
+            active.amount = 300
+            active.currency = 840
+            active.state = .subscriptionActive
+            var canceled = active
+            canceled.id = "sub2"
+            canceled.state = .subscriptionCanceled
+            var response = Rellm_GetMarketSubscriptionsResponse()
+            response.marketSubscriptions = [active, canceled]
+            return response
+        }
+        fake.on("GetAIProviders") { call in
+            var model = Rellm_AIModel()
+            model.modelName = "model-x"
+            model.provider.name = "Anthropic"
+            var granted = Rellm_AIModel()
+            granted.modelName = "model-y"
+            granted.provider.name = "Friend's"
+            granted.grant = Rellm_AIProviderGrant()
+            var response = Rellm_GetAIProvidersResponse()
+            response.aiModels = [model, granted]
+            return response
+        }
+        let details = await data.accountDetails()
+        XCTAssertEqual(details.storageText, "512 MB of 1 GB used")
+        XCTAssertEqual(details.storageFraction, 0.5)
+        XCTAssertEqual(details.subscriptions.map(\.id), ["sub1"], "a canceled subscription isn't listed")
+        XCTAssertEqual(details.subscriptions.first?.price, "$3.00 / month")
+        XCTAssertEqual(details.aiModels.map(\.name), ["model-x", "model-y"])
+        XCTAssertEqual(details.aiModels.map(\.granted), [false, true])
+        XCTAssertTrue(details.failed.isEmpty)
+
+        fake.on("GetMarketSubscriptions") { _ in .failure(RPCError(code: 14, message: nil)) }
+        let partial = await data.accountDetails()
+        XCTAssertEqual(partial.failed, ["subscriptions"])
+        XCTAssertNotNil(partial.storageUsed, "the other parts still show")
+    }
+
+    func testMediaListingAsksForTheKindAndPage() async throws {
+        let (fake, data, _) = harness()
+        fake.on("GetMedia") { call in
+            var request = try Rellm_GetMediaRequest(serializedBytes: call.body)
+            XCTAssertEqual(request.contentType, "audio/*")
+            XCTAssertEqual(request.page, 2)
+            XCTAssertEqual(request.searchText, "jazz")
+            request = Rellm_GetMediaRequest()
+            var media = Rellm_Media()
+            media.id = "m1"
+            var original = Rellm_MediaSize()
+            original.contentType = "audio/mpeg"
+            media.sizes = [original]
+            var response = Rellm_GetMediaResponse()
+            response.media = [media]
+            response.hasNextPage_p = true
+            return .success(try response.serializedBytes())
+        }
+        let page = try await data.media(.init(kind: .audio, userId: nil, searchText: " jazz ", page: 2))
+        XCTAssertEqual(page.items.map(\.mediaId), ["m1"])
+        XCTAssertTrue(page.hasMore)
+    }
+}

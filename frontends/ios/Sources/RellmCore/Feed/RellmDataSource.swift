@@ -21,7 +21,7 @@ struct RellmDataSource: Sendable {
         RellmAdapter(endpoint: endpoint)
     }
 
-    private func call<Request: SwiftProtobuf.Message, Response: SwiftProtobuf.Message>(_ method: String, _ request: Request) async throws -> Response {
+    fileprivate func call<Request: SwiftProtobuf.Message, Response: SwiftProtobuf.Message>(_ method: String, _ request: Request) async throws -> Response {
         if let account = await activeAccount() {
             do {
                 return try await accounts.perform(as: account.id) { token in
@@ -129,5 +129,108 @@ struct RellmDataSource: Sendable {
         let response: Rellm_GetUsersResponse = try await call("GetUsers", request)
         let adapter = await adapter()
         return response.users.first.map(adapter.user)
+    }
+}
+
+// MARK: - Media, Market and the account's own details
+
+extension RellmDataSource {
+    struct MediaRequest: Equatable, Sendable {
+        var kind: MediaKind?
+        /// Only this user's media (My Media).
+        var userId: String?
+        var searchText: String?
+        var page = 0
+    }
+
+    struct MediaPage: Sendable {
+        var items: [MediaItem]
+        var hasMore: Bool
+    }
+
+    func media(_ options: MediaRequest) async throws -> MediaPage {
+        var request = Rellm_GetMediaRequest()
+        if let filter = options.kind?.contentTypeFilter { request.contentType = filter }
+        if let user = options.userId { request.userID = user }
+        if let text = options.searchText?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty { request.searchText = text }
+        request.page = UInt32(options.page)
+        let response: Rellm_GetMediaResponse = try await call("GetMedia", request)
+        let adapter = MediaAdapter(endpoint: endpoint)
+        return MediaPage(items: response.media.map(adapter.item), hasMore: response.hasNextPage_p)
+    }
+
+    func deleteMedia(id: String) async throws {
+        var request = Rellm_Media()
+        request.id = id
+        let _: Google_Protobuf_Empty = try await call("DeleteMedia", request)
+    }
+
+    /// Renames and re-describes a media item; everything else about it is left as is (the server ignores what isn't sent).
+    func updateMedia(id: String, name: String, description: String) async throws -> MediaItem {
+        var request = Rellm_Media()
+        request.id = id
+        request.name = name
+        request.description_p = description
+        let response: Rellm_Media = try await call("UpdateMedia", request)
+        return MediaAdapter(endpoint: endpoint).item(response)
+    }
+
+    // MARK: Market
+
+    func products() async throws -> [MarketProductItem] {
+        let response: Rellm_GetMarketProductsResponse = try await call("GetMarketProducts", Rellm_GetMarketProductsRequest())
+        return response.marketProducts.map(MarketAdapter.product).filter { !$0.delisted }
+    }
+
+    func mySubscriptions() async throws -> [SubscriptionItem] {
+        var request = Rellm_GetMarketSubscriptionsRequest()
+        request.requestType = .getMarketSubscriptionsRequestForPurchase
+        let response: Rellm_GetMarketSubscriptionsResponse = try await call("GetMarketSubscriptions", request)
+        return response.marketSubscriptions.map(MarketAdapter.subscription)
+    }
+
+    /// Starts a purchase. The answer is the web checkout to send the buyer to (payment happens there, never in the app),
+    /// or `nil` when an earlier subscription was simply resumed.
+    func checkoutURL(productId: String) async throws -> URL? {
+        var request = Rellm_MakeMarketPurchaseRequest()
+        request.marketProductID = productId
+        let response: Rellm_MakeMarketPurchaseResponse = try await call("MakeMarketPurchase", request)
+        // Only an https page: the URL came from a server.
+        guard let url = URL(string: response.checkoutURL), url.scheme == "https", url.host != nil else { return nil }
+        return url
+    }
+
+    // MARK: The account
+
+    /// Storage, subscriptions and AI models of the signed-in account on this server. Each part fails on its own.
+    func accountDetails() async -> AccountDetails {
+        var details = AccountDetails()
+        var userId: String?
+        do {
+            let user: Rellm_User = try await call("GetCurrentUser", Google_Protobuf_Empty())
+            userId = user.id
+            details.storageUsed = user.mediaStorageBytesUsed
+            details.storageLimit = user.hasMediaStorageLimitBytes ? user.mediaStorageLimitBytes : nil
+        } catch {
+            details.failed.insert("storage")
+        }
+        do {
+            details.subscriptions = try await mySubscriptions().filter { $0.state != .canceled }
+        } catch {
+            details.failed.insert("subscriptions")
+        }
+        if let userId {
+            do {
+                var user = Rellm_User()
+                user.id = userId
+                let response: Rellm_GetAIProvidersResponse = try await call("GetAIProviders", user)
+                details.aiModels = response.aiModels.map {
+                    AIModelItem(name: $0.modelName, provider: $0.provider.name, granted: $0.hasGrant)
+                }
+            } catch {
+                details.failed.insert("ai")
+            }
+        }
+        return details
     }
 }

@@ -1,0 +1,247 @@
+import Foundation
+
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+/// What kind of file a media item is, from its content type: what decides which page lists it and how it plays.
+enum MediaKind: String, Sendable, CaseIterable {
+    case video, audio, image, other
+
+    init(contentType: String) {
+        let type = contentType.lowercased()
+        if type.hasPrefix("video/") { self = .video }
+        else if type.hasPrefix("audio/") { self = .audio }
+        else if type.hasPrefix("image/") { self = .image }
+        else { self = .other }
+    }
+
+    /// `GetMedia`'s `content_type` filter for the page (a wildcard subtype), `nil` for every kind.
+    var contentTypeFilter: String? {
+        switch self {
+        case .video: return "video/*"
+        case .audio: return "audio/*"
+        case .image: return "image/*"
+        case .other: return nil
+        }
+    }
+}
+
+/// One media item (`Media`) on one Rellm server, in the shape the media pages draw.
+struct MediaItem: Identifiable, Equatable, Hashable, Sendable {
+    struct Credit: Equatable, Hashable, Sendable {
+        var label: String
+        var value: String
+    }
+
+    /// Globally unique: `<host>/<media id>`.
+    var id: String
+    var mediaId: String
+    var source: FeedSource
+    var name: String?
+    var description: String?
+    var contentType: String
+    var kind: MediaKind
+    var authorId: String?
+    var authorName: String?
+    var createdAt: Date?
+    /// Every stored copy's bytes together (what the item costs its owner's storage).
+    var totalBytes: UInt64
+    var originalBytes: UInt64
+    var credits: [Credit]
+    /// A still to show in a grid: a picture's medium copy, a video's poster frame, an audio track's cover art or waveform.
+    var thumbnailURL: URL?
+    /// The file itself (token-less: private media is authorized when it is drawn or played, `MediaAuthorizer`).
+    var fileURL: URL?
+    var generated: Bool
+    var visibility: Rellm_Visibility
+    /// An external URL (federated media): never gets a Rellm token.
+    var isExternal: Bool
+
+    /// What to call it when it has no name.
+    var title: String {
+        if let name = name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty { return name }
+        return "Untitled \(kind == .other ? "file" : kind.rawValue)"
+    }
+
+    /// "Artist - Album", or whichever there is; for a track's second line.
+    var byline: String? {
+        let parts = [credits.first { $0.label == "Artist" }?.value, credits.first { $0.label == "Album" }?.value].compactMap { $0 }
+        return parts.isEmpty ? authorName : parts.joined(separator: " – ")
+    }
+}
+
+/// `Rellm_Media` -> `MediaItem` for one server.
+struct MediaAdapter: Sendable {
+    let endpoint: ServerEndpoint
+
+    var source: FeedSource { FeedSource(kind: .rellm, host: endpoint.host) }
+
+    func item(_ media: Rellm_Media) -> MediaItem {
+        let original = media.sizes.first { $0.conversion == .original } ?? media.sizes.first
+        let contentType = original?.contentType ?? ""
+        let kind = MediaKind(contentType: contentType)
+        let external = media.hasURL && Self.externalURL(media.url) != nil
+        let name = media.hasName ? media.name : nil
+        let description = media.hasDescription_p ? media.description_p : nil
+        return MediaItem(
+            id: "\(endpoint.host)/\(media.id)", mediaId: media.id, source: source,
+            name: name, description: description, contentType: contentType, kind: kind,
+            authorId: media.hasAuthor ? media.author.userID : nil,
+            authorName: media.hasAuthor ? Self.authorName(media.author) : nil,
+            createdAt: media.hasCreatedAt ? media.createdAt.date : nil,
+            totalBytes: media.sizes.reduce(0) { $0 + $1.sizeBytes }, originalBytes: original?.sizeBytes ?? 0,
+            credits: Self.credits(media.metadata, has: media.hasMetadata),
+            thumbnailURL: thumbnail(media, kind: kind), fileURL: fileURL(media),
+            generated: media.generated, visibility: media.visibility, isExternal: external)
+    }
+
+    /// An `https://` URL only: `url` is something a server (or another network's user) wrote.
+    static func externalURL(_ text: String) -> URL? {
+        guard let url = URL(string: text), url.scheme == "https", url.host != nil else { return nil }
+        return url
+    }
+
+    private func fileURL(_ media: Rellm_Media) -> URL? {
+        if media.hasURL, let url = Self.externalURL(media.url) { return url }
+        return endpoint.mediaURL(id: media.id)
+    }
+
+    /// The still to draw: which copy exists decides what to ask for (an unknown `size` falls back to a differently sized
+    /// *video*, never a picture, so a poster is only asked for when the server says it made one).
+    private func thumbnail(_ media: Rellm_Media, kind: MediaKind) -> URL? {
+        let conversions = Set(media.sizes.map(\.conversion))
+        switch kind {
+        case .image:
+            if media.hasURL, let url = Self.externalURL(media.url) { return url }
+            return endpoint.mediaURL(id: media.id, size: conversions.contains(.medium) ? "medium" : nil)
+        case .video:
+            for (conversion, size) in [(Rellm_MediaConversion.videoPreviewThumbnailMedium, "video_preview_medium"), (.videoPreviewThumbnailSmall, "video_preview_small"), (.videoPreviewThumbnailLarge, "video_preview_large")]
+            where conversions.contains(conversion) { return endpoint.mediaURL(id: media.id, size: size) }
+            return nil
+        case .audio:
+            if media.hasMetadata, media.metadata.hasCoverArtMediaID, let url = endpoint.mediaURL(id: media.metadata.coverArtMediaID, size: "medium") { return url }
+            for (conversion, size) in [(Rellm_MediaConversion.audioCoverArtMedium, "audio_cover_art_medium"), (.audioPreviewThumbnailMedium, "audio_preview_medium"), (.audioPreviewThumbnailSmall, "audio_preview_small")]
+            where conversions.contains(conversion) { return endpoint.mediaURL(id: media.id, size: size) }
+            return nil
+        case .other:
+            return nil
+        }
+    }
+
+    private static func authorName(_ author: Rellm_Author) -> String? {
+        for candidate in [author.hasRealName ? author.realName : nil, author.hasUsername ? author.username : nil] {
+            if let text = candidate?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty { return text }
+        }
+        return nil
+    }
+
+    private static func credits(_ metadata: Rellm_MediaMetadata, has: Bool) -> [MediaItem.Credit] {
+        guard has else { return [] }
+        let fields: [(String, Bool, String)] = [
+            ("Artist", metadata.hasArtist, metadata.artist), ("Album", metadata.hasAlbum, metadata.album),
+            ("Composer", metadata.hasComposer, metadata.composer), ("Director", metadata.hasDirector, metadata.director),
+            ("Producer", metadata.hasProducer, metadata.producer), ("Starring", metadata.hasStarring, metadata.starring),
+            ("Cast", metadata.hasCast, metadata.cast), ("Crew", metadata.hasCrew, metadata.crew),
+            ("Narrator", metadata.hasNarrator, metadata.narrator), ("Publisher", metadata.hasPublisher, metadata.publisher),
+        ]
+        return fields.compactMap { label, present, value in
+            let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            return present && !text.isEmpty ? MediaItem.Credit(label: label, value: text) : nil
+        }
+    }
+}
+
+// MARK: - A page of media from several servers
+
+/// The media pages' list: every enabled server's pages merged, newest first. Each server is asked for its next page
+/// only while it has one; a server that fails holds nothing up (its chip says so).
+struct MediaFeedState: Sendable, Equatable {
+    struct SourceState: Equatable, Sendable {
+        var nextPage = 0
+        var hasMore = true
+        var failed = false
+    }
+
+    private(set) var sources: [FeedSource: SourceState] = [:]
+    private var loaded: [FeedSource: [MediaItem]] = [:]
+
+    /// Starts over with these servers.
+    mutating func reset(sources newSources: [FeedSource]) {
+        sources = Dictionary(uniqueKeysWithValues: newSources.map { ($0, SourceState()) })
+        loaded = [:]
+    }
+
+    /// The servers still worth asking for another page.
+    var pending: [FeedSource] { sources.filter { $0.value.hasMore && !$0.value.failed }.map(\.key).sorted { $0.id < $1.id } }
+
+    var hasMore: Bool { !pending.isEmpty }
+
+    func page(for source: FeedSource) -> Int { sources[source]?.nextPage ?? 0 }
+
+    mutating func record(_ items: [MediaItem], hasMore: Bool, for source: FeedSource) {
+        guard sources[source] != nil else { return }  // the list was reset while this was in flight
+        let known = Set(loaded[source, default: []].map(\.id))
+        loaded[source, default: []] += items.filter { !known.contains($0.id) }
+        sources[source]?.nextPage += 1
+        sources[source]?.hasMore = hasMore
+        sources[source]?.failed = false
+    }
+
+    mutating func fail(_ source: FeedSource) {
+        sources[source]?.failed = true
+    }
+
+    /// Forgets a deleted item.
+    mutating func remove(id: String) {
+        for source in loaded.keys { loaded[source]?.removeAll { $0.id == id } }
+    }
+
+    var failedSources: [FeedSource] { sources.filter { $0.value.failed }.map(\.key).sorted { $0.id < $1.id } }
+
+    /// Everything loaded, newest first (undated last), a server's own order breaking ties.
+    var items: [MediaItem] {
+        loaded.values.flatMap { $0 }.sorted {
+            switch ($0.createdAt, $1.createdAt) {
+            case (let a?, let b?) where a != b: return a > b
+            case (_?, nil): return true
+            case (nil, _?): return false
+            default: return $0.id < $1.id
+            }
+        }
+    }
+}
+
+// MARK: - Uploads
+
+/// `POST /media`: the raw file as the body; the token goes in `Authorization` as is, and the file's name in `Filename`.
+enum MediaUpload {
+    static func request(endpoint: ServerEndpoint, token: String, filename: String, contentType: String) -> URLRequest? {
+        guard let url = endpoint.url(path: "/media"), !token.isEmpty else { return nil }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue(token, forHTTPHeaderField: "Authorization")
+        request.setValue(headerSafe(filename), forHTTPHeaderField: "Filename")
+        request.setValue(contentType.isEmpty ? "application/octet-stream" : contentType, forHTTPHeaderField: "Content-Type")
+        return request
+    }
+
+    /// A header value is ASCII with no line breaks; anything else would make the request fail (or split the header).
+    static func headerSafe(_ name: String) -> String {
+        let cleaned = name.unicodeScalars.map { scalar -> Character in
+            (scalar.isASCII && scalar.value >= 0x20 && scalar.value != 0x7F) ? Character(scalar) : "_"
+        }
+        let text = String(cleaned).trimmingCharacters(in: .whitespaces)
+        return String((text.isEmpty ? "upload" : text).prefix(120))
+    }
+
+    /// The server turns a refused upload into a short message (`413` with the limit that was hit); this is what to say.
+    static func failureMessage(status: Int, body: String) -> String {
+        switch status {
+        case 413: return "That file is over your storage limit."
+        case 401, 403: return "You're not allowed to upload here."
+        case 400...499: return "The server refused that file."
+        default: return "The upload failed. Try again."
+        }
+    }
+}
