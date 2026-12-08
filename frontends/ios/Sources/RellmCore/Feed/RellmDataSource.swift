@@ -1,0 +1,133 @@
+import Foundation
+import SwiftProtobuf
+
+/// Reads posts, events and users from one Rellm server -- as the signed-in account for that server if there is one,
+/// anonymously otherwise (a server's public content needs no account, as in the web app).
+struct RellmDataSource: Sendable {
+    /// How many posts a full page holds (`PAGE_SIZE` in the backend): a shorter page is the last one.
+    static let pageSize = 200
+
+    let endpoint: ServerEndpoint
+    let rpc: RellmRPC
+    let accounts: AccountService
+
+    var source: FeedSource { FeedSource(kind: .rellm, host: endpoint.host) }
+
+    /// The signed-in account used for this server, if any.
+    func activeAccount() async -> RellmAccount? { await accounts.book.activeRellmAccount(on: endpoint.host) }
+
+    /// The adapter for this server. (It carries no token: private media is authorized when drawn, `MediaAuthorizer`.)
+    func adapter() async -> RellmAdapter {
+        RellmAdapter(endpoint: endpoint)
+    }
+
+    private func call<Request: SwiftProtobuf.Message, Response: SwiftProtobuf.Message>(_ method: String, _ request: Request) async throws -> Response {
+        if let account = await activeAccount() {
+            do {
+                return try await accounts.perform(as: account.id) { token in
+                    try await rpc.call(method, request, on: endpoint, accessToken: token) as Response
+                }
+            } catch AccountError.sessionEnded {
+                // The session is over (the Accounts panel will say so); the server's public content is still readable.
+            }
+        }
+        return try await rpc.call(method, request, on: endpoint)
+    }
+
+    // MARK: Posts
+
+    struct PostsRequest: Equatable, Sendable {
+        var listing: Rellm_PostListingType = .allAccessiblePosts
+        var page: Int = 0
+        var authorUserId: String?
+        var excludedAuthorUserIds: [String] = []
+        var searchText: String?
+        /// Only posts published or created before this time: pins a popularity ranking (it moves with the clock) while paging.
+        var publishedOrCreatedBefore: Date?
+    }
+
+    struct PostsResult: Sendable {
+        var posts: [FeedPost]
+        /// Whether to ask for `page + 1`.
+        var hasMore: Bool
+    }
+
+    func posts(_ options: PostsRequest) async throws -> PostsResult {
+        var request = Rellm_GetPostsRequest()
+        request.listingType = options.listing
+        request.page = UInt32(options.page)
+        if let author = options.authorUserId { request.authorUserID = author }
+        request.excludedAuthorUserIds = options.excludedAuthorUserIds
+        if let before = options.publishedOrCreatedBefore { request.publishedOrCreatedBefore = .init(date: before) }
+        if let text = options.searchText, !text.isEmpty {
+            request.searchText = text
+            if options.listing == .allAccessiblePosts { request.listingType = .textSearch }
+        }
+        let response: Rellm_GetPostsResponse = try await call("GetPosts", request)
+        let adapter = await adapter()
+        return PostsResult(posts: response.posts.map(adapter.post), hasMore: response.posts.count >= Self.pageSize)
+    }
+
+    /// One post by ID (a custom tab that shows a post).
+    func post(id: String) async throws -> FeedPost? {
+        var request = Rellm_GetPostsRequest()
+        request.postID = id
+        let response: Rellm_GetPostsResponse = try await call("GetPosts", request)
+        let adapter = await adapter()
+        return response.posts.first.map(adapter.post)
+    }
+
+    // MARK: Events
+
+    struct EventsRequest: Equatable, Sendable {
+        var listing: Rellm_EventListingType = .allAccessibleEvents
+        var startsAfter: Date?
+        var endsAfter: Date?
+        var startsBefore: Date?
+        var endsBefore: Date?
+        var authorUserId: String?
+        var excludedAuthorUserIds: [String] = []
+    }
+
+    func events(_ options: EventsRequest) async throws -> [FeedEvent] {
+        var request = Rellm_GetEventsRequest()
+        request.listingType = options.listing
+        var filter = Rellm_TimeFilter()
+        if let date = options.startsAfter { filter.startsAfter = Google_Protobuf_Timestamp(date: date) }
+        if let date = options.endsAfter { filter.endsAfter = Google_Protobuf_Timestamp(date: date) }
+        if let date = options.startsBefore { filter.startsBefore = Google_Protobuf_Timestamp(date: date) }
+        if let date = options.endsBefore { filter.endsBefore = Google_Protobuf_Timestamp(date: date) }
+        request.timeFilter = filter
+        if let author = options.authorUserId { request.authorUserID = author }
+        request.excludedAuthorUserIds = options.excludedAuthorUserIds
+        let response: Rellm_GetEventsResponse = try await call("GetEvents", request)
+        let adapter = await adapter()
+        return response.events.flatMap(adapter.events)
+    }
+
+    // MARK: Users
+
+    struct UsersResult: Sendable {
+        var users: [FeedUser]
+        var hasMore: Bool
+    }
+
+    func users(listing: Rellm_UserListingType = .everyone, search: String? = nil, page: Int = 0) async throws -> UsersResult {
+        var request = Rellm_GetUsersRequest()
+        request.listingType = listing
+        request.page = Int32(page)
+        if let search, !search.isEmpty { request.searchText = search }
+        let response: Rellm_GetUsersResponse = try await call("GetUsers", request)
+        let adapter = await adapter()
+        return UsersResult(users: response.users.map(adapter.user), hasMore: response.hasNextPage_p)
+    }
+
+    /// One user by username (a profile page).
+    func user(username: String) async throws -> FeedUser? {
+        var request = Rellm_GetUsersRequest()
+        request.username = username
+        let response: Rellm_GetUsersResponse = try await call("GetUsers", request)
+        let adapter = await adapter()
+        return response.users.first.map(adapter.user)
+    }
+}

@@ -7,7 +7,9 @@ import os
 struct AppTabItem: Identifiable {
     let id: String
     let title: String
-    /// Path of the web page the tab shows, e.g. `/events` (`/` for Home).
+    /// What the tab shows: `nil` for Home, else the server's page / pinned post / profile.
+    let target: NavigationTab.Target?
+    /// The tab's path on the web (`/events`, `/` for Home): where "Open in browser" goes for a page the app doesn't have.
     let path: String
     /// Fallback icon (an SF Symbol) when there's no custom image.
     let systemImage: String
@@ -45,12 +47,8 @@ final class AppModel: ObservableObject {
     /// The server's square logos (`[false]` light, `[true]` dark), when loaded.
     @Published private(set) var logos: [Bool: UIImage] = [:]
     @Published private(set) var tabItems: [AppTabItem] = []
-    /// Where gRPC for this server lives (`/backend_host`), once known; web links to it stay in the app.
-    @Published private(set) var backendHost: String?
-
-    /// Each tab's conversation with its page, by tab ID. Created when a tab is first shown and kept, so a tab
-    /// that disappears and comes back (the server re-sent its navigation) finds its page's state still there.
-    private var shells: [String: PageShell] = [:]
+    /// The accounts and what the pages read through (see `NativeSession`).
+    let session: NativeSession
 
     private let client: RellmServerClient
     private let cache: BrandingCache
@@ -71,6 +69,7 @@ final class AppModel: ObservableObject {
         self.configuration = configuration
         self.endpoint = configuration.endpoint
         self.client = client
+        self.session = NativeSession(endpoint: configuration.endpoint)
         let cache =
             cache
             ?? BrandingCache(
@@ -97,16 +96,6 @@ final class AppModel: ObservableObject {
 
     func logo(dark: Bool) -> UIImage? { logos[dark] ?? logos[!dark] }
 
-    /// What decides which links stay in the app's web views.
-    var navigationPolicy: WebNavigationPolicy { WebNavigationPolicy(endpoint: endpoint, backendHost: backendHost) }
-
-    func shell(for tabId: String) -> PageShell {
-        if let shell = shells[tabId] { return shell }
-        let shell = PageShell()
-        shells[tabId] = shell
-        return shell
-    }
-
     // MARK: Launch
 
     /// Runs the splash: paints right away from cache/bundle, refreshes from the server, then reveals the app.
@@ -116,6 +105,8 @@ final class AppModel: ObservableObject {
 
         let minimum = Task { try? await Task.sleep(for: Self.minimumSplash) }
         Task { await self.refresh() }
+        // The accounts come out of the Keychain before the pages that read them appear.
+        await session.start()
 
         if !hadCachedBranding {
             // First launch on this device: give the server a moment, so even the first screen is branded.
@@ -125,8 +116,6 @@ final class AppModel: ObservableObject {
             }
         }
         await minimum.value
-        // Before any web view loads: a build that updated the app mustn't run the previous build's cached web app.
-        await WebCache.purgeIfAppUpdated()
         withAnimation(.easeOut(duration: 0.4)) { phase = .ready }
     }
 
@@ -148,7 +137,6 @@ final class AppModel: ObservableObject {
             let backend = await client.backendHost(for: endpoint)
             let fresh = try await client.fetchBranding(backendHost: backend)
             lastSuccessfulRefresh = Date()
-            backendHost = backend
             cache.save(fresh, for: endpoint)
             if fresh != branding {
                 branding = fresh
@@ -222,7 +210,7 @@ final class AppModel: ObservableObject {
     private func rebuildTabItems() {
         var items = [
             AppTabItem(
-                id: "home", title: "Home", path: "/", systemImage: "house",
+                id: "home", title: "Home", target: nil, path: "/", systemImage: "house",
                 image: logo(dark: false).map(TabIconRenderer.logo),
                 darkImage: logo(dark: true).map(TabIconRenderer.logo))
         ]
@@ -236,7 +224,7 @@ final class AppModel: ObservableObject {
             }
             items.append(
                 AppTabItem(
-                    id: tab.id, title: tab.resolvedTitle, path: tab.webPath, systemImage: tab.systemImage, image: image,
+                    id: tab.id, title: tab.resolvedTitle, target: tab.target, path: tab.webPath, systemImage: tab.systemImage, image: image,
                     darkImage: nil))
         }
         tabItems = items

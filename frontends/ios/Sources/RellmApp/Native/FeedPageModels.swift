@@ -1,0 +1,382 @@
+import SwiftUI
+
+/// A feed of posts: the pager that merges every source, the window of it that is on screen, and the Countabilibar's
+/// hide/show state. The view reads `visible`/`chips`; everything it does goes through the methods here.
+@MainActor
+final class PostsModel: ObservableObject {
+    @Published private(set) var pager: FeedPager
+    @Published private(set) var mode: FeedMode
+    @Published private(set) var window = FeedWindow()
+    @Published private(set) var bar = Countabilibar()
+    /// What the page shows, in order (hidden authors/sources removed): recomputed whenever something changes.
+    @Published private(set) var shown: [FeedPost] = []
+    @Published private(set) var chips: [Countabilibar.SourceCount] = []
+    @Published private(set) var isLoading = false
+    @Published private(set) var hasLoaded = false
+
+    private let session: NativeSession
+    private let filter: FeedAuthorFilter?
+    private var generation = 0
+    private var task: Task<Void, Never>?
+    private var started = false
+
+    init(session: NativeSession, mode: FeedMode = .recent, filter: FeedAuthorFilter? = nil) {
+        self.session = session
+        self.mode = mode
+        self.filter = filter
+        self.pager = FeedPager(sources: [], order: mode.order)
+    }
+
+    var visible: [FeedPost] { window.visible(shown) }
+    var sources: [FeedSource] { pager.feeds.map(\.source) }
+    var failures: [(source: FeedSource, message: String)] { pager.failures }
+    var hasMore: Bool { !pager.isFinished || window.remaining(shown) > 0 }
+    /// Following needs someone signed in on a Rellm server (or a Mastodon/Bluesky account).
+    var followingAvailable: Bool { session.book.rellm.contains { $0.enabled && !$0.needsPassword } || !session.book.enabledMastodon.isEmpty || !session.book.enabledBluesky.isEmpty }
+
+    // MARK: Loading
+
+    /// Starts over: the sources are re-read from the account book (an account may have been added since).
+    /// The first load, once the page is on screen (and not again when it comes back).
+    func startIfNeeded() {
+        if !started { reload() }
+    }
+
+    /// For `refreshable`: reloads and waits, so the spinner stays until the posts are in.
+    func refresh() async {
+        reload()
+        try? await Task.sleep(for: .milliseconds(200))
+        while isLoading && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(150)) }
+    }
+
+    func reload() {
+        started = true
+        // "Following" needs an account; if the last one went away, fall back rather than show an empty list for good.
+        if mode == .following && !followingAvailable { mode = .recent }
+        generation += 1
+        task?.cancel()
+        let sources = FeedLoader.sources(book: session.book, mainHost: session.mainHost, mode: mode, filter: filter)
+        pager = FeedPager(sources: sources, order: mode.order)
+        pager.ignored = bar.hiddenSources
+        window.reset()
+        hasLoaded = false
+        recompute()
+        startPump(initial: true)
+    }
+
+    func setMode(_ newMode: FeedMode) {
+        guard newMode != mode, newMode != .following || followingAvailable else { return }
+        mode = newMode
+        reload()
+    }
+
+    /// The reader scrolled near the end of `post`'s row: show more, and fetch more if that runs low.
+    func onAppear(of post: FeedPost) {
+        guard let index = visible.firstIndex(where: { $0.id == post.id }), index >= visible.count - 5 else { return }
+        if window.remaining(shown) > 0 {
+            window.revealMore()
+            recompute()
+        }
+        startPump(initial: false)
+    }
+
+    private func startPump(initial: Bool) {
+        guard task == nil || initial else { return }
+        let gen = generation
+        task = Task { [weak self] in
+            await self?.pump(generation: gen, initial: initial)
+            if let self, self.generation == gen { self.task = nil }
+        }
+    }
+
+    private func pump(generation gen: Int, initial: Bool) async {
+        isLoading = true
+        defer { if generation == gen { isLoading = false } }
+        if initial { await loadFirstPages(gen) }
+        while !Task.isCancelled, generation == gen {
+            guard window.wantsMoreLoaded(shown), let source = pager.sourceToLoadNext() else { break }
+            await loadPage(source, gen)
+        }
+        if generation == gen {
+            hasLoaded = true
+            recompute()
+        }
+    }
+
+    private func loadFirstPages(_ gen: Int) async {
+        let active = sources.filter { !pager.ignored.contains($0) }
+        let loader = session.loader
+        let mode = self.mode
+        let filter = self.filter
+        let excluded = Dictionary(uniqueKeysWithValues: active.map { ($0, bar.excludedAuthorIds(for: $0)) })
+        for source in active { pager.begin(source) }
+        await withTaskGroup(of: (FeedSource, Result<FeedLoader.Page, Error>).self) { group in
+            for source in active {
+                let ids = excluded[source] ?? []
+                group.addTask {
+                    do {
+                        return (source, .success(try await loader.page(source: source, mode: mode, cursor: nil, excludedAuthorIds: ids, filter: filter)))
+                    } catch {
+                        return (source, .failure(error))
+                    }
+                }
+            }
+            for await (source, result) in group {
+                await self.apply(source, result, replacing: true, generation: gen)
+            }
+        }
+        await session.reload()
+    }
+
+    private func loadPage(_ source: FeedSource, _ gen: Int) async {
+        guard let index = pager.index(of: source) else { return }
+        let started = pager.feeds[index].started
+        let cursor = started ? pager.feeds[index].next : nil
+        pager.begin(source)
+        let result: Result<FeedLoader.Page, Error>
+        do {
+            result = .success(
+                try await session.loader.page(
+                    source: source, mode: mode, cursor: cursor, excludedAuthorIds: bar.excludedAuthorIds(for: source), filter: filter))
+        } catch {
+            result = .failure(error)
+        }
+        apply(source, result, replacing: cursor == nil, generation: gen)
+        await session.reload()
+    }
+
+    private func apply(_ source: FeedSource, _ result: Result<FeedLoader.Page, Error>, replacing: Bool, generation gen: Int) {
+        guard gen == generation else { return }
+        switch result {
+        case .success(let page): pager.land(source, posts: page.posts, next: page.next, replacing: replacing)
+        case .failure(let error):
+            if error is CancellationError { pager.fail(source, message: "Cancelled") } else { pager.fail(source, message: FeedFailure.message(for: error)) }
+        }
+        bar.register(pager.everything(), sources: sources)
+        recompute()
+    }
+
+    private func recompute() {
+        shown = bar.filtered(pager.safe())
+        chips = bar.counts(for: pager.everything(), sources: sources)
+    }
+
+    // MARK: Countabilibar
+
+    func toggle(source: FeedSource) {
+        bar.toggle(source)
+        pager.ignored = bar.hiddenSources
+        recompute()
+        startPump(initial: false)
+    }
+
+    func toggle(author: FeedAuthor) {
+        bar.toggle(author)
+        if author.source.kind == .rellm {
+            // A Rellm server can leave the person out of what it sends: refetch, so the page isn't left short.
+            reload()
+        } else {
+            recompute()
+        }
+    }
+
+    func showAll() {
+        bar.showAll()
+        reload()
+    }
+}
+
+/// Events, a month at a time, for the calendar and the agenda.
+@MainActor
+final class EventsModel: ObservableObject {
+    enum Layout: String, CaseIterable, Identifiable {
+        case calendar = "Calendar"
+        case agenda = "Agenda"
+        var id: String { rawValue }
+    }
+
+    @Published private(set) var events: [FeedEvent] = []
+    @Published private(set) var month: Date
+    @Published var selectedDay: Date?
+    @Published var layout: Layout = .calendar
+    @Published private(set) var bar = Countabilibar()
+    @Published private(set) var chips: [Countabilibar.SourceCount] = []
+    @Published private(set) var isLoading = false
+    @Published private(set) var failedHosts: [String] = []
+
+    let calendar: EventCalendar
+    private let session: NativeSession
+    private let filter: FeedAuthorFilter?
+    private var loaded: [FeedSource: [FeedEvent]] = [:]
+    /// The window the loaded events were asked for: servers may send more (an event that merely touches it), and the
+    /// page only shows what overlaps what is on screen.
+    private var loadedRange: Range<Date>?
+    private var generation = 0
+
+    init(session: NativeSession, filter: FeedAuthorFilter? = nil, calendar: EventCalendar = EventCalendar(), now: Date = Date()) {
+        self.session = session
+        self.filter = filter
+        self.calendar = calendar
+        self.month = calendar.startOfMonth(containing: now)
+    }
+
+    var weeks: [[CalendarDay]] { calendar.weeks(of: month, events: events, now: Date()) }
+    var agenda: [(day: Date, events: [FeedEvent])] {
+        let now = Date()
+        return calendar.agenda(events.filter { $0.endsAt >= now || calendar.calendar.isDateInToday($0.startsAt) }, from: now)
+    }
+    var sources: [FeedSource] {
+        if let filter { return filter.rellmHost.map { [FeedSource(kind: .rellm, host: $0)] } ?? [] }
+        return session.rellmServers.map { FeedSource(kind: .rellm, host: $0) }
+    }
+
+    private var started = false
+
+    func loadIfNeeded() async {
+        if !started { await reload() }
+    }
+
+    func showAllAndReload() async {
+        bar.showAll()
+        await reload()
+    }
+
+    func reload() async {
+        started = true
+        generation += 1
+        let gen = generation
+        isLoading = true
+        failedHosts = []
+        // The calendar shows the month's grid; the agenda shows what's coming.
+        let range = layout == .calendar ? calendar.gridRange(for: month) : (Date().addingTimeInterval(-86_400))..<(Date().addingTimeInterval(86_400 * 120))
+        loadedRange = range
+        let sources = self.sources.filter { bar.shouldFetch($0) }
+        // A hidden server isn't fetched, but what it already sent stays (so its count in the Countabilibar doesn't vanish
+        // and turning it back on is instant); only what is being refetched is dropped.
+        for source in sources { loaded[source] = nil }
+        loaded = loaded.filter { self.sources.contains($0.key) }
+        let session = self.session
+        let filter = self.filter
+        let bar = self.bar
+        await withTaskGroup(of: (FeedSource, [FeedEvent]?).self) { group in
+            for source in sources {
+                group.addTask {
+                    guard let data = await session.dataSource(host: source.host) else { return (source, nil) }
+                    var request = RellmDataSource.EventsRequest()
+                    request.endsAfter = range.lowerBound
+                    request.startsBefore = range.upperBound
+                    request.excludedAuthorUserIds = bar.excludedAuthorIds(for: source)
+                    if let filter, filter.rellmHost == source.host { request.authorUserId = filter.rellmUserId }
+                    return (source, try? await data.events(request))
+                }
+            }
+            for await (source, result) in group {
+                await self.record(source, result, generation: gen)
+            }
+        }
+        guard gen == generation else { return }
+        await session.reload()
+        recompute()
+        isLoading = false
+    }
+
+    private func record(_ source: FeedSource, _ result: [FeedEvent]?, generation gen: Int) {
+        guard gen == generation else { return }
+        if let result { loaded[source] = result } else { failedHosts.append(source.host) }
+    }
+
+    func shift(by months: Int) {
+        month = calendar.month(month, offset: months)
+        selectedDay = nil
+        Task { await reload() }
+    }
+
+    func goToToday() {
+        month = calendar.startOfMonth(containing: Date())
+        selectedDay = calendar.calendar.startOfDay(for: Date())
+        Task { await reload() }
+    }
+
+    func toggle(source: FeedSource) {
+        bar.toggle(source)
+        Task { await reload() }
+    }
+
+    func toggle(author: FeedAuthor) {
+        bar.toggle(author)
+        Task { await reload() }
+    }
+
+    func recompute() {
+        let range = loadedRange
+        let all = sources.flatMap { loaded[$0] ?? [] }.filter { event in
+            guard let range else { return true }
+            return event.endsAt > range.lowerBound && event.startsAt < range.upperBound
+        }
+        bar.register(all, sources: sources)
+        events = bar.filtered(all)
+        chips = bar.counts(for: all, sources: sources)
+    }
+}
+
+/// People, a page at a time, from one Rellm server (the reader picks which when there are several).
+@MainActor
+final class UsersModel: ObservableObject {
+    @Published private(set) var users: [FeedUser] = []
+    @Published private(set) var isLoading = false
+    @Published private(set) var failed = false
+    @Published private(set) var hasMore = false
+    @Published var search = ""
+    @Published var host: String
+    @Published var listing: Rellm_UserListingType = .everyone
+
+    private let session: NativeSession
+    private var page = 0
+    private var generation = 0
+    /// What the loaded pages were asked with. Later pages must use the same, even if the field has changed since.
+    private var activeSearch = ""
+    private var activeListing: Rellm_UserListingType = .everyone
+    private var activeHost: String
+
+    init(session: NativeSession) {
+        self.session = session
+        self.host = session.mainHost
+        self.activeHost = session.mainHost
+    }
+
+    func reload() async {
+        generation += 1
+        activeSearch = search
+        activeListing = listing
+        activeHost = host
+        page = 0
+        users = []
+        hasMore = false
+        await loadPage()
+    }
+
+    func loadMoreIfNeeded(after user: FeedUser) async {
+        guard hasMore, !isLoading, users.suffix(5).contains(where: { $0.id == user.id }) else { return }
+        await loadPage()
+    }
+
+    private func loadPage() async {
+        guard let data = session.dataSource(host: activeHost) else { return }
+        let gen = generation
+        isLoading = true
+        failed = false
+        defer { if gen == generation { isLoading = false } }
+        do {
+            let result = try await data.users(listing: activeListing, search: activeSearch, page: page)
+            guard gen == generation else { return }
+            let known = Set(users.map(\.id))
+            users += result.users.filter { !known.contains($0.id) }
+            hasMore = result.hasMore
+            page += 1
+        } catch {
+            guard gen == generation else { return }
+            failed = true
+        }
+        await session.reload()
+    }
+}

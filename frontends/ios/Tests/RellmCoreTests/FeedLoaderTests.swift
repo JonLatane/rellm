@@ -1,0 +1,156 @@
+import XCTest
+
+@testable import RellmCore
+
+final class FeedLoaderTests: XCTestCase {
+    private func book() -> AccountBook {
+        var book = AccountBook()
+        book.extraServers = ["other.example", "rellm.org"]
+        book.rellm = [RellmAccount(host: "other.example", userId: "u1", username: "ann", refreshToken: "r")]
+        book.mastodon = [
+            MastodonAccount(instanceHost: "m.example", username: "ann", accessToken: "t", clientId: "c"),
+            MastodonAccount(instanceHost: "m.example", username: "ann2", accessToken: "t", clientId: "c"),
+            MastodonAccount(instanceHost: "off.example", username: "x", accessToken: "t", clientId: "c", enabled: false),
+        ]
+        book.bluesky = [BlueskyAccount(did: "did:plc:a", handle: "a.test", pdsHost: "p.example", accessJwt: "j", refreshJwt: "r")]
+        return book
+    }
+
+    func testSourcesCombineEveryNetworkTheReaderUses() {
+        let sources = FeedLoader.sources(book: book(), mainHost: "rellm.org", mode: .recent)
+        XCTAssertEqual(sources.map(\.id), ["rellm:rellm.org", "rellm:other.example", "mastodon:m.example", "bluesky:bsky.app"])
+    }
+
+    func testFollowingOnlyReadsServersTheReaderIsSignedInOn() {
+        let sources = FeedLoader.sources(book: book(), mainHost: "rellm.org", mode: .following)
+        XCTAssertEqual(sources.map(\.id), ["rellm:other.example", "mastodon:m.example", "bluesky:bsky.app"])
+    }
+
+    func testAnAnonymousReaderStillGetsTheMainServer() {
+        XCTAssertEqual(FeedLoader.sources(book: AccountBook(), mainHost: "rellm.org", mode: .recent).map(\.id), ["rellm:rellm.org"])
+        XCTAssertTrue(FeedLoader.sources(book: AccountBook(), mainHost: "rellm.org", mode: .following).isEmpty)
+    }
+
+    func testAProfileReadsOnlyTheNetworksThePersonIsOn() {
+        let filter = FeedAuthorFilter(rellmHost: "other.example", rellmUserId: "u9", mastodonInstance: nil, mastodonAccountId: nil, blueskyActor: "a.test")
+        let sources = FeedLoader.sources(book: book(), mainHost: "rellm.org", mode: .recent, filter: filter)
+        XCTAssertEqual(sources.map(\.id), ["rellm:other.example", "bluesky:bsky.app"])
+    }
+
+    func testDisabledAndNeedsReauthAccountsAreNotUsed() {
+        var b = book()
+        b.bluesky[0].needsReauth = true
+        b.mastodon[0].enabled = false
+        b.mastodon[1].enabled = false
+        XCTAssertEqual(FeedLoader.sources(book: b, mainHost: "rellm.org", mode: .recent).map(\.id), ["rellm:rellm.org", "rellm:other.example"])
+    }
+
+    private func loader(_ accounts: AccountService) -> FeedLoader { FeedLoader(accounts: accounts, rpc: RellmRPC(transport: FakeTransport { _ in (Data(), 500, [:]) }), mainHost: "rellm.org") }
+
+    func testMastodonAnonymousReadsThePublicTimelineAndSignedInReadsHome() async throws {
+        let transport = FakeTransport { _ in (Data(#"[{"id":"9","account":{"id":"1","username":"a"},"content":"<p>x</p>"}]"#.utf8), 200, [:]) }
+        let store = InMemorySecretStore()
+        let accounts = AccountService(store: store, mastodon: MastodonAPI(transport: transport))
+        let anonymous = try await loader(accounts).page(source: FeedSource(kind: .mastodon, host: "m.example"), mode: .recent, cursor: nil)
+        XCTAssertEqual(transport.requests[0].url?.path, "/api/v1/timelines/public")
+        XCTAssertEqual(anonymous.posts.count, 1)
+        XCTAssertEqual(anonymous.next, "9")
+
+        await accounts.update { $0.mastodon = [MastodonAccount(instanceHost: "m.example", username: "ann", accessToken: "tok", clientId: "c")] }
+        _ = try await loader(accounts).page(source: FeedSource(kind: .mastodon, host: "m.example"), mode: .following, cursor: "20")
+        XCTAssertEqual(transport.requests[1].url?.path, "/api/v1/timelines/home")
+        XCTAssertEqual(transport.requests[1].value(forHTTPHeaderField: "Authorization"), "Bearer tok")
+        XCTAssertTrue(transport.requests[1].url!.query!.contains("max_id=20"))
+
+        _ = try await loader(accounts).page(source: FeedSource(kind: .mastodon, host: "m.example"), mode: .popular, cursor: nil)
+        XCTAssertEqual(transport.requests[2].url?.path, "/api/v1/trends/statuses")
+
+        let filter = FeedAuthorFilter(mastodonInstance: "m.example", mastodonAccountId: "77")
+        _ = try await loader(accounts).page(source: FeedSource(kind: .mastodon, host: "m.example"), mode: .recent, cursor: nil, filter: filter)
+        XCTAssertEqual(transport.requests[3].url?.path, "/api/v1/accounts/77/statuses")
+    }
+
+    func testBlueskyAnonymousReadsWhatsHotAndSignedInReadsTheTimeline() async throws {
+        let transport = FakeTransport { _ in (Data(#"{"feed":[],"cursor":"c2"}"#.utf8), 200, [:]) }
+        let accounts = AccountService(store: InMemorySecretStore(), bluesky: BlueskyAPI(transport: transport))
+        let anonymous = try await loader(accounts).page(source: .bluesky, mode: .recent, cursor: nil)
+        XCTAssertEqual(transport.requests[0].url?.host, "public.api.bsky.app")
+        XCTAssertEqual(anonymous.next, "c2")
+
+        await accounts.update { $0.bluesky = [BlueskyAccount(did: "did:plc:a", handle: "a.test", pdsHost: "p.example.com", accessJwt: "jwt", refreshJwt: "r")] }
+        _ = try await loader(accounts).page(source: .bluesky, mode: .recent, cursor: nil)
+        XCTAssertEqual(transport.requests[1].url?.host, "p.example.com")
+        XCTAssertEqual(transport.requests[1].url?.path, "/xrpc/app.bsky.feed.getTimeline")
+
+        _ = try await loader(accounts).page(source: .bluesky, mode: .popular, cursor: nil)
+        XCTAssertTrue(transport.requests[2].url!.query!.contains("feed=") || transport.requests[2].url?.path.contains("getFeed") == true)
+
+        _ = try await loader(accounts).page(source: .bluesky, mode: .recent, cursor: nil, filter: FeedAuthorFilter(blueskyActor: "bob.test"))
+        XCTAssertEqual(transport.requests[3].url?.path, "/xrpc/app.bsky.feed.getAuthorFeed")
+    }
+
+    func testFailureMessagesNeverCarryDetails() {
+        XCTAssertEqual(FeedFailure.message(for: URLError(.notConnectedToInternet)), "Offline")
+        XCTAssertEqual(FeedFailure.message(for: MastodonError.unauthorized), "Sign in again")
+        XCTAssertEqual(FeedFailure.message(for: BlueskyError.expiredToken), "Sign in again")
+        XCTAssertEqual(FeedFailure.message(for: AccountError.sessionEnded), "Sign in again")
+        XCTAssertEqual(FeedFailure.message(for: RPCError(code: 13, message: "john@example.com")), "Server error")
+        XCTAssertEqual(FeedFailure.message(for: CocoaError(.fileReadUnknown)), "Couldn't load")
+    }
+}
+
+final class ProfileLoaderTests: XCTestCase {
+    private func loader(_ accounts: AccountService) -> ProfileLoader {
+        ProfileLoader(accounts: accounts, rpc: RellmRPC(transport: FakeTransport { _ in (Data(), 500, [:]) }), mainHost: "rellm.org")
+    }
+
+    func testMastodonProfile() async throws {
+        let transport = FakeTransport { _ in
+            (Data(#"{"id":"77","username":"ann","acct":"ann","display_name":"Ann :cat:","avatar":"https://f.example/a.png","url":"https://m.example/@ann","note":"<p>Hi <a href=\"https://x.example\">x</a></p>","emojis":[{"shortcode":"cat","url":"https://f.example/cat.png"}]}"#.utf8), 200, [:])
+        }
+        let accounts = AccountService(store: InMemorySecretStore(), mastodon: MastodonAPI(transport: transport))
+        let profile = try await loader(accounts).load(.mastodon(username: "ann", instance: "m.example"))
+        XCTAssertEqual(transport.requests[0].url?.path, "/api/v1/accounts/lookup")
+        XCTAssertEqual(transport.requests[0].url?.query, "acct=ann")
+        XCTAssertEqual(profile.filter, FeedAuthorFilter(mastodonInstance: "m.example", mastodonAccountId: "77"))
+        XCTAssertEqual(profile.author.emoji["cat"], "https://f.example/cat.png")
+        XCTAssertEqual(profile.bio.first?.plainText, "Hi x")
+        XCTAssertEqual(profile.webURL?.absoluteString, "https://m.example/@ann")
+        XCTAssertFalse(profile.isRellm)
+    }
+
+    func testMastodonLookupMissIsNotFound() async {
+        let accounts = AccountService(store: InMemorySecretStore(), mastodon: MastodonAPI(transport: FakeTransport { _ in (Data(#"{"error":"nope"}"#.utf8), 200, [:]) }))
+        do {
+            _ = try await loader(accounts).load(.mastodon(username: "ghost", instance: "m.example"))
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertEqual(error as? ProfileError, .notFound)
+        }
+    }
+
+    func testBlueskyProfileUsesTheDidForTheFeed() async throws {
+        let transport = FakeTransport { _ in
+            (Data(#"{"did":"did:plc:abc","handle":"ann.test","displayName":"Ann","description":"Hello there","avatar":"https://cdn.bsky.app/a.jpg"}"#.utf8), 200, [:])
+        }
+        let accounts = AccountService(store: InMemorySecretStore(), bluesky: BlueskyAPI(transport: transport))
+        let profile = try await loader(accounts).load(.bluesky(handle: "@Ann.Test"))
+        XCTAssertEqual(profile.filter.blueskyActor, "did:plc:abc")
+        XCTAssertEqual(profile.author.name, "Ann")
+        XCTAssertEqual(profile.bio.first?.plainText, "Hello there")
+        XCTAssertEqual(profile.webURL?.absoluteString, "https://bsky.app/profile/ann.test")
+        XCTAssertTrue(transport.requests[0].url!.query!.contains("actor=ann.test"))
+    }
+
+    func testABadBlueskyHandleNeverMakesARequest() async {
+        let transport = FakeTransport { _ in (Data(), 200, [:]) }
+        let accounts = AccountService(store: InMemorySecretStore(), bluesky: BlueskyAPI(transport: transport))
+        do {
+            _ = try await loader(accounts).load(.bluesky(handle: "no dots"))
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertEqual(error as? ProfileError, .notFound)
+        }
+        XCTAssertTrue(transport.requests.isEmpty)
+    }
+}

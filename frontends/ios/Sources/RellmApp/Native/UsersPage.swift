@@ -1,0 +1,92 @@
+import SwiftUI
+
+/// The People tab: everyone on a server, searchable, a page at a time. Tapping a person opens their profile.
+struct UsersPage: View {
+    @EnvironmentObject private var session: NativeSession
+    @StateObject private var holder = Holder()
+    @Environment(\.barInset) private var barInset
+    @Environment(\.appTheme) private var theme
+
+    var body: some View {
+        let model = holder.model(session: session)
+        UsersList(model: model, servers: session.rellmServers)
+            .contentMargins(.bottom, barInset, for: .scrollContent)
+            .contentMargins(.bottom, barInset, for: .scrollIndicators)
+    }
+
+    @MainActor
+    final class Holder: ObservableObject {
+        private var created: UsersModel?
+        func model(session: NativeSession) -> UsersModel {
+            if let created { return created }
+            let model = UsersModel(session: session)
+            created = model
+            return model
+        }
+    }
+}
+
+private struct UsersList: View {
+    @ObservedObject var model: UsersModel
+    let servers: [String]
+    @Environment(\.appTheme) private var theme
+
+    var body: some View {
+        List {
+            if servers.count > 1 {
+                Picker("Server", selection: $model.host) {
+                    ForEach(servers, id: \.self) { Text($0).tag($0) }
+                }
+                .listRowBackground(Color.clear)
+            }
+            ForEach(model.users) { user in
+                if let url = user.author.profile?.url {
+                    Link(destination: url) { UserRow(user: user) }
+                        .buttonStyle(.plain)
+                        .task { await model.loadMoreIfNeeded(after: user) }
+                } else {
+                    UserRow(user: user)
+                }
+            }
+            if model.isLoading {
+                ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear)
+            } else if model.failed {
+                Button("Couldn't load people. Try again.") { Task { await model.reload() } }
+            } else if model.users.isEmpty {
+                ContentUnavailableView(model.search.isEmpty ? "No people" : "No matches", systemImage: "person.2")
+                    .listRowBackground(Color.clear)
+            }
+        }
+        .listStyle(.plain)
+        .searchable(text: $model.search, prompt: "Search people")
+        .onSubmit(of: .search) { Task { await model.reload() } }
+        .onChange(of: model.host) { _, _ in Task { await model.reload() } }
+        .task { if model.users.isEmpty && !model.isLoading { await model.reload() } }
+        .refreshable { await model.reload() }
+    }
+}
+
+struct UserRow: View {
+    let user: FeedUser
+    @Environment(\.appTheme) private var theme
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            AvatarView(url: user.author.avatarURL, name: user.author.name, size: 48)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(user.author.name).font(.headline).lineLimit(1)
+                Text(user.author.handle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                if !user.bio.isEmpty {
+                    Text(user.bio).font(.subheadline).lineLimit(2).foregroundStyle(.primary.opacity(0.8))
+                }
+            }
+            Spacer(minLength: 0)
+            if user.following == true {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.accent).accessibilityLabel("Following")
+            }
+        }
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+}

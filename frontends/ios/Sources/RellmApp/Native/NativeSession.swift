@@ -1,0 +1,131 @@
+import SwiftUI
+import UIKit
+
+/// The signed-in side of the app: the account book (Rellm, Mastodon and Bluesky accounts, in the Keychain), and the
+/// services the pages read through. One per app, shared by every page.
+@MainActor
+final class NativeSession: ObservableObject {
+    let endpoint: ServerEndpoint
+    let accounts: AccountService
+    let rpc: RellmRPC
+    let loader: FeedLoader
+
+    /// A snapshot of the accounts: refreshed after anything that can change them (`reload()`).
+    @Published private(set) var book = AccountBook()
+    @Published private(set) var isLoaded = false
+    /// Secure storage couldn't be read or written, so what is signed in may not survive a relaunch.
+    @Published private(set) var storageProblem = false
+    /// Tokens for private media, kept fresh while the app is in use (`refreshMediaAuthorization`).
+    @Published private(set) var mediaAuthorizer = MediaAuthorizer()
+    private var mediaTask: Task<Void, Never>?
+    /// Bumped whenever the account list changes, so a refresh that started before the change can't publish its (now
+    /// possibly signed-out account's) tokens afterwards.
+    private var mediaEpoch = 0
+    /// Which account each published token (by server key) was minted for.
+    private var mediaTokenAccounts: [String: String] = [:]
+    /// The Accounts panel (the floating sheet over the page) is open.
+    @Published var accountsOpen = false
+
+    init(endpoint: ServerEndpoint, store: any SecretStore = KeychainSecretStore()) {
+        self.endpoint = endpoint
+        let rpc = RellmRPC()
+        self.rpc = rpc
+        #if targetEnvironment(macCatalyst)
+            let device = "Mac"
+        #else
+            let device = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
+        #endif
+        // The device *kind*, never its name (people name their phones after themselves).
+        accounts = AccountService(store: store, rpc: rpc, deviceName: "Rellm app on \(device)")
+        loader = FeedLoader(accounts: accounts, rpc: rpc, mainHost: endpoint.host)
+    }
+
+    func start() async {
+        await accounts.load()
+        book = await accounts.book
+        storageProblem = await accounts.storageProblem
+        isLoaded = true
+        // Not awaited: an unreachable saved server must not hold the app on the splash screen.
+        Task { [weak self] in await self?.refreshMediaAuthorization() }
+        // Access tokens last 15 minutes and `accessToken(for:)` returns the saved one until its last minute, then mints a new one:
+        // checking twice a minute can't step over that window (and a check that mints nothing makes no request).
+        mediaTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                await self?.refreshMediaAuthorization()
+            }
+        }
+    }
+
+    /// Reads (minting if needed) the access token of each server's active account, for `MediaAuthorizer`. Servers are asked
+    /// at the same time and each token is published as it arrives, so a slow or unreachable server holds up only itself.
+    func refreshMediaAuthorization() async {
+        let epoch = mediaEpoch
+        let latest = await accounts.book
+        guard epoch == mediaEpoch else { return }
+        pruneMediaTokens(for: latest)
+        var wanted: [(key: String, accountId: String)] = []
+        var seen = Set<String>()
+        for host in latest.rellm.map(\.host) {
+            let key = MediaAuthorizer.key(host: host)
+            if seen.insert(key).inserted, let active = latest.activeRellmAccount(on: host) { wanted.append((key, active.id)) }
+        }
+        let accounts = self.accounts
+        await withTaskGroup(of: (String, String, String)?.self) { group in
+            for item in wanted {
+                group.addTask {
+                    guard let token = try? await accounts.accessToken(for: item.accountId) else { return nil }
+                    return (item.key, item.accountId, token)
+                }
+            }
+            for await result in group {
+                // The accounts changed while this was in flight: what that change started is what counts.
+                guard let (key, accountId, token) = result, epoch == mediaEpoch else { continue }
+                var tokens = mediaAuthorizer.tokens
+                tokens[key] = token
+                mediaTokenAccounts[key] = accountId
+                if tokens != mediaAuthorizer.tokens { mediaAuthorizer = MediaAuthorizer(tokens: tokens) }
+            }
+        }
+    }
+
+    /// Stops sending a token the moment the account it belongs to is no longer a server's active one (signed out, disabled,
+    /// swapped for another on the same server). Tokens of untouched servers stay.
+    private func pruneMediaTokens(for book: AccountBook) {
+        var active: [String: String] = [:]
+        for account in book.rellm {
+            let key = MediaAuthorizer.key(host: account.host)
+            if active[key] == nil, let current = book.activeRellmAccount(on: account.host) { active[key] = current.id }
+        }
+        let kept = mediaAuthorizer.tokens.filter { active[$0.key] != nil && mediaTokenAccounts[$0.key] == active[$0.key] }
+        mediaTokenAccounts = mediaTokenAccounts.filter { kept[$0.key] != nil }
+        if kept.count != mediaAuthorizer.tokens.count { mediaAuthorizer = MediaAuthorizer(tokens: kept) }
+    }
+
+    func reload() async {
+        let latest = await accounts.book
+        let accountsChanged = latest.feedContext != book.feedContext
+        if latest != book { book = latest }
+        let problem = await accounts.storageProblem
+        if problem != storageProblem { storageProblem = problem }
+        // Signing in/out or disabling an account changes whose private media can be shown.
+        if accountsChanged {
+            mediaEpoch += 1
+            pruneMediaTokens(for: latest)  // a signed-out account's token stops being sent *now*
+            Task { [weak self] in await self?.refreshMediaAuthorization() }
+        }
+    }
+
+    var mainHost: String { endpoint.host }
+
+    /// Someone is signed in to a Rellm server.
+    var isSignedIn: Bool { book.rellm.contains { $0.enabled && !$0.needsPassword } }
+
+    /// Every Rellm server the app reads from, the app's own first.
+    var rellmServers: [String] { book.rellmServers(main: endpoint.host) }
+
+    func dataSource(host: String?) -> RellmDataSource? {
+        guard let endpoint = host.flatMap({ ServerEndpoint($0) }) ?? Optional(self.endpoint) else { return nil }
+        return RellmDataSource(endpoint: endpoint, rpc: rpc, accounts: accounts)
+    }
+}

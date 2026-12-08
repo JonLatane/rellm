@@ -1,0 +1,123 @@
+import Foundation
+
+/// Anything the Countabilibar can count: a post or an event.
+protocol Countable {
+    var source: FeedSource { get }
+    var author: FeedAuthor { get }
+    /// Who boosted it into the feed, if anyone: hiding the booster hides it too.
+    var boostedBy: FeedAuthor? { get }
+}
+
+extension FeedPost: Countable {}
+extension FeedEvent: Countable { var boostedBy: FeedAuthor? { nil } }
+
+/// The model behind the Countabilibar: a row of per-source chips ("rellm.org 12", "mastodon.social 7") with
+/// checkboxes, and per-author counts inside each. Unchecking a source or an author hides their posts, and for a Rellm
+/// server it also becomes `excluded_author_user_ids` in the next fetch so the server doesn't send them at all.
+/// The port of `Shared.Countabilibar` (without its animation: SwiftUI animates the reorder itself).
+struct Countabilibar: Equatable, Sendable {
+    struct AuthorCount: Equatable, Identifiable, Sendable {
+        var author: FeedAuthor
+        var count: Int
+        var isHidden: Bool
+        var id: String { "\(author.source.id)/\(author.id)" }
+    }
+
+    struct SourceCount: Equatable, Identifiable, Sendable {
+        var source: FeedSource
+        var count: Int
+        var isHidden: Bool
+        var authors: [AuthorCount]
+        var id: String { source.id }
+        var title: String { source.kind == .bluesky ? "Bluesky" : source.host }
+        /// The authors hidden on this source, whether or not any of their posts are currently loaded.
+        var hiddenAuthorCount: Int { authors.filter(\.isHidden).count }
+    }
+
+    /// Whole sources the reader unchecked.
+    private(set) var hiddenSources: Set<FeedSource> = []
+    /// Unchecked authors: `FeedAuthor.id` scoped by source.
+    private(set) var hiddenAuthors: [FeedSource: Set<String>] = [:]
+    /// Registered so a hidden author stays listed (to be re-checked) even when none of their posts are loaded.
+    private var knownAuthors: [FeedSource: [String: FeedAuthor]] = [:]
+    private var knownSources: [FeedSource] = []
+
+    init() {}
+
+    // MARK: Hiding
+
+    func isHidden(_ source: FeedSource) -> Bool { hiddenSources.contains(source) }
+    func isHidden(_ author: FeedAuthor) -> Bool { hiddenAuthors[author.source]?.contains(author.id) ?? false }
+    func isHidden<Item: Countable>(_ post: Item) -> Bool {
+        // A boost is shown under the original's author but the post is "from" the booster in the reader's feed;
+        // hiding either hides it, as in Elm.
+        isHidden(post.source) || isHidden(post.author) || (post.boostedBy.map(isHidden) ?? false)
+    }
+    var hasHidden: Bool { !hiddenSources.isEmpty || hiddenAuthors.values.contains { !$0.isEmpty } }
+
+    mutating func toggle(_ source: FeedSource) {
+        if hiddenSources.contains(source) { hiddenSources.remove(source) } else { hiddenSources.insert(source) }
+    }
+
+    mutating func toggle(_ author: FeedAuthor) {
+        var set = hiddenAuthors[author.source] ?? []
+        if set.contains(author.id) { set.remove(author.id) } else { set.insert(author.id) }
+        hiddenAuthors[author.source] = set.isEmpty ? nil : set
+        knownAuthors[author.source, default: [:]][author.id] = author
+    }
+
+    mutating func showAll() { hiddenSources = []; hiddenAuthors = [:] }
+
+    /// What to send as `excluded_author_user_ids` to a Rellm server: the authors the reader unchecked there.
+    /// (A hidden *server* isn't asked at all; see `shouldFetch`.)
+    func excludedAuthorIds(for source: FeedSource) -> [String] {
+        (hiddenAuthors[source] ?? []).sorted()
+    }
+
+    func shouldFetch(_ source: FeedSource) -> Bool { !isHidden(source) }
+
+    // MARK: Counting
+
+    /// Counts what the page shows. `sources` is every source in play, in the page's own order: one with no posts yet
+    /// still gets a chip (with 0), so the reader sees it is there.
+    mutating func register<Item: Countable>(_ posts: [Item], sources: [FeedSource]) {
+        knownSources = sources
+        for post in posts { knownAuthors[post.source, default: [:]][post.author.id] = post.author }
+    }
+
+    /// The chips, most posts first (ties by name), with each source's authors under it in the same order. A hidden
+    /// source or author keeps its place with its count of *loaded* posts, so re-checking brings them back.
+    func counts<Item: Countable>(for posts: [Item], sources: [FeedSource]) -> [SourceCount] {
+        var perSource: [FeedSource: [String: (author: FeedAuthor, count: Int)]] = [:]
+        for post in posts {
+            var authors = perSource[post.source] ?? [:]
+            var entry = authors[post.author.id] ?? (post.author, 0)
+            entry.count += 1
+            authors[post.author.id] = entry
+            perSource[post.source] = authors
+        }
+        let order = Dictionary(uniqueKeysWithValues: sources.enumerated().map { ($1, $0) })
+        let all = sources + knownSources.filter { order[$0] == nil } + perSource.keys.filter { order[$0] == nil && !knownSources.contains($0) }
+        var seen = Set<FeedSource>()
+        let chips: [SourceCount] = all.filter { seen.insert($0).inserted }.map { source in
+            var authors = perSource[source] ?? [:]
+            // Hidden authors with no loaded posts stay listed.
+            for id in hiddenAuthors[source] ?? [] where authors[id] == nil {
+                if let known = knownAuthors[source]?[id] { authors[id] = (known, 0) }
+            }
+            let list = authors.values.map { AuthorCount(author: $0.author, count: $0.count, isHidden: isHidden($0.author)) }
+                .sorted { $0.count != $1.count ? $0.count > $1.count : $0.author.name.localizedCaseInsensitiveCompare($1.author.name) == .orderedAscending }
+            return SourceCount(source: source, count: list.reduce(0) { $0 + $1.count }, isHidden: isHidden(source), authors: list)
+        }
+        return chips.sorted {
+            if $0.count != $1.count { return $0.count > $1.count }
+            return $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
+        }
+    }
+
+    /// Posts the page should show (hidden ones removed).
+    func filtered<Item: Countable>(_ posts: [Item]) -> [Item] { posts.filter { !isHidden($0) } }
+
+    /// The one-source case the Elm bar handles: with a single source the chips are the *authors*.
+    func isSingleSource(_ chips: [SourceCount]) -> Bool { chips.count == 1 }
+}

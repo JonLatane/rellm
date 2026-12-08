@@ -1,0 +1,283 @@
+import SwiftUI
+
+/// A post from any network: author, content (behind its content warning), media, link card, a quoted post, user
+/// tags, and the counts.
+struct PostCard: View {
+    let post: FeedPost
+    var depth = 0
+    @Environment(\.appTheme) private var theme
+    @State private var revealed = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let booster = post.boostedBy {
+                Label {
+                    Text("\(booster.name) boosted")
+                } icon: {
+                    Image(systemName: "arrow.2.squarepath")
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            AuthorRow(author: post.author, date: post.createdAt, source: post.source)
+            if let title = post.title, !title.isEmpty {
+                Text(title).font(.headline)
+            }
+            if let warning = post.contentWarning, !warning.isEmpty {
+                warningView(warning)
+            } else {
+                content
+            }
+            if !post.tags.isEmpty { TagsRow(tags: post.tags) }
+            if depth == 0, !post.quoted.isEmpty {
+                ForEach(post.quoted) { quoted in
+                    PostCard(post: quoted, depth: depth + 1)
+                }
+            }
+            if depth == 0 { countsRow }
+        }
+        .padding(depth == 0 ? 14 : 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(depth == 0 ? Color(.secondarySystemBackground) : theme.wash.opacity(0.5), in: RoundedRectangle(cornerRadius: depth == 0 ? 16 : 12))
+        .overlay {
+            if depth > 0 { RoundedRectangle(cornerRadius: 12).strokeBorder(Color.secondary.opacity(0.3)) }
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if !post.content.isEmpty { RichBlocksView(blocks: post.content) }
+            if !post.media.isEmpty { MediaGrid(media: post.media, sensitive: post.sensitive) }
+            if let card = post.card { LinkCardView(card: card) }
+        }
+    }
+
+    private func warningView(_ warning: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Image(systemName: "exclamationmark.triangle")
+                RichInlineText(Linkifier.apply(to: warning, style: [.bold], emoji: post.author.emoji, detectMentions: false))
+                Spacer(minLength: 0)
+            }
+            Button(revealed ? "Hide" : "Show content") { withAnimation { revealed.toggle() } }
+                .font(.subheadline.weight(.semibold))
+                .buttonStyle(.bordered)
+            if revealed { content }
+        }
+    }
+
+    private var countsRow: some View {
+        HStack(spacing: 18) {
+            counter("bubble.left", post.replyCount, "replies")
+            counter("arrow.2.squarepath", post.shareCount, "boosts")
+            counter("heart", post.likeCount, "likes")
+            Spacer()
+            if let link = post.permalink {
+                Link(destination: link) { Image(systemName: "arrow.up.right.square") }
+                    .accessibilityLabel("Open original")
+            }
+        }
+        .font(.subheadline)
+        .foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder
+    private func counter(_ symbol: String, _ count: Int, _ label: String) -> some View {
+        Label("\(count)", systemImage: symbol)
+            .labelStyle(.titleAndIcon)
+            .accessibilityLabel("\(count) \(label)")
+    }
+}
+
+struct AuthorRow: View {
+    let author: FeedAuthor
+    var date: Date? = nil
+    var source: FeedSource? = nil
+    @Environment(\.appTheme) private var theme
+
+    var body: some View {
+        let row = HStack(spacing: 10) {
+            AvatarView(url: author.avatarURL, name: author.name, size: 40)
+            VStack(alignment: .leading, spacing: 1) {
+                RichInlineText(Linkifier.apply(to: author.name, style: [.bold], emoji: author.emoji, detectMentions: false))
+                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(author.handle).lineLimit(1)
+                    if let date {
+                        Text("·")
+                        Text(date, style: .relative)
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+            if let source { SourceBadge(source: source) }
+        }
+        if let profile = author.profile, let url = profile.url {
+            Link(destination: url) { row }.buttonStyle(.plain)
+        } else {
+            row
+        }
+    }
+}
+
+struct SourceBadge: View {
+    let source: FeedSource
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .accessibilityLabel(source.kind == .bluesky ? "Bluesky" : source.host)
+    }
+
+    private var symbol: String {
+        switch source.kind {
+        case .rellm: return "r.circle"
+        case .mastodon: return "m.circle"
+        case .bluesky: return "cloud"
+        }
+    }
+}
+
+/// People tagged in a post. A pending tag (only the author and the tagged person see those) is dimmed.
+struct TagsRow: View {
+    let tags: [FeedTag]
+    @Environment(\.appTheme) private var theme
+
+    var body: some View {
+        let visible = tags.filter { $0.status != .rejected }
+        if !visible.isEmpty {
+            HStack(spacing: 6) {
+                Image(systemName: "tag").foregroundStyle(.secondary)
+                ForEach(Array(visible.enumerated()), id: \.offset) { _, tag in
+                    let chip = HStack(spacing: 4) {
+                        AvatarView(url: tag.user.avatarURL, name: tag.user.name, size: 18)
+                        Text(tag.user.name).lineLimit(1)
+                        if tag.status == .pending { Text("(pending)").foregroundStyle(.secondary) }
+                    }
+                    .font(.caption)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(theme.wash, in: Capsule())
+                    .opacity(tag.status == .pending ? 0.7 : 1)
+                    if let url = tag.user.profile?.url {
+                        Link(destination: url) { chip }.buttonStyle(.plain)
+                    } else {
+                        chip
+                    }
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Tagged: " + visible.map(\.user.name).joined(separator: ", "))
+        }
+    }
+}
+
+struct MediaGrid: View {
+    let media: [FeedMedia]
+    let sensitive: Bool
+    @State private var hidden: Bool
+
+    init(media: [FeedMedia], sensitive: Bool) {
+        self.media = media
+        self.sensitive = sensitive
+        _hidden = State(initialValue: sensitive)
+    }
+
+    var body: some View {
+        let columns = media.count == 1 ? 1 : 2
+        ZStack {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 6) {
+                ForEach(Array(media.enumerated()), id: \.offset) { _, item in
+                    MediaTile(item: item, single: media.count == 1)
+                }
+            }
+            .blur(radius: hidden ? 30 : 0)
+            .allowsHitTesting(!hidden)
+            if hidden {
+                Button { withAnimation { hidden = false } } label: {
+                    Label("Sensitive content", systemImage: "eye.slash").padding(10).background(.ultraThinMaterial, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+private struct MediaTile: View {
+    let item: FeedMedia
+    let single: Bool
+
+    var body: some View {
+        switch item.kind {
+        case .image:
+            Link(destination: item.url) { picture(item.previewURL ?? item.url) }
+                .buttonStyle(.plain)
+                .accessibilityLabel(item.alt.isEmpty ? "Image" : item.alt)
+        case .video:
+            Link(destination: item.url) {
+                ZStack {
+                    if let preview = item.previewURL { picture(preview) } else { Color.secondary.opacity(0.2).aspectRatio(16 / 9, contentMode: .fit) }
+                    Image(systemName: "play.circle.fill").font(.system(size: 44)).foregroundStyle(.white).shadow(radius: 4)
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(item.alt.isEmpty ? "Video" : item.alt)
+        case .audio, .other:
+            Link(destination: item.url) {
+                Label(item.kind == .audio ? "Audio" : "Attachment", systemImage: item.kind == .audio ? "music.note" : "paperclip")
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.secondary.opacity(0.15))
+            }
+        }
+    }
+
+    private func picture(_ url: URL) -> some View {
+        MediaImage(url: url) { phase in
+            switch phase {
+            case .success(let image):
+                image.resizable().scaledToFill()
+            case .failure:
+                Color.secondary.opacity(0.2).overlay { Image(systemName: "photo").foregroundStyle(.secondary) }
+            default:
+                Color.secondary.opacity(0.12).overlay { ProgressView() }
+            }
+        }
+        .aspectRatio(single ? (item.aspectRatio.map { min(max($0, 0.6), 2.2) } ?? 4 / 3) : 1, contentMode: .fit)
+        .clipped()
+    }
+}
+
+struct LinkCardView: View {
+    let card: FeedLinkCard
+    @Environment(\.appTheme) private var theme
+
+    var body: some View {
+        Link(destination: card.url) {
+            VStack(alignment: .leading, spacing: 0) {
+                if let image = card.imageURL {
+                    AsyncImage(url: image) { phase in
+                        if case .success(let loaded) = phase { loaded.resizable().scaledToFill() } else { Color.secondary.opacity(0.12) }
+                    }
+                    .frame(height: 140)
+                    .clipped()
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(card.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                    if !card.summary.isEmpty { Text(card.summary).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
+                    Text(card.url.host ?? "").font(.caption2).foregroundStyle(theme.accent)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .background(theme.wash.opacity(0.5))
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.secondary.opacity(0.3)))
+        }
+        .buttonStyle(.plain)
+    }
+}

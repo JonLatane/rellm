@@ -1,0 +1,108 @@
+import SwiftUI
+
+/// The Countabilibar: a chip per source with its post count and a checkbox; unchecking hides that source. Tapping a
+/// chip's name opens its authors (also with counts and checkboxes) so a single person can be hidden.
+struct CountabilibarView: View {
+    let chips: [Countabilibar.SourceCount]
+    let hasHidden: Bool
+    var toggleSource: (FeedSource) -> Void
+    var toggleAuthor: (FeedAuthor) -> Void
+    var showAll: () -> Void
+    var failures: [(source: FeedSource, message: String)] = []
+
+    @Environment(\.appTheme) private var theme
+    @State private var expanded: String?
+
+    var body: some View {
+        if !chips.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(chips) { chip in sourceChip(chip) }
+                        if hasHidden {
+                            Button("Show all", action: showAll).font(.caption.weight(.semibold)).buttonStyle(.bordered)
+                        }
+                    }
+                    .padding(.horizontal, 2)
+                }
+                if let open = chips.first(where: { $0.id == expanded }) {
+                    authors(open)
+                }
+                ForEach(Array(failures.enumerated()), id: \.offset) { _, failure in
+                    Label("\(failure.source.kind == .bluesky ? "Bluesky" : failure.source.host): \(failure.message)", systemImage: "exclamationmark.circle")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .animation(.smooth(duration: 0.3), value: chips.map(\.id))
+        }
+    }
+
+    private func sourceChip(_ chip: Countabilibar.SourceCount) -> some View {
+        HStack(spacing: 6) {
+            Button { toggleSource(chip.source) } label: {
+                Image(systemName: chip.isHidden ? "square" : "checkmark.square.fill")
+                    .foregroundStyle(chip.isHidden ? Color.secondary : theme.accent)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(chip.isHidden ? "Show \(chip.title)" : "Hide \(chip.title)")
+            Button {
+                withAnimation(.smooth) { expanded = expanded == chip.id ? nil : chip.id }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(chip.title).lineLimit(1)
+                    Text("\(chip.count)").monospacedDigit().foregroundStyle(.secondary)
+                    if chip.hiddenAuthorCount > 0 {
+                        Text("−\(chip.hiddenAuthorCount)").font(.caption2).foregroundStyle(.orange)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(chip.title), \(chip.count) posts")
+        }
+        .font(.subheadline)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(theme.wash.opacity(chip.isHidden ? 0.3 : 1), in: Capsule())
+        .opacity(chip.isHidden ? 0.6 : 1)
+    }
+
+    private func authors(_ chip: Countabilibar.SourceCount) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(chip.authors) { entry in
+                Button { toggleAuthor(entry.author) } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: entry.isHidden ? "square" : "checkmark.square.fill")
+                            .foregroundStyle(entry.isHidden ? Color.secondary : theme.accent)
+                        AvatarView(url: entry.author.avatarURL, name: entry.author.name, size: 22)
+                        Text(entry.author.name).lineLimit(1)
+                        Spacer()
+                        Text("\(entry.count)").monospacedDigit().foregroundStyle(.secondary)
+                    }
+                    .font(.subheadline)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(entry.isHidden ? "Show" : "Hide") \(entry.author.name), \(entry.count) posts")
+            }
+        }
+        .padding(10)
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+/// The three feeds, as a picker. Following is left out when nobody is signed in anywhere (a segmented control can't grey out one segment).
+struct FeedModePicker: View {
+    let mode: FeedMode
+    let followingAvailable: Bool
+    var select: (FeedMode) -> Void
+
+    var body: some View {
+        Picker("Feed", selection: Binding(get: { mode }, set: { select($0) })) {
+            ForEach(FeedMode.allCases.filter { $0 != .following || followingAvailable || mode == .following }) { entry in
+                Text(entry.title).tag(entry)
+            }
+        }
+        .pickerStyle(.segmented)
+    }
+}

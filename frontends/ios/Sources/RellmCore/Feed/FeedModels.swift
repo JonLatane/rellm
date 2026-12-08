@@ -1,0 +1,122 @@
+import Foundation
+
+/// Which network a post, event or user comes from.
+enum SourceKind: String, Codable, Sendable { case rellm, mastodon, bluesky }
+
+/// One place content is read from: a Rellm server, a Mastodon instance, or Bluesky.
+struct FeedSource: Hashable, Codable, Sendable, Identifiable {
+    var kind: SourceKind
+    /// Rellm: the server host. Mastodon: the instance host. Bluesky: `bsky.app`.
+    var host: String
+
+    var id: String { "\(kind.rawValue):\(host)" }
+    static let bluesky = FeedSource(kind: .bluesky, host: "bsky.app")
+}
+
+struct FeedAuthor: Equatable, Hashable, Sendable {
+    /// Source-scoped and stable (a Rellm user ID, a Mastodon account ID, a Bluesky DID).
+    var id: String
+    var source: FeedSource
+    var name: String
+    /// `@user@host` / `handle.bsky.social`-style, for display.
+    var handle: String
+    var avatarURL: URL?
+    var profile: ProfileRef?
+    /// Custom emoji used in `name` (Mastodon).
+    var emoji: [String: String] = [:]
+}
+
+enum FeedMediaKind: String, Sendable { case image, video, audio, other }
+
+struct FeedMedia: Equatable, Hashable, Sendable {
+    var kind: FeedMediaKind
+    var url: URL
+    /// A small preview for grids and posters.
+    var previewURL: URL?
+    var alt: String
+    /// Width / height, when known (so a feed can reserve the right space before the image loads).
+    var aspectRatio: Double?
+}
+
+/// A link card (Mastodon `card`, Bluesky `external` embed).
+struct FeedLinkCard: Equatable, Hashable, Sendable {
+    var url: URL
+    var title: String
+    var summary: String
+    var imageURL: URL?
+}
+
+/// A user tagged in a Rellm post (see `Tag` in posts.proto). Only `approved` tags are shown to everyone; the author
+/// and the tagged user also see `pending` ones.
+struct FeedTag: Equatable, Hashable, Sendable {
+    enum Status: Sendable { case approved, pending, rejected }
+    var user: FeedAuthor
+    var status: Status
+}
+
+/// A post from any source, in the one shape the feed draws. Adapters (`RellmPostAdapter`, `MastodonAdapter`,
+/// `BlueskyAdapter`) build these; nothing outside them knows what the source looked like.
+struct FeedPost: Identifiable, Equatable, Sendable {
+    /// Globally unique: `<source id>/<post id>`.
+    var id: String
+    var sourceId: String
+    var source: FeedSource
+    var author: FeedAuthor
+    var createdAt: Date
+    var title: String?
+    var content: [RichBlock]
+    /// Mastodon content warning: the text shown instead of `content` until the reader opens it.
+    var contentWarning: String?
+    var sensitive: Bool = false
+    var media: [FeedMedia] = []
+    var card: FeedLinkCard?
+    var replyCount: Int = 0
+    /// Likes / favourites / stars.
+    var likeCount: Int = 0
+    /// Reposts / boosts.
+    var shareCount: Int = 0
+    var permalink: URL?
+    var tags: [FeedTag] = []
+    var boostedBy: FeedAuthor?
+    /// A quoted post or event (shown embedded).
+    var quoted: [FeedPost] = []
+    /// When the post reached the reader's feed, if that differs from when it was written: a boost or repost is listed at
+    /// the time of the boost, not the original's. Ordering and paging use this (a timeline is in listing order).
+    var listedAt: Date?
+    var sortDate: Date { listedAt ?? createdAt }
+    /// Used by "Popular" ordering: replies + likes + shares.
+    var popularity: Int { replyCount + likeCount + shareCount }
+}
+
+/// A calendar event (a Rellm `Event` with its `Occasion`s), flattened to what a calendar needs.
+struct FeedEvent: Identifiable, Equatable, Sendable {
+    /// One per occasion: `<source id>/<event id>/<occasion id>`.
+    var id: String
+    var eventId: String
+    var occasionId: String
+    var source: FeedSource
+    var author: FeedAuthor
+    var title: String
+    var content: [RichBlock]
+    var startsAt: Date
+    var endsAt: Date
+    /// IANA zone the event happens in, when the server knows it.
+    var timeZoneId: String?
+    var location: String?
+    var media: [FeedMedia] = []
+    var permalink: URL?
+    var goingCount: Int = 0
+    var interestedCount: Int = 0
+    /// More than one occasion in the event (a series).
+    var occasionCount: Int = 1
+}
+
+/// What a user list shows.
+struct FeedUser: Identifiable, Equatable, Sendable {
+    var id: String
+    var source: FeedSource
+    var author: FeedAuthor
+    var bio: String
+    /// Is the viewer following them, if known.
+    var following: Bool?
+}

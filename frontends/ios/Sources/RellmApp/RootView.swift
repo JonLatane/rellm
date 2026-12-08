@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Splash, then the native tab bar over the server's web app.
+/// Splash, then the native tab bar over the server's native pages.
 struct RootView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.colorScheme) private var colorScheme
@@ -9,9 +9,12 @@ struct RootView: View {
     var body: some View {
         let dark = colorScheme == .dark
         let palette = model.palette(dark: dark)
+        let theme = AppTheme(branding: model.branding, dark: dark)
         ZStack {
             if model.phase == .ready {
-                MainTabs(palette: palette, dark: dark)
+                MediaAuthorization(session: model.session) { MainTabs(palette: palette, dark: dark) }
+                    .environmentObject(model.session)
+                    .environment(\.appTheme, theme)
                     .transition(.opacity)
             }
             if model.phase == .splash {
@@ -32,43 +35,59 @@ struct RootView: View {
     }
 }
 
-/// The app's navigation: every tab's page side by side (all loaded at launch, so switching never waits for a page),
-/// sliding left and right as the selection changes, under the native Liquid Glass bar (`NativeNavigationBar`).
-/// Tabs, their titles and icons come from the server's navigation settings.
+/// The app's navigation: each tab's page side by side (created when first shown, then kept, so switching never loses
+/// your place), sliding left and right as the selection changes, under the native Liquid Glass bar
+/// (`NativeNavigationBar`). Tabs, their titles and icons come from the server's navigation settings.
 private struct MainTabs: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var session: NativeSession
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let palette: BrandPalette
     let dark: Bool
 
     @State private var selection = "home"
+    /// Tabs that have been shown: their pages exist (and keep their state) from then on.
+    @State private var visited: Set<String> = ["home"]
 
     var body: some View {
         // The container respects the safe area, so *it* knows the home indicator's height; what is drawn inside
         // it doesn't (full-bleed: the pages scroll under the status bar and under the bar).
         GeometryReader { container in
             content(safeBottom: container.safeAreaInsets.bottom)
-                .ignoresSafeArea()
+                // The pages run under the floating bar; the top keeps the status bar and the navigation bar.
+                .ignoresSafeArea(edges: .bottom)
         }
         .tint(palette.tint.color)
         .onChange(of: model.tabItems.map(\.id)) { _, ids in
             // The server changed its navigation and the selected tab is gone.
             if !ids.contains(selection) { selection = "home" }
         }
-        .onChange(of: selection) { old, _ in
-            // The Accounts panel belongs to the tab being left; don't leave it open behind the new one.
-            model.shell(for: old).closeAccounts()
+        .onChange(of: selection) { _, new in
+            visited.insert(new)
+            session.accountsOpen = false
         }
     }
 
     private func content(safeBottom: CGFloat) -> some View {
-        let layout = NavBarMetrics.layout(safeBottom: safeBottom)
-        return GeometryReader { proxy in
+        GeometryReader { proxy in
             ZStack(alignment: .bottom) {
-                pages(size: proxy.size, layout: layout)
+                pages(size: proxy.size, safeBottom: safeBottom)
+                if session.accountsOpen {
+                    Color.black.opacity(0.25)
+                        .ignoresSafeArea()
+                        .onTapGesture { withAnimation(.smooth) { session.accountsOpen = false } }
+                        .transition(.opacity)
+                        .accessibilityHidden(true)
+                    AccountsPanel { withAnimation(.smooth) { session.accountsOpen = false } }
+                        .padding(.horizontal, NavBarMetrics.horizontalPadding)
+                        .padding(.bottom, NavBarMetrics.top(safeBottom: safeBottom) + 8)
+                        .padding(.top, 60)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
                 NativeNavigationBar(
                     items: model.tabItems, selection: $selection, palette: palette, dark: dark,
-                    shell: model.shell(for: selection)
+                    accountsOpen: session.accountsOpen, signedIn: !session.book.isEmpty,
+                    toggleAccounts: { withAnimation(.smooth) { session.accountsOpen.toggle() } }
                 )
                 .padding(.bottom, NavBarMetrics.bottomPadding(safeBottom: safeBottom))
             }
@@ -76,18 +95,22 @@ private struct MainTabs: View {
         }
     }
 
-    private func pages(size: CGSize, layout: NativeLayout) -> some View {
+    private func pages(size: CGSize, safeBottom: CGFloat) -> some View {
         let items = model.tabItems
         let selected = items.firstIndex { $0.id == selection } ?? 0
         return ZStack {
             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                TabPage(
-                    item: item, palette: palette, shell: model.shell(for: item.id), layout: layout,
-                    active: item.id == selection)
-                    .frame(width: size.width, height: size.height)
-                    .offset(x: CGFloat(index - selected) * size.width)
-                    .allowsHitTesting(index == selected)
-                    .accessibilityHidden(index != selected)
+                Group {
+                    if visited.contains(item.id) || item.id == selection {
+                        TabPage(item: item, safeBottom: safeBottom)
+                    } else {
+                        Color.clear
+                    }
+                }
+                .frame(width: size.width, height: size.height)
+                .offset(x: CGFloat(index - selected) * size.width)
+                .allowsHitTesting(index == selected && !session.accountsOpen)
+                .accessibilityHidden(index != selected)
             }
         }
         .frame(width: size.width, height: size.height)
@@ -96,67 +119,59 @@ private struct MainTabs: View {
     }
 }
 
-/// One tab's web page, with an error screen for when the server can't be reached.
-private struct TabPage: View {
-    @EnvironmentObject private var model: AppModel
-    let item: AppTabItem
-    let palette: BrandPalette
-    let shell: PageShell
-    let layout: NativeLayout
-    let active: Bool
-
-    @State private var loadState: WebLoadState = .loading
-    @State private var reloadToken = 0
-
-    var body: some View {
-        ZStack {
-            if let url = model.endpoint.url(path: item.path) {
-                SiteWebView(
-                    url: url, policy: model.navigationPolicy, underPageColor: palette.primary.uiColor,
-                    reloadToken: reloadToken, shell: shell, layout: layout, active: active, loadState: $loadState
-                )
-                // Full-bleed: the page scrolls under the status bar and under the glass bar. The status bar's
-                // height reaches it as `env(safe-area-inset-top)`, which the web app already honors; the bar's
-                // is its `layout`.
-                .ignoresSafeArea()
-            }
-            if loadState == .failed {
-                OfflineView(name: model.displayName, palette: palette) {
-                    loadState = .loading
-                    reloadToken += 1
-                }
-                .transition(.opacity)
-            }
-        }
-        .animation(.easeOut(duration: 0.2), value: loadState)
-    }
+/// Where a mention or a tapped name leads: pushed onto the tab's own stack.
+@MainActor
+private final class TabRouter: ObservableObject {
+    @Published var path: [ProfileRef] = []
 }
 
-private struct OfflineView: View {
-    let name: String
-    let palette: BrandPalette
-    let retry: () -> Void
+/// One tab: a navigation stack in the server's colors, with the page the tab is for (and profiles pushed over it).
+private struct TabPage: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.appTheme) private var theme
+    @StateObject private var router = TabRouter()
+    let item: AppTabItem
+    let safeBottom: CGFloat
 
     var body: some View {
-        ZStack {
-            palette.primary.color.ignoresSafeArea()
-            VStack(spacing: 16) {
-                Image(systemName: "wifi.exclamationmark")
-                    .font(.system(size: 44))
-                Text("Can't reach \(name)")
-                    .font(.title3.weight(.semibold))
-                Text("Check your connection and try again.")
-                    .font(.subheadline)
-                    .opacity(0.8)
-                Button("Try Again", action: retry)
-                    .glassProminentButton()
-                    .tint(palette.onPrimary.color)
-                    .foregroundStyle(palette.primary.color)
-                    .padding(.top, 8)
-            }
-            .multilineTextAlignment(.center)
-            .foregroundStyle(palette.onPrimary.color)
-            .padding(32)
+        NavigationStack(path: $router.path) {
+            page
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(theme.background.ignoresSafeArea())
+                .navigationTitle(item.id == "home" ? model.displayName : item.title)
+                .navigationBarTitleDisplayMode(.inline)
+                .navigationDestination(for: ProfileRef.self) { ProfilePage(ref: $0) }
+        }
+        .toolbarBackground(theme.bar, for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
+        .toolbarColorScheme(theme.theme.primary.isDark ? .dark : .light, for: .navigationBar)
+        .environment(\.barInset, PageInsets.bottom(safeBottom: safeBottom))
+        .environment(
+            \.openURL,
+            OpenURLAction { url in
+                // A mention opens the person's profile inside the app; everything else goes to the browser.
+                if let ref = ProfileRef(url: url) {
+                    router.path.append(ref)
+                    return .handled
+                }
+                return .systemAction
+            })
+    }
+
+    @ViewBuilder
+    private var page: some View {
+        switch item.target {
+        case nil: HomePage()
+        case .page(.home)?: HomePage()
+        case .page(.events)?: EventsPage()
+        case .page(.posts)?: PostsPage()
+        case .page(.people)?: UsersPage()
+        case .page(.about)?: AboutPage()
+        case .page(_)?:
+            UnavailablePage(title: item.title, path: item.path)
+        case .post(let id)?: PostTabPage(postId: id)
+        case .profile?: ProfilePage(ref: .rellm(username: item.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")), host: nil))
         }
     }
 }

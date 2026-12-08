@@ -1,0 +1,293 @@
+import XCTest
+
+@testable import RellmCore
+
+private let rellmA = FeedSource(kind: .rellm, host: "a.example")
+private let rellmB = FeedSource(kind: .rellm, host: "b.example")
+private let mastodon = FeedSource(kind: .mastodon, host: "m.example")
+
+private func author(_ id: String, _ name: String, _ source: FeedSource) -> FeedAuthor {
+    FeedAuthor(id: id, source: source, name: name, handle: "@\(name)", avatarURL: nil, profile: nil)
+}
+
+private func post(_ id: String, _ source: FeedSource, at seconds: Double, by who: String = "u", likes: Int = 0, boostedBy: FeedAuthor? = nil) -> FeedPost {
+    FeedPost(
+        id: "\(source.id)/\(id)", sourceId: id, source: source, author: author(who, who, source),
+        createdAt: Date(timeIntervalSince1970: seconds), title: nil, content: [], likeCount: likes, boostedBy: boostedBy)
+}
+
+final class FeedPagerTests: XCTestCase {
+    func testSourcesThatHaveNotAnsweredHoldTheListBack() {
+        var pager = FeedPager(sources: [rellmA, mastodon])
+        XCTAssertEqual(pager.sourceToLoadNext(), rellmA)
+        pager.begin(rellmA)
+        XCTAssertEqual(pager.sourceToLoadNext(), mastodon, "a source being loaded isn't asked twice")
+        pager.land(rellmA, posts: [post("1", rellmA, at: 100)], next: nil)
+        // mastodon is silent but has pages to give: it could precede anything.
+        pager.begin(mastodon)
+        XCTAssertEqual(pager.safe().map(\.sourceId), [], "nothing is shown while a source hasn't been heard from")
+        pager.fail(mastodon, message: "offline")
+        XCTAssertEqual(pager.safe().map(\.sourceId), ["1"], "a failed source stops holding the list back")
+    }
+
+    func testRecencyOnlyShowsWhatNoOpenSourceCouldPrecede() {
+        var pager = FeedPager(sources: [rellmA, mastodon])
+        pager.land(rellmA, posts: [post("a3", rellmA, at: 300), post("a2", rellmA, at: 200), post("a1", rellmA, at: 100)], next: "1")
+        pager.land(mastodon, posts: [post("m5", mastodon, at: 500), post("m4", mastodon, at: 400), post("m2", mastodon, at: 250)], next: "x")
+        // Both can still hold older posts: the safe list stops at the *newer* of their last posts (250).
+        XCTAssertEqual(pager.safe().map(\.sourceId), ["m5", "m4", "a3", "m2"])
+        XCTAssertEqual(pager.sorted().map(\.sourceId), ["m5", "m4", "a3", "m2", "a2", "a1"])
+        XCTAssertEqual(pager.sourceToLoadNext(), mastodon, "the list stops at the newer frontier (250), so mastodon is what holds it there")
+        // mastodon finishes: only rellmA holds anything back now (its frontier is 100).
+        pager.land(mastodon, posts: [post("m1", mastodon, at: 50)], next: nil)
+        XCTAssertEqual(pager.safe().map(\.sourceId), ["m5", "m4", "a3", "m2", "a2", "a1"])
+        pager.land(rellmA, posts: [], next: nil)
+        XCTAssertEqual(pager.safe().map(\.sourceId), ["m5", "m4", "a3", "m2", "a2", "a1", "m1"])
+        XCTAssertTrue(pager.isFinished)
+    }
+
+    func testAFailedSourceStopsHoldingTheListBack() {
+        var pager = FeedPager(sources: [rellmA, mastodon])
+        pager.land(rellmA, posts: [post("a1", rellmA, at: 100)], next: "2")
+        pager.land(mastodon, posts: [post("m9", mastodon, at: 900), post("m8", mastodon, at: 800)], next: "x")
+        XCTAssertEqual(pager.safe().map(\.sourceId), ["m9", "m8"], "rellmA's frontier is 100, mastodon's 800: safe from 800")
+        pager.fail(mastodon, message: "offline")
+        XCTAssertEqual(pager.failures.count, 1)
+        XCTAssertEqual(pager.safe().map(\.sourceId), ["m9", "m8", "a1"], "only rellmA holds anything back now: from 100")
+        pager.land(rellmA, posts: [], next: nil)
+        XCTAssertEqual(pager.safe().map(\.sourceId), ["m9", "m8", "a1"])
+    }
+
+    func testRankOrderInterleavesBySourceRanking() {
+        var pager = FeedPager(sources: [rellmA, mastodon], order: .rank)
+        pager.land(rellmA, posts: [post("a0", rellmA, at: 10), post("a1", rellmA, at: 90), post("a2", rellmA, at: 80)], next: nil)
+        pager.land(mastodon, posts: [post("m0", mastodon, at: 20), post("m1", mastodon, at: 30)], next: "n")
+        XCTAssertEqual(pager.sorted().map(\.sourceId), ["m0", "a0", "a1", "m1", "a2"], "equal ranks: newer first")
+        XCTAssertEqual(pager.safe().map(\.sourceId), ["m0", "a0", "a1", "m1"], "mastodon may still owe rank 2 or later")
+    }
+
+    func testDuplicatesAreShownOnceAndRefreshReplaces() {
+        var pager = FeedPager(sources: [rellmA])
+        let p = post("1", rellmA, at: 1)
+        pager.land(rellmA, posts: [p, p], next: nil)
+        XCTAssertEqual(pager.loadedCount, 1)
+        pager.land(rellmA, posts: [post("2", rellmA, at: 2)], next: nil, replacing: true)
+        XCTAssertEqual(pager.sorted().map(\.sourceId), ["2"])
+        pager.reset()
+        XCTAssertEqual(pager.loadedCount, 0)
+        XCTAssertFalse(pager.isFinished)
+    }
+
+    func testWindowGrowsByStepAndAsksForMoreNearTheEnd() {
+        let posts = (0..<60).map { post("\($0)", rellmA, at: Double(1000 - $0)) }
+        var window = FeedWindow()
+        XCTAssertEqual(window.visible(posts).count, 25)
+        XCTAssertEqual(window.remaining(posts), 35)
+        XCTAssertFalse(window.wantsMoreLoaded(posts))
+        window.revealMore()
+        XCTAssertEqual(window.visible(posts).count, 50)
+        XCTAssertTrue(window.wantsMoreLoaded(posts), "10 left is under a step")
+        window.reset()
+        XCTAssertEqual(window.shown, 25)
+    }
+}
+
+final class CountabilibarTests: XCTestCase {
+    func testCountsPerSourceAndAuthorMostFirst() {
+        let posts = [
+            post("1", rellmA, at: 1, by: "ann"), post("2", rellmA, at: 2, by: "ann"), post("3", rellmA, at: 3, by: "bob"),
+            post("4", mastodon, at: 4, by: "cy"),
+        ]
+        let bar = Countabilibar()
+        let chips = bar.counts(for: posts, sources: [rellmA, rellmB, mastodon])
+        XCTAssertEqual(chips.map(\.id), [rellmA.id, mastodon.id, rellmB.id])
+        XCTAssertEqual(chips.map(\.count), [3, 1, 0], "a source with no posts still gets a chip")
+        XCTAssertEqual(chips[0].authors.map(\.count), [2, 1])
+        XCTAssertEqual(chips[0].authors.map(\.author.name), ["ann", "bob"])
+    }
+
+    func testHidingASourceOrAuthorFiltersPostsAndKeepsTheChipToUncheck() {
+        var bar = Countabilibar()
+        let posts = [post("1", rellmA, at: 1, by: "ann"), post("2", rellmA, at: 2, by: "bob"), post("3", mastodon, at: 3, by: "cy")]
+        bar.toggle(posts[0].author)
+        XCTAssertEqual(bar.filtered(posts).map(\.sourceId), ["2", "3"])
+        XCTAssertEqual(bar.excludedAuthorIds(for: rellmA), ["ann"])
+        XCTAssertTrue(bar.excludedAuthorIds(for: mastodon).isEmpty)
+        // After a refetch with the exclusion, ann has no loaded posts but is still listed (hidden) to bring back.
+        let refetched = bar.filtered(posts)
+        bar.register(refetched, sources: [rellmA, mastodon])
+        let chip = bar.counts(for: refetched, sources: [rellmA, mastodon]).first { $0.source == rellmA }!
+        XCTAssertEqual(chip.authors.map(\.author.name).sorted(), ["ann", "bob"])
+        XCTAssertEqual(chip.authors.first { $0.author.name == "ann" }?.isHidden, true)
+        XCTAssertEqual(chip.authors.first { $0.author.name == "ann" }?.count, 0)
+        XCTAssertEqual(chip.hiddenAuthorCount, 1)
+
+        bar.toggle(mastodon)
+        XCTAssertEqual(bar.filtered(posts).map(\.sourceId), ["2"])
+        XCTAssertFalse(bar.shouldFetch(mastodon))
+        XCTAssertTrue(bar.hasHidden)
+
+        bar.toggle(posts[0].author)
+        bar.toggle(mastodon)
+        XCTAssertFalse(bar.hasHidden)
+        XCTAssertEqual(bar.filtered(posts).count, 3)
+    }
+
+    func testABoostIsHiddenWhenItsBoosterIs() {
+        var bar = Countabilibar()
+        let booster = author("b", "booster", mastodon)
+        let p = post("1", mastodon, at: 1, by: "orig", boostedBy: booster)
+        XCTAssertFalse(bar.isHidden(p))
+        bar.toggle(booster)
+        XCTAssertTrue(bar.isHidden(p))
+    }
+
+    func testShowAllResets() {
+        var bar = Countabilibar()
+        bar.toggle(rellmA)
+        bar.toggle(author("x", "x", rellmA))
+        bar.showAll()
+        XCTAssertFalse(bar.hasHidden)
+    }
+}
+
+final class EventCalendarTests: XCTestCase {
+    private let utc = TimeZone(identifier: "UTC")!
+    private func calendar(_ zone: TimeZone? = nil) -> EventCalendar {
+        EventCalendar(timeZone: zone ?? utc, firstWeekday: 1, locale: Locale(identifier: "en_US"))
+    }
+    private func date(_ text: String, _ zone: TimeZone? = nil) -> Date {
+        let f = ISO8601DateFormatter()
+        f.timeZone = zone ?? utc
+        f.formatOptions = [.withInternetDateTime]
+        return f.date(from: text)!
+    }
+    private func event(_ id: String, _ start: String, _ end: String, zone: String? = nil) -> FeedEvent {
+        FeedEvent(
+            id: id, eventId: id, occasionId: "o", source: rellmA, author: author("u", "u", rellmA), title: id, content: [],
+            startsAt: date(start), endsAt: date(end), timeZoneId: zone)
+    }
+
+    func testMonthGridCoversWholeWeeks() {
+        let cal = calendar()
+        // December 2026 starts on a Tuesday and ends on a Thursday: Sun Nov 29 ... Sat Jan 2.
+        let weeks = cal.weeks(of: date("2026-12-15T12:00:00Z"), events: [], now: date("2026-12-07T08:00:00Z"))
+        XCTAssertEqual(weeks.count, 5)
+        XCTAssertTrue(weeks.allSatisfy { $0.count == 7 })
+        XCTAssertEqual(weeks[0][0].date, date("2026-11-29T00:00:00Z"))
+        XCTAssertFalse(weeks[0][0].inMonth)
+        XCTAssertTrue(weeks[0][2].inMonth)
+        XCTAssertEqual(weeks[4][6].date, date("2027-01-02T00:00:00Z"))
+        XCTAssertEqual(weeks.flatMap { $0 }.filter(\.isToday).map(\.date), [date("2026-12-07T00:00:00Z")])
+        let range = cal.gridRange(for: date("2026-12-15T12:00:00Z"))
+        XCTAssertEqual(range.lowerBound, date("2026-11-29T00:00:00Z"))
+        XCTAssertEqual(range.upperBound, date("2027-01-03T00:00:00Z"))
+    }
+
+    func testMondayFirstWeeksAndSymbols() {
+        let cal = EventCalendar(timeZone: utc, firstWeekday: 2, locale: Locale(identifier: "en_US"))
+        XCTAssertEqual(cal.weekdaySymbols().count, 7)
+        XCTAssertEqual(cal.weekdaySymbols().first, "M")
+        let weeks = cal.weeks(of: date("2026-12-15T12:00:00Z"), events: [], now: date("2026-12-07T08:00:00Z"))
+        XCTAssertEqual(weeks[0][0].date, date("2026-11-30T00:00:00Z"))
+    }
+
+    func testMultiDayEventsAppearOnEveryDayTheyCover() {
+        let cal = calendar()
+        let trip = event("trip", "2026-12-10T22:00:00Z", "2026-12-12T01:00:00Z")
+        let byDay = cal.eventsByDay([trip])
+        XCTAssertEqual(byDay.keys.sorted(), [date("2026-12-10T00:00:00Z"), date("2026-12-11T00:00:00Z"), date("2026-12-12T00:00:00Z")])
+        let midnight = event("m", "2026-12-10T20:00:00Z", "2026-12-11T00:00:00Z")
+        XCTAssertEqual(cal.eventsByDay([midnight]).keys.count, 1, "ending exactly at midnight doesn't spill")
+        let bad = event("bad", "2026-12-10T20:00:00Z", "2026-12-01T00:00:00Z")
+        XCTAssertEqual(cal.eventsByDay([bad]).keys.count, 1)
+        let forever = event("forever", "2026-01-01T00:00:00Z", "2040-01-01T00:00:00Z")
+        XCTAssertEqual(cal.eventsByDay([forever]).count, 62)
+    }
+
+    func testDaysUseTheViewersZoneNotTheEventsZone() {
+        let tokyo = TimeZone(identifier: "Asia/Tokyo")!
+        // 2026-12-10 20:00 UTC is already Dec 11 05:00 in Tokyo.
+        let e = event("late", "2026-12-10T20:00:00Z", "2026-12-10T21:00:00Z", zone: "America/New_York")
+        XCTAssertEqual(calendar(utc).eventsByDay([e]).keys.first, date("2026-12-10T00:00:00Z"))
+        let inTokyo = EventCalendar(timeZone: tokyo, firstWeekday: 1, locale: Locale(identifier: "en_US"))
+        XCTAssertEqual(inTokyo.eventsByDay([e]).keys.first, date("2026-12-11T00:00:00+09:00", tokyo))
+    }
+
+    func testEventsOnADayAreInStartOrderAndAgendaSkipsEmptyDays() {
+        let cal = calendar()
+        let late = event("late", "2026-12-10T18:00:00Z", "2026-12-10T19:00:00Z")
+        let early = event("early", "2026-12-10T08:00:00Z", "2026-12-10T09:00:00Z")
+        let next = event("next", "2026-12-14T08:00:00Z", "2026-12-14T09:00:00Z")
+        let agenda = cal.agenda([next, late, early])
+        XCTAssertEqual(agenda.map(\.day), [date("2026-12-10T00:00:00Z"), date("2026-12-14T00:00:00Z")])
+        XCTAssertEqual(agenda[0].events.map(\.id), ["early", "late"])
+    }
+
+    func testAgendaStartsAtTodayAndAllDayFollowsLocalMidnights() {
+        let cal = calendar()
+        let old = event("old", "2026-12-01T08:00:00Z", "2026-12-01T09:00:00Z")
+        let today = event("today", "2026-12-07T20:00:00Z", "2026-12-07T21:00:00Z")
+        let agenda = cal.agenda([old, today], from: date("2026-12-07T08:00:00Z"))
+        XCTAssertEqual(agenda.map(\.day), [date("2026-12-07T00:00:00Z")], "days before today are not part of the agenda")
+        XCTAssertEqual(cal.agenda([old, today]).count, 2, "without a start, every day is listed")
+
+        // A spring-forward day is 23 hours long and a fall-back day 25: both are still "all day".
+        let ny = TimeZone(identifier: "America/New_York")!
+        let nyCal = calendar(ny)
+        func local(_ id: String, _ start: String, _ end: String) -> FeedEvent {
+            event(id, start, end, zone: "America/New_York")
+        }
+        XCTAssertTrue(nyCal.isAllDay(local("spring", "2026-03-08T00:00:00-05:00", "2026-03-09T00:00:00-04:00")))
+        XCTAssertTrue(nyCal.isAllDay(local("fall", "2026-11-01T00:00:00-04:00", "2026-11-02T00:00:00-05:00")))
+        XCTAssertTrue(nyCal.isAllDay(local("two", "2026-12-10T00:00:00-05:00", "2026-12-12T00:00:00-05:00")))
+        XCTAssertFalse(nyCal.isAllDay(local("part", "2026-12-10T00:00:00-05:00", "2026-12-10T12:00:00-05:00")))
+        XCTAssertFalse(nyCal.isAllDay(local("late", "2026-12-10T01:00:00-05:00", "2026-12-11T01:00:00-05:00")))
+    }
+
+    func testTimeRangeText() {
+        let cal = calendar()
+        XCTAssertEqual(cal.timeRange(event("a", "2026-12-10T00:00:00Z", "2026-12-11T00:00:00Z")), "All day")
+        let same = cal.timeRange(event("b", "2026-12-10T09:00:00Z", "2026-12-10T10:30:00Z"))
+        XCTAssertTrue(same.contains("9:00") && same.contains("10:30"), same)
+        let across = cal.timeRange(event("c", "2026-12-10T22:00:00Z", "2026-12-11T01:00:00Z"))
+        XCTAssertTrue(across.contains("Thu") && across.contains("Fri"), across)
+        let foreign = cal.timeRange(event("d", "2026-12-10T09:00:00Z", "2026-12-10T10:00:00Z", zone: "Asia/Tokyo"))
+        XCTAssertTrue(foreign.contains("GMT+9") || foreign.contains("JST"), foreign)
+        let same2 = cal.timeRange(event("e", "2026-12-10T09:00:00Z", "2026-12-10T10:00:00Z", zone: "UTC"))
+        XCTAssertFalse(same2.contains("("), same2)
+    }
+}
+
+final class ProfileRefURLTests: XCTestCase {
+    func testRoundTrip() {
+        let refs: [ProfileRef] = [
+            .rellm(username: "ann", host: nil), .rellm(username: "ann", host: "rellm.org"),
+            .mastodon(username: "bob", instance: "mastodon.social"), .bluesky(handle: "cy.bsky.social"),
+            .rellm(username: "ünï&=?", host: "x.example"),
+        ]
+        for ref in refs { XCTAssertEqual(ref.url.flatMap { ProfileRef(url: $0) }, ref, "\(ref)") }
+    }
+
+    func testForeignURLsAreNotProfiles() {
+        XCTAssertNil(ProfileRef(url: URL(string: "https://example.com/?kind=rellm&user=x")!))
+        XCTAssertNil(ProfileRef(url: URL(string: "rellm-profile://open?kind=rellm")!))
+        XCTAssertNil(ProfileRef(url: URL(string: "rellm-profile://open?kind=mastodon&user=x")!))
+        XCTAssertNil(ProfileRef(url: URL(string: "rellm-profile://open?kind=other&user=x")!))
+    }
+}
+
+final class FeedPagerIgnoredTests: XCTestCase {
+    func testAnIgnoredSourceIsNeitherShownNorLoadedNorHoldingBack() {
+        var pager = FeedPager(sources: [rellmA, mastodon])
+        pager.land(rellmA, posts: [post("a1", rellmA, at: 100)], next: nil)
+        pager.land(mastodon, posts: [post("m9", mastodon, at: 900)], next: "more")
+        XCTAssertEqual(pager.safe().map(\.sourceId), ["m9"])
+        pager.ignored = [mastodon]
+        XCTAssertEqual(pager.safe().map(\.sourceId), ["a1"])
+        XCTAssertNil(pager.sourceToLoadNext())
+        XCTAssertTrue(pager.isFinished)
+        pager.ignored = []
+        XCTAssertEqual(pager.sourceToLoadNext(), mastodon)
+    }
+}
