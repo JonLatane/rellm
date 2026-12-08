@@ -1308,7 +1308,7 @@ service Rellm {
   rpc CreateEvent(Event) returns (Event) {}
   // Updates an Event. Automatically creates/updates/deletes child Occasions of the Event. *Authenticated.*
   // Since Events are more complex structures, [`UpdateEventDetails`](#grpc-api-UpdateEventDetails), 
-  // [`CreateNewOccasions`](#grpc-api-CreateNewOccasions), [`UpdateOccasions`](#grpc-api-UpdateOccasions), and [`DeleteRemovedOccasions`](#grpc-api-DeleteRemovedOccasions)
+  // [`CreateNewOccasions`](#grpc-api-CreateNewOccasions), [`UpdateOccasions`](#grpc-api-UpdateOccasions), [`DeleteRemovedOccasions`](#grpc-api-DeleteRemovedOccasions) and [`DeleteOccasion`](#grpc-api-DeleteOccasion)
   // are provided as separate RPCs to break down what happens during this request.
   rpc UpdateEvent(Event) returns (Event) {}
   // (Soft) deletes a Event. Returns the deleted version of the Event. *Authenticated.*
@@ -1323,7 +1323,14 @@ service Rellm {
   // Any other Occasions in the request are ignored. *Authenticated.*
   rpc UpdateOccasions(Event) returns (Event) {}
   // Deletes Occasions in an existing Event that aren't present in the input Event. *Authenticated.*
+  // Careful: *every* occasion missing from the list goes, including ones the caller can't see (a private date owned
+  // by someone else) or that `GetEvents` didn't return. To delete a particular occasion, use [`DeleteOccasion`](#grpc-api-DeleteOccasion).
   rpc DeleteRemovedOccasions(Event) returns (Event) {}
+  // Deletes the one [`Occasion`](#rellm-Occasion) named by `post.id` (its own [`Post`](#rellm-Post) is left behind) and no other,
+  // whether or not the caller can see the event's other occasions. `event_id` is optional; if set it must be the occasion's
+  // own event. Same permission as the other occasion edits (the event's owner, or `Admin`/`ModeratePosts`/`ModerateEvents`).
+  // Returns the [`Event`](#rellm-Event) with the occasions that remain. *Authenticated.*
+  rpc DeleteOccasion(Occasion) returns (Event) {}
 
   // Gets a user's SyncSources. *Authenticated* (self, or Admin for any user).
   rpc GetSyncSources(User) returns (GetSyncSourcesResponse) {}

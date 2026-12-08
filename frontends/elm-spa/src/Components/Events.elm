@@ -3,7 +3,7 @@ module Components.Events exposing
     , createNewOccasions
     , deleteEvent
     , deleteOccasionSyncDestination
-    , deleteRemovedOccasions
+    , deleteOccasion
     , eventCard
     , eventHref
     , eventSyncDestinationsView
@@ -49,7 +49,7 @@ import Gen.Route
 import Grpc
 import Html exposing (Html, a, div, span, text)
 import Html.Attributes exposing (attribute, class, href, rel, target, title)
-import Proto.Rellm exposing (Event, GetEventsRequest, GetEventsResponse, Location, Occasion, Post, SyncDestination, defaultEvent, defaultGetEventsRequest, defaultPost, defaultTimeFilter)
+import Proto.Rellm exposing (Event, GetEventsRequest, GetEventsResponse, Location, Occasion, Post, SyncDestination, defaultEvent, defaultGetEventsRequest, defaultOccasion, defaultPost, defaultTimeFilter)
 import Proto.Rellm.EventListingType exposing (EventListingType(..))
 import Proto.Rellm.Rellm as Rellm
 import Proto.Rellm.SyncSource.Configuration as SyncSourceConfiguration
@@ -251,26 +251,28 @@ createNewOccasions accountsPanelModel maybeAccountServer event =
         )
 
 
-{-| Deletes every `Occasion` currently on the event that _isn't_ in
-`event.occasions` -- i.e. `event.occasions` is the "keep" list, not a batch to
-delete (`DeleteRemovedOccasions`, same owner-or-moderator gating as
-`updateOccasions`/`createNewOccasions`, see
-`backend/src/rpcs/events/delete_removed_occasions.rs`). Used by
-`Shared.update`'s `ConfirmOccasionDelete` handling to delete a single
-`Occasion`: the caller passes every _other_ occasion the `Event`
-currently has, so this ends up deleting just the one omitted.
+{-| Deletes the one `Occasion` of `event` that `occasion` names (`DeleteOccasion`, same owner-or-moderator gating as
+`updateOccasions`/`createNewOccasions`, see `backend/src/rpcs/events/delete_occasion.rs`), and no other: the request
+carries just the occasion's own ID and its `Event`'s, not a list of what to keep, so a date the viewer can't see (a
+private one owned by someone else) or that `GetEvents` didn't return is never swept up with it. Used by
+`Shared.update`'s `ConfirmOccasionDelete` handling. Resolves to the `Event` with the occasions that remain.
 -}
-deleteRemovedOccasions :
+deleteOccasion :
     AccountsPanel.Model
     -> AccountsPanel.MaybeAccountServer
     -> Event
+    -> Occasion
     -> Task Grpc.Error ( Maybe AccountsPanel.Msg, Event )
-deleteRemovedOccasions accountsPanelModel maybeAccountServer event =
+deleteOccasion accountsPanelModel maybeAccountServer event occasion =
     AccountsPanel.performWithAccountServer
         accountsPanelModel
         maybeAccountServer
         (\server token ->
-            Grpc.new Rellm.deleteRemovedOccasions event
+            Grpc.new Rellm.deleteOccasion
+                { defaultOccasion
+                    | eventId = event.post |> Maybe.map .id |> Maybe.withDefault occasion.eventId
+                    , post = Just { defaultPost | id = occasion.post |> Maybe.map .id |> Maybe.withDefault "" }
+                }
                 |> Grpc.setHost (RellmServers.rellmServerUrl server)
                 |> withAccessToken (Just token)
                 |> Grpc.toTask

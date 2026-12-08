@@ -2456,7 +2456,7 @@ directory</a> is (<code>{name}</code> denotes a
           <td>UpdateEvent</td>
           <td><a href="#rellm-Event">Event</a></td>
           <td><a href="#rellm-Event">Event</a></td>
-          <td>Updates an Event. Automatically creates/updates/deletes child Occasions of the Event. <em>Authenticated.</em> Since Events are more complex structures, <a href="#grpc-api-UpdateEventDetails"><code>UpdateEventDetails</code></a>, <a href="#grpc-api-CreateNewOccasions"><code>CreateNewOccasions</code></a>, <a href="#grpc-api-UpdateOccasions"><code>UpdateOccasions</code></a>, and <a href="#grpc-api-DeleteRemovedOccasions"><code>DeleteRemovedOccasions</code></a> are provided as separate RPCs to break down what happens during this request.</td>
+          <td>Updates an Event. Automatically creates/updates/deletes child Occasions of the Event. <em>Authenticated.</em> Since Events are more complex structures, <a href="#grpc-api-UpdateEventDetails"><code>UpdateEventDetails</code></a>, <a href="#grpc-api-CreateNewOccasions"><code>CreateNewOccasions</code></a>, <a href="#grpc-api-UpdateOccasions"><code>UpdateOccasions</code></a>, <a href="#grpc-api-DeleteRemovedOccasions"><code>DeleteRemovedOccasions</code></a> and <a href="#grpc-api-DeleteOccasion"><code>DeleteOccasion</code></a> are provided as separate RPCs to break down what happens during this request.</td>
         </tr>
         <tr>
           <td>DeleteEvent</td>
@@ -2486,7 +2486,13 @@ directory</a> is (<code>{name}</code> denotes a
           <td>DeleteRemovedOccasions</td>
           <td><a href="#rellm-Event">Event</a></td>
           <td><a href="#rellm-Event">Event</a></td>
-          <td>Deletes Occasions in an existing Event that aren't present in the input Event. <em>Authenticated.</em></td>
+          <td>Deletes Occasions in an existing Event that aren't present in the input Event. <em>Authenticated.</em> Careful: <em>every</em> occasion missing from the list goes, including ones the caller can't see (a private date owned by someone else) or that <code>GetEvents</code> didn't return. To delete a particular occasion, use <a href="#grpc-api-DeleteOccasion"><code>DeleteOccasion</code></a>.</td>
+        </tr>
+        <tr>
+          <td>DeleteOccasion</td>
+          <td><a href="#rellm-Occasion">Occasion</a></td>
+          <td><a href="#rellm-Event">Event</a></td>
+          <td>Deletes the one <a href="#rellm-Occasion"><code>Occasion</code></a> named by <code>post.id</code> (its own <a href="#rellm-Post"><code>Post</code></a> is left behind) and no other, whether or not the caller can see the event's other occasions. <code>event_id</code> is optional; if set it must be the occasion's own event. Same permission as the other occasion edits (the event's owner, or <code>Admin</code>/<code>ModeratePosts</code>/<code>ModerateEvents</code>). Returns the <a href="#rellm-Event"><code>Event</code></a> with the occasions that remain. <em>Authenticated.</em></td>
         </tr>
         <tr>
           <td>GetSyncSources</td>

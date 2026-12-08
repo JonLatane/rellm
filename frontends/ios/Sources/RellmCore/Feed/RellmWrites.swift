@@ -520,26 +520,16 @@ extension RellmDataSource {
         return Self.eventDetail(response, adapter: await adapter())
     }
 
-    /// Deletes one occasion (the others stay). The list of occasions to keep is read from the server just now, not taken from
-    /// the page: `DeleteRemovedOccasions` deletes every occasion that is *missing* from it, so a date someone added while the
-    /// page was open must be in it.
+    /// Deletes one occasion and nothing else (`DeleteOccasion`: the request names just that date and its event). The older
+    /// keep-list call, `DeleteRemovedOccasions`, deletes every date *missing* from the list it is sent, which would take
+    /// along any the reader can't see (a private date someone else owns) or that `GetEvents` didn't return.
     @discardableResult
     func deleteOccasion(_ occasionId: String, from detail: EventDetail) async throws -> EventDetail {
-        let current = try await currentEvent(id: detail.id)
-        var event = Rellm_Event()
-        event.post.id = detail.id
-        event.occasions = Self.occasionsToKeep(in: current, removing: occasionId, eventId: detail.id)
-        let response: Rellm_Event = try await call("DeleteRemovedOccasions", event)
+        var occasion = Rellm_Occasion()
+        occasion.eventID = detail.id
+        occasion.post.id = occasionId
+        let response: Rellm_Event = try await call("DeleteOccasion", occasion)
         return Self.eventDetail(response, adapter: await adapter())
-    }
-
-    static func occasionsToKeep(in event: Rellm_Event, removing occasionId: String, eventId: String) -> [Rellm_Occasion] {
-        event.occasions.filter { $0.post.id != occasionId }.map {
-            var occasion = Rellm_Occasion()
-            occasion.eventID = eventId
-            occasion.post.id = $0.post.id
-            return occasion
-        }
     }
 
     // MARK: RSVPs

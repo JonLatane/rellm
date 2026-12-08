@@ -1844,7 +1844,7 @@ updateInner shared msg model =
                         -- This page's own `DeleteOccasionClicked` resolving
                         -- successfully -- unlike `GotEventDeleteResult`
                         -- above, the Event itself still exists (`updatedEvent`
-                        -- is `DeleteRemovedOccasions`' own return value,
+                        -- is `DeleteOccasion`' own return value,
                         -- carrying every surviving `Occasion`), so
                         -- navigate to one of those instead of bouncing away
                         -- entirely -- `List.head` picks whichever happens to

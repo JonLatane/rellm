@@ -694,6 +694,12 @@ impl Rellm for RellmService {
     ) -> Result<Response<Event>, Status> {
         authenticated_rpc!(self, rpcs::delete_removed_occasions, request)
     }
+    async fn delete_occasion(
+        &self,
+        request: Request<Occasion>,
+    ) -> Result<Response<Event>, Status> {
+        authenticated_rpc!(self, rpcs::delete_occasion, request)
+    }
     async fn get_events(
         &self,
         request: Request<GetEventsRequest>,

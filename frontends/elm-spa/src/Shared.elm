@@ -266,7 +266,7 @@ type Msg
       -- `ConfirmOccasionDelete`'s own result -- unlike `GotEventDeleteResult`
       -- (after which nothing about the deleted `Event` is left to look at, so
       -- `Pages.Event.PostId_` just navigates Home), the `Event` here is the
-      -- *survivor*: `DeleteRemovedOccasions`'s own return value, still
+      -- *survivor*: `DeleteOccasion`'s own return value, still
       -- carrying every other `Occasion` that wasn't deleted -- letting
       -- that page navigate to one of those instead, keeping the viewer on the
       -- same Event rather than bouncing them away from it entirely.
@@ -415,8 +415,8 @@ type DeleteConfirmation
     | ConfirmEventDelete Event String
       -- Deletes just `occasion` from `event` (every other `Occasion` is
       -- kept) rather than the whole `Event` -- `ConfirmDelete` fires
-      -- `DeleteRemovedOccasions` with `event.occasions` minus `occasion`
-      -- as the "keep" list, same "no Shared-owned home needed" shape as
+      -- `DeleteOccasion` with just that occasion's ID (never a "keep" list, which would also delete any
+      -- date the viewer can't see), same "no Shared-owned home needed" shape as
       -- `ConfirmPostDelete`/`ConfirmEventDelete` above. Shown by
       -- `Pages.Event.PostId_`'s "Delete Occasion" button, next to "Delete
       -- Event", only once an `Event` has more than one `Occasion` (with
@@ -3141,14 +3141,11 @@ sharedUpdate req msg model =
 
                 Just (ConfirmOccasionDelete occasion event host) ->
                     ( { model | panels = { panels | confirmingDeleteFor = Nothing } }
-                    , Events.deleteRemovedOccasions
+                    , Events.deleteOccasion
                         model.accounts
                         ( RellmAccounts.enabledRellmAccountForServer model.accounts.accounts host |> Maybe.map .userId, host )
-                        { event
-                            | occasions =
-                                event.occasions
-                                    |> List.filter (\other -> (other.post |> Maybe.map .id) /= (occasion.post |> Maybe.map .id))
-                        }
+                        event
+                        occasion
                         |> Task.attempt GotOccasionDeleteResult
                     )
 

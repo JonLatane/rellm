@@ -254,32 +254,20 @@ final class WritesTests: XCTestCase {
         XCTAssertEqual(try Rellm_GetEventsRequest(serializedBytes: fake.calls("GetEvents")[0].body).postID, "e1")
     }
 
-    func testDeletingAnOccasionSendsTheOnesThatStayFromTheServersCurrentList() async throws {
+    func testDeletingAnOccasionNamesJustThatOccasion() async throws {
         let (fake, data) = harness()
-        // The page was loaded with o1 and o2; someone has since added o3.
-        var grown = event()
-        var added = Rellm_Occasion()
-        added.post.id = "o3"
-        grown.occasions.append(added)
-        let current = grown
-        fake.on("GetEvents") { _ in
-            var response = Rellm_GetEventsResponse()
-            response.events = [current]
-            return response
-        }
-        let source = event()
-        fake.on("DeleteRemovedOccasions") { _ in source }
-        let detail = RellmDataSource.eventDetail(source, adapter: RellmAdapter(endpoint: endpoint))
-        _ = try await data.deleteOccasion("o1", from: detail)
-        let sent = try Rellm_Event(serializedBytes: fake.calls("DeleteRemovedOccasions")[0].body)
-        XCTAssertEqual(sent.occasions.map(\.post.id), ["o2", "o3"], "a date added while the page was open must not be deleted")
-        XCTAssertEqual(sent.post.id, "e1")
-    }
-
-    func testOccasionsToKeepNamesOnlyTheOtherOccasions() {
-        let kept = RellmDataSource.occasionsToKeep(in: event(), removing: "o2", eventId: "e1")
-        XCTAssertEqual(kept.map(\.post.id), ["o1"])
-        XCTAssertEqual(kept.map(\.eventID), ["e1"])
+        var survivor = event()
+        survivor.occasions.removeFirst()
+        let remaining = survivor
+        fake.on("DeleteOccasion") { _ in remaining }
+        let detail = RellmDataSource.eventDetail(event(), adapter: RellmAdapter(endpoint: endpoint))
+        let updated = try await data.deleteOccasion("o1", from: detail)
+        let sent = try Rellm_Occasion(serializedBytes: fake.calls("DeleteOccasion")[0].body)
+        XCTAssertEqual(sent.post.id, "o1")
+        XCTAssertEqual(sent.eventID, "e1")
+        XCTAssertTrue(fake.calls("GetEvents").isEmpty, "no list of the other dates is read or sent: a hidden one can't be swept up")
+        XCTAssertTrue(fake.calls("DeleteRemovedOccasions").isEmpty)
+        XCTAssertEqual(updated.occasions.map(\.id), ["o2"])
     }
 
     func testEditingEventDetailsKeepsTheOtherInfoSettings() async throws {
