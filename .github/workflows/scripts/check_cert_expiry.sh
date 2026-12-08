@@ -29,11 +29,14 @@ for entry in $HOSTS; do
   port="443"
   [ "$host" != "$entry" ] && port="${entry##*:}"
 
-  end="$(echo | timeout 20 openssl s_client -connect "$host:$port" -servername "$host" 2>/dev/null \
-    | openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2)"
-  if [ -z "$end" ]; then
-    echo "::error::$host:$port - could not fetch a TLS certificate"
-    echo "| $host:$port | ? | ? | ❌ unreachable / no certificate |" >> "$REPORT_FILE"
+  handshake="$(echo | timeout 20 openssl s_client -connect "$host:$port" -servername "$host" 2>/dev/null)"
+  end="$(printf '%s\n' "$handshake" | openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2)"
+  # The server may send its certificate and then fail the handshake (s_client reports "Cipher is (NONE)"): that
+  # isn't healthy either.
+  if [ -z "$end" ] || ! printf '%s\n' "$handshake" | grep -qE 'Cipher is [A-Za-z0-9]'; then
+    end=""
+    echo "::error::$host:$port - could not complete a TLS handshake"
+    echo "| $host:$port | ? | ? | ❌ unreachable / handshake failed |" >> "$REPORT_FILE"
     problems=$((problems + 1))
     continue
   fi

@@ -1,4 +1,4 @@
-use std::{env, sync::Arc};
+use std::{env, sync::Arc, time::Duration};
 
 use crate::rellm_service::RellmService;
 use crate::{db_connection::PgPool, env_var};
@@ -70,11 +70,18 @@ where
 
 const FILE_DESCRIPTOR_SET: &[u8] = tonic::include_file_descriptor_set!("greeter_descriptor");
 
+/// How long a certificate-triggered shutdown waits for in-flight RPCs before dropping them. A graceful shutdown
+/// stops accepting new connections right away but waits for existing ones, and long-lived streams
+/// (`StreamInbox`/`StreamReplies`) can run for many minutes -- during which nobody new could connect (log in...).
+const RELOAD_DRAIN: Duration = Duration::from_secs(15);
+
 /// Starts the tonic gRPC server. Returns whether it's secure (TLS configured successfully).
 ///
 /// tonic reads its certificate once, when the server starts, so to pick up a renewed certificate (see
 /// [`tls_reload`]) the server is shut down gracefully and started again with the new one. If the new
-/// certificate is unusable, the last one that worked keeps being served until the files change again.
+/// certificate is unusable, the last one that worked keeps being served until the files change again. A server
+/// that starts with no certificate at all (a new site whose certificate is still being issued) serves insecurely
+/// until one appears, then restarts with it.
 pub fn start_tonic_server(
     pool: Arc<PgPool>,
     bucket: Arc<s3::Bucket>,
@@ -83,21 +90,26 @@ pub fn start_tonic_server(
     let inbox = crate::logic::inbox_dispatcher::InboxDispatcher::start(pool.clone());
     let rellm = Arc::new(RellmService { pool, bucket, inbox });
 
-    let mut material = tls_reload::current();
-    let secure_mode = match material.as_ref() {
-        Some(m) => match Server::builder().tls_config(tls_config(m)) {
+    // The certificate to start with: the mounted files, else (when those are unusable) the env vars'.
+    let mut material: Option<TlsMaterial> = None;
+    let mut bad: Option<TlsMaterial> = None;
+    for candidate in [tls_reload::current(), tls_reload::env_material()].into_iter().flatten() {
+        if material.is_some() || Some(&candidate) == bad.as_ref() {
+            continue;
+        }
+        match Server::builder().tls_config(tls_config(&candidate)) {
             Ok(_) => {
                 info!("TLS successfully configured.");
-                true
+                material = Some(candidate);
             }
             Err(details) => {
                 info!("Error configuring TLS. Connections are not secure.");
                 report_error(details);
-                false
+                bad = Some(candidate);
             }
-        },
-        None => false,
-    };
+        }
+    }
+    let secure_mode = material.is_some();
 
     tokio::spawn(async move {
         let bind_ip: std::net::IpAddr = crate::bind_address()
@@ -105,8 +117,6 @@ pub fn start_tonic_server(
             .expect("RELLM_BIND_ADDRESS must be an IP address (e.g. 0.0.0.0 or 127.0.0.2)");
         let tonic_addr = SocketAddr::new(bind_ip, port);
         let mut last_good: Option<TlsMaterial> = None;
-        // Material that failed; the watcher won't offer it again until the files change.
-        let mut bad: Option<TlsMaterial> = None;
         loop {
             let tonic_server = match material.as_ref() {
                 Some(m) => match Server::builder().tls_config(tls_config(m)) {
@@ -143,25 +153,36 @@ pub fn start_tonic_server(
                 .add_service(RellmServer::from_arc(rellm.clone()))
                 .add_service(reflection_service);
 
-            // Shut the server down (gracefully) when the certificate files change.
+            // Shut the server down (gracefully) when the certificate files change (or, with no certificate yet,
+            // appear). The new material is recorded before the shutdown signal resolves.
             let changed: Arc<std::sync::Mutex<Option<TlsMaterial>>> = Default::default();
+            let fired = Arc::new(tokio::sync::Notify::new());
             let shutdown = {
                 let changed = changed.clone();
+                let fired = fired.clone();
                 let serving = material.clone();
                 let ignore = bad.clone();
                 async move {
-                    match serving {
-                        Some(serving) => {
-                            let new_material = tls_reload::wait_for_change(&serving, ignore).await;
-                            *changed.lock().unwrap() = Some(new_material);
-                        }
-                        None => std::future::pending().await,
-                    }
+                    let new_material = tls_reload::wait_for_change(serving.as_ref(), ignore).await;
+                    *changed.lock().unwrap() = Some(new_material);
+                    fired.notify_one();
                 }
             };
 
             info!("Starting Tonic server on {}", tonic_addr);
-            match tonic_router.serve_with_shutdown(tonic_addr, shutdown).await {
+            let serve = tonic_router.serve_with_shutdown(tonic_addr, shutdown);
+            tokio::pin!(serve);
+            let result = tokio::select! {
+                result = &mut serve => result,
+                // Draining is taking too long (see RELOAD_DRAIN): drop the remaining connections.
+                _ = async { fired.notified().await; tokio::time::sleep(RELOAD_DRAIN).await } => {
+                    warn!("Tonic server still had open streams {}s after the certificate changed; dropping them to restart.", RELOAD_DRAIN.as_secs());
+                    Ok(())
+                }
+            };
+            drop(serve);
+
+            match result {
                 Ok(_) => {
                     let new_material = changed.lock().unwrap().take();
                     match new_material {

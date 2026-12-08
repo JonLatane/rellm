@@ -62,13 +62,23 @@ fn read_files(cert_path: &str, key_path: &str) -> Option<TlsMaterial> {
 pub fn current() -> Option<TlsMaterial> {
     if let Some((cert_path, key_path)) = file_paths() {
         match read_files(&cert_path, &key_path) {
-            Some(material) => return Some(material),
+            Some(material) if material.is_plausible() => return Some(material),
+            Some(_) => warn!(
+                "{} / {} don't look like a PEM certificate and key. Falling back to TLS_CERT/TLS_KEY.",
+                cert_path, key_path
+            ),
             None => warn!(
                 "TLS_CERT_FILE/TLS_KEY_FILE are set but {} / {} can't be read (is the Secret mounted?). Falling back to TLS_CERT/TLS_KEY.",
                 cert_path, key_path
             ),
         }
     }
+    env_material()
+}
+
+/// The `TLS_CERT`/`TLS_KEY` env vars' contents, if both are set. Read once at startup by nature; also the
+/// last resort when the mounted files turn out to be unusable.
+pub fn env_material() -> Option<TlsMaterial> {
     Some(TlsMaterial {
         cert: env_var("TLS_CERT")?,
         key: env_var("TLS_KEY")?,
@@ -76,11 +86,13 @@ pub fn current() -> Option<TlsMaterial> {
 }
 
 /// Resolves with the new material once the mounted files hold something different from `serving` (and
-/// plausible). Never resolves when TLS isn't file-based, since env vars can't change under a running process.
+/// plausible). `serving` is `None` for a server that started without any certificate (a new site whose
+/// certificate is still being issued): this resolves once the first one appears. Never resolves when TLS isn't
+/// file-based, since env vars can't change under a running process.
 ///
 /// `bad` is material that already failed to launch (the listener reverted to `serving`), so that it isn't
 /// retried until the files change again.
-pub async fn wait_for_change(serving: &TlsMaterial, bad: Option<TlsMaterial>) -> TlsMaterial {
+pub async fn wait_for_change(serving: Option<&TlsMaterial>, bad: Option<TlsMaterial>) -> TlsMaterial {
     let interval = env_var("TLS_RELOAD_INTERVAL_SECS")
         .and_then(|s| s.parse::<u64>().ok())
         .filter(|s| *s > 0)
@@ -90,7 +102,7 @@ pub async fn wait_for_change(serving: &TlsMaterial, bad: Option<TlsMaterial>) ->
 }
 
 async fn wait_for_change_with(
-    serving: &TlsMaterial,
+    serving: Option<&TlsMaterial>,
     bad: Option<TlsMaterial>,
     interval: Duration,
     settle: Duration,
@@ -105,14 +117,14 @@ async fn wait_for_change_with(
         let Some(found) = read_files(&cert_path, &key_path) else {
             continue;
         };
-        if &found == serving || rejected.as_ref() == Some(&found) {
+        if Some(&found) == serving || rejected.as_ref() == Some(&found) {
             continue;
         }
         tokio::time::sleep(settle).await;
         let Some(settled) = read_files(&cert_path, &key_path) else {
             continue;
         };
-        if &settled == serving {
+        if Some(&settled) == serving {
             continue;
         }
         if settled.is_plausible() {
@@ -174,6 +186,44 @@ mod tests {
     }
 
     #[test]
+    fn unusable_mounted_files_fall_back_to_env() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        clear_env();
+        let dir = tempfile::tempdir().unwrap();
+        let (cert_path, key_path) = (dir.path().join("tls.crt"), dir.path().join("tls.key"));
+        std::fs::write(&cert_path, "garbage").unwrap();
+        std::fs::write(&key_path, "garbage").unwrap();
+        set_env("TLS_CERT_FILE", &cert_path);
+        set_env("TLS_KEY_FILE", &key_path);
+        set_env("TLS_CERT", CERT_A);
+        set_env("TLS_KEY", KEY);
+        assert_eq!(current().unwrap().cert, CERT_A);
+        clear_env();
+    }
+
+    #[tokio::test]
+    async fn waits_for_the_first_certificate_when_started_without_one() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        clear_env();
+        let dir = tempfile::tempdir().unwrap();
+        let (cert_path, key_path) = (dir.path().join("tls.crt"), dir.path().join("tls.key"));
+        set_env("TLS_CERT_FILE", &cert_path);
+        set_env("TLS_KEY_FILE", &key_path);
+        assert!(current().is_none());
+
+        let tick = Duration::from_millis(20);
+        let watcher = tokio::spawn(async move { wait_for_change_with(None, None, tick, tick).await });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!watcher.is_finished());
+
+        std::fs::write(&cert_path, CERT_A).unwrap();
+        std::fs::write(&key_path, KEY).unwrap();
+        let first = tokio::time::timeout(Duration::from_secs(5), watcher).await.unwrap().unwrap();
+        assert_eq!(first.cert, CERT_A);
+        clear_env();
+    }
+
+    #[test]
     fn plausibility() {
         let ok = TlsMaterial { cert: CERT_A.into(), key: KEY.into() };
         assert!(ok.is_plausible());
@@ -196,7 +246,7 @@ mod tests {
         let tick = Duration::from_millis(20);
         let watcher = tokio::spawn({
             let serving = serving.clone();
-            async move { wait_for_change_with(&serving, None, tick, tick).await }
+            async move { wait_for_change_with(Some(&serving), None, tick, tick).await }
         });
 
         // Unchanged files and implausible garbage must not trigger a reload.
@@ -222,7 +272,7 @@ mod tests {
         let serving = TlsMaterial { cert: CERT_A.into(), key: KEY.into() };
         let tick = Duration::from_millis(10);
         assert!(
-            tokio::time::timeout(Duration::from_millis(100), wait_for_change_with(&serving, None, tick, tick))
+            tokio::time::timeout(Duration::from_millis(100), wait_for_change_with(Some(&serving), None, tick, tick))
                 .await
                 .is_err()
         );

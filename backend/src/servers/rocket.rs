@@ -32,20 +32,28 @@ pub fn start_rocket_secure_on(
     tempdir: Arc<tempfile::TempDir>,
 ) -> JoinHandle<()> {
     rocket::tokio::spawn(async move {
-        let Some(mut material) = tls_reload::current() else {
-            return;
+        // No certificate yet (a new site whose certificate is still being issued): wait for the first one to
+        // appear in the mounted files, rather than needing a restart. (Never returns if TLS isn't file-based.)
+        let mut material = match tls_reload::current() {
+            Some(material) => material,
+            None => {
+                info!("No TLS certificate yet; the secure server starts when one appears.");
+                tls_reload::wait_for_change(None, None).await
+            }
         };
-        let mut last_good: Option<tls_reload::TlsMaterial> = None;
+        // If the mounted files turn out to be unusable at startup, the env vars' certificate (when set) is next.
+        let mut last_good: Option<tls_reload::TlsMaterial> =
+            tls_reload::env_material().filter(|env| *env != material);
         // Material that failed to launch; the watcher won't offer it again until the files change.
         let mut bad: Option<tls_reload::TlsMaterial> = None;
-        // Rocket wants file paths. Its own scratch directory (removed when this task ends), not the working
-        // directory, so the private key never lands in a checkout.
+        // Rocket wants file paths. Its own private scratch directory (0700, removed when this task ends), not the
+        // working directory, so the private key never lands in a checkout.
         let tls_dir = tempfile::tempdir().expect("Unable to create a directory for the TLS files");
         let (cert_path, key_path) = (tls_dir.path().join("tls.crt"), tls_dir.path().join("tls.key"));
         loop {
             info!("Configuring Rocket TLS...");
-            fs::write(&cert_path, &material.cert).expect("Unable to write TLS certificate");
-            fs::write(&key_path, &material.key).expect("Unable to write TLS key");
+            write_private(&cert_path, &material.cert).expect("Unable to write TLS certificate");
+            write_private(&key_path, &material.key).expect("Unable to write TLS key");
             let figment = rocket::Config::figment()
                 .merge(("port", port))
                 .merge(("address", crate::bind_address()))
@@ -71,21 +79,27 @@ pub fn start_rocket_secure_on(
                 }
             };
 
-            // Shut this instance down (gracefully) when the certificate files change.
+            // Shut this instance down (gracefully) when the certificate files change. The new material is
+            // recorded *before* Rocket is told to shut down, so whatever ends `launch()` below, "the certificate
+            // changed" is decided by this slot, not by whether the watcher task happens to have finished yet.
+            let next: Arc<std::sync::Mutex<Option<tls_reload::TlsMaterial>>> = Default::default();
             let shutdown = rocket.shutdown();
             let serving = material.clone();
             let ignore = bad.clone();
-            let reload = rocket::tokio::spawn(async move {
-                let new_material = tls_reload::wait_for_change(&serving, ignore).await;
-                shutdown.notify();
-                new_material
+            let reload = rocket::tokio::spawn({
+                let next = next.clone();
+                async move {
+                    let new_material = tls_reload::wait_for_change(Some(&serving), ignore).await;
+                    *next.lock().unwrap() = Some(new_material);
+                    shutdown.notify();
+                }
             });
 
             let launched = rocket.launch().await;
+            reload.abort();
             if let Err(e) = launched {
                 warn!("Unable to start secure Rocket server on port {}", port);
                 report_error(e);
-                reload.abort();
                 match last_good.take() {
                     Some(good) if good != material => {
                         warn!("Reverting to the previous TLS certificate.");
@@ -95,22 +109,30 @@ pub fn start_rocket_secure_on(
                     _ => return,
                 }
             }
-            match reload.is_finished() {
+            let new_material = next.lock().unwrap().take();
+            match new_material {
                 // Shut down because the certificate changed: launch again with it.
-                true => match reload.await {
-                    Ok(new_material) => {
-                        last_good = Some(std::mem::replace(&mut material, new_material));
-                    }
-                    Err(_) => return,
-                },
-                // Shut down for any other reason (SIGTERM, ctrl-c): we're done.
-                false => {
-                    reload.abort();
-                    return;
+                Some(new_material) => {
+                    last_good = Some(std::mem::replace(&mut material, new_material));
                 }
+                // Shut down for any other reason (SIGTERM, ctrl-c): we're done.
+                None => return,
             }
         }
     })
+}
+
+/// Writes a file only its owner can read (the TLS private key goes through here).
+fn write_private(path: &std::path::Path, contents: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)?.write_all(contents.as_bytes())
 }
 
 pub fn start_rocket_unsecured(

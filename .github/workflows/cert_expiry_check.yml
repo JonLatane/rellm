@@ -24,6 +24,7 @@ jobs:
     env:
       # The *.getj.online names are the shared ingress' origin certificates (what cert-manager manages and
       # what the server loads; the public names may sit behind Cloudflare, which shows its own edge cert).
+      # :27707 is the gRPC listener, which loads (and reloads) its certificate separately from the web one on 443.
       # Add a host here when you add a site.
       HOSTS: >-
         ato.band.getj.online
@@ -31,6 +32,12 @@ jobs:
         jonline.io.getj.online
         oakcity.social.getj.online
         backend.rellm.org
+        ato.band.getj.online:27707
+        bullcity.social.getj.online:27707
+        jonline.io.getj.online:27707
+        oakcity.social.getj.online:27707
+        backend.rellm.org:27707
+        neurospicysteve.bullcity.social:27707
         neurospicysteve.bullcity.social
         rellm.org
         ato.band
@@ -56,7 +63,7 @@ jobs:
             {
               echo "The scheduled certificate check found a problem ([run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)):"
               echo
-              cat cert_report.md
+              cat cert_report.md 2>/dev/null || echo "(The check failed before writing its report; see the run log.)"
               echo
               echo "Most likely cert-manager can't renew: \`kubectl get certificate,challenge -A\` and \`kubectl describe challenge -n <namespace>\`;"
               echo "a \`401 Unable to authenticate you\` from DigitalOcean means the \`digitalocean-dns\` Secret's API token expired or was revoked"

@@ -1,5 +1,6 @@
 //! The secure Rocket listener picks up a renewed certificate from the mounted Secret files without a process
-//! restart (`servers::tls_reload`), and ignores certificate files that are unusable. Uses the `openssl` CLI to
+//! restart (`servers::tls_reload`), starts serving once a first certificate appears, and ignores certificate
+//! files that are unusable. Uses the `openssl` CLI to
 //! mint throwaway certificates and to look at what the listener actually serves; skipped where it's missing.
 
 use std::{
@@ -87,10 +88,9 @@ async fn secure_listener_serves_renewed_certificate_without_restart() {
     let dir = tempfile::tempdir().unwrap();
     mint(dir.path(), "one", "cert-one");
     mint(dir.path(), "two", "cert-two");
-    // The mounted Secret's files, as the kubelet presents them.
+    // The mounted Secret's files, as the kubelet presents them -- not there yet: a new site whose certificate
+    // is still being issued.
     let (live_crt, live_key) = (dir.path().join("tls.crt"), dir.path().join("tls.key"));
-    std::fs::copy(dir.path().join("one.crt"), &live_crt).unwrap();
-    std::fs::copy(dir.path().join("one.key"), &live_key).unwrap();
     // Safety: serialized by TEST_ENV_LOCK; nothing else reads these.
     unsafe {
         std::env::set_var("TLS_CERT_FILE", &live_crt);
@@ -117,6 +117,12 @@ async fn secure_listener_serves_renewed_certificate_without_restart() {
     );
 
     let result = tokio::task::spawn_blocking(move || {
+        // No certificate yet: nothing serves TLS...
+        std::thread::sleep(Duration::from_secs(4));
+        assert!(served_subject(port).is_none(), "nothing should be listening before a certificate exists");
+        // ...until the Secret is populated, with no restart.
+        std::fs::copy(dir.path().join("one.crt"), &live_crt).unwrap();
+        std::fs::copy(dir.path().join("one.key"), &live_key).unwrap();
         wait_until_serving(port, "cert-one");
 
         // Garbage in the files (a half-written Secret): keep serving the current certificate.

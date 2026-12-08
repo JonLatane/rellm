@@ -25,8 +25,8 @@ deploy_certmanager:
 deploy_certmanager_credential:
 	@read -p "Enter your Kubernetes provider (default: digitalocean): " k8s_provider; \
 	k8s_provider=$${k8s_provider:-digitalocean}; \
-	$(MAKE) deploy_certmanager_credential_$${k8s_provider}_store_apitoken; \
-	$(MAKE) deploy_certmanager_credential_$${k8s_provider}_prepare; \
+	$(MAKE) deploy_certmanager_credential_$${k8s_provider}_store_apitoken && \
+	$(MAKE) deploy_certmanager_credential_$${k8s_provider}_prepare && \
 	$(MAKE) deploy_certmanager_credential_$${k8s_provider}_apply
 deploy_certmanager_credential_apply:
 	@read -p "Enter your Kubernetes provider (default: digitalocean): " k8s_provider; \
@@ -45,16 +45,19 @@ check_certmanager_credential:
 	code=$$(printf 'header = "Authorization: Bearer %s"\n' "$$token" | \
 	  curl -s -o /dev/null -w '%{http_code}' -m 20 -K - "https://api.digitalocean.com/v2/domains?per_page=1"); \
 	case "$$code" in \
-	  200) echo "OK: the DigitalOcean token in $(NAMESPACE)/digitalocean-dns is accepted." ;; \
+	  200) echo "OK: the DigitalOcean token in $(NAMESPACE)/digitalocean-dns is accepted (read access verified; write access to DNS, which renewal needs, is only exercised by a renewal)." ;; \
 	  401) echo "REJECTED (401): the DigitalOcean token in $(NAMESPACE)/digitalocean-dns is expired or revoked. Fix: rellm deploy rotate_certmanager_credential -n $(NAMESPACE)"; kubectl get certificate -n $(NAMESPACE); exit 1 ;; \
 	  *) echo "Unexpected response from the DigitalOcean API: HTTP $$code"; exit 1 ;; \
 	esac; \
 	kubectl get certificate -n $(NAMESPACE)
 
-# Throws away stuck ACME orders/challenges so cert-manager starts a fresh attempt right away (it otherwise backs
-# off for a long time between attempts).
+# Throws away stuck ACME orders/challenges (namespace-wide on purpose: cert-manager just recreates any attempt
+# that was still healthy) so cert-manager starts a fresh attempt right away. After a *failed* attempt it also
+# backs off for up to hours between tries; cert-manager's own `cmctl renew` skips that, so it's used when installed.
 retry_certificate_renewal:
 	kubectl delete challenges.acme.cert-manager.io,orders.acme.cert-manager.io --all -n $(NAMESPACE) --ignore-not-found
+	@if command -v cmctl >/dev/null 2>&1; then cmctl renew --all -n $(NAMESPACE); \
+	else echo "(Install cmctl -- https://cert-manager.io/docs/reference/cmctl/ -- to also skip cert-manager's retry backoff after a failed attempt.)"; fi
 
 # The fix for "renewal failed because the DNS API token expired": store the new token, then retry right away.
 rotate_certmanager_credential:

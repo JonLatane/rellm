@@ -28,6 +28,13 @@ run bash -c 'cd "$1" && printf "\n" | make --no-print-directory NAMESPACE=my-ns 
 check_contains "store_apitoken: an empty token is refused" "$OUT" "No token entered"
 check_not_contains "store_apitoken: an empty token changes nothing" "$(stub_calls)" "kubectl apply"
 
+# The combined setup target must stop at a failed token store, not go on to apply an Issuer with no Secret behind it.
+reset_stub_log
+run bash -c 'cd "$1" && printf "\n\n" | make --no-print-directory NAMESPACE=my-ns deploy_certmanager_credential' _ "$SANDBOX/deploys"
+check_contains "deploy_certmanager_credential: an empty token is refused" "$OUT" "No token entered"
+check_not_contains "deploy_certmanager_credential: stops there (applies nothing)" "$(stub_calls)" "kubectl apply"
+[ "$STATUS" -ne 0 ] && pass "deploy_certmanager_credential: exits non-zero" || fail "deploy_certmanager_credential: should exit non-zero when the token wasn't stored"
+
 # --- reachable through `rellm deploy` ---
 for target in check_certmanager_credential retry_certificate_renewal rotate_certmanager_credential; do
   mk_dry NAMESPACE=x "$target"
