@@ -66,6 +66,48 @@ final class AccountsModel: ObservableObject {
         }
     }
 
+    /// Adds a Rellm server to read without signing in (its public posts, events and media).
+    func addServer(_ host: String) async -> Bool {
+        await run {
+            guard let endpoint = ServerEndpoint(host) else { throw AccountsFormError.badServer }
+            await session.accounts.addServer(endpoint.host)
+        }
+    }
+
+    /// Switches a server (Rellm, a browsed Mastodon instance, the Bluesky feed) off or on without removing it.
+    func setPaused(_ paused: Bool, _ source: FeedSource) async {
+        await session.accounts.update { $0.setPaused(paused, source) }
+        await session.reload()
+    }
+
+    /// Adds a Mastodon instance to read anonymously (its public timeline).
+    func browseMastodon(_ instance: String) async -> Bool {
+        await run {
+            guard let endpoint = ServerEndpoint(instance) else { throw AccountsFormError.badServer }
+            await session.accounts.update { book in
+                if !book.browsedMastodon.contains(endpoint.host) { book.browsedMastodon.append(endpoint.host) }
+                // Something the reader adds themself is on, even if they paused it before.
+                book.setPaused(false, FeedSource(kind: .mastodon, host: endpoint.host))
+            }
+        }
+    }
+
+    func stopBrowsingMastodon(_ host: String) async {
+        await session.accounts.update { book in
+            book.browsedMastodon.removeAll { $0 == host }
+            book.setPaused(false, FeedSource(kind: .mastodon, host: host))
+        }
+        await session.reload()
+    }
+
+    func stopBrowsingBluesky() async {
+        await session.accounts.update { book in
+            book.browsedBluesky = nil
+            book.setPaused(false, .bluesky)
+        }
+        await session.reload()
+    }
+
     // MARK: Mastodon
 
     func connectMastodon(instance: String) async -> Bool {

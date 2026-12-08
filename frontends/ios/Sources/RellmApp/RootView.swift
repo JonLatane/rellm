@@ -98,11 +98,18 @@ private struct MainTabs: View {
                         .onTapGesture { withAnimation(.smooth) { session.accountsOpen = false } }
                         .transition(.opacity)
                         .accessibilityHidden(true)
-                    AccountsPanel { withAnimation(.smooth) { session.accountsOpen = false } }
-                        .padding(.horizontal, NavBarMetrics.horizontalPadding)
-                        .padding(.bottom, NavBarMetrics.top(safeBottom: safeBottom) + 8)
-                        .padding(.top, 60)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    // A card above the Accounts button (bottom right), never the full screen: it keeps clear of the status
+                    // bar and the nav bar, and the panel itself handles swiping it away.
+                    HStack {
+                        Spacer(minLength: 0)
+                        AccountsPanel(maxHeight: max(300, proxy.size.height - NavBarMetrics.top(safeBottom: safeBottom) - proxy.safeAreaInsets.top - 80)) {
+                            withAnimation(.smooth) { session.accountsOpen = false }
+                        }
+                    }
+                    .padding(.horizontal, NavBarMetrics.horizontalPadding)
+                    .padding(.bottom, NavBarMetrics.top(safeBottom: safeBottom) + 8)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                    .transition(.scale(scale: 0.85, anchor: .bottomTrailing).combined(with: .opacity))
                 }
                 if playback.current != nil {
                     AudioMiniPlayer(playback: playback)

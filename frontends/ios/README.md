@@ -4,8 +4,15 @@ A **fully native** iOS and macOS app for a Rellm server -- no web views -- with 
 **white-labelable**: one codebase builds the Rellm app, or an app for any single Rellm server under that server's own
 name and icon. Its pages parallel the web app's (the Elm SPA in `frontends/elm-spa`).
 
-* **Pages are SwiftUI**: Home, Posts, Events (a month calendar and an agenda), People, About, profiles, and the Accounts
-  panel, with the server's colors run through the web app's contrast rules ([Theme](#theme)).
+* **Pages are SwiftUI**: Home (pinned posts that collapse, an Events strip in Row or a shortened Calendar, "maximize" buttons
+  to the Events/Posts tabs), Posts, Events (Row, List, Grid and Calendar views), Media, Video, Audio (a mini player and a
+  full player with lock-screen controls, playing in the background), Market (products and your subscriptions; checkout opens
+  in a Safari sheet), People, About, profiles, **My Media** (upload, rename, delete) and the Accounts panel, with the
+  server's colors run through the web app's contrast rules ([Theme](#theme)).
+* **The server's federation is imported at launch.** The other Rellm servers, Mastodon instances and Bluesky feed in the
+  server configuration are added once (one you remove stays removed; each can be switched off in the panel).
+* **The Accounts panel is a card** above the Accounts button (bottom right), swiped down or right to close. For each Rellm
+  account it shows media storage, subscriptions and AI models, and it manages the servers being read.
 * **One feed from several networks.** Posts come from every Rellm server you've added, and from the Mastodon and Bluesky
   accounts you've connected, merged into one list (Recent / Popular / Following) with the **Countabilibar** over it: a
   chip per source (and person) with its post count and a checkbox to hide it.
