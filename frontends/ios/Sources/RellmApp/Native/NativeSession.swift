@@ -128,7 +128,7 @@ final class NativeSession: ObservableObject {
     private func refreshPinnedMediaTokens(book: AccountBook, epoch: Int) async {
         let ids = pinnedMediaAccounts.keys.filter { id in book.rellm.contains { $0.id == id && $0.enabled && !$0.needsPassword } }
         let accounts = self.accounts
-        var tokens = accountMediaTokens.filter { ids.contains($0.key) }
+        var fetched: [String: String] = [:]
         await withTaskGroup(of: (String, String)?.self) { group in
             for id in ids {
                 group.addTask {
@@ -137,10 +137,16 @@ final class NativeSession: ObservableObject {
                 }
             }
             for await result in group {
-                if let (id, token) = result { tokens[id] = token }
+                if let (id, token) = result { fetched[id] = token }
             }
         }
-        guard epoch == mediaEpoch, tokens != accountMediaTokens else { return }
+        guard epoch == mediaEpoch else { return }
+        // Merged into what is published *now*: accounts pinned or released while the tokens were being fetched (their own
+        // refresh already published, or their entry dropped) must not be undone by this older snapshot.
+        let stillWanted = Set(ids).intersection(pinnedMediaAccounts.keys)
+        var tokens = accountMediaTokens.filter { stillWanted.contains($0.key) }
+        for (id, token) in fetched where stillWanted.contains(id) { tokens[id] = token }
+        guard tokens != accountMediaTokens else { return }
         accountMediaTokens = tokens
     }
 

@@ -99,6 +99,8 @@ struct MediaListContent: View {
     var manage: ((MediaItem) -> MediaManagement)?
     @EnvironmentObject private var playback: PlaybackCenter
     @Environment(\.appTheme) private var theme
+    /// The tokens this list's media is drawn with (an account's own, in its My Media): the queue it starts is played with them.
+    @Environment(\.mediaAuthorizer) private var listAuthorizer
     @State private var viewing: MediaItem?
     @State private var searchText = ""
 
@@ -173,7 +175,7 @@ struct MediaListContent: View {
 
     private func open(_ item: MediaItem, at index: Int) {
         switch item.kind {
-        case .audio: playback.play(model.items, startAt: index, accountId: model.owner?.accountId)
+        case .audio: playback.play(model.items, startAt: index, accountId: model.owner?.accountId, authorizer: listAuthorizer)
         case .video, .image: viewing = item
         case .other:
             break

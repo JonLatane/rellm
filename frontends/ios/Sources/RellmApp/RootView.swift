@@ -72,7 +72,12 @@ private struct MainTabs: View {
         .environment(\.tabNavigator, navigator)
         .environmentObject(playback)
         .environmentObject(sidebar)
-        .onChange(of: session.mediaAuthorizer, initial: true) { _, new in playback.authorizer = new }
+        // An account that is its server's active one is played with the shared token, so a change to either set of tokens
+        // refreshes both (`pinnedAccountAuthorizers` reads whichever is newer).
+        .onChange(of: session.mediaAuthorizer, initial: true) { _, new in
+            playback.authorizer = new
+            playback.accountAuthorizers = session.pinnedAccountAuthorizers
+        }
         // A queue started from another account's My Media plays with that account's own token, which is kept fresh while it plays.
         .onChange(of: session.accountMediaTokens, initial: true) { _, _ in playback.accountAuthorizers = session.pinnedAccountAuthorizers }
         .onChange(of: playback.queueAccountId) { old, new in

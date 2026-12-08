@@ -10383,7 +10383,7 @@ encodeSyncApplePriceRequest =
     Proto.Rellm.Internals_.encodeProto__Rellm__SyncApplePriceRequest
 
 
-{-|  *Admin only*. Sets the App Store price of a product (the one named by `MarketProduct.apple_product_id`) to the lowest App
+{-|  Admin only. Sets the App Store price of a product (the one named by `MarketProduct.apple_product_id`) to the lowest App
  Store price point not below `MarketProduct.apple_amount`, through the App Store Connect API
  (`ServerConfiguration.app_store_connect_config`). See `SyncApplePrice`.
 

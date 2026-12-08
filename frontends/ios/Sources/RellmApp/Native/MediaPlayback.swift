@@ -18,16 +18,24 @@ final class PlaybackCenter: ObservableObject {
     @Published var showsFullPlayer = false
 
     /// The tokens private media needs, kept current by the root view.
-    var authorizer = MediaAuthorizer() {
+    @Published var authorizer = MediaAuthorizer() {
         didSet { if authorizer != oldValue { reauthorizeCurrent() } }
     }
     /// The account the queue's media belongs to when it was started from one account's My Media (nil: the server's active
     /// account, i.e. `authorizer`), and the tokens for such accounts, kept current by the root view.
     @Published private(set) var queueAccountId: String?
-    var accountAuthorizers: [String: MediaAuthorizer] = [:] {
+    @Published var accountAuthorizers: [String: MediaAuthorizer] = [:] {
         didSet { if queueAccountId != nil, accountAuthorizers != oldValue { reauthorizeCurrent() } }
     }
-    private var activeAuthorizer: MediaAuthorizer { queueAccountId.flatMap { accountAuthorizers[$0] } ?? authorizer }
+    /// What the queue's account's media was being drawn with when it was started (the caller's own authorizer), used until the
+    /// root view has the account's pinned tokens -- so the first request is never made as some other account.
+    private var queueAuthorizer: MediaAuthorizer?
+    /// The tokens for the current queue's media, covers included: the queue account's own when it has one, never another
+    /// account's (an empty set -- no token -- rather than the server's active account's when nothing better is known).
+    var activeAuthorizer: MediaAuthorizer {
+        guard let id = queueAccountId else { return authorizer }
+        return accountAuthorizers[id] ?? queueAuthorizer ?? MediaAuthorizer()
+    }
     /// The URL (token included) the current item was opened with.
     private var loadedURL: URL?
 
@@ -49,10 +57,11 @@ final class PlaybackCenter: ObservableObject {
     // MARK: Controls
 
     /// Plays `items` from `start`. Non-audio items in the list are skipped over.
-    func play(_ items: [MediaItem], startAt start: Int, accountId: String? = nil) {
+    func play(_ items: [MediaItem], startAt start: Int, accountId: String? = nil, authorizer queueAuthorizer: MediaAuthorizer? = nil) {
         let audio = items.enumerated().filter { $0.element.kind == .audio }
         guard let first = audio.first(where: { $0.offset >= start }) ?? audio.first else { return }
         queueAccountId = accountId
+        self.queueAuthorizer = accountId == nil ? nil : (queueAuthorizer ?? self.queueAuthorizer)
         queue = audio.map(\.element)
         load(at: audio.firstIndex { $0.offset == first.offset } ?? 0)
         showsFullPlayer = false
@@ -87,6 +96,7 @@ final class PlaybackCenter: ObservableObject {
     func stop() {
         teardown()
         queueAccountId = nil
+        queueAuthorizer = nil
         queue = []
         index = nil
         isPlaying = false
@@ -289,7 +299,10 @@ struct AudioMiniPlayer: View {
     @ObservedObject var playback: PlaybackCenter
     @Environment(\.appTheme) private var theme
 
-    var body: some View {
+    /// The cover is drawn with the playing queue's own account's tokens (not whichever account is active on the server).
+    var body: some View { player.environment(\.mediaAuthorizer, playback.activeAuthorizer) }
+
+    @ViewBuilder private var player: some View {
         if let item = playback.current {
             HStack(spacing: 12) {
                 MediaThumbnail(item: item)
@@ -339,7 +352,9 @@ struct AudioPlayerSheet: View {
     @State private var scrubbing = false
     @State private var scrubPosition: Double = 0
 
-    var body: some View {
+    var body: some View { sheet.environment(\.mediaAuthorizer, playback.activeAuthorizer) }
+
+    private var sheet: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 18) {
