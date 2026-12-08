@@ -102,7 +102,7 @@ private struct MainTabs: View {
                     // bar and the nav bar, and the panel itself handles swiping it away.
                     HStack {
                         Spacer(minLength: 0)
-                        AccountsPanel(maxHeight: max(300, proxy.size.height - NavBarMetrics.top(safeBottom: safeBottom) - proxy.safeAreaInsets.top - 80)) {
+                        AccountsPanel(maxHeight: max(0, proxy.size.height - NavBarMetrics.top(safeBottom: safeBottom) - proxy.safeAreaInsets.top - 80)) {
                             withAnimation(.smooth) { session.accountsOpen = false }
                         }
                     }
