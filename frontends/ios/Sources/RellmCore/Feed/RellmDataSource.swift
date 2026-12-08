@@ -212,12 +212,19 @@ extension RellmDataSource {
     }
 
     static func outcome(of response: Rellm_MakeMarketPurchaseResponse) -> CheckoutOutcome {
-        // Only an https page: the URL came from a server.
+        // The URL came from a server (any Rellm server the reader picked, not only trusted ones), and payment is taken on
+        // the page it names: only an https page on Stripe's own checkout host is opened. (A Stripe account with a custom
+        // checkout domain isn't recognized; that is the conservative side of the trade, and the buyer can use the web.)
         if !response.checkoutURL.isEmpty {
-            if let url = URL(string: response.checkoutURL), url.scheme == "https", url.host != nil { return .checkout(url) }
+            if let url = URL(string: response.checkoutURL), Self.isStripeCheckout(url) { return .checkout(url) }
             return .invalid
         }
         return response.hasResumedSubscription ? .resumed : .invalid
+    }
+
+    static func isStripeCheckout(_ url: URL) -> Bool {
+        guard url.scheme == "https", url.user == nil, url.port == nil || url.port == 443, let host = url.host?.lowercased() else { return false }
+        return host == "stripe.com" || host.hasSuffix(".stripe.com")
     }
 
     func startPurchase(productId: String) async throws -> CheckoutOutcome {

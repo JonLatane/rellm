@@ -263,6 +263,15 @@ final class MarketAndAccountDetailsTests: XCTestCase {
         let outcome = try await data.startPurchase(productId: "p")
         guard case .checkout(let url) = outcome else { return XCTFail("expected a checkout, got \(outcome)") }
         XCTAssertEqual(url.host, "checkout.stripe.com")
+        for hostile in ["https://evil.example/pay", "https://checkout.stripe.com.evil.example/pay", "https://user@checkout.stripe.com/x", "http://checkout.stripe.com/x", "https://notstripe.com/x"] {
+            fake.on("MakeMarketPurchase") { _ in
+                var response = Rellm_MakeMarketPurchaseResponse()
+                response.checkoutURL = hostile
+                return response
+            }
+            let refused = try await data.startPurchase(productId: "p")
+            XCTAssertEqual(refused, .invalid, "\(hostile) isn't Stripe's checkout")
+        }
         fake.on("MakeMarketPurchase") { _ in
             var response = Rellm_MakeMarketPurchaseResponse()
             response.checkoutURL = "javascript:alert(1)"
