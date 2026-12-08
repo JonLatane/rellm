@@ -251,16 +251,34 @@ pub fn cents_of(price: &str) -> Option<i64> {
     whole.checked_mul(100)?.checked_add(fraction)
 }
 
-/// Every `data` item of the list at `first_url`, following `links.next` (at most `MAX_PAGES` pages).
-fn paged(api: &dyn AppStoreConnectApi, first_url: String) -> Result<Vec<Value>, Status> {
-    let mut found = vec![];
+/// Walks the list at `first_url` (following `links.next`, at most `MAX_PAGES` pages), handing each `data` item to `visit` until
+/// it answers `Some`: later pages are only fetched while nothing has matched, so a failure on one can't hide an earlier hit.
+fn find_paged<T>(
+    api: &dyn AppStoreConnectApi,
+    first_url: String,
+    mut visit: impl FnMut(&Value) -> Result<Option<T>, Status>,
+) -> Result<Option<T>, Status> {
     let mut next = Some(first_url);
     for _ in 0..MAX_PAGES {
         let Some(url) = next.take() else { break };
         let page = api.get(&url)?;
-        found.extend(page.get("data").and_then(Value::as_array).into_iter().flatten().cloned());
+        for item in page.get("data").and_then(Value::as_array).into_iter().flatten() {
+            if let Some(found) = visit(item)? {
+                return Ok(Some(found));
+            }
+        }
         next = page.pointer("/links/next").and_then(Value::as_str).map(str::to_string);
     }
+    Ok(None)
+}
+
+/// Every `data` item of the list at `first_url`, following `links.next` (at most `MAX_PAGES` pages).
+fn paged(api: &dyn AppStoreConnectApi, first_url: String) -> Result<Vec<Value>, Status> {
+    let mut found = vec![];
+    find_paged::<()>(api, first_url, |item| {
+        found.push(item.clone());
+        Ok(None)
+    })?;
     Ok(found)
 }
 
@@ -314,16 +332,14 @@ pub fn set_price(
 fn set_subscription_price(api: &dyn AppStoreConnectApi, app: &str, apple_product_id: &str, requested_cents: i64) -> Result<PriceSet, Status> {
     // A subscription lives in a group; its product ID is an attribute of the subscription. Groups, then each group's
     // subscriptions, are listed page by page (Apple caps the page sizes, so nothing is asked for in one go).
-    let mut subscription = None;
-    'groups: for group in paged(api, endpoint(&format!("/v1/apps/{app}/subscriptionGroups"), &[("limit", "200")]))? {
-        let Some(group) = group.get("id").and_then(Value::as_str) else { continue };
-        for item in paged(api, endpoint(&format!("/v1/subscriptionGroups/{group}/subscriptions"), &[("limit", "200")]))? {
-            if item.pointer("/attributes/productId").and_then(Value::as_str) == Some(apple_product_id) {
-                subscription = item.get("id").and_then(Value::as_str).map(str::to_string);
-                break 'groups;
-            }
-        }
-    }
+    let subscription = find_paged(api, endpoint(&format!("/v1/apps/{app}/subscriptionGroups"), &[("limit", "200")]), |group| {
+        let Some(group) = group.get("id").and_then(Value::as_str) else { return Ok(None) };
+        find_paged(api, endpoint(&format!("/v1/subscriptionGroups/{group}/subscriptions"), &[("limit", "200")]), |item| {
+            Ok((item.pointer("/attributes/productId").and_then(Value::as_str) == Some(apple_product_id))
+                .then(|| item.get("id").and_then(Value::as_str).map(str::to_string))
+                .flatten())
+        })
+    })?;
     let subscription = subscription.ok_or_else(not_found)?;
 
     let points = price_points(

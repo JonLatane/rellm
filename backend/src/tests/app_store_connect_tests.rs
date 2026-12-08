@@ -245,6 +245,24 @@ fn a_subscription_in_a_later_group_or_page_is_found_with_only_page_sizes_apple_a
 }
 
 #[test]
+fn a_subscription_found_on_an_early_page_does_not_need_the_later_pages() {
+    let api = app_found()
+        .answer("/v1/apps/app1/subscriptionGroups", json!({"data": [{"id": "group1"}]}))
+        .fail("cursor=s2", ConnectError::Unreachable)
+        .answer(
+            "/v1/subscriptionGroups/group1/subscriptions",
+            json!({
+                "data": [{"id": "sub1", "attributes": {"productId": "org.rellm.monthly"}}],
+                "links": {"next": "https://api.appstoreconnect.apple.com/v1/subscriptionGroups/group1/subscriptions?cursor=s2"},
+            }),
+        )
+        .answer("/v1/subscriptions/sub1/pricePoints", points(&[("p1", "9.99")]));
+    let set = app_store_connect::set_price(&api, "b", "org.rellm.monthly", true, 900).unwrap();
+    assert_eq!(set.price, 999);
+    assert!(!api.gets.borrow().iter().any(|url| url.contains("cursor=s2")));
+}
+
+#[test]
 fn only_urls_on_apples_own_origin_get_the_bearer_token() {
     for good in [
         "https://api.appstoreconnect.apple.com/v1/apps?limit=1",
