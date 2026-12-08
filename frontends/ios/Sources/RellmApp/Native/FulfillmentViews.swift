@@ -84,6 +84,9 @@ private struct FulfillmentThreadContent: View {
     @State private var needsRetry = false
     /// A note landed while something else held `busy`: read once that is done.
     @State private var readPending = false
+    /// The chat is on screen right now (as opposed to `opened`, which only records that it was opened once): only then is a
+    /// note read, so one that arrives after the reader has left stays unread.
+    @State private var visible = false
 
     var body: some View {
         let thread = inbox.thread(threadId, accountId: account.id, admin: admin)
@@ -121,6 +124,14 @@ private struct FulfillmentThreadContent: View {
         .background(theme.background)
         .navigationTitle(thread?.title ?? "Subscription")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            visible = true
+            Task { await readWhileOpen() }  // what came in while the chat was out of view (or before it was shown)
+        }
+        .onDisappear {
+            visible = false
+            readPending = false
+        }
         .task(id: threadId) { await open() }
     }
 
@@ -207,7 +218,7 @@ private struct FulfillmentThreadContent: View {
 
     /// For notes that arrive while the page is open. One that lands while another write holds `busy` is read when that ends.
     private func readWhileOpen() async {
-        guard opened else { return }
+        guard opened, visible else { return }
         guard !busy else {
             readPending = true
             return
@@ -232,7 +243,7 @@ private struct FulfillmentThreadContent: View {
         guard let data = session.dataSource(host: account.host, account: account.id) else { return }
         for _ in 0..<3 {
             readPending = false
-            guard let current = inbox.thread(threadId, accountId: account.id, admin: admin),
+            guard visible, let current = inbox.thread(threadId, accountId: account.id, admin: admin),
                 current.unreadCount(readerId: account.userId, asAdmin: admin) > 0
             else { return }
             do {
@@ -266,7 +277,7 @@ private struct FulfillmentThreadContent: View {
             draft = ""
             await inbox.refresh()
             // Whatever the refresh brought in (another admin's or the buyer's note) is read too.
-            if opened { await markRead() }
+            if opened, visible { await markRead() }
         } catch {
             self.error = WriteFailure.message(for: error)
             // The note was refused because the chat moved on (another admin wrote first): show it as it is now, keeping the

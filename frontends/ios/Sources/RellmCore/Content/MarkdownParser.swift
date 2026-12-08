@@ -146,32 +146,22 @@ struct MarkdownParser: Sendable {
     /// Elements whose content is all markup, so a blank line followed by plain text means the element was left open.
     private static let htmlOnlyMarkupContinues: Set<String> = ["table", "ul", "ol", "dl"]
 
-    /// Whether the `<name>` opened at `lines[start]` is closed (every `<name` open matched by a `</name`, by exact tag name) --
-    /// looking at most `htmlLookaheadLines` ahead (one still open by then counts as left open).
-    private static let htmlLookaheadLines = 300
+    /// Whether the `<name>` opened at `lines[start]` is closed, read with the real tokenizer (so a comment, a quoted attribute
+    /// or a tag split across lines counts as it would when rendered). `true` too when that can't be told within the window --
+    /// a long block is taken as closed (it keeps going), so only an element that is *seen* to run to the end of the text without
+    /// closing is "left open".
+    private static let htmlLookaheadLines = 400
+    private static let htmlLookaheadCharacters = 40_000
     private static func htmlCloses(_ lines: [String], from start: Int, name: String) -> Bool {
-        let open = "<" + name
-        let close = "</" + name
-        var depth = 0
-        func tagBoundary(_ rest: Substring, _ prefix: String) -> Bool {
-            guard let next = rest.dropFirst(prefix.count).first else { return true }
-            return next == ">" || next == "/" || next.isWhitespace
+        var tracker = HTMLDepthTracker(name: name)
+        let end = min(lines.count, start + htmlLookaheadLines)
+        var characters = 0
+        for index in start..<end {
+            tracker.add(lines[index])
+            characters += lines[index].count
+            if tracker.isBalanced || characters > htmlLookaheadCharacters { return true }
         }
-        for line in lines[start..<min(lines.count, start + htmlLookaheadLines)] {
-            let lower = line.lowercased()
-            var from = lower.startIndex
-            while let lt = lower[from...].firstIndex(of: "<") {
-                let rest = lower[lt...]
-                if rest.hasPrefix(close), tagBoundary(rest, close) {
-                    depth -= 1
-                    if depth <= 0 { return true }
-                } else if rest.hasPrefix(open), tagBoundary(rest, open) {
-                    depth += 1
-                }
-                from = lower.index(after: lt)
-            }
-        }
-        return false
+        return end < lines.count
     }
 
     private static func nextNonBlankStartsTag(_ lines: [String], after index: Int) -> Bool {
@@ -204,22 +194,11 @@ struct MarkdownParser: Sendable {
         let hasLaterClose = !Self.htmlOnlyMarkupContinues.contains(name) || Self.htmlCloses(lines, from: start, name: name)
         // How many `<name>` are open so far, kept as lines are added (re-reading everything collected at each line would make a
         // long block quadratic).
-        var depth = 0
-        func add(_ line: String) {
-            collected.append(line)
-            guard spansBlanks else { return }
-            for token in HTMLContentParser.tokenize(line) {
-                switch token {
-                case .open(let tag, _, let selfClosing) where tag == name && !selfClosing: depth += 1
-                case .close(let tag) where tag == name: depth -= 1
-                default: break
-                }
-            }
-        }
+        var tracker = HTMLDepthTracker(name: name)
         while index < lines.count {
             let line = lines[index]
             if line.trimmingCharacters(in: .whitespaces).isEmpty {
-                if !spansBlanks || depth <= 0 { break }
+                if !spansBlanks || tracker.isBalanced { break }
                 // A table or list that was never closed ends where its markup does: prose after a blank line is not part of it.
                 if !hasLaterClose, !Self.nextNonBlankStartsTag(lines, after: index) { break }
                 // Keep going through blank lines only while the element is still open.
@@ -227,9 +206,10 @@ struct MarkdownParser: Sendable {
                 index += 1
                 continue
             }
-            add(line)
+            collected.append(line)
+            if spansBlanks { tracker.add(line) }
             index += 1
-            if spansBlanks, depth <= 0 { break }
+            if spansBlanks, tracker.isBalanced { break }
         }
         let html = collected.joined(separator: "\n")
         return (HTMLContentParser(emoji: emoji, base: base).parse(html), index)
@@ -676,6 +656,19 @@ struct MarkdownParser: Sendable {
             }
         }
 
+        private static let commentOpen = Array("<!--")
+
+        /// The index after the `-->` ending a comment whose text starts at `from`, if it ends within a bounded stretch.
+        private static func commentEnd(_ chars: [Character], from: Int) -> Int? {
+            let limit = min(chars.count - 2, from + 20_000)
+            var j = from
+            while j < limit {
+                if chars[j] == "-", chars[j + 1] == "-", chars[j + 2] == ">" { return j + 3 }
+                j += 1
+            }
+            return nil
+        }
+
         /// The `</name>` closing the element whose content starts at `from`, honoring nested elements of the same name. Every
         /// character visited -- including the ones a failed tag scan looked at -- is charged to `budget`; when it runs out the
         /// search gives up (nil), so malformed markup can't make the work grow with the square of the text.
@@ -683,6 +676,17 @@ struct MarkdownParser: Sendable {
             var depth = 1
             var i = from
             while i < chars.count, budget > 0 {
+                if chars[i] == "<", chars[i...].starts(with: Self.commentOpen) {
+                    // A comment is stepped over whole: a `</b>` inside it isn't a close. Unterminated, its `<` is just text.
+                    if let close = Self.commentEnd(chars, from: i + 4) {
+                        budget -= close - i
+                        i = close
+                    } else {
+                        budget -= 1
+                        i += 1
+                    }
+                    continue
+                }
                 if chars[i] == "<", i + 1 < chars.count {
                     let end = HTMLContentParser.tagEnd(chars, from: i + 1)
                     budget -= (end ?? min(chars.count, i + 1 + HTMLContentParser.maxTagLength)) - i
@@ -817,6 +821,47 @@ struct MarkdownParser: Sendable {
             }
             guard k < chars.count, chars[k] == ")" else { return nil }
             return Link(text: text, url: destination, end: k + 1)
+        }
+    }
+}
+
+
+/// How many `<name>` elements are open, as lines of an HTML block are added one at a time. Tags are read by the tokenizer, so
+/// comments and quoted attributes don't count; a tag or comment still unfinished at the end of a line is held back and read
+/// with the next one, which keeps the work linear in the text.
+struct HTMLDepthTracker {
+    let name: String
+    private(set) var depth = 0
+    private var pending = ""
+
+    init(name: String) { self.name = name }
+
+    /// Every opened element is closed and nothing is half-read.
+    var isBalanced: Bool { depth <= 0 && pending.isEmpty }
+
+    mutating func add(_ line: String) {
+        var text = pending.isEmpty ? line : pending + "\n" + line
+        pending = ""
+        var cut: String.Index?
+        if let comment = text.range(of: "<!--", options: .backwards),
+            text.range(of: "-->", range: comment.upperBound..<text.endIndex) == nil
+        {
+            cut = comment.lowerBound
+        } else if let lt = text.lastIndex(of: "<"), !text[lt...].contains(">") {
+            cut = lt
+        }
+        if let cut {
+            let held = text[cut...]
+            // Something this long without an end is text, not a tag or comment worth waiting for.
+            if held.count <= HTMLContentParser.maxTagLength * 4 { pending = String(held) }
+            text = String(text[..<cut])
+        }
+        for token in HTMLContentParser.tokenize(text) {
+            switch token {
+            case .open(let tag, _, let selfClosing) where tag == name && !selfClosing: depth += 1
+            case .close(let tag) where tag == name: depth -= 1
+            default: break
+            }
         }
     }
 }

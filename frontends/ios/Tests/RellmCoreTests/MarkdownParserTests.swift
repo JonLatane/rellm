@@ -224,6 +224,40 @@ final class MarkdownParserTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(started), 10)
     }
 
+    func testATableWhoseOpeningTagSpansLinesIsStillATable() {
+        guard case .table(let rows)? = parse("<table\n  class=\"merch\">\n<tr><td>a</td><td>b</td></tr>\n</table>").first else {
+            return XCTFail("expected a table")
+        }
+        XCTAssertEqual(rows.first?.count, 2)
+    }
+
+    func testACommentWithAFakeCloseDoesNotChangeWhereBlocksEnd() {
+        // Unclosed, and the only `</table>` is inside a comment: the prose after the blank line is still recovered.
+        let blocks = parse("<table>\n<tr><td>a</td></tr>\n<!-- </table> -->\n\nprose after")
+        XCTAssertTrue(blocks.contains { $0.plainText == "prose after" }, "got \(blocks)")
+        // A comment spanning lines with a fake close inside a *closed* table keeps the table together.
+        let closed = parse("<table>\n<tr><td>a\n\n<!--\n</table>\n-->\nmore</td></tr>\n</table>\n\nafter")
+        guard case .table = closed.first else { return XCTFail("expected a table, got \(closed)") }
+        XCTAssertEqual(closed.count, 2)
+    }
+
+    func testAFakeCloseInsideACommentDoesNotEndBold() {
+        guard case .paragraph(let inlines)? = parse("<b>bold <!-- </b> --> still bold</b> plain").first else { return XCTFail("expected a paragraph") }
+        let stillBold = inlines.contains { inline in
+            if case .text(let text, let style) = inline, text.contains("still bold") { return style.contains(.bold) }
+            return false
+        }
+        XCTAssertTrue(stillBold)
+    }
+
+    func testALongTableCellSpanningTheLookaheadWindowKeepsItsText() {
+        let filler = (0..<500).map { "<tr><td>row \($0)</td></tr>" }.joined(separator: "\n")
+        let blocks = parse("<table>\n<tr><td>first\n\nsecond paragraph of the cell</td></tr>\n\(filler)\n</table>")
+        guard case .table(let rows)? = blocks.first else { return XCTFail("expected a table") }
+        XCTAssertEqual(blocks.count, 1)
+        XCTAssertTrue(RichInline.plainText(rows[0][0].content).contains("second paragraph"))
+    }
+
     func testMalformedMarkupDoesNotScanQuadratically() {
         // Neither of these may take more than a moment: `<` with no `>` anywhere, and open tags with no close.
         for (label, text) in [
