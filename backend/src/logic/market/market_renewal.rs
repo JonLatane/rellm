@@ -41,7 +41,11 @@ pub fn renew_subscriptions_of_type(
                 subscription.id,
                 subscription.buyer_id
             );
-            end_subscription(&subscription, conn);
+            if let Some(original) = &subscription.apple_original_transaction_id
+                && let Err(e) = super::apple_purchases::end_lapsed_apple_subscription(original, SystemTime::now(), conn)
+            {
+                log::error!("Failed to end App Store subscription {}: {:?}", subscription.id, crate::logic::log_redaction::safe_error(&e));
+            }
         }
     }
     if due.is_empty() {

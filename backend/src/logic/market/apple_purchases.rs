@@ -51,7 +51,7 @@ pub fn apple_price(amount: u32) -> u32 {
 /// A subscription Apple bills whose renewal date passed this long ago with no renewal told to the server (by the app or by
 /// Apple's notification) is taken as lapsed. Apple retries a failed charge for up to 60 days, but its notifications -- and the
 /// renewal itself -- have long since arrived by then in the ordinary case; this only covers a missed delivery.
-const APPLE_RENEWAL_GRACE: Duration = Duration::from_secs(3 * 24 * 60 * 60);
+const APPLE_RENEWAL_GRACE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 /// The configured `AppleConfig`, when the App Store can be used (`apple_enabled` with a bundle identifier).
 pub fn usable_server_apple_config(conn: &mut PgPooledConnection) -> Option<AppleConfig> {
@@ -296,8 +296,9 @@ fn record_first_purchase(
     let intent = models::get_apple_intent(token, conn)?
         .ok_or_else(|| Status::new(Code::NotFound, "apple_purchase_unknown"))?;
     check_buyer(expected_buyer, intent.buyer_id)?;
-    // Apple revoked this purchase before anything redeemed it: its original receipt is still validly signed, but must not fulfill it.
-    if intent.revoked_original_transaction_id.as_deref() == Some(transaction.original_transaction_id.as_str()) {
+    // Apple revoked this very transaction before anything redeemed it: its receipt is still validly signed, but must not fulfill the
+    // purchase. (Another, still-paid period of the same subscription is fine.)
+    if intent.revoked_transaction_id.as_deref() == Some(transaction.transaction_id.as_str()) {
         return Err(Status::new(Code::FailedPrecondition, "apple_transaction_revoked"));
     }
     let product = product_for(transaction, intent.product_id, Some(&intent.apple_product_id), conn)?;
@@ -474,7 +475,10 @@ fn record_renewal(
         // Canceling freed the product's slot; coming back takes one again.
         models::increment_market_product_sold_count(subscription.product_id, conn);
     }
-    if still_paid_for {
+    // The entitlement is (re)granted only when this transaction extended the paid-for period or brought the subscription back: an
+    // older receipt arriving late must not reset what the current period's grant has already used.
+    let revived = still_paid_for && subscription.canceled_at.is_some();
+    if still_paid_for && (new_end != current_end || revived) {
         fulfill_purchase(purchase_type, subscription.buyer_id, &details, conn)?;
     }
     Ok(subscription.id)
@@ -494,8 +498,9 @@ fn concerns_current_period(notice_period_end: Option<SystemTime>, subscription: 
 /// subscription now (the termination job then takes the entitlement back). Idempotent. Returns the subscription's id.
 ///
 /// `expected_buyer` is the account redeeming the receipt (`None` for Apple's own notification): someone else's revoked receipt
-/// changes nothing. A revocation that arrives before the purchase was ever redeemed is remembered on its attempt, so the original
-/// receipt can't fulfill it afterwards -- from the notification only (a redeeming app has nothing to remember it with).
+/// changes nothing. A revocation that arrives before the purchase was ever redeemed is remembered on its attempt, so that
+/// transaction's receipt can't fulfill it afterwards (`REFUND_REVERSED` forgets it again) -- from the notification only (a
+/// redeeming app has nothing to remember it with).
 fn apply_refund(
     transaction: &AppleTransaction,
     expected_buyer: Option<i64>,
@@ -516,7 +521,7 @@ fn apply_refund(
             return Err(Status::new(Code::FailedPrecondition, "apple_transaction_revoked"));
         }
         diesel::update(apple_purchase_intents::table.filter(apple_purchase_intents::token.eq(&intent.token)))
-            .set(apple_purchase_intents::revoked_original_transaction_id.eq(&transaction.original_transaction_id))
+            .set(apple_purchase_intents::revoked_transaction_id.eq(&transaction.transaction_id))
             .execute(conn)
             .map_err(|e| {
                 log::error!("Failed to record early revocation: {:?}", crate::logic::log_redaction::safe_error(&e));
@@ -612,6 +617,7 @@ pub fn apply_change(
     app_account_token: Option<&str>,
     change: SubscriptionChange,
     expires_at: Option<SystemTime>,
+    signed_at: Option<SystemTime>,
     now: SystemTime,
     conn: &mut PgPooledConnection,
 ) -> Result<(), Status> {
@@ -625,12 +631,21 @@ pub fn apply_change(
                 SubscriptionChange::Expired => None,
             } && let Some(token) = app_account_token
             {
+                // Notices can arrive out of order: the one Apple signed last wins.
                 diesel::update(
                     apple_purchase_intents::table
                         .filter(apple_purchase_intents::token.eq(token.to_ascii_lowercase()))
-                        .filter(apple_purchase_intents::subscription_id.is_null()),
+                        .filter(apple_purchase_intents::subscription_id.is_null())
+                        .filter(
+                            apple_purchase_intents::auto_renew_signed_at
+                                .is_null()
+                                .or(apple_purchase_intents::auto_renew_signed_at.le(signed_at.unwrap_or(now))),
+                        ),
                 )
-                .set(apple_purchase_intents::auto_renew_off.eq(off))
+                .set((
+                    apple_purchase_intents::auto_renew_off.eq(off),
+                    apple_purchase_intents::auto_renew_signed_at.eq(signed_at.unwrap_or(now)),
+                ))
                 .execute(conn)
                 .map_err(|e| {
                     log::error!("Failed to record renewal setting: {:?}", crate::logic::log_redaction::safe_error(&e));
@@ -658,6 +673,25 @@ pub fn apply_change(
             }
         }
         Ok(())
+    })
+}
+
+/// Ends an Apple-billed subscription the renewal job found overdue -- under the same lock redemptions take, re-reading it first, so
+/// a renewal that was redeemed after the job listed it isn't canceled. Returns whether it was ended.
+pub fn end_lapsed_apple_subscription(
+    original_transaction_id: &str,
+    now: SystemTime,
+    conn: &mut PgPooledConnection,
+) -> Result<bool, Status> {
+    locked(original_transaction_id, conn, |conn| {
+        let Some(subscription) = models::get_market_subscription_by_apple_original_transaction_id(original_transaction_id, conn)? else {
+            return Ok(false);
+        };
+        if subscription.canceled_at.is_some() || !apple_subscription_lapsed(&subscription, now) {
+            return Ok(false);
+        }
+        models::cancel_market_subscription_and_release_slot(subscription.id, subscription.product_id, conn)?;
+        Ok(true)
     })
 }
 
@@ -694,24 +728,31 @@ pub fn handle_notification(
     log::info!("App Store notification {} {} for transaction {}", notification_type, subtype, transaction.transaction_id);
 
     let token = transaction.app_account_token.as_deref();
+    let signed_at = payload
+        .get("signedDate")
+        .and_then(Value::as_i64)
+        .and_then(|ms| u64::try_from(ms).ok())
+        .map(|ms| SystemTime::UNIX_EPOCH + Duration::from_millis(ms));
     let outcome = match (notification_type, subtype) {
         ("SUBSCRIBED" | "DID_RENEW" | "ONE_TIME_CHARGE" | "OFFER_REDEEMED", _) => {
             process_transaction(&transaction, None, now, conn).map(|_| ())
         }
         ("DID_CHANGE_RENEWAL_STATUS", "AUTO_RENEW_DISABLED") => {
-            apply_change(&transaction.original_transaction_id, token, SubscriptionChange::AutoRenewOff, None, now, conn)
+            apply_change(&transaction.original_transaction_id, token, SubscriptionChange::AutoRenewOff, None, signed_at, now, conn)
         }
         ("DID_CHANGE_RENEWAL_STATUS", "AUTO_RENEW_ENABLED") => {
-            apply_change(&transaction.original_transaction_id, token, SubscriptionChange::AutoRenewOn, None, now, conn)
+            apply_change(&transaction.original_transaction_id, token, SubscriptionChange::AutoRenewOn, None, signed_at, now, conn)
         }
         ("EXPIRED" | "GRACE_PERIOD_EXPIRED", _) => apply_change(
             &transaction.original_transaction_id,
             token,
             SubscriptionChange::Expired,
             transaction.expires_at,
+            signed_at,
             now,
             conn,
         ),
+        ("REFUND_REVERSED", _) => clear_early_revocation(&transaction, conn),
         ("REFUND" | "REVOKE", _) => {
             let revoked = AppleTransaction { revoked_at: transaction.revoked_at.or(Some(now)), ..transaction.clone() };
             process_transaction(&revoked, None, now, conn).map(|_| ())
@@ -723,4 +764,24 @@ pub fn handle_notification(
         Err(e) if e.code() == Code::NotFound && e.message() == "apple_purchase_unknown" => Ok(()),
         other => other,
     }
+}
+
+/// Apple reversed a refund: if it had been remembered on a still-unredeemed attempt, that transaction may fulfill it after all.
+fn clear_early_revocation(transaction: &AppleTransaction, conn: &mut PgPooledConnection) -> Result<(), Status> {
+    let Some(token) = transaction.app_account_token.as_deref() else {
+        return Ok(());
+    };
+    diesel::update(
+        apple_purchase_intents::table
+            .filter(apple_purchase_intents::token.eq(token.to_ascii_lowercase()))
+            .filter(apple_purchase_intents::subscription_id.is_null())
+            .filter(apple_purchase_intents::revoked_transaction_id.eq(&transaction.transaction_id)),
+    )
+    .set(apple_purchase_intents::revoked_transaction_id.eq(None::<String>))
+    .execute(conn)
+    .map(|_| ())
+    .map_err(|e| {
+        log::error!("Failed to clear early revocation: {:?}", crate::logic::log_redaction::safe_error(&e));
+        Status::new(Code::Internal, "db_error")
+    })
 }

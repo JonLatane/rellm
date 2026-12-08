@@ -412,6 +412,13 @@ final class MarketAndAccountDetailsTests: XCTestCase {
         ledger.record(token: "new", host: "rellm.org", accountId: "a1", now: now)
         XCTAssertNil(ledger.entry(forToken: "old"), "stale entries are pruned")
         XCTAssertNotNil(ledger.entry(forToken: "new"))
+        // A redeemed purchase is the route its (maybe yearly) renewals take: it outlives the lifetime of an abandoned attempt.
+        ledger.record(token: "annual", host: "rellm.org", accountId: "a1", redeemed: true, now: now.addingTimeInterval(-ApplePurchaseLedger.lifetime * 4))
+        ledger.prune(now: now)
+        XCTAssertEqual(ledger.destination(forToken: "annual")?.host, "rellm.org")
+        // Entries saved before `redeemed` existed still load.
+        let legacy = #"{"entries":{"x":{"host":"rellm.org","accountId":"a1","startedAt":0}}}"#.data(using: .utf8)!
+        XCTAssertEqual((try? JSONDecoder().decode(ApplePurchaseLedger.self, from: legacy))?.entry(forToken: "x")?.redeemed, false)
         // It survives a relaunch.
         let decoded = try? JSONDecoder().decode(ApplePurchaseLedger.self, from: JSONEncoder().encode(ledger))
         XCTAssertEqual(decoded, ledger)

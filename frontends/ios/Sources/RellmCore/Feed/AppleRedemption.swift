@@ -49,18 +49,38 @@ struct ApplePurchaseLedger: Codable, Equatable, Sendable {
         var host: String
         var accountId: String
         var startedAt: Date
+        /// A server has taken a transaction of this purchase: the entry stays so that renewals (which can be a year apart) still
+        /// find their server, and is only dropped if that server says it won't take one.
+        var redeemed: Bool
+
+        init(host: String, accountId: String, startedAt: Date, redeemed: Bool = false) {
+            self.host = host
+            self.accountId = accountId
+            self.startedAt = startedAt
+            self.redeemed = redeemed
+        }
+
+        init(from decoder: any Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            host = try values.decode(String.self, forKey: .host)
+            accountId = try values.decode(String.self, forKey: .accountId)
+            startedAt = try values.decode(Date.self, forKey: .startedAt)
+            // Entries saved before this field existed were all written at a purchase's start or a redemption: keep them for the
+            // full lifetime either way.
+            redeemed = try values.decodeIfPresent(Bool.self, forKey: .redeemed) ?? false
+        }
     }
 
     private(set) var entries: [String: Entry] = [:]
 
-    /// Entries older than this are dropped: a purchase that was never completed leaves no trace for long. (The server keeps
+    /// A purchase that was never completed is forgotten after this long. (The server keeps
     /// an unredeemed purchase open for as long.)
     static let lifetime: TimeInterval = 60 * 24 * 3600
 
     private static func key(_ token: String) -> String { token.lowercased() }
 
-    mutating func record(token: String, host: String, accountId: String, now: Date = Date()) {
-        entries[Self.key(token)] = Entry(host: host, accountId: accountId, startedAt: now)
+    mutating func record(token: String, host: String, accountId: String, redeemed: Bool = false, now: Date = Date()) {
+        entries[Self.key(token)] = Entry(host: host, accountId: accountId, startedAt: now, redeemed: redeemed)
         prune(now: now)
     }
 
@@ -69,7 +89,8 @@ struct ApplePurchaseLedger: Codable, Equatable, Sendable {
     mutating func remove(token: String) { entries[Self.key(token)] = nil }
 
     mutating func prune(now: Date = Date()) {
-        entries = entries.filter { now.timeIntervalSince($0.value.startedAt) < Self.lifetime }
+        // Only purchases nobody has completed expire: a redeemed one is the route its renewals take, however far apart they are.
+        entries = entries.filter { $0.value.redeemed || now.timeIntervalSince($0.value.startedAt) < Self.lifetime }
     }
 
     /// Where to hand a transaction carrying `token`: the server and account the purchase was started on, or nowhere.

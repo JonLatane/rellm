@@ -192,6 +192,8 @@ final class MarketModel: ObservableObject {
                 message = "Thank you! Your purchase is active."
             case .paidServerPending:
                 message = "Your purchase went through with the App Store. It will show up here as soon as the server can be reached."
+            case .paidServerRejected:
+                message = "The App Store charged you, but the server couldn't apply this purchase. Ask Apple for a refund (reportaproblem.apple.com) or contact the server's admin."
             case .cancelled:
                 break
             case .pending:

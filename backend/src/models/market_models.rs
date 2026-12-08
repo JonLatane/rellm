@@ -684,10 +684,13 @@ pub struct AppleIntent {
     pub created_at: SystemTime,
     /// The App Store product the attempt was made for (what the catalog said then, whatever it says now).
     pub apple_product_id: String,
-    /// Apple revoked/refunded this purchase before anything redeemed it: its original receipt must never fulfill it.
-    pub revoked_original_transaction_id: Option<String>,
+    /// The transaction Apple revoked/refunded before anything redeemed it: that receipt must never fulfill the purchase (another,
+    /// still-paid period of the same subscription can).
+    pub revoked_transaction_id: Option<String>,
     /// The buyer turned auto-renew off before the first transaction was redeemed.
     pub auto_renew_off: bool,
+    /// When Apple signed the notice `auto_renew_off` came from: an older notice arriving late never overrides a newer one.
+    pub auto_renew_signed_at: Option<SystemTime>,
 }
 
 /// Open attempts older than this are forgotten. Long, because a deferred purchase (Ask to Buy) or an app that was offline
@@ -731,10 +734,12 @@ pub fn insert_apple_intent(
 
 /// How many attempts for `product_id` are still open and recent enough to be holding a slot: not yet redeemed, begun within
 /// `APPLE_INTENT_HOLDS_SLOT_FOR`. Counted against a limited product's remaining stock when a new attempt starts, so that
-/// several buyers can't all start paying for the last slot.
-pub fn count_open_apple_intents(product_id: i64, conn: &mut PgConnection) -> Result<i64, Status> {
+/// several buyers can't all start paying for the last slot. `except_buyer_id`'s own earlier attempts don't count: someone who
+/// closed the App Store sheet and tries again isn't competing with themself.
+pub fn count_open_apple_intents(product_id: i64, except_buyer_id: i64, conn: &mut PgConnection) -> Result<i64, Status> {
     apple_purchase_intents::table
         .filter(apple_purchase_intents::product_id.eq(product_id))
+        .filter(apple_purchase_intents::buyer_id.ne(except_buyer_id))
         .filter(apple_purchase_intents::subscription_id.is_null())
         .filter(apple_purchase_intents::created_at.gt(SystemTime::now() - APPLE_INTENT_HOLDS_SLOT_FOR))
         .count()

@@ -19,6 +19,9 @@ final class AppStorePurchases {
         case purchased
         /// Paid, but the server couldn't be reached: the transaction is kept and given to it again later, automatically.
         case paidServerPending
+        /// Paid, but the server looked at the transaction and won't take it (expired, wrong environment, a changed product):
+        /// retrying changes nothing, so the reader is told to ask Apple for a refund.
+        case paidServerRejected
         case cancelled
         /// Waiting for someone else's approval (Ask to Buy, Strong Customer Authentication).
         case pending
@@ -65,7 +68,11 @@ final class AppStorePurchases {
             save()
             switch try await product.purchase(options: [.appAccountToken(token)]) {
             case .success(let verification):
-                return await redeem(verification) ? .purchased : .paidServerPending
+                switch await redeem(verification) {
+                case .redeemed: return .purchased
+                case .rejected: return .paidServerRejected
+                case .retryLater: return .paidServerPending
+                }
             case .userCancelled:
                 return .cancelled
             case .pending:
@@ -78,29 +85,43 @@ final class AppStorePurchases {
         }
     }
 
-    /// Gives a transaction to the server it belongs to. Returns whether a server took it (the transaction is then finished,
-    /// so StoreKit stops delivering it); on any other answer it stays unfinished and comes back at the next launch.
+    private enum Redemption {
+        case redeemed
+        /// The server won't take it, now or ever.
+        case rejected
+        /// No server to give it to yet, or it couldn't answer: kept, and tried again at the next launch.
+        case retryLater
+    }
+
+    /// Gives a transaction to the server it belongs to. A transaction a server took is finished, so StoreKit stops delivering
+    /// it; on any other answer it stays unfinished (a rejected one is forgotten here, so it isn't offered again).
     @discardableResult
-    private func redeem(_ result: VerificationResult<StoreKit.Transaction>) async -> Bool {
+    private func redeem(_ result: VerificationResult<StoreKit.Transaction>) async -> Redemption {
         // Apple's own check of the signature on this device; the server repeats it against Apple's root certificate.
-        guard case .verified(let transaction) = result, let uuid = transaction.appAccountToken, let session else { return false }
+        guard case .verified(let transaction) = result, let uuid = transaction.appAccountToken, let session else { return .retryLater }
         let token = uuid.uuidString.lowercased()
         // Only the server that started the purchase gets the receipt (it names the buyer's Apple account); a transaction
         // this device has no record of stays unfinished and is never sent anywhere.
         guard let candidate = ledger.destination(forToken: token),
-              let data = session.dataSource(host: candidate.host, account: candidate.accountId) else { return false }
+              let data = session.dataSource(host: candidate.host, account: candidate.accountId) else { return .retryLater }
         do {
             _ = try await data.redeemAppleTransaction(signedTransaction: result.jwsRepresentation)
         } catch {
-            // Rejected, or a server that couldn't answer: it stays unredeemed and is delivered again at the next launch.
-            return false
+            if AppleRedemptionFailure(error) == .rejected {
+                // It stays unfinished (the buyer can still ask Apple for a refund) but is never sent again.
+                ledger.remove(token: token)
+                save()
+                return .rejected
+            }
+            // A server that couldn't answer, or doesn't know it yet: delivered again at the next launch.
+            return .retryLater
         }
         // Renewals carry the same token: remembering it again keeps them pointed at this server.
-        ledger.record(token: token, host: candidate.host, accountId: candidate.accountId)
+        ledger.record(token: token, host: candidate.host, accountId: candidate.accountId, redeemed: true)
         save()
         await transaction.finish()
         session.marketChanged()
-        return true
+        return .redeemed
     }
 
     private func save() {

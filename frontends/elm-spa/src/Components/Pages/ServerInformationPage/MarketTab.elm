@@ -136,6 +136,10 @@ type alias AppleConfigEdit =
     { enabled : Bool
     , bundleId : String
     , allowSandbox : Bool
+
+    -- What the form was opened with: a save changes only what the admin changed, so one saved from a stale form can't write
+    -- back another admin's newer choice of a field it never touched (sandbox purchases back on, say).
+    , opened : { enabled : Bool, bundleId : String, allowSandbox : Bool }
     , status : AccountsPanel.FormStatus
     }
 
@@ -299,13 +303,21 @@ update shared targetHost msg model =
                 appleConfig : Maybe AppleConfig
                 appleConfig =
                     adminMarketSettings model |> Maybe.andThen .appleConfig
+
+                opened : { enabled : Bool, bundleId : String, allowSandbox : Bool }
+                opened =
+                    { enabled = appleConfig |> Maybe.map .appleEnabled |> Maybe.withDefault False
+                    , bundleId = appleConfig |> Maybe.map .appleBundleId |> Maybe.withDefault ""
+                    , allowSandbox = appleConfig |> Maybe.map .appleAllowSandbox |> Maybe.withDefault False
+                    }
             in
             ( { model
                 | appleConfigEdit =
                     Just
-                        { enabled = appleConfig |> Maybe.map .appleEnabled |> Maybe.withDefault False
-                        , bundleId = appleConfig |> Maybe.map .appleBundleId |> Maybe.withDefault ""
-                        , allowSandbox = appleConfig |> Maybe.map .appleAllowSandbox |> Maybe.withDefault False
+                        { enabled = opened.enabled
+                        , bundleId = opened.bundleId
+                        , allowSandbox = opened.allowSandbox
+                        , opened = opened
                         , status = AccountsPanel.Idle
                         }
               }
@@ -428,7 +440,8 @@ applyMarketSettings edit config =
     { config | marketSettings = Just { existing | enabled = edit.enabled } }
 
 
-{-| Replaces `marketSettings.appleConfig`, keeping the rest of `marketSettings` (`Market Enabled`) as stored.
+{-| Applies the fields the admin changed to the `marketSettings.appleConfig` the server has *now* (fetched just before the save),
+keeping everything else -- the rest of `marketSettings` (`Market Enabled`) and the Apple settings the form left alone -- as stored.
 -}
 applyAppleConfig : AppleConfigEdit -> ServerConfiguration -> ServerConfiguration
 applyAppleConfig edit config =
@@ -436,6 +449,18 @@ applyAppleConfig edit config =
         existing : MarketSettings
         existing =
             Maybe.withDefault defaultMarketSettings config.marketSettings
+
+        current : AppleConfig
+        current =
+            Maybe.withDefault defaultAppleConfig existing.appleConfig
+
+        changed : a -> a -> a -> a
+        changed opened shown stored =
+            if shown /= opened then
+                shown
+
+            else
+                stored
     in
     { config
         | marketSettings =
@@ -443,10 +468,10 @@ applyAppleConfig edit config =
                 { existing
                     | appleConfig =
                         Just
-                            { defaultAppleConfig
-                                | appleEnabled = edit.enabled
-                                , appleBundleId = String.trim edit.bundleId
-                                , appleAllowSandbox = edit.allowSandbox
+                            { current
+                                | appleEnabled = changed edit.opened.enabled edit.enabled current.appleEnabled
+                                , appleBundleId = changed edit.opened.bundleId (String.trim edit.bundleId) current.appleBundleId
+                                , appleAllowSandbox = changed edit.opened.allowSandbox edit.allowSandbox current.appleAllowSandbox
                             }
                 }
     }

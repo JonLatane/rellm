@@ -202,7 +202,7 @@ fn start_apple_purchase(
     // A limited product's slot is only consumed once the transaction is redeemed, so attempts that are still open count against
     // it here: otherwise any number of buyers could start paying for the last one, and Apple would charge every one of them.
     if product.available_count > 0
-        && i64::from(product.sold_count) + models::count_open_apple_intents(product.id, conn)? >= i64::from(product.available_count)
+        && i64::from(product.sold_count) + models::count_open_apple_intents(product.id, current_user.id, conn)? >= i64::from(product.available_count)
     {
         return Err(Status::new(Code::FailedPrecondition, "product_sold_out"));
     }

@@ -519,7 +519,12 @@ fn backdate_end(conn: &mut crate::db_connection::PgPooledConnection, id: &str) {
 }
 
 fn notification(kind: &str, subtype: &str, transaction: Option<&Value>) -> String {
+    notification_signed_at(kind, subtype, transaction, millis(SystemTime::now()))
+}
+
+fn notification_signed_at(kind: &str, subtype: &str, transaction: Option<&Value>, signed_ms: i64) -> String {
     let mut payload = json!({
+        "signedDate": signed_ms,
         "notificationType": kind,
         "subtype": subtype,
         "notificationUUID": uuid::Uuid::new_v4().to_string(),
@@ -856,6 +861,8 @@ fn open_purchase_attempts_hold_the_slots_of_a_limited_product() {
         )
         .unwrap_err();
         assert_eq!(err.message(), "product_sold_out", "the last slot is spoken for while its buyer is paying");
+        // The buyer who closed the App Store sheet and tries again isn't competing with themself.
+        start(conn, &first, &product);
         Ok(())
     });
 }
@@ -885,8 +892,8 @@ fn the_renewal_job_never_charges_apple_subscriptions_and_ends_ones_whose_renewal
         let overdue = create_user(conn, "apple_job_overdue");
         let (_p1, _a1, just_due) = subscribe_to(conn, &recent, "9400", in_days(30), "org.rellm.test.one");
         let (_p2, _a2, long_overdue) = subscribe_to(conn, &overdue, "9401", in_days(30), "org.rellm.test.two");
-        // Make both due: one an hour ago (Apple will likely tell us shortly), one a week ago (it never did).
-        for (id, ago) in [(&just_due.id, 3600), (&long_overdue.id, 7 * 24 * 3600)] {
+        // Make both due: one an hour ago (Apple will likely tell us shortly), one 45 days ago, well past the longest billing grace period Apple offers (it never did).
+        for (id, ago) in [(&just_due.id, 3600), (&long_overdue.id, 45 * 24 * 3600)] {
             diesel::update(market_subscriptions::table.filter(market_subscriptions::id.eq(row(conn, id).id)))
                 .set(market_subscriptions::renews_at.eq(SystemTime::now() - Duration::from_secs(ago)))
                 .execute(conn)
@@ -926,4 +933,83 @@ fn settings_and_payment_methods_stored_before_the_app_store_still_read() {
     // And the App Store's own marker reads back.
     let apple = crate::marshaling::method_json_to_market_payment_method(&Some(crate::marshaling::app_store_method_json())).unwrap();
     assert!(apple.via_app_store);
+}
+
+
+// --- review follow-ups: per-transaction revocation, ordering of renewal-setting notices, late receipts ----------
+
+#[test]
+fn an_early_refund_blocks_only_the_refunded_transaction_and_reversing_it_unblocks_it() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "apple_early_refund_scope");
+        let product = a_product(conn, Some("org.rellm.test.storage"), PurchasePeriod::Monthly);
+        let attempt = start(conn, &buyer, &product);
+        let token = attempt.app_account_token.clone();
+        let mut refunded = transaction_payload("9800", "9800", "org.rellm.test.storage", &token, Some(in_days(30)));
+        refunded["revocationDate"] = json!(millis(SystemTime::now()));
+        deliver(conn, &notification("REFUND", "", Some(&refunded)))?;
+
+        // An older period was refunded; a different, still-paid period of the same subscription redeems fine.
+        let renewal = transaction_payload("9801", "9800", "org.rellm.test.storage", &token, Some(in_days(30)));
+        let subscription = redeem(conn, &buyer, &renewal)?;
+        assert!(row(conn, &subscription.id).canceled_at.is_none());
+        Ok(())
+    });
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "apple_refund_reversed");
+        let product = a_product(conn, Some("org.rellm.test.storage"), PurchasePeriod::Monthly);
+        let attempt = start(conn, &buyer, &product);
+        let token = attempt.app_account_token.clone();
+        let paid = transaction_payload("9810", "9810", "org.rellm.test.storage", &token, Some(in_days(30)));
+        let mut refunded = paid.clone();
+        refunded["revocationDate"] = json!(millis(SystemTime::now()));
+        deliver(conn, &notification("REFUND", "", Some(&refunded)))?;
+        assert_eq!(redeem(conn, &buyer, &paid).unwrap_err().message(), "apple_transaction_revoked");
+        // Apple reverses the refund: the same receipt is good again.
+        deliver(conn, &notification("REFUND_REVERSED", "", Some(&paid)))?;
+        redeem(conn, &buyer, &paid)?;
+        Ok(())
+    });
+}
+
+#[test]
+fn the_renewal_setting_signed_last_wins_whatever_order_notices_arrive_in() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "apple_notice_order");
+        let product = a_product(conn, Some("org.rellm.test.storage"), PurchasePeriod::Monthly);
+        let attempt = start(conn, &buyer, &product);
+        let first = transaction_payload("9900", "9900", "org.rellm.test.storage", &attempt.app_account_token, Some(in_days(30)));
+        let now = millis(SystemTime::now());
+        // Turned off at `now - 2000`, back on at `now - 1000`; the "off" notice is the one that arrives late.
+        deliver(conn, &notification_signed_at("DID_CHANGE_RENEWAL_STATUS", "AUTO_RENEW_ENABLED", Some(&first), now - 1000))?;
+        deliver(conn, &notification_signed_at("DID_CHANGE_RENEWAL_STATUS", "AUTO_RENEW_DISABLED", Some(&first), now - 2000))?;
+        let subscription = redeem(conn, &buyer, &first)?;
+        assert!(row(conn, &subscription.id).canceled_at.is_none(), "the later \"on\" stands");
+        Ok(())
+    });
+}
+
+#[test]
+fn an_older_receipt_arriving_late_does_not_reapply_the_entitlement() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "apple_late_receipt");
+        let (_product, attempt, _subscription) = subscribe(conn, &buyer, "9950", in_days(60));
+        // Something (a usage reduction, an admin) changed the buyer's grant after it was applied.
+        diesel::update(crate::schema::users::table.filter(crate::schema::users::id.eq(buyer.id)))
+            .set(crate::schema::users::media_storage_limit_bytes.eq(Some(1_i64)))
+            .execute(conn)
+            .unwrap();
+        // The previous period's transaction turns up now: recorded, but it extends nothing and so grants nothing again.
+        let older = transaction_payload("9949", "9950", "org.rellm.test.storage", &attempt.app_account_token, Some(in_days(30)));
+        deliver(conn, &notification("DID_RENEW", "", Some(&older)))?;
+        assert_eq!(models::get_user(buyer.id, conn)?.media_storage_limit_bytes, Some(1));
+        Ok(())
+    });
 }

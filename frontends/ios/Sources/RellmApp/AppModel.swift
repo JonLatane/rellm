@@ -153,6 +153,8 @@ final class AppModel: ObservableObject {
             // `URLError` carries the failing URL.
             let nsError = error as NSError
             Self.log.error("branding refresh failed: \(nsError.domain, privacy: .public) \(nsError.code)")
+            // The recommendations from the last successful launch are taken up all the same (each server is imported once).
+            await session.importFederation(branding.federation)
         }
     }
 
