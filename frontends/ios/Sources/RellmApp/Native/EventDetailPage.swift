@@ -17,6 +17,9 @@ final class EventDetailModel: ObservableObject {
     let eventId: String
     private let session: NativeSession
     private var started = false
+    /// The account (`RellmAccount.id`, nil when signed out) the event on screen was loaded for: what it holds of the reader's
+    /// own answer belongs to that account alone.
+    private(set) var loadedAccountId: String?
 
     init(session: NativeSession, host: String, eventId: String) {
         self.session = session
@@ -41,9 +44,15 @@ final class EventDetailModel: ObservableObject {
             state = .failed("That server's address isn't valid.")
             return
         }
+        let loadingFor = account?.id
         async let who = session.viewer(host: host)
         do {
-            if let loaded = try await data.eventDetail(eventId: eventId) {
+            let fetched = try await data.eventDetail(eventId: eventId)
+            // The reader switched accounts while this was loading: it is the old account's view (and its private note), and a
+            // load for the account now in use has replaced or will replace it.
+            guard loadingFor == account?.id else { return }
+            loadedAccountId = loadingFor
+            if let loaded = fetched {
                 detail = loaded
                 state = .loaded
                 if selectedOccasionId == nil || !loaded.occasions.contains(where: { $0.id == selectedOccasionId }) {
@@ -58,7 +67,9 @@ final class EventDetailModel: ObservableObject {
         } catch {
             if detail == nil { state = .failed(FeedFailure.message(for: error)) }
         }
-        viewer = await who
+        let loadedViewer = await who
+        guard loadingFor == account?.id else { return }
+        viewer = loadedViewer
         await loadRsvps()
         await session.reload()
     }
@@ -96,7 +107,9 @@ final class EventDetailModel: ObservableObject {
         // The answer (and the note and guest count the form started from) on screen belong to whoever was signed in when it
         // loaded. If the reader has switched accounts since, nothing is sent: it would put the old account's private note
         // under the new one. Reload for the account now in use instead.
-        if let mine = occasion.myRsvp, let account, mine.userId != account.userId {
+        // Also when what is on screen was loaded for a different account (a snapshot with no answer in it may only mean the
+        // new account's answer hasn't arrived yet, and saving then would blank its notes and guest count).
+        if let account, loadedAccountId != account.id || occasion.myRsvp.map({ $0.userId != account.userId }) == true {
             await load(force: true)
             return
         }
