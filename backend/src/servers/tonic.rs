@@ -9,6 +9,7 @@ use crate::protos::rellm_server::RellmServer;
 
 use ::log::{info, warn};
 use std::net::SocketAddr;
+use super::tls_reload::{self, TlsMaterial};
 use tonic::transport::{Certificate, Identity, Server, ServerTlsConfig};
 use tonic_web::GrpcWebLayer;
 use tower_http::cors::CorsLayer;
@@ -69,89 +70,143 @@ where
 
 const FILE_DESCRIPTOR_SET: &[u8] = tonic::include_file_descriptor_set!("greeter_descriptor");
 
+/// Starts the tonic gRPC server. Returns whether it's secure (TLS configured successfully).
+///
+/// tonic reads its certificate once, when the server starts, so to pick up a renewed certificate (see
+/// [`tls_reload`]) the server is shut down gracefully and started again with the new one. If the new
+/// certificate is unusable, the last one that worked keeps being served until the files change again.
 pub fn start_tonic_server(
     pool: Arc<PgPool>,
     bucket: Arc<s3::Bucket>,
     port: u16,
 ) -> Result<bool, Box<dyn std::error::Error>> {
     let inbox = crate::logic::inbox_dispatcher::InboxDispatcher::start(pool.clone());
-    let rellm = RellmService { pool, bucket, inbox };
+    let rellm = Arc::new(RellmService { pool, bucket, inbox });
 
-    let reflection_service = tonic_reflection::server::Builder::configure()
-        .register_encoded_file_descriptor_set(FILE_DESCRIPTOR_SET)
-        .build_v1()
-        .unwrap();
-
-    let (tonic_server, secure_mode) = match get_tls_config() {
-        Some(tls) => {
-            info!("Configuring TLS...");
-            match Server::builder().tls_config(tls) {
-                Ok(server) => {
-                    info!("TLS successfully configured.");
-                    (server, true)
-                }
-                Err(details) => {
-                    info!("Error configuring TLS. Connections are not secure.");
-                    report_error(details);
-                    (Server::builder(), false)
-                }
+    let mut material = tls_reload::current();
+    let secure_mode = match material.as_ref() {
+        Some(m) => match Server::builder().tls_config(tls_config(m)) {
+            Ok(_) => {
+                info!("TLS successfully configured.");
+                true
             }
-        }
-        _ => {
-            warn!("No TLS keys available. Connections are not secure.");
-            (Server::builder(), false)
-        }
+            Err(details) => {
+                info!("Error configuring TLS. Connections are not secure.");
+                report_error(details);
+                false
+            }
+        },
+        None => false,
     };
-
-    let tonic_router = tonic_server
-        .accept_http1(true)
-        .layer(RequestHostLayer)
-        .layer(CorsLayer::permissive())
-        .layer(GrpcWebLayer::new())
-        // .layer(CorsLayer::permissive())
-        .add_service(RellmServer::new(rellm))
-        .add_service(reflection_service);
 
     tokio::spawn(async move {
         let bind_ip: std::net::IpAddr = crate::bind_address()
             .parse()
             .expect("RELLM_BIND_ADDRESS must be an IP address (e.g. 0.0.0.0 or 127.0.0.2)");
         let tonic_addr = SocketAddr::new(bind_ip, port);
-        info!("Starting Tonic server on {}", tonic_addr);
-        match tonic_router.serve(tonic_addr).await {
-            Ok(_) => {
-                ::log::warn!("Tonic server stopped unexpectedly. Sending a panic! to stop the Rellm server...");
-                panic!("Tonic server stopped on {}", tonic_addr)
+        let mut last_good: Option<TlsMaterial> = None;
+        // Material that failed; the watcher won't offer it again until the files change.
+        let mut bad: Option<TlsMaterial> = None;
+        loop {
+            let tonic_server = match material.as_ref() {
+                Some(m) => match Server::builder().tls_config(tls_config(m)) {
+                    Ok(server) => server,
+                    Err(details) => {
+                        info!("Error configuring TLS. Connections are not secure.");
+                        report_error(details);
+                        match last_good.take() {
+                            Some(good) if Some(&good) != material.as_ref() => {
+                                warn!("Reverting to the previous TLS certificate.");
+                                bad = material.replace(good);
+                                continue;
+                            }
+                            _ => Server::builder(),
+                        }
+                    }
+                },
+                None => {
+                    warn!("No TLS keys available. Connections are not secure.");
+                    Server::builder()
+                }
+            };
+
+            let reflection_service = tonic_reflection::server::Builder::configure()
+                .register_encoded_file_descriptor_set(FILE_DESCRIPTOR_SET)
+                .build_v1()
+                .unwrap();
+            let tonic_router = tonic_server
+                .accept_http1(true)
+                .layer(RequestHostLayer)
+                .layer(CorsLayer::permissive())
+                .layer(GrpcWebLayer::new())
+                // .layer(CorsLayer::permissive())
+                .add_service(RellmServer::from_arc(rellm.clone()))
+                .add_service(reflection_service);
+
+            // Shut the server down (gracefully) when the certificate files change.
+            let changed: Arc<std::sync::Mutex<Option<TlsMaterial>>> = Default::default();
+            let shutdown = {
+                let changed = changed.clone();
+                let serving = material.clone();
+                let ignore = bad.clone();
+                async move {
+                    match serving {
+                        Some(serving) => {
+                            let new_material = tls_reload::wait_for_change(&serving, ignore).await;
+                            *changed.lock().unwrap() = Some(new_material);
+                        }
+                        None => std::future::pending().await,
+                    }
+                }
+            };
+
+            info!("Starting Tonic server on {}", tonic_addr);
+            match tonic_router.serve_with_shutdown(tonic_addr, shutdown).await {
+                Ok(_) => {
+                    let new_material = changed.lock().unwrap().take();
+                    match new_material {
+                        // Shut down because the certificate changed: start again with it.
+                        Some(new_material) => {
+                            last_good = material.replace(new_material);
+                            continue;
+                        }
+                        None => {
+                            ::log::warn!("Tonic server stopped unexpectedly. Sending a panic! to stop the Rellm server...");
+                            panic!("Tonic server stopped on {}", tonic_addr)
+                        }
+                    }
+                }
+                Err(e) => {
+                    ::log::warn!("Unable to start Tonic server on port {}", port);
+                    report_error(e);
+                    match last_good.take() {
+                        Some(good) if Some(&good) != material.as_ref() => {
+                            warn!("Reverting to the previous TLS certificate.");
+                            bad = material.replace(good);
+                            continue;
+                        }
+                        _ => break,
+                    }
+                }
             }
-            Err(e) => {
-                ::log::warn!("Unable to start Tonic server on port {}", port);
-                report_error(e);
-            }
-        };
-        ()
+        }
     });
 
     Ok(secure_mode)
 }
 
-fn get_tls_config() -> Option<ServerTlsConfig> {
-    let cert = env_var("TLS_CERT");
-    let key = env_var("TLS_KEY");
-    let ca_cert = env_var("CA_CERT");
-
-    match (cert, key, ca_cert) {
-        (Some(cert), Some(key), Some(ca_cert)) => {
+fn tls_config(material: &TlsMaterial) -> ServerTlsConfig {
+    let identity = Identity::from_pem(&material.cert, &material.key);
+    match env_var("CA_CERT") {
+        Some(ca_cert) => {
             info!("Configuring TLS with custom CA...");
-            Some(
-                ServerTlsConfig::new()
-                    .identity(Identity::from_pem(cert, key))
-                    .client_ca_root(Certificate::from_pem(ca_cert)),
-            )
+            ServerTlsConfig::new()
+                .identity(identity)
+                .client_ca_root(Certificate::from_pem(ca_cert))
         }
-        (Some(cert), Some(key), None) => {
+        None => {
             info!("Configuring TLS with official CAs...");
-            Some(ServerTlsConfig::new().identity(Identity::from_pem(cert, key)))
+            ServerTlsConfig::new().identity(identity)
         }
-        _ => None,
     }
 }

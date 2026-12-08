@@ -1,6 +1,7 @@
 use std::{fs, sync::Arc};
 
-use crate::{db_connection::PgPool, env_var};
+use crate::db_connection::PgPool;
+use super::tls_reload;
 use crate::{report_error, web};
 
 use ::log::{info, warn};
@@ -10,42 +11,105 @@ use rocket_async_compression::Compression;
 use tokio::task::JoinHandle;
 
 /// Starts a secure Rocket instance on port 443 in a separate thread.
+///
+/// Rocket reads its certificate once, at launch, so to pick up a renewed certificate (see
+/// [`tls_reload`](super::tls_reload)) the instance is shut down gracefully and launched again with the new
+/// one. If the new certificate fails to launch, the last one that worked is served until the files change
+/// again.
 pub fn start_rocket_secure(
     pool: Arc<PgPool>,
     bucket: Arc<s3::Bucket>,
     tempdir: Arc<tempfile::TempDir>,
 ) -> JoinHandle<()> {
-    let cert = env_var("TLS_CERT");
-    let key = env_var("TLS_KEY");
+    start_rocket_secure_on(443, pool, bucket, tempdir)
+}
 
-    let server_build = match (cert, key) {
-        (Some(cert), Some(key)) => {
-            info!("Configuring Rocket TLS...");
-
-            fs::write(".tls.crt", cert).expect("Unable to write TLS certificate");
-            fs::write(".tls.key", key).expect("Unable to write TLS key");
-            let figment = rocket::Config::figment()
-                .merge(("port", 443))
-                .merge(("address", crate::bind_address()))
-                .merge(("tls.certs", ".tls.crt"))
-                .merge(("tls.key", ".tls.key"));
-            Some(create_rocket(figment, pool, bucket, tempdir))
-        }
-        _ => None,
-    };
-
-    rocket::tokio::spawn(async {
-        match server_build {
-            None => (),
-            Some(rocket) => match rocket.launch().await {
-                Ok(_) => (),
-                Err(e) => {
-                    warn!("Unable to start secure Rocket server on port 443");
-                    report_error(e);
-                }
-            },
+/// [`start_rocket_secure`] on a port of the caller's choosing (so tests needn't bind 443).
+pub fn start_rocket_secure_on(
+    port: u16,
+    pool: Arc<PgPool>,
+    bucket: Arc<s3::Bucket>,
+    tempdir: Arc<tempfile::TempDir>,
+) -> JoinHandle<()> {
+    rocket::tokio::spawn(async move {
+        let Some(mut material) = tls_reload::current() else {
+            return;
         };
-        ()
+        let mut last_good: Option<tls_reload::TlsMaterial> = None;
+        // Material that failed to launch; the watcher won't offer it again until the files change.
+        let mut bad: Option<tls_reload::TlsMaterial> = None;
+        // Rocket wants file paths. Its own scratch directory (removed when this task ends), not the working
+        // directory, so the private key never lands in a checkout.
+        let tls_dir = tempfile::tempdir().expect("Unable to create a directory for the TLS files");
+        let (cert_path, key_path) = (tls_dir.path().join("tls.crt"), tls_dir.path().join("tls.key"));
+        loop {
+            info!("Configuring Rocket TLS...");
+            fs::write(&cert_path, &material.cert).expect("Unable to write TLS certificate");
+            fs::write(&key_path, &material.key).expect("Unable to write TLS key");
+            let figment = rocket::Config::figment()
+                .merge(("port", port))
+                .merge(("address", crate::bind_address()))
+                .merge(("tls.certs", cert_path.clone()))
+                .merge(("tls.key", key_path.clone()));
+            let rocket = match create_rocket(figment, pool.clone(), bucket.clone(), tempdir.clone())
+                .ignite()
+                .await
+            {
+                Ok(rocket) => rocket,
+                Err(e) => {
+                    warn!("Unable to start secure Rocket server on port {}", port);
+                    report_error(e);
+                    match last_good.take() {
+                        // The new certificate is unusable: go back to the one that worked.
+                        Some(good) if good != material => {
+                            warn!("Reverting to the previous TLS certificate.");
+                            bad = Some(std::mem::replace(&mut material, good));
+                            continue;
+                        }
+                        _ => return,
+                    }
+                }
+            };
+
+            // Shut this instance down (gracefully) when the certificate files change.
+            let shutdown = rocket.shutdown();
+            let serving = material.clone();
+            let ignore = bad.clone();
+            let reload = rocket::tokio::spawn(async move {
+                let new_material = tls_reload::wait_for_change(&serving, ignore).await;
+                shutdown.notify();
+                new_material
+            });
+
+            let launched = rocket.launch().await;
+            if let Err(e) = launched {
+                warn!("Unable to start secure Rocket server on port {}", port);
+                report_error(e);
+                reload.abort();
+                match last_good.take() {
+                    Some(good) if good != material => {
+                        warn!("Reverting to the previous TLS certificate.");
+                        bad = Some(std::mem::replace(&mut material, good));
+                        continue;
+                    }
+                    _ => return,
+                }
+            }
+            match reload.is_finished() {
+                // Shut down because the certificate changed: launch again with it.
+                true => match reload.await {
+                    Ok(new_material) => {
+                        last_good = Some(std::mem::replace(&mut material, new_material));
+                    }
+                    Err(_) => return,
+                },
+                // Shut down for any other reason (SIGTERM, ctrl-c): we're done.
+                false => {
+                    reload.abort();
+                    return;
+                }
+            }
+        }
     })
 }
 

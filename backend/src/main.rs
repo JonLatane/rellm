@@ -113,7 +113,9 @@ Supported environment variables (and examples):
     OBJECT_STORAGE_ACCESS_KEY=ROOTNAME
     OBJECT_STORAGE_SECRET_KEY=CHANGEME123
 
-    TLS_CERT_PATH=/path/to/cert.pem
+    TLS_CERT_FILE=/etc/rellm/tls/tls.crt   (PEM files, re-read every TLS_RELOAD_INTERVAL_SECS=30 so a
+    TLS_KEY_FILE=/etc/rellm/tls/tls.key     renewed certificate is picked up without a restart)
+    TLS_CERT / TLS_KEY                      (the PEM contents themselves; read once at startup)
 
 Supported flags:
 

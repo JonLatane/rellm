@@ -1,0 +1,230 @@
+//! Where the secure listeners (Rocket on 443, tonic gRPC on 27707) get their TLS certificate from, and how
+//! they find out it was renewed.
+//!
+//! cert-manager renews the certificate into a Kubernetes Secret ~30 days before expiry. Env vars
+//! (`secretKeyRef`) are only read when a container *starts*, so a server configured with `TLS_CERT`/`TLS_KEY`
+//! keeps serving the old, eventually expired, certificate until something happens to restart it. Mounted
+//! Secret *files* are refreshed in place by the kubelet, so the manifests mount the Secret and set
+//! `TLS_CERT_FILE`/`TLS_KEY_FILE`; [`wait_for_change`] polls them, and the listeners gracefully re-launch
+//! themselves with the new material when it changes (see `servers::rocket` and `servers::tonic`).
+//!
+//! `TLS_CERT`/`TLS_KEY` (PEM contents in env vars) still work as a fallback -- used when the files aren't
+//! set or readable -- but can never be reloaded.
+
+use std::time::Duration;
+
+use ::log::{info, warn};
+
+use crate::env_var;
+
+/// How often the mounted files are checked. The kubelet itself takes up to a minute or so to propagate a
+/// changed Secret into a mounted volume, so polling much faster than this buys nothing.
+const DEFAULT_POLL_INTERVAL: Duration = Duration::from_secs(30);
+
+/// After a change is seen, wait this long and re-read before using it. The kubelet swaps the whole mounted
+/// directory atomically, but `tls.crt` and `tls.key` are still two separate reads -- this keeps us from
+/// pairing a new certificate with the previous key.
+const SETTLE: Duration = Duration::from_secs(3);
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct TlsMaterial {
+    /// PEM certificate chain.
+    pub cert: String,
+    /// PEM private key.
+    pub key: String,
+}
+
+impl TlsMaterial {
+    /// A cheap sanity check, so that a half-written or empty file doesn't take down a working listener.
+    /// (It doesn't verify the key matches the certificate; a listener that fails to launch with new
+    /// material falls back to the last material that worked.)
+    pub fn is_plausible(&self) -> bool {
+        self.cert.contains("-----BEGIN CERTIFICATE-----") && self.key.contains("PRIVATE KEY-----")
+    }
+}
+
+/// `TLS_CERT_FILE`/`TLS_KEY_FILE`, when both are set.
+fn file_paths() -> Option<(String, String)> {
+    Some((env_var("TLS_CERT_FILE")?, env_var("TLS_KEY_FILE")?))
+}
+
+fn read_files(cert_path: &str, key_path: &str) -> Option<TlsMaterial> {
+    let cert = std::fs::read_to_string(cert_path).ok()?;
+    let key = std::fs::read_to_string(key_path).ok()?;
+    if cert.trim().is_empty() || key.trim().is_empty() {
+        return None;
+    }
+    Some(TlsMaterial { cert, key })
+}
+
+/// The TLS material to serve with right now: the mounted files if configured and readable, else the
+/// `TLS_CERT`/`TLS_KEY` env vars, else `None` (the server runs without TLS).
+pub fn current() -> Option<TlsMaterial> {
+    if let Some((cert_path, key_path)) = file_paths() {
+        match read_files(&cert_path, &key_path) {
+            Some(material) => return Some(material),
+            None => warn!(
+                "TLS_CERT_FILE/TLS_KEY_FILE are set but {} / {} can't be read (is the Secret mounted?). Falling back to TLS_CERT/TLS_KEY.",
+                cert_path, key_path
+            ),
+        }
+    }
+    Some(TlsMaterial {
+        cert: env_var("TLS_CERT")?,
+        key: env_var("TLS_KEY")?,
+    })
+}
+
+/// Resolves with the new material once the mounted files hold something different from `serving` (and
+/// plausible). Never resolves when TLS isn't file-based, since env vars can't change under a running process.
+///
+/// `bad` is material that already failed to launch (the listener reverted to `serving`), so that it isn't
+/// retried until the files change again.
+pub async fn wait_for_change(serving: &TlsMaterial, bad: Option<TlsMaterial>) -> TlsMaterial {
+    let interval = env_var("TLS_RELOAD_INTERVAL_SECS")
+        .and_then(|s| s.parse::<u64>().ok())
+        .filter(|s| *s > 0)
+        .map(Duration::from_secs)
+        .unwrap_or(DEFAULT_POLL_INTERVAL);
+    wait_for_change_with(serving, bad, interval, SETTLE).await
+}
+
+async fn wait_for_change_with(
+    serving: &TlsMaterial,
+    bad: Option<TlsMaterial>,
+    interval: Duration,
+    settle: Duration,
+) -> TlsMaterial {
+    let Some((cert_path, key_path)) = file_paths() else {
+        return std::future::pending().await;
+    };
+    // Material we already rejected (implausible, or it failed to launch), so it's reported once, not every poll.
+    let mut rejected: Option<TlsMaterial> = bad;
+    loop {
+        tokio::time::sleep(interval).await;
+        let Some(found) = read_files(&cert_path, &key_path) else {
+            continue;
+        };
+        if &found == serving || rejected.as_ref() == Some(&found) {
+            continue;
+        }
+        tokio::time::sleep(settle).await;
+        let Some(settled) = read_files(&cert_path, &key_path) else {
+            continue;
+        };
+        if &settled == serving {
+            continue;
+        }
+        if settled.is_plausible() {
+            info!("TLS certificate files changed; reloading listeners.");
+            return settled;
+        }
+        warn!("TLS certificate files changed but don't look like a PEM certificate and key; keeping the current certificate.");
+        rejected = Some(settled);
+    }
+}
+
+/// Env vars are process-global, so tests that set `TLS_*` must not run concurrently (this module's unit tests
+/// and `tests::tls_reload_tests`).
+#[cfg(test)]
+pub(crate) static TEST_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::TEST_ENV_LOCK as ENV_LOCK;
+
+    const CERT_A: &str = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n";
+    const CERT_B: &str = "-----BEGIN CERTIFICATE-----\nBBBB\n-----END CERTIFICATE-----\n";
+    const KEY: &str = "-----BEGIN PRIVATE KEY-----\nKKKK\n-----END PRIVATE KEY-----\n";
+
+    // Edition 2024 makes env mutation `unsafe` (it races with concurrent env reads). Only these tests touch the
+    // TLS_* variables, and they hold ENV_LOCK, so there's no concurrent access.
+    fn set_env(name: &str, value: impl AsRef<std::ffi::OsStr>) {
+        unsafe { std::env::set_var(name, value) }
+    }
+
+    fn clear_env() {
+        for v in ["TLS_CERT_FILE", "TLS_KEY_FILE", "TLS_CERT", "TLS_KEY"] {
+            unsafe { std::env::remove_var(v) }
+        }
+    }
+
+    #[test]
+    fn prefers_files_then_falls_back_to_env() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        clear_env();
+        assert!(current().is_none());
+
+        set_env("TLS_CERT", CERT_A);
+        set_env("TLS_KEY", KEY);
+        assert_eq!(current().unwrap().cert, CERT_A);
+
+        let dir = tempfile::tempdir().unwrap();
+        let (cert_path, key_path) = (dir.path().join("tls.crt"), dir.path().join("tls.key"));
+        set_env("TLS_CERT_FILE", &cert_path);
+        set_env("TLS_KEY_FILE", &key_path);
+        // Files configured but not there (Secret not mounted): env fallback.
+        assert_eq!(current().unwrap().cert, CERT_A);
+
+        std::fs::write(&cert_path, CERT_B).unwrap();
+        std::fs::write(&key_path, KEY).unwrap();
+        assert_eq!(current().unwrap().cert, CERT_B);
+        clear_env();
+    }
+
+    #[test]
+    fn plausibility() {
+        let ok = TlsMaterial { cert: CERT_A.into(), key: KEY.into() };
+        assert!(ok.is_plausible());
+        assert!(!TlsMaterial { cert: "".into(), key: KEY.into() }.is_plausible());
+        assert!(!TlsMaterial { cert: CERT_A.into(), key: "garbage".into() }.is_plausible());
+    }
+
+    #[tokio::test]
+    async fn resolves_when_files_change_and_ignores_garbage() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        clear_env();
+        let dir = tempfile::tempdir().unwrap();
+        let (cert_path, key_path) = (dir.path().join("tls.crt"), dir.path().join("tls.key"));
+        std::fs::write(&cert_path, CERT_A).unwrap();
+        std::fs::write(&key_path, KEY).unwrap();
+        set_env("TLS_CERT_FILE", &cert_path);
+        set_env("TLS_KEY_FILE", &key_path);
+        let serving = current().unwrap();
+
+        let tick = Duration::from_millis(20);
+        let watcher = tokio::spawn({
+            let serving = serving.clone();
+            async move { wait_for_change_with(&serving, None, tick, tick).await }
+        });
+
+        // Unchanged files and implausible garbage must not trigger a reload.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!watcher.is_finished());
+        std::fs::write(&cert_path, "garbage").unwrap();
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(!watcher.is_finished());
+
+        std::fs::write(&cert_path, CERT_B).unwrap();
+        let changed = tokio::time::timeout(Duration::from_secs(5), watcher)
+            .await
+            .expect("watcher should notice the renewed certificate")
+            .unwrap();
+        assert_eq!(changed.cert, CERT_B);
+        clear_env();
+    }
+
+    #[tokio::test]
+    async fn env_only_never_resolves() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        clear_env();
+        let serving = TlsMaterial { cert: CERT_A.into(), key: KEY.into() };
+        let tick = Duration::from_millis(10);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), wait_for_change_with(&serving, None, tick, tick))
+                .await
+                .is_err()
+        );
+    }
+}

@@ -33,6 +33,7 @@ mod delete_user_tests;
 mod occasion_rpc_tests;
 mod rsvp_attendee_limit_tests;
 mod media_hls_routes_tests;
+mod tls_reload_tests;
 mod media_hls_setting_tests;
 mod catch_all_path_tests;
 mod elm_preview_tests;

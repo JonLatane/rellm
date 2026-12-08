@@ -662,6 +662,12 @@ deploy_certmanager_credential_apply:
 	@$(MAKE) -C generated_certs deploy_certmanager_credential_apply
 deploy_certmanager_credential_clean:
 	@$(MAKE) -C generated_certs deploy_certmanager_credential_clean
+check_certmanager_credential:
+	@$(MAKE) -C generated_certs check_certmanager_credential
+retry_certificate_renewal:
+	@$(MAKE) -C generated_certs retry_certificate_renewal
+rotate_certmanager_credential:
+	@$(MAKE) -C generated_certs rotate_certmanager_credential
 deploy_certmanager_credential_digitalocean_clean:
 	@$(MAKE) -C generated_certs deploy_certmanager_credential_digitalocean_clean
 deploy_certmanager_credential_digitalocean_store_apitoken:
