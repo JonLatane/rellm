@@ -28,13 +28,25 @@ final class KeyboardObserver: ObservableObject {
     }
 }
 
+private struct ClearsKeyboardKey: EnvironmentKey { static let defaultValue = true }
+
+extension EnvironmentValues {
+    /// Whether a bottom-pinned box makes room for the keyboard itself. A popover over the app has been made shorter for it
+    /// already, so the box inside it must not.
+    var clearsKeyboard: Bool {
+        get { self[ClearsKeyboardKey.self] }
+        set { self[ClearsKeyboardKey.self] = newValue }
+    }
+}
+
 private struct ClearingBarAndKeyboard: ViewModifier {
     @Environment(\.barInset) private var barInset
+    @Environment(\.clearsKeyboard) private var clearsKeyboard
     @StateObject private var keyboard = KeyboardObserver()
 
     func body(content: Content) -> some View {
         content
-            .padding(.bottom, keyboard.height > 0 ? keyboard.height : barInset)
+            .padding(.bottom, clearsKeyboard && keyboard.height > 0 ? keyboard.height : barInset)
             .animation(.smooth(duration: 0.25), value: keyboard.height)
     }
 }

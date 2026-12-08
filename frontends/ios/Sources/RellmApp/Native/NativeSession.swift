@@ -30,6 +30,10 @@ final class NativeSession: ObservableObject {
     private var pendingFederation: FederationDefaults?
     /// The Accounts panel (the floating sheet over the page) is open.
     @Published var accountsOpen = false
+    /// Which of the popovers that drop from the top bar (Messages, Starred) is open, if one is.
+    @Published var panel: TopPanelKind?
+    /// A page for the selected tab to push (what a popover's "maximize" or a tap inside it asks for).
+    @Published var pendingRoute: AppRoute?
     /// What the composer sheet is open for, if it is.
     @Published var composer: ComposerRequest?
     /// Bumped when the reader creates or deletes something, so the feeds on screen load again.
