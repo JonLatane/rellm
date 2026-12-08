@@ -106,6 +106,8 @@ final class MarketModel: ObservableObject {
             if gen == generation {
                 subscriptions = (subs ?? []).filter { $0.state != .canceled }
                 subscriptionsLoaded = subs != nil
+                // Buying waits for them (see `canBuy`): without saying so, the buttons would just be grey.
+                if subs == nil { message = "Couldn't load your subscriptions, so buying is paused. Pull down to try again." }
             }
         } else if gen == generation {
             subscriptions = []
@@ -140,6 +142,8 @@ final class MarketModel: ObservableObject {
             // The server restores a canceled subscription *instead of* checking out, at that subscription's terms. Look
             // again right before asking: what restores must be what the reader approved (nothing, for a new purchase).
             let fresh = try await data.mySubscriptions()
+            // The reader may have switched server or account while that was in flight: nothing below is theirs to see then.
+            guard stillBuying(on: buyingHost, as: buyer.id) else { return nil }
             let current = fresh.resumable(forProduct: product.id)
             if current != confirmed?.subscription {
                 subscriptions = fresh.filter { $0.state != .canceled }
@@ -148,9 +152,11 @@ final class MarketModel: ObservableObject {
                     : "You have a canceled subscription to this. Review its terms and resume it."
                 return nil
             }
-            switch try await data.startPurchase(productId: product.id) {
+            let outcome = try await data.startPurchase(productId: product.id)
+            switch outcome {
             case .checkout(let url):
-                return url
+                // A checkout page for a selection the reader has left isn't opened over the new one.
+                return stillBuying(on: buyingHost, as: buyer.id) ? url : nil
             case .resumed:
                 // Refresh first (it clears the message), then say so.
                 await reload()
@@ -167,6 +173,11 @@ final class MarketModel: ObservableObject {
             message = "Couldn't start the purchase. Check your connection and try again."
             return nil
         }
+    }
+
+    /// Whether the server shown and the account acting on it are still the ones a purchase began with.
+    private func stillBuying(on buyingHost: String, as accountId: String) -> Bool {
+        host == buyingHost && account?.id == accountId
     }
 
     private static func message(for error: RPCError) -> String {
