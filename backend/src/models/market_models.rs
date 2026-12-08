@@ -723,7 +723,8 @@ pub fn insert_apple_intent(
         })?;
     if let Some(open) = reusable {
         return diesel::update(apple_purchase_intents::table.filter(apple_purchase_intents::token.eq(&open.token)))
-            .set(apple_purchase_intents::hosting_details.eq(hosting_details))
+            // Retrying renews the hold: the sheet the buyer is about to see must not outlive the slot it is paying for.
+            .set((apple_purchase_intents::hosting_details.eq(hosting_details), apple_purchase_intents::created_at.eq(SystemTime::now())))
             .get_result::<AppleIntent>(conn)
             .map_err(|e| {
                 log::error!("Failed to update apple purchase intent: {:?}", crate::logic::log_redaction::safe_error(&e));
