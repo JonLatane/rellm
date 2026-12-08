@@ -62,9 +62,19 @@ struct InboxSnapshot: Equatable, Sendable {
     var threads: [MessageThread]
     var tags: [TagItem]
     var friendTagModeration: Rellm_Moderation
+    /// The reader's own subscriptions, each with its chat with the host admins (newest first).
+    var subscriptions: [FulfillmentThread] = []
+    /// Admins only: every subscription on the server, seen from the host admin's side.
+    var fulfillment: [FulfillmentThread] = []
+    /// Whose notes don't count as unread: the account the snapshot is of.
+    var viewerId: String = ""
 
     var unreadMessages: Int { threads.reduce(0) { $0 + $1.unreadCount } }
     var pendingTags: Int { tags.filter(\.isPending).count }
+    /// Notes on the reader's own subscriptions they haven't read (the buyer's marker).
+    var unreadSubscriptionNotes: Int { subscriptions.reduce(0) { $0 + $1.unreadCount(readerId: viewerId, asAdmin: false) } }
+    /// Notes on any subscription the reader, as an admin, hasn't read (their own marker).
+    var unreadFulfillmentNotes: Int { fulfillment.reduce(0) { $0 + $1.unreadCount(readerId: viewerId, asAdmin: true) } }
 }
 
 extension RellmAdapter {
@@ -94,7 +104,10 @@ extension RellmDataSource {
         let adapter = await adapter()
         return InboxSnapshot(
             threads: MessageThread.group(response.messages.map(adapter.message)), tags: response.tags.map(adapter.tagItem),
-            friendTagModeration: response.friendTagModeration)
+            friendTagModeration: response.friendTagModeration,
+            subscriptions: response.subscriptions.map(adapter.fulfillmentThread),
+            fulfillment: response.fulfillmentSubscriptions.map(adapter.fulfillmentThread),
+            viewerId: await activeAccount()?.userId ?? "")
     }
 
     /// One conversation's messages (the inbox holds the latest of each).

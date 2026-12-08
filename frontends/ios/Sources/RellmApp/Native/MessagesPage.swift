@@ -39,7 +39,38 @@ final class InboxModel: ObservableObject {
 
     var unreadMessages: Int { snapshots.values.reduce(0) { $0 + $1.unreadMessages } }
     var pendingTags: Int { snapshots.values.reduce(0) { $0 + $1.pendingTags } }
-    var badge: Int { unreadMessages + pendingTags }
+    /// Unread notes on the reader's own subscriptions (their marker), and, for admins, on any subscription (their own marker).
+    var unreadSubscriptionNotes: Int { snapshots.values.reduce(0) { $0 + $1.unreadSubscriptionNotes } }
+    var unreadFulfillmentNotes: Int { snapshots.values.reduce(0) { $0 + $1.unreadFulfillmentNotes } }
+    var badge: Int { unreadMessages + pendingTags + unreadSubscriptionNotes + unreadFulfillmentNotes }
+    /// As in the web app, the Subscriptions and Fulfillment tabs only exist for readers who have any.
+    var hasSubscriptions: Bool { snapshots.values.contains { !$0.subscriptions.isEmpty } }
+    var hasFulfillment: Bool { snapshots.values.contains { !$0.fulfillment.isEmpty } }
+
+    /// A subscription chat as it is now (it changes under an open page: a note arrives, a marker moves).
+    func thread(_ id: String, accountId: String, admin: Bool) -> FulfillmentThread? {
+        guard let snapshot = snapshots[accountId] else { return nil }
+        return (admin ? snapshot.fulfillment : snapshot.subscriptions).first { $0.id == id }
+    }
+
+    /// Shows what the server answered for a subscription's chat at once, in both lists it may be in (an admin who is also
+    /// the buyer sees it twice, each with its own read marker, so only the changed side's marker is taken).
+    func replace(_ thread: FulfillmentThread, accountId: String, admin: Bool) {
+        guard var snapshot = snapshots[accountId] else { return }
+        localChanges[accountId, default: 0] += 1
+        func merged(_ old: FulfillmentThread, isAdminList: Bool) -> FulfillmentThread {
+            var updated = thread
+            // The marker of the list not being changed stays what that list had.
+            if isAdminList != admin {
+                updated.notesLastRead = old.notesLastRead
+                updated.adminNotesLastRead = old.adminNotesLastRead
+            }
+            return updated
+        }
+        snapshot.subscriptions = snapshot.subscriptions.map { $0.id == thread.id ? merged($0, isAdminList: false) : $0 }
+        snapshot.fulfillment = snapshot.fulfillment.map { $0.id == thread.id ? merged($0, isAdminList: true) : $0 }
+        snapshots[accountId] = snapshot
+    }
 
     func refresh() async {
         guard let session else { return }
@@ -103,8 +134,8 @@ final class InboxModel: ObservableObject {
     }
 }
 
-private enum MessagesTab: String, CaseIterable, Identifiable {
-    case messages = "Messages", tags = "Tags"
+enum MessagesTab: String, CaseIterable, Identifiable {
+    case messages = "Messages", tags = "Tags", subscriptions = "Subscriptions", fulfillment = "Fulfillment"
     var id: String { rawValue }
 }
 
@@ -133,7 +164,7 @@ struct MessagesPage: View {
     }
 }
 
-private struct MessagesContent: View {
+struct MessagesContent: View {
     @ObservedObject var inbox: InboxModel
     @Binding var tab: MessagesTab
     @EnvironmentObject private var session: NativeSession
@@ -150,11 +181,16 @@ private struct MessagesContent: View {
         } else {
             List {
                 Section {
-                    Picker("Show", selection: $tab) {
-                        Text(inbox.unreadMessages > 0 ? "Messages (\(inbox.unreadMessages))" : "Messages").tag(MessagesTab.messages)
-                        Text(inbox.pendingTags > 0 ? "Tags (\(inbox.pendingTags))" : "Tags").tag(MessagesTab.tags)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(shownTabs) { candidate in
+                                MessagesTabChip(tab: candidate, selected: tab == candidate, count: count(candidate)) {
+                                    withAnimation(.smooth) { tab = candidate }
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 16)
                     }
-                    .pickerStyle(.segmented)
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
                 }
@@ -163,9 +199,11 @@ private struct MessagesContent: View {
                         if inbox.failed.contains(account.id) && inbox.snapshots[account.id] == nil {
                             Label("Couldn't load. Pull down to try again.", systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.red)
                         } else if let snapshot = inbox.snapshots[account.id] {
-                            switch tab {
+                            switch shownTab {
                             case .messages: messages(snapshot, account: account)
                             case .tags: tags(snapshot, account: account)
+                            case .subscriptions: threads(snapshot.subscriptions, account: account, admin: false, empty: "No subscriptions")
+                            case .fulfillment: threads(snapshot.fulfillment, account: account, admin: true, empty: "No subscriptions to fulfill")
                             }
                         } else {
                             ProgressView().frame(maxWidth: .infinity)
@@ -175,6 +213,44 @@ private struct MessagesContent: View {
             }
             .listStyle(.insetGrouped)
             .refreshable { await inbox.refresh() }
+        }
+    }
+
+    /// The tabs there is something behind, as in the web app (Subscriptions and Fulfillment appear with a subscription / an order).
+    private var shownTabs: [MessagesTab] {
+        MessagesTab.allCases.filter { tab in
+            switch tab {
+            case .subscriptions: return inbox.hasSubscriptions
+            case .fulfillment: return inbox.hasFulfillment
+            default: return true
+            }
+        }
+    }
+
+    /// The selected tab, or Messages if its tab has gone (the last subscription ended).
+    private var shownTab: MessagesTab { shownTabs.contains(tab) ? tab : .messages }
+
+    private func count(_ tab: MessagesTab) -> Int {
+        switch tab {
+        case .messages: return inbox.unreadMessages
+        case .tags: return inbox.pendingTags
+        case .subscriptions: return inbox.unreadSubscriptionNotes
+        case .fulfillment: return inbox.unreadFulfillmentNotes
+        }
+    }
+
+    @ViewBuilder
+    private func threads(_ threads: [FulfillmentThread], account: RellmAccount, admin: Bool, empty: String) -> some View {
+        if threads.isEmpty {
+            Text(empty).foregroundStyle(.secondary)
+        } else {
+            ForEach(threads) { thread in
+                NavigationLink {
+                    FulfillmentThreadPage(account: account, threadId: thread.id, admin: admin)
+                } label: {
+                    FulfillmentRow(thread: thread, readerId: account.userId, admin: admin)
+                }
+            }
         }
     }
 
@@ -201,6 +277,36 @@ private struct MessagesContent: View {
         } else {
             ForEach(snapshot.tags) { tag in TagRow(tag: tag, account: account) }
         }
+    }
+}
+
+/// One tab of the Messages page: its name and what is waiting in it.
+private struct MessagesTabChip: View {
+    let tab: MessagesTab
+    let selected: Bool
+    let count: Int
+    let action: () -> Void
+    @Environment(\.appTheme) private var theme
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Text(tab.rawValue)
+                if count > 0 {
+                    Text("\(count)")
+                        .font(.caption2.weight(.bold))
+                        .padding(.horizontal, 6).padding(.vertical, 1)
+                        .background(selected ? theme.onBar.opacity(0.25) : theme.accent.opacity(0.2), in: Capsule())
+                }
+            }
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 12).padding(.vertical, 7)
+            .foregroundStyle(selected ? theme.onBar : theme.text)
+            .background(selected ? theme.bar : Color.secondary.opacity(0.14), in: RoundedRectangle(cornerRadius: 10))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityValue(count > 0 ? "\(count) waiting" : "")
     }
 }
 
@@ -240,6 +346,7 @@ struct MessageThreadPage: View {
     let account: RellmAccount
     let thread: MessageThread
     @EnvironmentObject private var session: NativeSession
+    @Environment(\.appTheme) private var theme
     @StateObject private var holder = Holder()
     @State private var reply = ""
     @State private var sending = false
@@ -262,21 +369,26 @@ struct MessageThreadPage: View {
                     if let last = model.messages.last { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } }
                 }
             }
-            Divider()
-            HStack(alignment: .bottom, spacing: 8) {
-                TextField("Message", text: $reply, axis: .vertical)
-                    .lineLimit(1...5)
-                    .textFieldStyle(.roundedBorder)
-                Button {
-                    Task { await send(model) }
-                } label: {
-                    if sending { ProgressView() } else { Image(systemName: "paperplane.fill") }
+            // The reply box sits above the bottom bar and the mini player (the page runs under them), and above the keyboard.
+            VStack(spacing: 0) {
+                Divider()
+                HStack(alignment: .bottom, spacing: 8) {
+                    TextField("Message", text: $reply, axis: .vertical)
+                        .lineLimit(1...5)
+                        .textFieldStyle(.roundedBorder)
+                    Button {
+                        Task { await send(model) }
+                    } label: {
+                        if sending { ProgressView() } else { Image(systemName: "paperplane.fill") }
+                    }
+                    .disabled(reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending)
+                    .accessibilityLabel("Send")
                 }
-                .disabled(reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending)
-                .accessibilityLabel("Send")
+                .padding(10)
+                if let error { ErrorLine(message: error).padding(.horizontal, 12).padding(.bottom, 8) }
             }
-            .padding(10)
-            if let error { ErrorLine(message: error).padding(.horizontal, 12).padding(.bottom, 8) }
+            .clearingBarAndKeyboard()
+            .background(theme.background)
         }
         .navigationTitle(thread.others(excluding: account.userId).map(\.name).joined(separator: ", "))
         .navigationBarTitleDisplayMode(.inline)

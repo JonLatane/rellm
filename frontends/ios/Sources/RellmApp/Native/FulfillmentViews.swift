@@ -1,0 +1,229 @@
+import SwiftUI
+
+/// One row of the Subscriptions / Fulfillment lists: what was bought, where it stands and the last thing said about it.
+struct FulfillmentRow: View {
+    let thread: FulfillmentThread
+    let readerId: String
+    let admin: Bool
+    @Environment(\.appTheme) private var theme
+
+    var body: some View {
+        let unread = thread.unreadCount(readerId: readerId, asAdmin: admin)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(thread.title).font(.headline).lineLimit(2)
+                Spacer(minLength: 8)
+                if unread > 0 {
+                    Text("\(unread)")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(Color.red, in: Capsule())
+                        .accessibilityLabel("\(unread) unread")
+                }
+            }
+            if admin, let buyer = thread.buyer {
+                Text(buyer.name).font(.subheadline).foregroundStyle(.secondary)
+            }
+            HStack(spacing: 6) {
+                StatusPill(text: thread.stateText, tint: thread.state == .active ? .green : thread.state == .canceled ? .gray : .orange)
+                if thread.isHosting {
+                    StatusPill(text: thread.statusText, tint: thread.status == .fulfilled ? .green : thread.status == .inProgress ? .blue : .orange)
+                }
+            }
+            if let last = thread.notes.last, !last.text.isEmpty {
+                Text(last.text).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+            }
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct StatusPill: View {
+    let text: String
+    let tint: Color
+
+    var body: some View {
+        Text(text)
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(tint)
+            .padding(.horizontal, 7).padding(.vertical, 2)
+            .background(tint.opacity(0.15), in: Capsule())
+    }
+}
+
+/// A subscription's chat with the host admins. The buyer reads (only admins write); an admin on the Fulfillment tab also
+/// writes notes and, for a Rellm hosting order, moves it along (opening one that is awaiting an admin marks it In Progress;
+/// "Send and mark as Fulfilled" finishes it) -- the same rules as the web app's Fulfillment tab.
+struct FulfillmentThreadPage: View {
+    let account: RellmAccount
+    let threadId: String
+    let admin: Bool
+    @EnvironmentObject private var session: NativeSession
+    @Environment(\.appTheme) private var theme
+    @State private var draft = ""
+    @State private var busy = false
+    @State private var error: String?
+    @State private var opened = false
+
+    var body: some View {
+        let thread = session.inbox.thread(threadId, accountId: account.id, admin: admin)
+        VStack(spacing: 0) {
+            if let thread {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 10) {
+                            header(thread)
+                            ForEach(thread.notes) { note in
+                                NoteBubble(note: note, thread: thread, mine: note.userId == account.userId, showStatus: thread.isHosting)
+                                    .id(note.id)
+                            }
+                            if thread.notes.isEmpty { Text("No notes yet.").font(.subheadline).foregroundStyle(.secondary) }
+                        }
+                        .padding(12)
+                    }
+                    .onChange(of: thread.notes.count) { _, _ in
+                        if let last = thread.notes.last { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } }
+                    }
+                }
+                if admin { composer(thread) } else { Color.clear.frame(height: 0).clearingBarAndKeyboard() }
+            } else {
+                ContentUnavailableView("This subscription is gone", systemImage: "tray")
+            }
+        }
+        .background(theme.background)
+        .navigationTitle(thread?.title ?? "Subscription")
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: threadId) { await open() }
+    }
+
+    private func header(_ thread: FulfillmentThread) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                StatusPill(text: thread.stateText, tint: thread.state == .active ? .green : thread.state == .canceled ? .gray : .orange)
+                if thread.isHosting {
+                    StatusPill(text: thread.statusText, tint: thread.status == .fulfilled ? .green : thread.status == .inProgress ? .blue : .orange)
+                }
+                Text(thread.price).font(.caption).foregroundStyle(.secondary)
+            }
+            if admin, let buyer = thread.buyer { Text("Bought by \(buyer.name)").font(.subheadline) }
+            if let renews = thread.renewsAt, thread.state != .canceled {
+                Text("\(thread.state == .endsAtRenewal ? "Ends" : "Renews") \(renews.formatted(date: .abbreviated, time: .omitted))")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Text(thread.processHint(asAdmin: admin)).font(.footnote).foregroundStyle(.secondary)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(theme.wash, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func composer(_ thread: FulfillmentThread) -> some View {
+        VStack(spacing: 0) {
+            Divider()
+            VStack(spacing: 8) {
+                HStack(alignment: .bottom, spacing: 8) {
+                    TextField("Write a note…", text: $draft, axis: .vertical)
+                        .lineLimit(1...5)
+                        .textFieldStyle(.roundedBorder)
+                    Button { Task { await send(thread, status: thread.status) } } label: {
+                        if busy { ProgressView() } else { Image(systemName: "paperplane.fill") }
+                    }
+                    .disabled(busy || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityLabel("Send note")
+                }
+                if thread.isHosting {
+                    Button { Task { await send(thread, status: .fulfilled) } } label: {
+                        Text("Send and mark as Fulfilled").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(busy || (thread.status == .fulfilled && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+                }
+                if let error { ErrorLine(message: error) }
+            }
+            .padding(10)
+        }
+        .clearingBarAndKeyboard()
+        .background(theme.background)
+    }
+
+    /// Opening a chat reads it (the buyer's marker, or the admin's own), and an hosting order still awaiting an admin
+    /// moves to In Progress -- once per time the page opens, never twice at the same moment.
+    private func open() async {
+        guard !opened, let thread = session.inbox.thread(threadId, accountId: account.id, admin: admin),
+            let data = session.dataSource(host: account.host, account: account.id)
+        else { return }
+        opened = true
+        if admin, thread.isHosting, thread.status == .awaitingHostAdmin {
+            busy = true
+            if let saved = try? await data.appendFulfillmentNote(to: thread, userId: account.userId, text: "", status: .inProgress) {
+                session.inbox.replace(saved, accountId: account.id, admin: true)
+            }
+            busy = false
+        }
+        guard let current = session.inbox.thread(threadId, accountId: account.id, admin: admin),
+            current.unreadCount(readerId: account.userId, asAdmin: admin) > 0
+        else { return }
+        if let saved = try? await data.markFulfillmentNotesRead(current, asAdmin: admin) {
+            session.inbox.replace(saved, accountId: account.id, admin: admin)
+        }
+    }
+
+    private func send(_ thread: FulfillmentThread, status: Rellm_FulfillmentStatus) async {
+        guard let data = session.dataSource(host: account.host, account: account.id) else { return }
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        busy = true
+        error = nil
+        defer { busy = false }
+        do {
+            let saved = try await data.appendFulfillmentNote(to: thread, userId: account.userId, text: text, status: status)
+            session.inbox.replace(saved, accountId: account.id, admin: admin)
+            draft = ""
+            await session.inbox.refresh()
+        } catch {
+            self.error = WriteFailure.message(for: error)
+        }
+    }
+}
+
+private struct NoteBubble: View {
+    let note: FulfillmentNoteItem
+    let thread: FulfillmentThread
+    let mine: Bool
+    let showStatus: Bool
+    @Environment(\.appTheme) private var theme
+
+    var body: some View {
+        HStack {
+            if mine { Spacer(minLength: 40) }
+            VStack(alignment: mine ? .trailing : .leading, spacing: 3) {
+                Text(author).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 4) {
+                    if !note.text.isEmpty { Text(note.text) }
+                    if showStatus { Text(statusText).font(.caption.weight(.semibold)).foregroundStyle(.secondary) }
+                }
+                .padding(10)
+                .background(mine ? theme.accent.opacity(0.18) : Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
+                if let created = note.createdAt {
+                    Text(created, format: .dateTime.month(.abbreviated).day().hour().minute()).font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+            if !mine { Spacer(minLength: 40) }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var author: String {
+        if mine { return "You" }
+        return note.userId == thread.buyerId ? (thread.buyer?.name ?? "Buyer") : "Host admin"
+    }
+
+    private var statusText: String {
+        switch note.status {
+        case .fulfilled: return "Marked Fulfilled"
+        case .inProgress: return "In progress"
+        default: return "Awaiting host admin"
+        }
+    }
+}
