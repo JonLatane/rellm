@@ -361,13 +361,30 @@ final class WritesTests: XCTestCase {
         XCTAssertEqual(saved.publicNote, "see you")
     }
 
-    func testAnRsvpAlwaysCountsAtLeastTheReader() async throws {
-        let (fake, data) = harness()
+    func testAnRsvpAlwaysCountsAtLeastTheReaderAndNamesThemAsTheAttendee() async throws {
+        let fake = FakeRellm()
+        let rpc = RellmRPC(transport: fake)
+        let accounts = AccountService(store: InMemorySecretStore(), rpc: rpc)
+        var me = RellmAccount(host: "rellm.org", userId: "u7", username: "me", refreshToken: "r", accessToken: "t")
+        me.accessTokenExpiresAt = Date().addingTimeInterval(3600)
+        await accounts.update { $0.rellm = [me] }
+        let data = RellmDataSource(endpoint: endpoint, rpc: rpc, accounts: accounts)
         fake.on("UpsertRsvp") { call in (try? Rellm_Rsvp(serializedBytes: call.body)) ?? Rellm_Rsvp() }
         _ = try await data.setRsvp(occasionId: "o1", existing: nil, choice: .going)
         _ = try await data.setRsvp(occasionId: "o1", existing: nil, choice: .going, guests: 0)
-        let sent = try fake.calls("UpsertRsvp").map { try Rellm_Rsvp(serializedBytes: $0.body).numberOfGuests }
-        XCTAssertEqual(sent, [1, 1])
+        let sent = try fake.calls("UpsertRsvp").map { try Rellm_Rsvp(serializedBytes: $0.body) }
+        XCTAssertEqual(sent.map(\.numberOfGuests), [1, 1])
+        XCTAssertEqual(sent.map(\.userAttendee.userID), ["u7", "u7"], "the server finds the RSVP by who is attending")
+    }
+
+    func testAnRsvpNeedsASignedInReader() async {
+        let (fake, data) = harness()
+        fake.on("UpsertRsvp") { _ in Rellm_Rsvp() }
+        do {
+            _ = try await data.setRsvp(occasionId: "o1", existing: nil, choice: .going)
+            XCTFail("expected an error")
+        } catch {}
+        XCTAssertTrue(fake.calls("UpsertRsvp").isEmpty)
     }
 
     // MARK: Following

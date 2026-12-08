@@ -575,8 +575,15 @@ extension RellmDataSource {
 
     @discardableResult
     func setRsvp(occasionId: String, existing: RsvpItem?, choice: RsvpChoice, guests: Int = 1, publicNote: String = "") async throws -> RsvpItem {
+        // The server finds the RSVP by *who is attending* in the request (not by its id or the session), so the signed-in
+        // user goes in as the attendee, as the web app does. Signed out, there is no one to RSVP as.
+        let signedInId = await activeAccount()?.userId
+        guard let attendeeId = existing?.userId ?? signedInId else { throw AccountError.sessionEnded }
         var rsvp = Rellm_Rsvp()
         if let existing { rsvp.id = existing.id }
+        var attendee = Rellm_UserAttendee()
+        attendee.userID = attendeeId
+        rsvp.userAttendee = attendee
         rsvp.occasionID = occasionId
         rsvp.status = choice.proto
         // The number of people coming, the reader included: the server refuses fewer than one.

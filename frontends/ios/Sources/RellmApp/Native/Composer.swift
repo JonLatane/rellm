@@ -90,8 +90,13 @@ struct ActingAsSection: View {
     }
 
     /// The account to start with: the active one on `host`, else on the app's own server, else the first.
-    static func defaultAccountId(session: NativeSession, host: String?) -> String {
+    /// With `requireHost`, only an account on `host` will do (a reply, or a message to people picked there): none means "".
+    static func defaultAccountId(session: NativeSession, host: String?, requireHost: Bool = false) -> String {
         let accounts = session.rellmAccounts
+        if requireHost, let host {
+            if let account = session.book.activeRellmAccount(on: host), accounts.contains(where: { $0.id == account.id }) { return account.id }
+            return accounts.first { $0.host == host }?.id ?? ""
+        }
         for candidate in [host, session.mainHost].compactMap({ $0 }) {
             if let account = session.book.activeRellmAccount(on: candidate), accounts.contains(where: { $0.id == account.id }) { return account.id }
         }
@@ -110,16 +115,27 @@ final class PostComposerModel: ObservableObject {
     @Published private(set) var busy = false
     @Published var error: String?
     private weak var session: NativeSession?
+    /// A reply names a post on one server, so only an account there can send it.
+    private(set) var requiredHost: String?
 
     func configure(session: NativeSession, host: String?, replyTo: String?) {
         self.session = session
+        requiredHost = replyTo != nil ? host : nil
         if accountId.isEmpty || !session.rellmAccounts.contains(where: { $0.id == accountId }) {
-            accountId = ActingAsSection.defaultAccountId(session: session, host: host)
+            accountId = ActingAsSection.defaultAccountId(session: session, host: host, requireHost: requiredHost != nil)
         }
         if let replyTo { draft.replyToPostId = replyTo }
     }
 
-    var account: RellmAccount? { session?.rellmAccounts.first { $0.id == accountId } }
+    /// The account, unless this is a reply and it isn't on the post's server.
+    var account: RellmAccount? {
+        guard let found = session?.rellmAccounts.first(where: { $0.id == accountId }) else { return nil }
+        if let requiredHost, found.host != requiredHost { return nil }
+        return found
+    }
+
+    /// Set when the reader has no account on the server a reply has to go to.
+    var missingHost: String? { account == nil ? requiredHost : nil }
 
     func submit() async -> Bool {
         guard let session, let account, let data = session.dataSource(host: account.host, account: account.id) else { return false }
@@ -151,7 +167,11 @@ private struct PostComposerForm: View {
 
     var body: some View {
         Form {
-            ActingAsSection(accountId: $model.accountId, locked: replyTo != nil) { model.attached = []; model.tagged = [] }
+            if let missing = model.missingHost {
+                Section { Label("Sign in to \(missing) to reply to this post.", systemImage: "person.crop.circle.badge.exclamationmark") }
+            } else {
+                ActingAsSection(accountId: $model.accountId, locked: replyTo != nil) { model.attached = []; model.tagged = [] }
+            }
             Section {
                 if replyTo == nil { TextField("Title (optional)", text: $model.draft.title) }
                 TextField(replyTo == nil ? "What's on your mind?" : "Write a reply", text: $model.draft.content, axis: .vertical)
@@ -206,7 +226,7 @@ private struct PostComposerForm: View {
         }
         .task { model.configure(session: session, host: host, replyTo: replyTo) }
         .sheet(isPresented: $attaching) {
-            if let account = model.account { MediaAttachSheet(account: account, selected: $model.attached) }
+            if let account = model.account { MediaAttachSheet(account: account, selected: $model.attached, isStillCurrent: { model.account?.id == account.id }) }
         }
         .sheet(isPresented: $tagging) {
             if let account = model.account {
@@ -336,7 +356,7 @@ private struct EventComposerForm: View {
         }
         .task { model.configure(session: session, host: host) }
         .sheet(isPresented: $attaching) {
-            if let account = model.account { MediaAttachSheet(account: account, selected: $model.attached) }
+            if let account = model.account { MediaAttachSheet(account: account, selected: $model.attached, isStillCurrent: { model.account?.id == account.id }) }
         }
         .disabled(model.busy)
     }
@@ -354,15 +374,25 @@ final class MessageComposerModel: ObservableObject {
     @Published var error: String?
     private weak var session: NativeSession?
 
+    /// People already chosen (a message to someone) are known by IDs on one server, so only an account there can send it.
+    private(set) var requiredHost: String?
+
     func configure(session: NativeSession, host: String?, recipients initial: [FeedAuthor]) {
         self.session = session
         if recipients.isEmpty { recipients = initial }
+        requiredHost = initial.isEmpty ? nil : host
         if accountId.isEmpty || !session.rellmAccounts.contains(where: { $0.id == accountId }) {
-            accountId = ActingAsSection.defaultAccountId(session: session, host: host)
+            accountId = ActingAsSection.defaultAccountId(session: session, host: host, requireHost: requiredHost != nil)
         }
     }
 
-    var account: RellmAccount? { session?.rellmAccounts.first { $0.id == accountId } }
+    var account: RellmAccount? {
+        guard let found = session?.rellmAccounts.first(where: { $0.id == accountId }) else { return nil }
+        if let requiredHost, found.host != requiredHost { return nil }
+        return found
+    }
+
+    var missingHost: String? { account == nil ? requiredHost : nil }
 
     var canSend: Bool { !recipients.isEmpty && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
@@ -392,7 +422,11 @@ private struct MessageComposerForm: View {
 
     var body: some View {
         Form {
-            ActingAsSection(accountId: $model.accountId) { model.recipients = [] }
+            if let missing = model.missingHost {
+                Section { Label("Sign in to \(missing) to message them.", systemImage: "person.crop.circle.badge.exclamationmark") }
+            } else {
+                ActingAsSection(accountId: $model.accountId, locked: model.requiredHost != nil) { model.recipients = [] }
+            }
             Section("To") {
                 ForEach(model.recipients, id: \.id) { person in
                     HStack {
@@ -547,6 +581,9 @@ struct MediaAttachSheet: View {
     let account: RellmAccount
     @Binding var selected: [MediaItem]
     var allowsMultiple = true
+    /// Whether the draft still belongs to `account` (the writer may have switched servers while an upload was running, which
+    /// clears the attachments: what finishes afterwards is for the old server and must not be added back).
+    var isStillCurrent: () -> Bool = { true }
     @EnvironmentObject private var session: NativeSession
     @Environment(\.dismiss) private var dismiss
     @StateObject private var holder = Holder()
@@ -613,6 +650,7 @@ struct MediaAttachSheet: View {
                     let ids = Set(await uploader.uploadReturningIds(files, as: account, removeAfter: true))
                     if !ids.isEmpty {
                         await model.reload()
+                        guard isStillCurrent() else { return }
                         // What was just uploaded (by its IDs, not "whatever is new") is attached straight away.
                         let fresh = model.items.filter { ids.contains($0.mediaId) }
                         for item in fresh where !selected.contains(where: { $0.id == item.id }) { toggle(item) }
