@@ -279,6 +279,7 @@ struct MediaRow: View {
     @State private var downloading = false
     @State private var downloadFailed = false
     @State private var exported: ExportedFile?
+    @State private var lastExport: URL?
 
     var body: some View {
         HStack(spacing: 12) {
@@ -310,31 +311,44 @@ struct MediaRow: View {
             if downloading { ProgressView() }
             if let manage { ManageMenu(management: manage) }
         }
-        .sheet(item: $exported) { file in ShareSheet(url: file.url) }
+        .sheet(item: $exported, onDismiss: removeExport) { file in ShareSheet(url: file.url) }
         .alert("Couldn't open the file", isPresented: $downloadFailed) { Button("OK", role: .cancel) {} }
     }
 
     /// Fetches the file inside the app and hands the local copy to the share sheet. The account's token never goes into
     /// a link given to the browser (it would sit in its address bar and history).
     private func download(_ url: URL) async {
+        guard !downloading else { return }
         downloading = true
         defer { downloading = false }
+        var folder: URL?
         do {
             let (temporary, response) = try await URLSession.shared.download(from: authorizer.authorize(url))
             guard let status = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(status) else {
                 downloadFailed = true
                 return
             }
-            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("downloads", isDirectory: true)
+            let created = FileManager.default.temporaryDirectory.appendingPathComponent("downloads", isDirectory: true)
                 .appendingPathComponent(UUID().uuidString, isDirectory: true)
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            folder = created
+            try FileManager.default.createDirectory(at: created, withIntermediateDirectories: true)
             let name = item.title.isEmpty ? url.lastPathComponent : item.title.replacingOccurrences(of: "/", with: "-")
-            let destination = folder.appendingPathComponent(name)
+            let destination = created.appendingPathComponent(name)
             try FileManager.default.moveItem(at: temporary, to: destination)
+            lastExport = destination
             exported = ExportedFile(url: destination)
         } catch {
+            if let folder { try? FileManager.default.removeItem(at: folder) }
             downloadFailed = true
         }
+    }
+
+    /// The copy only exists to be shared: once the sheet closes (shared or cancelled) it goes, so private media doesn't
+    /// pile up in the app's temporary files.
+    private func removeExport() {
+        guard let file = lastExport else { return }
+        lastExport = nil
+        try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
     }
 }
 
