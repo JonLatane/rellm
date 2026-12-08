@@ -9,6 +9,7 @@ final class MediaModel: ObservableObject {
     struct Owner: Equatable {
         var host: String
         var userId: String
+        var accountId: String
     }
 
     @Published private(set) var items: [MediaItem] = []
@@ -74,12 +75,13 @@ final class MediaModel: ObservableObject {
         let request = RellmDataSource.MediaRequest(kind: activeKind, userId: owner?.userId, searchText: activeSearch, page: 0)
         let pages = pending.map { ($0, state.page(for: $0)) }
         let session = self.session
+        let accountId = owner?.accountId
         await withTaskGroup(of: (FeedSource, RellmDataSource.MediaPage?).self) { group in
             for (source, page) in pages {
                 group.addTask {
                     var next = request
                     next.page = page
-                    guard let data = await session.dataSource(host: source.host) else { return (source, nil) }
+                    guard let data = await session.dataSource(host: source.host, account: accountId) else { return (source, nil) }
                     return (source, try? await data.media(next))
                 }
             }
@@ -103,11 +105,12 @@ final class MediaModel: ObservableObject {
     }
 
     func delete(_ item: MediaItem) async -> Bool {
-        guard let data = session.dataSource(host: item.source.host) else { return false }
+        guard let data = session.dataSource(host: item.source.host, account: owner?.accountId) else { return false }
         do {
             try await data.deleteMedia(id: item.mediaId)
-            state.remove(id: item.id)
-            publish()
+            // Everything after it moved up a place on the server, so the pages already loaded no longer line up with the
+            // next offset: start the listing over (same search and kind).
+            await reload()
             return true
         } catch {
             return false
@@ -115,7 +118,7 @@ final class MediaModel: ObservableObject {
     }
 
     func rename(_ item: MediaItem, name: String, description: String) async -> Bool {
-        guard let data = session.dataSource(host: item.source.host) else { return false }
+        guard let data = session.dataSource(host: item.source.host, account: owner?.accountId) else { return false }
         do {
             _ = try await data.updateMedia(id: item.mediaId, name: name, description: description)
             await reload()
@@ -136,7 +139,7 @@ final class AccountDetailsModel: ObservableObject {
     init(session: NativeSession) { self.session = session }
 
     func load(_ account: RellmAccount) async {
-        guard !loading.contains(account.id), let data = session.dataSource(host: account.host) else { return }
+        guard !loading.contains(account.id), let data = session.dataSource(host: account.host, account: account.id) else { return }
         loading.insert(account.id)
         let result = await data.accountDetails()
         loading.remove(account.id)

@@ -24,7 +24,22 @@ final class MarketModel: ObservableObject {
     @Published private(set) var failed = false
     @Published private(set) var buyingId: String?
     @Published var message: String?
-    @Published var host: String
+    /// The server shown. Changing it empties the catalog at once: nothing from the old server can be bought on the new one.
+    @Published var host: String {
+        didSet {
+            guard oldValue != host else { return }
+            catalogHost = nil
+            products = []
+            subscriptions = []
+            status = nil
+            message = nil
+            failed = false
+        }
+    }
+    /// Whose catalog `products` is (nil until it has loaded): a purchase is only started from a catalog of the host shown.
+    @Published private(set) var catalogHost: String?
+    /// Whether the server's Market is open and can take payments, once known.
+    @Published private(set) var status: RellmDataSource.MarketStatus?
 
     private let session: NativeSession
     private var generation = 0
@@ -36,17 +51,31 @@ final class MarketModel: ObservableObject {
 
     var account: RellmAccount? { session.book.activeRellmAccount(on: host) }
 
+    /// Why buying isn't offered on this server right now, if it isn't.
+    var unavailableReason: String? {
+        guard let status else { return nil }
+        if !status.enabled { return "This server's Market is closed." }
+        if !status.stripeConfigured { return "This server isn't set up to take payments yet." }
+        return nil
+    }
+
+    /// Whether the cards on screen are the current server's, loaded, and can be bought from.
+    var canBuy: Bool { catalogHost == host && !isLoading && unavailableReason == nil }
+
     func reload() async {
         generation += 1
         let gen = generation
-        guard let data = session.dataSource(host: host) else { return }
+        let loadingHost = host
+        guard let data = session.dataSource(host: loadingHost) else { return }
         isLoading = true
         failed = false
         message = nil
+        async let marketStatus = data.marketStatus()
         do {
             let loaded = try await data.products()
             guard gen == generation else { return }
             products = loaded
+            catalogHost = loadingHost
         } catch {
             guard gen == generation else { return }
             products = []
@@ -59,21 +88,34 @@ final class MarketModel: ObservableObject {
         } else if gen == generation {
             subscriptions = []
         }
-        if gen == generation { isLoading = false }
+        let loadedStatus = await marketStatus
+        if gen == generation {
+            status = loadedStatus
+            isLoading = false
+        }
         await session.reload()
     }
 
-    /// Starts a purchase: the checkout page to open, or `nil` (with `message` saying why).
+    /// Starts a purchase: the checkout page to open, or `nil` (with `message` saying why, or that a subscription resumed).
     func buy(_ product: MarketProductItem) async -> URL? {
-        guard let data = session.dataSource(host: host), account != nil else { return nil }
+        // Only from the catalog of the server shown, once it has loaded: ids are per server.
+        let buyingHost = host
+        guard canBuy, catalogHost == buyingHost, let data = session.dataSource(host: buyingHost), account != nil else { return nil }
         buyingId = product.id
         defer { buyingId = nil }
         do {
-            if let url = try await data.checkoutURL(productId: product.id) { return url }
-            // No checkout: an earlier subscription was resumed.
-            message = "Your subscription is active again."
-            await reload()
-            return nil
+            switch try await data.startPurchase(productId: product.id) {
+            case .checkout(let url):
+                return url
+            case .resumed:
+                // Refresh first (it clears the message), then say so.
+                await reload()
+                message = "Your subscription is active again."
+                return nil
+            case .invalid:
+                message = "The server didn't send a checkout page. Try again later."
+                return nil
+            }
         } catch let error as RPCError {
             message = Self.message(for: error)
             return nil
@@ -86,7 +128,8 @@ final class MarketModel: ObservableObject {
     private static func message(for error: RPCError) -> String {
         switch error.message {
         case "sold_out", "product_sold_out": return "That one is sold out."
-        case "payments_not_configured": return "This server isn't set up to take payments yet."
+        case "payments_not_configured", "stripe_not_configured": return "This server isn't set up to take payments yet."
+        case "market_disabled": return "This server's Market is closed."
         default: return "Couldn't start the purchase."
         }
     }
@@ -95,15 +138,40 @@ final class MarketModel: ObservableObject {
 struct MarketPage: View {
     @EnvironmentObject private var session: NativeSession
     @StateObject private var holder = Holder()
+
+    var body: some View {
+        // The model is held (it needs the session); the content observes it, so what it publishes redraws the page.
+        MarketContent(model: holder.model(session: session))
+    }
+
+    @MainActor
+    final class Holder: ObservableObject {
+        private var created: MarketModel?
+        func model(session: NativeSession) -> MarketModel {
+            if let created { return created }
+            let model = MarketModel(session: session)
+            created = model
+            return model
+        }
+    }
+}
+
+private struct MarketContent: View {
+    @ObservedObject var model: MarketModel
+    @EnvironmentObject private var session: NativeSession
     @State private var checkout: WebLink?
     @Environment(\.barInset) private var barInset
     @Environment(\.appTheme) private var theme
 
     var body: some View {
-        let model = holder.model(session: session)
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if session.activeRellmServers.count > 1 { serverPicker(model) }
+                if let reason = model.unavailableReason {
+                    Label(reason, systemImage: "exclamationmark.circle").font(.footnote).padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(theme.wash, in: RoundedRectangle(cornerRadius: 10))
+                }
                 if let message = model.message {
                     Label(message, systemImage: "info.circle").font(.footnote).padding(10)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -149,7 +217,7 @@ struct MarketPage: View {
         } else {
             ForEach(model.products) { product in
                 ProductCard(
-                    product: product, signedIn: model.account != nil, buying: model.buyingId == product.id,
+                    product: product, signedIn: model.account != nil, canBuy: model.canBuy, buying: model.buyingId == product.id,
                     buy: {
                         Task {
                             if let url = await model.buy(product) { checkout = WebLink(url: url) }
@@ -160,22 +228,13 @@ struct MarketPage: View {
             }
         }
     }
-
-    @MainActor
-    final class Holder: ObservableObject {
-        private var created: MarketModel?
-        func model(session: NativeSession) -> MarketModel {
-            if let created { return created }
-            let model = MarketModel(session: session)
-            created = model
-            return model
-        }
-    }
 }
 
 struct ProductCard: View {
     let product: MarketProductItem
     let signedIn: Bool
+    /// The catalog on screen is the current server's, loaded, and the server takes orders.
+    let canBuy: Bool
     let buying: Bool
     let buy: () -> Void
     let signIn: () -> Void
@@ -220,7 +279,7 @@ struct ProductCard: View {
                 if buying { ProgressView() } else { Text("Buy") }
             }
             .buttonStyle(.borderedProminent)
-            .disabled(buying)
+            .disabled(buying || !canBuy)
         }
     }
 }

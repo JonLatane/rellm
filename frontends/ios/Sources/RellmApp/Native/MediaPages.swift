@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // MARK: Pages
 
@@ -275,12 +276,14 @@ struct MediaRow: View {
     @EnvironmentObject private var playback: PlaybackCenter
     @Environment(\.appTheme) private var theme
     @Environment(\.mediaAuthorizer) private var authorizer
-    @Environment(\.openURL) private var openURL
+    @State private var downloading = false
+    @State private var downloadFailed = false
+    @State private var exported: ExportedFile?
 
     var body: some View {
         HStack(spacing: 12) {
             Button {
-                if item.kind == .other, let url = item.fileURL { openURL(authorizer.authorize(url)) } else { open() }
+                if item.kind == .other, let url = item.fileURL { Task { await download(url) } } else { open() }
             } label: {
                 HStack(spacing: 12) {
                     MediaThumbnail(item: item)
@@ -304,9 +307,47 @@ struct MediaRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            if downloading { ProgressView() }
             if let manage { ManageMenu(management: manage) }
         }
+        .sheet(item: $exported) { file in ShareSheet(url: file.url) }
+        .alert("Couldn't open the file", isPresented: $downloadFailed) { Button("OK", role: .cancel) {} }
     }
+
+    /// Fetches the file inside the app and hands the local copy to the share sheet. The account's token never goes into
+    /// a link given to the browser (it would sit in its address bar and history).
+    private func download(_ url: URL) async {
+        downloading = true
+        defer { downloading = false }
+        do {
+            let (temporary, response) = try await URLSession.shared.download(from: authorizer.authorize(url))
+            guard let status = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(status) else {
+                downloadFailed = true
+                return
+            }
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("downloads", isDirectory: true)
+                .appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let name = item.title.isEmpty ? url.lastPathComponent : item.title.replacingOccurrences(of: "/", with: "-")
+            let destination = folder.appendingPathComponent(name)
+            try FileManager.default.moveItem(at: temporary, to: destination)
+            exported = ExportedFile(url: destination)
+        } catch {
+            downloadFailed = true
+        }
+    }
+}
+
+struct ExportedFile: Identifiable {
+    let id = UUID()
+    let url: URL
+}
+
+/// The system share sheet for one local file (open in another app, save to Files, AirDrop...).
+struct ShareSheet: UIViewControllerRepresentable {
+    let url: URL
+    func makeUIViewController(context: Context) -> UIActivityViewController { UIActivityViewController(activityItems: [url], applicationActivities: nil) }
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
 
 // MARK: Images, full screen

@@ -236,25 +236,66 @@ final class MarketAndAccountDetailsTests: XCTestCase {
         XCTAssertFalse(products[0].soldOut)
     }
 
-    func testCheckoutIsAnHttpsURLOrNothing() async throws {
+    func testCheckoutIsAnHttpsURLOrResumedOrInvalid() async throws {
         let (fake, data, _) = harness()
         fake.on("MakeMarketPurchase") { call in
             var response = Rellm_MakeMarketPurchaseResponse()
             response.checkoutURL = "https://checkout.stripe.com/c/pay/abc"
             return response
         }
-        let url = try await data.checkoutURL(productId: "p")
-        XCTAssertEqual(url?.host, "checkout.stripe.com")
+        let outcome = try await data.startPurchase(productId: "p")
+        guard case .checkout(let url) = outcome else { return XCTFail("expected a checkout, got \(outcome)") }
+        XCTAssertEqual(url.host, "checkout.stripe.com")
         fake.on("MakeMarketPurchase") { _ in
             var response = Rellm_MakeMarketPurchaseResponse()
             response.checkoutURL = "javascript:alert(1)"
             return response
         }
-        let bad = try await data.checkoutURL(productId: "p")
-        XCTAssertNil(bad)
+        let bad = try await data.startPurchase(productId: "p")
+        XCTAssertEqual(bad, .invalid)
+        // Neither a checkout nor a resumed subscription is not a success.
         fake.on("MakeMarketPurchase") { _ in Rellm_MakeMarketPurchaseResponse() }
-        let resumed = try await data.checkoutURL(productId: "p")
-        XCTAssertNil(resumed, "a resumed subscription has no checkout")
+        let empty = try await data.startPurchase(productId: "p")
+        XCTAssertEqual(empty, .invalid)
+        fake.on("MakeMarketPurchase") { _ in
+            var response = Rellm_MakeMarketPurchaseResponse()
+            response.resumedSubscription = Rellm_MarketSubscription()
+            return response
+        }
+        let resumed = try await data.startPurchase(productId: "p")
+        XCTAssertEqual(resumed, .resumed, "a resumed subscription has no checkout")
+    }
+
+    func testMarketStatusReadsTheServersPublicSignals() async throws {
+        let (fake, data, _) = harness()
+        fake.on("GetServerConfiguration") { _ in
+            var configuration = Rellm_ServerConfiguration()
+            configuration.marketSettings.enabled = true
+            configuration.marketSettings.stripeConfigured = false
+            return configuration
+        }
+        let status = await data.marketStatus()
+        XCTAssertEqual(status, RellmDataSource.MarketStatus(enabled: true, stripeConfigured: false))
+    }
+
+    func testACallScopedToAnAccountUsesThatAccountsToken() async throws {
+        let (fake, data, accounts) = harness()
+        let future = Date().addingTimeInterval(3600)
+        var first = RellmAccount(host: "rellm.org", userId: "u1", username: "one", refreshToken: "r1", accessToken: "token-one")
+        first.accessTokenExpiresAt = future
+        var second = RellmAccount(host: "rellm.org", userId: "u2", username: "two", refreshToken: "r2", accessToken: "token-two")
+        second.accessTokenExpiresAt = future
+        await accounts.update { $0.rellm = [first, second] }
+        fake.on("GetCurrentUser") { _ in Rellm_User() }
+        _ = await data.accountDetails()
+        XCTAssertEqual(fake.calls("GetCurrentUser").last?.authorization, "token-one", "unscoped: the server's active account")
+        var scoped = data
+        scoped.accountId = second.id
+        _ = await scoped.accountDetails()
+        XCTAssertEqual(fake.calls("GetCurrentUser").last?.authorization, "token-two", "scoped: that account, never another")
+        scoped.accountId = "gone"
+        _ = await scoped.accountDetails()
+        XCTAssertEqual(fake.calls("GetCurrentUser").count, 2, "an account that can't act makes no call as another or anonymously")
     }
 
     func testAccountDetailsCollectStorageSubscriptionsAndModelsAndEachMayFail() async throws {

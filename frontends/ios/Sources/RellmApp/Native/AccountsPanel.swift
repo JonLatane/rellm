@@ -44,7 +44,7 @@ private struct AccountsPanelContent: View {
     let maxHeight: CGFloat
     let close: () -> Void
     @State private var adding = false
-    @State private var showsMyMedia = false
+    @State private var myMediaFor: RellmAccount?
     @State private var drag: CGSize = .zero
 
     /// How far a swipe has to go (points) before letting go dismisses the panel.
@@ -95,13 +95,13 @@ private struct AccountsPanelContent: View {
                 .onEnded { value in finish(value, horizontalOnly: true) }
         )
         .onAppear { if session.book.isEmpty { adding = true } }
-        .sheet(isPresented: $showsMyMedia) {
+        .sheet(item: $myMediaFor) { account in
             NavigationStack {
-                MyMediaView()
+                MyMediaView(accountId: account.id)
                     .environment(\.barInset, 12)
                     .navigationTitle("My Media")
                     .navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showsMyMedia = false } } }
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { myMediaFor = nil } } }
             }
         }
         .accessibilityAction(.escape) { close() }
@@ -160,7 +160,7 @@ private struct AccountsPanelContent: View {
                     ForEach(accounts) { account in
                         RellmAccountCard(
                             account: account, details: details, model: model,
-                            openMyMedia: { showsMyMedia = true },
+                            openMyMedia: session.mediaAccounts.contains(where: { $0.id == account.id }) ? { myMediaFor = account } : nil,
                             openMarket: navigator.canOpen(.market) ? { close(); navigator.open(.market) } : nil)
                     }
                 }
@@ -262,7 +262,7 @@ private struct RellmAccountCard: View {
     let account: RellmAccount
     @ObservedObject var details: AccountDetailsModel
     @ObservedObject var model: AccountsModel
-    let openMyMedia: () -> Void
+    let openMyMedia: (() -> Void)?
     let openMarket: (() -> Void)?
     @State private var expanded = false
     @Environment(\.appTheme) private var theme
@@ -304,7 +304,7 @@ private struct RellmAccountCard: View {
         VStack(alignment: .leading, spacing: 10) {
             StorageMeter(details: loaded, loading: details.loading.contains(account.id))
             HStack {
-                Button(action: openMyMedia) { Label("My Media", systemImage: "photo.on.rectangle") }.buttonStyle(.bordered)
+                if let openMyMedia { Button(action: openMyMedia) { Label("My Media", systemImage: "photo.on.rectangle") }.buttonStyle(.bordered) }
                 if let openMarket { Button(action: openMarket) { Label("Market", systemImage: "cart") }.buttonStyle(.bordered) }
             }
             .font(.footnote)

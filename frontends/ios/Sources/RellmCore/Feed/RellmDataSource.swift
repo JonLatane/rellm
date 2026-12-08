@@ -10,11 +10,20 @@ struct RellmDataSource: Sendable {
     let endpoint: ServerEndpoint
     let rpc: RellmRPC
     let accounts: AccountService
+    /// Act as this account (never another one on the same server): My Media and an account's own details. `nil`: the
+    /// server's active account, if any, as for browsing.
+    var accountId: String?
 
     var source: FeedSource { FeedSource(kind: .rellm, host: endpoint.host) }
 
     /// The signed-in account used for this server, if any.
-    func activeAccount() async -> RellmAccount? { await accounts.book.activeRellmAccount(on: endpoint.host) }
+    func activeAccount() async -> RellmAccount? {
+        let book = await accounts.book
+        if let accountId {
+            return book.rellm.first { $0.id == accountId && $0.host == endpoint.host && $0.enabled && !$0.needsPassword }
+        }
+        return book.activeRellmAccount(on: endpoint.host)
+    }
 
     /// The adapter for this server. (It carries no token: private media is authorized when drawn, `MediaAuthorizer`.)
     func adapter() async -> RellmAdapter {
@@ -27,9 +36,12 @@ struct RellmDataSource: Sendable {
                 return try await accounts.perform(as: account.id) { token in
                     try await rpc.call(method, request, on: endpoint, accessToken: token) as Response
                 }
-            } catch AccountError.sessionEnded {
+            } catch AccountError.sessionEnded where accountId == nil {
                 // The session is over (the Accounts panel will say so); the server's public content is still readable.
             }
+        } else if accountId != nil {
+            // Asked to act as one account that can't: never as another, and never anonymously.
+            throw AccountError.sessionEnded
         }
         return try await rpc.call(method, request, on: endpoint)
     }
@@ -189,15 +201,41 @@ extension RellmDataSource {
         return response.marketSubscriptions.map(MarketAdapter.subscription)
     }
 
-    /// Starts a purchase. The answer is the web checkout to send the buyer to (payment happens there, never in the app),
-    /// or `nil` when an earlier subscription was simply resumed.
-    func checkoutURL(productId: String) async throws -> URL? {
+    /// What starting a purchase came to.
+    enum CheckoutOutcome: Equatable, Sendable {
+        /// The web checkout to send the buyer to (payment happens there, never in the app).
+        case checkout(URL)
+        /// An earlier, canceled-but-paid subscription was resumed: nothing to pay.
+        case resumed
+        /// The server answered with neither (a missing or non-https page): not something to open.
+        case invalid
+    }
+
+    static func outcome(of response: Rellm_MakeMarketPurchaseResponse) -> CheckoutOutcome {
+        // Only an https page: the URL came from a server.
+        if !response.checkoutURL.isEmpty {
+            if let url = URL(string: response.checkoutURL), url.scheme == "https", url.host != nil { return .checkout(url) }
+            return .invalid
+        }
+        return response.hasResumedSubscription ? .resumed : .invalid
+    }
+
+    func startPurchase(productId: String) async throws -> CheckoutOutcome {
         var request = Rellm_MakeMarketPurchaseRequest()
         request.marketProductID = productId
         let response: Rellm_MakeMarketPurchaseResponse = try await call("MakeMarketPurchase", request)
-        // Only an https page: the URL came from a server.
-        guard let url = URL(string: response.checkoutURL), url.scheme == "https", url.host != nil else { return nil }
-        return url
+        return Self.outcome(of: response)
+    }
+
+    /// Whether this server's Market is open, and whether it can take payments (the public signals in its configuration).
+    struct MarketStatus: Equatable, Sendable {
+        var enabled: Bool
+        var stripeConfigured: Bool
+    }
+
+    func marketStatus() async -> MarketStatus? {
+        guard let configuration: Rellm_ServerConfiguration = try? await call("GetServerConfiguration", Google_Protobuf_Empty()) else { return nil }
+        return MarketStatus(enabled: configuration.marketSettings.enabled, stripeConfigured: configuration.marketSettings.stripeConfigured)
     }
 
     // MARK: The account

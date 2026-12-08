@@ -18,7 +18,11 @@ final class PlaybackCenter: ObservableObject {
     @Published var showsFullPlayer = false
 
     /// The tokens private media needs, kept current by the root view.
-    var authorizer = MediaAuthorizer()
+    var authorizer = MediaAuthorizer() {
+        didSet { if authorizer != oldValue { reauthorizeCurrent() } }
+    }
+    /// The URL (token included) the current item was opened with.
+    private var loadedURL: URL?
 
     private var player: AVPlayer?
     private var timeObserver: Any?
@@ -86,21 +90,32 @@ final class PlaybackCenter: ObservableObject {
 
     // MARK: Loading
 
-    private func load(at newIndex: Int) {
+    /// A token lasts 15 minutes and rides in the item's URL, so a longer track (or a seek, or a retry after a failure) would
+    /// be refused: when the tokens are renewed, reopen the current item with the new one, at the same place.
+    private func reauthorizeCurrent() {
+        guard let index, queue.indices.contains(index), let url = queue[index].fileURL else { return }
+        guard authorizer.authorize(url) != loadedURL else { return }
+        load(at: index, startAt: position, autoplay: isPlaying || failed)
+    }
+
+    private func load(at newIndex: Int, startAt start: Double = 0, autoplay: Bool = true) {
         guard queue.indices.contains(newIndex), let url = queue[newIndex].fileURL else { return }
         teardown()
         index = newIndex
         failed = false
-        position = 0
+        position = start
         duration = 0
         isBuffering = true
         configureSession()
         installCommandsIfNeeded()
 
         // The token goes in at the moment the file is asked for (it expires, so it is never kept in the model).
-        let item = AVPlayerItem(url: authorizer.authorize(url))
+        let authorized = authorizer.authorize(url)
+        loadedURL = authorized
+        let item = AVPlayerItem(url: authorized)
         let player = AVPlayer(playerItem: item)
         self.player = player
+        if start > 0 { player.seek(to: CMTime(seconds: start, preferredTimescale: 600)) }
 
         statusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             Task { @MainActor [weak self] in
@@ -129,13 +144,15 @@ final class PlaybackCenter: ObservableObject {
         }
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] time in
             Task { @MainActor [weak self] in
-                guard let self, time.seconds.isFinite else { return }
+                // Not a position queued for a track that has since been replaced.
+                guard let self, self.player === player, time.seconds.isFinite else { return }
                 self.position = time.seconds
             }
         }
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                // The end of the track that is playing, not of one already switched away from.
+                guard let self, self.player?.currentItem === item else { return }
                 if self.hasNext { self.next() } else {
                     self.isPlaying = false
                     self.seek(to: 0)
@@ -143,7 +160,7 @@ final class PlaybackCenter: ObservableObject {
                 }
             }
         }
-        player.play()
+        if autoplay { player.play() }
         updateNowPlaying()
     }
 

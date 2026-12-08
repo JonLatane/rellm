@@ -49,11 +49,18 @@ struct HomePage: View {
             if config.target == .events { await models.events.reload() } else { await models.posts.refresh() }
             _ = await (pinned, strip)
         }
+        // Branding can change under a Home that is already showing (the cached copy first, then the live one): the strip
+        // follows what the server now starts it as, and keeps a reader's own choice when the change is unrelated.
+        .onChange(of: StripDefaults(asRow: config.stripAsRow, span: config.stripCalendarSpan)) { old, new in
+            models.strip.applyServerDefaults(layout: new.asRow ? .row : .calendar, span: new.span)
+        }
         .task(id: config.pinnedPostIds) { await models.pinned.load(ids: config.pinnedPostIds, session: session) }
         .onChange(of: session.book.feedContext) { _, _ in
             models.posts.reload()
             Task {
-                await models.strip.reload()
+                // The strip only runs when it is shown, and the full Events page only when Home is the Events.
+                if config.showsEventsStrip { await models.strip.reload() }
+                if config.target == .events { await models.events.reload() }
                 await models.pinned.load(ids: config.pinnedPostIds, session: session)
             }
         }
@@ -96,6 +103,12 @@ struct HomePage: View {
             return made
         }
     }
+}
+
+/// What the server says the Home events strip starts as.
+private struct StripDefaults: Equatable {
+    var asRow: Bool
+    var span: CalendarSpan
 }
 
 /// The posts an admin pinned to Home (`pinned_post_ids`), loaded one `GetPosts` each, in the admin's order.

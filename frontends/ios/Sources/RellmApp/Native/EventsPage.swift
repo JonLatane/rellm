@@ -49,9 +49,10 @@ struct EventsContent: View {
                     Text(calendarTitle).font(.headline)
                 }
                 Spacer()
-                if strip && model.span != .day {
+                if strip {
                     Menu {
                         Picker("Show", selection: Binding(get: { model.span }, set: { model.setSpan($0) })) {
+                            Text("Day").tag(CalendarSpan.day)
                             Text("Week").tag(CalendarSpan.week)
                             Text("Month").tag(CalendarSpan.month)
                         }

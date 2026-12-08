@@ -21,6 +21,14 @@ final class FeedLoaderTests: XCTestCase {
         XCTAssertEqual(sources.map(\.id), ["rellm:rellm.org", "rellm:other.example", "mastodon:m.example", "bluesky:bsky.app"])
     }
 
+    func testSwitchingASourceOffAppliesToSignedInMastodonAndBlueskyToo() {
+        var book = book()
+        book.setPaused(true, FeedSource(kind: .mastodon, host: "m.example"))
+        book.setPaused(true, .bluesky)
+        let sources = FeedLoader.sources(book: book, mainHost: "rellm.org", mode: .recent)
+        XCTAssertEqual(sources.map(\.id), ["rellm:rellm.org", "rellm:other.example"])
+    }
+
     func testFollowingOnlyReadsServersTheReaderIsSignedInOn() {
         let sources = FeedLoader.sources(book: book(), mainHost: "rellm.org", mode: .following)
         XCTAssertEqual(sources.map(\.id), ["rellm:other.example", "mastodon:m.example", "bluesky:bsky.app"])

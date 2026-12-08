@@ -111,7 +111,8 @@ private struct MainTabs: View {
                     .frame(maxHeight: .infinity, alignment: .bottom)
                     .transition(.scale(scale: 0.85, anchor: .bottomTrailing).combined(with: .opacity))
                 }
-                if playback.current != nil {
+                // Under the Accounts card it would sit on the card's last rows; it comes back when the card closes.
+                if playback.current != nil && !session.accountsOpen {
                     AudioMiniPlayer(playback: playback)
                         .padding(.horizontal, NavBarMetrics.horizontalPadding)
                         .padding(.bottom, NavBarMetrics.top(safeBottom: safeBottom) + 8)

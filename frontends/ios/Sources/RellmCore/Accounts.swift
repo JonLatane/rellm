@@ -145,8 +145,11 @@ struct AccountBook: Codable, Equatable, Sendable {
         }
         for entry in defaults.servers where entry.added && entry.host != main {
             guard take("server:\(entry.host)") else { continue }
-            if !extraServers.contains(entry.host) { extraServers.append(entry.host) }
-            if !entry.pinned { setPaused(true, FeedSource(kind: .rellm, host: entry.host)) }
+            // A server the reader already added keeps whatever state they gave it: only a new one starts switched off.
+            if !extraServers.contains(entry.host) {
+                extraServers.append(entry.host)
+                if !entry.pinned { setPaused(true, FeedSource(kind: .rellm, host: entry.host)) }
+            }
         }
         for entry in defaults.mastodon where entry.added {
             guard take("mastodon:\(entry.host)") else { continue }

@@ -58,7 +58,9 @@ struct FeedLoader: Sendable {
         }
         var seen = Set<String>()
         for account in book.enabledMastodon where seen.insert(account.instanceHost).inserted {
-            result.append(FeedSource(kind: .mastodon, host: account.instanceHost))
+            let source = FeedSource(kind: .mastodon, host: account.instanceHost)
+            // The Servers switch covers an instance the reader is signed in to as well.
+            if !book.isPaused(source) { result.append(source) }
         }
         // An instance read anonymously has no "Following": only its public timelines.
         if mode != .following {
@@ -68,7 +70,7 @@ struct FeedLoader: Sendable {
             }
         }
         if !book.enabledBluesky.isEmpty {
-            result.append(.bluesky)
+            if !book.isPaused(.bluesky) { result.append(.bluesky) }
         } else if mode != .following, book.browsedBluesky != nil, !book.isPaused(.bluesky) {
             result.append(.bluesky)
         }

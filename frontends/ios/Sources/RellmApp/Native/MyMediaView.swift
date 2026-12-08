@@ -85,10 +85,21 @@ struct MyMediaView: View {
     @State private var importing = false
     @State private var editing: MediaItem?
     @State private var deleting: MediaItem?
+    @State private var deleteFailed = false
+    /// Files chosen but not uploaded yet: uploads are public, so the reader confirms first.
+    @State private var pending: PendingUpload?
     @Environment(\.barInset) private var barInset
 
+    init(accountId: String? = nil) { _accountId = State(initialValue: accountId) }
+
+    struct PendingUpload: Identifiable {
+        let id = UUID()
+        var files: [URL]
+        var removeAfter: Bool
+    }
+
     var body: some View {
-        let accounts = session.rellmAccounts
+        let accounts = session.mediaAccounts
         if let account = accounts.first(where: { $0.id == accountId }) ?? accounts.first {
             content(account: account, accounts: accounts)
         } else {
@@ -103,8 +114,8 @@ struct MyMediaView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 if accounts.count > 1 { accountPicker(account: account, accounts: accounts) }
-                storage(account: account, details: details)
-                uploadControls(account: account, model: model, uploader: upload, details: details)
+                StorageMeterSection(account: account, details: details)
+                UploadSection(uploader: upload, picks: $picks, importing: $importing)
                 Picker("Kind", selection: Binding(get: { model.kindFilter }, set: { model.kindFilter = $0; Task { await model.reload() } })) {
                     Text("All").tag(MediaKind?.none)
                     Text("Video").tag(MediaKind?.some(.video))
@@ -113,9 +124,11 @@ struct MyMediaView: View {
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal, 12)
+                // Keyed by account: switching accounts swaps the model, and the new list has to load on its own.
                 MediaListContent(model: model) { item in
                     MediaManagement(rename: { editing = item }, delete: { deleting = item })
                 }
+                .id(account.id)
             }
             .padding(.top, 4)
         }
@@ -132,25 +145,43 @@ struct MyMediaView: View {
         ) { item in
             Button("Delete \"\(item.title)\"", role: .destructive) {
                 Task {
-                    if await model.delete(item) { await details.load(account) }
+                    if await model.delete(item) { await details.load(account) } else { deleteFailed = true }
                 }
             }
         } message: { _ in
             Text("It's removed from your storage and from anything that shows it. This can't be undone.")
+        }
+        .alert("Couldn't delete it", isPresented: $deleteFailed) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Check your connection and try again. It's still in your media.")
+        }
+        .confirmationDialog(
+            "Upload to \(account.host)?", isPresented: Binding(get: { pending != nil }, set: { if !$0 { cancelPending() } }),
+            titleVisibility: .visible, presenting: pending
+        ) { batch in
+            Button("Upload \(batch.files.count == 1 ? "1 file" : "\(batch.files.count) files")") {
+                pending = nil
+                Task {
+                    let scoped = batch.removeAfter ? [] : batch.files.filter { $0.startAccessingSecurityScopedResource() }
+                    defer { scoped.forEach { $0.stopAccessingSecurityScopedResource() } }
+                    if await upload.upload(batch.files, as: account, removeAfter: batch.removeAfter) > 0 {
+                        await model.reload()
+                        await details.load(account)
+                    }
+                }
+            }
+            Button("Cancel", role: .cancel) { cancelPending() }
+        } message: { _ in
+            Text("Uploads are public: anyone with the link can see them, and they count against your storage on \(account.host).")
         }
         .sheet(item: $editing) { item in
             EditMediaSheet(item: item) { name, description in await model.rename(item, name: name, description: description) }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.audio, .movie, .image, .item], allowsMultipleSelection: true) { result in
             guard case .success(let urls) = result, !urls.isEmpty else { return }
-            Task {
-                let scoped = urls.filter { $0.startAccessingSecurityScopedResource() }
-                defer { scoped.forEach { $0.stopAccessingSecurityScopedResource() } }
-                if await upload.upload(urls, as: account, removeAfter: false) > 0 {
-                    await model.reload()
-                    await details.load(account)
-                }
-            }
+            // The security-scoped access is taken again when the upload starts, after the reader confirms.
+            pending = PendingUpload(files: urls, removeAfter: false)
         }
         .onChange(of: picks) { _, items in
             guard !items.isEmpty else { return }
@@ -160,12 +191,17 @@ struct MyMediaView: View {
                     if let file = try? await item.loadTransferable(type: PickedFile.self) { files.append(file.url) }
                 }
                 picks = []
-                if await upload.upload(files, as: account, removeAfter: true) > 0 {
-                    await model.reload()
-                    await details.load(account)
-                }
+                if !files.isEmpty { pending = PendingUpload(files: files, removeAfter: true) }
             }
         }
+    }
+
+    /// Dropping a batch the reader didn't confirm: its copies in the temporary folder go.
+    private func cancelPending() {
+        if let batch = pending, batch.removeAfter {
+            batch.files.forEach { try? FileManager.default.removeItem(at: $0.deletingLastPathComponent()) }
+        }
+        pending = nil
     }
 
     private func accountPicker(account: RellmAccount, accounts: [RellmAccount]) -> some View {
@@ -186,52 +222,13 @@ struct MyMediaView: View {
         }
     }
 
-    private func storage(account: RellmAccount, details: AccountDetailsModel) -> some View {
-        StorageMeter(details: details.details[account.id], loading: details.loading.contains(account.id))
-            .padding(.horizontal, 12)
-    }
-
-    private func uploadControls(account: RellmAccount, model: MediaModel, uploader: MediaUploader, details: AccountDetailsModel) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                PhotosPicker(selection: $picks, maxSelectionCount: 10, matching: .any(of: [.images, .videos])) {
-                    Label("Photos & Videos", systemImage: "photo.on.rectangle.angled")
-                }
-                .buttonStyle(.borderedProminent)
-                Button { importing = true } label: { Label("Files", systemImage: "folder") }
-                    .buttonStyle(.bordered)
-            }
-            .disabled(isUploading(uploader))
-            switch uploader.state {
-            case .idle: EmptyView()
-            case .uploading(let name, let remaining):
-                HStack(spacing: 8) {
-                    ProgressView()
-                    Text("Uploading \(name)\(remaining > 1 ? " (+\(remaining - 1) more)" : "")…").font(.footnote).lineLimit(1)
-                }
-            case .failed(let message):
-                HStack {
-                    Label(message, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.red)
-                    Spacer()
-                    Button("OK") { uploader.clear() }.font(.footnote)
-                }
-            }
-        }
-        .padding(.horizontal, 12)
-    }
-
-    private func isUploading(_ uploader: MediaUploader) -> Bool {
-        if case .uploading = uploader.state { return true }
-        return false
-    }
-
     @MainActor
     final class Holder: ObservableObject {
         private var models: [String: MediaModel] = [:]
         private var detailsModel: AccountDetailsModel?
         func model(session: NativeSession, account: RellmAccount) -> MediaModel {
             if let existing = models[account.id] { return existing }
-            let model = MediaModel(session: session, kind: nil, owner: .init(host: account.host, userId: account.userId))
+            let model = MediaModel(session: session, kind: nil, owner: .init(host: account.host, userId: account.userId, accountId: account.id))
             models[account.id] = model
             return model
         }
@@ -252,6 +249,58 @@ struct MyMediaView: View {
             created = made
             return made
         }
+    }
+}
+
+/// The storage meter of one account, redrawing as its details load.
+private struct StorageMeterSection: View {
+    let account: RellmAccount
+    @ObservedObject var details: AccountDetailsModel
+
+    var body: some View {
+        StorageMeter(details: details.details[account.id], loading: details.loading.contains(account.id))
+            .padding(.horizontal, 12)
+    }
+}
+
+/// The upload buttons and what the uploader is doing, redrawing as it goes.
+private struct UploadSection: View {
+    @ObservedObject var uploader: MediaUploader
+    @Binding var picks: [PhotosPickerItem]
+    @Binding var importing: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                PhotosPicker(selection: $picks, maxSelectionCount: 10, matching: .any(of: [.images, .videos])) {
+                    Label("Photos & Videos", systemImage: "photo.on.rectangle.angled")
+                }
+                .buttonStyle(.borderedProminent)
+                Button { importing = true } label: { Label("Files", systemImage: "folder") }
+                    .buttonStyle(.bordered)
+            }
+            .disabled(isUploading)
+            switch uploader.state {
+            case .idle: EmptyView()
+            case .uploading(let name, let remaining):
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("Uploading \(name)\(remaining > 1 ? " (+\(remaining - 1) more)" : "")…").font(.footnote).lineLimit(1)
+                }
+            case .failed(let message):
+                HStack {
+                    Label(message, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.red)
+                    Spacer()
+                    Button("OK") { uploader.clear() }.font(.footnote)
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+    }
+
+    private var isUploading: Bool {
+        if case .uploading = uploader.state { return true }
+        return false
     }
 }
 

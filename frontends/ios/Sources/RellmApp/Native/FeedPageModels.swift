@@ -307,6 +307,18 @@ final class EventsModel: ObservableObject {
         Task { await reload() }
     }
 
+    /// The server changed what its Home strip starts as (its layout or calendar size): follow it. A reader's own choice
+    /// since is theirs until the server's changes again.
+    func applyServerDefaults(layout newLayout: EventLayout, span newSpan: CalendarSpan) {
+        let changed = newLayout != layout || newSpan != span
+        layout = newLayout
+        if newSpan != span {
+            span = newSpan
+            month = calendar.anchor(for: Date(), span: newSpan)
+        }
+        if changed { Task { await reload() } }
+    }
+
     /// Switches between a month and a week (the strip's calendar), keeping the day on screen.
     func setSpan(_ new: CalendarSpan) {
         guard new != span else { return }

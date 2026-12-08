@@ -151,8 +151,16 @@ final class NativeSession: ObservableObject {
     /// The signed-in, enabled Rellm accounts (each can be used to act on its server).
     var rellmAccounts: [RellmAccount] { book.rellm.filter { $0.enabled && !$0.needsPassword } }
 
-    func dataSource(host: String?) -> RellmDataSource? {
+    /// The accounts My Media can show: one per server -- the one whose token draws that server's private media (the app
+    /// keeps one media token per server).
+    var mediaAccounts: [RellmAccount] {
+        rellmAccounts.filter { book.activeRellmAccount(on: $0.host)?.id == $0.id }
+    }
+
+    /// `account`: act as that account only (My Media, its own storage and subscriptions); otherwise as the server's
+    /// active one, or anonymously.
+    func dataSource(host: String?, account: String? = nil) -> RellmDataSource? {
         guard let endpoint = host.flatMap({ ServerEndpoint($0) }) ?? Optional(self.endpoint) else { return nil }
-        return RellmDataSource(endpoint: endpoint, rpc: rpc, accounts: accounts)
+        return RellmDataSource(endpoint: endpoint, rpc: rpc, accounts: accounts, accountId: account)
     }
 }

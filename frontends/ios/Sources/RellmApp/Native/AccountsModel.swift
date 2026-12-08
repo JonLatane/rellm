@@ -62,7 +62,10 @@ final class AccountsModel: ObservableObject {
 
     func remove(server host: String) async {
         _ = await run {
-            await session.accounts.update { $0.extraServers.removeAll { $0 == host } }
+            await session.accounts.update { book in
+                book.extraServers.removeAll { $0 == host }
+                book.setPaused(false, FeedSource(kind: .rellm, host: host))
+            }
         }
     }
 
@@ -71,6 +74,8 @@ final class AccountsModel: ObservableObject {
         await run {
             guard let endpoint = ServerEndpoint(host) else { throw AccountsFormError.badServer }
             await session.accounts.addServer(endpoint.host)
+            // Something the reader adds themself is on, even if they paused it before removing it.
+            await session.accounts.update { $0.setPaused(false, FeedSource(kind: .rellm, host: endpoint.host)) }
         }
     }
 
@@ -85,7 +90,10 @@ final class AccountsModel: ObservableObject {
         await run {
             guard let endpoint = ServerEndpoint(instance) else { throw AccountsFormError.badServer }
             await session.accounts.update { book in
-                if !book.browsedMastodon.contains(endpoint.host) { book.browsedMastodon.append(endpoint.host) }
+                // An instance the reader is signed in to is already listed (and read) as that account.
+                if !book.browsedMastodon.contains(endpoint.host), !book.mastodon.contains(where: { $0.instanceHost == endpoint.host }) {
+                    book.browsedMastodon.append(endpoint.host)
+                }
                 // Something the reader adds themself is on, even if they paused it before.
                 book.setPaused(false, FeedSource(kind: .mastodon, host: endpoint.host))
             }

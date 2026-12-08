@@ -172,6 +172,14 @@ final class FederationDefaultsTests: XCTestCase {
         XCTAssertEqual(book.extraServers, ["quiet.example", "new.example"])
     }
 
+    func testARecommendationDoesNotSwitchOffAServerTheReaderAlreadyAdded() {
+        var book = AccountBook()
+        book.extraServers = ["quiet.example"]
+        book.apply(FederationDefaults(servers: [.init(host: "quiet.example", configured: true)]), main: "main.example")
+        XCTAssertFalse(book.isPaused(FeedSource(kind: .rellm, host: "quiet.example")), "the reader's own server keeps its state")
+        XCTAssertEqual(book.extraServers, ["quiet.example"])
+    }
+
     func testAMastodonInstanceTheReaderIsSignedInToIsNotAlsoBrowsed() {
         var book = AccountBook()
         book.mastodon = [MastodonAccount(instanceHost: "mastodon.social", accountId: "1", username: "me", accessToken: "t", clientId: "c")]
