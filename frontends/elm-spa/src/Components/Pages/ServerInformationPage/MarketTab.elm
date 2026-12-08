@@ -470,7 +470,7 @@ applyAppleConfig edit config =
                         Just
                             { current
                                 | appleEnabled = changed edit.opened.enabled edit.enabled current.appleEnabled
-                                , appleBundleId = changed edit.opened.bundleId (String.trim edit.bundleId) current.appleBundleId
+                                , appleBundleId = changed (String.trim edit.opened.bundleId) (String.trim edit.bundleId) current.appleBundleId
                                 , appleAllowSandbox = changed edit.opened.allowSandbox edit.allowSandbox current.appleAllowSandbox
                             }
                 }
