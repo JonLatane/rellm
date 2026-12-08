@@ -221,10 +221,11 @@ final class EventsModel: ObservableObject {
         self.embedded = embedded
         self.layout = layout ?? EventLayout.initial(embedded: embedded)
         // The Events tab shows a month; an embedded strip a week, unless the server said otherwise.
-        self.span = span ?? (embedded ? .week : .month)
+        let startSpan = span ?? (embedded ? .week : .month)
+        self.span = startSpan
         self.filter = filter
         self.calendar = calendar
-        self.month = calendar.anchor(for: now, span: self.span)
+        self.month = calendar.anchor(for: now, span: startSpan)
     }
 
     var weeks: [[CalendarDay]] { calendar.weeks(of: month, events: events, now: Date()) }
