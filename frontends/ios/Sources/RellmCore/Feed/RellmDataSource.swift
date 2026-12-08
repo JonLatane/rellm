@@ -30,7 +30,7 @@ struct RellmDataSource: Sendable {
         RellmAdapter(endpoint: endpoint)
     }
 
-    fileprivate func call<Request: SwiftProtobuf.Message, Response: SwiftProtobuf.Message>(_ method: String, _ request: Request) async throws -> Response {
+    func call<Request: SwiftProtobuf.Message, Response: SwiftProtobuf.Message>(_ method: String, _ request: Request) async throws -> Response {
         if let account = await activeAccount() {
             do {
                 return try await accounts.perform(as: account.id) { token in
