@@ -105,7 +105,8 @@ final class NativeSession: ObservableObject {
             if seen.insert(key).inserted, let active = latest.activeRellmAccount(on: host) { wanted.append((key, active.id)) }
         }
         let accounts = self.accounts
-        await refreshPinnedMediaTokens(book: latest, epoch: epoch)
+        // Pinned accounts' tokens refresh alongside the shared ones, so neither waits on the other's slowest server.
+        async let pinned: Void = refreshPinnedMediaTokens(book: latest, epoch: epoch)
         await withTaskGroup(of: (String, String, String)?.self) { group in
             for item in wanted {
                 group.addTask {
@@ -122,13 +123,18 @@ final class NativeSession: ObservableObject {
                 if tokens != mediaAuthorizer.tokens { mediaAuthorizer = MediaAuthorizer(tokens: tokens) }
             }
         }
+        await pinned
     }
 
-    /// Keeps `accountMediaTokens` for the pinned accounts that are still signed in and enabled.
+    /// Keeps `accountMediaTokens` for the pinned accounts that are still signed in and enabled. Each token is published as it
+    /// arrives (a slow or unreachable server holds up only itself), merged into what is published *now* so accounts pinned or
+    /// released while the tokens were in flight aren't undone by an older snapshot.
     private func refreshPinnedMediaTokens(book: AccountBook, epoch: Int) async {
         let ids = pinnedMediaAccounts.keys.filter { id in book.rellm.contains { $0.id == id && $0.enabled && !$0.needsPassword } }
         let accounts = self.accounts
-        var fetched: [String: String] = [:]
+        // Tokens of accounts no longer pinned or signed in go at once.
+        let kept = accountMediaTokens.filter { ids.contains($0.key) }
+        if kept != accountMediaTokens { accountMediaTokens = kept }
         await withTaskGroup(of: (String, String)?.self) { group in
             for id in ids {
                 group.addTask {
@@ -137,22 +143,19 @@ final class NativeSession: ObservableObject {
                 }
             }
             for await result in group {
-                if let (id, token) = result { fetched[id] = token }
+                guard epoch == mediaEpoch, let (id, token) = result, pinnedMediaAccounts[id] != nil else { continue }
+                // A refused refresh ends the account's session (it then needs its password): no token is published for it.
+                guard await accounts.book.rellm.contains(where: { $0.id == id && $0.enabled && !$0.needsPassword }),
+                    epoch == mediaEpoch, pinnedMediaAccounts[id] != nil
+                else { continue }
+                if accountMediaTokens[id] != token { accountMediaTokens[id] = token }
             }
         }
+        // An account whose session ended while its token was being refreshed: its old token stops being sent.
         guard epoch == mediaEpoch else { return }
-        // A refused refresh ends the account's session (it then needs its password): its token stops being sent, however
-        // recently it was minted. Read after the fetches, since the book the pass started with can't know.
-        let after = await accounts.book
-        guard epoch == mediaEpoch else { return }
-        let signedIn = Set(after.rellm.filter { $0.enabled && !$0.needsPassword }.map(\.id))
-        // Merged into what is published *now*: accounts pinned or released while the tokens were being fetched (their own
-        // refresh already published, or their entry dropped) must not be undone by this older snapshot.
-        let stillWanted = Set(ids).intersection(pinnedMediaAccounts.keys).intersection(signedIn)
-        var tokens = accountMediaTokens.filter { stillWanted.contains($0.key) }
-        for (id, token) in fetched where stillWanted.contains(id) { tokens[id] = token }
-        guard tokens != accountMediaTokens else { return }
-        accountMediaTokens = tokens
+        let signedIn = Set(await accounts.book.rellm.filter { $0.enabled && !$0.needsPassword }.map(\.id))
+        let stale = accountMediaTokens.filter { !signedIn.contains($0.key) }
+        if !stale.isEmpty, epoch == mediaEpoch { accountMediaTokens = accountMediaTokens.filter { signedIn.contains($0.key) } }
     }
 
     /// Starts keeping `account`'s own media token fresh (My Media for it is open, or it is playing).
