@@ -127,8 +127,9 @@ final class MarketModel: ObservableObject {
         guard canBuy(product), catalogHost == buyingHost, let buyer = account else { return nil }
         // What was approved was one account's subscription: another account (the first one signed out meanwhile) isn't it.
         if let confirmed, confirmed.accountId != buyer.id {
-            message = "The account changed. Review the subscription and try again."
+            // Refresh first (it clears the message), then say why nothing was bought.
             await reload()
+            message = "The account changed. Review the subscription and try again."
             return nil
         }
         // The RPC acts as exactly this account, never another one that happens to be active by then.

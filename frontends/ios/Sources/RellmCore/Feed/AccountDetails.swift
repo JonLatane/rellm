@@ -117,9 +117,10 @@ struct SubscriptionItem: Identifiable, Equatable, Sendable {
 
 extension Sequence where Element == SubscriptionItem {
     /// The subscription buying `productId` again would restore: canceled but paid up, still running. Mirrors the server
-    /// (`get_resumable_market_subscription`): of several, the one that runs longest.
-    func resumable(forProduct productId: String, now: Date = Date()) -> SubscriptionItem? {
-        filter { $0.productId == productId && $0.state == .endsAtRenewal && ($0.renewsAt ?? .distantPast) > now }
+    /// (`get_resumable_market_subscription`): of several, the one that runs longest. Whether one is still running is the
+    /// server's call (`state`), not this device's clock's.
+    func resumable(forProduct productId: String) -> SubscriptionItem? {
+        filter { $0.productId == productId && $0.state == .endsAtRenewal }
             .max { ($0.renewsAt ?? .distantPast) < ($1.renewsAt ?? .distantPast) }
     }
 }

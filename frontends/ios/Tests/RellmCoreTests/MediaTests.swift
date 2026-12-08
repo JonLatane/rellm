@@ -408,12 +408,11 @@ final class MarketAndAccountDetailsTests: XCTestCase {
         // An older subscription that runs longer, at another price: the server restores that one.
         let newer = item("new", price: "$5/mo", renews: 1_000)
         let older = item("old", price: "$9/mo", renews: 9_000)
-        XCTAssertEqual([newer, older].resumable(forProduct: "p", now: now)?.id, "old")
-        XCTAssertEqual([older, newer].resumable(forProduct: "p", now: now)?.id, "old", "list order doesn't matter")
-        // Other products, active ones, ended ones and ones with no end date are never restored.
-        XCTAssertNil([item("a", product: "q", price: "x", renews: 100)].resumable(forProduct: "p", now: now))
-        XCTAssertNil([item("a", state: .active, price: "x", renews: 100)].resumable(forProduct: "p", now: now))
-        XCTAssertNil([item("a", price: "x", renews: -5)].resumable(forProduct: "p", now: now))
-        XCTAssertNil([item("a", price: "x", renews: nil)].resumable(forProduct: "p", now: now))
+        XCTAssertEqual([newer, older].resumable(forProduct: "p")?.id, "old")
+        XCTAssertEqual([older, newer].resumable(forProduct: "p")?.id, "old", "list order doesn't matter")
+        // Other products and active or canceled ones are never restored (whether one has run out is the server's state).
+        XCTAssertNil([item("a", product: "q", price: "x", renews: 100)].resumable(forProduct: "p"))
+        XCTAssertNil([item("a", state: .active, price: "x", renews: 100)].resumable(forProduct: "p"))
+        XCTAssertNil([item("a", state: .canceled, price: "x", renews: 100)].resumable(forProduct: "p"))
     }
 }
