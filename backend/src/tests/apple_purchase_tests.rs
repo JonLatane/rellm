@@ -1098,6 +1098,33 @@ fn reversing_a_refund_restores_the_subscription_it_ended() {
 }
 
 #[test]
+fn reversing_a_refund_keeps_a_cancellation_the_buyer_made_before_it() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "apple_refund_canceled");
+        let (product, attempt, subscription) = subscribe(conn, &buyer, "9971", in_days(30));
+        let id = subscription.id.clone();
+        let paid = transaction_payload("9971", "9971", "org.rellm.test.storage", &attempt.app_account_token, Some(in_days(30)));
+        deliver(conn, &notification("DID_CHANGE_RENEWAL_STATUS", "AUTO_RENEW_DISABLED", Some(&paid)))?;
+        assert!(row(conn, &id).canceled_at.is_some());
+        let sold_after_cancel = models::get_market_product(product.id, conn)?.sold_count;
+
+        let mut refunded = paid.clone();
+        refunded["revocationDate"] = json!(millis(SystemTime::now()));
+        deliver(conn, &notification("REFUND", "", Some(&refunded)))?;
+        deliver(conn, &notification("REFUND_REVERSED", "", Some(&paid)))?;
+        let restored = row(conn, &id);
+        // The period is back, but the buyer's own cancellation still stands and the slot stays released.
+        assert!(restored.canceled_at.is_some());
+        assert!(restored.service_terminated_at.is_none());
+        assert!(restored.renews_at.is_some_and(|end| end > SystemTime::now()));
+        assert_eq!(models::get_market_product(product.id, conn)?.sold_count, sold_after_cancel);
+        Ok(())
+    });
+}
+
+#[test]
 fn renewal_setting_order_holds_across_the_first_redemption_and_old_receipts_revive_nothing() {
     let mut conn = test_conn();
     conn.test_transaction::<_, tonic::Status, _>(|conn| {

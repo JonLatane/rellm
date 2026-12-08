@@ -823,14 +823,23 @@ fn reverse_refund(transaction: &AppleTransaction, now: SystemTime, conn: &mut Pg
         if removed == 0 || !covers {
             return Ok(());
         }
+        // A buyer who turned auto-renew off before the refund keeps that: the period is restored, the cancellation (and the
+        // slot it released) is not undone. The latest renewal setting Apple signed is the one kept on the purchase attempt.
+        let renewal_off = apple_purchase_intents::table
+            .filter(apple_purchase_intents::subscription_id.eq(subscription.id))
+            .select(apple_purchase_intents::auto_renew_off)
+            .first::<bool>(conn)
+            .optional()?
+            .unwrap_or(false);
+        let canceled_at = if renewal_off { subscription.canceled_at.or(Some(now)) } else { None };
         diesel::update(market_subscriptions::table.filter(market_subscriptions::id.eq(subscription.id)))
             .set((
                 market_subscriptions::renews_at.eq(transaction.expires_at),
-                market_subscriptions::canceled_at.eq(None::<SystemTime>),
+                market_subscriptions::canceled_at.eq(canceled_at),
                 market_subscriptions::service_terminated_at.eq(None::<SystemTime>),
             ))
             .execute(conn)?;
-        if subscription.canceled_at.is_some() {
+        if !renewal_off && subscription.canceled_at.is_some() {
             models::increment_market_product_sold_count(subscription.product_id, conn);
         }
         let purchase_type = subscription.product_type.clone().to_proto_purchase_type().unwrap_or(PurchaseType::MediaStorage);
