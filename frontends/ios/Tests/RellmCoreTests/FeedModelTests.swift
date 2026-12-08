@@ -180,6 +180,19 @@ final class EventCalendarTests: XCTestCase {
         for day in days { XCTAssertEqual(day.date, cal.calendar.startOfDay(for: day.date)) }
     }
 
+    func testShiftedWeekAndDayRangesStartAtMidnight() throws {
+        let zone = try XCTUnwrap(TimeZone(identifier: "America/Sao_Paulo"))
+        let cal = calendar(zone)
+        // Sunday 2018-11-04 starts at 01:00; paging a day back and forward again keeps whatever time of day the anchor had.
+        let lateOctober = date("2018-10-28T00:00:00-03:00", zone)
+        let shifted = cal.shifted(lateOctober, span: .week, by: 1)
+        let range = cal.range(of: shifted, span: .week)
+        XCTAssertEqual(range.lowerBound, cal.calendar.startOfDay(for: shifted))
+        let day = cal.range(of: cal.shifted(date("2018-11-03T00:00:00-03:00", zone), span: .day, by: 1), span: .day)
+        XCTAssertEqual(day.lowerBound, cal.calendar.startOfDay(for: day.lowerBound))
+        XCTAssertEqual(day.upperBound, cal.calendar.startOfDay(for: date("2018-11-05T12:00:00-02:00", zone)))
+    }
+
     func testMonthGridEndingAtASkippedMidnightHasWholeWeeks() throws {
         // São Paulo's Sunday 2018-11-04 starts at 01:00, and it is the day after October's last grid week (Oct 28 - Nov 3).
         let zone = try XCTUnwrap(TimeZone(identifier: "America/Sao_Paulo"))

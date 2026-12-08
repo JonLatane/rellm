@@ -74,9 +74,14 @@ struct EventCalendar: Sendable {
     func range(of anchor: Date, span: CalendarSpan) -> Range<Date> {
         switch span {
         case .month: return gridRange(for: anchor)
-        // The end is a start of day too (an anchor at 01:00 after a skipped midnight would otherwise end at 01:00).
-        case .week: return anchor..<calendar.startOfDay(for: calendar.date(byAdding: .day, value: 7, to: anchor)!)
-        case .day: return anchor..<calendar.startOfDay(for: calendar.date(byAdding: .day, value: 1, to: anchor)!)
+        // Both ends are starts of day: an anchor that kept 01:00 (the day after a skipped midnight, paged by whole days)
+        // would otherwise start the request an hour late and miss that hour's events.
+        case .week:
+            let start = calendar.startOfDay(for: anchor)
+            return start..<calendar.startOfDay(for: calendar.date(byAdding: .day, value: 7, to: start)!)
+        case .day:
+            let start = calendar.startOfDay(for: anchor)
+            return start..<calendar.startOfDay(for: calendar.date(byAdding: .day, value: 1, to: start)!)
         }
     }
 
