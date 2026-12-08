@@ -32,6 +32,9 @@ pub fn start_rocket_secure_on(
     tempdir: Arc<tempfile::TempDir>,
 ) -> JoinHandle<()> {
     rocket::tokio::spawn(async move {
+        // One subscription to "the process is stopping" for this task's whole life, created before anything can wait
+        // on it, so a stop can't slip between two separate subscriptions.
+        let stopping = tls_reload::watch_for_shutdown();
         // No certificate yet (a new site whose certificate is still being issued): wait for the first one to
         // appear in the mounted files, rather than needing a restart. (Never returns if TLS isn't file-based.)
         let mut material = match tls_reload::current() {
@@ -41,18 +44,22 @@ pub fn start_rocket_secure_on(
             None => {
                 info!("No TLS certificate yet; the secure server starts when one appears.");
                 // Waiting must not keep the process from exiting on SIGTERM/ctrl-c.
+                let mut stop = stopping.clone();
                 tokio::select! {
                     material = tls_reload::wait_for_change(None, None) => material,
-                    _ = tls_reload::shutdown_requested() => return,
+                    _ = stop.wait_for(|stopped| *stopped) => return,
                 }
             }
         };
+        // The certificate may have shown up in the same instant as the stop: then there's nothing to start.
+        if *stopping.borrow() {
+            return;
+        }
         // If the mounted files turn out to be unusable at startup, the env vars' certificate (when set) is next.
         let mut last_good: Option<tls_reload::TlsMaterial> =
             tls_reload::env_material().filter(|env| *env != material);
         // Material that failed to launch; the watcher won't offer it again until the files change.
         let mut bad: Option<tls_reload::TlsMaterial> = None;
-        let stopping = tls_reload::watch_for_shutdown();
         // Rocket wants file paths. Its own private scratch directory (0700, removed when this task ends), not the
         // working directory, so the private key never lands in a checkout.
         let tls_dir = tempfile::tempdir().expect("Unable to create a directory for the TLS files");
