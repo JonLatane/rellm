@@ -20,6 +20,8 @@ struct WebLink: Identifiable {
 final class MarketModel: ObservableObject {
     @Published private(set) var products: [MarketProductItem] = []
     @Published private(set) var subscriptions: [SubscriptionItem] = []
+    /// Whether the reader's subscriptions loaded: without them a purchase can't tell a new one from restoring a canceled one.
+    @Published private(set) var subscriptionsLoaded = false
     @Published private(set) var isLoading = false
     @Published private(set) var failed = false
     @Published private(set) var buyingId: String?
@@ -31,6 +33,7 @@ final class MarketModel: ObservableObject {
             catalogHost = nil
             products = []
             subscriptions = []
+            subscriptionsLoaded = false
             status = nil
             message = nil
             failed = false
@@ -65,7 +68,9 @@ final class MarketModel: ObservableObject {
     /// Whether `product` can be bought: its catalog is the shown server's and loaded, and the server takes orders. Without
     /// payments set up, a canceled-but-paid-for subscription can still be resumed -- that needs no checkout.
     func canBuy(_ product: MarketProductItem) -> Bool {
-        guard catalogReady, status?.enabled ?? true else { return false }
+        // Not before the subscriptions are known: buying a product whose canceled subscription is waiting restores that
+        // one at *its* terms, and the reader must be shown them first.
+        guard catalogReady, subscriptionsLoaded, status?.enabled ?? true else { return false }
         if status?.stripeConfigured ?? true { return true }
         return resumable(product) != nil
     }
@@ -73,7 +78,7 @@ final class MarketModel: ObservableObject {
     /// The canceled-but-still-paid subscription to `product`, if any: buying it again restores that subscription, with
     /// *its* price and renewal date, not the catalog's.
     func resumable(_ product: MarketProductItem) -> SubscriptionItem? {
-        subscriptions.first { $0.productId == product.id && $0.state == .endsAtRenewal }
+        subscriptions.resumable(forProduct: product.id)
     }
 
     func reload() async {
@@ -97,10 +102,14 @@ final class MarketModel: ObservableObject {
         }
         // Subscriptions only mean something to someone signed in; a failure here just leaves the list out.
         if account != nil {
-            let subs = (try? await data.mySubscriptions()) ?? []
-            if gen == generation { subscriptions = subs.filter { $0.state != .canceled } }
+            let subs = try? await data.mySubscriptions()
+            if gen == generation {
+                subscriptions = (subs ?? []).filter { $0.state != .canceled }
+                subscriptionsLoaded = subs != nil
+            }
         } else if gen == generation {
             subscriptions = []
+            subscriptionsLoaded = true
         }
         let loadedStatus = await marketStatus
         if gen == generation {
@@ -111,13 +120,33 @@ final class MarketModel: ObservableObject {
     }
 
     /// Starts a purchase: the checkout page to open, or `nil` (with `message` saying why, or that a subscription resumed).
-    func buy(_ product: MarketProductItem) async -> URL? {
+    /// `confirmed` is the restore the reader approved the terms of, if this purchase is one.
+    func buy(_ product: MarketProductItem, confirmed: ResumeRequest? = nil) async -> URL? {
         // Only from the catalog of the server shown, once it has loaded: ids are per server.
         let buyingHost = host
-        guard canBuy(product), catalogHost == buyingHost, let data = session.dataSource(host: buyingHost), account != nil else { return nil }
+        guard canBuy(product), catalogHost == buyingHost, let buyer = account else { return nil }
+        // What was approved was one account's subscription: another account (the first one signed out meanwhile) isn't it.
+        if let confirmed, confirmed.accountId != buyer.id {
+            message = "The account changed. Review the subscription and try again."
+            await reload()
+            return nil
+        }
+        // The RPC acts as exactly this account, never another one that happens to be active by then.
+        guard let data = session.dataSource(host: buyingHost, account: buyer.id) else { return nil }
         buyingId = product.id
         defer { buyingId = nil }
         do {
+            // The server restores a canceled subscription *instead of* checking out, at that subscription's terms. Look
+            // again right before asking: what restores must be what the reader approved (nothing, for a new purchase).
+            let fresh = try await data.mySubscriptions()
+            let current = fresh.resumable(forProduct: product.id)
+            if current != confirmed?.subscription {
+                subscriptions = fresh.filter { $0.state != .canceled }
+                message = current == nil
+                    ? "Your subscription changed. Try again."
+                    : "You have a canceled subscription to this. Review its terms and resume it."
+                return nil
+            }
             switch try await data.startPurchase(productId: product.id) {
             case .checkout(let url):
                 return url
@@ -215,7 +244,7 @@ private struct MarketContent: View {
         ) { request in
             Button("Resume · \(request.subscription.price)") {
                 Task {
-                    if let url = await model.buy(request.product) { checkout = WebLink(url: url) }
+                    if let url = await model.buy(request.product, confirmed: request) { checkout = WebLink(url: url) }
                 }
             }
             Button("Cancel", role: .cancel) {}
@@ -251,7 +280,8 @@ private struct MarketContent: View {
                     buy: {
                         // Restoring a canceled subscription restarts billing at *its* terms: say what they are first.
                         if let subscription = model.resumable(product) {
-                            resuming = ResumeRequest(product: product, subscription: subscription)
+                            guard let account = model.account else { return }
+                            resuming = ResumeRequest(product: product, subscription: subscription, accountId: account.id)
                             return
                         }
                         Task {
@@ -269,6 +299,8 @@ private struct MarketContent: View {
 struct ResumeRequest: Identifiable {
     let product: MarketProductItem
     let subscription: SubscriptionItem
+    /// The account whose subscription it is, and whose terms were shown.
+    let accountId: String
     var id: String { subscription.id }
 
     var message: String {

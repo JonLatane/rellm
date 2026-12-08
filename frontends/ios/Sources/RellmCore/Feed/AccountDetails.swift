@@ -115,6 +115,15 @@ struct SubscriptionItem: Identifiable, Equatable, Sendable {
     }
 }
 
+extension Sequence where Element == SubscriptionItem {
+    /// The subscription buying `productId` again would restore: canceled but paid up, still running. Mirrors the server
+    /// (`get_resumable_market_subscription`): of several, the one that runs longest.
+    func resumable(forProduct productId: String, now: Date = Date()) -> SubscriptionItem? {
+        filter { $0.productId == productId && $0.state == .endsAtRenewal && ($0.renewsAt ?? .distantPast) > now }
+            .max { ($0.renewsAt ?? .distantPast) < ($1.renewsAt ?? .distantPast) }
+    }
+}
+
 /// One AI model the reader may call (their own provider's, or one granted to them).
 struct AIModelItem: Identifiable, Equatable, Sendable {
     var id: String { "\(provider)/\(name)" }

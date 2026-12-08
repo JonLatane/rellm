@@ -399,4 +399,21 @@ final class MarketAndAccountDetailsTests: XCTestCase {
         XCTAssertEqual(page.items.map(\.mediaId), ["m1"])
         XCTAssertTrue(page.hasMore)
     }
+
+    func testResumableSubscriptionIsTheOneTheServerRestores() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        func item(_ id: String, product: String = "p", state: SubscriptionItem.State = .endsAtRenewal, price: String, renews: TimeInterval?) -> SubscriptionItem {
+            SubscriptionItem(id: id, productId: product, kind: .mediaStorage, title: "t", summary: "", state: state, price: price, renewsAt: renews.map { now.addingTimeInterval($0) })
+        }
+        // An older subscription that runs longer, at another price: the server restores that one.
+        let newer = item("new", price: "$5/mo", renews: 1_000)
+        let older = item("old", price: "$9/mo", renews: 9_000)
+        XCTAssertEqual([newer, older].resumable(forProduct: "p", now: now)?.id, "old")
+        XCTAssertEqual([older, newer].resumable(forProduct: "p", now: now)?.id, "old", "list order doesn't matter")
+        // Other products, active ones, ended ones and ones with no end date are never restored.
+        XCTAssertNil([item("a", product: "q", price: "x", renews: 100)].resumable(forProduct: "p", now: now))
+        XCTAssertNil([item("a", state: .active, price: "x", renews: 100)].resumable(forProduct: "p", now: now))
+        XCTAssertNil([item("a", price: "x", renews: -5)].resumable(forProduct: "p", now: now))
+        XCTAssertNil([item("a", price: "x", renews: nil)].resumable(forProduct: "p", now: now))
+    }
 }
