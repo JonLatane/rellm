@@ -1,0 +1,69 @@
+import Foundation
+
+/// Which people a profile lists.
+enum UserListKind: String, CaseIterable, Hashable, Sendable {
+    case followers, following, friends, followRequests
+
+    var title: String {
+        switch self {
+        case .followers: return "Followers"
+        case .following: return "Following"
+        case .friends: return "Friends"
+        case .followRequests: return "Follow Requests"
+        }
+    }
+
+    var listing: Rellm_UserListingType {
+        switch self {
+        case .followers: return .followers
+        case .following: return .following
+        case .friends: return .friends
+        case .followRequests: return .followRequests
+        }
+    }
+
+    /// The same list narrowed by a search.
+    var searchListing: Rellm_UserListingType {
+        switch self {
+        case .followers: return .followersTextSearch
+        case .following: return .followingTextSearch
+        case .friends: return .friendsTextSearch
+        case .followRequests: return .followRequestsTextSearch
+        }
+    }
+}
+
+/// Somewhere inside the app a tap can lead: pushed onto the tab's navigation stack.
+enum AppRoute: Hashable, Sendable {
+    case profile(ProfileRef)
+    /// A post of a Rellm server (a thread, with its replies).
+    case post(host: String, id: String)
+    case event(host: String, id: String)
+    /// A person's followers, who they follow, their friends, or (the reader's own) requests to follow.
+    case userList(host: String, userId: String, kind: UserListKind)
+    case messages
+    case starred
+    /// The signed-in account's own profile, to edit.
+    case editProfile(accountId: String)
+    /// A server's settings (what an admin changes).
+    case serverSettings(host: String)
+
+    /// Where a link points inside the app, if it does: a profile mention (`rellm-profile:`), or a link to a post or an
+    /// event on one of `knownHosts` (the servers the reader has -- a link to any other host is never fetched by the app).
+    init?(url: URL, knownHosts: Set<String>) {
+        if let profile = ProfileRef(url: url) {
+            self = .profile(profile)
+            return
+        }
+        guard url.scheme == "https" || url.scheme == "http", let host = url.host?.lowercased() else { return nil }
+        let authority = url.port.map { "\(host):\($0)" } ?? host
+        guard let known = knownHosts.first(where: { $0 == authority }) else { return nil }
+        let parts = url.pathComponents.filter { $0 != "/" }
+        guard parts.count == 2, !parts[1].isEmpty, parts[1].allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }) else { return nil }
+        switch parts[0] {
+        case "post": self = .post(host: known, id: parts[1])
+        case "event": self = .event(host: known, id: parts[1])
+        default: return nil
+        }
+    }
+}

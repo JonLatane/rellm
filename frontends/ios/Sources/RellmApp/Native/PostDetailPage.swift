@@ -1,0 +1,347 @@
+import SwiftUI
+
+/// One post's page: the post, what the reader can do with it (star, reply, share, and -- for its author or an admin --
+/// edit, change who can see it, tag people, delete), and its replies as a thread.
+@MainActor
+final class PostDetailModel: ObservableObject {
+    enum State { case loading, loaded, failed(String), gone }
+
+    @Published private(set) var state: State = .loading
+    @Published private(set) var thread: PostThread?
+    @Published private(set) var viewer: Viewer?
+    @Published private(set) var busy = false
+    @Published var actionError: String?
+    let host: String
+    let postId: String
+    private let session: NativeSession
+    private var started = false
+
+    init(session: NativeSession, host: String, postId: String) {
+        self.session = session
+        self.host = host
+        self.postId = postId
+    }
+
+    var account: RellmAccount? { session.book.activeRellmAccount(on: host) }
+
+    func load(force: Bool = false) async {
+        if started && !force { return }
+        started = true
+        if thread == nil { state = .loading }
+        guard let data = session.dataSource(host: host) else {
+            state = .failed("That server's address isn't valid.")
+            return
+        }
+        async let who = session.viewer(host: host)
+        do {
+            if let loaded = try await data.thread(postId: postId) {
+                thread = loaded
+                state = .loaded
+            } else {
+                thread = nil
+                state = .gone
+            }
+        } catch {
+            if thread == nil { state = .failed(FeedFailure.message(for: error)) }
+        }
+        viewer = await who
+        await session.reload()
+    }
+
+    func canEdit(_ editable: EditablePost) -> Bool { viewer?.canEdit(authorId: editable.authorId) ?? false }
+
+    private func run(_ work: (RellmDataSource) async throws -> Void) async -> Bool {
+        guard let account, let data = session.dataSource(host: host, account: account.id) else {
+            actionError = "Sign in to do that."
+            return false
+        }
+        busy = true
+        actionError = nil
+        defer { busy = false }
+        do {
+            try await work(data)
+            return true
+        } catch {
+            actionError = WriteFailure.message(for: error)
+            return false
+        }
+    }
+
+    func save(_ edited: EditablePost) async -> Bool {
+        let done = await run { _ = try await $0.updatePost(edited) }
+        if done {
+            session.contentChanged()
+            await load(force: true)
+        }
+        return done
+    }
+
+    func delete(_ id: String) async -> Bool {
+        let done = await run { try await $0.deletePost(id: id) }
+        if done { session.contentChanged() }
+        return done
+    }
+
+    func setTags(on postId: String, userIds: [String]) async -> Bool {
+        let done = await run { _ = try await $0.setTags(postId: postId, userIds: userIds) }
+        if done { await load(force: true) }
+        return done
+    }
+
+    func moderate(_ postId: String, to status: Rellm_Moderation) async {
+        if await run({ try await $0.moderate(postId: postId, to: status) }) {
+            session.contentChanged()
+            await load(force: true)
+        }
+    }
+}
+
+struct PostDetailPage: View {
+    let host: String
+    let postId: String
+    @EnvironmentObject private var session: NativeSession
+    @StateObject private var holder = Holder()
+    @Environment(\.barInset) private var barInset
+
+    var body: some View {
+        let model = holder.model(session: session, host: host, postId: postId)
+        PostDetailContent(model: model)
+            .contentMargins(.bottom, barInset, for: .scrollContent)
+            .contentMargins(.bottom, barInset, for: .scrollIndicators)
+            .navigationTitle("Post")
+            .navigationBarTitleDisplayMode(.inline)
+            .task { await model.load() }
+            .onChange(of: session.contentRevision) { _, _ in Task { await model.load(force: true) } }
+    }
+
+    @MainActor
+    final class Holder: ObservableObject {
+        private var created: PostDetailModel?
+        func model(session: NativeSession, host: String, postId: String) -> PostDetailModel {
+            if let created { return created }
+            let model = PostDetailModel(session: session, host: host, postId: postId)
+            created = model
+            return model
+        }
+    }
+}
+
+private struct PostDetailContent: View {
+    @ObservedObject var model: PostDetailModel
+    @EnvironmentObject private var session: NativeSession
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.appTheme) private var theme
+    @State private var editing: EditablePost?
+    @State private var deleting: String?
+    @State private var tagging: PostThread?
+
+    var body: some View {
+        switch model.state {
+        case .loading:
+            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .failed(let message):
+            ContentUnavailableView {
+                Label("Can't open post", systemImage: "exclamationmark.triangle")
+            } description: {
+                Text(message)
+            } actions: {
+                Button("Try Again") { Task { await model.load(force: true) } }
+            }
+        case .gone:
+            ContentUnavailableView("This post isn't available", systemImage: "questionmark.folder", description: Text("It may have been deleted, or you may not be allowed to see it."))
+        case .loaded:
+            if let thread = model.thread { loaded(thread) }
+        }
+    }
+
+    private func loaded(_ thread: PostThread) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                PostCard(post: thread.post, opens: false)
+                actions(thread)
+                if let error = model.actionError { ErrorLine(message: error) }
+                HStack {
+                    Text(thread.replyTotal == 1 ? "1 reply" : "\(thread.replyTotal) replies").font(.headline)
+                    Spacer()
+                    Button { reply(to: thread) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
+                        .buttonStyle(.bordered)
+                }
+                ForEach(thread.replies) { ReplyNode(thread: $0, model: model, depth: 1, edit: { editing = $0 }, remove: { deleting = $0 }) }
+            }
+            .padding(12)
+        }
+        .refreshable { await model.load(force: true) }
+        .sheet(item: $editing) { edited in
+            EditPostSheet(post: edited, error: model.actionError) { await model.save($0) }
+        }
+        .sheet(item: $tagging) { thread in
+            TagEditorSheet(thread: thread, model: model)
+        }
+        .confirmationDialog(
+            "Delete this?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible
+        ) {
+            Button("Delete", role: .destructive) {
+                guard let id = deleting else { return }
+                deleting = nil
+                Task {
+                    if await model.delete(id) {
+                        if id == model.postId { dismiss() } else { await model.load(force: true) }
+                    }
+                }
+            }
+            Button("Cancel", role: .cancel) { deleting = nil }
+        } message: {
+            Text("This can't be undone.")
+        }
+    }
+
+    private func actions(_ thread: PostThread) -> some View {
+        HStack(spacing: 10) {
+            if let link = thread.post.permalink { ShareLink(item: link) { Label("Share", systemImage: "square.and.arrow.up") } }
+            if model.canEdit(thread.editable) {
+                Menu {
+                    Button { editing = thread.editable } label: { Label("Edit", systemImage: "pencil") }
+                    Button { tagging = thread } label: { Label("Edit Tags", systemImage: "tag") }
+                    if let moderate = model.viewer, moderate.can(.moderatePosts) {
+                        Menu("Moderation") {
+                            ForEach([Rellm_Moderation.unmoderated, .pending, .approved, .rejected], id: \.rawValue) { status in
+                                Button(status.label) { Task { await model.moderate(thread.editable.id, to: status) } }
+                            }
+                        }
+                    }
+                    Button(role: .destructive) { deleting = thread.editable.id } label: { Label("Delete", systemImage: "trash") }
+                } label: {
+                    Label("Manage", systemImage: "ellipsis.circle")
+                }
+            }
+            Spacer()
+            if model.busy { ProgressView() }
+        }
+        .font(.subheadline)
+        .buttonStyle(.bordered)
+    }
+
+    private func reply(to thread: PostThread) {
+        session.composer = .post(host: model.host, replyTo: thread.editable.id)
+    }
+}
+
+/// A reply and the replies to it, each level indented a little (up to a point, so deep threads stay readable).
+private struct ReplyNode: View {
+    let thread: PostThread
+    @ObservedObject var model: PostDetailModel
+    let depth: Int
+    let edit: (EditablePost) -> Void
+    let remove: (String) -> Void
+    @EnvironmentObject private var session: NativeSession
+    @Environment(\.appTheme) private var theme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 8) {
+                AuthorRow(author: thread.post.author, date: thread.post.createdAt)
+                if !thread.post.content.isEmpty { RichBlocksView(blocks: thread.post.content) }
+                if !thread.post.media.isEmpty { MediaGrid(media: thread.post.media, sensitive: false) }
+                HStack(spacing: 16) {
+                    StarButton(post: thread.post)
+                    Button { session.composer = .post(host: model.host, replyTo: thread.editable.id) } label: {
+                        Label("Reply", systemImage: "arrowshape.turn.up.left")
+                    }
+                    if model.canEdit(thread.editable) {
+                        Button { edit(thread.editable) } label: { Label("Edit", systemImage: "pencil") }
+                        Button(role: .destructive) { remove(thread.editable.id) } label: { Label("Delete", systemImage: "trash") }
+                    }
+                    Spacer()
+                }
+                .font(.footnote)
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+            ForEach(thread.replies) { ReplyNode(thread: $0, model: model, depth: depth + 1, edit: edit, remove: remove) }
+                .padding(.leading, depth < 5 ? 14 : 0)
+        }
+    }
+}
+
+/// Edits a post's title, text, link and who can see it.
+struct EditPostSheet: View {
+    @State var post: EditablePost
+    var title = "Edit"
+    var error: String?
+    /// Saves the edited post; true when it went through (the sheet closes).
+    let save: (EditablePost) async -> Bool
+    @Environment(\.dismiss) private var dismiss
+    @State private var visibility: VisibilityChoice = .serverPublic
+    @State private var saving = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    if post.replyToPostId == nil { TextField("Title", text: $post.title) }
+                    TextField("Text", text: $post.content, axis: .vertical).lineLimit(4...16)
+                    TextField("Link", text: $post.link)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                }
+                VisibilitySection(visibility: $visibility)
+                if let error { Section { ErrorLine(message: error) } }
+            }
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        saving = true
+                        Task {
+                            var edited = post
+                            edited.visibility = visibility
+                            if await save(edited) { dismiss() }
+                            saving = false
+                        }
+                    }
+                    .disabled(saving)
+                }
+            }
+            .onAppear { visibility = post.visibility ?? .serverPublic }
+        }
+    }
+}
+
+/// Picks who a post tags (the server decides which tags wait for the tagged person's approval).
+private struct TagEditorSheet: View {
+    let thread: PostThread
+    @ObservedObject var model: PostDetailModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var tagged: [FeedAuthor] = []
+    @State private var saving = false
+
+    var body: some View {
+        if let account = model.account {
+            NavigationStack {
+                UserPickerList(account: account, excluding: [thread.editable.authorId], selected: $tagged)
+                    .navigationTitle("Edit Tags")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Save") {
+                                saving = true
+                                Task {
+                                    if await model.setTags(on: thread.editable.id, userIds: tagged.map(\.id)) { dismiss() }
+                                    saving = false
+                                }
+                            }
+                            .disabled(saving)
+                        }
+                    }
+                    .onAppear { tagged = thread.post.tags.filter { $0.status != .rejected }.map(\.user) }
+            }
+        }
+    }
+}

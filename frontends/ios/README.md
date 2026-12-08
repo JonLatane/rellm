@@ -69,7 +69,16 @@ What each of the server's tabs shows:
 | a profile | that user's profile |
 | Media, Video, Audio, Images | the server's media (every enabled server, searchable); audio plays in a mini and a full player, video in a full-screen player, images in a gallery; signed in, a My Media section uploads, renames and deletes |
 | Market | products and the reader's subscriptions; buying opens the server's web checkout in a Safari sheet (hosting is set up on the web) |
-| anything else (Messages, Starred, group pages...) | not in the app yet: says so and offers "Open in browser" (Safari, never an in-app web view) |
+| anything else (Elm has no group pages either) | says so and offers "Open in browser" (Safari, never an in-app web view) |
+
+Beyond the tabs, the bar at the top has **Messages** (envelope, with an unread/pending-tag badge), **Starred** (star) and
+a **+** menu (new post, event or message). Tapping a post or event opens its page (replies, edit/delete, moderation,
+tags, star, RSVP and occasions); a profile for a Rellm user shows follow state, counts (followers, following, friends,
+follow requests), contacts, "Message" and, for yourself, **Edit Profile** (picture, name, username, bio, visibility,
+email/phone with verification and sign-in switches, password, signed-in devices, delete account). On the About tab an
+admin gets **Server Settings**: About, Theme (colors, logo, navigation tabs and home page), Features (People, Groups,
+Posts, Events, Media), Search, Permissions, Sign-in and contact (with the SMS/email provider keys), Market (with Stripe),
+Federation, CDN and Cluster -- everything the web app's Server Information page edits except the custom CSS.
 
 **Known limitation:** accounts signed in to the *old* (web-view) app live in that web view's storage, which a native
 app can't read, so after updating you sign in to each account again (the Accounts panel opens on first launch for that).
@@ -289,12 +298,13 @@ team ..."); repeat 2-4 (revoke the expired one first). It only signs the archive
 
 The native app reads and browses; it does **not yet**:
 
-* Compose or edit posts and events, reply, like, boost, follow, RSVP, or approve/reject user tags (the data model carries tags
-  and their moderation state; `UpdateTag` isn't called yet).
-* Show Messages, Starred posts, or Rellm group pages (those tabs show "Open in browser"). Hosting products on the Market
-  are bought on the web.
+* Edit the server's **custom CSS** (web only, by design), or the other web-only admin tools: sync sources/destinations, AI
+  providers, subdomain settings, "Generate Media", the Subscriptions/Fulfillment tabs of Messages, admin editing of
+  *another* user's account, and Mastodon/Bluesky post stars (the Starred page lists Rellm posts and events).
+* Hosting products on the Market are bought on the web.
 * Sign in to Rellm with an SMS/email code (password only) or handle two-factor challenges.
-* Receive push notifications, or hold an inbox stream open (`StreamInbox`).
+* Receive push notifications. The inbox (Messages, tags) refreshes by polling every 30 s while the app is open instead of
+  holding a `StreamInbox` stream.
 * Mac-specific polish: a menu bar with real commands, multiple windows, keyboard shortcuts for the tabs.
 * The server's "tab style" (icon-only / text-only / ...) -- the native tab bar always shows icon and title.
 * Per-subdomain Rellm sites need no special handling: set `BRAND_SERVER_HOST` to the subdomain's host.

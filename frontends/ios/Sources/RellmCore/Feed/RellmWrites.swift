@@ -96,7 +96,7 @@ struct PostDraft: Equatable, Sendable {
 }
 
 /// A post as it can be edited: the raw fields, not the parsed content the feed draws.
-struct EditablePost: Equatable, Sendable {
+struct EditablePost: Identifiable, Equatable, Sendable {
     var id: String
     var authorId: String
     var title: String
@@ -433,17 +433,49 @@ extension RellmDataSource {
         return Self.eventDetail(response, adapter: await adapter())
     }
 
-    /// Adds `count` more occasions, each `interval` apart after the last.
+    /// How far apart new occasions are.
+    enum Recurrence: String, CaseIterable, Identifiable, Sendable {
+        case day, week, twoWeeks, month, year
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .day: return "Every day"
+            case .week: return "Every week"
+            case .twoWeeks: return "Every 2 weeks"
+            case .month: return "Every month"
+            case .year: return "Every year"
+            }
+        }
+        var component: Calendar.Component {
+            switch self {
+            case .day: return .day
+            case .week, .twoWeeks: return .weekOfYear
+            case .month: return .month
+            case .year: return .year
+            }
+        }
+        var amount: Int { self == .twoWeeks ? 2 : 1 }
+    }
+
+    /// The start times of `count` more occasions after `last`, in the zone the event happens in (so a weekly event stays
+    /// at the same wall-clock time across a change of daylight saving).
+    static func recurringStarts(after last: Date, count: Int, every recurrence: Recurrence, timeZoneId: String?) -> [Date] {
+        var calendar = Calendar(identifier: .gregorian)
+        if let timeZoneId, let zone = TimeZone(identifier: timeZoneId) { calendar.timeZone = zone }
+        guard count > 0 else { return [] }
+        return (1...count).compactMap { calendar.date(byAdding: recurrence.component, value: recurrence.amount * $0, to: last) }
+    }
+
+    /// Adds `count` more occasions after the last one, each `recurrence` apart.
     @discardableResult
-    func addOccasions(to detail: EventDetail, count: Int, every interval: TimeInterval) async throws -> EventDetail {
+    func addOccasions(to detail: EventDetail, count: Int, every recurrence: Recurrence) async throws -> EventDetail {
         guard let last = detail.occasions.last, count > 0 else { return detail }
         var event = Rellm_Event()
         event.post.id = detail.id
         let length = last.endsAt.timeIntervalSince(last.startsAt)
-        event.occasions = (1...count).map { index in
+        event.occasions = Self.recurringStarts(after: last.startsAt, count: count, every: recurrence, timeZoneId: last.timeZoneId).map { start in
             var occasion = Rellm_Occasion()
             occasion.eventID = detail.id
-            let start = last.startsAt.addingTimeInterval(interval * Double(index))
             occasion.startsAt = Google_Protobuf_Timestamp(date: start)
             occasion.endsAt = Google_Protobuf_Timestamp(date: start.addingTimeInterval(length))
             if let zone = last.timeZoneId { occasion.timezone = zone }

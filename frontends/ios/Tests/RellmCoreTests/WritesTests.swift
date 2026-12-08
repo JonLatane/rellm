@@ -216,13 +216,26 @@ final class WritesTests: XCTestCase {
         let source = event()
         fake.on("CreateNewOccasions") { _ in source }
         let detail = RellmDataSource.eventDetail(source, adapter: RellmAdapter(endpoint: endpoint))
-        _ = try await data.addOccasions(to: detail, count: 2, every: 7 * 86400)
+        _ = try await data.addOccasions(to: detail, count: 2, every: .week)
         let sent = try Rellm_Event(serializedBytes: fake.calls("CreateNewOccasions")[0].body)
         XCTAssertEqual(sent.occasions.count, 2)
         XCTAssertEqual(sent.occasions[0].startsAt.date, Date(timeIntervalSince1970: 90_000 + 7 * 86400))
         XCTAssertEqual(sent.occasions[1].startsAt.date, Date(timeIntervalSince1970: 90_000 + 14 * 86400))
         XCTAssertEqual(sent.occasions[0].endsAt.date.timeIntervalSince(sent.occasions[0].startsAt.date), 3600)
         XCTAssertEqual(sent.occasions[0].location.uniformlyFormattedAddress, "Park")
+    }
+
+    func testRecurrenceKeepsTheWallClockTimeAcrossDaylightSaving() {
+        // 9:00 in New York on the Saturday before the US clocks went forward (2024-03-10), then each week after.
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/New_York")!
+        let first = calendar.date(from: DateComponents(year: 2024, month: 3, day: 9, hour: 9))!
+        let starts = RellmDataSource.recurringStarts(after: first, count: 2, every: .week, timeZoneId: "America/New_York")
+        XCTAssertEqual(starts.map { calendar.dateComponents([.month, .day, .hour], from: $0) }, [
+            DateComponents(month: 3, day: 16, hour: 9), DateComponents(month: 3, day: 23, hour: 9),
+        ])
+        XCTAssertEqual(RellmDataSource.recurringStarts(after: first, count: 1, every: .twoWeeks, timeZoneId: "America/New_York").map { calendar.component(.day, from: $0) }, [23])
+        XCTAssertEqual(RellmDataSource.recurringStarts(after: first, count: 1, every: .month, timeZoneId: "America/New_York").map { calendar.component(.month, from: $0) }, [4])
     }
 
     func testRsvpsMapGoingAndGuestsAndUpsertKeepsTheExistingId() async throws {
@@ -425,57 +438,6 @@ final class WritesTests: XCTestCase {
         XCTAssertEqual(answered.taggedUser.userID, "u1")
     }
 
-    // MARK: Groups
-
-    func testGroupMembershipStates() {
-        let adapter = RellmAdapter(endpoint: endpoint)
-        var group = Rellm_Group()
-        group.id = "g1"
-        group.name = "Cyclists"
-        group.shortname = "bikes"
-        group.defaultMembershipModeration = .pending
-        XCTAssertEqual(adapter.group(group).membership, .none)
-        XCTAssertFalse(adapter.group(group).opensToAnyone)
-        group.currentUserMembership.groupModeration = .pending
-        XCTAssertEqual(adapter.group(group).membership, .requested)
-        group.currentUserMembership.groupModeration = .approved
-        group.currentUserMembership.userModeration = .pending
-        XCTAssertEqual(adapter.group(group).membership, .invited)
-        group.currentUserMembership.userModeration = .approved
-        group.currentUserMembership.permissions = [.createPosts]
-        let member = adapter.group(group)
-        XCTAssertEqual(member.membership, .member)
-        XCTAssertTrue(member.canPost(admin: false))
-        XCTAssertEqual(member.permalink?.absoluteString, "https://rellm.org/group/bikes")
-    }
-
-    func testAGroupDraftBecomesAGroupAndGroupPostsUseTheGroupListing() async throws {
-        let (fake, data) = harness()
-        var draft = GroupDraft()
-        draft.name = " Cyclists "
-        draft.shortname = "bikes"
-        draft.approvesMembers = false
-        let proto = RellmDataSource.groupProto(draft, id: "g1")
-        XCTAssertEqual(proto.name, "Cyclists")
-        XCTAssertEqual(proto.id, "g1")
-        XCTAssertEqual(proto.defaultMembershipModeration, .unmoderated)
-        fake.on("GetPosts") { _ in Rellm_GetPostsResponse() }
-        _ = try await data.groupPosts(groupId: "g1", page: 1)
-        let request = try Rellm_GetPostsRequest(serializedBytes: fake.calls("GetPosts")[0].body)
-        XCTAssertEqual(request.listingType, .groupPosts)
-        XCTAssertEqual(request.groupID, "g1")
-        XCTAssertEqual(request.page, 1)
-    }
-
-    func testAModeratorCanApproveAMember() async throws {
-        let (fake, data) = harness()
-        fake.on("UpdateMembership") { call in (try? Rellm_Membership(serializedBytes: call.body)) ?? Rellm_Membership() }
-        try await data.answerMembership(groupId: "g1", userId: "u2", approve: true)
-        let sent = try Rellm_Membership(serializedBytes: fake.calls("UpdateMembership")[0].body)
-        XCTAssertEqual(sent.groupModeration, .approved)
-        XCTAssertEqual(sent.userID, "u2")
-    }
-
     // MARK: Stars
 
     func testStarringIsTogglingAndNewestFirst() {
@@ -496,5 +458,78 @@ final class WritesTests: XCTestCase {
     func testVisibilityChoicesRoundTrip() {
         for choice in VisibilityChoice.allCases { XCTAssertEqual(VisibilityChoice(choice.proto), choice) }
         XCTAssertNil(VisibilityChoice(.unknown))
+    }
+}
+
+final class AccountOpsTests: XCTestCase {
+    private func harness() -> (FakeRellm, RellmDataSource) {
+        let fake = FakeRellm()
+        let rpc = RellmRPC(transport: fake)
+        let accounts = AccountService(store: InMemorySecretStore(), rpc: rpc)
+        return (fake, RellmDataSource(endpoint: ServerEndpoint("rellm.org")!, rpc: rpc, accounts: accounts))
+    }
+
+    func testSessionsListThisDeviceFirstThenMostRecentlyActive() async throws {
+        let (fake, data) = harness()
+        fake.on("GetCurrentUserRefreshTokens") { _ in
+            func token(_ id: UInt64, name: String, active: Double, this: Bool = false) -> Rellm_RefreshTokenMetadata {
+                var token = Rellm_RefreshTokenMetadata()
+                token.id = id
+                token.deviceName = name
+                token.isThisDevice = this
+                token.lastActiveAt = SwiftProtobuf.Google_Protobuf_Timestamp(date: Date(timeIntervalSince1970: active))
+                return token
+            }
+            var response = Rellm_UserRefreshTokensResponse()
+            response.refreshTokens = [token(1, name: "old", active: 100), token(2, name: "phone", active: 50, this: true), token(3, name: "laptop", active: 900)]
+            return response
+        }
+        let items = try await data.sessions()
+        XCTAssertEqual(items.map(\.deviceName), ["phone", "laptop", "old"])
+    }
+
+    func testSigningOutOneDeviceOrTheOthers() async throws {
+        let (fake, data) = harness()
+        fake.on("DeleteRefreshToken") { _ in Google_Protobuf_Empty() }
+        try await data.signOutSession(id: 7)
+        try await data.signOutOtherSessions()
+        let calls = try fake.calls("DeleteRefreshToken").map { try Rellm_DeleteRefreshTokenRequest(serializedBytes: $0.body) }
+        XCTAssertEqual(calls[0].id, 7)
+        XCTAssertFalse(calls[0].others)
+        XCTAssertTrue(calls[1].others)
+        XCTAssertFalse(calls[1].hasID)
+    }
+
+    func testRenamingThisDeviceSendsNoId() async throws {
+        let (fake, data) = harness()
+        fake.on("UpdateRefreshToken") { _ in Rellm_RefreshTokenMetadata() }
+        try await data.renameSession(id: nil, to: "Jon's iPhone")
+        let request = try Rellm_UpdateRefreshTokenRequest(serializedBytes: fake.calls("UpdateRefreshToken")[0].body)
+        XCTAssertFalse(request.hasID)
+        XCTAssertEqual(request.deviceName, "Jon's iPhone")
+    }
+
+    func testPasswordChangeOutcomes() async throws {
+        let (fake, data) = harness()
+        nonisolated(unsafe) var answer: Result<[UInt8], RPCError> = .success([])
+        fake.on("ResetPassword") { _ in answer }
+        var outcome = try await data.changePassword(userId: "u1", current: "old", new: "new", code: nil)
+        XCTAssertEqual(outcome, .changed)
+        let request = try Rellm_ResetPasswordRequest(serializedBytes: fake.calls("ResetPassword")[0].body)
+        XCTAssertEqual(request.currentPassword, "old")
+        XCTAssertFalse(request.hasVerificationCode)
+        answer = .failure(RPCError(code: 9, message: "verification_required"))
+        outcome = try await data.changePassword(userId: "u1", current: nil, new: "new", code: nil)
+        XCTAssertEqual(outcome, .needsCode)
+        answer = .failure(RPCError(code: 9, message: "verification_could_not_be_sent"))
+        outcome = try await data.changePassword(userId: "u1", current: nil, new: "new", code: nil)
+        XCTAssertEqual(outcome, .codeCouldNotBeSent)
+        answer = .failure(RPCError(code: 16, message: "too_many_attempts"))
+        do {
+            _ = try await data.changePassword(userId: "u1", current: "x", new: "new", code: nil)
+            XCTFail("a refusal that isn't about a code is an error")
+        } catch let error as RPCError {
+            XCTAssertEqual(error.message, "too_many_attempts")
+        }
     }
 }

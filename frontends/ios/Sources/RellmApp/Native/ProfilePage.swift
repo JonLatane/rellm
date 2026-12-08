@@ -107,6 +107,7 @@ struct ProfileLoaded: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 header
+                if summary.isRellm { RellmProfileSection(summary: summary) }
                 if summary.isRellm {
                     Picker("Show", selection: $section) { ForEach(FeedSection.allCases) { Text($0.rawValue).tag($0) } }
                         .pickerStyle(.segmented)

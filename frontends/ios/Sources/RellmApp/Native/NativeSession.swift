@@ -26,9 +26,25 @@ final class NativeSession: ObservableObject {
     private var pendingFederation: FederationDefaults?
     /// The Accounts panel (the floating sheet over the page) is open.
     @Published var accountsOpen = false
+    /// What the composer sheet is open for, if it is.
+    @Published var composer: ComposerRequest?
+    /// Bumped when the reader creates or deletes something, so the feeds on screen load again.
+    @Published private(set) var contentRevision = 0
+    /// Posts the reader has starred (kept on this device; the server only counts stars).
+    @Published private(set) var starred = StarredPosts()
+    /// The reader's messages and tag approvals (the badge on the bar; the Messages page).
+    let inbox: InboxModel
+    private let defaults: UserDefaults
+    private var viewers: [String: Viewer] = [:]
+    private static let starredKey = "rellm.starred.v1"
 
-    init(endpoint: ServerEndpoint, store: any SecretStore = KeychainSecretStore()) {
+    init(endpoint: ServerEndpoint, store: any SecretStore = KeychainSecretStore(), defaults: UserDefaults = .standard) {
         self.endpoint = endpoint
+        self.defaults = defaults
+        if let data = defaults.data(forKey: Self.starredKey), let saved = try? JSONDecoder().decode(StarredPosts.self, from: data) {
+            starred = saved
+        }
+        inbox = InboxModel()
         let rpc = RellmRPC()
         self.rpc = rpc
         #if targetEnvironment(macCatalyst)
@@ -39,6 +55,7 @@ final class NativeSession: ObservableObject {
         // The device *kind*, never its name (people name their phones after themselves).
         accounts = AccountService(store: store, rpc: rpc, deviceName: "Rellm app on \(device)")
         loader = FeedLoader(accounts: accounts, rpc: rpc, mainHost: endpoint.host)
+        inbox.attach(self)
     }
 
     func start() async {
@@ -46,6 +63,7 @@ final class NativeSession: ObservableObject {
         book = await accounts.book
         storageProblem = await accounts.storageProblem
         isLoaded = true
+        inbox.startPolling()
         // What the server recommended before the accounts finished loading is taken up now.
         if let pending = pendingFederation {
             pendingFederation = nil
@@ -162,5 +180,38 @@ final class NativeSession: ObservableObject {
     func dataSource(host: String?, account: String? = nil) -> RellmDataSource? {
         guard let endpoint = host.flatMap({ ServerEndpoint($0) }) ?? Optional(self.endpoint) else { return nil }
         return RellmDataSource(endpoint: endpoint, rpc: rpc, accounts: accounts, accountId: account)
+    }
+
+    // MARK: Acting as the reader
+
+    /// Who the signed-in account on `host` is, as the server sees it (what decides which edit buttons show). Remembered per
+    /// account; `refresh` asks again (after an edit that could change it).
+    func viewer(host: String, refresh: Bool = false) async -> Viewer? {
+        guard let account = book.activeRellmAccount(on: host) else { return nil }
+        if !refresh, let known = viewers[account.id] { return known }
+        guard let data = dataSource(host: host, account: account.id), let viewer = try? await data.viewer() else { return viewers[account.id] }
+        viewers[account.id] = viewer
+        return viewer
+    }
+
+    /// Every Rellm server's host, for telling which links the app can open itself.
+    var knownHosts: Set<String> { Set(rellmServers) }
+
+    func route(for url: URL) -> AppRoute? { AppRoute(url: url, knownHosts: knownHosts) }
+
+    /// Tells the feeds on screen to load again.
+    func contentChanged() { contentRevision += 1 }
+
+    func isStarred(host: String, postId: String) -> Bool { starred.isStarred(host: host, postId: postId) }
+
+    /// Stars or unstars a Rellm post: remembered on this device at once, and counted on its server (best effort -- starring
+    /// needs no account, and a failure to count doesn't undo the reader's own star).
+    func toggleStar(host: String, postId: String) async -> Int? {
+        var next = starred
+        let nowStarred = next.toggle(host: host, postId: postId)
+        starred = next
+        if let data = try? JSONEncoder().encode(next) { defaults.set(data, forKey: Self.starredKey) }
+        guard let source = dataSource(host: host) else { return nil }
+        return try? await source.setStarred(postId: postId, starred: nowStarred)
     }
 }

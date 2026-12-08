@@ -55,6 +55,10 @@ struct HomePage: View {
             models.strip.applyServerDefaults(layout: new.asRow ? .row : .calendar, span: new.span)
         }
         .task(id: config.pinnedPostIds) { await models.pinned.load(ids: config.pinnedPostIds, session: session) }
+        .onChange(of: session.contentRevision) { _, _ in
+            models.posts.reload()
+            Task { if config.showsEventsStrip { await models.strip.reload() } }
+        }
         .onChange(of: session.book.feedContext) { _, _ in
             models.posts.reload()
             Task {
@@ -176,6 +180,8 @@ struct AboutPage: View {
     @EnvironmentObject private var app: AppModel
     @Environment(\.barInset) private var barInset
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.openRoute) private var openRoute
+    @State private var isAdmin = false
 
     var body: some View {
         ScrollView {
@@ -193,6 +199,12 @@ struct AboutPage: View {
                 } else {
                     RichBlocksView(blocks: blocks)
                 }
+                if isAdmin {
+                    Button { openRoute(.serverSettings(host: session.mainHost)) } label: {
+                        Label("Server Settings", systemImage: "gearshape")
+                    }
+                    .buttonStyle(.bordered)
+                }
                 if let url = session.endpoint.url(path: "/") {
                     Link(destination: url) { Label("Open \(session.mainHost) in browser", systemImage: "safari") }
                 }
@@ -201,6 +213,7 @@ struct AboutPage: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .contentMargins(.bottom, barInset, for: .scrollContent)
+        .task { isAdmin = await session.viewer(host: session.mainHost)?.isAdmin ?? false }
     }
 }
 

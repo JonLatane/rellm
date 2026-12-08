@@ -243,10 +243,15 @@ struct EventTile: View {
     let calendar: EventCalendar
     @Environment(\.appTheme) private var theme
     @Environment(\.openURL) private var openURL
+    @Environment(\.openRoute) private var openRoute
 
     var body: some View {
         Button {
-            if let link = event.permalink { openURL(link) }
+            if event.source.kind == .rellm {
+                openRoute(.event(host: event.source.host, id: event.eventId))
+            } else if let link = event.permalink {
+                openURL(link)
+            }
         } label: {
             VStack(alignment: .leading, spacing: 6) {
                 if let media = event.media.first(where: { $0.kind == .image }), let url = media.previewURL ?? Optional(media.url) {
@@ -289,6 +294,7 @@ struct EventCard: View {
     let event: FeedEvent
     let calendar: EventCalendar
     @Environment(\.appTheme) private var theme
+    @Environment(\.openRoute) private var openRoute
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -311,13 +317,18 @@ struct EventCard: View {
                     Text("\(event.goingCount) going · \(event.interestedCount) interested").font(.caption).foregroundStyle(.secondary)
                 }
             }
-            if let link = event.permalink {
+            if event.source.kind == .rellm {
+                Button("Open event") { openRoute(.event(host: event.source.host, id: event.eventId)) }
+                    .font(.subheadline.weight(.semibold))
+            } else if let link = event.permalink {
                 Link("Open event", destination: link).font(.subheadline.weight(.semibold))
             }
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
+        .contentShape(RoundedRectangle(cornerRadius: 16))
+        .onTapGesture { if event.source.kind == .rellm { openRoute(.event(host: event.source.host, id: event.eventId)) } }
         .accessibilityElement(children: .contain)
     }
 }
@@ -337,6 +348,7 @@ struct EventsPage: View {
         .contentMargins(.bottom, barInset, for: .scrollIndicators)
         .refreshable { await model.reload() }
         .onChange(of: session.book.feedContext) { _, _ in Task { await model.reload() } }
+        .onChange(of: session.contentRevision) { _, _ in Task { await model.reload() } }
     }
 
     @MainActor

@@ -1,0 +1,110 @@
+import Foundation
+import SwiftProtobuf
+
+// The signed-in account's own settings: signed-in devices, verifying a phone or email, the password.
+
+/// One device signed in to the account (a refresh token).
+struct SessionItem: Identifiable, Equatable, Sendable {
+    var id: UInt64
+    var deviceName: String
+    var isThisDevice: Bool
+    /// Another app the reader let in (not one of the reader's own devices).
+    var thirdParty: Bool
+    var createdAt: Date?
+    var lastActiveAt: Date?
+    var expiresAt: Date?
+
+    init(_ token: Rellm_RefreshTokenMetadata) {
+        id = token.id
+        deviceName = token.hasDeviceName ? token.deviceName : ""
+        isThisDevice = token.isThisDevice
+        thirdParty = token.thirdParty
+        createdAt = token.hasCreatedAt ? token.createdAt.date : nil
+        lastActiveAt = token.hasLastActiveAt ? token.lastActiveAt.date : nil
+        expiresAt = token.hasExpiresAt ? token.expiresAt.date : nil
+    }
+
+    /// This device first, then the most recently active.
+    static func ordered(_ items: [SessionItem]) -> [SessionItem] {
+        items.sorted {
+            if $0.isThisDevice != $1.isThisDevice { return $0.isThisDevice }
+            return ($0.lastActiveAt ?? $0.createdAt ?? .distantPast) > ($1.lastActiveAt ?? $1.createdAt ?? .distantPast)
+        }
+    }
+}
+
+/// What asking to change a password came to.
+enum PasswordChangeOutcome: Equatable, Sendable {
+    case changed
+    /// The account has no password yet: a code was sent to a verified phone or email, and has to come back with it.
+    case needsCode
+    /// There is no verified phone or email to send the code to.
+    case codeCouldNotBeSent
+}
+
+extension RellmDataSource {
+    func sessions() async throws -> [SessionItem] {
+        let response: Rellm_UserRefreshTokensResponse = try await call("GetCurrentUserRefreshTokens", Google_Protobuf_Empty())
+        return SessionItem.ordered(response.refreshTokens.map(SessionItem.init))
+    }
+
+    /// Renames a device (`id` nil: this one).
+    func renameSession(id: UInt64?, to name: String) async throws {
+        var request = Rellm_UpdateRefreshTokenRequest()
+        if let id { request.id = id }
+        request.deviceName = name
+        let _: Rellm_RefreshTokenMetadata = try await call("UpdateRefreshToken", request)
+    }
+
+    func signOutSession(id: UInt64) async throws {
+        var request = Rellm_DeleteRefreshTokenRequest()
+        request.id = id
+        let _: Google_Protobuf_Empty = try await call("DeleteRefreshToken", request)
+    }
+
+    func signOutOtherSessions() async throws {
+        var request = Rellm_DeleteRefreshTokenRequest()
+        request.others = true
+        let _: Google_Protobuf_Empty = try await call("DeleteRefreshToken", request)
+    }
+
+    /// Sends a code to the phone (`tel:`) or email (`mailto:`) saved on the profile.
+    func startVerification(of value: String) async throws {
+        var method = Rellm_ContactMethod()
+        method.value = value
+        let _: Rellm_ContactMethod = try await call("StartContactMethodVerification", method)
+    }
+
+    func verify(value: String, code: String) async throws {
+        var request = Rellm_VerifyContactMethodRequest()
+        request.value = value
+        request.code = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        let _: Rellm_ContactMethod = try await call("VerifyContactMethod", request)
+    }
+
+    /// Sets a new password. An account that has one proves it with `current`; one that doesn't confirms a code sent to a
+    /// verified contact (the first try, with no code, is what sends it).
+    func changePassword(userId: String, current: String?, new: String, code: String?) async throws -> PasswordChangeOutcome {
+        var request = Rellm_ResetPasswordRequest()
+        request.userID = userId
+        request.password = new
+        if let current, !current.isEmpty { request.currentPassword = current }
+        if let code, !code.isEmpty { request.verificationCode = code }
+        do {
+            let _: Google_Protobuf_Empty = try await call("ResetPassword", request)
+            return .changed
+        } catch let error as RPCError {
+            switch error.message {
+            case "verification_required": return .needsCode
+            case "verification_could_not_be_sent": return .codeCouldNotBeSent
+            default: throw error
+            }
+        }
+    }
+
+    func deleteAccount(userId: String) async throws {
+        var user = Rellm_User()
+        user.id = userId
+        let _: Google_Protobuf_Empty = try await call("DeleteUser", user)
+    }
+}

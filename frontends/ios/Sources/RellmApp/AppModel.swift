@@ -126,6 +126,9 @@ final class AppModel: ObservableObject {
         await refresh()
     }
 
+    /// Fetches the branding now (after an admin changed the server's settings in the app).
+    func refreshNow() async { await refresh() }
+
     private func refresh() async {
         guard !isRefreshing else { return }
         isRefreshing = true

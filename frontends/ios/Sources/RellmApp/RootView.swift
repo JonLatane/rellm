@@ -30,7 +30,13 @@ struct RootView: View {
         #endif
         .task { await model.start() }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { Task { await model.refreshIfStale() } }
+            model.session.inbox.isActive = phase == .active
+            if phase == .active {
+                Task {
+                    await model.refreshIfStale()
+                    await model.session.inbox.refresh()
+                }
+            }
         }
     }
 }
@@ -74,6 +80,9 @@ private struct MainTabs: View {
         .onChange(of: selection) { _, new in
             visited.insert(new)
             session.accountsOpen = false
+        }
+        .sheet(item: $session.composer) { request in
+            ComposerView(request: request)
         }
     }
 
@@ -153,15 +162,38 @@ private struct MainTabs: View {
     }
 }
 
-/// Where a mention or a tapped name leads: pushed onto the tab's own stack.
+/// Where a mention, a tapped name, post or event leads: pushed onto the tab's own stack.
 @MainActor
 private final class TabRouter: ObservableObject {
-    @Published var path: [ProfileRef] = []
+    @Published var path: [AppRoute] = []
+}
+
+/// The envelope in the bar, with what is waiting for the reader (unread messages and tags to approve).
+private struct MessagesBarIcon: View {
+    @ObservedObject var inbox: InboxModel
+
+    var body: some View {
+        Image(systemName: "envelope")
+            .overlay(alignment: .topTrailing) {
+                if inbox.badge > 0 {
+                    Text(inbox.badge > 99 ? "99+" : "\(inbox.badge)")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 4)
+                        .frame(minWidth: 14, minHeight: 14)
+                        .background(Color.red, in: Capsule())
+                        .offset(x: 8, y: -8)
+                        .accessibilityHidden(true)
+                }
+            }
+            .accessibilityValue(inbox.badge > 0 ? "\(inbox.badge) waiting" : "")
+    }
 }
 
 /// One tab: a navigation stack in the server's colors, with the page the tab is for (and profiles pushed over it).
 private struct TabPage: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var session: NativeSession
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appTheme) private var theme
     @StateObject private var router = TabRouter()
@@ -177,18 +209,38 @@ private struct TabPage: View {
                 .background(theme.background.ignoresSafeArea())
                 .navigationTitle(item.id == "home" ? model.displayName : item.title)
                 .navigationBarTitleDisplayMode(.inline)
-                .navigationDestination(for: ProfileRef.self) { ProfilePage(ref: $0) }
+                .navigationDestination(for: AppRoute.self) { RouteDestination(route: $0) }
+                .toolbar {
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        if !session.rellmAccounts.isEmpty {
+                            Button { router.path.append(.messages) } label: { MessagesBarIcon(inbox: session.inbox) }
+                                .accessibilityLabel("Messages")
+                        }
+                        Button { router.path.append(.starred) } label: { Image(systemName: "star") }
+                            .accessibilityLabel("Starred")
+                        Menu {
+                            Button { session.composer = .post(host: nil, replyTo: nil) } label: { Label("New Post", systemImage: "square.and.pencil") }
+                            Button { session.composer = .event(host: nil) } label: { Label("New Event", systemImage: "calendar.badge.plus") }
+                            Button { session.composer = .message(host: nil, to: []) } label: { Label("New Message", systemImage: "envelope") }
+                        } label: {
+                            Image(systemName: "plus")
+                        }
+                        .accessibilityLabel("Create")
+                    }
+                }
         }
         .toolbarBackground(theme.bar, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbarColorScheme(theme.theme.primary.isDark ? .dark : .light, for: .navigationBar)
         .environment(\.barInset, PageInsets.bottom(safeBottom: safeBottom) + (playerShown ? 64 : 0))
+        .environment(\.openRoute, { router.path.append($0) })
         .environment(
             \.openURL,
             OpenURLAction { url in
-                // A mention opens the person's profile inside the app; everything else goes to the browser.
-                if let ref = ProfileRef(url: url) {
-                    router.path.append(ref)
+                // A mention opens the person's profile inside the app, a link to a post or event of one of the reader's servers
+                // opens it here too; everything else goes to the browser.
+                if let route = session.route(for: url) {
+                    router.path.append(route)
                     return .handled
                 }
                 return .systemAction

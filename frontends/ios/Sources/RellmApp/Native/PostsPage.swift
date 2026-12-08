@@ -59,6 +59,7 @@ struct PostsPage: View {
         .onChange(of: session.book.feedContext) { _, _ in
             model.reload()
         }
+        .onChange(of: session.contentRevision) { _, _ in model.reload() }
     }
 
     /// Creates the page's model once the session is at hand (a `@StateObject` can't read the environment in its initializer).
