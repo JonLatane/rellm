@@ -141,9 +141,14 @@ final class NativeSession: ObservableObject {
             }
         }
         guard epoch == mediaEpoch else { return }
+        // A refused refresh ends the account's session (it then needs its password): its token stops being sent, however
+        // recently it was minted. Read after the fetches, since the book the pass started with can't know.
+        let after = await accounts.book
+        guard epoch == mediaEpoch else { return }
+        let signedIn = Set(after.rellm.filter { $0.enabled && !$0.needsPassword }.map(\.id))
         // Merged into what is published *now*: accounts pinned or released while the tokens were being fetched (their own
         // refresh already published, or their entry dropped) must not be undone by this older snapshot.
-        let stillWanted = Set(ids).intersection(pinnedMediaAccounts.keys)
+        let stillWanted = Set(ids).intersection(pinnedMediaAccounts.keys).intersection(signedIn)
         var tokens = accountMediaTokens.filter { stillWanted.contains($0.key) }
         for (id, token) in fetched where stillWanted.contains(id) { tokens[id] = token }
         guard tokens != accountMediaTokens else { return }
