@@ -45,7 +45,8 @@ final class InboxModel: ObservableObject {
     var badge: Int { unreadMessages + pendingTags + unreadSubscriptionNotes + unreadFulfillmentNotes }
     /// As in the web app, the Subscriptions and Fulfillment tabs only exist for readers who have any.
     var hasSubscriptions: Bool { snapshots.values.contains { !$0.subscriptions.isEmpty } }
-    var hasFulfillment: Bool { snapshots.values.contains { !$0.fulfillment.isEmpty } }
+    /// Any signed-in account that is an admin (even with no orders yet).
+    var hasFulfillment: Bool { snapshots.values.contains { $0.isAdmin || !$0.fulfillment.isEmpty } }
 
     /// A subscription chat as it is now (it changes under an open page: a note arrives, a marker moves).
     func thread(_ id: String, accountId: String, admin: Bool) -> FulfillmentThread? {
@@ -194,7 +195,7 @@ struct MessagesContent: View {
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
                 }
-                ForEach(accounts) { account in
+                ForEach(accounts.filter(onShownTab)) { account in
                     Section(accounts.count > 1 ? "\(account.shownName) · \(account.host)" : "") {
                         if inbox.failed.contains(account.id) && inbox.snapshots[account.id] == nil {
                             Label("Couldn't load. Pull down to try again.", systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.red)
@@ -225,6 +226,12 @@ struct MessagesContent: View {
             default: return true
             }
         }
+    }
+
+    /// Fulfillment is the admin accounts' tab: another account's orders don't make a plain account's section an (empty) queue.
+    private func onShownTab(_ account: RellmAccount) -> Bool {
+        guard shownTab == .fulfillment, let snapshot = inbox.snapshots[account.id] else { return true }
+        return snapshot.isAdmin || !snapshot.fulfillment.isEmpty
     }
 
     /// The selected tab, or Messages if its tab has gone (the last subscription ended).

@@ -68,6 +68,9 @@ struct InboxSnapshot: Equatable, Sendable {
     var fulfillment: [FulfillmentThread] = []
     /// Whose notes don't count as unread: the account the snapshot is of.
     var viewerId: String = ""
+    /// Whether the account is an admin of its server, so the Fulfillment tab is theirs even while the queue is empty (a
+    /// non-empty `fulfillment` is only ever sent to an admin).
+    var isAdmin = false
 
     var unreadMessages: Int { threads.reduce(0) { $0 + $1.unreadCount } }
     var pendingTags: Int { tags.filter(\.isPending).count }
@@ -102,12 +105,20 @@ extension RellmDataSource {
     func inbox() async throws -> InboxSnapshot {
         let response: Rellm_Inbox = try await call("GetInbox", Rellm_GetInboxRequest())
         let adapter = await adapter()
+        // Orders in the answer mean an admin asked; with none, the account's permissions say (an admin of a quiet server
+        // still has a Fulfillment tab to open).
+        let isAdmin: Bool
+        if !response.fulfillmentSubscriptions.isEmpty {
+            isAdmin = true
+        } else {
+            isAdmin = (try? await viewer().isAdmin) ?? false
+        }
         return InboxSnapshot(
             threads: MessageThread.group(response.messages.map(adapter.message)), tags: response.tags.map(adapter.tagItem),
             friendTagModeration: response.friendTagModeration,
             subscriptions: response.subscriptions.map(adapter.fulfillmentThread),
             fulfillment: response.fulfillmentSubscriptions.map(adapter.fulfillmentThread),
-            viewerId: await activeAccount()?.userId ?? "")
+            viewerId: await activeAccount()?.userId ?? "", isAdmin: isAdmin)
     }
 
     /// One conversation's messages (the inbox holds the latest of each).

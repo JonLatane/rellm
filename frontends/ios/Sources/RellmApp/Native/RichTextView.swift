@@ -17,8 +17,60 @@ struct RichInlineText: View {
 
     var body: some View {
         let _ = emoji.revision  // redraw when an emoji lands
-        build(inlines, link: nil)
-            .fixedSize(horizontal: false, vertical: true)
+        if Self.hasImage(inlines) {
+            // Text can't hold a remote image, so a run with images is stacked: its text runs between the pictures.
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(Self.segments(inlines, link: nil).enumerated()), id: \.offset) { _, segment in
+                    switch segment {
+                    case .text(let run):
+                        build(run, link: nil).fixedSize(horizontal: false, vertical: true)
+                    case .image(let url, let alt, let link):
+                        InlineImageView(url: url, alt: alt, link: link)
+                    }
+                }
+            }
+        } else {
+            build(inlines, link: nil)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private enum Segment {
+        case text([RichInline])
+        case image(url: String, alt: String, link: String?)
+    }
+
+    private static func hasImage(_ inlines: [RichInline]) -> Bool {
+        inlines.contains { inline in
+            switch inline {
+            case .image: return true
+            case .link(let children, _): return hasImage(children)
+            default: return false
+            }
+        }
+    }
+
+    /// `inlines` split at its images; an image inside a link keeps the link, and the link's text around it stays linked.
+    private static func segments(_ inlines: [RichInline], link: String?) -> [Segment] {
+        var result: [Segment] = []
+        var run: [RichInline] = []
+        func flush() {
+            if !run.isEmpty { result.append(.text(run)); run = [] }
+        }
+        for inline in inlines {
+            switch inline {
+            case .image(let url, let alt):
+                flush()
+                result.append(.image(url: url, alt: alt, link: link))
+            case .link(let children, let url) where hasImage(children):
+                flush()
+                result.append(contentsOf: segments(children, link: url))
+            default:
+                run.append(link.map { RichInline.link([inline], url: $0) } ?? inline)
+            }
+        }
+        flush()
+        return result
     }
 
     private func build(_ inlines: [RichInline], link: URL?) -> Text {
@@ -43,7 +95,7 @@ struct RichInlineText: View {
             }
             return Text(":\(shortcode):").foregroundColor(.secondary)
         case .image(_, let alt):
-            return Text(alt)
+            return Text(alt)  // only reached for images `body` didn't split out
         case .lineBreak:
             return Text("\n")
         }
@@ -122,6 +174,36 @@ struct RichBlocksView: View {
                 .frame(maxWidth: .infinity)
                 .accessibilityLabel(alt)
             }
+        }
+    }
+}
+
+/// An image in the middle of text or a table cell: bounded in size, the alt text while loading fails, and a link when it
+/// sits inside one.
+struct InlineImageView: View {
+    let url: String
+    let alt: String
+    let link: String?
+
+    var body: some View {
+        if let target = link.flatMap(URL.init(string:)) {
+            Link(destination: target) { image }
+        } else {
+            image
+        }
+    }
+
+    @ViewBuilder private var image: some View {
+        if let url = URL(string: url) {
+            AsyncImage(url: url) { phase in
+                switch phase {
+                case .success(let image): image.resizable().scaledToFit()
+                case .failure: Text(alt.isEmpty ? "Image" : alt).font(.footnote).foregroundStyle(.secondary)
+                default: ProgressView()
+                }
+            }
+            .frame(maxWidth: 260, maxHeight: 260, alignment: .leading)
+            .accessibilityLabel(alt.isEmpty ? "Image" : alt)
         }
     }
 }

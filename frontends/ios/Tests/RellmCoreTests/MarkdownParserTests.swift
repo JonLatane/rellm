@@ -183,6 +183,31 @@ final class MarkdownParserTests: XCTestCase {
         XCTAssertLessThanOrEqual(cut.map(\.count).max() ?? 0, RichTableLimits.maxColumns)
     }
 
+    func testAnUnclosedTableDoesNotSwallowTheProseAfterIt() {
+        let blocks = parse("<table>\n<tr><td>a</td><td>b</td></tr>\n\nStill talking about merch.\n\nMore words.")
+        XCTAssertEqual(blocks.count, 3)
+        guard case .table = blocks[0] else { return XCTFail("expected a table first") }
+        XCTAssertEqual(blocks[1].plainText, "Still talking about merch.")
+        // A blank line *inside* a table (rows follow) still continues it.
+        guard case .table(let rows)? = parse("<table>\n<tr><td>a</td></tr>\n\n<tr><td>b</td></tr>\n</table>").first else { return XCTFail("expected a table") }
+        XCTAssertEqual(rows.count, 2)
+    }
+
+    func testInlineHTMLNestingAndUnclosedTagsStayBounded() {
+        // Hundreds of nested bold tags: parsed to a bounded depth, the rest left as typed -- and no crash.
+        let deep = String(repeating: "<b>", count: 500) + "x" + String(repeating: "</b>", count: 500)
+        XCTAssertFalse(parse(deep).isEmpty)
+        // A long run of tags that never close must not rescan the text quadratically (this would take minutes).
+        let unclosed = String(repeating: "<i>word ", count: 20_000)
+        XCTAssertFalse(parse(unclosed).isEmpty)
+    }
+
+    func testInlineImagesKeepTheirURLsInParagraphs() {
+        let blocks = parse("see <img src=\"https://example.com/a.png\" alt=\"A\"> here")
+        guard case .paragraph(let inlines)? = blocks.first else { return XCTFail("expected a paragraph") }
+        XCTAssertTrue(inlines.contains { if case .image(let url, let alt) = $0 { return url == "https://example.com/a.png" && alt == "A" } else { return false } })
+    }
+
     func testHTMLTableRenders() {
         let html = """
             Intro

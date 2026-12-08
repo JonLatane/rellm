@@ -143,6 +143,19 @@ struct MarkdownParser: Sendable {
     /// Of those, the ones that may contain blank lines (everything else ends at the first blank line, as in CommonMark).
     private static let htmlSpansBlankLines: Set<String> = ["table", "div", "center", "section", "article", "details", "figure", "ul", "ol", "dl", "blockquote", "pre"]
 
+    /// Elements whose content is all markup, so a blank line followed by plain text means the element was left open.
+    private static let htmlOnlyMarkupContinues: Set<String> = ["table", "ul", "ol", "dl"]
+
+    private static func nextNonBlankStartsTag(_ lines: [String], after index: Int) -> Bool {
+        var i = index + 1
+        while i < lines.count {
+            let trimmed = lines[i].trimmingCharacters(in: .whitespaces)
+            if !trimmed.isEmpty { return trimmed.hasPrefix("<") }
+            i += 1
+        }
+        return false
+    }
+
     /// The HTML block starting at `start`, parsed to blocks, and the index after it -- nil if the line isn't one.
     private func htmlBlock(_ lines: [String], from start: Int) -> ([RichBlock], Int)? {
         let first = lines[start]
@@ -162,6 +175,8 @@ struct MarkdownParser: Sendable {
             let line = lines[index]
             if line.trimmingCharacters(in: .whitespaces).isEmpty {
                 if !spansBlanks || Self.htmlBalanced(collected, name: name) { break }
+                // A table or list that was never closed ends where its markup does: prose after a blank line is not part of it.
+                if Self.htmlOnlyMarkupContinues.contains(name), !Self.nextNonBlankStartsTag(lines, after: index) { break }
                 // Keep going through blank lines only while the element is still open.
                 collected.append(line)
                 index += 1
@@ -445,6 +460,15 @@ struct MarkdownParser: Sendable {
     /// line breaks, with bare URLs, mentions and emoji found in the remaining text.
     struct InlineParser {
         let markdown: MarkdownParser
+        /// What inline HTML may cost one text: nesting depth, and the characters its closing-tag searches may scan in all (a
+        /// run of unclosed tags would otherwise rescan the rest of the text once each). Past either, a tag stays as typed.
+        private final class HTMLWork {
+            var depth = 0
+            var scanned = 0
+            static let maxDepth = 16
+            static let maxScanned = 200_000
+        }
+        private let work = HTMLWork()
 
         func parse(_ chars: [Character], style: RichStyle, insideLink: Bool = false) -> [RichInline] {
             var output: [RichInline] = []
@@ -593,7 +617,11 @@ struct MarkdownParser: Sendable {
                     return ([.image(url: safe, alt: attributes["alt"] ?? "")], end + 1)
                 }
                 guard !selfClosing, name == "a" || styles[name] != nil else { return nil }
+                guard work.depth < HTMLWork.maxDepth, work.scanned + (chars.count - end) <= HTMLWork.maxScanned else { return nil }
+                work.depth += 1
+                defer { work.depth -= 1 }
                 let close = Self.findClosingTag(name, in: chars, from: end + 1)
+                work.scanned += (close?.end ?? chars.count) - end
                 let inner = Array(chars[(end + 1)..<(close?.start ?? chars.count)])
                 let next = close?.end ?? chars.count
                 if name == "a" {

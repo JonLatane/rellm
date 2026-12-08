@@ -176,8 +176,12 @@ private struct MainTabs: View {
                             .accessibilityHidden(true)
                         let top = proxy.safeAreaInsets.top + TopBarMetrics.height + 4
                         let bottom = (wide ? safeBottom + 12 : NavBarMetrics.top(safeBottom: safeBottom) + 12) + (playback.current != nil ? 64 : 0)
+                        // Never taller than the room above the keyboard: its reply box (which doesn't make room itself, see
+                        // `clearsKeyboard`) would otherwise sit behind it in a short window. Without a keyboard the card keeps a
+                        // usable minimum.
+                        let room = proxy.size.height - top - bottom - keyboard.height
                         TopPanelCard(
-                            kind: panel, maxHeight: max(220, proxy.size.height - top - bottom - keyboard.height),
+                            kind: panel, maxHeight: keyboard.height > 0 ? max(100, room) : max(220, room),
                             close: { withAnimation(.smooth) { session.panel = nil } },
                             maximize: {
                                 session.pendingRoute = panel == .messages ? .messages : .starred

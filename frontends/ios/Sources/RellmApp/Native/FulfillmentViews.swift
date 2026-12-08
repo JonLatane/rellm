@@ -61,20 +61,41 @@ struct FulfillmentThreadPage: View {
     let threadId: String
     let admin: Bool
     @EnvironmentObject private var session: NativeSession
+
+    /// `session.inbox` is a reference the session holds, so reading it here wouldn't redraw when a poll lands a note from
+    /// another admin: the content observes it itself.
+    var body: some View {
+        FulfillmentThreadContent(inbox: session.inbox, account: account, threadId: threadId, admin: admin)
+    }
+}
+
+private struct FulfillmentThreadContent: View {
+    @ObservedObject var inbox: InboxModel
+    let account: RellmAccount
+    let threadId: String
+    let admin: Bool
+    @EnvironmentObject private var session: NativeSession
     @Environment(\.appTheme) private var theme
     @State private var draft = ""
     @State private var busy = false
     @State private var error: String?
     @State private var opened = false
+    @State private var opening = false
 
     var body: some View {
-        let thread = session.inbox.thread(threadId, accountId: account.id, admin: admin)
+        let thread = inbox.thread(threadId, accountId: account.id, admin: admin)
         VStack(spacing: 0) {
             if let thread {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 10) {
                             header(thread)
+                            if !opened, let error {
+                                HStack {
+                                    ErrorLine(message: error)
+                                    Button("Try Again") { Task { await open() } }.buttonStyle(.bordered).disabled(opening)
+                                }
+                            }
                             ForEach(thread.notes) { note in
                                 NoteBubble(note: note, thread: thread, mine: note.userId == account.userId, showStatus: thread.isHosting)
                                     .id(note.id)
@@ -151,22 +172,31 @@ struct FulfillmentThreadPage: View {
     /// Opening a chat reads it (the buyer's marker, or the admin's own), and an hosting order still awaiting an admin
     /// moves to In Progress -- once per time the page opens, never twice at the same moment.
     private func open() async {
-        guard !opened, let thread = session.inbox.thread(threadId, accountId: account.id, admin: admin),
+        guard !opening, !opened, let thread = inbox.thread(threadId, accountId: account.id, admin: admin),
             let data = session.dataSource(host: account.host, account: account.id)
         else { return }
-        opened = true
-        if admin, thread.isHosting, thread.status == .awaitingHostAdmin {
-            busy = true
-            if let saved = try? await data.appendFulfillmentNote(to: thread, userId: account.userId, text: "", status: .inProgress) {
-                session.inbox.replace(saved, accountId: account.id, admin: true)
+        opening = true
+        defer { opening = false }
+        error = nil
+        do {
+            if admin, thread.isHosting, thread.status == .awaitingHostAdmin {
+                busy = true
+                defer { busy = false }
+                let saved = try await data.appendFulfillmentNote(to: thread, userId: account.userId, text: "", status: .inProgress)
+                inbox.replace(saved, accountId: account.id, admin: true)
             }
-            busy = false
-        }
-        guard let current = session.inbox.thread(threadId, accountId: account.id, admin: admin),
-            current.unreadCount(readerId: account.userId, asAdmin: admin) > 0
-        else { return }
-        if let saved = try? await data.markFulfillmentNotesRead(current, asAdmin: admin) {
-            session.inbox.replace(saved, accountId: account.id, admin: admin)
+            if let current = inbox.thread(threadId, accountId: account.id, admin: admin),
+                current.unreadCount(readerId: account.userId, asAdmin: admin) > 0
+            {
+                let saved = try await data.markFulfillmentNotesRead(current, asAdmin: admin)
+                inbox.replace(saved, accountId: account.id, admin: admin)
+            }
+            opened = true
+        } catch {
+            // Not opened: the status or the read marker didn't change (a dropped connection, or another admin adding a note
+            // first). Bring the thread up to date and let the reader try again.
+            self.error = "Couldn't open this order: \(WriteFailure.message(for: error))"
+            await inbox.refresh()
         }
     }
 
@@ -178,9 +208,9 @@ struct FulfillmentThreadPage: View {
         defer { busy = false }
         do {
             let saved = try await data.appendFulfillmentNote(to: thread, userId: account.userId, text: text, status: status)
-            session.inbox.replace(saved, accountId: account.id, admin: admin)
+            inbox.replace(saved, accountId: account.id, admin: admin)
             draft = ""
-            await session.inbox.refresh()
+            await inbox.refresh()
         } catch {
             self.error = WriteFailure.message(for: error)
         }
