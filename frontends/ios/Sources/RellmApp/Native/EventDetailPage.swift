@@ -93,6 +93,13 @@ final class EventDetailModel: ObservableObject {
 
     func rsvp(_ choice: RsvpChoice, guests: Int, note: String) async {
         guard let occasion else { return }
+        // The answer (and the note and guest count the form started from) on screen belong to whoever was signed in when it
+        // loaded. If the reader has switched accounts since, nothing is sent: it would put the old account's private note
+        // under the new one. Reload for the account now in use instead.
+        if let mine = occasion.myRsvp, let account, mine.userId != account.userId {
+            await load(force: true)
+            return
+        }
         if await run({ _ = try await $0.setRsvp(occasionId: occasion.id, existing: occasion.myRsvp, choice: choice, guests: guests, privateNote: note) }) {
             await load(force: true)
         }
@@ -413,6 +420,12 @@ private struct RsvpSection: View {
         // Another date has its own answer (and, with none yet, starts from just the reader again).
         .onChange(of: occasion.id) { _, _ in sync() }
         .onChange(of: occasion.myRsvp) { _, _ in sync() }
+        // Another account on this server answers for itself: start its form clean and fetch its answer.
+        .onChange(of: model.account?.id) { _, _ in
+            note = ""
+            guests = 1
+            Task { await model.load(force: true) }
+        }
     }
 
     private func sync() {
