@@ -814,13 +814,18 @@ fn reverse_refund(transaction: &AppleTransaction, now: SystemTime, conn: &mut Pg
         )
         .execute(conn)?;
         // Nothing was refunded here, or the subscription has since moved on to a later paid period: leave it be.
-        let Some(expires) = transaction.expires_at else { return Ok(()) };
-        if removed == 0 || expires <= now || subscription.renews_at.is_some_and(|end| end >= expires) {
+        // A one-time purchase has no period end: reversing its refund restores it outright. A subscription period is restored only
+        // while it is still running and no later period has been paid for.
+        let covers = match transaction.expires_at {
+            Some(expires) => expires > now && !subscription.renews_at.is_some_and(|end| end >= expires),
+            None => true,
+        };
+        if removed == 0 || !covers {
             return Ok(());
         }
         diesel::update(market_subscriptions::table.filter(market_subscriptions::id.eq(subscription.id)))
             .set((
-                market_subscriptions::renews_at.eq(Some(expires)),
+                market_subscriptions::renews_at.eq(transaction.expires_at),
                 market_subscriptions::canceled_at.eq(None::<SystemTime>),
                 market_subscriptions::service_terminated_at.eq(None::<SystemTime>),
             ))

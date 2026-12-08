@@ -1101,3 +1101,25 @@ fn renewal_setting_order_holds_across_the_first_redemption_and_old_receipts_revi
         Ok(())
     });
 }
+
+#[test]
+fn reversing_the_refund_of_a_one_time_purchase_restores_it() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "apple_one_time_reversed");
+        let product = a_product(conn, Some("org.rellm.test.once"), PurchasePeriod::Indefinite);
+        let attempt = start(conn, &buyer, &product);
+        let paid = transaction_payload("9990", "9990", "org.rellm.test.once", &attempt.app_account_token, None);
+        let subscription = redeem(conn, &buyer, &paid)?;
+        let mut refunded = paid.clone();
+        refunded["revocationDate"] = json!(millis(SystemTime::now()));
+        deliver(conn, &notification("REFUND", "", Some(&refunded)))?;
+        assert!(row(conn, &subscription.id).canceled_at.is_some());
+        deliver(conn, &notification("REFUND_REVERSED", "", Some(&paid)))?;
+        let restored = row(conn, &subscription.id);
+        assert!(restored.canceled_at.is_none());
+        assert!(restored.renews_at.is_none());
+        Ok(())
+    });
+}
