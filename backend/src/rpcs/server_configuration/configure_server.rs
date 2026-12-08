@@ -19,16 +19,6 @@ pub fn configure_server(
     validate_configuration(&request)?;
 
     let mut new_config = request.to_db();
-    // The App Store Connect API key lives in its own table (`server_configurations` is at the column limit). Saved
-    // first, so a bad key refuses the whole save before anything else changes; an unset message leaves it alone.
-    if let Some(connect) = request.app_store_connect_config.as_ref() {
-        crate::logic::app_store_connect::save_connect_credentials(
-            &connect.connect_issuer_id,
-            &connect.connect_key_id,
-            &connect.connect_private_key,
-            conn,
-        )?;
-    }
     // `FacebookAuthConfig.app_secret` is write-only -- `to_proto` always blanks it before it
     // reaches a client (see `ToProtoServerConfiguration`), so an empty incoming value means
     // "leave whatever's already stored alone," not "clear it." Setting
@@ -491,8 +481,23 @@ pub fn configure_server(
     // blanking or replacing them. They're read inside the transaction, from the active row locked
     // `FOR UPDATE`, so a `ConfigureCustomCSS` racing this save is either fully before it (and carried
     // forward) or waits for it -- never lost.
+    // The App Store Connect API key lives in its own table (`server_configurations` is at the column limit). It is saved
+    // inside the same transaction, so a bad key refuses the whole save -- and a save that fails afterwards leaves the stored
+    // key as it was; an unset message leaves it alone.
+    let mut connect_refusal: Option<Status> = None;
     let result =
         conn.transaction::<models::ServerConfiguration, diesel::result::Error, _>(|conn| {
+            if let Some(connect) = request.app_store_connect_config.as_ref() {
+                if let Err(refusal) = crate::logic::app_store_connect::save_connect_credentials(
+                    &connect.connect_issuer_id,
+                    &connect.connect_key_id,
+                    &connect.connect_private_key,
+                    conn,
+                ) {
+                    connect_refusal = Some(refusal);
+                    return Err(diesel::result::Error::RollbackTransaction);
+                }
+            }
             let (carried_css_configuration, carried_css, carried_search_settings) =
                 server_configurations
                     .filter(active.eq(true))
@@ -528,6 +533,7 @@ pub fn configure_server(
             proto.app_store_connect_config = crate::logic::app_store_connect::connect_config_proto(conn);
             Ok(proto)
         }
+        Err(_) if connect_refusal.is_some() => Err(connect_refusal.take().unwrap()),
         Err(e) => {
             log::error!("ConfigureServer failed. Error: {:?}", crate::logic::log_redaction::safe_error(&e));
             Err(Status::new(Code::Internal, "error_updating"))
