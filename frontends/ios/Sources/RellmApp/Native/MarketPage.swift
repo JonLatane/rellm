@@ -59,8 +59,16 @@ final class MarketModel: ObservableObject {
         return nil
     }
 
-    /// Whether the cards on screen are the current server's, loaded, and can be bought from.
-    var canBuy: Bool { catalogHost == host && !isLoading && unavailableReason == nil }
+    /// Whether the cards on screen are the current server's and loaded.
+    private var catalogReady: Bool { catalogHost == host && !isLoading }
+
+    /// Whether `product` can be bought: its catalog is the shown server's and loaded, and the server takes orders. Without
+    /// payments set up, a canceled-but-paid-for subscription can still be resumed -- that needs no checkout.
+    func canBuy(_ product: MarketProductItem) -> Bool {
+        guard catalogReady, status?.enabled ?? true else { return false }
+        if status?.stripeConfigured ?? true { return true }
+        return subscriptions.contains { $0.productId == product.id && $0.state == .endsAtRenewal }
+    }
 
     func reload() async {
         generation += 1
@@ -100,7 +108,7 @@ final class MarketModel: ObservableObject {
     func buy(_ product: MarketProductItem) async -> URL? {
         // Only from the catalog of the server shown, once it has loaded: ids are per server.
         let buyingHost = host
-        guard canBuy, catalogHost == buyingHost, let data = session.dataSource(host: buyingHost), account != nil else { return nil }
+        guard canBuy(product), catalogHost == buyingHost, let data = session.dataSource(host: buyingHost), account != nil else { return nil }
         buyingId = product.id
         defer { buyingId = nil }
         do {
@@ -217,7 +225,7 @@ private struct MarketContent: View {
         } else {
             ForEach(model.products) { product in
                 ProductCard(
-                    product: product, signedIn: model.account != nil, canBuy: model.canBuy, buying: model.buyingId == product.id,
+                    product: product, signedIn: model.account != nil, canBuy: model.canBuy(product), buying: model.buyingId == product.id,
                     buy: {
                         Task {
                             if let url = await model.buy(product) { checkout = WebLink(url: url) }

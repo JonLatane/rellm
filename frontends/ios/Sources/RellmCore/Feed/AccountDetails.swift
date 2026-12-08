@@ -97,6 +97,8 @@ struct MarketProductItem: Identifiable, Equatable, Sendable {
 struct SubscriptionItem: Identifiable, Equatable, Sendable {
     enum State: Sendable { case active, endsAtRenewal, canceled }
     var id: String
+    /// The product it is a subscription to.
+    var productId: String = ""
     var kind: PurchaseKind
     var title: String
     var summary: String
@@ -215,7 +217,7 @@ enum MarketAdapter {
         }
         let price = Money.format(amount: subscription.amount, currency: subscription.currency) + period(subscription.period).suffix
         return SubscriptionItem(
-            id: subscription.id, kind: kind(subscription.type), title: item.title, summary: item.summary, state: state, price: price,
+            id: subscription.id, productId: item.id, kind: kind(subscription.type), title: item.title, summary: item.summary, state: state, price: price,
             renewsAt: subscription.hasRenewsAt ? subscription.renewsAt.date : nil)
     }
 }

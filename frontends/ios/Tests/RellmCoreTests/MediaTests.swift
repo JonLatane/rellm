@@ -336,6 +336,7 @@ final class MarketAndAccountDetailsTests: XCTestCase {
         fake.on("GetMarketSubscriptions") { _ in
             var active = Rellm_MarketSubscription()
             active.id = "sub1"
+            active.marketProduct.id = "prod1"
             active.type = .mediaStorage
             active.period = .monthly
             active.amount = 300
@@ -364,6 +365,7 @@ final class MarketAndAccountDetailsTests: XCTestCase {
         XCTAssertEqual(details.storageText, "512 MB of 1 GB used")
         XCTAssertEqual(details.storageFraction, 0.5)
         XCTAssertEqual(details.subscriptions.map(\.id), ["sub1"], "a canceled subscription isn't listed")
+        XCTAssertEqual(details.subscriptions.first?.productId, "prod1", "a subscription knows its product")
         XCTAssertEqual(details.subscriptions.first?.price, "$3.00 / month")
         XCTAssertEqual(details.aiModels.map(\.name), ["model-x", "model-y"])
         XCTAssertEqual(details.aiModels.map(\.granted), [false, true])
