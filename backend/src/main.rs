@@ -233,7 +233,7 @@ Supported flags:
         bucket.clone(),
         tempdir.clone(),
     ));
-    rocket_handles.push(start_rocket_unsecured(
+    rocket_handles.push(servers::start_rocket_http_port(
         80,
         pool.clone(),
         bucket.clone(),

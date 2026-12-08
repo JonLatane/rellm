@@ -13,6 +13,9 @@ check_status "retry_certificate_renewal: exit status" 0 "$STATUS"
 check_contains "retry_certificate_renewal: deletes stuck orders and challenges in the namespace" "$(stub_calls)" \
   "kubectl delete challenges.acme.cert-manager.io,orders.acme.cert-manager.io --all -n my-ns --ignore-not-found"
 
+check_contains "retry_certificate_renewal: also asks cert-manager to renew (cmctl is stubbed; never a real one)" "$(stub_calls)" \
+  "cmctl renew --all -n my-ns"
+
 # --- storing the token: create-or-replace ---
 reset_stub_log
 run bash -c 'cd "$1" && printf "s3cret-token\n" | make --no-print-directory NAMESPACE=my-ns deploy_certmanager_credential_digitalocean_store_apitoken' _ "$SANDBOX/deploys"

@@ -157,7 +157,8 @@ sandbox_init() {
   export STUB_LOG="$SANDBOX/calls.log"
   : > "$STUB_LOG"
   stub_kubectl
-  stub_noop tmux pkill
+  # cmctl: an operator who has it installed (and a KUBECONFIG) must never have a test renew real certificates.
+  stub_noop tmux pkill cmctl
   export HOME="$SANDBOX/home"
   export PATH="$SANDBOX/bin:$PATH"
 }

@@ -14,7 +14,9 @@ use std::{
 use diesel::{r2d2::{ConnectionManager, Pool}, PgConnection};
 use s3::{creds::Credentials, Bucket, Region};
 
-use crate::servers::{start_rocket_secure_on, start_tonic_server, tls_reload::TEST_ENV_LOCK};
+use crate::servers::{
+    start_rocket_http_port, start_rocket_secure_on, start_tonic_server, tls_reload::TEST_ENV_LOCK,
+};
 
 fn have_openssl() -> bool {
     Command::new("openssl").arg("version").stdout(Stdio::null()).status().map(|s| s.success()).unwrap_or(false)
@@ -96,6 +98,10 @@ async fn secure_listener_serves_renewed_certificate_without_restart() {
         std::env::set_var("TLS_CERT_FILE", &live_crt);
         std::env::set_var("TLS_KEY_FILE", &live_key);
         std::env::set_var("TLS_RELOAD_INTERVAL_SECS", "1");
+        // Don't let an inherited TLS identity make the server serve before the mounted files appear.
+        for v in ["TLS_CERT", "TLS_KEY", "CA_CERT"] {
+            std::env::remove_var(v);
+        }
     }
 
     let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
@@ -215,5 +221,161 @@ async fn tonic_never_falls_back_to_unencrypted_once_tls_is_configured() {
             std::env::remove_var(v);
         }
     }
+    result.unwrap();
+}
+
+fn unreachable_bucket() -> Arc<Bucket> {
+    Arc::new(
+        *Bucket::new(
+            "unreachable",
+            Region::Custom { region: "none".into(), endpoint: "http://unreachable.invalid".into() },
+            Credentials::new(Some("a"), Some("b"), None, None, None).unwrap(),
+        )
+        .unwrap()
+        .with_path_style(),
+    )
+}
+
+fn unreachable_pool() -> Arc<Pool<ConnectionManager<PgConnection>>> {
+    Arc::new(
+        Pool::builder()
+            .min_idle(Some(0))
+            .build_unchecked(ConnectionManager::<PgConnection>::new("postgres://unreachable.invalid/none")),
+    )
+}
+
+fn free_port() -> u16 {
+    TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+}
+
+fn clear_tls_env() {
+    // Safety: callers hold TEST_ENV_LOCK.
+    unsafe {
+        for v in ["TLS_CERT_FILE", "TLS_KEY_FILE", "TLS_CERT", "TLS_KEY", "CA_CERT", "TLS_RELOAD_INTERVAL_SECS"] {
+            std::env::remove_var(v);
+        }
+    }
+}
+
+/// A server with no TLS configured at all (an intentionally unencrypted deployment) has no secure task to keep the
+/// process alive: it finishes at once, so it can't hold up shutdown.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn secure_task_ends_immediately_when_tls_is_not_configured() {
+    let _guard = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    clear_tls_env();
+    let server = start_rocket_secure_on(
+        free_port(),
+        unreachable_pool(),
+        unreachable_bucket(),
+        Arc::new(tempfile::tempdir().unwrap()),
+    );
+    tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .expect("the secure task should finish immediately when there's nothing to wait for")
+        .unwrap();
+}
+
+/// The status code of `GET /` on `127.0.0.1:port`, sent as plain HTTP (None if nothing answers).
+fn plain_http_status(port: u16) -> Option<u16> {
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).ok()?;
+    stream.set_read_timeout(Some(Duration::from_secs(10))).ok()?;
+    stream.write_all(b"GET / HTTP/1.1\r\nHost: example.test\r\nConnection: close\r\n\r\n").ok()?;
+    let mut response = String::new();
+    let _ = stream.read_to_string(&mut response);
+    response.split_whitespace().nth(1)?.parse().ok()
+}
+
+/// Port 80 started before any certificate existed serves the app; the moment TLS material shows up (even unusable
+/// material) it switches to redirect-only, rather than serving the app in the clear until the pod restarts.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn port_80_switches_to_redirect_only_once_tls_is_configured() {
+    let _guard = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    clear_tls_env();
+    let dir = tempfile::tempdir().unwrap();
+    let (live_crt, live_key) = (dir.path().join("tls.crt"), dir.path().join("tls.key"));
+    // Safety: serialized by TEST_ENV_LOCK.
+    unsafe {
+        std::env::set_var("TLS_CERT_FILE", &live_crt);
+        std::env::set_var("TLS_KEY_FILE", &live_key);
+        std::env::set_var("TLS_RELOAD_INTERVAL_SECS", "1");
+    }
+    let port = free_port();
+    let server = start_rocket_http_port(
+        port as i32,
+        crate::tests::factories::test_pool(),
+        unreachable_bucket(),
+        Arc::new(tempfile::tempdir().unwrap()),
+        false,
+    );
+
+    let result = tokio::task::spawn_blocking(move || {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let before = loop {
+            if let Some(status) = plain_http_status(port) {
+                break status;
+            }
+            assert!(Instant::now() < deadline, "port 80 server never came up");
+            std::thread::sleep(Duration::from_millis(200));
+        };
+        assert!(!(300..400).contains(&before), "before TLS exists, port 80 serves the app (got {before})");
+
+        // Unusable material is enough: TLS is configured, so no more unencrypted app.
+        std::fs::write(&live_crt, "not a certificate").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let status = plain_http_status(port);
+            if status.is_some_and(|s| (300..400).contains(&s)) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "port 80 should redirect once TLS is configured, last status {status:?}");
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    })
+    .await;
+
+    server.abort();
+    clear_tls_env();
+    result.unwrap();
+}
+
+/// gRPC started unencrypted (nothing configured) stops serving in the clear as soon as TLS material shows up -- even
+/// material that turns out to be unusable -- instead of staying plaintext until a *usable* pair arrives.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tonic_stops_serving_unencrypted_when_unusable_tls_material_appears() {
+    let _guard = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    clear_tls_env();
+    let dir = tempfile::tempdir().unwrap();
+    let (live_crt, live_key) = (dir.path().join("tls.crt"), dir.path().join("tls.key"));
+    // Safety: serialized by TEST_ENV_LOCK.
+    unsafe {
+        std::env::set_var("TLS_CERT_FILE", &live_crt);
+        std::env::set_var("TLS_KEY_FILE", &live_key);
+        std::env::set_var("TLS_RELOAD_INTERVAL_SECS", "1");
+        std::env::set_var("RELLM_BIND_ADDRESS", "127.0.0.1");
+    }
+    crate::init_crypto();
+    let port = free_port();
+    let secure = start_tonic_server(unreachable_pool(), unreachable_bucket(), port).expect("start");
+    assert!(!secure);
+
+    let result = tokio::task::spawn_blocking(move || {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
+            assert!(Instant::now() < deadline, "the unconfigured server should be listening (unencrypted)");
+            std::thread::sleep(Duration::from_millis(200));
+        }
+
+        std::fs::write(&live_crt, "not a certificate").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            assert!(Instant::now() < deadline, "the server must stop listening unencrypted once TLS is configured");
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    })
+    .await;
+
+    clear_tls_env();
+    unsafe { std::env::remove_var("RELLM_BIND_ADDRESS") };
     result.unwrap();
 }

@@ -70,9 +70,11 @@ where
 
 const FILE_DESCRIPTOR_SET: &[u8] = tonic::include_file_descriptor_set!("greeter_descriptor");
 
-/// How long a certificate-triggered shutdown waits for in-flight RPCs before dropping them. A graceful shutdown
+/// How long a certificate-triggered shutdown waits for in-flight RPCs before giving up on them. A graceful shutdown
 /// stops accepting new connections right away but waits for existing ones, and long-lived streams
 /// (`StreamInbox`/`StreamReplies`) can run for many minutes -- during which nobody new could connect (log in...).
+/// After the deadline the old listener is closed and a new one (with the new certificate) takes the port; a stream
+/// that's still running keeps going to its natural end on its already-encrypted connection.
 const RELOAD_DRAIN: Duration = Duration::from_secs(15);
 
 /// Starts the tonic gRPC server. Returns whether it's secure (TLS configured successfully).
@@ -122,7 +124,7 @@ pub fn start_tonic_server(
         let tonic_addr = SocketAddr::new(bind_ip, port);
         let mut last_good: Option<TlsMaterial> = None;
         loop {
-            strict |= material.is_some();
+            strict |= material.is_some() || tls_reload::configured();
             let tonic_server = match material.as_ref() {
                 Some(m) => match Server::builder().tls_config(tls_config(m)) {
                     Ok(server) => server,
@@ -170,27 +172,46 @@ pub fn start_tonic_server(
             // Shut the server down (gracefully) when the certificate files change (or, with no certificate yet,
             // appear). The new material is recorded before the shutdown signal resolves.
             let changed: Arc<std::sync::Mutex<Option<TlsMaterial>>> = Default::default();
+            let became_strict = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let fired = Arc::new(tokio::sync::Notify::new());
             let shutdown = {
                 let changed = changed.clone();
+                let became_strict = became_strict.clone();
                 let fired = fired.clone();
                 let serving = material.clone();
                 let ignore = bad.clone();
+                let unencrypted = !strict && material.is_none();
                 async move {
-                    let new_material = tls_reload::wait_for_change(serving.as_ref(), ignore).await;
-                    *changed.lock().unwrap() = Some(new_material);
+                    if unencrypted {
+                        // Serving unencrypted (nothing was configured at startup): stop doing so as soon as ANY TLS
+                        // material appears, even material that turns out to be unusable.
+                        tokio::select! {
+                            new_material = tls_reload::wait_for_change(None, ignore) => {
+                                *changed.lock().unwrap() = Some(new_material);
+                            }
+                            _ = tls_reload::wait_until_configured() => {
+                                became_strict.store(true, std::sync::atomic::Ordering::SeqCst);
+                            }
+                        }
+                    } else {
+                        let new_material = tls_reload::wait_for_change(serving.as_ref(), ignore).await;
+                        *changed.lock().unwrap() = Some(new_material);
+                    }
                     fired.notify_one();
                 }
             };
 
+            if material.is_some() {
+                tls_reload::mark_active();
+            }
             info!("Starting Tonic server on {}", tonic_addr);
             let serve = tonic_router.serve_with_shutdown(tonic_addr, shutdown);
             tokio::pin!(serve);
             let result = tokio::select! {
                 result = &mut serve => result,
-                // Draining is taking too long (see RELOAD_DRAIN): drop the remaining connections.
+                // Draining is taking too long (see RELOAD_DRAIN): stop waiting and restart the listener.
                 _ = async { fired.notified().await; tokio::time::sleep(RELOAD_DRAIN).await } => {
-                    warn!("Tonic server still had open streams {}s after the certificate changed; dropping them to restart.", RELOAD_DRAIN.as_secs());
+                    warn!("Tonic server still had open streams {}s after the certificate changed; restarting its listener without waiting for them.", RELOAD_DRAIN.as_secs());
                     Ok(())
                 }
             };
@@ -205,6 +226,8 @@ pub fn start_tonic_server(
                             last_good = material.replace(new_material);
                             continue;
                         }
+                        // TLS material appeared but isn't usable: loop around, which (strictly) refuses to serve.
+                        None if became_strict.load(std::sync::atomic::Ordering::SeqCst) => continue,
                         None => {
                             ::log::warn!("Tonic server stopped unexpectedly. Sending a panic! to stop the Rellm server...");
                             panic!("Tonic server stopped on {}", tonic_addr)

@@ -43,6 +43,11 @@ impl TlsMaterial {
     }
 }
 
+/// Whether TLS comes from mounted files that can change (as opposed to env vars, or nothing at all).
+pub fn watches_files() -> bool {
+    file_paths().is_some()
+}
+
 /// `TLS_CERT_FILE`/`TLS_KEY_FILE`, when both are set.
 fn file_paths() -> Option<(String, String)> {
     Some((env_var("TLS_CERT_FILE")?, env_var("TLS_KEY_FILE")?))
@@ -69,6 +74,70 @@ pub fn configured() -> bool {
         || env_var("TLS_KEY").is_some()
         || env_var("TLS_CERT_FILE").is_some_and(non_empty_file)
         || env_var("TLS_KEY_FILE").is_some_and(non_empty_file)
+}
+
+/// Set once a secure listener is actually serving TLS. A server that started without any certificate (so port 80 was
+/// serving the app in the clear) uses it to switch port 80 to redirect-only the moment HTTPS comes up.
+static ACTIVE: std::sync::LazyLock<tokio::sync::watch::Sender<bool>> =
+    std::sync::LazyLock::new(|| tokio::sync::watch::channel(false).0);
+
+pub fn mark_active() {
+    ACTIVE.send_replace(true);
+}
+
+pub fn is_active() -> bool {
+    *ACTIVE.borrow()
+}
+
+fn poll_interval() -> Duration {
+    env_var("TLS_RELOAD_INTERVAL_SECS")
+        .and_then(|s| s.parse::<u64>().ok())
+        .filter(|s| *s > 0)
+        .map(Duration::from_secs)
+        .unwrap_or(DEFAULT_POLL_INTERVAL)
+}
+
+/// Resolves once [`configured`] becomes true (TLS material, even unusable material, showed up in the mounted
+/// files). Never resolves when TLS isn't file-based, since nothing else can change under a running process.
+pub async fn wait_until_configured() {
+    if !watches_files() {
+        return std::future::pending().await;
+    }
+    let interval = poll_interval();
+    while !configured() {
+        tokio::time::sleep(interval).await;
+    }
+}
+
+/// Resolves once the server should stop treating itself as unencrypted: HTTPS is serving, or TLS material was provided.
+pub async fn wait_until_secure() {
+    let mut active = ACTIVE.subscribe();
+    tokio::select! {
+        _ = async { let _ = active.wait_for(|v| *v).await; } => {}
+        _ = wait_until_configured() => {}
+    }
+}
+
+/// Resolves when the process is asked to stop (ctrl-c / SIGTERM), so a task that's merely waiting (for a first
+/// certificate) doesn't keep the process from exiting.
+pub async fn shutdown_requested() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        match signal(SignalKind::terminate()) {
+            Ok(mut term) => tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = term.recv() => {}
+            },
+            Err(_) => {
+                let _ = tokio::signal::ctrl_c().await;
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
 }
 
 /// The TLS material to serve with right now: the mounted files if configured and readable, else the
@@ -107,12 +176,7 @@ pub fn env_material() -> Option<TlsMaterial> {
 /// `bad` is material that already failed to launch (the listener reverted to `serving`), so that it isn't
 /// retried until the files change again.
 pub async fn wait_for_change(serving: Option<&TlsMaterial>, bad: Option<TlsMaterial>) -> TlsMaterial {
-    let interval = env_var("TLS_RELOAD_INTERVAL_SECS")
-        .and_then(|s| s.parse::<u64>().ok())
-        .filter(|s| *s > 0)
-        .map(Duration::from_secs)
-        .unwrap_or(DEFAULT_POLL_INTERVAL);
-    wait_for_change_with(serving, bad, interval, SETTLE).await
+    wait_for_change_with(serving, bad, poll_interval(), SETTLE).await
 }
 
 async fn wait_for_change_with(
