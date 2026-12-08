@@ -684,9 +684,6 @@ pub struct AppleIntent {
     pub created_at: SystemTime,
     /// The App Store product the attempt was made for (what the catalog said then, whatever it says now).
     pub apple_product_id: String,
-    /// The transaction Apple revoked/refunded before anything redeemed it: that receipt must never fulfill the purchase (another,
-    /// still-paid period of the same subscription can).
-    pub revoked_transaction_id: Option<String>,
     /// The buyer turned auto-renew off before the first transaction was redeemed.
     pub auto_renew_off: bool,
     /// When Apple signed the notice `auto_renew_off` came from: an older notice arriving late never overrides a newer one.
@@ -710,6 +707,29 @@ pub fn insert_apple_intent(
     hosting_details: Option<serde_json::Value>,
     conn: &mut PgPooledConnection,
 ) -> Result<AppleIntent, Status> {
+    // One open attempt per buyer and product holds its slot: trying again (after closing the App Store's sheet, say) takes the
+    // same attempt up again, so repeated starts can't pile up holds against other buyers.
+    let reusable = apple_purchase_intents::table
+        .filter(apple_purchase_intents::buyer_id.eq(buyer_id))
+        .filter(apple_purchase_intents::product_id.eq(product_id))
+        .filter(apple_purchase_intents::apple_product_id.eq(apple_product_id))
+        .filter(apple_purchase_intents::subscription_id.is_null())
+        .filter(apple_purchase_intents::created_at.gt(SystemTime::now() - APPLE_INTENT_HOLDS_SLOT_FOR))
+        .first::<AppleIntent>(conn)
+        .optional()
+        .map_err(|e| {
+            log::error!("Failed to look up open apple purchase intent: {:?}", crate::logic::log_redaction::safe_error(&e));
+            Status::new(Code::Internal, "failed_to_start_purchase")
+        })?;
+    if let Some(open) = reusable {
+        return diesel::update(apple_purchase_intents::table.filter(apple_purchase_intents::token.eq(&open.token)))
+            .set(apple_purchase_intents::hosting_details.eq(hosting_details))
+            .get_result::<AppleIntent>(conn)
+            .map_err(|e| {
+                log::error!("Failed to update apple purchase intent: {:?}", crate::logic::log_redaction::safe_error(&e));
+                Status::new(Code::Internal, "failed_to_start_purchase")
+            });
+    }
     let _ = diesel::delete(
         apple_purchase_intents::table
             .filter(apple_purchase_intents::buyer_id.eq(buyer_id))

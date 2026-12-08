@@ -36,6 +36,14 @@ diesel::table! {
 }
 
 diesel::table! {
+    apple_revoked_transactions (transaction_id) {
+        transaction_id -> Varchar,
+        original_transaction_id -> Varchar,
+        created_at -> Timestamp,
+    }
+}
+
+diesel::table! {
     apple_purchase_intents (token) {
         token -> Varchar,
         buyer_id -> Int8,
@@ -44,7 +52,6 @@ diesel::table! {
         subscription_id -> Nullable<Int8>,
         created_at -> Timestamp,
         apple_product_id -> Varchar,
-        revoked_transaction_id -> Nullable<Varchar>,
         auto_renew_off -> Bool,
         auto_renew_signed_at -> Nullable<Timestamp>,
     }
@@ -772,6 +779,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     ai_provider_grants,
     ai_providers,
     apple_purchase_intents,
+    apple_revoked_transactions,
     rsvps,
     occasion_sync_destinations,
     occasions,

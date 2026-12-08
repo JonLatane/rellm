@@ -334,8 +334,10 @@ fn starting_an_apple_purchase_needs_the_app_store_set_up_and_a_product_sold_ther
         let purchase = response.apple_purchase.unwrap();
         assert_eq!(purchase.apple_product_id, "org.rellm.test.a");
         assert!(uuid::Uuid::parse_str(&purchase.app_account_token).is_ok());
-        // Every attempt gets its own token.
-        assert_ne!(start(conn, &buyer, &sold).app_account_token, purchase.app_account_token);
+        // Starting again takes the buyer's open attempt up again; another buyer gets a token of their own.
+        assert_eq!(start(conn, &buyer, &sold).app_account_token, purchase.app_account_token);
+        let other = create_user(conn, "apple_start_other");
+        assert_ne!(start(conn, &other, &sold).app_account_token, purchase.app_account_token);
         Ok(())
     });
 }
@@ -1009,6 +1011,92 @@ fn an_older_receipt_arriving_late_does_not_reapply_the_entitlement() {
         // The previous period's transaction turns up now: recorded, but it extends nothing and so grants nothing again.
         let older = transaction_payload("9949", "9950", "org.rellm.test.storage", &attempt.app_account_token, Some(in_days(30)));
         deliver(conn, &notification("DID_RENEW", "", Some(&older)))?;
+        assert_eq!(models::get_user(buyer.id, conn)?.media_storage_limit_bytes, Some(1));
+        Ok(())
+    });
+}
+
+#[test]
+fn a_refunded_transaction_never_counts_as_paid_whatever_arrives_first_or_after() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "apple_refunds_many");
+        let product = a_product(conn, Some("org.rellm.test.storage"), PurchasePeriod::Monthly);
+        let attempt = start(conn, &buyer, &product);
+        let token = attempt.app_account_token.clone();
+        // Two periods refunded before anything was redeemed.
+        for id in ["9960", "9961"] {
+            let mut refunded = transaction_payload(id, "9960", "org.rellm.test.storage", &token, Some(in_days(30)));
+            refunded["revocationDate"] = json!(millis(SystemTime::now()));
+            deliver(conn, &notification("REFUND", "", Some(&refunded)))?;
+        }
+        // A third period is paid and starts the subscription.
+        let paid = transaction_payload("9962", "9960", "org.rellm.test.storage", &token, Some(in_days(30)));
+        redeem(conn, &buyer, &paid)?;
+        // The refunded periods' original receipts are still validly signed, but neither redeems -- now a renewal, not a first purchase.
+        for id in ["9960", "9961"] {
+            let receipt = transaction_payload(id, "9960", "org.rellm.test.storage", &token, Some(in_days(60)));
+            assert_eq!(redeem(conn, &buyer, &receipt).unwrap_err().message(), "apple_transaction_revoked");
+            deliver(conn, &notification("DID_RENEW", "", Some(&receipt))).unwrap_err();
+        }
+        Ok(())
+    });
+}
+
+#[test]
+fn reversing_a_refund_restores_the_subscription_it_ended() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "apple_refund_restored");
+        let (product, _attempt, subscription) = subscribe(conn, &buyer, "9970", in_days(30));
+        let id = subscription.id.clone();
+        let mut refunded = transaction_payload("9970", "9970", "org.rellm.test.storage", &_attempt.app_account_token, Some(in_days(30)));
+        refunded["revocationDate"] = json!(millis(SystemTime::now()));
+        deliver(conn, &notification("REFUND", "", Some(&refunded)))?;
+        assert!(row(conn, &id).canceled_at.is_some());
+        assert_eq!(models::get_market_product(product.id, conn)?.sold_count, 0);
+
+        let paid = transaction_payload("9970", "9970", "org.rellm.test.storage", &_attempt.app_account_token, Some(in_days(30)));
+        deliver(conn, &notification("REFUND_REVERSED", "", Some(&paid)))?;
+        let restored = row(conn, &id);
+        assert!(restored.canceled_at.is_none());
+        assert!(restored.renews_at.is_some_and(|end| end > SystemTime::now()));
+        assert_eq!(models::get_market_product(product.id, conn)?.sold_count, 1, "it holds its slot again");
+        // A repeated reversal changes nothing.
+        deliver(conn, &notification("REFUND_REVERSED", "", Some(&paid)))?;
+        assert_eq!(models::get_market_product(product.id, conn)?.sold_count, 1);
+        Ok(())
+    });
+}
+
+#[test]
+fn renewal_setting_order_holds_across_the_first_redemption_and_old_receipts_revive_nothing() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "apple_order_across");
+        let product = a_product(conn, Some("org.rellm.test.storage"), PurchasePeriod::Monthly);
+        let attempt = start(conn, &buyer, &product);
+        let first = transaction_payload("9980", "9980", "org.rellm.test.storage", &attempt.app_account_token, Some(in_days(60)));
+        let now = millis(SystemTime::now());
+        deliver(conn, &notification_signed_at("DID_CHANGE_RENEWAL_STATUS", "AUTO_RENEW_ENABLED", Some(&first), now - 1000))?;
+        let subscription = redeem(conn, &buyer, &first)?;
+        // An older "off" arrives only after the redemption: it loses to the newer "on".
+        deliver(conn, &notification_signed_at("DID_CHANGE_RENEWAL_STATUS", "AUTO_RENEW_DISABLED", Some(&first), now - 2000))?;
+        assert!(row(conn, &subscription.id).canceled_at.is_none());
+        // A newer "off" stands.
+        deliver(conn, &notification_signed_at("DID_CHANGE_RENEWAL_STATUS", "AUTO_RENEW_DISABLED", Some(&first), now + 1000))?;
+        assert!(row(conn, &subscription.id).canceled_at.is_some());
+        // A receipt for an older period, unseen until now, doesn't bring it back or touch the quota.
+        diesel::update(crate::schema::users::table.filter(crate::schema::users::id.eq(buyer.id)))
+            .set(crate::schema::users::media_storage_limit_bytes.eq(Some(1_i64)))
+            .execute(conn)
+            .unwrap();
+        let older = transaction_payload("9979", "9980", "org.rellm.test.storage", &attempt.app_account_token, Some(in_days(30)));
+        deliver(conn, &notification("DID_RENEW", "", Some(&older)))?;
+        assert!(row(conn, &subscription.id).canceled_at.is_some());
         assert_eq!(models::get_user(buyer.id, conn)?.media_storage_limit_bytes, Some(1));
         Ok(())
     });
