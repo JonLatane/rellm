@@ -90,8 +90,8 @@ final class AccountsModel: ObservableObject {
         await run {
             guard let endpoint = ServerEndpoint(instance) else { throw AccountsFormError.badServer }
             await session.accounts.update { book in
-                // An instance the reader is signed in to is already listed (and read) as that account.
-                if !book.browsedMastodon.contains(endpoint.host), !book.mastodon.contains(where: { $0.instanceHost == endpoint.host }) {
+                // An instance the reader is signed in to (and can use) is already listed, and read, as that account.
+                if !book.browsedMastodon.contains(endpoint.host), !book.enabledMastodon.contains(where: { $0.instanceHost == endpoint.host }) {
                     book.browsedMastodon.append(endpoint.host)
                 }
                 // Something the reader adds themself is on, even if they paused it before.
