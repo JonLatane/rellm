@@ -395,6 +395,7 @@ final class MarketAndAccountDetailsTests: XCTestCase {
         XCTAssertEqual(AppleRedemptionFailure(RPCError(code: 9, message: "apple_not_configured")), .notForThisServer)
         XCTAssertEqual(AppleRedemptionFailure(RPCError(code: 3, message: "apple_transaction_expired")), .rejected)
         XCTAssertEqual(AppleRedemptionFailure(RPCError(code: 3, message: "apple_sandbox_not_accepted")), .rejected)
+        XCTAssertEqual(AppleRedemptionFailure(RPCError(code: 9, message: "apple_transaction_revoked")), .rejected)
         XCTAssertEqual(AppleRedemptionFailure(RPCError(code: 16, message: "invalid_auth_token")), .retryLater)
         XCTAssertEqual(AppleRedemptionFailure(OfflineError()), .retryLater)
     }

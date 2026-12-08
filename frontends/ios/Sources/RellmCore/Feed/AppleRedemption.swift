@@ -30,7 +30,7 @@ enum AppleRedemptionFailure: Equatable, Sendable {
         switch error.message {
         case "apple_purchase_unknown", "apple_transaction_not_yours", "apple_not_configured", "apple_transaction_wrong_app":
             self = .notForThisServer
-        case "apple_transaction_expired", "apple_transaction_invalid", "apple_sandbox_not_accepted", "apple_product_mismatch":
+        case "apple_transaction_expired", "apple_transaction_invalid", "apple_sandbox_not_accepted", "apple_product_mismatch", "apple_transaction_revoked":
             self = .rejected
         default:
             self = .retryLater
