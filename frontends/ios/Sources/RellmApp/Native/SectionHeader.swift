@@ -7,6 +7,17 @@ struct TabNavigator {
     var open: (PredefinedPage) -> Void = { _ in }
 }
 
+private struct TabIsSelectedKey: EnvironmentKey { static let defaultValue = true }
+
+extension EnvironmentValues {
+    /// Whether the tab this page is in is the one on screen (visited tabs stay mounted, off to the side, so
+    /// `onAppear`/`onDisappear` don't say).
+    var tabIsSelected: Bool {
+        get { self[TabIsSelectedKey.self] }
+        set { self[TabIsSelectedKey.self] = newValue }
+    }
+}
+
 private struct TabNavigatorKey: EnvironmentKey { static let defaultValue = TabNavigator() }
 
 extension EnvironmentValues {

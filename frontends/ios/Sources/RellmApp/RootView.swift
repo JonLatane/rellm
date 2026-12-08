@@ -136,6 +136,7 @@ private struct MainTabs: View {
                 Group {
                     if visited.contains(item.id) || item.id == selection {
                         TabPage(item: item, safeBottom: safeBottom, playerShown: playback.current != nil)
+                            .environment(\.tabIsSelected, item.id == selection)
                     } else {
                         Color.clear
                     }

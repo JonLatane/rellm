@@ -178,8 +178,10 @@ final class MarketModel: ObservableObject {
     /// Whether the server shown and the account acting on it are still the ones a purchase began with.
     /// The account is read from the account service itself, not `session.book` (which lags a change until it reloads).
     private func stillBuying(on buyingHost: String, as accountId: String) async -> Bool {
+        let book = await session.accounts.book
+        // Checked after the hop: the picker may have moved on while it ran.
         guard host == buyingHost else { return false }
-        return await session.accounts.book.activeRellmAccount(on: buyingHost)?.id == accountId
+        return book.activeRellmAccount(on: buyingHost)?.id == accountId
     }
 
     private static func message(for error: RPCError) -> String {
@@ -222,6 +224,7 @@ private struct MarketContent: View {
     /// Whether this page is on screen: a checkout that finishes starting after the reader has left isn't opened over
     /// whatever they went to.
     @State private var isShown = false
+    @Environment(\.tabIsSelected) private var tabIsSelected
     @Environment(\.barInset) private var barInset
     @Environment(\.appTheme) private var theme
 
@@ -251,8 +254,7 @@ private struct MarketContent: View {
         .contentMargins(.bottom, barInset, for: .scrollContent)
         .contentMargins(.bottom, barInset, for: .scrollIndicators)
         .refreshable { await model.reload() }
-        .onAppear { isShown = true }
-        .onDisappear { isShown = false }
+        .onChange(of: tabIsSelected, initial: true) { _, selected in isShown = selected }
         .task { await model.reload() }
         .onChange(of: session.book.feedContext) { _, _ in Task { await model.reload() } }
         .onChange(of: model.host) { _, _ in Task { await model.reload() } }
