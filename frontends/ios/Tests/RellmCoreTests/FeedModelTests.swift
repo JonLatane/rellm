@@ -168,6 +168,18 @@ final class EventCalendarTests: XCTestCase {
             startsAt: date(start), endsAt: date(end), timeZoneId: zone)
     }
 
+    func testDaysStayOnTheStartOfTheirDayWhereAZoneSkipsMidnight() throws {
+        // São Paulo's clock went from 00:00 to 01:00 on 2018-11-04: that day starts at 01:00 and the next at 00:00.
+        let zone = try XCTUnwrap(TimeZone(identifier: "America/Sao_Paulo"))
+        let cal = calendar(zone)
+        let anchor = cal.anchor(for: date("2018-11-06T12:00:00-02:00", zone), span: .week)
+        let days = cal.days(of: anchor, span: .week, events: [event("e", "2018-11-06T10:00:00-02:00", "2018-11-06T11:00:00-02:00")], now: date("2018-11-06T12:00:00-02:00", zone))
+        XCTAssertEqual(days.count, 7)
+        let withEvent = days.filter { !$0.events.isEmpty }
+        XCTAssertEqual(withEvent.count, 1, "the event shows on its own day")
+        for day in days { XCTAssertEqual(day.date, cal.calendar.startOfDay(for: day.date)) }
+    }
+
     func testMonthGridCoversWholeWeeks() {
         let cal = calendar()
         // December 2026 starts on a Tuesday and ends on a Thursday: Sun Nov 29 ... Sat Jan 2.

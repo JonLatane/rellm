@@ -72,8 +72,9 @@ struct EventCalendar: Sendable {
     func range(of anchor: Date, span: CalendarSpan) -> Range<Date> {
         switch span {
         case .month: return gridRange(for: anchor)
-        case .week: return anchor..<calendar.date(byAdding: .day, value: 7, to: anchor)!
-        case .day: return anchor..<calendar.date(byAdding: .day, value: 1, to: anchor)!
+        // The end is a start of day too (an anchor at 01:00 after a skipped midnight would otherwise end at 01:00).
+        case .week: return anchor..<calendar.startOfDay(for: calendar.date(byAdding: .day, value: 7, to: anchor)!)
+        case .day: return anchor..<calendar.startOfDay(for: calendar.date(byAdding: .day, value: 1, to: anchor)!)
         }
     }
 
@@ -92,10 +93,12 @@ struct EventCalendar: Sendable {
         let today = calendar.startOfDay(for: now)
         let range = self.range(of: anchor, span: span)
         var result: [CalendarDay] = []
-        var day = range.lowerBound
+        // Each cell is the start of its day: a zone that skips midnight (a clock change at 00:00) must not leave the
+        // following cells at 01:00, where `byDay` (keyed by start of day) would not find their events.
+        var day = calendar.startOfDay(for: range.lowerBound)
         while day < range.upperBound {
             result.append(CalendarDay(date: day, inMonth: true, isToday: day == today, events: byDay[day] ?? []))
-            day = calendar.date(byAdding: .day, value: 1, to: day)!
+            day = calendar.startOfDay(for: calendar.date(byAdding: .day, value: 1, to: day)!)
         }
         return result
     }
@@ -107,12 +110,12 @@ struct EventCalendar: Sendable {
         let byDay = eventsByDay(events)
         let today = calendar.startOfDay(for: now)
         var days: [CalendarDay] = []
-        var day = range.lowerBound
+        var day = calendar.startOfDay(for: range.lowerBound)
         while day < range.upperBound {
             days.append(CalendarDay(
                 date: day, inMonth: calendar.isDate(day, equalTo: monthStart, toGranularity: .month),
                 isToday: day == today, events: byDay[day] ?? []))
-            day = calendar.date(byAdding: .day, value: 1, to: day)!
+            day = calendar.startOfDay(for: calendar.date(byAdding: .day, value: 1, to: day)!)
         }
         return stride(from: 0, to: days.count, by: 7).map { Array(days[$0..<$0 + 7]) }
     }
@@ -128,7 +131,7 @@ struct EventCalendar: Sendable {
             var count = 0
             repeat {
                 result[day, default: []].append(event)
-                day = calendar.date(byAdding: .day, value: 1, to: day)!
+                day = calendar.startOfDay(for: calendar.date(byAdding: .day, value: 1, to: day)!)
                 count += 1
             } while day < end && count < maxDays
         }
