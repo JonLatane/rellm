@@ -1,5 +1,9 @@
 .NOTPARALLEL:
 
+# The prompts below use bash's `read -s`/`-p`; make's default /bin/sh is dash on Debian/Ubuntu (and so in CI),
+# which rejects them ("read: Illegal option -s").
+SHELL := /bin/bash
+
 # Configure these variables to deploy/test the official Rellm images on your own cluster.
 NAMESPACE ?= rellm
 
