@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use tonic::Code;
 
 use crate::logic::app_store_connect::{
-    self, bearer_token, cents_of, save_connect_credentials, server_connect_credentials, AppStoreConnectApi, ConnectCredentials,
+    self, bearer_token, cents_of, is_apple_url, save_connect_credentials, server_connect_credentials, AppStoreConnectApi, ConnectCredentials,
     ConnectError,
 };
 use crate::marshaling::ToProtoId;
@@ -241,6 +241,31 @@ fn a_subscription_in_a_later_group_or_page_is_found_with_only_page_sizes_apple_a
         assert!(!url.contains("limit%5B"), "{url}");
         let limit = url.split("limit=").nth(1).and_then(|l| l.split('&').next()).and_then(|l| l.parse::<u32>().ok());
         assert!(limit.is_none_or(|l| l <= 200), "{url}");
+    }
+}
+
+#[test]
+fn only_urls_on_apples_own_origin_get_the_bearer_token() {
+    for good in [
+        "https://api.appstoreconnect.apple.com/v1/apps?limit=1",
+        "https://api.appstoreconnect.apple.com:443/v1/apps",
+        "https://API.appstoreconnect.apple.com/v1/apps",
+    ] {
+        assert!(is_apple_url(good), "{good}");
+    }
+    for bad in [
+        // Each of these *starts with* the base URL's text.
+        "https://api.appstoreconnect.apple.com.evil.example/v1/apps",
+        "https://api.appstoreconnect.apple.com@evil.example/v1/apps",
+        "https://api.appstoreconnect.apple.com:8443/v1/apps",
+        "https://api.appstoreconnect.apple.comevil.example/",
+        "http://api.appstoreconnect.apple.com/v1/apps",
+        "https://evil.example/https://api.appstoreconnect.apple.com/",
+        "//api.appstoreconnect.apple.com/v1/apps",
+        "/v1/apps",
+        "",
+    ] {
+        assert!(!is_apple_url(bad), "{bad}");
     }
 }
 

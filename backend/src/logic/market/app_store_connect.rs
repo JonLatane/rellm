@@ -180,14 +180,26 @@ pub trait AppStoreConnectApi {
     fn post(&self, path: &str, body: &Value) -> Result<Value, ConnectError>;
 }
 
-/// The real API: blocking `reqwest` with the bearer token. Only ever sends the token to `BASE_URL`.
+/// Whether `url` really is on App Store Connect's API origin: HTTPS, exactly its host and the default port. Compared as a
+/// parsed URL, not a string prefix (`https://api.appstoreconnect.apple.com.evil.example/` and `...apple.com@evil.example/`
+/// both *start with* the base URL), since a `links.next` from a response is followed with the bearer token attached.
+pub fn is_apple_url(url: &str) -> bool {
+    let (Ok(url), Ok(base)) = (reqwest::Url::parse(url), reqwest::Url::parse(BASE_URL)) else { return false };
+    url.scheme() == "https"
+        && url.host_str() == base.host_str()
+        && url.port_or_known_default() == base.port_or_known_default()
+        && url.username().is_empty()
+        && url.password().is_none()
+}
+
+/// The real API: blocking `reqwest` with the bearer token. Only ever sends the token to `BASE_URL`'s origin (`is_apple_url`).
 pub struct HttpApi {
     pub token: String,
 }
 
 impl AppStoreConnectApi for HttpApi {
     fn get(&self, url: &str) -> Result<Value, ConnectError> {
-        if !url.starts_with(BASE_URL) {
+        if !is_apple_url(url) {
             return Err(ConnectError::Unreachable);
         }
         let token = self.token.clone();
