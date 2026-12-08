@@ -161,6 +161,8 @@ struct MyMediaView: View {
         let id = UUID()
         var files: [URL]
         var removeAfter: Bool
+        /// The account the files were picked for: what is confirmed and uploaded is for it, whichever account is shown by then.
+        var accountId: String
     }
 
     var body: some View {
@@ -237,24 +239,32 @@ struct MyMediaView: View {
         } message: {
             Text("Check your connection and try again. It's still in your media.")
         }
+        // Files picked for one account are never confirmed or uploaded as another.
+        .onChange(of: account.id) { _, _ in cancelPending() }
         .confirmationDialog(
-            "Upload to \(account.host)?", isPresented: Binding(get: { pending != nil }, set: { if !$0 { cancelPending() } }),
+            "Upload to \((accounts.first { $0.id == pending?.accountId } ?? account).host)?",
+            isPresented: Binding(get: { pending != nil }, set: { if !$0 { cancelPending() } }),
             titleVisibility: .visible, presenting: pending
         ) { batch in
             Button("Upload \(batch.files.count == 1 ? "1 file" : "\(batch.files.count) files")") {
                 pending = nil
+                // The account the files were picked for (gone: nothing is uploaded, and the copies are dropped).
+                guard let target = accounts.first(where: { $0.id == batch.accountId }) else {
+                    if batch.removeAfter { batch.files.forEach { try? FileManager.default.removeItem(at: $0.deletingLastPathComponent()) } }
+                    return
+                }
                 Task {
                     let scoped = batch.removeAfter ? [] : batch.files.filter { $0.startAccessingSecurityScopedResource() }
                     defer { scoped.forEach { $0.stopAccessingSecurityScopedResource() } }
-                    if await upload.upload(batch.files, as: account, removeAfter: batch.removeAfter) > 0 {
-                        await model.reload()
-                        await details.load(account)
+                    if await upload.upload(batch.files, as: target, removeAfter: batch.removeAfter) > 0 {
+                        if target.id == account.id { await model.reload() }
+                        await details.load(target)
                     }
                 }
             }
             Button("Cancel", role: .cancel) { cancelPending() }
-        } message: { _ in
-            Text("Uploads are public: anyone with the link can see them, and they count against your storage on \(account.host).")
+        } message: { batch in
+            Text("Uploads are public: anyone with the link can see them, and they count against your storage on \((accounts.first { $0.id == batch.accountId } ?? account).host).")
         }
         .sheet(item: $editing) { item in
             EditMediaSheet(item: item) { name, description in await model.rename(item, name: name, description: description) }
@@ -263,11 +273,12 @@ struct MyMediaView: View {
             guard case .success(let urls) = result, !urls.isEmpty else { return }
             // The security-scoped access is taken again when the upload starts, after the reader confirms.
             cancelPending()
-            pending = PendingUpload(files: urls, removeAfter: false)
+            pending = PendingUpload(files: urls, removeAfter: false, accountId: account.id)
         }
         .onChange(of: picks) { _, items in
             guard !items.isEmpty, !staging else { return }
             staging = true
+            let pickedFor = account.id
             Task {
                 defer { staging = false }
                 var files: [URL] = []
@@ -280,7 +291,7 @@ struct MyMediaView: View {
                 if !files.isEmpty {
                     // Only one batch waits for confirmation; copies of an earlier one that is still waiting go.
                     cancelPending()
-                    pending = PendingUpload(files: files, removeAfter: true)
+                    pending = PendingUpload(files: files, removeAfter: true, accountId: pickedFor)
                 }
             }
         }
