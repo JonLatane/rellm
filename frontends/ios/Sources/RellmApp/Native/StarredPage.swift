@@ -12,8 +12,10 @@ final class StarredModel: ObservableObject {
 
     nonisolated static func key(_ entry: StarredPosts.Entry) -> String { "\(entry.host)/\(entry.postId)" }
 
-    func load() async {
-        let entries = session.starred.entries.filter { posts[Self.key($0)] == nil }
+    /// Fetches the starred posts not shown yet; `refreshAll` (pull to refresh) asks for every one again, so an edited post
+    /// updates and one that was deleted or is no longer visible says so.
+    func load(refreshAll: Bool = false) async {
+        let entries = session.starred.entries.filter { refreshAll || posts[Self.key($0)] == nil }
         guard !entries.isEmpty else { return }
         loading = true
         defer { loading = false }
@@ -32,8 +34,14 @@ final class StarredModel: ObservableObject {
                 }
             }
             for await (key, post, gone) in group {
-                if let post { posts[key] = post }
-                if gone { missing.insert(key) }
+                if let post {
+                    posts[key] = post
+                    missing.remove(key)
+                }
+                if gone {
+                    posts[key] = nil
+                    missing.insert(key)
+                }
             }
         }
     }
@@ -76,7 +84,7 @@ struct StarredPage: View {
         .navigationTitle("Starred")
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.load() }
-        .refreshable { await model.load() }
+        .refreshable { await model.load(refreshAll: true) }
         .onChange(of: session.starred) { _, _ in Task { await model.load() } }
     }
 

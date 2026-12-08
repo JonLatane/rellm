@@ -113,6 +113,21 @@ final class WritesTests: XCTestCase {
             post.id = "new"
             return post
         }
+        fake.on("GetPosts") { _ in
+            var stored = Rellm_Post()
+            stored.id = "p1"
+            stored.title = "Old"
+            stored.shareable = true
+            stored.moderation = .approved
+            stored.postMediaLayout = .mediaLayoutDynamicVerticalScroll
+            stored.visibility = .serverPublic
+            var reply = Rellm_Post()
+            reply.id = "r1"
+            stored.replies = [reply]
+            var response = Rellm_GetPostsResponse()
+            response.posts = [stored]
+            return response
+        }
         fake.on("UpdatePost") { call in (try? Rellm_Post(serializedBytes: call.body)) ?? Rellm_Post() }
         var draft = PostDraft()
         draft.content = "x"
@@ -129,8 +144,47 @@ final class WritesTests: XCTestCase {
         let sent = try Rellm_Post(serializedBytes: fake.calls("UpdatePost")[0].body)
         XCTAssertEqual(sent.id, "p1")
         XCTAssertEqual(sent.title, "T")
+        XCTAssertEqual(sent.content, "C")
         XCTAssertEqual(sent.visibility, .limited)
         XCTAssertEqual(sent.media.map(\.id), ["m1"])
+        XCTAssertTrue(sent.shareable, "settings the editor doesn't show stay as the server has them")
+        XCTAssertEqual(sent.postMediaLayout, .mediaLayoutDynamicVerticalScroll)
+        XCTAssertEqual(sent.moderation, .approved)
+        XCTAssertTrue(sent.replies.isEmpty, "replies aren't sent back")
+    }
+
+    func testModeratingSendsTheWholePostWithOnlyTheModerationChanged() async throws {
+        let (fake, data) = harness()
+        fake.on("GetPosts") { _ in
+            var stored = Rellm_Post()
+            stored.id = "p1"
+            stored.content = "keep me"
+            stored.shareable = true
+            stored.moderation = .pending
+            var response = Rellm_GetPostsResponse()
+            response.posts = [stored]
+            return response
+        }
+        fake.on("UpdatePost") { call in (try? Rellm_Post(serializedBytes: call.body)) ?? Rellm_Post() }
+        try await data.moderate(postId: "p1", to: .rejected)
+        let sent = try Rellm_Post(serializedBytes: fake.calls("UpdatePost")[0].body)
+        XCTAssertEqual(sent.moderation, .rejected)
+        XCTAssertEqual(sent.content, "keep me")
+        XCTAssertTrue(sent.shareable)
+    }
+
+    func testEditingAPostThatIsGoneFailsWithoutSavingAnything() async throws {
+        let (fake, data) = harness()
+        fake.on("GetPosts") { _ in Rellm_GetPostsResponse() }
+        var editable = EditablePost(Rellm_Post())
+        editable.id = "gone"
+        do {
+            _ = try await data.updatePost(editable)
+            XCTFail("expected an error")
+        } catch let error as RPCError {
+            XCTAssertEqual(error.code, 5)
+        }
+        XCTAssertTrue(fake.calls("UpdatePost").isEmpty)
     }
 
     func testStarringReturnsTheServersCountAndUsesTheRightMethod() async throws {
@@ -200,15 +254,73 @@ final class WritesTests: XCTestCase {
         XCTAssertEqual(try Rellm_GetEventsRequest(serializedBytes: fake.calls("GetEvents")[0].body).postID, "e1")
     }
 
-    func testDeletingAnOccasionSendsTheOnesThatStay() async throws {
+    func testDeletingAnOccasionSendsTheOnesThatStayFromTheServersCurrentList() async throws {
         let (fake, data) = harness()
+        // The page was loaded with o1 and o2; someone has since added o3.
+        var grown = event()
+        var added = Rellm_Occasion()
+        added.post.id = "o3"
+        grown.occasions.append(added)
+        let current = grown
+        fake.on("GetEvents") { _ in
+            var response = Rellm_GetEventsResponse()
+            response.events = [current]
+            return response
+        }
         let source = event()
         fake.on("DeleteRemovedOccasions") { _ in source }
         let detail = RellmDataSource.eventDetail(source, adapter: RellmAdapter(endpoint: endpoint))
         _ = try await data.deleteOccasion("o1", from: detail)
         let sent = try Rellm_Event(serializedBytes: fake.calls("DeleteRemovedOccasions")[0].body)
-        XCTAssertEqual(sent.occasions.map(\.post.id), ["o2"])
+        XCTAssertEqual(sent.occasions.map(\.post.id), ["o2", "o3"], "a date added while the page was open must not be deleted")
         XCTAssertEqual(sent.post.id, "e1")
+    }
+
+    func testOccasionsToKeepNamesOnlyTheOtherOccasions() {
+        let kept = RellmDataSource.occasionsToKeep(in: event(), removing: "o2", eventId: "e1")
+        XCTAssertEqual(kept.map(\.post.id), ["o1"])
+        XCTAssertEqual(kept.map(\.eventID), ["e1"])
+    }
+
+    func testEditingEventDetailsKeepsTheOtherInfoSettings() async throws {
+        let (fake, data) = harness()
+        var edited = event()
+        edited.info.hideLocationUntilRsvpApproved = true
+        let stored = edited
+        fake.on("GetEvents") { _ in
+            var response = Rellm_GetEventsResponse()
+            response.events = [stored]
+            return response
+        }
+        fake.on("UpdateEventDetails") { call in (try? Rellm_Event(serializedBytes: call.body)) ?? Rellm_Event() }
+        _ = try await data.updateEventDetails(eventId: "e1", allowsRsvps: false, allowsAnonymousRsvps: true, maxAttendees: nil)
+        let sent = try Rellm_Event(serializedBytes: fake.calls("UpdateEventDetails")[0].body)
+        XCTAssertTrue(sent.info.hideLocationUntilRsvpApproved)
+        XCTAssertFalse(sent.info.allowsRsvps)
+        XCTAssertTrue(sent.info.allowsAnonymousRsvps)
+        XCTAssertFalse(sent.info.hasMaxAttendees, "no limit clears the old one")
+        XCTAssertTrue(sent.occasions.isEmpty)
+    }
+
+    func testEditingAnOccasionKeepsItsPostSettings() async throws {
+        let (fake, data) = harness()
+        var edited = event()
+        edited.occasions[0].post.visibility = .limited
+        let stored = edited
+        fake.on("GetEvents") { _ in
+            var response = Rellm_GetEventsResponse()
+            response.events = [stored]
+            return response
+        }
+        fake.on("UpdateOccasions") { call in (try? Rellm_Event(serializedBytes: call.body)) ?? Rellm_Event() }
+        _ = try await data.updateOccasion(
+            eventId: "e1", occasionId: "o1", startsAt: Date(timeIntervalSince1970: 2000), endsAt: Date(timeIntervalSince1970: 3000),
+            timeZoneId: "UTC", location: "  ")
+        let sent = try Rellm_Event(serializedBytes: fake.calls("UpdateOccasions")[0].body)
+        XCTAssertEqual(sent.occasions.count, 1)
+        XCTAssertEqual(sent.occasions[0].post.visibility, .limited)
+        XCTAssertEqual(sent.occasions[0].startsAt.date, Date(timeIntervalSince1970: 2000))
+        XCTAssertFalse(sent.occasions[0].hasLocation, "a blank place clears it")
     }
 
     func testAddingOccasionsSpacesThemFromTheLastOne() async throws {
@@ -247,6 +359,15 @@ final class WritesTests: XCTestCase {
         XCTAssertEqual(saved.choice, .going)
         XCTAssertEqual(saved.guests, 2)
         XCTAssertEqual(saved.publicNote, "see you")
+    }
+
+    func testAnRsvpAlwaysCountsAtLeastTheReader() async throws {
+        let (fake, data) = harness()
+        fake.on("UpsertRsvp") { call in (try? Rellm_Rsvp(serializedBytes: call.body)) ?? Rellm_Rsvp() }
+        _ = try await data.setRsvp(occasionId: "o1", existing: nil, choice: .going)
+        _ = try await data.setRsvp(occasionId: "o1", existing: nil, choice: .going, guests: 0)
+        let sent = try fake.calls("UpsertRsvp").map { try Rellm_Rsvp(serializedBytes: $0.body).numberOfGuests }
+        XCTAssertEqual(sent, [1, 1])
     }
 
     // MARK: Following

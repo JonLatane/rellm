@@ -104,7 +104,9 @@ struct ProfileChange: Equatable, Sendable {
 
     enum ContactChange: Equatable, Sendable {
         /// New value and who sees it. A changed value starts out unverified.
-        case set(value: String, visibility: VisibilityChoice, useForSignIn: Bool?)
+        /// `consent` records whether the person agrees to be sent verification codes and notices there (the server won't send a
+        /// code to an address that hasn't agreed); nil leaves it as it was.
+        case set(value: String, visibility: VisibilityChoice, useForSignIn: Bool?, consent: Bool? = nil)
         case remove
     }
 
@@ -138,13 +140,14 @@ struct ProfileChange: Equatable, Sendable {
         switch change {
         case .remove:
             return nil
-        case .set(let value, let visibility, let useForSignIn):
+        case .set(let value, let visibility, let useForSignIn, let consent):
             let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return nil }
             var method = current ?? Rellm_ContactMethod()
             method.value = trimmed.hasPrefix(scheme) ? trimmed : scheme + trimmed
             method.visibility = visibility.proto
             if let useForSignIn { method.useForSignIn = useForSignIn }
+            if let consent { method.consentState = consent ? .contactConsentGranted : .contactConsentRevoked }
             return method
         }
     }

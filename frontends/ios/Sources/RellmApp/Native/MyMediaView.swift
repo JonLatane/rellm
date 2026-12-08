@@ -41,11 +41,17 @@ final class MediaUploader: ObservableObject {
     /// when `removeAfter`.
     @discardableResult
     func upload(_ files: [URL], as account: RellmAccount, removeAfter: Bool) async -> Int {
+        await uploadReturningIds(files, as: account, removeAfter: removeAfter).count
+    }
+
+    /// The same, answering the IDs the server gave the uploaded files (`POST /media` replies with the new media's ID), so a
+    /// caller can pick out exactly *its* uploads from a library other devices may be adding to.
+    func uploadReturningIds(_ files: [URL], as account: RellmAccount, removeAfter: Bool) async -> [String] {
         guard let endpoint = ServerEndpoint(account.host) else {
             state = .failed("That server's address isn't valid.")
-            return 0
+            return []
         }
-        var uploaded = 0
+        var uploaded: [String] = []
         let progress = UploadProgress(sizes: files.map { file in
             ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.int64Value ?? 0
         })
@@ -72,7 +78,8 @@ final class MediaUploader: ObservableObject {
                     state = .failed(MediaUpload.failureMessage(status: status, body: String(data: body, encoding: .utf8) ?? ""))
                     return uploaded
                 }
-                uploaded += 1
+                let id = (String(data: body, encoding: .utf8) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if !id.isEmpty { uploaded.append(id) }
             } catch {
                 state = .failed("The upload didn't finish. Check your connection and try again.")
                 return uploaded

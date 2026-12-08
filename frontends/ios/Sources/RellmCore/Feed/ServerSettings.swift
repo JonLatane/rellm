@@ -226,8 +226,11 @@ enum ByteUnit: String, CaseIterable, Identifiable, Sendable {
     /// The bytes for a typed amount (decimals allowed); nil when it isn't a non-negative number.
     func bytes(forText text: String) -> UInt64? {
         let normalized = text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
-        guard let value = Double(normalized), value >= 0, value.isFinite, value < 1e12 else { return nil }
-        return UInt64((value * Double(bytes)).rounded())
+        guard let value = Double(normalized), value >= 0, value.isFinite else { return nil }
+        // Larger than a 64-bit byte count can hold would trap in the conversion below: refuse it as not a size.
+        let total = (value * Double(bytes)).rounded()
+        guard total < 1.8e19 else { return nil }
+        return UInt64(total)
     }
 
     /// The largest unit that shows a whole-looking number: 3 GB, 512 MB, 1.5 GB.
@@ -346,10 +349,13 @@ enum ServerColorValue {
 // MARK: Navigation
 
 extension Rellm_NavigationTab {
-    /// The built-in pages a navigation tab can open.
+    /// The built-in pages a navigation tab can open (Home is always there, so it isn't one of them).
     static let choosable: [Rellm_NavigationTab] = [
-        .homeTab, .eventsTab, .postsTab, .peopleTab, .aboutTab, .marketTab, .mediaTab, .videoTab, .audioTab, .imagesTab,
+        .eventsTab, .postsTab, .peopleTab, .aboutTab, .marketTab, .mediaTab, .videoTab, .audioTab, .imagesTab,
     ]
+
+    /// What the Home tab can show instead of the home page: the server accepts only these (or a post).
+    static let homeChoices: [Rellm_NavigationTab] = [.homeTab, .eventsTab, .postsTab]
 
     var label: String {
         switch self {
@@ -367,22 +373,40 @@ extension Rellm_NavigationTab {
         }
     }
 
-    /// The path the web app gives the tab by default.
+    /// The path the web app gives the tab by default: a bare segment (`events`), as the server requires.
     var defaultPath: String {
         switch self {
-        case .homeTab: "/"
-        case .eventsTab: "/events"
-        case .postsTab: "/posts"
-        case .peopleTab: "/people"
-        case .aboutTab: "/about"
-        case .marketTab: "/market"
-        case .mediaTab: "/media"
-        case .videoTab: "/video"
-        case .audioTab: "/audio"
-        case .imagesTab: "/images"
-        default: "/"
+        case .eventsTab: "events"
+        case .postsTab: "posts"
+        case .peopleTab: "people"
+        case .aboutTab: "about"
+        case .marketTab: "market"
+        case .mediaTab: "media"
+        case .videoTab: "video"
+        case .audioTab: "audio"
+        case .imagesTab: "images"
+        default: ""
         }
     }
+
+    /// The emoji the web app gives a built-in tab by default.
+    var defaultEmoji: String {
+        switch self {
+        case .eventsTab: "📅"
+        case .postsTab: "📝"
+        case .peopleTab: "👥"
+        case .aboutTab: "i"
+        case .marketTab: "🛒"
+        case .mediaTab: "🎨"
+        case .videoTab: "🎥"
+        case .audioTab: "🎵"
+        case .imagesTab: "🖼️"
+        default: ""
+        }
+    }
+
+    /// The tabs a server shows until its admin customizes them (the web app's `defaultTabs`).
+    static let defaultTabSet: [Rellm_NavigationTab] = [.eventsTab, .postsTab, .mediaTab, .videoTab, .audioTab, .peopleTab, .marketTab, .aboutTab]
 }
 
 extension Rellm_NavigationTabStyle {
@@ -492,7 +516,13 @@ struct NavigationDraft: Equatable, Sendable {
     init() {}
 
     init(_ configuration: Rellm_ServerConfiguration) {
-        guard configuration.hasCustomTabs else { return }
+        guard configuration.hasCustomTabs else {
+            // Nothing customized yet: start from the tabs the server shows (saving an *empty* list would remove every tab).
+            tabs = Rellm_NavigationTab.defaultTabSet.map {
+                NavigationTabDraft(target: .page($0), emoji: $0.defaultEmoji, path: $0.defaultPath)
+            }
+            return
+        }
         let set = configuration.customTabs
         isCustomized = true
         style = set.tabStyle

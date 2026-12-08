@@ -298,11 +298,35 @@ extension RellmDataSource {
         return await adapter().post(response)
     }
 
-    /// Saves the editable fields of a post; what isn't sent is left as it is on the server.
+    /// The post as the server has it right now (without replies and tags). Updates start from this copy: `UpdatePost`
+    /// *replaces* title, body, media, visibility, sharing and layout with whatever it is sent (and an admin's or moderator's
+    /// moderation), so a request holding only the changed fields would reset the rest.
+    func currentPost(id: String) async throws -> Rellm_Post {
+        var request = Rellm_GetPostsRequest()
+        request.postID = id
+        request.replyDepth = 0
+        let response: Rellm_GetPostsResponse = try await call("GetPosts", request)
+        guard var post = response.posts.first else { throw RPCError(code: 5, message: "post_not_found") }
+        post.replies = []
+        post.tags = []
+        return post
+    }
+
+    /// The event as the server has it right now (without replies and tags on its post), for the same reason.
+    func currentEvent(id: String) async throws -> Rellm_Event {
+        var request = Rellm_GetEventsRequest()
+        request.postID = id
+        let response: Rellm_GetEventsResponse = try await call("GetEvents", request)
+        guard var event = response.events.first else { throw RPCError(code: 5, message: "event_not_found") }
+        event.post.replies = []
+        event.post.tags = []
+        return event
+    }
+
+    /// Saves the editable fields of a post; everything else (sharing, media layout, moderation) stays as the server has it.
     @discardableResult
     func updatePost(_ edited: EditablePost) async throws -> FeedPost {
-        var post = Rellm_Post()
-        post.id = edited.id
+        var post = try await currentPost(id: edited.id)
         post.title = edited.title
         post.content = edited.content
         post.link = edited.link
@@ -312,15 +336,13 @@ extension RellmDataSource {
             reference.id = $0
             return reference
         }
-        post.context = edited.context
         let response: Rellm_Post = try await call("UpdatePost", post)
         return await adapter().post(response)
     }
 
     /// Changes the moderation status only (an admin or a moderator).
     func moderate(postId: String, to moderation: Rellm_Moderation) async throws {
-        var post = Rellm_Post()
-        post.id = postId
+        var post = try await currentPost(id: postId)
         post.moderation = moderation
         let _: Rellm_Post = try await call("UpdatePost", post)
     }
@@ -394,40 +416,48 @@ extension RellmDataSource {
         let _: Rellm_Event = try await call("DeleteEvent", event)
     }
 
-    /// Whether RSVPs are on, for the whole event.
+    /// Whether RSVPs are on, for the whole event. Starts from the event as it is, so the event's own post and the other
+    /// settings in its info (such as hiding the location until an RSVP is approved) are sent back unchanged.
     @discardableResult
     func updateEventDetails(eventId: String, allowsRsvps: Bool, allowsAnonymousRsvps: Bool, maxAttendees: Int?) async throws -> EventDetail {
-        var event = Rellm_Event()
-        event.post.id = eventId
-        var info = Rellm_EventInfo()
+        var event = try await currentEvent(id: eventId)
+        event.occasions = []
+        var info = event.hasInfo ? event.info : Rellm_EventInfo()
         info.allowsRsvps = allowsRsvps
         info.allowsAnonymousRsvps = allowsAnonymousRsvps
-        if let maxAttendees { info.maxAttendees = UInt32(max(0, maxAttendees)) }
+        if let maxAttendees { info.maxAttendees = UInt32(max(0, maxAttendees)) } else { info.clearMaxAttendees() }
         event.info = info
         let response: Rellm_Event = try await call("UpdateEventDetails", event)
         return Self.eventDetail(response, adapter: await adapter())
     }
 
-    /// Changes one occasion's time, place and/or title.
+    /// Changes one occasion's time, place and/or title. Starts from the occasion as it is (`UpdateOccasions` sets its post's
+    /// visibility from what it is sent).
     @discardableResult
     func updateOccasion(
         eventId: String, occasionId: String, startsAt: Date, endsAt: Date, timeZoneId: String?, location: String, title: String? = nil
     ) async throws -> EventDetail {
-        var event = Rellm_Event()
-        event.post.id = eventId
-        var occasion = Rellm_Occasion()
+        let current = try await currentEvent(id: eventId)
+        guard var occasion = current.occasions.first(where: { $0.post.id == occasionId }) else {
+            throw RPCError(code: 5, message: "occasion_not_found")
+        }
+        occasion.post.replies = []
+        occasion.post.tags = []
         occasion.eventID = eventId
-        occasion.post.id = occasionId
         if let title { occasion.post.title = title }
         occasion.startsAt = Google_Protobuf_Timestamp(date: startsAt)
         occasion.endsAt = Google_Protobuf_Timestamp(date: max(endsAt, startsAt))
         if let timeZoneId { occasion.timezone = timeZoneId }
         let address = location.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !address.isEmpty {
+        if address.isEmpty {
+            occasion.clearLocation()
+        } else {
             var place = Rellm_Location()
             place.uniformlyFormattedAddress = address
             occasion.location = place
         }
+        var event = Rellm_Event()
+        event.post.id = eventId
         event.occasions = [occasion]
         let response: Rellm_Event = try await call("UpdateOccasions", event)
         return Self.eventDetail(response, adapter: await adapter())
@@ -490,20 +520,26 @@ extension RellmDataSource {
         return Self.eventDetail(response, adapter: await adapter())
     }
 
-    /// Deletes one occasion (the others stay).
+    /// Deletes one occasion (the others stay). The list of occasions to keep is read from the server just now, not taken from
+    /// the page: `DeleteRemovedOccasions` deletes every occasion that is *missing* from it, so a date someone added while the
+    /// page was open must be in it.
     @discardableResult
     func deleteOccasion(_ occasionId: String, from detail: EventDetail) async throws -> EventDetail {
+        let current = try await currentEvent(id: detail.id)
         var event = Rellm_Event()
         event.post.id = detail.id
-        // `DeleteRemovedOccasions` deletes every occasion of the event that is *missing* from the list it is sent.
-        event.occasions = detail.occasions.filter { $0.id != occasionId }.map {
-            var occasion = Rellm_Occasion()
-            occasion.eventID = detail.id
-            occasion.post.id = $0.id
-            return occasion
-        }
+        event.occasions = Self.occasionsToKeep(in: current, removing: occasionId, eventId: detail.id)
         let response: Rellm_Event = try await call("DeleteRemovedOccasions", event)
         return Self.eventDetail(response, adapter: await adapter())
+    }
+
+    static func occasionsToKeep(in event: Rellm_Event, removing occasionId: String, eventId: String) -> [Rellm_Occasion] {
+        event.occasions.filter { $0.post.id != occasionId }.map {
+            var occasion = Rellm_Occasion()
+            occasion.eventID = eventId
+            occasion.post.id = $0.post.id
+            return occasion
+        }
     }
 
     // MARK: RSVPs
@@ -538,12 +574,13 @@ extension RellmDataSource {
     }
 
     @discardableResult
-    func setRsvp(occasionId: String, existing: RsvpItem?, choice: RsvpChoice, guests: Int = 0, publicNote: String = "") async throws -> RsvpItem {
+    func setRsvp(occasionId: String, existing: RsvpItem?, choice: RsvpChoice, guests: Int = 1, publicNote: String = "") async throws -> RsvpItem {
         var rsvp = Rellm_Rsvp()
         if let existing { rsvp.id = existing.id }
         rsvp.occasionID = occasionId
         rsvp.status = choice.proto
-        rsvp.numberOfGuests = UInt32(max(0, guests))
+        // The number of people coming, the reader included: the server refuses fewer than one.
+        rsvp.numberOfGuests = UInt32(max(1, guests))
         rsvp.publicNote = publicNote
         let response: Rellm_Rsvp = try await call("UpsertRsvp", rsvp)
         return Self.rsvpItem(response, adapter: await adapter())

@@ -364,7 +364,8 @@ private struct RsvpSection: View {
     let occasion: OccasionDetail
     @EnvironmentObject private var session: NativeSession
     @Environment(\.appTheme) private var theme
-    @State private var guests = 0
+    /// How many people are coming, the reader included (the server needs at least one).
+    @State private var guests = 1
     @State private var note = ""
 
     var body: some View {
@@ -389,7 +390,7 @@ private struct RsvpSection: View {
                         .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                 }
-                Stepper("Guests: \(guests)", value: $guests, in: 0...20)
+                Stepper(guests == 1 ? "Just me" : "\(guests) people", value: $guests, in: 1...20)
                 TextField("Note for the host (optional)", text: $note).textFieldStyle(.roundedBorder)
                 if occasion.myRsvp != nil {
                     Button("Remove my RSVP", role: .destructive) { Task { await model.removeRsvp() } }.font(.subheadline)
@@ -409,11 +410,13 @@ private struct RsvpSection: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
         .onAppear { sync() }
+        // Another date has its own answer (and, with none yet, starts from just the reader again).
+        .onChange(of: occasion.id) { _, _ in sync() }
         .onChange(of: occasion.myRsvp) { _, _ in sync() }
     }
 
     private func sync() {
-        guests = occasion.myRsvp?.guests ?? 0
+        guests = max(1, occasion.myRsvp?.guests ?? 1)
         note = occasion.myRsvp?.publicNote ?? ""
     }
 
@@ -424,7 +427,7 @@ private struct RsvpSection: View {
                 HStack(spacing: 8) {
                     AvatarView(url: item.avatarURL, name: item.name, size: 24)
                     Text(item.name)
-                    if item.guests > 0 { Text("+\(item.guests)").foregroundStyle(.secondary) }
+                    if item.guests > 1 { Text("×\(item.guests)").foregroundStyle(.secondary) }
                     if !item.publicNote.isEmpty { Text("“\(item.publicNote)”").font(.caption).foregroundStyle(.secondary).lineLimit(1) }
                 }
                 .font(.subheadline)
@@ -438,18 +441,33 @@ private struct OccasionEditSheet: View {
     @ObservedObject var model: EventDetailModel
     let occasion: OccasionDetail
     @Environment(\.dismiss) private var dismiss
-    @State private var startsAt = Date()
-    @State private var endsAt = Date()
-    @State private var zone = TimeZone.current.identifier
-    @State private var location = ""
+    @State private var startsAt: Date
+    @State private var endsAt: Date
+    @State private var zone: String
+    @State private var location: String
     @State private var saving = false
+
+    init(model: EventDetailModel, occasion: OccasionDetail) {
+        self.model = model
+        self.occasion = occasion
+        _startsAt = State(initialValue: occasion.startsAt)
+        _endsAt = State(initialValue: occasion.endsAt)
+        _zone = State(initialValue: occasion.timeZoneId ?? TimeZone.current.identifier)
+        _location = State(initialValue: occasion.location)
+    }
+
+    private var timeZone: TimeZone { TimeZone(identifier: zone) ?? .current }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section("When") {
-                    DatePicker("Starts", selection: Binding(get: { startsAt }, set: { move(to: $0) }))
-                    DatePicker("Ends", selection: $endsAt, in: startsAt...)
+                    // The pickers read and write times in the occasion's own zone, not the device's.
+                    Group {
+                        DatePicker("Starts", selection: Binding(get: { startsAt }, set: { move(to: $0) }))
+                        DatePicker("Ends", selection: $endsAt, in: startsAt...)
+                    }
+                    .environment(\.timeZone, timeZone)
                     Picker("Time zone", selection: $zone) {
                         ForEach(TimeZone.knownTimeZoneIdentifiers, id: \.self) { Text($0).tag($0) }
                     }
@@ -473,13 +491,22 @@ private struct OccasionEditSheet: View {
                     .disabled(saving || endsAt < startsAt)
                 }
             }
-            .onAppear {
-                startsAt = occasion.startsAt
-                endsAt = occasion.endsAt
-                zone = occasion.timeZoneId ?? TimeZone.current.identifier
-                location = occasion.location
+            // Choosing another zone keeps the clock time ("9:00 AM" stays 9:00 AM, now there), so the instant moves.
+            .onChange(of: zone) { old, new in
+                startsAt = Self.keepingClockTime(startsAt, from: old, to: new)
+                endsAt = Self.keepingClockTime(endsAt, from: old, to: new)
             }
         }
+    }
+
+    /// The same wall-clock time (date and time of day) in another zone.
+    static func keepingClockTime(_ date: Date, from old: String, to new: String) -> Date {
+        guard let oldZone = TimeZone(identifier: old), let newZone = TimeZone(identifier: new) else { return date }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = oldZone
+        let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        calendar.timeZone = newZone
+        return calendar.date(from: parts) ?? date
     }
 
     private func move(to start: Date) {

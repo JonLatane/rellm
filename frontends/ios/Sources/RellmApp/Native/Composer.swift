@@ -62,17 +62,29 @@ struct ComposerView: View {
 /// Which of the reader's accounts is acting (when there is more than one).
 struct ActingAsSection: View {
     @Binding var accountId: String
+    /// A reply has to be made on the server the post is on, so it can't change accounts for another server.
+    var locked = false
+    /// Called when the account moves to a *different server*: the draft's server-local IDs (recipients, tagged people,
+    /// attached media) mean someone or something else there, so the draft has to let go of them.
+    var onServerChange: () -> Void = {}
     @EnvironmentObject private var session: NativeSession
 
     var body: some View {
         let accounts = session.rellmAccounts
-        if accounts.count > 1 {
+        if accounts.count > 1, !locked {
             Section {
                 Picker("Posting as", selection: $accountId) {
                     ForEach(accounts) { Text("\($0.shownName) · \($0.host)").tag($0.id) }
                 }
+            } footer: {
+                Text("Switching to another server clears the people and media you picked: they belong to the server they were picked on.")
             }
-        } else if let only = accounts.first {
+            .onChange(of: accountId) { old, new in
+                let oldHost = accounts.first { $0.id == old }?.host
+                let newHost = accounts.first { $0.id == new }?.host
+                if oldHost != nil, newHost != nil, oldHost != newHost { onServerChange() }
+            }
+        } else if let only = accounts.first(where: { $0.id == accountId }) ?? accounts.first {
             Section { Label("\(only.shownName) · \(only.host)", systemImage: "person.crop.circle") }
         }
     }
@@ -139,7 +151,7 @@ private struct PostComposerForm: View {
 
     var body: some View {
         Form {
-            ActingAsSection(accountId: $model.accountId)
+            ActingAsSection(accountId: $model.accountId, locked: replyTo != nil) { model.attached = []; model.tagged = [] }
             Section {
                 if replyTo == nil { TextField("Title (optional)", text: $model.draft.title) }
                 TextField(replyTo == nil ? "What's on your mind?" : "Write a reply", text: $model.draft.content, axis: .vertical)
@@ -280,7 +292,7 @@ private struct EventComposerForm: View {
 
     var body: some View {
         Form {
-            ActingAsSection(accountId: $model.accountId)
+            ActingAsSection(accountId: $model.accountId) { model.attached = [] }
             Section {
                 TextField("Title", text: $model.draft.post.title)
                 TextField("Description", text: $model.draft.post.content, axis: .vertical).lineLimit(3...10)
@@ -380,7 +392,7 @@ private struct MessageComposerForm: View {
 
     var body: some View {
         Form {
-            ActingAsSection(accountId: $model.accountId)
+            ActingAsSection(accountId: $model.accountId) { model.recipients = [] }
             Section("To") {
                 ForEach(model.recipients, id: \.id) { person in
                     HStack {
@@ -598,11 +610,11 @@ struct MediaAttachSheet: View {
                     for item in items { if let file = try? await item.loadTransferable(type: PickedFile.self) { files.append(file.url) } }
                     picks = []
                     guard !files.isEmpty else { return }
-                    let before = Set(model.items.map(\.id))
-                    if await uploader.upload(files, as: account, removeAfter: true) > 0 {
+                    let ids = Set(await uploader.uploadReturningIds(files, as: account, removeAfter: true))
+                    if !ids.isEmpty {
                         await model.reload()
-                        // What was just uploaded is attached straight away.
-                        let fresh = model.items.filter { !before.contains($0.id) }
+                        // What was just uploaded (by its IDs, not "whatever is new") is attached straight away.
+                        let fresh = model.items.filter { ids.contains($0.mediaId) }
                         for item in fresh where !selected.contains(where: { $0.id == item.id }) { toggle(item) }
                     }
                 }

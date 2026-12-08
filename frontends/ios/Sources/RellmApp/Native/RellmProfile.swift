@@ -339,11 +339,14 @@ struct ContactFields: Equatable {
     var value = ""
     var visibility: VisibilityChoice = .privateOnly
     var useForSignIn = false
+    /// Agrees to be sent verification codes and notices at this address.
+    var consent = false
 
     init(_ detail: ContactDetail?) {
         value = detail?.value ?? ""
         visibility = detail?.visibility ?? .privateOnly
         useForSignIn = detail?.useForSignIn ?? false
+        consent = detail?.consent == .contactConsentGranted
     }
 
     /// The change that turns `original` into this, if there is one.
@@ -351,9 +354,10 @@ struct ContactFields: Equatable {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { return original == nil ? nil : .remove }
         let valueChanged = trimmed != original?.value
-        if !valueChanged && visibility == (original?.visibility ?? .privateOnly) && useForSignIn == (original?.useForSignIn ?? false) { return nil }
+        if !valueChanged && visibility == (original?.visibility ?? .privateOnly) && useForSignIn == (original?.useForSignIn ?? false)
+            && consent == (original?.consent == .contactConsentGranted) { return nil }
         // Turning sign-in on or off is only sent for a contact that is already saved (a new value always starts switched off).
-        return .set(value: trimmed, visibility: visibility, useForSignIn: valueChanged ? nil : useForSignIn)
+        return .set(value: trimmed, visibility: visibility, useForSignIn: valueChanged ? nil : useForSignIn, consent: consent)
     }
 }
 
@@ -647,6 +651,7 @@ private struct EditProfileForm: View {
                 Picker("Who can see it", selection: fields.visibility) {
                     ForEach(VisibilityChoice.allCases.filter { $0 != .direct }) { Text($0.label).tag($0) }
                 }
+                Toggle("OK to send me codes and notices here", isOn: fields.consent)
                 if let saved, saved.value == fields.wrappedValue.value.trimmingCharacters(in: .whitespacesAndNewlines) {
                     if saved.verified {
                         Label("Verified", systemImage: "checkmark.seal.fill").foregroundStyle(.green).font(.subheadline)
@@ -657,6 +662,11 @@ private struct EditProfileForm: View {
                             Task { await model.startVerification(scheme: scheme, value: saved.value) }
                         } label: {
                             Label("Send verification code", systemImage: "paperplane")
+                        }
+                        // The server only sends to an address that has agreed (saved with the switch above on).
+                        .disabled(saved.consent != .contactConsentGranted)
+                        if saved.consent != .contactConsentGranted {
+                            Text("Turn on “OK to send me codes and notices here” and save first.").font(.footnote).foregroundStyle(.secondary)
                         }
                         if verifying.wrappedValue {
                             TextField("Code", text: code).keyboardType(.numberPad)

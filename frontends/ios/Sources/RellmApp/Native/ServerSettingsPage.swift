@@ -688,7 +688,7 @@ private struct ThemeSettingsForm: View {
         Section {
             Picker("Home page", selection: homeSelection) {
                 Text("Home").tag("home")
-                ForEach(Rellm_NavigationTab.choosable.filter { $0 != .homeTab }, id: \.self) { Text($0.label).tag("page:\($0.rawValue)") }
+                ForEach(Rellm_NavigationTab.homeChoices.filter { $0 != .homeTab }, id: \.self) { Text($0.label).tag("page:\($0.rawValue)") }
                 Text("A post").tag("post")
             }
             if navigation.homeTarget == .post {
@@ -887,9 +887,10 @@ private struct SignInSettingsForm: View {
             SettingsSaveSection(model: model, dirty: Self.fingerprint(chosenFeatures, strategy, chosenProtocols, phoneApis, emailApis) != saved) {
                 let features = chosenFeatures, strategy = strategy, protocols = chosenProtocols, phone = phoneApis, email = emailApis
                 let ok = await model.save {
-                    $0.authenticationFeatures = features
+                    // Modes this app doesn't list (a newer server's) are kept as they are.
+                    $0.authenticationFeatures = $0.authenticationFeatures.filter { !Rellm_AuthenticationFeature.choosable.contains($0) } + features
                     $0.privateUserStrategy = strategy
-                    $0.supportedContactProtocols = protocols
+                    $0.supportedContactProtocols = $0.supportedContactProtocols.filter { ![Rellm_ContactProtocol.tel, .mailto].contains($0) } + protocols
                     $0.preferredVerificationApis = phone
                     $0.preferredEmailApis = email
                 }

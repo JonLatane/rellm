@@ -14,6 +14,11 @@ final class InboxModel: ObservableObject {
     private weak var session: NativeSession?
     private var poller: Task<Void, Never>?
     private static let interval: Duration = .seconds(30)
+    /// Which refresh is the latest, and how many local changes (read marks, resolved tags) each account has had: an answer
+    /// that was asked for before either moved on is out of date and is dropped, so a slow poll can't bring back what the
+    /// reader just read or resolved.
+    private var generation = 0
+    private var localChanges: [String: Int] = [:]
 
     func attach(_ session: NativeSession) { self.session = session }
 
@@ -45,9 +50,12 @@ final class InboxModel: ObservableObject {
             hasLoaded = true
             return
         }
+        generation += 1
+        let mine = generation
+        let changesAtStart = localChanges
         loading = true
         defer {
-            loading = false
+            if mine == generation { loading = false }
             hasLoaded = true
         }
         await withTaskGroup(of: (String, InboxSnapshot?).self) { group in
@@ -60,6 +68,7 @@ final class InboxModel: ObservableObject {
             for await (id, snapshot) in group {
                 // An account removed while this was in flight stays removed.
                 guard session.rellmAccounts.contains(where: { $0.id == id }) else { continue }
+                guard mine == generation, localChanges[id, default: 0] == changesAtStart[id, default: 0] else { continue }
                 if let snapshot {
                     snapshots[id] = snapshot
                     failed.remove(id)
@@ -73,6 +82,7 @@ final class InboxModel: ObservableObject {
     /// Shows messages as read (or unread) at once; the server is told by the caller.
     func mark(_ ids: Set<String>, unread: Bool, accountId: String) {
         guard var snapshot = snapshots[accountId] else { return }
+        localChanges[accountId, default: 0] += 1
         snapshot.threads = snapshot.threads.map { thread in
             var thread = thread
             thread.messages = thread.messages.map { message in
@@ -87,6 +97,7 @@ final class InboxModel: ObservableObject {
 
     func removeTag(_ tag: TagItem, accountId: String) {
         guard var snapshot = snapshots[accountId] else { return }
+        localChanges[accountId, default: 0] += 1
         snapshot.tags.removeAll { $0.id == tag.id }
         snapshots[accountId] = snapshot
     }

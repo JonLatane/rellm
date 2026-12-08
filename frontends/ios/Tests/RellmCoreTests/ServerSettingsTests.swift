@@ -116,7 +116,7 @@ final class ServerSettingsTests: XCTestCase {
         draft.apply(to: &config)
         XCTAssertEqual(config.customTabs.home.pinnedPostIds, ["p1"])
         XCTAssertTrue(config.customTabs.home.showEventsStrip)
-        XCTAssertEqual(config.customTabs.tabs.map(\.path), ["/events", "/about"])
+        XCTAssertEqual(config.customTabs.tabs.map(\.path), ["/events", "about"])
         XCTAssertEqual(config.customTabs.tabs[0].title, "Calendar")
         XCTAssertEqual(config.customTabs.tabs[0].emojiIcon, "📅")
         XCTAssertEqual(config.customTabs.tabStyle, .navigationTabTextOnly)
@@ -159,6 +159,38 @@ final class ServerSettingsTests: XCTestCase {
 }
 
 final class LogoSlotTests: XCTestCase {
+    func testAServerWithNoCustomTabsStartsFromTheDefaultSetSoSavingDoesNotHideThem() {
+        var config = Rellm_ServerConfiguration()
+        var draft = NavigationDraft(config)
+        XCTAssertFalse(draft.isCustomized)
+        XCTAssertEqual(draft.tabs.count, Rellm_NavigationTab.defaultTabSet.count)
+        draft.showEventsStrip = true
+        draft.apply(to: &config)
+        XCTAssertEqual(config.customTabs.tabs.count, Rellm_NavigationTab.defaultTabSet.count)
+        XCTAssertTrue(config.customTabs.tabs.allSatisfy { !$0.path.isEmpty && !$0.path.hasPrefix("/") }, "the server wants bare slugs")
+    }
+
+    func testByteUnitRefusesAnAmountTooBigForAByteCountInsteadOfTrapping() {
+        XCTAssertNil(ByteUnit.gigabytes.bytes(forText: "99999999999999999999"))
+        XCTAssertNil(ByteUnit.megabytes.bytes(forText: "1e300"))
+        XCTAssertNotNil(ByteUnit.gigabytes.bytes(forText: "1024"))
+    }
+
+    func testAContactChangeRecordsConsentOnlyWhenGiven() {
+        var user = Rellm_User()
+        var change = ProfileChange()
+        change.email = .set(value: "a@b.co", visibility: .limited, useForSignIn: nil, consent: true)
+        change.apply(to: &user)
+        XCTAssertEqual(user.email.consentState, .contactConsentGranted)
+        XCTAssertEqual(user.email.value, "mailto:a@b.co")
+        change.email = .set(value: "a@b.co", visibility: .limited, useForSignIn: nil)
+        change.apply(to: &user)
+        XCTAssertEqual(user.email.consentState, .contactConsentGranted, "no answer leaves it as it was")
+        change.email = .set(value: "a@b.co", visibility: .limited, useForSignIn: nil, consent: false)
+        change.apply(to: &user)
+        XCTAssertEqual(user.email.consentState, .contactConsentRevoked)
+    }
+
     func testSlotsAreIndependent() {
         var logo = Rellm_ServerLogo()
         LogoSlot.wide.set("m1", in: &logo)
