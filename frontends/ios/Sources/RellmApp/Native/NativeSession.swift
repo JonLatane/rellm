@@ -170,9 +170,11 @@ final class NativeSession: ObservableObject {
     /// account's own when it isn't the server's active account (the app keeps one shared token per server otherwise). Until
     /// that token has been minted the server's token is left out rather than a wrong account's sent.
     func mediaAuthorizer(for account: RellmAccount) -> MediaAuthorizer {
-        if book.activeRellmAccount(on: account.host)?.id == account.id { return mediaAuthorizer }
-        var tokens = mediaAuthorizer.tokens
         let key = MediaAuthorizer.key(host: account.host)
+        // The shared token is this account's only when it was minted for it: right after an account switch it can still be
+        // the previous account's, or the UI's book can lag the one a refresh used.
+        if book.activeRellmAccount(on: account.host)?.id == account.id, mediaTokenAccounts[key] == account.id { return mediaAuthorizer }
+        var tokens = mediaAuthorizer.tokens
         tokens[key] = accountMediaTokens[account.id]
         return MediaAuthorizer(tokens: tokens.compactMapValues { $0 })
     }
