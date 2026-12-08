@@ -54,12 +54,22 @@ private struct TabStrip: View {
                             tabButton(item).id(item.id)
                         }
                     }
-                    .padding(.horizontal, 6)
+                    .padding(.horizontal, 8)
                     // Few tabs sit in the middle of the strip; many scroll.
                     .frame(minWidth: proxy.size.width)
+                    // A horizontal ScrollView puts its content at the top; fill the strip's height so the tabs (and the
+                    // selected one's highlight) sit centered with the same inset on every side.
+                    .frame(height: NavBarMetrics.rowHeight)
                 }
                 .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
                 .clipShape(Capsule())
+                // Tabs scrolled past the ends fade out instead of being cut off flat.
+                .mask(
+                    HStack(spacing: 0) {
+                        LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing).frame(width: 14)
+                        Color.black
+                        LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 14)
+                    })
                 .onChange(of: selection) { _, id in
                     withAnimation(.smooth) { reader.scrollTo(id, anchor: .center) }
                 }
@@ -82,7 +92,7 @@ private struct TabStrip: View {
                     .lineLimit(1)
             }
             .padding(.horizontal, 10)
-            .frame(minWidth: 64, minHeight: 46)
+            .frame(minWidth: 64, minHeight: NavBarMetrics.rowHeight - 10)
             .background {
                 if selected { Capsule().fill(palette.tint.color.opacity(0.18)) }
             }

@@ -23,6 +23,7 @@ final class NativeSession: ObservableObject {
     private var mediaEpoch = 0
     /// Which account each published token (by server key) was minted for.
     private var mediaTokenAccounts: [String: String] = [:]
+    private var pendingFederation: FederationDefaults?
     /// The Accounts panel (the floating sheet over the page) is open.
     @Published var accountsOpen = false
 
@@ -45,6 +46,11 @@ final class NativeSession: ObservableObject {
         book = await accounts.book
         storageProblem = await accounts.storageProblem
         isLoaded = true
+        // What the server recommended before the accounts finished loading is taken up now.
+        if let pending = pendingFederation {
+            pendingFederation = nil
+            await importFederation(pending)
+        }
         // Not awaited: an unreachable saved server must not hold the app on the splash screen.
         Task { [weak self] in await self?.refreshMediaAuthorization() }
         // Access tokens last 15 minutes and `accessToken(for:)` returns the saved one until its last minute, then mints a new one:
@@ -100,6 +106,19 @@ final class NativeSession: ObservableObject {
         let kept = mediaAuthorizer.tokens.filter { active[$0.key] != nil && mediaTokenAccounts[$0.key] == active[$0.key] }
         mediaTokenAccounts = mediaTokenAccounts.filter { kept[$0.key] != nil }
         if kept.count != mediaAuthorizer.tokens.count { mediaAuthorizer = MediaAuthorizer(tokens: kept) }
+    }
+
+    /// Takes up the servers the main server recommends (federated Rellm servers, Mastodon instances, a Bluesky AppView),
+    /// once each: one the reader removes later isn't added back, a newly recommended one still arrives.
+    func importFederation(_ defaults: FederationDefaults) async {
+        guard !defaults.isEmpty else { return }
+        guard isLoaded else {
+            pendingFederation = defaults
+            return
+        }
+        let main = endpoint.host
+        await accounts.update { $0.apply(defaults, main: main) }
+        await reload()
     }
 
     func reload() async {

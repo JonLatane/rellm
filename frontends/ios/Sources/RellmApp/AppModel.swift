@@ -142,6 +142,7 @@ final class AppModel: ObservableObject {
                 branding = fresh
                 rebuildTabItems()
             }
+            await session.importFederation(fresh.federation)
             await refreshImages()
         } catch {
             // Offline or the server is having a moment: keep what we have (cache or defaults) and try again

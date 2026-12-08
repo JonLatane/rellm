@@ -51,13 +51,27 @@ struct FeedLoader: Sendable {
         for host in book.rellmServers(main: mainHost) {
             // "Following" only means something where the reader is signed in.
             if mode == .following && book.activeRellmAccount(on: host) == nil { continue }
-            result.append(FeedSource(kind: .rellm, host: host))
+            let source = FeedSource(kind: .rellm, host: host)
+            // The app's own server is always read; the others can be switched off.
+            if host != mainHost && book.isPaused(source) { continue }
+            result.append(source)
         }
         var seen = Set<String>()
         for account in book.enabledMastodon where seen.insert(account.instanceHost).inserted {
             result.append(FeedSource(kind: .mastodon, host: account.instanceHost))
         }
-        if !book.enabledBluesky.isEmpty { result.append(.bluesky) }
+        // An instance read anonymously has no "Following": only its public timelines.
+        if mode != .following {
+            for host in book.browsedMastodon where seen.insert(host).inserted {
+                let source = FeedSource(kind: .mastodon, host: host)
+                if !book.isPaused(source) { result.append(source) }
+            }
+        }
+        if !book.enabledBluesky.isEmpty {
+            result.append(.bluesky)
+        } else if mode != .following, book.browsedBluesky != nil, !book.isPaused(.bluesky) {
+            result.append(.bluesky)
+        }
         return result
     }
 
@@ -150,7 +164,8 @@ struct FeedLoader: Sendable {
                 try await api.feed(feed, host: account.pdsHost, accessJwt: account.accessJwt, cursor: cursor)
             }
         } else {
-            result = try await api.feed(feed, host: nil, accessJwt: nil, cursor: cursor)
+            // Anonymous reads go to the recommended AppView when the admin named one (else Bluesky's own).
+            result = try await api.feed(feed, host: nil, accessJwt: nil, cursor: cursor, appView: book.browsedBluesky)
         }
         return Page(posts: result.items.compactMap { adapter.post($0) }, next: result.cursor)
     }

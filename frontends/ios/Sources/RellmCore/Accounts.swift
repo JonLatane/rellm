@@ -66,14 +66,45 @@ struct AccountBook: Codable, Equatable, Sendable {
     var rellm: [RellmAccount] = []
     var mastodon: [MastodonAccount] = []
     var bluesky: [BlueskyAccount] = []
+    /// Mastodon instances read anonymously (their public timelines), with no account: the admin's recommendations and
+    /// whatever the reader added.
+    var browsedMastodon: [String] = []
+    /// The Bluesky AppView read anonymously when no Bluesky account is signed in (only one Bluesky source shows at a time).
+    var browsedBluesky: String?
+    /// Sources the reader has switched off without removing (`FeedSource.id`: "rellm:host", "mastodon:host", "bluesky:bsky.app").
+    var pausedSources: [String] = []
+    /// What of the server's recommendations has been taken up already ("server:host", "mastodon:host", "bluesky:host"), so a
+    /// server removed on purpose isn't added back at the next launch -- while a newly recommended one still arrives.
+    var importedDefaults: [String] = []
+
+    init() {}
+
+    // Books saved before these fields existed must keep loading (a failure would read as damaged storage).
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
+        extraServers = try c.decodeIfPresent([String].self, forKey: .extraServers) ?? []
+        rellm = try c.decodeIfPresent([RellmAccount].self, forKey: .rellm) ?? []
+        mastodon = try c.decodeIfPresent([MastodonAccount].self, forKey: .mastodon) ?? []
+        bluesky = try c.decodeIfPresent([BlueskyAccount].self, forKey: .bluesky) ?? []
+        browsedMastodon = try c.decodeIfPresent([String].self, forKey: .browsedMastodon) ?? []
+        browsedBluesky = try c.decodeIfPresent(String.self, forKey: .browsedBluesky)
+        pausedSources = try c.decodeIfPresent([String].self, forKey: .pausedSources) ?? []
+        importedDefaults = try c.decodeIfPresent([String].self, forKey: .importedDefaults) ?? []
+    }
 
     /// What decides which feeds are loaded and as whom: who is signed in, and whether each is in use. Tokens aren't part
     /// of it (a refresh isn't a reason to reload), but disabling an account or ending its session is.
     var feedContext: [String] {
-        extraServers.map { "server:\($0)" }
-            + rellm.map { "\($0.id):\($0.enabled):\($0.needsPassword)" }
-            + mastodon.map { "\($0.id):\($0.enabled):\($0.needsReauth)" }
-            + bluesky.map { "\($0.id):\($0.enabled):\($0.needsReauth)" }
+        var parts: [String] = []
+        parts += extraServers.map { "server:\($0)" }
+        parts += browsedMastodon.map { "browse:mastodon:\($0)" }
+        if let appView = browsedBluesky { parts.append("browse:bluesky:\(appView)") }
+        parts += pausedSources.map { "paused:\($0)" }
+        parts += rellm.map { "\($0.id):\($0.enabled):\($0.needsPassword)" }
+        parts += mastodon.map { "\($0.id):\($0.enabled):\($0.needsReauth)" }
+        parts += bluesky.map { "\($0.id):\($0.enabled):\($0.needsReauth)" }
+        return parts
     }
 
     var isEmpty: Bool { rellm.isEmpty && mastodon.isEmpty && bluesky.isEmpty }
@@ -88,10 +119,50 @@ struct AccountBook: Codable, Equatable, Sendable {
     var enabledMastodon: [MastodonAccount] { mastodon.filter { $0.enabled && !$0.needsReauth } }
     var enabledBluesky: [BlueskyAccount] { bluesky.filter { $0.enabled && !$0.needsReauth } }
 
-    /// The Rellm servers the app shows posts from: its own, then the ones the reader added (no duplicates).
+    /// The Rellm servers the app lists: its own, then the ones the reader added (no duplicates).
     func rellmServers(main: String) -> [String] {
         var seen = Set<String>()
         return ([main] + extraServers).filter { seen.insert($0).inserted }
+    }
+
+    func isPaused(_ source: FeedSource) -> Bool { pausedSources.contains(source.id) }
+
+    mutating func setPaused(_ paused: Bool, _ source: FeedSource) {
+        pausedSources.removeAll { $0 == source.id }
+        if paused { pausedSources.append(source.id) }
+    }
+
+    /// Takes up the server's recommendations that haven't been yet. A recommended server is added; one that is only
+    /// `configured` (not `pinned`) starts switched off. Returns whether anything changed.
+    @discardableResult
+    mutating func apply(_ defaults: FederationDefaults, main: String) -> Bool {
+        var changed = false
+        func take(_ key: String) -> Bool {
+            guard !importedDefaults.contains(key) else { return false }
+            importedDefaults.append(key)
+            changed = true
+            return true
+        }
+        for entry in defaults.servers where entry.added && entry.host != main {
+            guard take("server:\(entry.host)") else { continue }
+            if !extraServers.contains(entry.host) { extraServers.append(entry.host) }
+            if !entry.pinned { setPaused(true, FeedSource(kind: .rellm, host: entry.host)) }
+        }
+        for entry in defaults.mastodon where entry.added {
+            guard take("mastodon:\(entry.host)") else { continue }
+            // An instance the reader is already signed in to needs no separate entry.
+            if !browsedMastodon.contains(entry.host) && !mastodon.contains(where: { $0.instanceHost == entry.host }) {
+                browsedMastodon.append(entry.host)
+            }
+            // Mastodon has no "added but not shown" state in the protocol: `configured` and `pinned` both show it.
+        }
+        // One Bluesky source shows at a time: the first pinned AppView, else the first configured one.
+        let blueskyChoice = defaults.bluesky.first { $0.pinned } ?? defaults.bluesky.first { $0.added }
+        if let entry = blueskyChoice, take("bluesky:\(entry.host)"), browsedBluesky == nil {
+            browsedBluesky = entry.host
+            if !entry.pinned { setPaused(true, .bluesky) }
+        }
+        return changed
     }
 }
 

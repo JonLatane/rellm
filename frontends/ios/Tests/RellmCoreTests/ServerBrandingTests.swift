@@ -117,3 +117,92 @@ final class ServerBrandingTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(ServerBranding.self, from: data), branding)
     }
 }
+
+final class FederationDefaultsTests: XCTestCase {
+    func testDecodesAllThreeLists() throws {
+        let info = PB.federationInfo(
+            servers: [("Jonline.io", true, true), ("oakcity.social", true, false), ("quiet.example", false, false)],
+            mastodon: [("mastodon.social", true, false)],
+            bluesky: [("public.api.bsky.app", false, true, "https://example.com/logo.png"), ("bad.example", true, false, "http://insecure/logo.png")])
+        let defaults = try ServerBranding.decode(serverConfiguration: PB.serverConfiguration(federation: info)).federation
+        XCTAssertEqual(defaults.servers.map(\.host), ["jonline.io", "oakcity.social", "quiet.example"])
+        XCTAssertEqual(defaults.servers.map(\.pinned), [true, false, false])
+        XCTAssertEqual(defaults.servers.map(\.added), [true, true, false])
+        XCTAssertEqual(defaults.mastodon.map(\.host), ["mastodon.social"])
+        XCTAssertEqual(defaults.bluesky.map(\.host), ["public.api.bsky.app", "bad.example"])
+        XCTAssertEqual(defaults.bluesky[0].logoURL, "https://example.com/logo.png")
+        XCTAssertNil(defaults.bluesky[1].logoURL, "only https logos are kept")
+    }
+
+    func testDropsHostsThatAreNotHostsAndRepeats() throws {
+        let info = PB.federationInfo(servers: [("", true, true), ("a b", true, true), ("ok.example", true, false), ("OK.example", false, true)])
+        let defaults = try FederationDefaults.decode(federationInfo: info)
+        XCTAssertEqual(defaults.servers.map(\.host), ["ok.example"])
+    }
+
+    func testMalformedFederationBlockDoesNotCostTheBranding() throws {
+        let bytes = PB.serverConfiguration(name: "Kept", federation: [0x0A, 0x05, 0x01])  // a truncated message
+        let branding = try ServerBranding.decode(serverConfiguration: bytes)
+        XCTAssertEqual(branding.name, "Kept")
+        XCTAssertTrue(branding.federation.isEmpty)
+    }
+
+    func testApplyAddsRecommendedServersOnce() {
+        let defaults = FederationDefaults(
+            servers: [.init(host: "pinned.example", configured: false, pinned: true), .init(host: "quiet.example", configured: true), .init(host: "main.example", configured: true, pinned: true), .init(host: "no.example")],
+            mastodon: [.init(host: "mastodon.social", configured: true)],
+            bluesky: [.init(host: "first.example", configured: true), .init(host: "pinned.example", pinned: true)])
+        var book = AccountBook()
+        XCTAssertTrue(book.apply(defaults, main: "main.example"))
+        XCTAssertEqual(book.extraServers, ["pinned.example", "quiet.example"], "the main server and unrecommended ones aren't added")
+        XCTAssertFalse(book.isPaused(FeedSource(kind: .rellm, host: "pinned.example")))
+        XCTAssertTrue(book.isPaused(FeedSource(kind: .rellm, host: "quiet.example")), "configured but not pinned: added, not shown")
+        XCTAssertEqual(book.browsedMastodon, ["mastodon.social"])
+        XCTAssertEqual(book.browsedBluesky, "pinned.example", "the pinned AppView wins")
+
+        // The reader removes one; the next launch must not bring it back.
+        book.extraServers.removeAll { $0 == "pinned.example" }
+        XCTAssertFalse(book.apply(defaults, main: "main.example"))
+        XCTAssertEqual(book.extraServers, ["quiet.example"])
+
+        // A newly recommended server does arrive.
+        var more = defaults
+        more.servers.append(.init(host: "new.example", pinned: true))
+        XCTAssertTrue(book.apply(more, main: "main.example"))
+        XCTAssertEqual(book.extraServers, ["quiet.example", "new.example"])
+    }
+
+    func testAMastodonInstanceTheReaderIsSignedInToIsNotAlsoBrowsed() {
+        var book = AccountBook()
+        book.mastodon = [MastodonAccount(instanceHost: "mastodon.social", accountId: "1", username: "me", accessToken: "t", clientId: "c")]
+        book.apply(FederationDefaults(mastodon: [.init(host: "mastodon.social", configured: true)]), main: "main.example")
+        XCTAssertTrue(book.browsedMastodon.isEmpty)
+    }
+
+    func testFeedSourcesFollowTheBook() {
+        var book = AccountBook()
+        book.extraServers = ["a.example", "paused.example"]
+        book.browsedMastodon = ["mastodon.social", "off.example"]
+        book.browsedBluesky = "public.api.bsky.app"
+        book.setPaused(true, FeedSource(kind: .rellm, host: "paused.example"))
+        book.setPaused(true, FeedSource(kind: .mastodon, host: "off.example"))
+        let recent = FeedLoader.sources(book: book, mainHost: "main.example", mode: .recent).map(\.id)
+        XCTAssertEqual(recent, ["rellm:main.example", "rellm:a.example", "mastodon:mastodon.social", "bluesky:bsky.app"])
+        // Following has no anonymous timeline.
+        XCTAssertEqual(FeedLoader.sources(book: book, mainHost: "main.example", mode: .following).map(\.id), [])
+        book.setPaused(true, .bluesky)
+        XCTAssertFalse(FeedLoader.sources(book: book, mainHost: "main.example", mode: .popular).contains(.bluesky))
+    }
+
+    func testBooksSavedBeforeTheseFieldsStillLoad() throws {
+        let old = #"{"version":1,"extraServers":["a.example"],"rellm":[],"mastodon":[],"bluesky":[]}"#
+        let book = try JSONDecoder().decode(AccountBook.self, from: Data(old.utf8))
+        XCTAssertEqual(book.extraServers, ["a.example"])
+        XCTAssertTrue(book.pausedSources.isEmpty)
+        // And the new fields survive a round trip.
+        var next = book
+        next.browsedBluesky = "x.example"
+        next.importedDefaults = ["server:a.example"]
+        XCTAssertEqual(try JSONDecoder().decode(AccountBook.self, from: JSONEncoder().encode(next)), next)
+    }
+}
