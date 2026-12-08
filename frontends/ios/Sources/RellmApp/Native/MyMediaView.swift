@@ -86,6 +86,8 @@ struct MyMediaView: View {
     @State private var editing: MediaItem?
     @State private var deleting: MediaItem?
     @State private var deleteFailed = false
+    /// How many of the photos/videos just picked couldn't be copied out of the picker (and so aren't in the batch).
+    @State private var skippedPicks = 0
     /// Files chosen but not uploaded yet: uploads are public, so the reader confirms first.
     @State private var pending: PendingUpload?
     @Environment(\.barInset) private var barInset
@@ -151,6 +153,14 @@ struct MyMediaView: View {
         } message: { _ in
             Text("It's removed from your storage and from anything that shows it. This can't be undone.")
         }
+        .alert(
+            skippedPicks == 1 ? "1 item couldn't be added" : "\(skippedPicks) items couldn't be added",
+            isPresented: Binding(get: { skippedPicks > 0 && pending == nil }, set: { if !$0 { skippedPicks = 0 } })
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("They couldn't be read from your photo library, so they weren't uploaded. Try picking them again.")
+        }
         .alert("Couldn't delete it", isPresented: $deleteFailed) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -187,10 +197,12 @@ struct MyMediaView: View {
             guard !items.isEmpty else { return }
             Task {
                 var files: [URL] = []
+                var skipped = 0
                 for item in items {
-                    if let file = try? await item.loadTransferable(type: PickedFile.self) { files.append(file.url) }
+                    if let file = try? await item.loadTransferable(type: PickedFile.self) { files.append(file.url) } else { skipped += 1 }
                 }
                 picks = []
+                skippedPicks = skipped
                 if !files.isEmpty { pending = PendingUpload(files: files, removeAfter: true) }
             }
         }
