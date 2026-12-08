@@ -206,7 +206,9 @@ fn start_apple_purchase(
     {
         return Err(Status::new(Code::FailedPrecondition, "product_sold_out"));
     }
-    let hosting_details = request.rellm_hosting_details.as_ref().map(rellm_hosting_details_to_json);
+    // Only a hosting product has any use for them: for anything else they are dropped, so varying them can't mint extra attempts.
+    let is_hosting = product.product_type.to_owned().to_proto_purchase_type() == Some(PurchaseType::RellmHosting);
+    let hosting_details = request.rellm_hosting_details.as_ref().filter(|_| is_hosting).map(rellm_hosting_details_to_json);
     let intent = models::insert_apple_intent(current_user.id, product.id, &apple_product_id, hosting_details, conn)?;
     Ok(MakeMarketPurchaseResponse {
         checkout_url: String::new(),
