@@ -108,9 +108,13 @@ final class AppStorePurchases {
             _ = try await data.redeemAppleTransaction(signedTransaction: result.jwsRepresentation)
         } catch {
             if AppleRedemptionFailure(error) == .rejected {
-                // It stays unfinished (the buyer can still ask Apple for a refund) but is never sent again.
-                ledger.remove(token: token)
-                save()
+                // It stays unfinished (the buyer can still ask Apple for a refund). A purchase that never got redeemed is forgotten,
+                // so it isn't sent again; one a server already took keeps its route, since the refusal can be about this one
+                // transaction (a sandbox renewal, say) and later renewals must still find their server.
+                if ledger.entry(forToken: token)?.redeemed != true {
+                    ledger.remove(token: token)
+                    save()
+                }
                 return .rejected
             }
             // A server that couldn't answer, or doesn't know it yet: delivered again at the next launch.
