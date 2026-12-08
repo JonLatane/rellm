@@ -143,7 +143,7 @@ final class MarketModel: ObservableObject {
             // again right before asking: what restores must be what the reader approved (nothing, for a new purchase).
             let fresh = try await data.mySubscriptions()
             // The reader may have switched server or account while that was in flight: nothing below is theirs to see then.
-            guard stillBuying(on: buyingHost, as: buyer.id) else { return nil }
+            guard await stillBuying(on: buyingHost, as: buyer.id) else { return nil }
             let current = fresh.resumable(forProduct: product.id)
             if current != confirmed?.subscription {
                 subscriptions = fresh.filter { $0.state != .canceled }
@@ -156,7 +156,7 @@ final class MarketModel: ObservableObject {
             switch outcome {
             case .checkout(let url):
                 // A checkout page for a selection the reader has left isn't opened over the new one.
-                return stillBuying(on: buyingHost, as: buyer.id) ? url : nil
+                return await stillBuying(on: buyingHost, as: buyer.id) ? url : nil
             case .resumed:
                 // Refresh first (it clears the message), then say so.
                 await reload()
@@ -176,8 +176,10 @@ final class MarketModel: ObservableObject {
     }
 
     /// Whether the server shown and the account acting on it are still the ones a purchase began with.
-    private func stillBuying(on buyingHost: String, as accountId: String) -> Bool {
-        host == buyingHost && account?.id == accountId
+    /// The account is read from the account service itself, not `session.book` (which lags a change until it reloads).
+    private func stillBuying(on buyingHost: String, as accountId: String) async -> Bool {
+        guard host == buyingHost else { return false }
+        return await session.accounts.book.activeRellmAccount(on: buyingHost)?.id == accountId
     }
 
     private static func message(for error: RPCError) -> String {
@@ -217,6 +219,9 @@ private struct MarketContent: View {
     @State private var checkout: WebLink?
     /// A subscription the reader asked to restore, awaiting their confirmation of its terms.
     @State private var resuming: ResumeRequest?
+    /// Whether this page is on screen: a checkout that finishes starting after the reader has left isn't opened over
+    /// whatever they went to.
+    @State private var isShown = false
     @Environment(\.barInset) private var barInset
     @Environment(\.appTheme) private var theme
 
@@ -246,6 +251,8 @@ private struct MarketContent: View {
         .contentMargins(.bottom, barInset, for: .scrollContent)
         .contentMargins(.bottom, barInset, for: .scrollIndicators)
         .refreshable { await model.reload() }
+        .onAppear { isShown = true }
+        .onDisappear { isShown = false }
         .task { await model.reload() }
         .onChange(of: session.book.feedContext) { _, _ in Task { await model.reload() } }
         .onChange(of: model.host) { _, _ in Task { await model.reload() } }
@@ -256,7 +263,7 @@ private struct MarketContent: View {
         ) { request in
             Button("Resume · \(request.subscription.price)") {
                 Task {
-                    if let url = await model.buy(request.product, confirmed: request) { checkout = WebLink(url: url) }
+                    if let url = await model.buy(request.product, confirmed: request), isShown { checkout = WebLink(url: url) }
                 }
             }
             Button("Cancel", role: .cancel) {}
@@ -297,7 +304,7 @@ private struct MarketContent: View {
                             return
                         }
                         Task {
-                            if let url = await model.buy(product) { checkout = WebLink(url: url) }
+                            if let url = await model.buy(product), isShown { checkout = WebLink(url: url) }
                         }
                     },
                     signIn: { withAnimation(.smooth) { session.accountsOpen = true } },
