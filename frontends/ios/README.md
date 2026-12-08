@@ -60,14 +60,16 @@ What each of the server's tabs shows:
 
 | Tab | Page |
 |---|---|
-| Home | the server's name and description over its posts and events |
+| Home | the server's name and description, its pinned posts (collapsible), an Events strip (Row or a short Calendar) and the Posts feed -- or whatever the server makes Home -- with "maximize" buttons to the Events and Posts tabs |
 | Posts | the merged feed + Countabilibar |
-| Events | month calendar / agenda + Countabilibar |
+| Events | Row, List, Grid and Calendar views + Countabilibar |
 | People | searchable list of a server's users; tapping one opens the profile |
 | About | the server's description (Markdown) |
 | a pinned post | that post |
 | a profile | that user's profile |
-| Market, Media, Video, Audio, Images | not in the app yet: says so and offers "Open in browser" (Safari, never an in-app web view) |
+| Media, Video, Audio, Images | the server's media (every enabled server, searchable); audio plays in a mini and a full player, video in a full-screen player, images in a gallery; signed in, a My Media section uploads, renames and deletes |
+| Market | products and the reader's subscriptions; buying opens the server's web checkout in a Safari sheet (hosting is set up on the web) |
+| anything else (Messages, Starred, group pages...) | not in the app yet: says so and offers "Open in browser" (Safari, never an in-app web view) |
 
 **Known limitation:** accounts signed in to the *old* (web-view) app live in that web view's storage, which a native
 app can't read, so after updating you sign in to each account again (the Accounts panel opens on first launch for that).
@@ -289,8 +291,8 @@ The native app reads and browses; it does **not yet**:
 
 * Compose or edit posts and events, reply, like, boost, follow, RSVP, or approve/reject user tags (the data model carries tags
   and their moderation state; `UpdateTag` isn't called yet).
-* Show Messages, Starred posts, the Market, Media/Video/Audio/Images galleries, or Rellm group pages (those tabs show
-  "Open in browser").
+* Show Messages, Starred posts, or Rellm group pages (those tabs show "Open in browser"). Hosting products on the Market
+  are bought on the web.
 * Sign in to Rellm with an SMS/email code (password only) or handle two-factor challenges.
 * Receive push notifications, or hold an inbox stream open (`StreamInbox`).
 * Mac-specific polish: a menu bar with real commands, multiple windows, keyboard shortcuts for the tabs.
