@@ -45,7 +45,9 @@ struct EventCalendar: Sendable {
         let weekStart = weekStartOnOrBefore(start)
         let end = calendar.date(byAdding: .month, value: 1, to: start)!
         let lastDay = calendar.date(byAdding: .day, value: -1, to: end)!
-        let gridEnd = calendar.date(byAdding: .day, value: 7, to: weekStartOnOrBefore(lastDay))!
+        // A start of day, like every cell: where a zone skips midnight, +7 days from the week's start lands at 01:00,
+        // which would make `weeks` take the next week's first day as an extra cell.
+        let gridEnd = calendar.startOfDay(for: calendar.date(byAdding: .day, value: 7, to: weekStartOnOrBefore(lastDay))!)
         return weekStart..<gridEnd
     }
 

@@ -180,6 +180,17 @@ final class EventCalendarTests: XCTestCase {
         for day in days { XCTAssertEqual(day.date, cal.calendar.startOfDay(for: day.date)) }
     }
 
+    func testMonthGridEndingAtASkippedMidnightHasWholeWeeks() throws {
+        // São Paulo's Sunday 2018-11-04 starts at 01:00, and it is the day after October's last grid week (Oct 28 - Nov 3).
+        let zone = try XCTUnwrap(TimeZone(identifier: "America/Sao_Paulo"))
+        let cal = calendar(zone)
+        let october = date("2018-10-15T12:00:00-03:00", zone)
+        let weeks = cal.weeks(of: october, events: [], now: october)
+        XCTAssertEqual(weeks.count, 5)
+        XCTAssertTrue(weeks.allSatisfy { $0.count == 7 })
+        XCTAssertEqual(cal.gridRange(for: october).upperBound, cal.calendar.startOfDay(for: date("2018-11-04T12:00:00-02:00", zone)))
+    }
+
     func testMonthGridCoversWholeWeeks() {
         let cal = calendar()
         // December 2026 starts on a Tuesday and ends on a Thursday: Sun Nov 29 ... Sat Jan 2.
