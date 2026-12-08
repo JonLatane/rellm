@@ -202,6 +202,15 @@ key, and a brand's job can't read another's:
 | `IOS_ASC_ISSUER_ID` | App Store Connect API issuer ID |
 | `IOS_ASC_API_KEY` | the key's `.p8` file, as text or base64. Create it under *App Store Connect -> Users and Access -> Integrations* with the least privilege that works: the **App Manager** role, with *Access to Cloud Managed Distribution Certificates* enabled. Xcode then creates and manages the distribution certificate and provisioning profiles itself, so there's no certificate to export or renew. Use **Admin** only if the archive step reports it can't create a certificate -- an Admin key can also manage the team and delete apps, so a leak costs far more |
 
+Two more secrets are **optional but strongly recommended** (without them the archive works until Apple's certificate
+limit is reached, then every run fails with *"Choose a certificate to revoke. Your account has reached the maximum
+number of certificates"*, see [Signing certificate](#signing-certificate)):
+
+| Secret | Value |
+|---|---|
+| `IOS_DEVELOPMENT_CERT_P12` | one **Apple Development** certificate with its private key, exported as a `.p12` and base64-encoded |
+| `IOS_DEVELOPMENT_CERT_PASSWORD` | the password you gave the `.p12` when exporting it |
+
 Add them **only** to the environments. A repository- or organization-level secret with one of these names would be
 inherited by every brand's environment as a fallback, silently sending a brand with no secrets of its own to someone
 else's account. A brand whose environment lacks any of the four skips its upload with a notice. (An environment can
@@ -211,6 +220,35 @@ doesn't look secrets up dynamically by name: that exposes every secret to the ru
 The build number is the workflow run number (`CURRENT_PROJECT_VERSION`), the version is `MARKETING_VERSION`. If an app
 already has higher build numbers in App Store Connect, bump `MARKETING_VERSION` or the upload is rejected. The Mac
 build is signed with the same cloud-managed distribution certificate (Xcode makes the Mac profile itself).
+
+### Signing certificate
+
+Archiving signs with an *Apple Development* certificate (the distribution one is cloud-managed by Apple and only used
+when exporting). A CI runner starts empty, so with just the API key Xcode would create a **new** development
+certificate on every run; Apple caps those per team, and once the cap is reached the archive step fails. The workflow
+therefore imports one stable certificate from `IOS_DEVELOPMENT_CERT_P12` into a throwaway keychain (deleted at the end
+of the job), and Xcode reuses it for every run.
+
+Before adding any signing secret (this one or the API key), **restrict each `ios-<brand>` environment to `main`**:
+*Settings -> Environments -> `ios-<brand>` -> Deployment branches and tags -> Selected branches and tags -> `main`*.
+Otherwise anyone who can push a branch and run the workflow from it (`workflow_dispatch` accepts any ref, and a branch
+can change its own copy of the workflow) could print the secrets. Turn on *Required reviewers* there as well if you
+want a sign-off before each upload.
+
+To set it up, per Apple team (brands that share a team can use the same `.p12`, but each environment needs its own copy
+of the secrets):
+
+1. Revoke the certificates earlier runs piled up: *developer.apple.com -> Certificates, Identifiers & Profiles ->
+   Certificates*, and revoke the old *Apple Development: Created via API* ones (and any you don't use).
+2. On a Mac signed in to the team: *Xcode -> Settings -> Accounts -> (the team) -> Manage Certificates -> + -> Apple
+   Development*.
+3. *Keychain Access -> login -> My Certificates*: right-click that *Apple Development: ...* certificate (expanded, with
+   its private key) -> *Export...* -> `.p12`, with a password.
+4. `base64 -i Certificates.p12 | pbcopy` and paste as `IOS_DEVELOPMENT_CERT_P12`; the password is
+   `IOS_DEVELOPMENT_CERT_PASSWORD`.
+
+A development certificate lasts a year: when it expires the step fails ("no valid 'Apple Development' identity for
+team ..."); repeat 2-4 (revoke the expired one first). It only signs the archive: it can't distribute the app.
 
 ## Not (yet) supported
 
