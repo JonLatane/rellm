@@ -7,7 +7,7 @@ use crate::db_connection::PgPooledConnection;
 use crate::marshaling::*;
 use crate::models;
 use crate::protos::*;
-use crate::rpcs::market::create_market_product::validate_details_match_type;
+use crate::rpcs::market::create_market_product::{set_apple_product_id, validate_details_match_type, validated_apple_product_id};
 use crate::rpcs::validate_permission;
 use crate::schema::market_products;
 
@@ -38,6 +38,7 @@ pub fn update_market_product(
         return Err(Status::new(Code::InvalidArgument, "currency_required"));
     }
     validate_details_match_type(purchase_type, &request.details)?;
+    let apple_product_id = validated_apple_product_id(&request.apple_product_id, Some(existing.id), conn)?;
 
     existing.amount = request.amount as i32;
     existing.currency = request.currency as i32;
@@ -56,6 +57,7 @@ pub fn update_market_product(
             log::error!("Failed to update market product: {:?}", crate::logic::log_redaction::safe_error(&e));
             Status::new(Code::Internal, "failed_to_update_product")
         })?;
+    let updated = set_apple_product_id(updated, apple_product_id, conn)?;
 
     Ok(MarshalableMarketProduct(updated).to_proto())
 }

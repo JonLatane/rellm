@@ -46,6 +46,7 @@ pub fn make_market_purchase(
         return Ok(MakeMarketPurchaseResponse {
             checkout_url: String::new(),
             resumed_subscription: Some(resumed_subscription),
+            apple_purchase: None,
         });
     }
 
@@ -88,6 +89,12 @@ pub fn make_market_purchase(
                 Status::new(Code::Internal, "invalid_product_details")
             })?;
         validate_permissions_are_purchasable(&parsed.permissions)?;
+    }
+
+    // The App Store takes the buyer's money in the native app: nothing to create here but the attempt the signed
+    // transaction is later tied to (`RedeemAppleTransaction`).
+    if PaymentProvider::try_from(request.payment_provider) == Ok(PaymentProvider::Apple) {
+        return start_apple_purchase(&request, &product, &server_configuration, current_user, conn);
     }
 
     // `usable_server_stripe_config`, not `get_server_configuration_proto(conn)?.stripe_config` --
@@ -171,7 +178,43 @@ pub fn make_market_purchase(
         },
     )?;
 
-    Ok(MakeMarketPurchaseResponse { checkout_url, resumed_subscription: None })
+    Ok(MakeMarketPurchaseResponse { checkout_url, resumed_subscription: None, apple_purchase: None })
+}
+
+/// `PAYMENT_PROVIDER_APPLE`: records the attempt (its random token becomes the StoreKit purchase's `appAccountToken`, which
+/// Apple repeats on every transaction of it) and returns what the app needs for StoreKit. The purchase itself is only created
+/// when the signed transaction comes back (`RedeemAppleTransaction` or Apple's server notification).
+fn start_apple_purchase(
+    request: &MakeMarketPurchaseRequest,
+    product: &models::MarketProduct,
+    server_configuration: &ServerConfiguration,
+    current_user: &models::User,
+    conn: &mut PgPooledConnection,
+) -> Result<MakeMarketPurchaseResponse, Status> {
+    if !server_configuration.market_settings.as_ref().is_some_and(|m| m.apple_configured) {
+        return Err(Status::new(Code::FailedPrecondition, "apple_not_configured"));
+    }
+    let apple_product_id = product
+        .apple_product_id
+        .clone()
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| Status::new(Code::FailedPrecondition, "product_not_sold_in_app_store"))?;
+    // A limited product's slot is only consumed once the transaction is redeemed, so attempts that are still open count against
+    // it here: otherwise any number of buyers could start paying for the last one, and Apple would charge every one of them.
+    if product.available_count > 0
+        && i64::from(product.sold_count) + models::count_open_apple_intents(product.id, current_user.id, conn)? >= i64::from(product.available_count)
+    {
+        return Err(Status::new(Code::FailedPrecondition, "product_sold_out"));
+    }
+    // Only a hosting product has any use for them: for anything else they are dropped, so varying them can't mint extra attempts.
+    let is_hosting = product.product_type.to_owned().to_proto_purchase_type() == Some(PurchaseType::RellmHosting);
+    let hosting_details = request.rellm_hosting_details.as_ref().filter(|_| is_hosting).map(rellm_hosting_details_to_json);
+    let intent = models::insert_apple_intent(current_user.id, product.id, &apple_product_id, hosting_details, conn)?;
+    Ok(MakeMarketPurchaseResponse {
+        checkout_url: String::new(),
+        resumed_subscription: None,
+        apple_purchase: Some(ApplePurchase { apple_product_id, app_account_token: intent.token }),
+    })
 }
 
 /// See the call site. `Ok(None)` means "nothing to resume, carry on to checkout" -- including when a

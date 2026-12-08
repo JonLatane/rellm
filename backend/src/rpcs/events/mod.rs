@@ -15,6 +15,9 @@ pub use update_occasions::update_occasions;
 mod delete_removed_occasions;
 pub use delete_removed_occasions::delete_removed_occasions;
 
+mod delete_occasion;
+pub use delete_occasion::delete_occasion;
+
 mod update_event;
 pub use update_event::update_event;
 

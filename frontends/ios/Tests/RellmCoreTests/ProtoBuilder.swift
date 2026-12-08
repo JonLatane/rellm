@@ -38,10 +38,42 @@ enum PB {
         return out
     }
 
+    /// `CustomHomePage`.
+    static func homePage(
+        tab: Int? = nil, postId: String? = nil, pinned: [String] = [], strip: Bool = false, row: Bool = false, span: Int? = nil
+    ) -> [UInt8] {
+        var out: [UInt8] = []
+        if let tab { out += uint(1, UInt64(tab)) }
+        if let postId { out += string(2, postId) }
+        for id in pinned { out += string(3, id) }
+        if strip { out += uint(4, 1) }
+        if row { out += uint(5, 1) }
+        if let span { out += uint(6, UInt64(span)) }
+        return out
+    }
+
+    /// `FederationInfo`: federated servers, Mastodon instances and Bluesky AppViews as (host, configured, pinned[, logo]).
+    static func federationInfo(
+        servers: [(String, Bool, Bool)] = [], mastodon: [(String, Bool, Bool)] = [], bluesky: [(String, Bool, Bool, String?)] = []
+    ) -> [UInt8] {
+        var out: [UInt8] = []
+        for (host, configured, pinned) in servers {
+            out += bytes(1, string(1, host) + uint(2, configured ? 1 : 0) + uint(3, pinned ? 1 : 0))
+        }
+        for (domain, configured, pinned) in mastodon {
+            // `app_secret = 3` is never sent to clients; a server that did must not leak it into the app.
+            out += bytes(4, string(1, domain) + string(2, "app-id") + uint(4, configured ? 1 : 0) + uint(5, pinned ? 1 : 0))
+        }
+        for (host, configured, pinned, logo) in bluesky {
+            out += bytes(6, string(1, host) + uint(2, configured ? 1 : 0) + uint(3, pinned ? 1 : 0) + (logo.map { string(4, $0) } ?? []))
+        }
+        return out
+    }
+
     /// A `ServerConfiguration` with the fields the app reads, plus noise it must skip.
     static func serverConfiguration(
         name: String? = "Rellm", primary: UInt32? = nil, navigation: UInt32? = nil,
-        squareLogo: String? = nil, darkLogo: String? = nil, tabs: [[UInt8]] = []
+        squareLogo: String? = nil, darkLogo: String? = nil, tabs: [[UInt8]] = [], federation: [UInt8]? = nil, home: [UInt8]? = nil
     ) -> [UInt8] {
         var logo: [UInt8] = []
         if let squareLogo { logo += string(1, squareLogo) }
@@ -63,12 +95,13 @@ enum PB {
         info += uint(9, 1)
 
         var out = bytes(1, info)
-        out += bytes(2, string(1, "federation info, skipped"))
+        out += bytes(2, federation ?? (uint(5, 1) + string(9, "federation noise")))
         out += uint(10, 1) + uint(10, 2)
         out += tag(40, 5) + [1, 2, 3, 4]
         out += tag(41, 1) + [1, 2, 3, 4, 5, 6, 7, 8]
-        if !tabs.isEmpty {
+        if !tabs.isEmpty || home != nil {
             var set: [UInt8] = []
+            if let home { set += bytes(1, home) }
             for tab in tabs { set += bytes(2, tab) }
             set += uint(3, 2)
             out += bytes(19, set)

@@ -4,7 +4,7 @@ import Foundation
 /// immediately -- before (and even without) a network round trip.
 struct BrandingCache: Sendable {
     /// Bump when `ServerBranding`'s stored shape changes incompatibly; older entries are then ignored.
-    static let schemaVersion = 1
+    static let schemaVersion = 2
 
     private struct Entry: Codable {
         var version: Int

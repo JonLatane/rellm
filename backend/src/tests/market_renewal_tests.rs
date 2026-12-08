@@ -34,6 +34,8 @@ fn media_storage_product(admin: &models::User, conn: &mut crate::db_connection::
             delisted_at: None,
             available_count: 0,
             sold_count: 0,
+            apple_product_id: String::new(),
+            apple_amount: 0,
             details: Some(market_product::Details::MediaStorageSubscriptionDetails(
                 MediaStorageSubscriptionDetails {
                     allocation_bytes: 1_073_741_824, // 1GB,
@@ -59,6 +61,8 @@ fn ai_grants_product(admin: &models::User, conn: &mut crate::db_connection::PgPo
             delisted_at: None,
             available_count: 0,
             sold_count: 0,
+            apple_product_id: String::new(),
+            apple_amount: 0,
             details: Some(market_product::Details::AiGrantSubscriptionDetails(AiGrantSubscriptionDetails {
                 ai_provider_id: "some-provider".to_string(),
                 model_names: vec!["gemini-2.5-flash-image".to_string()],
@@ -88,6 +92,8 @@ fn permissions_access_product(
             delisted_at: None,
             available_count: 0,
             sold_count: 0,
+            apple_product_id: String::new(),
+            apple_amount: 0,
             details: Some(market_product::Details::PermissionsAccessSubscriptionDetails(
                 PermissionsAccessSubscriptionDetails {
                     permissions: permissions.into_iter().map(|p| p as i32).collect(),

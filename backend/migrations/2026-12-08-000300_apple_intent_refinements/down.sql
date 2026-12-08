@@ -1,0 +1,3 @@
+DROP INDEX apple_purchase_intents_open_by_product;
+ALTER TABLE apple_purchase_intents DROP COLUMN auto_renew_signed_at;
+ALTER TABLE apple_purchase_intents RENAME COLUMN revoked_transaction_id TO revoked_original_transaction_id;

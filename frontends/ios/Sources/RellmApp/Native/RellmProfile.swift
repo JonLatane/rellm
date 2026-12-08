@@ -1,0 +1,863 @@
+import SwiftUI
+
+// A Rellm person's profile beyond the header: how the reader is connected to them, and (for the reader's own account) the
+// editor for everything about it.
+
+@MainActor
+final class RellmProfileModel: ObservableObject {
+    @Published private(set) var detail: ProfileDetail?
+    @Published private(set) var viewer: Viewer?
+    @Published private(set) var busy = false
+    @Published var error: String?
+    let host: String
+    let username: String
+    private let session: NativeSession
+    private var started = false
+
+    init(session: NativeSession, host: String, username: String) {
+        self.session = session
+        self.host = host
+        self.username = username
+    }
+
+    var account: RellmAccount? { session.book.activeRellmAccount(on: host) }
+
+    func load(force: Bool = false) async {
+        if started && !force { return }
+        started = true
+        async let who = session.viewer(host: host)
+        let signedIn = await who
+        viewer = signedIn
+        guard let data = session.dataSource(host: host) else { return }
+        do {
+            detail = try await data.profile(username: username, viewerId: signedIn?.userId) ?? detail
+        } catch {
+            // The header (from the lighter lookup) stays; only the extras are missing.
+        }
+    }
+
+    func follow() async {
+        guard let detail, let viewer, let account, let data = session.dataSource(host: host, account: account.id) else {
+            error = "Sign in to follow people."
+            return
+        }
+        busy = true
+        error = nil
+        defer { busy = false }
+        do {
+            _ = try await data.follow(userId: detail.id, viewerId: viewer.userId)
+            await load(force: true)
+        } catch {
+            self.error = WriteFailure.message(for: error)
+        }
+    }
+
+    func unfollow() async {
+        guard let detail, let viewer, let account, let data = session.dataSource(host: host, account: account.id) else { return }
+        busy = true
+        error = nil
+        defer { busy = false }
+        do {
+            try await data.unfollow(userId: detail.id, viewerId: viewer.userId)
+            await load(force: true)
+        } catch {
+            self.error = WriteFailure.message(for: error)
+        }
+    }
+}
+
+/// Under a Rellm person's header: follow, message, their counts and contact details.
+struct RellmProfileSection: View {
+    let summary: ProfileSummary
+    @EnvironmentObject private var session: NativeSession
+    @Environment(\.openRoute) private var openRoute
+    @Environment(\.appTheme) private var theme
+    @StateObject private var holder = Holder()
+
+    var body: some View {
+        if case .rellm(let username, let host)? = summary.author.profile {
+            let model = holder.model(session: session, host: host ?? summary.author.source.host, username: username)
+            RellmProfileContent(model: model, summary: summary)
+                .task { await model.load() }
+        }
+    }
+
+    @MainActor
+    final class Holder: ObservableObject {
+        private var created: RellmProfileModel?
+        func model(session: NativeSession, host: String, username: String) -> RellmProfileModel {
+            if let created { return created }
+            let model = RellmProfileModel(session: session, host: host, username: username)
+            created = model
+            return model
+        }
+    }
+}
+
+private struct RellmProfileContent: View {
+    @ObservedObject var model: RellmProfileModel
+    let summary: ProfileSummary
+    @EnvironmentObject private var session: NativeSession
+    @Environment(\.openRoute) private var openRoute
+    @Environment(\.appTheme) private var theme
+
+    var body: some View {
+        if let detail = model.detail {
+            VStack(alignment: .leading, spacing: 10) {
+                counts(detail)
+                actions(detail)
+                if let error = model.error { ErrorLine(message: error) }
+                contacts(detail)
+            }
+            .padding(.horizontal, 12)
+        }
+    }
+
+    private func counts(_ detail: ProfileDetail) -> some View {
+        HStack(spacing: 8) {
+            countButton("Followers", detail.followerCount, .followers, detail)
+            countButton("Following", detail.followingCount, .following, detail)
+            countButton("Friends", detail.friendCount, .friends, detail)
+            Spacer(minLength: 0)
+        }
+    }
+
+    @ViewBuilder
+    private func countButton(_ title: String, _ count: Int?, _ kind: UserListKind, _ detail: ProfileDetail) -> some View {
+        Button {
+            openRoute(.userList(host: model.host, userId: detail.id, kind: kind))
+        } label: {
+            VStack(spacing: 0) {
+                Text(count.map(String.init) ?? "–").font(.headline)
+                Text(title).font(.caption).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background(theme.wash, in: RoundedRectangle(cornerRadius: 10))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(title): \(count.map(String.init) ?? "unknown")")
+    }
+
+    @ViewBuilder
+    private func actions(_ detail: ProfileDetail) -> some View {
+        HStack(spacing: 8) {
+            switch detail.follow {
+            case .itself:
+                if let account = model.account {
+                    Button { openRoute(.editProfile(accountId: account.id)) } label: { Label("Edit Profile", systemImage: "pencil") }
+                        .buttonStyle(.borderedProminent)
+                }
+                if detail.approvesFollowers {
+                    Button { openRoute(.userList(host: model.host, userId: detail.id, kind: .followRequests)) } label: {
+                        Label("Follow Requests", systemImage: "person.badge.clock")
+                    }
+                    .buttonStyle(.bordered)
+                }
+            case .none, .followedBy:
+                Button { Task { await model.follow() } } label: { BusyLabel(title: detail.follow == .followedBy ? "Follow Back" : "Follow", systemImage: "person.badge.plus", busy: model.busy) }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(model.busy)
+                messageButton(detail)
+            case .requested:
+                Button { Task { await model.unfollow() } } label: { BusyLabel(title: "Requested", systemImage: "hourglass", busy: model.busy) }
+                    .buttonStyle(.bordered)
+                    .disabled(model.busy)
+                    .accessibilityHint("Cancels your request to follow")
+                messageButton(detail)
+            case .following, .friends:
+                Menu {
+                    Button(role: .destructive) { Task { await model.unfollow() } } label: { Label("Unfollow", systemImage: "person.badge.minus") }
+                } label: {
+                    Label(detail.follow == .friends ? "Friends" : "Following", systemImage: "checkmark")
+                }
+                .buttonStyle(.bordered)
+                messageButton(detail)
+            }
+            Spacer(minLength: 0)
+        }
+        .font(.subheadline)
+    }
+
+    private func messageButton(_ detail: ProfileDetail) -> some View {
+        Button { session.composer = .message(host: model.host, to: [detail.author]) } label: { Label("Message", systemImage: "envelope") }
+            .buttonStyle(.bordered)
+            .disabled(model.account == nil)
+    }
+
+    @ViewBuilder
+    private func contacts(_ detail: ProfileDetail) -> some View {
+        if detail.email != nil || detail.phone != nil {
+            VStack(alignment: .leading, spacing: 4) {
+                if let email = detail.email, let url = URL(string: "mailto:\(email.value)") {
+                    Link(destination: url) { Label(email.value, systemImage: "envelope") }
+                }
+                if let phone = detail.phone, let url = URL(string: "tel:\(phone.value.filter { $0.isNumber || $0 == "+" })") {
+                    Link(destination: url) { Label(phone.value, systemImage: "phone") }
+                }
+            }
+            .font(.subheadline)
+        }
+    }
+}
+
+// MARK: - Followers, following, friends
+
+@MainActor
+final class UserListModel: ObservableObject {
+    @Published private(set) var users: [FeedUser] = []
+    @Published private(set) var loading = false
+    @Published private(set) var failed = false
+    @Published private(set) var hasMore = false
+    @Published var search = ""
+    let host: String
+    let userId: String
+    let kind: UserListKind
+    private let session: NativeSession
+    private var page = 0
+    private var generation = 0
+
+    init(session: NativeSession, host: String, userId: String, kind: UserListKind) {
+        self.session = session
+        self.host = host
+        self.userId = userId
+        self.kind = kind
+    }
+
+    func reload() async {
+        generation += 1
+        page = 0
+        users = []
+        hasMore = false
+        await loadPage()
+    }
+
+    func loadMoreIfNeeded(after user: FeedUser) async {
+        guard hasMore, !loading, users.suffix(5).contains(where: { $0.id == user.id }) else { return }
+        await loadPage()
+    }
+
+    private func loadPage() async {
+        let gen = generation
+        loading = true
+        failed = false
+        defer { if gen == generation { loading = false } }
+        guard let data = session.dataSource(host: host) else { return }
+        let text = search.trimmingCharacters(in: .whitespaces)
+        do {
+            let result = try await data.relatedUsers(text.isEmpty ? kind.listing : kind.searchListing, of: userId, search: text, page: page)
+            guard gen == generation else { return }
+            users += result.users
+            hasMore = result.hasMore
+            page += 1
+        } catch {
+            if gen == generation { failed = true }
+        }
+    }
+
+    /// Approves or turns away a request to follow the reader.
+    func answer(_ user: FeedUser, approve: Bool) async -> String? {
+        guard let account = session.book.activeRellmAccount(on: host), let data = session.dataSource(host: host, account: account.id) else {
+            return "Sign in to do that."
+        }
+        do {
+            try await data.answerFollowRequest(followerId: user.id, viewerId: account.userId, approve: approve)
+            users.removeAll { $0.id == user.id }
+            return nil
+        } catch {
+            return WriteFailure.message(for: error)
+        }
+    }
+}
+
+struct UserListPage: View {
+    let host: String
+    let userId: String
+    let kind: UserListKind
+    @EnvironmentObject private var session: NativeSession
+    @StateObject private var holder = Holder()
+    @Environment(\.barInset) private var barInset
+    @State private var error: String?
+
+    var body: some View {
+        let model = holder.model(session: session, host: host, userId: userId, kind: kind)
+        List {
+            if let error { ErrorLine(message: error) }
+            ForEach(model.users) { user in
+                VStack(alignment: .leading, spacing: 6) {
+                    if let url = user.author.profile?.url {
+                        Link(destination: url) { UserRow(user: user) }.buttonStyle(.plain)
+                    } else {
+                        UserRow(user: user)
+                    }
+                    if kind == .followRequests {
+                        HStack {
+                            Button { Task { error = await model.answer(user, approve: true) } } label: { Label("Approve", systemImage: "checkmark") }
+                                .buttonStyle(.borderedProminent)
+                            Button(role: .destructive) { Task { error = await model.answer(user, approve: false) } } label: { Label("Reject", systemImage: "xmark") }
+                                .buttonStyle(.bordered)
+                        }
+                        .font(.subheadline)
+                    }
+                }
+                .task { await model.loadMoreIfNeeded(after: user) }
+            }
+            if model.loading {
+                ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear)
+            } else if model.failed {
+                Button("Couldn't load. Try again.") { Task { await model.reload() } }
+            } else if model.users.isEmpty {
+                ContentUnavailableView("No one here yet", systemImage: "person.2").listRowBackground(Color.clear)
+            }
+        }
+        .listStyle(.plain)
+        .contentMargins(.bottom, barInset, for: .scrollContent)
+        .contentMargins(.bottom, barInset, for: .scrollIndicators)
+        .searchable(text: Binding(get: { model.search }, set: { model.search = $0 }), prompt: "Search")
+        .onSubmit(of: .search) { Task { await model.reload() } }
+        .navigationTitle(kind.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .task { if model.users.isEmpty && !model.loading { await model.reload() } }
+        .refreshable { await model.reload() }
+    }
+
+    @MainActor
+    final class Holder: ObservableObject {
+        private var created: UserListModel?
+        func model(session: NativeSession, host: String, userId: String, kind: UserListKind) -> UserListModel {
+            if let created { return created }
+            let model = UserListModel(session: session, host: host, userId: userId, kind: kind)
+            created = model
+            return model
+        }
+    }
+}
+
+// MARK: - Editing the reader's own profile
+
+/// One contact method (email or phone) as the editor holds it.
+struct ContactFields: Equatable {
+    var value = ""
+    var visibility: VisibilityChoice = .privateOnly
+    var useForSignIn = false
+    /// Agrees to be sent verification codes and notices at this address.
+    var consent = false
+
+    init(_ detail: ContactDetail?) {
+        value = detail?.value ?? ""
+        visibility = detail?.visibility ?? .privateOnly
+        useForSignIn = detail?.useForSignIn ?? false
+        consent = detail?.consent == .contactConsentGranted
+    }
+
+    /// The change that turns `original` into this, if there is one.
+    func change(from original: ContactDetail?) -> ProfileChange.ContactChange? {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return original == nil ? nil : .remove }
+        let valueChanged = trimmed != original?.value
+        if !valueChanged && visibility == (original?.visibility ?? .privateOnly) && useForSignIn == (original?.useForSignIn ?? false)
+            && consent == (original?.consent == .contactConsentGranted) { return nil }
+        // Turning sign-in on or off is only sent for a contact that is already saved (a new value always starts switched off).
+        return .set(value: trimmed, visibility: visibility, useForSignIn: valueChanged ? nil : useForSignIn, consent: consent)
+    }
+}
+
+@MainActor
+final class EditProfileModel: ObservableObject {
+    enum Avatar: Equatable {
+        case unchanged
+        case removed
+        case picked(MediaItem)
+    }
+
+    @Published private(set) var original: ProfileDetail?
+    @Published private(set) var loadFailed = false
+    @Published var realName = ""
+    @Published var username = ""
+    @Published var bio = ""
+    @Published var visibility: VisibilityChoice = .serverPublic
+    @Published var approvesFollowers = false
+    @Published var friendsTagFreely = false
+    @Published var avatar: Avatar = .unchanged
+    @Published var email = ContactFields(nil)
+    @Published var phone = ContactFields(nil)
+    @Published private(set) var saving = false
+    @Published var error: String?
+    @Published var notice: String?
+    let account: RellmAccount
+    private let session: NativeSession
+
+    init(session: NativeSession, account: RellmAccount) {
+        self.session = session
+        self.account = account
+    }
+
+    private var data: RellmDataSource? { session.dataSource(host: account.host, account: account.id) }
+
+    func load() async {
+        guard let data else { return }
+        do {
+            let loaded = try await data.ownProfile()
+            apply(loaded)
+        } catch {
+            loadFailed = original == nil
+        }
+    }
+
+    private func apply(_ profile: ProfileDetail) {
+        original = profile
+        loadFailed = false
+        realName = profile.realName
+        username = profile.username
+        bio = profile.raw.bio
+        visibility = profile.visibility ?? .serverPublic
+        approvesFollowers = profile.approvesFollowers
+        friendsTagFreely = profile.friendTagModeration == .unmoderated
+        avatar = .unchanged
+        email = ContactFields(profile.email)
+        phone = ContactFields(profile.phone)
+    }
+
+    /// What differs from what was loaded.
+    var change: ProfileChange {
+        var change = ProfileChange()
+        guard let original else { return change }
+        if realName != original.realName { change.realName = realName }
+        if username != original.username { change.username = username }
+        if bio != original.raw.bio { change.bio = bio }
+        if visibility != original.visibility { change.visibility = visibility }
+        if approvesFollowers != original.approvesFollowers { change.approvesFollowers = approvesFollowers }
+        if friendsTagFreely != (original.friendTagModeration == .unmoderated) { change.friendTagModeration = friendsTagFreely ? .unmoderated : .pending }
+        switch avatar {
+        case .unchanged: break
+        case .removed: if original.avatarMediaId != nil { change.avatarMediaId = .some(nil) }
+        case .picked(let item): if item.mediaId != original.avatarMediaId { change.avatarMediaId = .some(item.mediaId) }
+        }
+        change.email = email.change(from: original.email)
+        change.phone = phone.change(from: original.phone)
+        return change
+    }
+
+    var hasChanges: Bool { change != ProfileChange() }
+
+    func save() async -> Bool {
+        guard let data, hasChanges else { return true }
+        saving = true
+        error = nil
+        defer { saving = false }
+        do {
+            let saved = try await data.updateProfile(change)
+            apply(saved)
+            await session.reload()
+            _ = await session.viewer(host: account.host, refresh: true)
+            return true
+        } catch {
+            self.error = WriteFailure.message(for: error)
+            return false
+        }
+    }
+
+    func startVerification(scheme: String, value: String) async {
+        guard let data else { return }
+        error = nil
+        notice = nil
+        do {
+            try await data.startVerification(of: scheme + value)
+            notice = "We sent a code to \(value)."
+        } catch {
+            self.error = WriteFailure.message(for: error)
+        }
+    }
+
+    func verify(scheme: String, value: String, code: String) async -> Bool {
+        guard let data else { return false }
+        error = nil
+        notice = nil
+        do {
+            try await data.verify(value: scheme + value, code: code)
+            await load()
+            return true
+        } catch {
+            self.error = WriteFailure.message(for: error)
+            return false
+        }
+    }
+}
+
+struct EditProfilePage: View {
+    let accountId: String
+    @EnvironmentObject private var session: NativeSession
+    @StateObject private var holder = Holder()
+
+    var body: some View {
+        if let account = session.rellmAccounts.first(where: { $0.id == accountId }) {
+            EditProfileForm(model: holder.model(session: session, account: account))
+        } else {
+            ContentUnavailableView("Sign in to edit your profile", systemImage: "person.crop.circle")
+        }
+    }
+
+    @MainActor
+    final class Holder: ObservableObject {
+        private var created: EditProfileModel?
+        func model(session: NativeSession, account: RellmAccount) -> EditProfileModel {
+            if let created { return created }
+            let model = EditProfileModel(session: session, account: account)
+            created = model
+            return model
+        }
+    }
+}
+
+private struct EditProfileForm: View {
+    @ObservedObject var model: EditProfileModel
+    @EnvironmentObject private var session: NativeSession
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.barInset) private var barInset
+    @State private var pickingAvatar = false
+    @State private var avatarSelection: [MediaItem] = []
+    @State private var changingPassword = false
+    @State private var confirmingDelete = false
+    @State private var emailCode = ""
+    @State private var phoneCode = ""
+    @State private var verifyingEmail = false
+    @State private var verifyingPhone = false
+
+    var body: some View {
+        Group {
+            if model.original == nil {
+                if model.loadFailed {
+                    ContentUnavailableView {
+                        Label("Couldn't load your profile", systemImage: "exclamationmark.triangle")
+                    } actions: {
+                        Button("Try Again") { Task { await model.load() } }
+                    }
+                } else {
+                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            } else {
+                form
+            }
+        }
+        .navigationTitle("Edit Profile")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Save") { Task { if await model.save() { dismiss() } } }
+                    .disabled(!model.hasChanges || model.saving)
+            }
+        }
+        .task { await model.load() }
+    }
+
+    private var form: some View {
+        Form {
+            Section("Picture") {
+                HStack(spacing: 14) {
+                    avatarView
+                    VStack(alignment: .leading, spacing: 8) {
+                        Button("Choose from My Media") { pickingAvatar = true }
+                        if model.avatar != .removed && (model.original?.avatarMediaId != nil || model.avatar != .unchanged) {
+                            Button("Remove", role: .destructive) { model.avatar = .removed }
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .font(.subheadline)
+                }
+            }
+            Section("About you") {
+                TextField("Name", text: $model.realName)
+                TextField("Username", text: $model.username)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                TextField("Bio", text: $model.bio, axis: .vertical).lineLimit(3...10)
+            }
+            Section {
+                Picker("Who can see your profile", selection: $model.visibility) {
+                    ForEach(VisibilityChoice.allCases.filter { $0 != .direct }) { Text($0.label).tag($0) }
+                }
+                Toggle("Approve people who follow me", isOn: $model.approvesFollowers)
+                Toggle("Friends can tag me without asking", isOn: $model.friendsTagFreely)
+            } footer: {
+                Text(model.visibility.summary)
+            }
+            contactSection(
+                title: "Email", scheme: "mailto:", fields: $model.email, saved: model.original?.email, code: $emailCode, verifying: $verifyingEmail,
+                keyboard: .emailAddress)
+            contactSection(
+                title: "Phone", scheme: "tel:", fields: $model.phone, saved: model.original?.phone, code: $phoneCode, verifying: $verifyingPhone,
+                keyboard: .phonePad)
+            if let notice = model.notice { Section { Label(notice, systemImage: "checkmark.circle").font(.footnote) } }
+            if let error = model.error { Section { ErrorLine(message: error) } }
+            Section("Security") {
+                Button { changingPassword = true } label: { Label("Change Password", systemImage: "key") }
+                NavigationLink { SessionsPage(account: model.account) } label: { Label("Signed-In Devices", systemImage: "iphone.and.arrow.forward") }
+            }
+            Section {
+                Button(role: .destructive) { confirmingDelete = true } label: { Label("Delete Account", systemImage: "trash") }
+            } footer: {
+                Text("Deleting your account removes your posts, events and media from \(model.account.host). This can't be undone.")
+            }
+        }
+        .contentMargins(.bottom, barInset, for: .scrollContent)
+        .sheet(isPresented: $pickingAvatar) {
+            MediaAttachSheet(account: model.account, selected: $avatarSelection, allowsMultiple: false)
+        }
+        .onChange(of: avatarSelection) { _, picked in
+            if let item = picked.first { model.avatar = .picked(item) }
+        }
+        .sheet(isPresented: $changingPassword) { PasswordSheet(account: model.account, hasPassword: model.original?.hasPassword ?? true) }
+        .confirmationDialog("Delete your account?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+            Button("Delete Account", role: .destructive) {
+                Task {
+                    guard let data = session.dataSource(host: model.account.host, account: model.account.id) else { return }
+                    do {
+                        try await data.deleteAccount(userId: model.account.userId)
+                        await session.accounts.remove(accountId: model.account.id)
+                        await session.reload()
+                        dismiss()
+                    } catch {
+                        model.error = WriteFailure.message(for: error)
+                    }
+                }
+            }
+        } message: {
+            Text("This can't be undone.")
+        }
+    }
+
+    @ViewBuilder
+    private var avatarView: some View {
+        switch model.avatar {
+        case .picked(let item):
+            MediaThumbnail(item: item).frame(width: 72, height: 72).clipShape(Circle())
+        case .removed:
+            AvatarView(url: nil, name: model.realName.isEmpty ? model.username : model.realName, size: 72)
+        case .unchanged:
+            AvatarView(url: model.original?.author.avatarURL, name: model.realName.isEmpty ? model.username : model.realName, size: 72)
+        }
+    }
+
+    @ViewBuilder
+    private func contactSection(
+        title: String, scheme: String, fields: Binding<ContactFields>, saved: ContactDetail?, code: Binding<String>, verifying: Binding<Bool>,
+        keyboard: UIKeyboardType
+    ) -> some View {
+        Section(title) {
+            TextField(title, text: fields.value)
+                .keyboardType(keyboard)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            if !fields.wrappedValue.value.isEmpty {
+                Picker("Who can see it", selection: fields.visibility) {
+                    ForEach(VisibilityChoice.allCases.filter { $0 != .direct }) { Text($0.label).tag($0) }
+                }
+                Toggle("OK to send me codes and notices here", isOn: fields.consent)
+                if let saved, saved.value == fields.wrappedValue.value.trimmingCharacters(in: .whitespacesAndNewlines) {
+                    if saved.verified {
+                        Label("Verified", systemImage: "checkmark.seal.fill").foregroundStyle(.green).font(.subheadline)
+                        Toggle("Use to sign in", isOn: fields.useForSignIn)
+                    } else {
+                        Button {
+                            verifying.wrappedValue = true
+                            Task { await model.startVerification(scheme: scheme, value: saved.value) }
+                        } label: {
+                            Label("Send verification code", systemImage: "paperplane")
+                        }
+                        // The server only sends to an address that has agreed (saved with the switch above on).
+                        .disabled(saved.consent != .contactConsentGranted)
+                        if saved.consent != .contactConsentGranted {
+                            Text("Turn on “OK to send me codes and notices here” and save first.").font(.footnote).foregroundStyle(.secondary)
+                        }
+                        if verifying.wrappedValue {
+                            TextField("Code", text: code).keyboardType(.numberPad)
+                            Button("Verify") {
+                                Task {
+                                    if await model.verify(scheme: scheme, value: saved.value, code: code.wrappedValue) {
+                                        code.wrappedValue = ""
+                                        verifying.wrappedValue = false
+                                    }
+                                }
+                            }
+                            .disabled(code.wrappedValue.trimmingCharacters(in: .whitespaces).isEmpty)
+                        }
+                    }
+                } else {
+                    Text("Save to verify it.").font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+}
+
+/// Sets a new password. An account that has one proves it with the current one; an account that doesn't confirms a code
+/// sent to a verified phone or email.
+private struct PasswordSheet: View {
+    let account: RellmAccount
+    let hasPassword: Bool
+    @EnvironmentObject private var session: NativeSession
+    @Environment(\.dismiss) private var dismiss
+    @State private var current = ""
+    @State private var new = ""
+    @State private var confirm = ""
+    @State private var code = ""
+    @State private var needsCode = false
+    @State private var busy = false
+    @State private var message: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    if hasPassword { SecureField("Current password", text: $current).textContentType(.password) }
+                    SecureField("New password", text: $new).textContentType(.newPassword)
+                    SecureField("New password again", text: $confirm).textContentType(.newPassword)
+                    if needsCode { TextField("Code we sent you", text: $code).keyboardType(.numberPad) }
+                } footer: {
+                    if needsCode {
+                        Text("To set a first password, enter the code we sent to your verified phone or email.")
+                    } else if !hasPassword {
+                        Text("This account has no password yet. We'll send a code to your verified phone or email to confirm it's you.")
+                    }
+                }
+                if let message { Section { ErrorLine(message: message) } }
+                Section {
+                    Text("Changing your password signs out your other devices.").font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("Change Password")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(needsCode ? "Confirm" : "Save") { Task { await save() } }
+                        .disabled(busy || new.count < 8 || new != confirm || (hasPassword && current.isEmpty) || (needsCode && code.isEmpty))
+                }
+            }
+        }
+    }
+
+    private func save() async {
+        guard let data = session.dataSource(host: account.host, account: account.id) else { return }
+        busy = true
+        message = nil
+        defer { busy = false }
+        do {
+            switch try await data.changePassword(userId: account.userId, current: hasPassword ? current : nil, new: new, code: needsCode ? code : nil) {
+            case .changed: dismiss()
+            case .needsCode: needsCode = true
+            case .codeCouldNotBeSent: message = "We couldn't send a code. Add and verify a phone or email on your profile first."
+            }
+        } catch {
+            message = WriteFailure.message(for: error)
+        }
+    }
+}
+
+// MARK: - Signed-in devices
+
+@MainActor
+final class SessionsModel: ObservableObject {
+    @Published private(set) var items: [SessionItem] = []
+    @Published private(set) var loading = false
+    @Published var error: String?
+    private let session: NativeSession
+    let account: RellmAccount
+
+    init(session: NativeSession, account: RellmAccount) {
+        self.session = session
+        self.account = account
+    }
+
+    private var data: RellmDataSource? { session.dataSource(host: account.host, account: account.id) }
+
+    func load() async {
+        guard let data else { return }
+        loading = true
+        defer { loading = false }
+        do {
+            items = try await data.sessions()
+            error = nil
+        } catch {
+            self.error = WriteFailure.message(for: error)
+        }
+    }
+
+    private func run(_ work: (RellmDataSource) async throws -> Void) async {
+        guard let data else { return }
+        do {
+            try await work(data)
+            await load()
+        } catch {
+            self.error = WriteFailure.message(for: error)
+        }
+    }
+
+    func rename(_ item: SessionItem, to name: String) async { await run { try await $0.renameSession(id: item.isThisDevice ? nil : item.id, to: name) } }
+    func signOut(_ item: SessionItem) async { await run { try await $0.signOutSession(id: item.id) } }
+    func signOutOthers() async { await run { try await $0.signOutOtherSessions() } }
+}
+
+struct SessionsPage: View {
+    let account: RellmAccount
+    @EnvironmentObject private var session: NativeSession
+    @StateObject private var holder = Holder()
+    @State private var renaming: SessionItem?
+    @State private var newName = ""
+
+    var body: some View {
+        let model = holder.model(session: session, account: account)
+        List {
+            if let error = model.error { ErrorLine(message: error) }
+            ForEach(model.items) { item in
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(item.deviceName.isEmpty ? "Unnamed device" : item.deviceName).font(.headline)
+                        if item.isThisDevice { Text("This device").font(.caption).padding(.horizontal, 6).padding(.vertical, 2).background(.green.opacity(0.2), in: Capsule()) }
+                        if item.thirdParty { Text("Another app").font(.caption).foregroundStyle(.secondary) }
+                    }
+                    if let active = item.lastActiveAt {
+                        Text("Last active \(active.formatted(.relative(presentation: .named)))").font(.caption).foregroundStyle(.secondary)
+                    }
+                    HStack {
+                        Button("Rename") {
+                            newName = item.deviceName
+                            renaming = item
+                        }
+                        if !item.isThisDevice {
+                            Button("Sign Out", role: .destructive) { Task { await model.signOut(item) } }
+                        }
+                    }
+                    .font(.subheadline)
+                    .buttonStyle(.bordered)
+                }
+            }
+            if model.items.contains(where: { !$0.isThisDevice }) {
+                Button("Sign Out Everywhere Else", role: .destructive) { Task { await model.signOutOthers() } }
+            }
+            if model.loading && model.items.isEmpty { ProgressView().frame(maxWidth: .infinity) }
+        }
+        .navigationTitle("Signed-In Devices")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await model.load() }
+        .refreshable { await model.load() }
+        .alert("Rename device", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("Name", text: $newName)
+            Button("Save") {
+                if let item = renaming { Task { await model.rename(item, to: newName) } }
+                renaming = nil
+            }
+            Button("Cancel", role: .cancel) { renaming = nil }
+        }
+    }
+
+    @MainActor
+    final class Holder: ObservableObject {
+        private var created: SessionsModel?
+        func model(session: NativeSession, account: RellmAccount) -> SessionsModel {
+            if let created { return created }
+            let model = SessionsModel(session: session, account: account)
+            created = model
+            return model
+        }
+    }
+}

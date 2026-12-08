@@ -1,0 +1,481 @@
+import SwiftUI
+
+/// The reader's messages and tag approvals, for every account they have signed in. Asked for again every half minute
+/// while the app is in use, when the page opens, and after anything the reader does here. (The web app holds a stream
+/// open instead; the same `GetInbox` snapshot is what the stream starts with.)
+@MainActor
+final class InboxModel: ObservableObject {
+    @Published private(set) var snapshots: [String: InboxSnapshot] = [:]
+    @Published private(set) var failed: Set<String> = []
+    @Published private(set) var loading = false
+    @Published private(set) var hasLoaded = false
+    /// The app is in front of the reader: only then is the inbox asked for on a timer.
+    var isActive = true
+    private weak var session: NativeSession?
+    private var poller: Task<Void, Never>?
+    private static let interval: Duration = .seconds(30)
+    /// Which refresh is the latest, and how many local changes (read marks, resolved tags) each account has had: an answer
+    /// that was asked for before either moved on is out of date and is dropped, so a slow poll can't bring back what the
+    /// reader just read or resolved.
+    private var generation = 0
+    private var localChanges: [String: Int] = [:]
+
+    func attach(_ session: NativeSession) { self.session = session }
+
+    func startPolling() {
+        poller?.cancel()
+        poller = Task { [weak self] in
+            while !Task.isCancelled {
+                if self?.isActive == true { await self?.refresh() }
+                try? await Task.sleep(for: Self.interval)
+            }
+        }
+    }
+
+    func stopPolling() {
+        poller?.cancel()
+        poller = nil
+    }
+
+    var unreadMessages: Int { snapshots.values.reduce(0) { $0 + $1.unreadMessages } }
+    var pendingTags: Int { snapshots.values.reduce(0) { $0 + $1.pendingTags } }
+    var badge: Int { unreadMessages + pendingTags }
+
+    func refresh() async {
+        guard let session else { return }
+        let accounts = session.rellmAccounts
+        snapshots = snapshots.filter { id, _ in accounts.contains { $0.id == id } }
+        failed = failed.filter { id in accounts.contains { $0.id == id } }
+        guard !accounts.isEmpty else {
+            hasLoaded = true
+            return
+        }
+        generation += 1
+        let mine = generation
+        let changesAtStart = localChanges
+        loading = true
+        defer {
+            if mine == generation { loading = false }
+            hasLoaded = true
+        }
+        await withTaskGroup(of: (String, InboxSnapshot?).self) { group in
+            for account in accounts {
+                group.addTask {
+                    guard let data = await session.dataSource(host: account.host, account: account.id) else { return (account.id, nil) }
+                    return (account.id, try? await data.inbox())
+                }
+            }
+            for await (id, snapshot) in group {
+                // An account removed while this was in flight stays removed.
+                guard session.rellmAccounts.contains(where: { $0.id == id }) else { continue }
+                guard mine == generation, localChanges[id, default: 0] == changesAtStart[id, default: 0] else { continue }
+                if let snapshot {
+                    snapshots[id] = snapshot
+                    failed.remove(id)
+                } else {
+                    failed.insert(id)
+                }
+            }
+        }
+    }
+
+    /// Shows messages as read (or unread) at once; the server is told by the caller.
+    func mark(_ ids: Set<String>, unread: Bool, accountId: String) {
+        guard var snapshot = snapshots[accountId] else { return }
+        localChanges[accountId, default: 0] += 1
+        snapshot.threads = snapshot.threads.map { thread in
+            var thread = thread
+            thread.messages = thread.messages.map { message in
+                var message = message
+                if ids.contains(message.id) { message.read = !unread }
+                return message
+            }
+            return thread
+        }
+        snapshots[accountId] = snapshot
+    }
+
+    func removeTag(_ tag: TagItem, accountId: String) {
+        guard var snapshot = snapshots[accountId] else { return }
+        localChanges[accountId, default: 0] += 1
+        snapshot.tags.removeAll { $0.id == tag.id }
+        snapshots[accountId] = snapshot
+    }
+}
+
+private enum MessagesTab: String, CaseIterable, Identifiable {
+    case messages = "Messages", tags = "Tags"
+    var id: String { rawValue }
+}
+
+/// The Messages page: conversations, and tags waiting for approval.
+struct MessagesPage: View {
+    @EnvironmentObject private var session: NativeSession
+    @Environment(\.barInset) private var barInset
+    @Environment(\.appTheme) private var theme
+    @State private var tab: MessagesTab = .messages
+
+    var body: some View {
+        let inbox = session.inbox
+        MessagesContent(inbox: inbox, tab: $tab)
+            .contentMargins(.bottom, barInset, for: .scrollContent)
+            .contentMargins(.bottom, barInset, for: .scrollIndicators)
+            .navigationTitle("Messages")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { session.composer = .message(host: nil, to: []) } label: { Image(systemName: "square.and.pencil") }
+                        .accessibilityLabel("New message")
+                        .disabled(session.rellmAccounts.isEmpty)
+                }
+            }
+            .task { await inbox.refresh() }
+    }
+}
+
+private struct MessagesContent: View {
+    @ObservedObject var inbox: InboxModel
+    @Binding var tab: MessagesTab
+    @EnvironmentObject private var session: NativeSession
+    @Environment(\.appTheme) private var theme
+
+    var body: some View {
+        let accounts = session.rellmAccounts
+        if accounts.isEmpty {
+            ContentUnavailableView {
+                Label("Sign in to see your messages", systemImage: "envelope")
+            } actions: {
+                Button("Open Accounts") { withAnimation(.smooth) { session.accountsOpen = true } }
+            }
+        } else {
+            List {
+                Section {
+                    Picker("Show", selection: $tab) {
+                        Text(inbox.unreadMessages > 0 ? "Messages (\(inbox.unreadMessages))" : "Messages").tag(MessagesTab.messages)
+                        Text(inbox.pendingTags > 0 ? "Tags (\(inbox.pendingTags))" : "Tags").tag(MessagesTab.tags)
+                    }
+                    .pickerStyle(.segmented)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
+                }
+                ForEach(accounts) { account in
+                    Section(accounts.count > 1 ? "\(account.shownName) · \(account.host)" : "") {
+                        if inbox.failed.contains(account.id) && inbox.snapshots[account.id] == nil {
+                            Label("Couldn't load. Pull down to try again.", systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.red)
+                        } else if let snapshot = inbox.snapshots[account.id] {
+                            switch tab {
+                            case .messages: messages(snapshot, account: account)
+                            case .tags: tags(snapshot, account: account)
+                            }
+                        } else {
+                            ProgressView().frame(maxWidth: .infinity)
+                        }
+                    }
+                }
+            }
+            .listStyle(.insetGrouped)
+            .refreshable { await inbox.refresh() }
+        }
+    }
+
+    @ViewBuilder
+    private func messages(_ snapshot: InboxSnapshot, account: RellmAccount) -> some View {
+        if snapshot.threads.isEmpty {
+            Text("No messages yet").foregroundStyle(.secondary)
+        } else {
+            ForEach(snapshot.threads) { thread in
+                NavigationLink {
+                    MessageThreadPage(account: account, thread: thread)
+                } label: {
+                    ThreadRow(thread: thread, viewerId: account.userId)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func tags(_ snapshot: InboxSnapshot, account: RellmAccount) -> some View {
+        FriendTagSetting(account: account, current: snapshot.friendTagModeration)
+        if snapshot.tags.isEmpty {
+            Text("No tags").foregroundStyle(.secondary)
+        } else {
+            ForEach(snapshot.tags) { tag in TagRow(tag: tag, account: account) }
+        }
+    }
+}
+
+private struct ThreadRow: View {
+    let thread: MessageThread
+    let viewerId: String
+
+    var body: some View {
+        let others = thread.others(excluding: viewerId)
+        HStack(spacing: 12) {
+            AvatarView(url: others.first?.avatarURL, name: others.first?.name ?? "?", size: 42)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack {
+                    Text(others.map(\.name).joined(separator: ", ")).font(.headline).lineLimit(1)
+                    Spacer()
+                    if let latest = thread.latest { Text(latest.createdAt, style: .relative).font(.caption).foregroundStyle(.secondary) }
+                }
+                if let subject = thread.subject { Text(subject).font(.subheadline.weight(.semibold)).lineLimit(1) }
+                if let latest = thread.latest {
+                    Text(latest.rawBody).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                }
+            }
+            if thread.unreadCount > 0 {
+                Text("\(thread.unreadCount)")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 7).padding(.vertical, 3)
+                    .background(Color.accentColor, in: Capsule())
+                    .accessibilityLabel("\(thread.unreadCount) unread")
+            }
+        }
+    }
+}
+
+/// A conversation: its messages, newest at the bottom, and a box to reply.
+struct MessageThreadPage: View {
+    let account: RellmAccount
+    let thread: MessageThread
+    @EnvironmentObject private var session: NativeSession
+    @StateObject private var holder = Holder()
+    @State private var reply = ""
+    @State private var sending = false
+    @State private var error: String?
+
+    var body: some View {
+        let model = holder.model(session: session, account: account, thread: thread)
+        VStack(spacing: 0) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 10) {
+                        if model.loading && model.messages.isEmpty { ProgressView().frame(maxWidth: .infinity) }
+                        ForEach(model.messages) { message in
+                            MessageBubble(message: message, mine: message.sender?.id == account.userId).id(message.id)
+                        }
+                    }
+                    .padding(12)
+                }
+                .onChange(of: model.messages.count) { _, _ in
+                    if let last = model.messages.last { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } }
+                }
+            }
+            Divider()
+            HStack(alignment: .bottom, spacing: 8) {
+                TextField("Message", text: $reply, axis: .vertical)
+                    .lineLimit(1...5)
+                    .textFieldStyle(.roundedBorder)
+                Button {
+                    Task { await send(model) }
+                } label: {
+                    if sending { ProgressView() } else { Image(systemName: "paperplane.fill") }
+                }
+                .disabled(reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending)
+                .accessibilityLabel("Send")
+            }
+            .padding(10)
+            if let error { ErrorLine(message: error).padding(.horizontal, 12).padding(.bottom, 8) }
+        }
+        .navigationTitle(thread.others(excluding: account.userId).map(\.name).joined(separator: ", "))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { Task { await model.markLastUnread() } } label: { Image(systemName: "envelope.badge") }
+                    .accessibilityLabel("Mark as unread")
+            }
+        }
+        .task { await model.load() }
+    }
+
+    private func send(_ model: ThreadModel) async {
+        let others = thread.others(excluding: account.userId).map(\.id)
+        guard let data = session.dataSource(host: account.host, account: account.id), !others.isEmpty else { return }
+        sending = true
+        error = nil
+        defer { sending = false }
+        do {
+            try await data.sendMessage(to: others, subject: nil, body: reply)
+            reply = ""
+            await model.load(force: true)
+            await session.inbox.refresh()
+        } catch {
+            self.error = WriteFailure.message(for: error)
+        }
+    }
+
+    @MainActor
+    final class ThreadModel: ObservableObject {
+        @Published private(set) var messages: [MessageItem]
+        @Published private(set) var loading = false
+        private let session: NativeSession
+        private let account: RellmAccount
+        private let groupId: String
+        private var started = false
+
+        init(session: NativeSession, account: RellmAccount, thread: MessageThread) {
+            self.session = session
+            self.account = account
+            self.groupId = thread.id
+            messages = thread.messages
+        }
+
+        func load(force: Bool = false) async {
+            if started && !force { return }
+            started = true
+            guard let data = session.dataSource(host: account.host, account: account.id) else { return }
+            loading = true
+            defer { loading = false }
+            if let loaded = try? await data.messages(groupId: groupId), !loaded.isEmpty { messages = loaded }
+            await markRead()
+        }
+
+        /// Opening a conversation reads what is in it.
+        private func markRead() async {
+            let unread = Set(messages.filter { !$0.read && $0.sender?.id != account.userId }.map(\.id))
+            guard !unread.isEmpty, let data = session.dataSource(host: account.host, account: account.id) else { return }
+            if (try? await data.markMessages(Array(unread), unread: false)) != nil {
+                session.inbox.mark(unread, unread: false, accountId: account.id)
+                messages = messages.map { message in
+                    var message = message
+                    if unread.contains(message.id) { message.read = true }
+                    return message
+                }
+            }
+        }
+
+        func markLastUnread() async {
+            guard let last = messages.last(where: { $0.sender?.id != account.userId }),
+                let data = session.dataSource(host: account.host, account: account.id)
+            else { return }
+            if (try? await data.markMessages([last.id], unread: true)) != nil {
+                session.inbox.mark([last.id], unread: true, accountId: account.id)
+            }
+        }
+    }
+
+    @MainActor
+    final class Holder: ObservableObject {
+        private var created: ThreadModel?
+        func model(session: NativeSession, account: RellmAccount, thread: MessageThread) -> ThreadModel {
+            if let created { return created }
+            let model = ThreadModel(session: session, account: account, thread: thread)
+            created = model
+            return model
+        }
+    }
+}
+
+private struct MessageBubble: View {
+    let message: MessageItem
+    let mine: Bool
+    @Environment(\.appTheme) private var theme
+
+    var body: some View {
+        HStack {
+            if mine { Spacer(minLength: 40) }
+            VStack(alignment: mine ? .trailing : .leading, spacing: 3) {
+                if !mine, let sender = message.sender { Text(sender.name).font(.caption.weight(.semibold)).foregroundStyle(.secondary) }
+                VStack(alignment: .leading, spacing: 4) {
+                    if let subject = message.subject { Text(subject).font(.subheadline.weight(.semibold)) }
+                    RichBlocksView(blocks: message.body)
+                }
+                .padding(10)
+                .background(mine ? theme.accent.opacity(0.18) : Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
+                Text(message.createdAt, format: .dateTime.month(.abbreviated).day().hour().minute()).font(.caption2).foregroundStyle(.secondary)
+            }
+            if !mine { Spacer(minLength: 40) }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A person tagged someone (maybe the reader) in a post: the reader approves or turns it away.
+private struct TagRow: View {
+    let tag: TagItem
+    let account: RellmAccount
+    @EnvironmentObject private var session: NativeSession
+    @Environment(\.openRoute) private var openRoute
+    @State private var busy = false
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let by = tag.taggedBy {
+                Text("\(by.name) tagged \(tag.taggedUser.id == account.userId ? "you" : tag.taggedUser.name)").font(.subheadline.weight(.semibold))
+            }
+            if let post = tag.post {
+                VStack(alignment: .leading, spacing: 4) {
+                    if let title = post.title { Text(title).font(.headline) }
+                    if !post.content.isEmpty { RichBlocksView(blocks: post.content).lineLimit(4) }
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { openRoute(.post(host: account.host, id: tag.postId)) }
+            } else {
+                Button("View post") { openRoute(.post(host: account.host, id: tag.postId)) }.font(.subheadline)
+            }
+            if tag.isPending && tag.taggedUser.id == account.userId {
+                HStack {
+                    Button { Task { await answer(true) } } label: { Label("Approve", systemImage: "checkmark") }.buttonStyle(.borderedProminent)
+                    Button(role: .destructive) { Task { await answer(false) } } label: { Label("Reject", systemImage: "xmark") }.buttonStyle(.bordered)
+                    if busy { ProgressView() }
+                }
+                .font(.subheadline)
+            } else {
+                Text(tag.moderation.label).font(.caption).foregroundStyle(.secondary)
+            }
+            if let error { ErrorLine(message: error) }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func answer(_ approve: Bool) async {
+        guard let data = session.dataSource(host: account.host, account: account.id) else { return }
+        busy = true
+        error = nil
+        defer { busy = false }
+        do {
+            try await data.answerTag(tag, approve: approve)
+            session.inbox.removeTag(tag, accountId: account.id)
+            await session.inbox.refresh()
+        } catch {
+            self.error = WriteFailure.message(for: error)
+        }
+    }
+}
+
+/// Whether friends (people the reader follows and who follow back) can tag them without asking.
+private struct FriendTagSetting: View {
+    let account: RellmAccount
+    let current: Rellm_Moderation
+    @EnvironmentObject private var session: NativeSession
+    @State private var allowsFriends = false
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle("Let friends tag me without asking", isOn: $allowsFriends)
+                .onChange(of: allowsFriends) { _, on in
+                    guard on != (current == .unmoderated) else { return }
+                    Task { await save(on) }
+                }
+            if let error { ErrorLine(message: error) }
+        }
+        .onAppear { allowsFriends = current == .unmoderated }
+    }
+
+    private func save(_ allows: Bool) async {
+        guard let data = session.dataSource(host: account.host, account: account.id) else { return }
+        var change = ProfileChange()
+        change.friendTagModeration = allows ? .unmoderated : .pending
+        error = nil
+        do {
+            _ = try await data.updateProfile(change)
+            await session.inbox.refresh()
+        } catch {
+            self.error = WriteFailure.message(for: error)
+            allowsFriends = !allows
+        }
+    }
+}

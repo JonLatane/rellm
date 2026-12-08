@@ -1,0 +1,184 @@
+import Foundation
+import SwiftProtobuf
+
+// Messages, tags and stars: the rest of what the web app's panels cover.
+
+// MARK: - Messages
+
+struct MessageItem: Identifiable, Equatable, Sendable {
+    var id: String
+    var sender: FeedAuthor?
+    /// The conversation: the same people, in any order, always share one.
+    var groupId: String
+    var members: [FeedAuthor]
+    var subject: String?
+    var body: [RichBlock]
+    var rawBody: String
+    var createdAt: Date
+    var read: Bool
+}
+
+/// One conversation: its messages oldest first.
+struct MessageThread: Identifiable, Equatable, Sendable {
+    var id: String
+    var members: [FeedAuthor]
+    var messages: [MessageItem]
+
+    var latest: MessageItem? { messages.last }
+    var unreadCount: Int { messages.filter { !$0.read }.count }
+    var subject: String? { messages.reversed().compactMap(\.subject).first { !$0.isEmpty } }
+
+    /// The other people (everyone but the viewer).
+    func others(excluding viewerId: String?) -> [FeedAuthor] {
+        let rest = members.filter { $0.id != viewerId }
+        return rest.isEmpty ? members : rest
+    }
+
+    /// Conversations, the one with the newest message first.
+    static func group(_ messages: [MessageItem]) -> [MessageThread] {
+        let grouped = Dictionary(grouping: messages, by: \.groupId)
+        return grouped.map { id, items in
+            let sorted = items.sorted { $0.createdAt < $1.createdAt }
+            let members = items.first { !$0.members.isEmpty }?.members ?? sorted.compactMap(\.sender)
+            return MessageThread(id: id, members: members, messages: sorted)
+        }
+        .sorted { ($0.latest?.createdAt ?? .distantPast) > ($1.latest?.createdAt ?? .distantPast) }
+    }
+}
+
+/// Someone tagged in a post, waiting on (or having given) their answer.
+struct TagItem: Identifiable, Equatable, Sendable {
+    var postId: String
+    var taggedUser: FeedAuthor
+    var taggedBy: FeedAuthor?
+    var moderation: Rellm_Moderation
+    var post: FeedPost?
+    var createdAt: Date
+    var id: String { postId + "/" + taggedUser.id }
+    var isPending: Bool { moderation == .pending }
+}
+
+struct InboxSnapshot: Equatable, Sendable {
+    var threads: [MessageThread]
+    var tags: [TagItem]
+    var friendTagModeration: Rellm_Moderation
+
+    var unreadMessages: Int { threads.reduce(0) { $0 + $1.unreadCount } }
+    var pendingTags: Int { tags.filter(\.isPending).count }
+}
+
+extension RellmAdapter {
+    func message(_ message: Rellm_Message) -> MessageItem {
+        let body = message.bodyText
+        return MessageItem(
+            id: message.id, sender: message.hasSender ? author(message.sender) : nil,
+            groupId: message.hasMessagingGroup ? message.messagingGroup.id : message.id,
+            members: message.hasMessagingGroup ? message.messagingGroup.members.map(author) : [],
+            subject: message.hasSubject && !message.subject.isEmpty ? message.subject : nil,
+            body: MarkdownParser(base: endpoint.origin).parse(body).map { $0.resolvingLocalHost(endpoint.host) },
+            rawBody: body, createdAt: message.createdAt.date, read: message.hasCurrentUserRead)
+    }
+
+    func tagItem(_ tag: Rellm_Tag) -> TagItem {
+        TagItem(
+            postId: tag.postID, taggedUser: author(tag.taggedUser), taggedBy: tag.hasTaggedBy ? author(tag.taggedBy) : nil,
+            moderation: tag.moderation, post: tag.hasPost ? post(tag.post) : nil, createdAt: tag.createdAt.date)
+    }
+}
+
+extension RellmDataSource {
+    /// Messages and tag approvals in one read (the `GetInbox` snapshot). The web app keeps this live with a stream; the app
+    /// asks again when the page appears, on pull-to-refresh and while it is open.
+    func inbox() async throws -> InboxSnapshot {
+        let response: Rellm_Inbox = try await call("GetInbox", Rellm_GetInboxRequest())
+        let adapter = await adapter()
+        return InboxSnapshot(
+            threads: MessageThread.group(response.messages.map(adapter.message)), tags: response.tags.map(adapter.tagItem),
+            friendTagModeration: response.friendTagModeration)
+    }
+
+    /// One conversation's messages (the inbox holds the latest of each).
+    func messages(groupId: String) async throws -> [MessageItem] {
+        var request = Rellm_GetMessagesRequest()
+        request.listingType = .personalMessages
+        request.messageGroupID = groupId
+        let response: Rellm_GetMessagesResponse = try await call("GetMessages", request)
+        let adapter = await adapter()
+        return response.messages.map(adapter.message).sorted { $0.createdAt < $1.createdAt }
+    }
+
+    func searchMessages(_ text: String) async throws -> [MessageThread] {
+        var request = Rellm_GetMessagesRequest()
+        request.listingType = .personalMessagesTextSearch
+        request.searchText = text
+        let response: Rellm_GetMessagesResponse = try await call("GetMessages", request)
+        let adapter = await adapter()
+        return MessageThread.group(response.messages.map(adapter.message))
+    }
+
+    @discardableResult
+    func sendMessage(to userIds: [String], subject: String?, body: String) async throws -> MessageItem {
+        var request = Rellm_SendMessageRequest()
+        request.toUserIds = userIds
+        if let subject, !subject.trimmingCharacters(in: .whitespaces).isEmpty { request.subject = subject }
+        request.bodyText = body
+        let response: Rellm_Message = try await call("SendMessage", request)
+        return await adapter().message(response)
+    }
+
+    func markMessages(_ ids: [String], unread: Bool) async throws {
+        var request = Rellm_MarkMessagesReadRequest()
+        request.messageIds = ids
+        request.unread = unread
+        let _: Rellm_MarkMessagesReadResponse = try await call("MarkMessagesRead", request)
+    }
+
+    /// Answers a tag: the tagged person approves or rejects (`approved`/`rejected`).
+    func answerTag(_ tag: TagItem, approve: Bool) async throws {
+        var proto = Rellm_Tag()
+        proto.postID = tag.postId
+        proto.taggedUser.userID = tag.taggedUser.id
+        proto.moderation = approve ? .approved : .rejected
+        let _: Rellm_Tag = try await call("UpdateTag", proto)
+    }
+}
+
+// MARK: - Stars
+
+/// The posts the reader has starred, newest first. The server only counts stars (anyone can star, signed in or not), so
+/// who starred what lives on the device -- as in the web app's browser storage.
+struct StarredPosts: Codable, Equatable, Sendable {
+    struct Entry: Codable, Equatable, Hashable, Sendable {
+        var host: String
+        var postId: String
+        var starredAt: Date
+    }
+
+    private(set) var entries: [Entry] = []
+
+    func isStarred(host: String, postId: String) -> Bool {
+        entries.contains { $0.host == host && $0.postId == postId }
+    }
+
+    /// Toggles a post; returns whether it is starred afterwards.
+    @discardableResult
+    mutating func toggle(host: String, postId: String, now: Date = Date()) -> Bool {
+        if let index = entries.firstIndex(where: { $0.host == host && $0.postId == postId }) {
+            entries.remove(at: index)
+            return false
+        }
+        entries.insert(Entry(host: host, postId: postId, starredAt: now), at: 0)
+        return true
+    }
+
+    mutating func remove(host: String, postId: String) {
+        entries.removeAll { $0.host == host && $0.postId == postId }
+    }
+
+    var hosts: [String] {
+        var seen = Set<String>()
+        return entries.map(\.host).filter { seen.insert($0).inserted }
+    }
+
+    func entries(on host: String) -> [Entry] { entries.filter { $0.host == host } }
+}

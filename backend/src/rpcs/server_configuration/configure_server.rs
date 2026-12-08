@@ -353,6 +353,19 @@ pub fn configure_server(
         );
     }
 
+    // `market_settings.apple_config` left unset by the client (older ones don't know it) keeps what is stored; set, it
+    // replaces it (nothing in it is secret, so there is nothing to merge field by field).
+    if request.market_settings.as_ref().is_some_and(|m| m.apple_config.is_none()) {
+        let existing_apple_config = get_server_configuration_model(conn)
+            .ok()
+            .and_then(|c| c.market_settings)
+            .and_then(|m| serde_json::from_value::<protos::MarketSettings>(m).ok())
+            .and_then(|m| m.apple_config);
+        if let (Some(existing), Some(market)) = (existing_apple_config, new_config.market_settings.as_mut()) {
+            market["apple_config"] = serde_json::to_value(existing).unwrap();
+        }
+    }
+
     // `media_settings.server_media_usage_bytes`/`server_media_usage_calculated_at`/
     // `server_object_storage_usage_bytes`/`server_object_storage_usage_calculated_at` are
     // read-only -- populated only by the `calculate_server_media_usage`/
@@ -468,8 +481,23 @@ pub fn configure_server(
     // blanking or replacing them. They're read inside the transaction, from the active row locked
     // `FOR UPDATE`, so a `ConfigureCustomCSS` racing this save is either fully before it (and carried
     // forward) or waits for it -- never lost.
+    // The App Store Connect API key lives in its own table (`server_configurations` is at the column limit). It is saved
+    // inside the same transaction, so a bad key refuses the whole save -- and a save that fails afterwards leaves the stored
+    // key as it was; an unset message leaves it alone.
+    let mut connect_refusal: Option<Status> = None;
     let result =
         conn.transaction::<models::ServerConfiguration, diesel::result::Error, _>(|conn| {
+            if let Some(connect) = request.app_store_connect_config.as_ref() {
+                if let Err(refusal) = crate::logic::app_store_connect::save_connect_credentials(
+                    &connect.connect_issuer_id,
+                    &connect.connect_key_id,
+                    &connect.connect_private_key,
+                    conn,
+                ) {
+                    connect_refusal = Some(refusal);
+                    return Err(diesel::result::Error::RollbackTransaction);
+                }
+            }
             let (carried_css_configuration, carried_css, carried_search_settings) =
                 server_configurations
                     .filter(active.eq(true))
@@ -501,8 +529,11 @@ pub fn configure_server(
             // query model when turned on, free its memory when turned off.
             crate::logic::embeddings::apply_semantic_search_setting(conn);
             log::info!("ConfigureServer: configuration updated");
-            Ok(configuration.to_proto())
+            let mut proto = configuration.to_proto();
+            proto.app_store_connect_config = crate::logic::app_store_connect::connect_config_proto(conn);
+            Ok(proto)
         }
+        Err(_) if connect_refusal.is_some() => Err(connect_refusal.take().unwrap()),
         Err(e) => {
             log::error!("ConfigureServer failed. Error: {:?}", crate::logic::log_redaction::safe_error(&e));
             Err(Status::new(Code::Internal, "error_updating"))

@@ -23,6 +23,13 @@ fn main() {
         .type_attribute("SubdomainSettings", "#[serde(default)]")
         .type_attribute("SubdomainPurchaseDetails", "#[serde(default)]")
         .type_attribute("CustomCSSConfiguration", "#[serde(default)]")
+        // Stored before the App Store existed: `market_settings` (`{"enabled":..,"stripe_configured":..}`) and
+        // `market_payments.method` (card fields only) must still deserialize -- a failure would read as "Market is
+        // closed" / "no card on file".
+        .type_attribute("MarketSettings", "#[serde(default)]")
+        .type_attribute("AppleConfig", "#[serde(default)]")
+        .type_attribute("MarketPaymentMethod", "#[serde(default)]")
+        .type_attribute("MarketRefundMethod", "#[serde(default)]")
         // `users.phone`/`users.email` JSON stored before `use_for_sign_in` existed must still
         // deserialize (it defaults to `false`; the migration that added it turned it on for every
         // already-verified contact method).

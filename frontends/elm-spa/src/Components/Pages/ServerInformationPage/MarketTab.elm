@@ -46,10 +46,10 @@ at actual purchase time, not here).
 import Components.Pages.ServerInformationPage.Common as Common
 import Effect exposing (Effect)
 import Grpc
-import Html exposing (Html, button, div, h3, input, span, text)
-import Html.Attributes exposing (class, disabled, placeholder, type_, value)
+import Html exposing (Html, button, div, h3, input, span, text, textarea)
+import Html.Attributes exposing (class, disabled, placeholder, rows, type_, value)
 import Html.Events exposing (onClick, onInput)
-import Proto.Rellm exposing (MarketSettings, ServerConfiguration, StripeConfig, defaultMarketSettings, defaultStripeConfig)
+import Proto.Rellm exposing (AppStoreConnectConfig, AppleConfig, MarketSettings, ServerConfiguration, StripeConfig, defaultAppStoreConnectConfig, defaultAppleConfig, defaultMarketSettings, defaultStripeConfig)
 import Proto.Rellm.Rellm as Rellm
 import Shared
 import Shared.AccountsPanel as AccountsPanel
@@ -65,6 +65,7 @@ import Task
 type alias Model =
     { stripeConfigEdit : Maybe StripeConfigEdit
     , marketSettingsEdit : Maybe MarketSettingsEdit
+    , appleConfigEdit : Maybe AppleConfigEdit
     , adminMarket : AdminMarketStatus
     }
 
@@ -95,6 +96,16 @@ type Msg
     | MarketCancelClicked
     | MarketSaveClicked
     | GotMarketSaveResult (Result Grpc.Error ( Maybe AccountsPanel.Msg, ServerConfiguration ))
+    | AppleEditClicked
+    | AppleEnabledToggled
+    | AppleBundleIdChanged String
+    | AppleAllowSandboxToggled
+    | ConnectIssuerIdChanged String
+    | ConnectKeyIdChanged String
+    | ConnectPrivateKeyChanged String
+    | AppleCancelClicked
+    | AppleSaveClicked
+    | GotAppleSaveResult (Result Grpc.Error ( Maybe AccountsPanel.Msg, ServerConfiguration ))
     | MarketTabActivated
     | GotAuthenticatedServerConfiguration (Result Grpc.Error ( Maybe AccountsPanel.Msg, ServerConfiguration ))
 
@@ -121,10 +132,32 @@ type alias MarketSettingsEdit =
     }
 
 
+{-| Live only while the App Store settings (`MarketSettings.appleConfig`) are being edited by an admin. Nothing in it is
+secret (see `AppleConfig`'s own proto doc), so it is seeded from what is stored like any other setting.
+-}
+type alias AppleConfigEdit =
+    { enabled : Bool
+    , bundleId : String
+    , allowSandbox : Bool
+
+    -- The App Store Connect API key (`AppStoreConnectConfig`, used to set App Store prices). The private key is write-only:
+    -- it starts blank, and blank on save keeps the stored one.
+    , connectIssuerId : String
+    , connectKeyId : String
+    , connectPrivateKey : String
+
+    -- What the form was opened with: a save changes only what the admin changed, so one saved from a stale form can't write
+    -- back another admin's newer choice of a field it never touched (sandbox purchases back on, say).
+    , opened : { enabled : Bool, bundleId : String, allowSandbox : Bool, connectIssuerId : String, connectKeyId : String }
+    , status : AccountsPanel.FormStatus
+    }
+
+
 init : Model
 init =
     { stripeConfigEdit = Nothing
     , marketSettingsEdit = Nothing
+    , appleConfigEdit = Nothing
     , adminMarket = AdminMarketNotFetched
     }
 
@@ -274,6 +307,87 @@ update shared targetHost msg model =
             , Effect.none
             )
 
+        AppleEditClicked ->
+            let
+                appleConfig : Maybe AppleConfig
+                appleConfig =
+                    adminMarketSettings model |> Maybe.andThen .appleConfig
+
+                connectConfig : Maybe AppStoreConnectConfig
+                connectConfig =
+                    adminConnectConfig model
+
+                opened : { enabled : Bool, bundleId : String, allowSandbox : Bool, connectIssuerId : String, connectKeyId : String }
+                opened =
+                    { enabled = appleConfig |> Maybe.map .appleEnabled |> Maybe.withDefault False
+                    , bundleId = appleConfig |> Maybe.map .appleBundleId |> Maybe.withDefault ""
+                    , allowSandbox = appleConfig |> Maybe.map .appleAllowSandbox |> Maybe.withDefault False
+                    , connectIssuerId = connectConfig |> Maybe.map .connectIssuerId |> Maybe.withDefault ""
+                    , connectKeyId = connectConfig |> Maybe.map .connectKeyId |> Maybe.withDefault ""
+                    }
+            in
+            ( { model
+                | appleConfigEdit =
+                    Just
+                        { enabled = opened.enabled
+                        , bundleId = opened.bundleId
+                        , allowSandbox = opened.allowSandbox
+                        , connectIssuerId = opened.connectIssuerId
+                        , connectKeyId = opened.connectKeyId
+                        , connectPrivateKey = ""
+                        , opened = opened
+                        , status = AccountsPanel.Idle
+                        }
+              }
+            , Effect.none
+            )
+
+        AppleEnabledToggled ->
+            ( { model | appleConfigEdit = model.appleConfigEdit |> Maybe.map (\edit -> { edit | enabled = not edit.enabled }) }, Effect.none )
+
+        AppleBundleIdChanged text ->
+            ( { model | appleConfigEdit = model.appleConfigEdit |> Maybe.map (\edit -> { edit | bundleId = text }) }, Effect.none )
+
+        AppleAllowSandboxToggled ->
+            ( { model | appleConfigEdit = model.appleConfigEdit |> Maybe.map (\edit -> { edit | allowSandbox = not edit.allowSandbox }) }, Effect.none )
+
+        ConnectIssuerIdChanged text ->
+            ( { model | appleConfigEdit = model.appleConfigEdit |> Maybe.map (\edit -> { edit | connectIssuerId = text }) }, Effect.none )
+
+        ConnectKeyIdChanged text ->
+            ( { model | appleConfigEdit = model.appleConfigEdit |> Maybe.map (\edit -> { edit | connectKeyId = text }) }, Effect.none )
+
+        ConnectPrivateKeyChanged text ->
+            ( { model | appleConfigEdit = model.appleConfigEdit |> Maybe.map (\edit -> { edit | connectPrivateKey = text }) }, Effect.none )
+
+        AppleCancelClicked ->
+            ( { model | appleConfigEdit = Nothing }, Effect.none )
+
+        AppleSaveClicked ->
+            case ( model.appleConfigEdit, Common.adminAccountFor shared targetHost ) of
+                ( Just edit, Just account ) ->
+                    ( { model | appleConfigEdit = Just { edit | status = AccountsPanel.Submitting } }
+                    , AccountsPanel.updateServerConfig shared.accounts ( Just account.userId, targetHost ) (applyAppleConfig edit)
+                        |> Task.attempt GotAppleSaveResult
+                        |> Effect.fromCmd
+                    )
+
+                _ ->
+                    ( model, Effect.none )
+
+        GotAppleSaveResult (Ok ( maybeAccountsPanelMsg, newConfig )) ->
+            ( { model | appleConfigEdit = Nothing, adminMarket = AdminMarketLoaded newConfig }
+            , Effect.batch
+                [ Common.accountsPanelEffect maybeAccountsPanelMsg
+                , Effect.fromShared (Shared.AccountsPanelMsg (AccountsPanel.GotServerConfigSaveResult targetHost newConfig))
+                ]
+            )
+
+        GotAppleSaveResult (Err err) ->
+            ( { model | appleConfigEdit = model.appleConfigEdit |> Maybe.map (\edit -> { edit | status = AccountsPanel.Errored (AccountsPanel.grpcErrorToString err) }) }
+            , Effect.none
+            )
+
         MarketTabActivated ->
             case ( model.adminMarket, Common.adminAccountFor shared targetHost ) of
                 ( AdminMarketNotFetched, Just account ) ->
@@ -353,6 +467,65 @@ applyMarketSettings edit config =
     { config | marketSettings = Just { existing | enabled = edit.enabled } }
 
 
+{-| Applies the fields the admin changed to the `marketSettings.appleConfig` the server has *now* (fetched just before the save),
+keeping everything else -- the rest of `marketSettings` (`Market Enabled`) and the Apple settings the form left alone -- as stored.
+-}
+applyAppleConfig : AppleConfigEdit -> ServerConfiguration -> ServerConfiguration
+applyAppleConfig edit config =
+    let
+        existing : MarketSettings
+        existing =
+            Maybe.withDefault defaultMarketSettings config.marketSettings
+
+        current : AppleConfig
+        current =
+            Maybe.withDefault defaultAppleConfig existing.appleConfig
+
+        changed : a -> a -> a -> a
+        changed opened shown stored =
+            if shown /= opened then
+                shown
+
+            else
+                stored
+
+        -- The API key is sent only when the admin touched it (a new private key, or different IDs); otherwise the server keeps
+        -- what it has, and one saved from a stale form can't write back old IDs.
+        connectTouched : Bool
+        connectTouched =
+            String.trim edit.connectPrivateKey
+                /= ""
+                || String.trim edit.connectIssuerId
+                /= String.trim edit.opened.connectIssuerId
+                || String.trim edit.connectKeyId
+                /= String.trim edit.opened.connectKeyId
+    in
+    { config
+        | appStoreConnectConfig =
+            if connectTouched then
+                Just
+                    { defaultAppStoreConnectConfig
+                        | connectIssuerId = String.trim edit.connectIssuerId
+                        , connectKeyId = String.trim edit.connectKeyId
+                        , connectPrivateKey = String.trim edit.connectPrivateKey
+                    }
+
+            else
+                config.appStoreConnectConfig
+        , marketSettings =
+            Just
+                { existing
+                    | appleConfig =
+                        Just
+                            { current
+                                | appleEnabled = changed edit.opened.enabled edit.enabled current.appleEnabled
+                                , appleBundleId = changed (String.trim edit.opened.bundleId) (String.trim edit.bundleId) current.appleBundleId
+                                , appleAllowSandbox = changed edit.opened.allowSandbox edit.allowSandbox current.appleAllowSandbox
+                            }
+                }
+    }
+
+
 
 -- VIEW
 
@@ -387,8 +560,31 @@ view maybeAdminAccount model =
                         Nothing ->
                             stripeDisplayView maybeAdminAccount (adminStripeConfig model)
                     )
+                , div []
+                    (case model.appleConfigEdit of
+                        Just edit ->
+                            appleEditView
+                                (adminConnectConfig model |> Maybe.map .connectPrivateKeySet |> Maybe.withDefault False)
+                                edit
+
+                        Nothing ->
+                            appleDisplayView maybeAdminAccount
+                                (adminMarketSettings model |> Maybe.andThen .appleConfig)
+                                (adminConnectConfig model)
+                    )
                 ]
         )
+
+
+{-| The App Store Connect API key as the server reports it to an admin (the private key is never included). -}
+adminConnectConfig : Model -> Maybe AppStoreConnectConfig
+adminConnectConfig model =
+    case model.adminMarket of
+        AdminMarketLoaded config ->
+            config.appStoreConnectConfig
+
+        _ ->
+            Nothing
 
 
 marketDisplayView : Maybe RellmAccount -> Maybe MarketSettings -> List (Html Msg)
@@ -472,6 +668,110 @@ stripeEditView edit =
         ]
     , Common.editErrorView edit.status
     ]
+
+
+appleDisplayView : Maybe RellmAccount -> Maybe AppleConfig -> Maybe AppStoreConnectConfig -> List (Html Msg)
+appleDisplayView maybeAdminAccount appleConfig connectConfig =
+    [ h3 [ class "section-title" ] [ text "App Store" ]
+    , Common.settingsRow "App Store Enabled" (Common.switchDisplay (appleConfig |> Maybe.map .appleEnabled |> Maybe.withDefault False))
+    , Common.settingsRow "App Bundle ID" (span [ class "server-details-feature-settings-value" ] [ text (appleConfig |> Maybe.map .appleBundleId |> Maybe.andThen emptyToNothing |> Maybe.withDefault "—") ])
+    , Common.settingsRow "Accept Sandbox Purchases" (Common.switchDisplay (appleConfig |> Maybe.map .appleAllowSandbox |> Maybe.withDefault False))
+    , Common.settingsRow "App Store Connect API Key"
+        (span [ class "server-details-feature-settings-value" ]
+            [ text
+                (case connectConfig of
+                    Just connect ->
+                        connect.connectKeyId
+                            ++ (if connect.connectPrivateKeySet then
+                                    " (private key saved)"
+
+                                else
+                                    " (no private key)"
+                               )
+
+                    Nothing ->
+                        "—"
+                )
+            ]
+        )
+    , appleSetupNote
+    , case maybeAdminAccount of
+        Just _ ->
+            button [ class "server-details-rename-button", onClick AppleEditClicked ] [ text "Edit App Store Settings" ]
+
+        Nothing ->
+            text ""
+    ]
+
+
+appleEditView : Bool -> AppleConfigEdit -> List (Html Msg)
+appleEditView privateKeySaved edit =
+    [ h3 [ class "section-title" ] [ text "App Store" ]
+    , Common.settingsRow "App Store Enabled" (Common.flagSwitch edit.enabled AppleEnabledToggled)
+    , Common.settingsRow "App Bundle ID"
+        (input
+            [ class "server-details-rename-input"
+            , placeholder "org.rellm.app"
+            , value edit.bundleId
+            , onInput AppleBundleIdChanged
+            , disabled (edit.status == AccountsPanel.Submitting)
+            ]
+            []
+        )
+    , Common.settingsRow "Accept Sandbox Purchases" (Common.flagSwitch edit.allowSandbox AppleAllowSandboxToggled)
+    , Common.settingsNote "Sandbox purchases (TestFlight, App Review) are free for anyone to make: leave this off on a live server except while testing."
+    , Common.settingsRow "Connect Issuer ID"
+        (input
+            [ class "server-details-rename-input"
+            , placeholder "69a6de70-…"
+            , value edit.connectIssuerId
+            , onInput ConnectIssuerIdChanged
+            , disabled (edit.status == AccountsPanel.Submitting)
+            ]
+            []
+        )
+    , Common.settingsRow "Connect Key ID"
+        (input
+            [ class "server-details-rename-input"
+            , placeholder "2X9R4HXF34"
+            , value edit.connectKeyId
+            , onInput ConnectKeyIdChanged
+            , disabled (edit.status == AccountsPanel.Submitting)
+            ]
+            []
+        )
+    , Common.settingsRow "Connect Private Key"
+        (textarea
+            [ class "server-details-rename-input"
+            , placeholder
+                (if privateKeySaved then
+                    "A private key is saved. Paste a new .p8 file's contents to replace it."
+
+                 else
+                    "-----BEGIN PRIVATE KEY----- … (the .p8 file's contents)"
+                )
+            , value edit.connectPrivateKey
+            , onInput ConnectPrivateKeyChanged
+            , disabled (edit.status == AccountsPanel.Submitting)
+            , rows 4
+            ]
+            []
+        )
+    , Common.settingsNote "Optional. An App Store Connect API key (Users and Access, Integrations, App Store Connect API; role App Manager or Admin) lets this server set each product's App Store price for you (the product's \"Set App Store Price\" button on the Market page). The private key is never shown again once saved; leave it blank to keep the one saved. Clear all three fields to remove the key. Note that for a one-time product the button replaces the product's whole manual price schedule in App Store Connect with the one US price: regional price overrides and scheduled price changes made there are removed (subscriptions keep their other territories and existing subscribers' prices)."
+    , div [ class "server-details-feature-settings-actions" ]
+        [ Common.editSaveButton AppleSaveClicked edit.status
+        , Common.editCancelButton AppleCancelClicked edit.status
+        ]
+    , Common.editErrorView edit.status
+    ]
+
+
+{-| What an admin has to do in App Store Connect for the native app's purchases to reach this server.
+-}
+appleSetupNote : Html Msg
+appleSetupNote =
+    Common.settingsNote
+        "The native iOS/macOS app sells Market products through the App Store. Create each product's in-app purchase in App Store Connect (one-time products as non-consumable, monthly/annual ones as auto-renewable subscriptions), enter its identifier on the product here, and point App Store Server Notifications (version 2) at /webhooks/apple on this server's backend host. App Store prices should be the web price plus 18%, which covers Apple's 15% commission: with an App Store Connect API key saved below, each product's \"Set App Store Price\" button on the Market page sets it for you; otherwise the page shows the exact figure to enter by hand."
 
 
 emptyToNothing : String -> Maybe String

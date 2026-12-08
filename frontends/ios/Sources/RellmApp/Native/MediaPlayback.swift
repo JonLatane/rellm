@@ -1,0 +1,516 @@
+import AVFoundation
+import AVKit
+import MediaPlayer
+import SwiftUI
+
+/// Plays audio -- one queue, one player, for the whole app -- and shows what is playing as a mini player over the
+/// navigation bar, a full player sheet, and the lock screen's controls. (Video plays in its own full-screen view.)
+@MainActor
+final class PlaybackCenter: ObservableObject {
+    @Published private(set) var queue: [MediaItem] = []
+    @Published private(set) var index: Int?
+    @Published private(set) var isPlaying = false
+    @Published private(set) var isBuffering = false
+    @Published private(set) var failed = false
+    /// Seconds into the track, and its length (0 until known).
+    @Published private(set) var position: Double = 0
+    @Published private(set) var duration: Double = 0
+    @Published var showsFullPlayer = false
+
+    /// The tokens private media needs, kept current by the root view.
+    @Published var authorizer = MediaAuthorizer() {
+        didSet { if authorizer != oldValue { reauthorizeCurrent() } }
+    }
+    /// The account the queue's media belongs to when it was started from one account's My Media (nil: the server's active
+    /// account, i.e. `authorizer`), and the tokens for such accounts, kept current by the root view.
+    @Published private(set) var queueAccountId: String?
+    @Published var accountAuthorizers: [String: MediaAuthorizer] = [:] {
+        didSet {
+            guard let id = queueAccountId else { return }
+            // Once the account has tokens of its own the starting ones are never needed again: were the account signed out
+            // later, they must not come back as a fallback.
+            if accountAuthorizers[id] != nil { queueAuthorizer = nil }
+            if accountAuthorizers != oldValue { reauthorizeCurrent() }
+        }
+    }
+    /// What the queue's account's media was being drawn with when it was started (the caller's own authorizer), used until the
+    /// root view has the account's pinned tokens -- so the first request is never made as some other account.
+    private var queueAuthorizer: MediaAuthorizer?
+    /// The tokens for the current queue's media, covers included: the queue account's own when it has one, never another
+    /// account's (an empty set -- no token -- rather than the server's active account's when nothing better is known).
+    var activeAuthorizer: MediaAuthorizer {
+        guard let id = queueAccountId else { return authorizer }
+        return accountAuthorizers[id] ?? queueAuthorizer ?? MediaAuthorizer()
+    }
+    /// The URL (token included) the current item was opened with.
+    private var loadedURL: URL?
+
+    private var player: AVPlayer?
+    private var timeObserver: Any?
+    private var endObserver: NSObjectProtocol?
+    private var statusObservation: NSKeyValueObservation?
+    private var rateObservation: NSKeyValueObservation?
+    private var commandsInstalled = false
+
+    var current: MediaItem? {
+        guard let index, queue.indices.contains(index) else { return nil }
+        return queue[index]
+    }
+
+    var hasNext: Bool { index.map { $0 + 1 < queue.count } ?? false }
+    var hasPrevious: Bool { index.map { $0 > 0 } ?? false }
+
+    // MARK: Controls
+
+    /// Plays `items` from `start`. Non-audio items in the list are skipped over.
+    func play(_ items: [MediaItem], startAt start: Int, accountId: String? = nil, authorizer queueAuthorizer: MediaAuthorizer? = nil) {
+        let audio = items.enumerated().filter { $0.element.kind == .audio }
+        guard let first = audio.first(where: { $0.offset >= start }) ?? audio.first else { return }
+        queueAccountId = accountId
+        if let accountId, accountAuthorizers[accountId] == nil {
+            self.queueAuthorizer = queueAuthorizer ?? self.queueAuthorizer
+        } else {
+            self.queueAuthorizer = nil
+        }
+        queue = audio.map(\.element)
+        load(at: audio.firstIndex { $0.offset == first.offset } ?? 0)
+        showsFullPlayer = false
+    }
+
+    func toggle() {
+        guard let player else { return }
+        if isPlaying { player.pause() } else {
+            if failed, let index { load(at: index) } else { player.play() }
+        }
+    }
+
+    func next() {
+        guard let index, index + 1 < queue.count else { return }
+        load(at: index + 1)
+    }
+
+    func previous() {
+        guard let index else { return }
+        // Past the first few seconds, "previous" restarts the track, as everywhere.
+        if position > 3 || index == 0 { seek(to: 0) } else { load(at: index - 1) }
+    }
+
+    func seek(to seconds: Double) {
+        guard let player else { return }
+        let target = CMTime(seconds: max(0, min(seconds, duration > 0 ? duration : seconds)), preferredTimescale: 600)
+        player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+        position = target.seconds
+        updateNowPlaying()
+    }
+
+    func stop() {
+        teardown()
+        queueAccountId = nil
+        queueAuthorizer = nil
+        queue = []
+        index = nil
+        isPlaying = false
+        failed = false
+        position = 0
+        duration = 0
+        showsFullPlayer = false
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+    }
+
+    // MARK: Loading
+
+    /// A token lasts 15 minutes and rides in the item's URL, so a longer track (or a seek, or a retry after a failure) would
+    /// be refused: when the tokens are renewed, reopen the current item with the new one, at the same place.
+    private func reauthorizeCurrent() {
+        guard let index, queue.indices.contains(index), let url = queue[index].fileURL else { return }
+        guard activeAuthorizer.authorize(url) != loadedURL else { return }
+        load(at: index, startAt: position, autoplay: isPlaying || failed)
+    }
+
+    private func load(at newIndex: Int, startAt start: Double = 0, autoplay: Bool = true) {
+        guard queue.indices.contains(newIndex), let url = queue[newIndex].fileURL else { return }
+        teardown()
+        index = newIndex
+        failed = false
+        position = start
+        duration = 0
+        isBuffering = true
+        configureSession()
+        installCommandsIfNeeded()
+
+        // The token goes in at the moment the file is asked for (it expires, so it is never kept in the model).
+        let authorized = activeAuthorizer.authorize(url)
+        loadedURL = authorized
+        let item = AVPlayerItem(url: authorized)
+        let player = AVPlayer(playerItem: item)
+        self.player = player
+        if start > 0 { player.seek(to: CMTime(seconds: start, preferredTimescale: 600)) }
+
+        statusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.player?.currentItem === item else { return }
+                switch item.status {
+                case .readyToPlay:
+                    self.isBuffering = false
+                    let length = item.duration.seconds
+                    self.duration = length.isFinite ? length : 0
+                    self.updateNowPlaying()
+                case .failed:
+                    self.isBuffering = false
+                    self.failed = true
+                    self.isPlaying = false
+                default: break
+                }
+            }
+        }
+        rateObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.player === player else { return }
+                self.isPlaying = player.timeControlStatus != .paused
+                self.isBuffering = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+                self.updateNowPlaying()
+            }
+        }
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] time in
+            Task { @MainActor [weak self] in
+                // Not a position queued for a track that has since been replaced.
+                guard let self, self.player === player, time.seconds.isFinite else { return }
+                self.position = time.seconds
+            }
+        }
+        endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                // The end of the track that is playing, not of one already switched away from.
+                guard let self, self.player?.currentItem === item else { return }
+                if self.hasNext { self.next() } else {
+                    self.isPlaying = false
+                    self.seek(to: 0)
+                    self.player?.pause()
+                }
+            }
+        }
+        if autoplay { player.play() }
+        updateNowPlaying()
+    }
+
+    private func teardown() {
+        if let timeObserver, let player { player.removeTimeObserver(timeObserver) }
+        timeObserver = nil
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        endObserver = nil
+        statusObservation = nil
+        rateObservation = nil
+        player?.pause()
+        player = nil
+    }
+
+    private func configureSession() {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .default)
+        try? session.setActive(true)
+    }
+
+    // MARK: Lock screen
+
+    private func installCommandsIfNeeded() {
+        guard !commandsInstalled else { return }
+        commandsInstalled = true
+        let center = MPRemoteCommandCenter.shared()
+        center.playCommand.addTarget { [weak self] _ in
+            Task { @MainActor in if self?.isPlaying == false { self?.toggle() } }
+            return .success
+        }
+        center.pauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor in if self?.isPlaying == true { self?.toggle() } }
+            return .success
+        }
+        center.nextTrackCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.next() }
+            return .success
+        }
+        center.previousTrackCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.previous() }
+            return .success
+        }
+        center.changePlaybackPositionCommand.addTarget { [weak self] event in
+            guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+            Task { @MainActor in self?.seek(to: event.positionTime) }
+            return .success
+        }
+    }
+
+    private func updateNowPlaying() {
+        guard let item = current else { return }
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: item.title,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
+        ]
+        if let byline = item.byline { info[MPMediaItemPropertyArtist] = byline }
+        if duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+}
+
+/// "3:07", "1:02:03".
+enum TimeText {
+    static func string(_ seconds: Double) -> String {
+        guard seconds.isFinite, seconds >= 0 else { return "0:00" }
+        let total = Int(seconds)
+        let hours = total / 3600
+        let minutes = (total % 3600) / 60
+        let secs = total % 60
+        return hours > 0 ? String(format: "%d:%02d:%02d", hours, minutes, secs) : String(format: "%d:%02d", minutes, secs)
+    }
+}
+
+/// A still for a media item: its thumbnail, or a glyph for its kind.
+struct MediaThumbnail: View {
+    let item: MediaItem
+    var contentMode: ContentMode = .fill
+    @Environment(\.appTheme) private var theme
+
+    var body: some View {
+        ZStack {
+            theme.wash
+            if let url = item.thumbnailURL {
+                MediaImage(url: url) { phase in
+                    switch phase {
+                    case .success(let image): image.resizable().aspectRatio(contentMode: contentMode)
+                    default: glyph
+                    }
+                }
+            } else {
+                glyph
+            }
+        }
+        .clipped()
+        .accessibilityHidden(true)
+    }
+
+    private var glyph: some View {
+        Image(systemName: Self.symbol(item.kind)).font(.title2).foregroundStyle(theme.accent.opacity(0.7))
+    }
+
+    static func symbol(_ kind: MediaKind) -> String {
+        switch kind {
+        case .video: return "film"
+        case .audio: return "music.note"
+        case .image: return "photo"
+        case .other: return "doc"
+        }
+    }
+}
+
+// MARK: Audio player UI
+
+/// What is playing, above the navigation bar: cover, title, play/pause, close. Tap for the full player.
+struct AudioMiniPlayer: View {
+    @ObservedObject var playback: PlaybackCenter
+    @Environment(\.appTheme) private var theme
+
+    /// The cover is drawn with the playing queue's own account's tokens (not whichever account is active on the server).
+    var body: some View { player.environment(\.mediaAuthorizer, playback.activeAuthorizer) }
+
+    @ViewBuilder private var player: some View {
+        if let item = playback.current {
+            HStack(spacing: 12) {
+                MediaThumbnail(item: item)
+                    .frame(width: 44, height: 44)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(playback.failed ? "Couldn't play this" : (item.byline ?? " ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Button { playback.toggle() } label: {
+                    Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill").font(.title3).frame(width: 40, height: 40)
+                }
+                .accessibilityLabel(playback.isPlaying ? "Pause" : "Play")
+                Button { playback.stop() } label: {
+                    Image(systemName: "xmark").font(.subheadline.weight(.semibold)).frame(width: 36, height: 40)
+                }
+                .accessibilityLabel("Stop and close the player")
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(alignment: .bottom) {
+                if playback.duration > 0 {
+                    ProgressView(value: min(playback.position, playback.duration), total: playback.duration)
+                        .progressViewStyle(.linear)
+                        .tint(theme.accent)
+                        .padding(.horizontal, 18)
+                        .offset(y: 1)
+                }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { playback.showsFullPlayer = true }
+            .accessibilityElement(children: .contain)
+            .accessibilityHint("Opens the player")
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+}
+
+/// The full audio player: big cover, scrubber, transport, and the queue.
+struct AudioPlayerSheet: View {
+    @ObservedObject var playback: PlaybackCenter
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.appTheme) private var theme
+    @State private var scrubbing = false
+    @State private var scrubPosition: Double = 0
+
+    var body: some View { sheet.environment(\.mediaAuthorizer, playback.activeAuthorizer) }
+
+    private var sheet: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 18) {
+                    if let item = playback.current {
+                        MediaThumbnail(item: item)
+                            .aspectRatio(1, contentMode: .fit)
+                            .frame(maxWidth: 320)
+                            .clipShape(RoundedRectangle(cornerRadius: 18))
+                            .shadow(radius: 10, y: 4)
+                        VStack(spacing: 4) {
+                            Text(item.title).font(.title3.weight(.bold)).multilineTextAlignment(.center)
+                            if let byline = item.byline { Text(byline).foregroundStyle(.secondary) }
+                            if playback.failed { Text("This couldn't be played.").font(.footnote).foregroundStyle(.red) }
+                        }
+                        scrubber
+                        transport
+                        if !item.credits.isEmpty { creditsView(item) }
+                    }
+                    if playback.queue.count > 1 { queueView }
+                }
+                .padding(20)
+            }
+            .navigationTitle("Now Playing")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+        }
+    }
+
+    private var scrubber: some View {
+        VStack(spacing: 2) {
+            Slider(
+                value: Binding(
+                    get: { scrubbing ? scrubPosition : min(playback.position, max(playback.duration, 1)) },
+                    set: { scrubPosition = $0 }),
+                in: 0...max(playback.duration, 1),
+                onEditingChanged: { editing in
+                    if editing { scrubPosition = playback.position }
+                    else { playback.seek(to: scrubPosition) }
+                    scrubbing = editing
+                }
+            )
+            .disabled(playback.duration <= 0)
+            .accessibilityLabel("Position")
+            .accessibilityValue("\(TimeText.string(playback.position)) of \(TimeText.string(playback.duration))")
+            HStack {
+                Text(TimeText.string(scrubbing ? scrubPosition : playback.position))
+                Spacer()
+                Text(playback.duration > 0 ? TimeText.string(playback.duration) : "--:--")
+            }
+            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+        }
+    }
+
+    private var transport: some View {
+        HStack(spacing: 36) {
+            Button { playback.previous() } label: { Image(systemName: "backward.fill").font(.title2) }
+                .accessibilityLabel("Previous")
+            Button { playback.toggle() } label: {
+                Image(systemName: playback.isPlaying ? "pause.circle.fill" : "play.circle.fill").font(.system(size: 60))
+            }
+            .accessibilityLabel(playback.isPlaying ? "Pause" : "Play")
+            Button { playback.next() } label: { Image(systemName: "forward.fill").font(.title2) }
+                .disabled(!playback.hasNext)
+                .accessibilityLabel("Next")
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(theme.accent)
+    }
+
+    private func creditsView(_ item: MediaItem) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(item.credits, id: \.label) { credit in
+                HStack(alignment: .firstTextBaseline) {
+                    Text(credit.label).font(.footnote).foregroundStyle(.secondary).frame(width: 80, alignment: .leading)
+                    Text(credit.value).font(.footnote)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var queueView: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Up Next").font(.headline)
+            ForEach(Array(playback.queue.enumerated()), id: \.element.id) { index, item in
+                Button {
+                    playback.play(playback.queue, startAt: index, accountId: playback.queueAccountId)
+                    playback.showsFullPlayer = true
+                } label: {
+                    HStack {
+                        Image(systemName: index == playback.index ? "speaker.wave.2.fill" : "music.note").frame(width: 24)
+                            .foregroundStyle(index == playback.index ? theme.accent : .secondary)
+                        VStack(alignment: .leading) {
+                            Text(item.title).lineLimit(1)
+                            if let byline = item.byline { Text(byline).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                        }
+                        Spacer()
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+// MARK: Video
+
+/// A video, full screen, with the system's playback controls. Stops any audio first.
+struct VideoViewer: View {
+    let item: MediaItem
+    @EnvironmentObject private var playback: PlaybackCenter
+    @Environment(\.mediaAuthorizer) private var authorizer
+    @Environment(\.dismiss) private var dismiss
+    @State private var player: AVPlayer?
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color.black.ignoresSafeArea()
+            if let player {
+                VideoPlayer(player: player).ignoresSafeArea()
+            } else {
+                ContentUnavailableView("Can't play this video", systemImage: "film")
+                    .foregroundStyle(.white)
+            }
+            Button { dismiss() } label: {
+                Image(systemName: "xmark.circle.fill").font(.title).symbolRenderingMode(.hierarchical).foregroundStyle(.white).padding(16)
+            }
+            .accessibilityLabel("Close")
+        }
+        .onAppear {
+            playback.stop()
+            guard let url = item.fileURL else { return }
+            let session = AVAudioSession.sharedInstance()
+            try? session.setCategory(.playback, mode: .moviePlayback)
+            try? session.setActive(true)
+            let made = AVPlayer(url: authorizer.authorize(url))
+            player = made
+            made.play()
+        }
+        .onDisappear {
+            player?.pause()
+            player = nil
+        }
+    }
+}

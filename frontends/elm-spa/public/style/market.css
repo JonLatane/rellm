@@ -631,3 +631,26 @@
 .market-fulfillment-billing-history-refund {
   color: var(--danger);
 }
+
+/* An admin's "Set App Store Price" button and its outcome, under a product's Edit/Delist buttons. */
+.market-apple-price-sync {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  align-items: flex-start;
+}
+
+.market-apple-price-error {
+  color: var(--danger);
+}
+
+.market-tier-admin-column {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin-top: auto;
+}
+
+.market-tier-admin-column > .market-tier-admin-actions {
+  margin-top: 0;
+}

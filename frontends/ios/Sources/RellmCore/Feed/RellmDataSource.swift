@@ -10,26 +10,38 @@ struct RellmDataSource: Sendable {
     let endpoint: ServerEndpoint
     let rpc: RellmRPC
     let accounts: AccountService
+    /// Act as this account (never another one on the same server): My Media and an account's own details. `nil`: the
+    /// server's active account, if any, as for browsing.
+    var accountId: String?
 
     var source: FeedSource { FeedSource(kind: .rellm, host: endpoint.host) }
 
     /// The signed-in account used for this server, if any.
-    func activeAccount() async -> RellmAccount? { await accounts.book.activeRellmAccount(on: endpoint.host) }
+    func activeAccount() async -> RellmAccount? {
+        let book = await accounts.book
+        if let accountId {
+            return book.rellm.first { $0.id == accountId && $0.host == endpoint.host && $0.enabled && !$0.needsPassword }
+        }
+        return book.activeRellmAccount(on: endpoint.host)
+    }
 
     /// The adapter for this server. (It carries no token: private media is authorized when drawn, `MediaAuthorizer`.)
     func adapter() async -> RellmAdapter {
         RellmAdapter(endpoint: endpoint)
     }
 
-    private func call<Request: SwiftProtobuf.Message, Response: SwiftProtobuf.Message>(_ method: String, _ request: Request) async throws -> Response {
+    func call<Request: SwiftProtobuf.Message, Response: SwiftProtobuf.Message>(_ method: String, _ request: Request) async throws -> Response {
         if let account = await activeAccount() {
             do {
                 return try await accounts.perform(as: account.id) { token in
                     try await rpc.call(method, request, on: endpoint, accessToken: token) as Response
                 }
-            } catch AccountError.sessionEnded {
+            } catch AccountError.sessionEnded where accountId == nil {
                 // The session is over (the Accounts panel will say so); the server's public content is still readable.
             }
+        } else if accountId != nil {
+            // Asked to act as one account that can't: never as another, and never anonymously.
+            throw AccountError.sessionEnded
         }
         return try await rpc.call(method, request, on: endpoint)
     }
@@ -129,5 +141,162 @@ struct RellmDataSource: Sendable {
         let response: Rellm_GetUsersResponse = try await call("GetUsers", request)
         let adapter = await adapter()
         return response.users.first.map(adapter.user)
+    }
+}
+
+// MARK: - Media, Market and the account's own details
+
+extension RellmDataSource {
+    struct MediaRequest: Equatable, Sendable {
+        var kind: MediaKind?
+        /// Only this user's media (My Media).
+        var userId: String?
+        var searchText: String?
+        var page = 0
+    }
+
+    struct MediaPage: Sendable {
+        var items: [MediaItem]
+        var hasMore: Bool
+    }
+
+    func media(_ options: MediaRequest) async throws -> MediaPage {
+        var request = Rellm_GetMediaRequest()
+        if let filter = options.kind?.contentTypeFilter { request.contentType = filter }
+        if let user = options.userId { request.userID = user }
+        if let text = options.searchText?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty { request.searchText = text }
+        request.page = UInt32(options.page)
+        let response: Rellm_GetMediaResponse = try await call("GetMedia", request)
+        let adapter = MediaAdapter(endpoint: endpoint)
+        return MediaPage(items: response.media.map(adapter.item), hasMore: response.hasNextPage_p)
+    }
+
+    func deleteMedia(id: String) async throws {
+        var request = Rellm_Media()
+        request.id = id
+        let _: Google_Protobuf_Empty = try await call("DeleteMedia", request)
+    }
+
+    /// Renames and re-describes a media item; everything else about it is left as is (the server ignores what isn't sent).
+    func updateMedia(id: String, name: String, description: String) async throws -> MediaItem {
+        var request = Rellm_Media()
+        request.id = id
+        request.name = name
+        request.description_p = description
+        let response: Rellm_Media = try await call("UpdateMedia", request)
+        return MediaAdapter(endpoint: endpoint).item(response)
+    }
+
+    // MARK: Market
+
+    func products() async throws -> [MarketProductItem] {
+        let response: Rellm_GetMarketProductsResponse = try await call("GetMarketProducts", Rellm_GetMarketProductsRequest())
+        return response.marketProducts.map(MarketAdapter.product).filter { !$0.delisted }
+    }
+
+    func mySubscriptions() async throws -> [SubscriptionItem] {
+        var request = Rellm_GetMarketSubscriptionsRequest()
+        request.requestType = .getMarketSubscriptionsRequestForPurchase
+        let response: Rellm_GetMarketSubscriptionsResponse = try await call("GetMarketSubscriptions", request)
+        return response.marketSubscriptions.map(MarketAdapter.subscription)
+    }
+
+    /// What starting a purchase came to.
+    enum CheckoutOutcome: Equatable, Sendable {
+        /// The web checkout to send the buyer to (payment happens there, never in the app).
+        case checkout(URL)
+        /// An earlier, canceled-but-paid subscription was resumed: nothing to pay.
+        case resumed
+        /// Buy `ApplePurchase.appleProductId` with StoreKit, tagged with the token, then `redeemAppleTransaction`.
+        case apple(ApplePurchase)
+        /// The server answered with nothing usable (a missing or non-https page, a malformed App Store purchase).
+        case invalid
+    }
+
+    static func outcome(of response: Rellm_MakeMarketPurchaseResponse) -> CheckoutOutcome {
+        if response.hasApplePurchase {
+            let purchase = ApplePurchase(appleProductId: response.applePurchase.appleProductID, token: response.applePurchase.appAccountToken.lowercased())
+            return !purchase.appleProductId.isEmpty && purchase.accountToken != nil ? .apple(purchase) : .invalid
+        }
+        // The URL came from a server (any Rellm server the reader picked, not only trusted ones), and payment is taken on
+        // the page it names: only an https page on Stripe's own checkout host is opened. (A Stripe account with a custom
+        // checkout domain isn't recognized; that is the conservative side of the trade, and the buyer can use the web.)
+        if !response.checkoutURL.isEmpty {
+            if let url = URL(string: response.checkoutURL), Self.isStripeCheckout(url) { return .checkout(url) }
+            return .invalid
+        }
+        return response.hasResumedSubscription ? .resumed : .invalid
+    }
+
+    static func isStripeCheckout(_ url: URL) -> Bool {
+        guard url.scheme == "https", url.user == nil, url.port == nil || url.port == 443, let host = url.host?.lowercased() else { return false }
+        return host == "stripe.com" || host.hasSuffix(".stripe.com")
+    }
+
+    /// `provider` `.stripe` (the default) resumes a canceled Stripe subscription or answers with a web checkout; `.apple`
+    /// prepares an App Store purchase (`CheckoutOutcome.apple`).
+    func startPurchase(productId: String, provider: Rellm_PaymentProvider = .stripe) async throws -> CheckoutOutcome {
+        var request = Rellm_MakeMarketPurchaseRequest()
+        request.marketProductID = productId
+        request.paymentProvider = provider
+        let response: Rellm_MakeMarketPurchaseResponse = try await call("MakeMarketPurchase", request)
+        return Self.outcome(of: response)
+    }
+
+    /// Hands the server an App Store transaction (the JWS StoreKit gives, `VerificationResult.jwsRepresentation`): the server
+    /// verifies it against Apple's root certificate, then starts, renews or ends the subscription it belongs to. Safe to
+    /// repeat for the same transaction.
+    func redeemAppleTransaction(signedTransaction: String) async throws -> SubscriptionItem {
+        var request = Rellm_RedeemAppleTransactionRequest()
+        request.signedTransaction = signedTransaction
+        let response: Rellm_MarketSubscription = try await call("RedeemAppleTransaction", request)
+        return MarketAdapter.subscription(response)
+    }
+
+    /// Whether this server's Market is open, and whether it can take payments (the public signals in its configuration).
+    struct MarketStatus: Equatable, Sendable {
+        var enabled: Bool
+        var stripeConfigured: Bool
+        /// The server accepts App Store purchases (an admin turned them on and set the app's bundle ID).
+        var appleConfigured: Bool = false
+    }
+
+    func marketStatus() async -> MarketStatus? {
+        guard let configuration: Rellm_ServerConfiguration = try? await call("GetServerConfiguration", Google_Protobuf_Empty()) else { return nil }
+        return MarketStatus(enabled: configuration.marketSettings.enabled, stripeConfigured: configuration.marketSettings.stripeConfigured, appleConfigured: configuration.marketSettings.appleConfigured)
+    }
+
+    // MARK: The account
+
+    /// Storage, subscriptions and AI models of the signed-in account on this server. Each part fails on its own.
+    func accountDetails() async -> AccountDetails {
+        var details = AccountDetails()
+        var userId: String?
+        do {
+            let user: Rellm_User = try await call("GetCurrentUser", Google_Protobuf_Empty())
+            userId = user.id
+            details.storageUsed = user.mediaStorageBytesUsed
+            details.storageLimit = user.hasMediaStorageLimitBytes ? user.mediaStorageLimitBytes : nil
+        } catch {
+            details.failed.insert("storage")
+        }
+        do {
+            details.subscriptions = try await mySubscriptions().filter { $0.state != .canceled }
+        } catch {
+            details.failed.insert("subscriptions")
+        }
+        if let userId {
+            do {
+                var user = Rellm_User()
+                user.id = userId
+                let response: Rellm_GetAIProvidersResponse = try await call("GetAIProviders", user)
+                details.aiModels = response.aiModels.map {
+                    AIModelItem(name: $0.modelName, provider: $0.provider.name, granted: $0.hasGrant)
+                }
+            } catch {
+                details.failed.insert("ai")
+            }
+        }
+        return details
     }
 }

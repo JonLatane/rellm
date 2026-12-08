@@ -1308,7 +1308,7 @@ service Rellm {
   rpc CreateEvent(Event) returns (Event) {}
   // Updates an Event. Automatically creates/updates/deletes child Occasions of the Event. *Authenticated.*
   // Since Events are more complex structures, [`UpdateEventDetails`](#grpc-api-UpdateEventDetails), 
-  // [`CreateNewOccasions`](#grpc-api-CreateNewOccasions), [`UpdateOccasions`](#grpc-api-UpdateOccasions), and [`DeleteRemovedOccasions`](#grpc-api-DeleteRemovedOccasions)
+  // [`CreateNewOccasions`](#grpc-api-CreateNewOccasions), [`UpdateOccasions`](#grpc-api-UpdateOccasions), [`DeleteRemovedOccasions`](#grpc-api-DeleteRemovedOccasions) and [`DeleteOccasion`](#grpc-api-DeleteOccasion)
   // are provided as separate RPCs to break down what happens during this request.
   rpc UpdateEvent(Event) returns (Event) {}
   // (Soft) deletes a Event. Returns the deleted version of the Event. *Authenticated.*
@@ -1323,7 +1323,14 @@ service Rellm {
   // Any other Occasions in the request are ignored. *Authenticated.*
   rpc UpdateOccasions(Event) returns (Event) {}
   // Deletes Occasions in an existing Event that aren't present in the input Event. *Authenticated.*
+  // Careful: *every* occasion missing from the list goes, including ones the caller can't see (a private date owned
+  // by someone else) or that `GetEvents` didn't return. To delete a particular occasion, use [`DeleteOccasion`](#grpc-api-DeleteOccasion).
   rpc DeleteRemovedOccasions(Event) returns (Event) {}
+  // Deletes the one [`Occasion`](#rellm-Occasion) named by `post.id` (its own [`Post`](#rellm-Post) is left behind) and no other,
+  // whether or not the caller can see the event's other occasions. `event_id` is optional; if set it must be the occasion's
+  // own event. Same permission as the other occasion edits (the event's owner, or `Admin`/`ModeratePosts`/`ModerateEvents`).
+  // Returns the [`Event`](#rellm-Event) with the occasions that remain. *Authenticated.*
+  rpc DeleteOccasion(Occasion) returns (Event) {}
 
   // Gets a user's SyncSources. *Authenticated* (self, or Admin for any user).
   rpc GetSyncSources(User) returns (GetSyncSourcesResponse) {}
@@ -1382,11 +1389,28 @@ service Rellm {
   // If the buyer already has a `SUBSCRIPTION_ACTIVE_BUT_CANCELED` subscription to the product, it is
   // resumed on the spot instead (no checkout, no charge) -- see `MakeMarketPurchaseResponse.resumed_subscription`.
   rpc MakeMarketPurchase(MakeMarketPurchaseRequest) returns (MakeMarketPurchaseResponse) {}
+  // Records a purchase (or a renewal) the App Store completed. *Authenticated*. The native app sends the signed
+  // transaction StoreKit returned after `MakeMarketPurchase` with `PAYMENT_PROVIDER_APPLE`; the server verifies Apple's
+  // signature and certificate chain, that it is for this server's app and the product named by the purchase attempt
+  // (its `appAccountToken`), and that the token was issued to the caller -- then creates the subscription, applies the
+  // entitlement and returns it. Idempotent: redeeming a transaction already recorded returns its subscription. A
+  // transaction of an existing subscription (a renewal, or buying again after it lapsed) extends it instead. The
+  // App Store Server Notifications webhook (`POST /webhooks/apple`) reports the same events without the app running.
+  rpc RedeemAppleTransaction(RedeemAppleTransactionRequest) returns (MarketSubscription) {}
+  // Sets a product's App Store price from this server, through the App Store Connect API credentials in
+  // `ServerConfiguration.app_store_connect_config`. *Admin only*. The price is the lowest App Store price point at or above
+  // `MarketProduct.apple_amount` in the US base territory (the product must be priced in US dollars, and its
+  // `apple_product_id` must already exist in App Store Connect -- this sets its price, it doesn't create the product). A
+  // subscription's current subscribers keep the price they pay. Errors: `app_store_connect_not_configured`,
+  // `product_not_sold_in_app_store`, `apple_price_needs_usd`, `app_store_product_not_found`, `app_store_price_unavailable`,
+  // `app_store_connect_rejected` (Apple refused the credentials or the change).
+  rpc SyncApplePrice(SyncApplePriceRequest) returns (SyncApplePriceResponse) {}
   // Cancels a MarketSubscription by setting `canceled_at` to now -- entitlement (media storage quota,
   // granted permissions, etc.) stays active until whichever is later of `renews_at`/`canceled_at`; the
   // `renew_market_subscriptions` background job is what actually revokes it and sets
   // `service_terminated_at`, once both have passed. *Authenticated* -- the subscription's own buyer,
-  // or an Admin.
+  // or an Admin. Refused (`manage_in_app_store`) for a subscription the App Store bills
+  // (`MarketSubscription.billed_by`): Apple keeps charging until the buyer cancels it in their App Store settings.
   rpc CancelMarketSubscription(MarketSubscription) returns (MarketSubscription) {}
   // Appends to a MarketSubscription's own `fulfillment_notes` (any `PurchaseType` -- see
   // `MediaStorageSubscriptionDetails.fulfillment_notes`; the request's `details` must be the variant matching the

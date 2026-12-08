@@ -78,6 +78,9 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+        # Audio keeps playing with the screen locked or the app in the background (the audio player's lock-screen controls).
+        UIBackgroundModes:
+          - audio
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         # The app only talks HTTPS (App Transport Security stays on); this is standard TLS, so exempt from export paperwork.

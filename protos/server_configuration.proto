@@ -187,6 +187,10 @@ message ServerConfiguration {
   // Mailgun Config -- see [`MailgunConfig`](#rellm-MailgunConfig). Only serialized for admin users.
   optional MailgunConfig mailgun_config = 133;
 
+  // App Store Connect API credentials, used to set a Market product's App Store price from this server
+  // (`SyncApplePrice`). See [`AppStoreConnectConfig`](#rellm-AppStoreConnectConfig). Only serialized for admin users.
+  optional AppStoreConnectConfig app_store_connect_config = 134;
+
   // Set *only* on the virtual configuration a server returns to requests addressed to a user's
   // Rellm Subdomain (`jon.bullcity.social` for `bullcity.social/jon` -- see [`SubdomainSettings`](#rellm-SubdomainSettings)).
   // Never stored on a real `ServerConfiguration` and ignored by [`ConfigureServer`](#grpc-api-ConfigureServer): it is
@@ -628,6 +632,16 @@ message MarketSettings {
   // "Stripe is not configured" message) without ever exposing `StripeConfig` itself, which stays
   // admin-only.
   bool stripe_configured = 2;
+
+  // Whether the App Store can be used to buy right now (`apple_config.apple_enabled` with a bundle identifier). Computed
+  // live, public, for the same reason as `stripe_configured`: the native app greys out buying without ever seeing
+  // `AppleConfig`.
+  bool apple_configured = 3;
+
+  // App Store (in-app purchase) settings, used by the native iOS/macOS app. Kept here -- not as a top-level
+  // `ServerConfiguration` field like `stripe_config` -- because it holds nothing secret (see `AppleConfig`), so it is public like
+  // the rest of `MarketSettings`. A `ConfigureServer` that leaves it unset keeps what is stored.
+  optional AppleConfig apple_config = 4;
 }
 
 // Search settings for a server. Edited on the Server Information page's Settings tab.
@@ -1205,6 +1219,38 @@ message StripeConfig {
   // `Stripe-Signature` header on incoming webhook deliveries. Never serialized once written --
   // same write-only treatment as `stripe_secret_key` above.
   string stripe_webhook_signing_secret = 4;
+}
+
+// What the server needs to accept App Store purchases for the Marketplace (`market.proto`). No secrets: transactions and
+// server notifications are signed by Apple, and are checked against Apple's own root certificate (built into the
+// server), so nothing here has to be kept private. Create the products in App Store Connect and name them on each
+// `MarketProduct.apple_product_id`; point *App Store Server Notifications (version 2)* at `/webhooks/apple` on this
+// server's backend host so renewals, cancellations and refunds reach it.
+message AppleConfig {
+  bool apple_enabled = 1;
+  // The native app's bundle identifier (e.g. `org.rellm.app`). A signed transaction for any other app is refused.
+  string apple_bundle_id = 2;
+  // Whether transactions and notifications from Apple's *sandbox* (TestFlight, App Review, development builds) are
+  // accepted too. Off by default: anyone can make free sandbox purchases, so on a production server this must only be
+  // on while testing.
+  bool apple_allow_sandbox = 3;
+}
+
+// Credentials for the App Store Connect API (https://developer.apple.com/documentation/appstoreconnectapi), which lets
+// this server set a product's App Store price itself (`SyncApplePrice`) instead of the admin entering it by hand in App
+// Store Connect. Create a *Team Key* under App Store Connect > Users and Access > Integrations > App Store Connect API
+// (role: App Manager or Admin), then copy its Issuer ID, its Key ID and the downloaded `.p8` private key. Nothing here is
+// ever used except to call that API, and all three are needed.
+message AppStoreConnectConfig {
+  // The team's Issuer ID (a UUID shown above the keys list).
+  string connect_issuer_id = 1;
+  // The key's ID (10 characters, e.g. `2X9R4HXF34`).
+  string connect_key_id = 2;
+  // The contents of the `.p8` file (a PKCS#8 PEM, `-----BEGIN PRIVATE KEY-----`...). Never serialized once written
+  // (write-only; a blank value on `ConfigureServer` means "leave what's stored alone").
+  string connect_private_key = 3;
+  // Output only: a private key is stored (ignored by `ConfigureServer`), so a client can show "saved" without the key.
+  bool connect_private_key_set = 4;
 }
 
 // Postmark (https://postmarkapp.com) Config -- transactional email, sent via Postmark's Email API

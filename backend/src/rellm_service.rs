@@ -694,6 +694,12 @@ impl Rellm for RellmService {
     ) -> Result<Response<Event>, Status> {
         authenticated_rpc!(self, rpcs::delete_removed_occasions, request)
     }
+    async fn delete_occasion(
+        &self,
+        request: Request<Occasion>,
+    ) -> Result<Response<Event>, Status> {
+        authenticated_rpc!(self, rpcs::delete_occasion, request)
+    }
     async fn get_events(
         &self,
         request: Request<GetEventsRequest>,
@@ -862,6 +868,36 @@ impl Rellm for RellmService {
         request: Request<MakeMarketPurchaseRequest>,
     ) -> Result<Response<MakeMarketPurchaseResponse>, Status> {
         authenticated_rpc!(self, rpcs::make_market_purchase, request)
+    }
+    async fn redeem_apple_transaction(
+        &self,
+        request: Request<RedeemAppleTransactionRequest>,
+    ) -> Result<Response<MarketSubscription>, Status> {
+        authenticated_rpc!(self, rpcs::redeem_apple_transaction, request)
+    }
+
+    async fn sync_apple_price(
+        &self,
+        request: Request<SyncApplePriceRequest>,
+    ) -> Result<Response<SyncApplePriceResponse>, Status> {
+        // Not `authenticated_rpc!`: the calls to Apple take seconds, and the pool has only a few connections -- so what the
+        // call needs is read on one connection that goes back to the pool, and Apple is called holding none.
+        let (user, planned) = {
+            let mut conn = get_connection(&self.pool)?;
+            let user = auth::get_auth_user(&request, &mut conn)?
+                .ok_or(Status::new(Code::Unauthenticated, "authentication_required"))?;
+            let planned = rpcs::plan_apple_price(request.get_ref(), &user, &mut conn);
+            (user, planned)
+        };
+        // A refused request (not an admin, no key saved, ...) is logged like any other RPC's outcome.
+        let result = match planned {
+            Ok(plan) => tokio::task::spawn_blocking(move || rpcs::run_price_plan(&plan))
+                .await
+                .unwrap_or_else(|_| Err(Status::new(Code::Internal, "app_store_price_failed"))),
+            Err(status) => Err(status),
+        };
+        log::info!("Authenticated RPC: sync_apple_price user_id={} {}", user.id, rpc_outcome(&result));
+        result.map(Response::new)
     }
 
     async fn upsert_rsvp(

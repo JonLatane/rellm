@@ -17,7 +17,7 @@ out="$root/Sources/RellmCore/Protos"
 
 "$protos/check_protoc_version.sh"
 
-roots=(authentication.proto posts.proto events.proto users.proto server_configuration.proto groups.proto)
+roots=(authentication.proto posts.proto events.proto users.proto server_configuration.proto groups.proto inbox.proto contact_integrations.proto)
 
 # The import closure of the roots (google/protobuf/* ships with protoc's Swift runtime, SwiftProtobuf).
 closure=()

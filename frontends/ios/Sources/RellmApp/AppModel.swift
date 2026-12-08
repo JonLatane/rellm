@@ -126,6 +126,9 @@ final class AppModel: ObservableObject {
         await refresh()
     }
 
+    /// Fetches the branding now (after an admin changed the server's settings in the app).
+    func refreshNow() async { await refresh() }
+
     private func refresh() async {
         guard !isRefreshing else { return }
         isRefreshing = true
@@ -142,6 +145,7 @@ final class AppModel: ObservableObject {
                 branding = fresh
                 rebuildTabItems()
             }
+            await session.importFederation(fresh.federation)
             await refreshImages()
         } catch {
             // Offline or the server is having a moment: keep what we have (cache or defaults) and try again
@@ -149,6 +153,8 @@ final class AppModel: ObservableObject {
             // `URLError` carries the failing URL.
             let nsError = error as NSError
             Self.log.error("branding refresh failed: \(nsError.domain, privacy: .public) \(nsError.code)")
+            // The recommendations from the last successful launch are taken up all the same (each server is imported once).
+            await session.importFederation(branding.federation)
         }
     }
 

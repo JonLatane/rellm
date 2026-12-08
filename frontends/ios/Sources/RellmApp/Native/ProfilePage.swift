@@ -107,6 +107,7 @@ struct ProfileLoaded: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 header
+                if summary.isRellm { RellmProfileSection(summary: summary) }
                 if summary.isRellm {
                     Picker("Show", selection: $section) { ForEach(FeedSection.allCases) { Text($0.rawValue).tag($0) } }
                         .pickerStyle(.segmented)
@@ -114,7 +115,9 @@ struct ProfileLoaded: View {
                 }
                 switch section {
                 case .posts: PostsFeedContent(model: models.posts, showControls: false)
-                case .events: EventsContent(model: models.events, showControls: false)
+                case .events:
+                    EventLayoutPicker(model: models.events).padding(.horizontal, 12)
+                    EventsContent(model: models.events, showControls: false, strip: true).padding(.horizontal, 12)
                 }
             }
             .padding(.top, 8)
@@ -153,7 +156,7 @@ struct ProfileLoaded: View {
             if let created { return created }
             let made = Models(
                 posts: PostsModel(session: session, filter: summary.filter),
-                events: EventsModel(session: session, filter: summary.filter))
+                events: EventsModel(session: session, filter: summary.filter, embedded: true))
             created = made
             return made
         }

@@ -1,0 +1,44 @@
+import XCTest
+
+@testable import RellmCore
+
+final class AppRouteTests: XCTestCase {
+    private let known: Set<String> = ["rellm.org", "bullcity.social"]
+
+    private func route(_ text: String) -> AppRoute? { URL(string: text).flatMap { AppRoute(url: $0, knownHosts: known) } }
+
+    func testLinksToPostsAndEventsOnKnownServersStayInTheApp() {
+        XCTAssertEqual(route("https://rellm.org/post/abc123"), .post(host: "rellm.org", id: "abc123"))
+        XCTAssertEqual(route("https://bullcity.social/event/e-1"), .event(host: "bullcity.social", id: "e-1"))
+    }
+
+    func testOtherHostsAndOtherPathsAreLeftToTheBrowser() {
+        XCTAssertNil(route("https://evil.example/post/abc"))
+        XCTAssertNil(route("https://rellm.org/about"))
+        XCTAssertNil(route("https://rellm.org/post/abc/extra"))
+        XCTAssertNil(route("https://rellm.org/post/a%20b"))
+        XCTAssertNil(route("ftp://rellm.org/post/abc"))
+    }
+
+    func testAMentionBecomesAProfileRoute() {
+        let url = ProfileRef.rellm(username: "ann", host: "rellm.org").url!
+        XCTAssertEqual(AppRoute(url: url, knownHosts: known), .profile(.rellm(username: "ann", host: "rellm.org")))
+    }
+
+    func testAPortIsPartOfTheHost() {
+        let local = AppRoute(url: URL(string: "http://localhost:8080/post/p1")!, knownHosts: ["localhost:8080"])
+        XCTAssertEqual(local, .post(host: "localhost:8080", id: "p1"))
+        XCTAssertNil(AppRoute(url: URL(string: "http://localhost:9999/post/p1")!, knownHosts: ["localhost:8080"]))
+    }
+}
+
+final class WriteFailureTests: XCTestCase {
+    func testKnownCodesBecomeSentencesAndUnknownOnesDontLeakTheServersText() {
+        XCTAssertEqual(WriteFailure.message(for: RPCError(code: 3, message: "duplicate_username")), "That username is taken.")
+        let unknown = WriteFailure.message(for: RPCError(code: 13, message: "ERROR user ann@example.com"))
+        XCTAssertFalse(unknown.contains("ann"))
+        XCTAssertEqual(WriteFailure.message(for: RPCError(code: 7, message: nil)), "You don't have permission to do that.")
+        XCTAssertEqual(WriteFailure.message(for: RPCError(code: 16, message: "invalid_auth_token")), "Sign in again to do that.")
+        XCTAssertEqual(WriteFailure.message(for: URLError(.notConnectedToInternet)), "You appear to be offline. Try again when you're connected.")
+    }
+}

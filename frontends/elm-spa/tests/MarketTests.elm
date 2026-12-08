@@ -10,10 +10,11 @@ price/name/Markdown-description trio shown on `MarketPage`'s tier cards (price +
 
 import Components.Market as Market
 import Expect
-import Proto.Rellm exposing (MarketProduct, defaultAIGrantSubscriptionDetails, defaultMarketProduct, defaultMediaStorageSubscriptionDetails, defaultPermissionsAccessSubscriptionDetails)
+import Proto.Rellm exposing (MarketProduct, defaultMarketSubscription, defaultAIGrantSubscriptionDetails, defaultMarketProduct, defaultMediaStorageSubscriptionDetails, defaultPermissionsAccessSubscriptionDetails)
 import Proto.Rellm.FulfillmentStatus exposing (FulfillmentStatus(..))
 import Proto.Rellm.MarketProduct exposing (Details)
 import Proto.Rellm.MarketProduct.Details as ProductDetails
+import Proto.Rellm.PaymentProvider exposing (PaymentProvider(..))
 import Proto.Rellm.Permission exposing (Permission(..))
 import Proto.Rellm.PurchasePeriod exposing (PurchasePeriod(..))
 import Proto.Rellm.PurchaseType exposing (PurchaseType(..))
@@ -239,5 +240,19 @@ suite =
                         )
                         |> Market.productDescription
                         |> Expect.equal "Sync your posts and events to Facebook."
+            ]
+        , describe "appleTargetAmount"
+            [ test "is 18% above the price, rounded up" <|
+                \_ ->
+                    List.map Market.appleTargetAmount [ 0, 100, 499, 500, 999, 1 ]
+                        |> Expect.equal [ 0, 118, 589, 590, 1179, 2 ]
+            ]
+        , describe "isBilledByApple"
+            [ test "only for App Store subscriptions" <|
+                \_ ->
+                    ( Market.isBilledByApple { defaultMarketSubscription | billedBy = PAYMENTPROVIDERAPPLE }
+                    , Market.isBilledByApple defaultMarketSubscription
+                    )
+                        |> Expect.equal ( True, False )
             ]
         ]

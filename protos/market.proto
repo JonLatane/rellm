@@ -85,6 +85,18 @@ enum FulfillmentStatus {
   FULFILLMENT_STATUS_IN_PROGRESS = 2;
 }
 
+// Who takes the buyer's money. Native app (iOS/macOS) clients buy through the App Store -- Apple's rules require
+// in-app purchase for digital goods -- so every product has an Apple price as well as its Stripe one; see
+// `MarketProduct.apple_product_id`.
+enum PaymentProvider {
+  // Stripe Checkout (a hosted page in the buyer's browser) and, for recurring products, Stripe off-session renewals.
+  PAYMENT_PROVIDER_STRIPE = 0;
+  // The App Store: bought with StoreKit in the native app, verified by the server from Apple's signed transactions
+  // (`RedeemAppleTransaction`) and App Store Server Notifications (`POST /webhooks/apple`). Apple does the billing,
+  // renewals and refunds; the server follows what Apple says.
+  PAYMENT_PROVIDER_APPLE = 1;
+}
+
 // An actual subscribable product listed on, say, https://rellm.org/market -- what an admin creates
 // via `CreateMarketProduct`/edits via `UpdateMarketProduct`, and what a buyer actually purchases via
 // `MakeMarketPurchase`. `market_settings.enabled` (see `server_configuration.proto`) gates whether a
@@ -146,6 +158,19 @@ message MarketProduct {
   // rejected by `MakeMarketPurchase`. Note: clients toggle listings by setting this, but the server
   // will always set it to the time of the request, not the time sent *by* the request.
   optional google.protobuf.Timestamp delisted_at = 21;
+
+  // The identifier of this product's in-app purchase in App Store Connect (e.g. `org.rellm.storage_10gb`) -- what the
+  // native app asks StoreKit for. Admin-set; blank means the product is not sold through the App Store (the native app
+  // then says so instead of offering a purchase). Unique across a server's products. Create it as a *non-consumable*
+  // for `PURCHASE_PERIOD_INDEFINITE`, or an *auto-renewable subscription* of the matching length for
+  // `PURCHASE_PERIOD_MONTHLY`/`PURCHASE_PERIOD_ANNUAL`.
+  string apple_product_id = 22;
+  // Read-only, set by the server whenever `apple_product_id` is: the price (same unit/`currency` as `amount`) the
+  // App Store product should be set to in App Store Connect -- `amount` plus 18% (rounded up), which covers Apple's
+  // 15% commission (`amount / (1 - 0.15)` is ~17.6%, rounded up to 18%). It is what an admin should pick there; the
+  // buyer is always charged what the App Store itself shows (its price points and storefront currencies decide),
+  // which is what the purchase is recorded at. Ignored on any request.
+  uint32 apple_amount = 23;
 }
 
 // Request to get products available for purchase on a Rellm server. *Unauthenticated* --
@@ -215,6 +240,55 @@ message MakeMarketPurchaseRequest {
   // desired domain/contact info/notes, carried through to Stripe as Checkout Session metadata and
   // copied onto the resulting `MarketPurchase`/`MarketSubscription` once payment completes.
   optional RellmHostingPurchaseDetails rellm_hosting_details = 2;
+
+  // Who the buyer pays: Stripe (the default; the response carries a `checkout_url`) or the App Store (the response
+  // carries an `apple_purchase` to hand to StoreKit, and the purchase is only recorded once the signed transaction is
+  // sent back with `RedeemAppleTransaction`). Every precondition (Market open, product listed and not sold out, hosting
+  // details, a free subdomain label) is checked first either way.
+  PaymentProvider payment_provider = 3;
+}
+
+// What a native app needs to buy a product from the App Store, returned in place of a checkout page.
+message ApplePurchase {
+  // The StoreKit product identifier to purchase (`MarketProduct.apple_product_id`).
+  string apple_product_id = 1;
+  // A fresh, single-use UUID naming this purchase attempt on the server -- the app passes it to StoreKit as the
+  // purchase's `appAccountToken`, which Apple then repeats in every transaction of the purchase (renewals included). It
+  // is what ties the transaction to the buyer, the product and (for hosting) the details they entered: a signed
+  // transaction without one the server issued to the redeeming account is refused.
+  string app_account_token = 2;
+}
+
+// *Authenticated*. Sends the server a transaction StoreKit completed (its `jwsRepresentation`, the compact JWS Apple
+// signed) so the purchase it paid for is recorded and fulfilled, or a renewal extended. See `RedeemAppleTransaction`.
+message RedeemAppleTransactionRequest {
+  // The transaction's signed JWS exactly as StoreKit produced it (`VerificationResult.jwsRepresentation`).
+  string signed_transaction = 1;
+}
+
+// Admin only. Sets the App Store price of a product (the one named by `MarketProduct.apple_product_id`) to the lowest App
+// Store price point not below `MarketProduct.apple_amount`, through the App Store Connect API
+// (`ServerConfiguration.app_store_connect_config`). See `SyncApplePrice`.
+message SyncApplePriceRequest {
+  string market_product_id = 1;
+}
+
+// What `SyncApplePrice` set.
+message SyncApplePriceResponse {
+  // The App Store product that was priced.
+  string apple_product_id = 1;
+  // The price now set in the base territory (USA), in US cents: the lowest App Store price point at or above the
+  // product's `apple_amount`, which can be a little over it (Apple only sells fixed price points).
+  int64 price = 2;
+  // What the product's `apple_amount` asked for, in US cents.
+  int64 requested_price = 3;
+  // The territory the price was set for. Apple derives the other territories from it for in-app purchases; for a
+  // subscription the other territories keep their own prices until set in App Store Connect.
+  string territory = 4;
+  // Whether this was a subscription (true) or a one-time in-app purchase.
+  bool is_subscription = 5;
+  // For a subscription: people already subscribed keep the price they pay now (only new subscribers pay the new price).
+  bool existing_subscribers_keep_price = 6;
 }
 
 // A pending Stripe Checkout Session, ready to redirect the buyer's browser to.
@@ -232,6 +306,9 @@ message MakeMarketPurchaseResponse {
   // subscription is the resumed one, now `SUBSCRIPTION_ACTIVE`. Clients must check this before
   // redirecting to `checkout_url`.
   optional MarketSubscription resumed_subscription = 2;
+
+  // Set (and `checkout_url` empty) for a `PAYMENT_PROVIDER_APPLE` purchase that needs StoreKit.
+  optional ApplePurchase apple_purchase = 3;
 }
 
 // One completed billing event -- the initial purchase or a later recurring renewal charge -- for a
@@ -320,6 +397,9 @@ message MarketPaymentMethod {
   uint32 card_exp_month = 3;
   // 4-digit year.
   uint32 card_exp_year = 4;
+  // Set instead of the card fields when the payment was made through the App Store (Apple shows the buyer
+  // their own payment method; the server never learns it).
+  bool via_app_store = 5;
 }
 
 // A single refund issued against a `MarketPurchase`'s payment -- see `MarketPayment`'s own doc for
@@ -352,6 +432,8 @@ message MarketRefundMethod {
   uint32 card_exp_month = 3;
   // 4-digit year.
   uint32 card_exp_year = 4;
+  // Set instead of the card fields when the refund was made through the App Store, like `MarketPaymentMethod.via_app_store`.
+  bool via_app_store = 5;
 }
 
 // `MarketPurchase.details`' `PURCHASE_TYPE_MEDIA_STORAGE` variant -- copied verbatim from the
@@ -555,6 +637,12 @@ message MarketSubscription {
   // other than themself wrote it and it is newer than this (or this is unset) -- every Admin has their own marker, since Admins
   // share the subscriptions; the buyer's own marker is `notes_last_read` in `details`.
   optional google.protobuf.Timestamp admin_notes_last_read = 24;
+
+  // Who bills this subscription. `PAYMENT_PROVIDER_APPLE` ones are billed, renewed, canceled and refunded by Apple, so
+  // they can't be canceled here (`CancelMarketSubscription` answers `manage_in_app_store`: the buyer ends one in
+  // their App Store subscription settings, and the server follows once Apple says so) or resumed here (buying the
+  // product again from the app does it, through the App Store).
+  PaymentProvider billed_by = 25;
 }
 
 // `MarketProduct.details`/`MarketSubscription.details`' `PURCHASE_TYPE_MEDIA_STORAGE` variant --

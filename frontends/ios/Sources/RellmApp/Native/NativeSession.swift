@@ -23,11 +23,36 @@ final class NativeSession: ObservableObject {
     private var mediaEpoch = 0
     /// Which account each published token (by server key) was minted for.
     private var mediaTokenAccounts: [String: String] = [:]
+    /// Accounts whose private media is on screen (or playing) although they aren't their server's active account: their own
+    /// tokens are kept fresh too, by account ID. A count per account, since My Media and the player can both hold one.
+    private var pinnedMediaAccounts: [String: Int] = [:]
+    @Published private(set) var accountMediaTokens: [String: String] = [:]
+    private var pendingFederation: FederationDefaults?
     /// The Accounts panel (the floating sheet over the page) is open.
     @Published var accountsOpen = false
+    /// What the composer sheet is open for, if it is.
+    @Published var composer: ComposerRequest?
+    /// Bumped when the reader creates or deletes something, so the feeds on screen load again.
+    @Published private(set) var contentRevision = 0
+    /// Posts the reader has starred (kept on this device; the server only counts stars).
+    @Published private(set) var starred = StarredPosts()
+    /// The reader's messages and tag approvals (the badge on the bar; the Messages page).
+    let inbox: InboxModel
+    /// Buying through the App Store, and giving what was bought to its server.
+    private(set) lazy var purchases = AppStorePurchases(session: self, defaults: defaults)
+    /// Bumped when a purchase completes outside the Market page (a renewal, an Ask to Buy approval), so it loads again.
+    @Published private(set) var marketRevision = 0
+    private let defaults: UserDefaults
+    private var viewers: [String: Viewer] = [:]
+    private static let starredKey = "rellm.starred.v1"
 
-    init(endpoint: ServerEndpoint, store: any SecretStore = KeychainSecretStore()) {
+    init(endpoint: ServerEndpoint, store: any SecretStore = KeychainSecretStore(), defaults: UserDefaults = .standard) {
         self.endpoint = endpoint
+        self.defaults = defaults
+        if let data = defaults.data(forKey: Self.starredKey), let saved = try? JSONDecoder().decode(StarredPosts.self, from: data) {
+            starred = saved
+        }
+        inbox = InboxModel()
         let rpc = RellmRPC()
         self.rpc = rpc
         #if targetEnvironment(macCatalyst)
@@ -38,6 +63,7 @@ final class NativeSession: ObservableObject {
         // The device *kind*, never its name (people name their phones after themselves).
         accounts = AccountService(store: store, rpc: rpc, deviceName: "Rellm app on \(device)")
         loader = FeedLoader(accounts: accounts, rpc: rpc, mainHost: endpoint.host)
+        inbox.attach(self)
     }
 
     func start() async {
@@ -45,6 +71,14 @@ final class NativeSession: ObservableObject {
         book = await accounts.book
         storageProblem = await accounts.storageProblem
         isLoaded = true
+        inbox.startPolling()
+        // Transactions that finished while the app was closed (or outside a purchase) are handed to their servers.
+        purchases.start()
+        // What the server recommended before the accounts finished loading is taken up now.
+        if let pending = pendingFederation {
+            pendingFederation = nil
+            await importFederation(pending)
+        }
         // Not awaited: an unreachable saved server must not hold the app on the splash screen.
         Task { [weak self] in await self?.refreshMediaAuthorization() }
         // Access tokens last 15 minutes and `accessToken(for:)` returns the saved one until its last minute, then mints a new one:
@@ -71,6 +105,8 @@ final class NativeSession: ObservableObject {
             if seen.insert(key).inserted, let active = latest.activeRellmAccount(on: host) { wanted.append((key, active.id)) }
         }
         let accounts = self.accounts
+        // Pinned accounts' tokens refresh alongside the shared ones, so neither waits on the other's slowest server.
+        async let pinned: Void = refreshPinnedMediaTokens(book: latest, epoch: epoch)
         await withTaskGroup(of: (String, String, String)?.self) { group in
             for item in wanted {
                 group.addTask {
@@ -87,6 +123,77 @@ final class NativeSession: ObservableObject {
                 if tokens != mediaAuthorizer.tokens { mediaAuthorizer = MediaAuthorizer(tokens: tokens) }
             }
         }
+        await pinned
+    }
+
+    /// Keeps `accountMediaTokens` for the pinned accounts that are still signed in and enabled. Each token is published as it
+    /// arrives (a slow or unreachable server holds up only itself), merged into what is published *now* so accounts pinned or
+    /// released while the tokens were in flight aren't undone by an older snapshot.
+    private func refreshPinnedMediaTokens(book: AccountBook, epoch: Int) async {
+        let ids = pinnedMediaAccounts.keys.filter { id in book.rellm.contains { $0.id == id && $0.enabled && !$0.needsPassword } }
+        let accounts = self.accounts
+        // Tokens of accounts no longer pinned or signed in go at once.
+        let kept = accountMediaTokens.filter { ids.contains($0.key) }
+        if kept != accountMediaTokens { accountMediaTokens = kept }
+        await withTaskGroup(of: (String, String)?.self) { group in
+            for id in ids {
+                group.addTask {
+                    guard let token = try? await accounts.accessToken(for: id) else { return nil }
+                    return (id, token)
+                }
+            }
+            for await result in group {
+                guard epoch == mediaEpoch, let (id, token) = result, pinnedMediaAccounts[id] != nil else { continue }
+                // A refused refresh ends the account's session (it then needs its password): no token is published for it.
+                guard await accounts.book.rellm.contains(where: { $0.id == id && $0.enabled && !$0.needsPassword }),
+                    epoch == mediaEpoch, pinnedMediaAccounts[id] != nil
+                else { continue }
+                if accountMediaTokens[id] != token { accountMediaTokens[id] = token }
+            }
+        }
+        // An account whose session ended while its token was being refreshed: its old token stops being sent.
+        guard epoch == mediaEpoch else { return }
+        let signedIn = Set(await accounts.book.rellm.filter { $0.enabled && !$0.needsPassword }.map(\.id))
+        let stale = accountMediaTokens.filter { !signedIn.contains($0.key) }
+        if !stale.isEmpty, epoch == mediaEpoch { accountMediaTokens = accountMediaTokens.filter { signedIn.contains($0.key) } }
+    }
+
+    /// Starts keeping `account`'s own media token fresh (My Media for it is open, or it is playing).
+    func pinMediaAccount(_ id: String) {
+        pinnedMediaAccounts[id, default: 0] += 1
+        Task { [weak self] in await self?.refreshMediaAuthorization() }
+    }
+
+    func unpinMediaAccount(_ id: String) {
+        guard let count = pinnedMediaAccounts[id] else { return }
+        if count <= 1 {
+            pinnedMediaAccounts[id] = nil
+            if accountMediaTokens[id] != nil { accountMediaTokens[id] = nil }
+        } else {
+            pinnedMediaAccounts[id] = count - 1
+        }
+    }
+
+    /// The media tokens to draw/play `account`'s private media with: the session's, with that server's token swapped for the
+    /// account's own when it isn't the server's active account (the app keeps one shared token per server otherwise). Until
+    /// that token has been minted the server's token is left out rather than a wrong account's sent.
+    func mediaAuthorizer(for account: RellmAccount) -> MediaAuthorizer {
+        let key = MediaAuthorizer.key(host: account.host)
+        // The shared token is this account's only when it was minted for it: right after an account switch it can still be
+        // the previous account's, or the UI's book can lag the one a refresh used.
+        if book.activeRellmAccount(on: account.host)?.id == account.id, mediaTokenAccounts[key] == account.id { return mediaAuthorizer }
+        var tokens = mediaAuthorizer.tokens
+        tokens[key] = accountMediaTokens[account.id]
+        return MediaAuthorizer(tokens: tokens.compactMapValues { $0 })
+    }
+
+    /// `mediaAuthorizer(for:)` for every pinned account, by account ID (what the player uses).
+    var pinnedAccountAuthorizers: [String: MediaAuthorizer] {
+        var result: [String: MediaAuthorizer] = [:]
+        for id in pinnedMediaAccounts.keys {
+            if let account = book.rellm.first(where: { $0.id == id }) { result[id] = mediaAuthorizer(for: account) }
+        }
+        return result
     }
 
     /// Stops sending a token the moment the account it belongs to is no longer a server's active one (signed out, disabled,
@@ -100,6 +207,19 @@ final class NativeSession: ObservableObject {
         let kept = mediaAuthorizer.tokens.filter { active[$0.key] != nil && mediaTokenAccounts[$0.key] == active[$0.key] }
         mediaTokenAccounts = mediaTokenAccounts.filter { kept[$0.key] != nil }
         if kept.count != mediaAuthorizer.tokens.count { mediaAuthorizer = MediaAuthorizer(tokens: kept) }
+    }
+
+    /// Takes up the servers the main server recommends (federated Rellm servers, Mastodon instances, a Bluesky AppView),
+    /// once each: one the reader removes later isn't added back, a newly recommended one still arrives.
+    func importFederation(_ defaults: FederationDefaults) async {
+        guard !defaults.isEmpty else { return }
+        guard isLoaded else {
+            pendingFederation = defaults
+            return
+        }
+        let main = endpoint.host
+        await accounts.update { $0.apply(defaults, main: main) }
+        await reload()
     }
 
     func reload() async {
@@ -116,6 +236,11 @@ final class NativeSession: ObservableObject {
         }
     }
 
+    /// A purchase was completed or changed: the Market page and the Accounts panel's subscriptions load again.
+    func marketChanged() {
+        marketRevision += 1
+    }
+
     var mainHost: String { endpoint.host }
 
     /// Someone is signed in to a Rellm server.
@@ -124,8 +249,55 @@ final class NativeSession: ObservableObject {
     /// Every Rellm server the app reads from, the app's own first.
     var rellmServers: [String] { book.rellmServers(main: endpoint.host) }
 
-    func dataSource(host: String?) -> RellmDataSource? {
+    /// The Rellm servers whose content shows: the app's own, and the others the reader hasn't switched off.
+    var activeRellmServers: [String] {
+        rellmServers.filter { $0 == endpoint.host || !book.isPaused(FeedSource(kind: .rellm, host: $0)) }
+    }
+
+    /// The signed-in, enabled Rellm accounts (each can be used to act on its server).
+    var rellmAccounts: [RellmAccount] { book.rellm.filter { $0.enabled && !$0.needsPassword } }
+
+    /// The accounts My Media can show: every signed-in one (a server's non-active accounts get their own media token while
+    /// they are shown, `pinMediaAccount`).
+    var mediaAccounts: [RellmAccount] { rellmAccounts }
+
+    /// `account`: act as that account only (My Media, its own storage and subscriptions); otherwise as the server's
+    /// active one, or anonymously.
+    func dataSource(host: String?, account: String? = nil) -> RellmDataSource? {
         guard let endpoint = host.flatMap({ ServerEndpoint($0) }) ?? Optional(self.endpoint) else { return nil }
-        return RellmDataSource(endpoint: endpoint, rpc: rpc, accounts: accounts)
+        return RellmDataSource(endpoint: endpoint, rpc: rpc, accounts: accounts, accountId: account)
+    }
+
+    // MARK: Acting as the reader
+
+    /// Who the signed-in account on `host` is, as the server sees it (what decides which edit buttons show). Remembered per
+    /// account; `refresh` asks again (after an edit that could change it).
+    func viewer(host: String, refresh: Bool = false) async -> Viewer? {
+        guard let account = book.activeRellmAccount(on: host) else { return nil }
+        if !refresh, let known = viewers[account.id] { return known }
+        guard let data = dataSource(host: host, account: account.id), let viewer = try? await data.viewer() else { return viewers[account.id] }
+        viewers[account.id] = viewer
+        return viewer
+    }
+
+    /// Every Rellm server's host, for telling which links the app can open itself.
+    var knownHosts: Set<String> { Set(rellmServers) }
+
+    func route(for url: URL) -> AppRoute? { AppRoute(url: url, knownHosts: knownHosts) }
+
+    /// Tells the feeds on screen to load again.
+    func contentChanged() { contentRevision += 1 }
+
+    func isStarred(host: String, postId: String) -> Bool { starred.isStarred(host: host, postId: postId) }
+
+    /// Stars or unstars a Rellm post: remembered on this device at once, and counted on its server (best effort -- starring
+    /// needs no account, and a failure to count doesn't undo the reader's own star).
+    func toggleStar(host: String, postId: String) async -> Int? {
+        var next = starred
+        let nowStarred = next.toggle(host: host, postId: postId)
+        starred = next
+        if let data = try? JSONEncoder().encode(next) { defaults.set(data, forKey: Self.starredKey) }
+        guard let source = dataSource(host: host) else { return nil }
+        return try? await source.setStarred(postId: postId, starred: nowStarred)
     }
 }

@@ -19,6 +19,8 @@ struct ServerBranding: Codable, Equatable, Sendable {
     var primaryColor: UInt32?
     var navigationColor: UInt32?
     var tabs = NavigationTabs()
+    /// The servers the admin recommends: federated Rellm servers, Mastodon instances and Bluesky AppViews.
+    var federation = FederationDefaults()
 
     /// Used until a server has ever answered: Rellm's own defaults (`DEFAULT_PRIMARY_COLOR`/`DEFAULT_NAV_COLOR` in
     /// the backend's `logic/custom_css.rs`) and the default tab set.
@@ -64,6 +66,8 @@ struct ServerBranding: Codable, Equatable, Sendable {
 struct NavigationTabs: Codable, Equatable, Sendable {
     /// Empty means "the server didn't customize": the default Events/Posts/People/About set.
     var tabs: [NavigationTab] = []
+    /// What the Home tab shows, when the server customized it (`CustomNavigationTabSet.home`).
+    var home: HomeConfig?
 
     /// The tabs to show, after the always-present Home tab.
     var effectiveTabs: [NavigationTab] {
@@ -189,7 +193,7 @@ extension ServerBranding {
     /// Reads the branding out of a serialized `ServerConfiguration` message.
     ///
     /// Field numbers (`protos/server_configuration.proto`): `ServerConfiguration.server_info = 1`,
-    /// `.custom_tabs = 19`; `ServerInfo.name = 1`, `.short_name = 2`, `.description = 3`, `.logo = 5`,
+    /// `.federation_info = 2`, `.custom_tabs = 19`; `ServerInfo.name = 1`, `.short_name = 2`, `.description = 3`, `.logo = 5`,
     /// `.colors = 7`; `ServerColors.primary = 1`, `.navigation = 2`; `CustomNavigationTabSet.tabs = 2`.
     static func decode(serverConfiguration bytes: [UInt8]) throws -> ServerBranding {
         var branding = ServerBranding()
@@ -198,6 +202,9 @@ extension ServerBranding {
             switch field.number {
             case 1:
                 if let info = field.value.message { try branding.merge(serverInfo: info) }
+            case 2:
+                // The recommendations are optional: a malformed block costs only them, never the branding.
+                if let info = field.value.message { branding.federation = (try? FederationDefaults.decode(federationInfo: info)) ?? FederationDefaults() }
             case 19:
                 if let tabs = field.value.message { branding.tabs = try NavigationTabs.decode(tabSet: tabs) }
             default:
@@ -255,6 +262,10 @@ extension NavigationTabs {
         var result = NavigationTabs()
         var reader = ProtoReader(bytes)
         while let field = try reader.next() {
+            if field.number == 1, let homeBytes = field.value.message {
+                // A malformed home block costs only the customization, never the tabs.
+                result.home = try? HomeConfig.decode(homeBytes)
+            }
             if field.number == 2, let tabBytes = field.value.message, let tab = try NavigationTab.decode(tabBytes) {
                 result.tabs.append(tab)
             }
@@ -301,4 +312,144 @@ extension NavigationTab {
         }
         return NavigationTab(target: target, path: path, title: title, emoji: emoji, iconMediaId: iconMediaId)
     }
+}
+
+// MARK: - Federation defaults
+
+/// The servers a Rellm server recommends (`FederationInfo`), which the app offers -- and, for the ones the admin
+/// marks, adds -- at startup so a new reader sees the same feeds the web app shows. Secrets (a Mastodon app's
+/// client secret) are never serialized to clients, and this keeps none of them.
+struct FederationDefaults: Codable, Equatable, Sendable {
+    struct Entry: Codable, Equatable, Sendable {
+        var host: String
+        /// "Add it by default."
+        var configured = false
+        /// "Add it and show it alongside the main server by default."
+        var pinned = false
+        /// A Bluesky AppView's logo (an `https://` URL; the server's own image).
+        var logoURL: String?
+
+        /// Whether it is added at all: pinned implies configured.
+        var added: Bool { configured || pinned }
+    }
+
+    var servers: [Entry] = []
+    var mastodon: [Entry] = []
+    var bluesky: [Entry] = []
+
+    var isEmpty: Bool { servers.isEmpty && mastodon.isEmpty && bluesky.isEmpty }
+
+    /// `FederationInfo`: `servers = 1` (`FederatedServer`: `host = 1`, `configured_by_default = 2`,
+    /// `pinned_by_default = 3`), `mastodon_servers = 4` (`MastodonServer`: `domain = 1`, `configured_by_default = 4`,
+    /// `pinned_by_default = 5`), `bluesky_servers = 6` (`BlueskyServer`: `host = 1`, `configured_by_default = 2`,
+    /// `pinned_by_default = 3`, `logo_url = 4`). Entries with no usable host are dropped, as are repeats.
+    static func decode(federationInfo bytes: [UInt8]) throws -> FederationDefaults {
+        var result = FederationDefaults()
+        var reader = ProtoReader(bytes)
+        while let field = try reader.next() {
+            guard let entryBytes = field.value.message else { continue }
+            switch field.number {
+            case 1: if let e = try entry(entryBytes, hostField: 1, configured: 2, pinned: 3, logo: nil) { result.servers.append(e) }
+            case 4: if let e = try entry(entryBytes, hostField: 1, configured: 4, pinned: 5, logo: nil) { result.mastodon.append(e) }
+            case 6: if let e = try entry(entryBytes, hostField: 1, configured: 2, pinned: 3, logo: 4) { result.bluesky.append(e) }
+            default: break
+            }
+        }
+        result.servers = unique(result.servers)
+        result.mastodon = unique(result.mastodon)
+        result.bluesky = unique(result.bluesky)
+        return result
+    }
+
+    private static func entry(_ bytes: [UInt8], hostField: Int, configured: Int, pinned: Int, logo: Int?) throws -> Entry? {
+        var entry = Entry(host: "")
+        var reader = ProtoReader(bytes)
+        while let field = try reader.next() {
+            switch field.number {
+            case hostField: entry.host = (field.value.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            case configured: entry.configured = field.value.uint == 1
+            case pinned: entry.pinned = field.value.uint == 1
+            case logo ?? -1:
+                if let text = field.value.string, text.hasPrefix("https://") { entry.logoURL = text }
+            default: break
+            }
+        }
+        return ServerEndpoint(entry.host) == nil ? nil : entry
+    }
+
+    private static func unique(_ entries: [Entry]) -> [Entry] {
+        var seen = Set<String>()
+        return entries.filter { seen.insert($0.host).inserted }
+    }
+}
+
+// MARK: - The Home tab
+
+/// How wide a calendar strip looks (`CalendarDisplayMode`).
+enum CalendarSpan: Int, Codable, Sendable {
+    case week = 0
+    case month = 1
+    case day = 3
+}
+
+/// What the Home tab shows (`CustomHomePage`): what `/` renders, posts pinned above it, and whether (and how) the
+/// Events strip sits over it.
+struct HomeConfig: Codable, Equatable, Sendable {
+    enum Target: Codable, Equatable, Sendable {
+        /// The default: the Events strip over the Posts feed.
+        case feed
+        case events
+        case posts
+        /// One post instead of the feed.
+        case post(String)
+    }
+
+    var target: Target = .feed
+    /// Posts pinned to the top (`pinned_post_ids`), in the order the admin set.
+    var pinnedPostIds: [String] = []
+    /// Only meaningful for `.post`: the strip sits above that post.
+    var showEventsStrip = false
+    /// The strip opens as a row (else as a calendar).
+    var stripAsRow = false
+    var stripCalendarSpan: CalendarSpan = .week
+
+    /// Whether the Events strip shows over the content: always for the default feed, never when the target already is
+    /// Events or Posts, and as the admin chose over a single post.
+    var showsEventsStrip: Bool {
+        switch target {
+        case .feed: return true
+        case .events, .posts: return false
+        case .post: return showEventsStrip
+        }
+    }
+
+    /// `CustomHomePage`: `tab = 1`, `post_id = 2`, `pinned_post_ids = 3`, `show_events_strip = 4`,
+    /// `default_events_strip_to_row = 5`, `default_events_strip_calendar_display_mode = 6`.
+    static func decode(_ bytes: [UInt8]) throws -> HomeConfig {
+        var home = HomeConfig()
+        var reader = ProtoReader(bytes)
+        while let field = try reader.next() {
+            switch field.number {
+            case 1:
+                switch field.value.uint {
+                case PredefinedPage.events.rawValue.asUInt64: home.target = .events
+                case PredefinedPage.posts.rawValue.asUInt64: home.target = .posts
+                default: home.target = .feed
+                }
+            case 2:
+                if let id = field.value.string, !id.isEmpty { home.target = .post(id) }
+            case 3:
+                if let id = field.value.string, !id.isEmpty { home.pinnedPostIds.append(id) }
+            case 4: home.showEventsStrip = field.value.uint == 1
+            case 5: home.stripAsRow = field.value.uint == 1
+            case 6: home.stripCalendarSpan = field.value.uint.flatMap { Int(exactly: $0) }.flatMap { CalendarSpan(rawValue: $0) } ?? .week
+            default: break
+            }
+        }
+        return home
+    }
+}
+
+private extension Int {
+    var asUInt64: UInt64 { UInt64(self) }
 }

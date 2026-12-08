@@ -28,7 +28,26 @@ pub fn renew_subscriptions_of_type(
     purchase_type: PurchaseType,
     conn: &mut PgPooledConnection,
 ) -> Result<(), Status> {
-    let due = models::get_due_market_subscriptions(&purchase_type.to_string_purchase_type(), conn)?;
+    let (apple_billed, due): (Vec<_>, Vec<_>) =
+        models::get_due_market_subscriptions(&purchase_type.to_string_purchase_type(), conn)?
+            .into_iter()
+            .partition(|s| s.apple_original_transaction_id.is_some());
+    // The App Store renews its own subscriptions (and tells the server, through the app and its notifications): nothing to
+    // charge here. One whose renewal never arrived within the grace period is taken as lapsed.
+    for subscription in apple_billed {
+        if super::apple_purchases::apple_subscription_lapsed(&subscription, SystemTime::now()) {
+            log::warn!(
+                "App Store subscription {} (buyer {}) is overdue with no renewal reported -- ending subscription",
+                subscription.id,
+                subscription.buyer_id
+            );
+            if let Some(original) = &subscription.apple_original_transaction_id
+                && let Err(e) = super::apple_purchases::end_lapsed_apple_subscription(original, SystemTime::now(), conn)
+            {
+                log::error!("Failed to end App Store subscription {}: {:?}", subscription.id, crate::logic::log_redaction::safe_error(&e));
+            }
+        }
+    }
     if due.is_empty() {
         return Ok(());
     }

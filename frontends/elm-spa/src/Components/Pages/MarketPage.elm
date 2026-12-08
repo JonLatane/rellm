@@ -34,7 +34,7 @@ import Dict exposing (Dict)
 import Effect exposing (Effect)
 import Gen.Route as Route
 import Grpc
-import Html exposing (Html, button, div, h1, input, label, option, p, select, span, text, textarea)
+import Html exposing (Html, button, div, h1, input, label, option, p, select, small, span, text, textarea)
 import Html.Attributes exposing (checked, class, disabled, placeholder, selected, title, type_, value)
 import Html.Events exposing (onClick, onInput)
 import Proto.Rellm
@@ -82,11 +82,21 @@ type alias Model =
     , productsFetchedAs : Maybe String
     , addForm : Maybe ProductForm
     , rowEdits : Dict String ProductForm
+
+    -- Admin: the "Set App Store Price" button's outcome per product ID (`Market.syncApplePrice`).
+    , applePriceSyncs : Dict String ApplePriceSync
     , purchases : Dict String Market.PurchaseState
     , hostingForms : Dict String Market.HostingForm
     , aiProviders : AiProvidersState
     , aiProvidersFetchStarted : Bool
     }
+
+
+{-| What happened the last time the admin asked the server to set a product's App Store price. -}
+type ApplePriceSync
+    = SyncingApplePrice
+    | SyncedApplePrice Proto.Rellm.SyncApplePriceResponse
+    | SyncApplePriceFailed String
 
 
 type ProductsState
@@ -120,6 +130,7 @@ type alias ProductForm =
     , amountText : String
     , currency : Int
     , availableCountText : String
+    , appleProductIdText : String
     , mediaAllocationText : String
     , mediaAllocationUnit : ByteFormat.ByteUnit
     , aiProviderId : String
@@ -145,6 +156,7 @@ defaultProductForm =
     , amountText = ""
     , currency = Market.usdCurrencyCode
     , availableCountText = ""
+    , appleProductIdText = ""
     , mediaAllocationText = ""
     , mediaAllocationUnit = ByteFormat.GB
     , aiProviderId = ""
@@ -176,6 +188,7 @@ productFormFromProduct product =
                 , period = product.period
                 , amountText = String.fromInt product.amount
                 , currency = product.currency
+                , appleProductIdText = product.appleProductId
                 , availableCountText =
                     if product.availableCount == 0 then
                         ""
@@ -297,6 +310,7 @@ init shared host =
             , productsFetchedAs = Nothing
             , addForm = Nothing
             , rowEdits = Dict.empty
+            , applePriceSyncs = Dict.empty
             , purchases = Dict.empty
             , hostingForms = Dict.empty
             , aiProviders =
@@ -413,6 +427,7 @@ resetForActingAccountChange shared model =
             , aiProvidersFetchStarted = False
             , addForm = Nothing
             , rowEdits = Dict.empty
+            , applePriceSyncs = Dict.empty
             , purchases = Dict.empty
         }
 
@@ -442,6 +457,8 @@ type Msg
     | RowEditCancelClicked String
     | RowEditSaveClicked MarketProduct
     | RowDelistToggleClicked MarketProduct
+    | SyncApplePriceClicked MarketProduct
+    | GotApplePriceSync String (Result Grpc.Error ( Maybe AccountsPanel.Msg, Proto.Rellm.SyncApplePriceResponse ))
     | GotRowEditResult String (Result Grpc.Error ( Maybe AccountsPanel.Msg, MarketProduct ))
       -- Buying
     | HostingFieldChanged String (Market.HostingForm -> String -> Market.HostingForm) String
@@ -607,6 +624,23 @@ updateInner shared msg model =
                 |> Effect.fromCmd
             )
 
+        SyncApplePriceClicked product ->
+            ( { model | applePriceSyncs = Dict.insert product.id SyncingApplePrice model.applePriceSyncs }
+            , Market.syncApplePrice shared.accounts (maybeAccountServer shared model.host) product.id
+                |> Task.attempt (GotApplePriceSync product.id)
+                |> Effect.fromCmd
+            )
+
+        GotApplePriceSync productId (Ok ( maybeAccountsPanelMsg, response )) ->
+            ( { model | applePriceSyncs = Dict.insert productId (SyncedApplePrice response) model.applePriceSyncs }
+            , accountsPanelEffect maybeAccountsPanelMsg
+            )
+
+        GotApplePriceSync productId (Err err) ->
+            ( { model | applePriceSyncs = Dict.insert productId (SyncApplePriceFailed (AccountsPanel.grpcErrorToString err)) model.applePriceSyncs }
+            , Effect.none
+            )
+
         GotRowEditResult productId (Ok ( maybeAccountsPanelMsg, product )) ->
             ( { model
                 | rowEdits = Dict.remove productId model.rowEdits
@@ -726,6 +760,7 @@ productFromForm existing form =
         , amount = Maybe.withDefault 0 (String.toInt form.amountText)
         , currency = form.currency
         , availableCount = Maybe.withDefault 0 (String.toInt form.availableCountText)
+        , appleProductId = String.trim form.appleProductIdText
         , details = detailsFromForm form
     }
 
@@ -1095,7 +1130,8 @@ tierCardView shared isPrimary isAdmin model product =
                   else
                     text ""
                 , if isAdmin then
-                    div [ class "market-tier-admin-actions" ]
+                    div [ class "market-tier-admin-column" ]
+                        [ div [ class "market-tier-admin-actions" ]
                         [ button [ onClick (EditProductClicked product) ] [ text "Edit" ]
                         , button [ onClick (RowDelistToggleClicked product) ]
                             [ text
@@ -1107,6 +1143,8 @@ tierCardView shared isPrimary isAdmin model product =
                                 )
                             ]
                         ]
+                        , applePriceSyncView model product
+                        ]
 
                   else if Market.isSoldOut product then
                     text ""
@@ -1114,6 +1152,92 @@ tierCardView shared isPrimary isAdmin model product =
                   else
                     buyView shared model product
                 ]
+
+
+{-| An admin's "Set App Store Price" button for a product sold in the iOS app, and what came of the last try. The server sets
+the price through the App Store Connect API (needs the API key on the server's Market tab) and says which price point it
+chose -- the lowest one Apple sells at or above the target, which can be a little over it.
+-}
+applePriceSyncView : Model -> MarketProduct -> Html Msg
+applePriceSyncView model product =
+    if String.isEmpty product.appleProductId then
+        text ""
+
+    else
+        let
+            syncing : Bool
+            syncing =
+                Dict.get product.id model.applePriceSyncs == Just SyncingApplePrice
+        in
+        div [ class "market-apple-price-sync" ]
+            [ button
+                [ onClick (SyncApplePriceClicked product)
+                , disabled syncing
+                , title "Sets the US App Store price. For a one-time product this replaces its whole price schedule in App Store Connect (regional overrides and scheduled changes are removed)."
+                ]
+                [ text
+                    (if syncing then
+                        "Setting App Store Price…"
+
+                     else
+                        "Set App Store Price"
+                    )
+                ]
+            , case Dict.get product.id model.applePriceSyncs of
+                Just (SyncedApplePrice response) ->
+                    small [ class "market-apple-price-hint" ]
+                        [ text
+                            ("Set to "
+                                ++ Market.formatAmount (Conversions.int64ToInt response.price) product.currency
+                                ++ " in the US App Store"
+                                ++ (if response.price /= response.requestedPrice then
+                                        " (the closest price Apple sells above " ++ Market.formatAmount (Conversions.int64ToInt response.requestedPrice) product.currency ++ ")"
+
+                                    else
+                                        ""
+                                   )
+                                ++ (if response.existingSubscribersKeepPrice then
+                                        ". People already subscribed keep their price."
+
+                                    else
+                                        "."
+                                   )
+                            )
+                        ]
+
+                Just (SyncApplePriceFailed err) ->
+                    small [ class "market-apple-price-hint market-apple-price-error" ] [ text (applePriceSyncErrorText err) ]
+
+                _ ->
+                    text ""
+            ]
+
+
+applePriceSyncErrorText : String -> String
+applePriceSyncErrorText err =
+    if String.contains "app_store_connect_not_configured" err then
+        "Add the App Store Connect API key on the server's Market tab first."
+
+    else if String.contains "apple_not_configured" err then
+        "Turn on the App Store (with the app's bundle ID) on the server's Market tab first."
+
+    else if String.contains "apple_price_needs_usd" err then
+        "App Store prices are set from a US-dollar price: this product is priced in another currency."
+
+    else if String.contains "app_store_product_not_found" err then
+        "App Store Connect has no app or product with these identifiers: create the in-app purchase there first."
+
+    else if String.contains "app_store_price_unavailable" err then
+        "Apple sells no price point at or above that price."
+
+    else if String.contains "app_store_connect_rejected" err then
+        "App Store Connect refused the request: check the API key's role (App Manager or Admin) and the product's state."
+
+    else if String.contains "app_store_connect_unreachable" err then
+        "App Store Connect couldn't be reached. Try again in a moment."
+
+    else
+        err
 
 
 {-| The extra `Permission`s a tier grants, as the same read-only badge chips
@@ -1282,6 +1406,41 @@ typeAndPeriodSelectors form =
     ]
 
 
+{-| The App Store product ID input (blank = not sold in the iOS app), with the price the server
+expects the App Store listing to have: Apple keeps 15% of what it charges, so the target is 18%
+above the regular price (`Market.appleTargetAmount`, mirroring the server's `apple_price`). The
+server can set it for the admin ("Set App Store Price" on the product, with an App Store Connect API key saved on
+the server's Market tab) or the admin picks the matching tier in App Store Connect by hand.
+-}
+appleProductIdField : ((ProductForm -> String -> ProductForm) -> String -> msg) -> ProductForm -> List (Html msg)
+appleProductIdField change form =
+    let
+        amount : Int
+        amount =
+            Maybe.withDefault 0 (String.toInt form.amountText)
+    in
+    [ input
+        [ placeholder "App Store product ID (blank = not sold in the iOS app)"
+        , value form.appleProductIdText
+        , onInput (change (\f text -> { f | appleProductIdText = text }))
+        ]
+        []
+    , if String.trim form.appleProductIdText /= "" && amount > 0 then
+        small [ class "market-apple-price-hint" ]
+            [ text
+                ("Set the App Store price to "
+                    ++ Market.formatAmount (Market.appleTargetAmount amount) form.currency
+                    ++ " (18% above "
+                    ++ Market.formatAmount amount form.currency
+                    ++ ", to cover Apple's 15% fee)."
+                )
+            ]
+
+      else
+        text ""
+    ]
+
+
 {-| The fields common to every `ProductForm` use, whether creating (`AddFormFieldChanged`, no
 `productId`) or editing an existing row (`RowEditFieldChanged productId`) -- `change` abstracts over
 that difference, same shape as `AIProviderGrantForm`'s own per-provider `Dict` update helpers.
@@ -1310,7 +1469,8 @@ productFormView aiProviders change form =
             , onInput (change (\f text -> { f | availableCountText = text }))
             ]
             []
-        :: (case form.type_ of
+        :: appleProductIdField change form
+        ++ (case form.type_ of
                 PURCHASETYPEMEDIASTORAGE ->
                     [ byteSizeSelectorView change
                         "Storage Allocation"

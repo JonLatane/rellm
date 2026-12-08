@@ -1,0 +1,1 @@
+DROP TABLE app_store_connect_credentials;

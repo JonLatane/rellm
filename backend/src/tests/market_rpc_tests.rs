@@ -29,6 +29,8 @@ fn media_storage_product(amount: u32, period: PurchasePeriod) -> MarketProduct {
         delisted_at: None,
         available_count: 0,
         sold_count: 0,
+        apple_product_id: String::new(),
+        apple_amount: 0,
         details: Some(market_product::Details::MediaStorageSubscriptionDetails(
             MediaStorageSubscriptionDetails {
                 allocation_bytes: 1_073_741_824, // 1GB,
@@ -253,6 +255,7 @@ fn make_market_purchase_rejects_when_market_is_disabled() {
             MakeMarketPurchaseRequest {
                 market_product_id: created.id,
                 rellm_hosting_details: None,
+                ..Default::default()
             },
             &buyer,
             conn,
@@ -283,6 +286,7 @@ fn make_market_purchase_fails_cleanly_without_stripe_configured() {
             MakeMarketPurchaseRequest {
                 market_product_id: created.id,
                 rellm_hosting_details: None,
+                ..Default::default()
             },
             &buyer,
             conn,
@@ -317,6 +321,7 @@ fn make_market_purchase_rejects_delisted_products() {
             MakeMarketPurchaseRequest {
                 market_product_id: created.id,
                 rellm_hosting_details: None,
+                ..Default::default()
             },
             &buyer,
             conn,
@@ -348,6 +353,8 @@ fn make_market_purchase_requires_rellm_hosting_details_for_rellm_hosting_product
                 details: None,
                 available_count: 0,
                 sold_count: 0,
+                apple_product_id: String::new(),
+                apple_amount: 0,
             },
             &admin,
             conn,
@@ -359,6 +366,7 @@ fn make_market_purchase_requires_rellm_hosting_details_for_rellm_hosting_product
             MakeMarketPurchaseRequest {
                 market_product_id: created.id,
                 rellm_hosting_details: None,
+                ..Default::default()
             },
             &buyer,
             conn,
@@ -440,6 +448,7 @@ fn make_market_purchase_rejects_a_sold_out_product() {
             MakeMarketPurchaseRequest {
                 market_product_id: created.id,
                 rellm_hosting_details: None,
+                ..Default::default()
             },
             &buyer,
             conn,
@@ -685,6 +694,8 @@ fn rellm_hosting_product() -> MarketProduct {
         delisted_at: None,
         available_count: 0,
         sold_count: 0,
+        apple_product_id: String::new(),
+        apple_amount: 0,
         details: None,
     }
 }
@@ -1239,6 +1250,8 @@ fn permissions_access_product(permissions: Vec<Permission>) -> MarketProduct {
         delisted_at: None,
         available_count: 0,
         sold_count: 0,
+        apple_product_id: String::new(),
+        apple_amount: 0,
         details: Some(market_product::Details::PermissionsAccessSubscriptionDetails(
             PermissionsAccessSubscriptionDetails {
                 permissions: permissions.into_iter().map(|p| p as i32).collect(),
@@ -1367,6 +1380,7 @@ fn make_market_purchase_rejects_a_permission_no_longer_purchasable() {
             MakeMarketPurchaseRequest {
                 market_product_id: created.id,
                 rellm_hosting_details: None,
+                ..Default::default()
             },
             &buyer,
             conn,

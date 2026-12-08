@@ -1034,12 +1034,32 @@ pub fn configure_market(conn: &mut PgPooledConnection, enabled: bool) {
         .set(
             server_configurations::market_settings.eq(serde_json::to_value(MarketSettings {
                 enabled,
-                stripe_configured: false,
+                ..Default::default()
             })
             .unwrap()),
         )
         .execute(conn)
         .expect("failed to configure test market_settings");
+}
+
+/// Turns the App Store on for Market (`market_settings.apple_config`) with `bundle_id` -- after `configure_market`, which
+/// replaces `market_settings` whole.
+pub fn configure_apple(conn: &mut PgPooledConnection, bundle_id: &str, allow_sandbox: bool) {
+    let existing = crate::rpcs::get_server_configuration_model(conn)
+        .expect("failed to load or create test server configuration");
+    let mut market: MarketSettings = existing
+        .market_settings
+        .and_then(|m| serde_json::from_value(m).ok())
+        .unwrap_or_default();
+    market.apple_config = Some(AppleConfig {
+        apple_enabled: true,
+        apple_bundle_id: bundle_id.to_string(),
+        apple_allow_sandbox: allow_sandbox,
+    });
+    diesel::update(server_configurations::table.filter(server_configurations::id.eq(existing.id)))
+        .set(server_configurations::market_settings.eq(serde_json::to_value(market).unwrap()))
+        .execute(conn)
+        .expect("failed to configure test apple_config");
 }
 
 /// Reads `MediaSettings.server_media_usage_bytes` off whichever `server_configurations` row is

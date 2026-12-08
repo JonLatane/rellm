@@ -5,8 +5,15 @@ import SwiftUI
 struct PostCard: View {
     let post: FeedPost
     var depth = 0
+    /// Tapping the card opens the post's page (a Rellm post; the post's own page turns this off).
+    var opens = true
     @Environment(\.appTheme) private var theme
+    @Environment(\.openRoute) private var openRoute
     @State private var revealed = false
+
+    private var route: AppRoute? {
+        opens && depth == 0 && post.source.kind == .rellm ? .post(host: post.source.host, id: post.sourceId) : nil
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -42,7 +49,10 @@ struct PostCard: View {
         .overlay {
             if depth > 0 { RoundedRectangle(cornerRadius: 12).strokeBorder(Color.secondary.opacity(0.3)) }
         }
+        .contentShape(RoundedRectangle(cornerRadius: depth == 0 ? 16 : 12))
+        .onTapGesture { if let route { openRoute(route) } }
         .accessibilityElement(children: .contain)
+        .accessibilityAction(named: "Open post") { if let route { openRoute(route) } }
     }
 
     private var content: some View {
@@ -71,7 +81,11 @@ struct PostCard: View {
         HStack(spacing: 18) {
             counter("bubble.left", post.replyCount, "replies")
             counter("arrow.2.squarepath", post.shareCount, "boosts")
-            counter("heart", post.likeCount, "likes")
+            if post.source.kind == .rellm {
+                StarButton(post: post)
+            } else {
+                counter("heart", post.likeCount, "likes")
+            }
             Spacer()
             if let link = post.permalink {
                 Link(destination: link) { Image(systemName: "arrow.up.right.square") }
@@ -87,6 +101,32 @@ struct PostCard: View {
         Label("\(count)", systemImage: symbol)
             .labelStyle(.titleAndIcon)
             .accessibilityLabel("\(count) \(label)")
+    }
+}
+
+/// Stars a Rellm post: remembered on this device, counted on the server.
+struct StarButton: View {
+    let post: FeedPost
+    @EnvironmentObject private var session: NativeSession
+    @State private var delta = 0
+    @State private var serverCount: Int?
+
+    var body: some View {
+        let starred = session.isStarred(host: post.source.host, postId: post.sourceId)
+        Button {
+            Task {
+                let willStar = !starred
+                delta += willStar ? 1 : -1
+                serverCount = await session.toggleStar(host: post.source.host, postId: post.sourceId)
+                if serverCount != nil { delta = 0 }
+            }
+        } label: {
+            Label("\(serverCount ?? max(0, post.likeCount + delta))", systemImage: starred ? "star.fill" : "star")
+                .foregroundStyle(starred ? Color.yellow : Color.secondary)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(starred ? "Starred, \(serverCount ?? post.likeCount + delta) stars" : "Star, \(serverCount ?? post.likeCount + delta) stars")
+        .accessibilityHint("Stars or unstars this post")
     }
 }
 

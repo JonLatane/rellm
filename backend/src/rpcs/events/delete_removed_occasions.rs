@@ -48,16 +48,26 @@ pub(super) fn delete_removed_occasions_impl(
         .filter_map(|(_, post, _)| post.user_id)
         .collect();
 
-    diesel::delete(
-        occasions::table.filter(occasions::post_id.eq_any(removed_occasion_ids)),
-    )
+    delete_occasions_and_refresh_counts(&removed_occasion_ids, removed_occasion_owner_ids, current_user, conn)
+}
+
+/// Deletes the `Occasion` rows with these `post_id`s (their own `Post`s stay) and refreshes the event counts of
+/// `current_user` and of `owner_ids` (the users who owned the removed occasions' `Post`s -- an admin may be deleting
+/// someone else's). Shared by `DeleteRemovedOccasions` and `DeleteOccasion`.
+pub(super) fn delete_occasions_and_refresh_counts(
+    removed_occasion_ids: &[i64],
+    owner_ids: Vec<i64>,
+    current_user: &models::User,
+    conn: &mut PgPooledConnection,
+) -> Result<(), Status> {
+    diesel::delete(occasions::table.filter(occasions::post_id.eq_any(removed_occasion_ids)))
         .execute(conn)
         .map_err(|e| {
             log::error!("Failed to delete event occasions: {:?}", crate::logic::log_redaction::safe_error(&e));
             Status::new(Code::Internal, "failed_to_delete_occasions")
         })?;
 
-    let mut affected_user_ids = removed_occasion_owner_ids;
+    let mut affected_user_ids = owner_ids;
     affected_user_ids.push(current_user.id);
     affected_user_ids.sort_unstable();
     affected_user_ids.dedup();

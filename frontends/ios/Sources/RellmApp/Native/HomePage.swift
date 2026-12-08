@@ -1,26 +1,42 @@
 import SwiftUI
 
-/// The Home tab: the server's name and description over its posts and events -- the same views as the Posts and Events
-/// tabs, embedded under a header.
+/// The Home tab, as the web app builds it from the server's `CustomHomePage`: posts the admin pinned (collapsible) at the
+/// top, then -- by default -- an Events strip (a row or a short calendar) over the Posts feed. Each strip has a
+/// "maximize" button to the tab that shows it full size. A server can instead make Home its Events, its Posts, or one post.
 struct HomePage: View {
     @EnvironmentObject private var session: NativeSession
     @EnvironmentObject private var app: AppModel
     @StateObject private var holder = Holder()
-    @State private var section: FeedSection = .posts
+    @AppStorage("home.pinnedPostsCollapsed") private var pinnedCollapsed = false
     @Environment(\.barInset) private var barInset
     @Environment(\.appTheme) private var theme
 
     var body: some View {
-        let models = holder.models(session: session)
+        let config = app.branding.tabs.home ?? HomeConfig()
+        let models = holder.models(session: session, config: config)
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 16) {
                 header
-                Picker("Show", selection: $section) { ForEach(FeedSection.allCases) { Text($0.rawValue).tag($0) } }
-                    .pickerStyle(.segmented)
-                    .padding(.horizontal, 12)
-                switch section {
-                case .posts: PostsFeedContent(model: models.posts)
-                case .events: EventsContent(model: models.events)
+                if !config.pinnedPostIds.isEmpty {
+                    PinnedPostsSection(ids: config.pinnedPostIds, model: models.pinned, collapsed: $pinnedCollapsed)
+                }
+                if config.showsEventsStrip {
+                    VStack(alignment: .leading, spacing: 8) {
+                        SectionHeader(title: "Events", maximizes: .events) { EventLayoutPicker(model: models.strip).frame(width: 150) }
+                        EventsContent(model: models.strip, showControls: false, strip: true)
+                            .padding(.horizontal, 12)
+                    }
+                }
+                switch config.target {
+                case .feed, .posts:
+                    VStack(alignment: .leading, spacing: 8) {
+                        if config.target == .feed { SectionHeader(title: "Posts", maximizes: .posts) }
+                        PostsFeedContent(model: models.posts)
+                    }
+                case .events:
+                    EventsContent(model: models.events)
+                case .post(let id):
+                    SinglePostContent(postId: id).padding(.horizontal, 12)
                 }
             }
             .padding(.top, 8)
@@ -28,11 +44,29 @@ struct HomePage: View {
         .contentMargins(.bottom, barInset, for: .scrollContent)
         .contentMargins(.bottom, barInset, for: .scrollIndicators)
         .refreshable {
-            if section == .posts { await models.posts.refresh() } else { await models.events.reload() }
+            async let pinned: Void = models.pinned.load(ids: config.pinnedPostIds, session: session)
+            async let strip: Void = models.strip.reload()
+            if config.target == .events { await models.events.reload() } else { await models.posts.refresh() }
+            _ = await (pinned, strip)
+        }
+        // Branding can change under a Home that is already showing (the cached copy first, then the live one): the strip
+        // follows what the server now starts it as, and keeps a reader's own choice when the change is unrelated.
+        .onChange(of: StripDefaults(asRow: config.stripAsRow, span: config.stripCalendarSpan)) { old, new in
+            models.strip.applyServerDefaults(layout: new.asRow ? .row : .calendar, span: new.span)
+        }
+        .task(id: config.pinnedPostIds) { await models.pinned.load(ids: config.pinnedPostIds, session: session) }
+        .onChange(of: session.contentRevision) { _, _ in
+            models.posts.reload()
+            Task { if config.showsEventsStrip { await models.strip.reload() } }
         }
         .onChange(of: session.book.feedContext) { _, _ in
             models.posts.reload()
-            Task { await models.events.reload() }
+            Task {
+                // The strip only runs when it is shown, and the full Events page only when Home is the Events.
+                if config.showsEventsStrip { await models.strip.reload() }
+                if config.target == .events { await models.events.reload() }
+                await models.pinned.load(ids: config.pinnedPostIds, session: session)
+            }
         }
     }
 
@@ -53,13 +87,89 @@ struct HomePage: View {
 
     @MainActor
     final class Holder: ObservableObject {
-        struct Models { let posts: PostsModel; let events: EventsModel }
+        struct Models {
+            let posts: PostsModel
+            /// The strip over the feed (a row or a short calendar).
+            let strip: EventsModel
+            /// The full Events page, when the server makes Home its Events.
+            let events: EventsModel
+            let pinned: PinnedPostsModel
+        }
         private var created: Models?
-        func models(session: NativeSession) -> Models {
+        func models(session: NativeSession, config: HomeConfig) -> Models {
             if let created { return created }
-            let made = Models(posts: PostsModel(session: session), events: EventsModel(session: session))
+            let made = Models(
+                posts: PostsModel(session: session),
+                strip: EventsModel(session: session, embedded: true, layout: config.stripAsRow ? .row : .calendar, span: config.stripCalendarSpan),
+                events: EventsModel(session: session),
+                pinned: PinnedPostsModel())
             created = made
             return made
+        }
+    }
+}
+
+/// What the server says the Home events strip starts as.
+private struct StripDefaults: Equatable {
+    var asRow: Bool
+    var span: CalendarSpan
+}
+
+/// The posts an admin pinned to Home (`pinned_post_ids`), loaded one `GetPosts` each, in the admin's order.
+@MainActor
+final class PinnedPostsModel: ObservableObject {
+    @Published private(set) var posts: [FeedPost] = []
+    @Published private(set) var isLoading = false
+    private var generation = 0
+
+    func load(ids: [String], session: NativeSession) async {
+        generation += 1
+        let gen = generation
+        guard !ids.isEmpty else {
+            posts = []
+            return
+        }
+        isLoading = true
+        defer { if gen == generation { isLoading = false } }
+        let source = session.dataSource(host: nil)
+        var found: [String: FeedPost] = [:]
+        await withTaskGroup(of: (String, FeedPost?).self) { group in
+            for id in ids {
+                group.addTask { (id, try? await source?.post(id: id)) }
+            }
+            for await (id, post) in group { found[id] = post }
+        }
+        guard gen == generation else { return }
+        // A pinned post that can't be had (deleted, not visible to this reader) is just left out.
+        posts = ids.compactMap { found[$0] }
+    }
+}
+
+/// The pinned posts, under a heading that collapses them.
+struct PinnedPostsSection: View {
+    let ids: [String]
+    @ObservedObject var model: PinnedPostsModel
+    @Binding var collapsed: Bool
+
+    var body: some View {
+        if model.posts.isEmpty && !model.isLoading {
+            EmptyView()
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                SectionHeader(title: "Pinned", collapsed: $collapsed) {
+                    Label("\(model.posts.count)", systemImage: "pin.fill")
+                        .labelStyle(.titleAndIcon)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .opacity(model.posts.isEmpty ? 0 : 1)
+                }
+                if !collapsed {
+                    if model.isLoading && model.posts.isEmpty {
+                        ProgressView().frame(maxWidth: .infinity).padding(.vertical, 8)
+                    }
+                    ForEach(model.posts) { PostCard(post: $0).padding(.horizontal, 12) }
+                }
+            }
         }
     }
 }
@@ -70,6 +180,8 @@ struct AboutPage: View {
     @EnvironmentObject private var app: AppModel
     @Environment(\.barInset) private var barInset
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.openRoute) private var openRoute
+    @State private var isAdmin = false
 
     var body: some View {
         ScrollView {
@@ -87,6 +199,12 @@ struct AboutPage: View {
                 } else {
                     RichBlocksView(blocks: blocks)
                 }
+                if isAdmin {
+                    Button { openRoute(.serverSettings(host: session.mainHost)) } label: {
+                        Label("Server Settings", systemImage: "gearshape")
+                    }
+                    .buttonStyle(.bordered)
+                }
                 if let url = session.endpoint.url(path: "/") {
                     Link(destination: url) { Label("Open \(session.mainHost) in browser", systemImage: "safari") }
                 }
@@ -95,33 +213,45 @@ struct AboutPage: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .contentMargins(.bottom, barInset, for: .scrollContent)
+        .task { isAdmin = await session.viewer(host: session.mainHost)?.isAdmin ?? false }
     }
 }
 
 /// One post a server pinned as a tab.
 struct PostTabPage: View {
     let postId: String
+    @Environment(\.barInset) private var barInset
+
+    var body: some View {
+        ScrollView {
+            SinglePostContent(postId: postId).padding(12)
+        }
+        .contentMargins(.bottom, barInset, for: .scrollContent)
+    }
+}
+
+/// A post loaded by ID: what a tab (or the Home tab) that is "one post" shows. Not a scroll view itself.
+struct SinglePostContent: View {
+    let postId: String
     @EnvironmentObject private var session: NativeSession
     @State private var state: Load = .loading
-    @Environment(\.barInset) private var barInset
 
     enum Load { case loading, loaded(FeedPost), failed }
 
     var body: some View {
-        ScrollView {
+        Group {
             switch state {
-            case .loading: ProgressView().padding(40)
+            case .loading: ProgressView().frame(maxWidth: .infinity).padding(40)
             case .failed:
                 ContentUnavailableView {
                     Label("Couldn't load this page", systemImage: "doc.text")
                 } actions: {
                     Button("Try Again") { Task { await load() } }
                 }
-            case .loaded(let post): PostCard(post: post).padding(12)
+            case .loaded(let post): PostCard(post: post)
             }
         }
-        .contentMargins(.bottom, barInset, for: .scrollContent)
-        .task { await load() }
+        .task(id: postId) { await load() }
     }
 
     private func load() async {

@@ -1,0 +1,8 @@
+DROP TABLE apple_purchase_intents;
+ALTER TABLE market_payments DROP COLUMN apple_transaction_id;
+DROP INDEX market_purchases_apple_transaction_id_key;
+ALTER TABLE market_purchases DROP COLUMN apple_transaction_id;
+DROP INDEX market_subscriptions_apple_original_transaction_id_key;
+ALTER TABLE market_subscriptions DROP COLUMN apple_original_transaction_id;
+DROP INDEX market_products_apple_product_id_key;
+ALTER TABLE market_products DROP COLUMN apple_product_id;

@@ -90,6 +90,9 @@ pub fn validate_custom_tab_set(custom_tabs: &CustomNavigationTabSet) -> Result<(
 }
 
 pub fn validate_configuration(config: &ServerConfiguration) -> Result<(), Status> {
+    if let Some(apple) = config.market_settings.as_ref().and_then(|m| m.apple_config.as_ref()) {
+        validate_apple_config(apple)?;
+    }
     if let Some(custom_tabs) = config.custom_tabs.as_ref() {
         validate_custom_tab_set(custom_tabs)?;
     }
@@ -287,6 +290,18 @@ fn validate_vapid_private_key(private_vapid_key: &str) -> Result<(), Status> {
             Code::InvalidArgument,
             "private_vapid_key_must_be_a_32_byte_p256_scalar",
         ));
+    }
+    Ok(())
+}
+
+/// An enabled `AppleConfig` needs the app's bundle identifier -- reverse-DNS-looking text (letters, digits, `.` and `-`).
+fn validate_apple_config(apple: &AppleConfig) -> Result<(), Status> {
+    let bundle_id = apple.apple_bundle_id.trim();
+    if apple.apple_enabled && bundle_id.is_empty() {
+        return Err(Status::new(Code::InvalidArgument, "apple_bundle_id_required"));
+    }
+    if bundle_id.len() > 155 || !bundle_id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-')) {
+        return Err(Status::new(Code::InvalidArgument, "invalid_apple_bundle_id"));
     }
     Ok(())
 }

@@ -52,7 +52,7 @@ import Effect exposing (Effect)
 import Gen.Route
 import Grpc
 import Html exposing (Html, a, button, div, h2, h3, hr, input, label, li, option, p, select, span, text, ul)
-import Html.Attributes exposing (attribute, checked, class, classList, disabled, href, id, name, novalidate, placeholder, readonly, selected, style, tabindex, title, type_, value)
+import Html.Attributes exposing (attribute, checked, class, classList, disabled, href, id, name, novalidate, placeholder, readonly, rel, selected, style, tabindex, target, title, type_, value)
 import Html.Events exposing (onCheck, onClick, onInput, onSubmit)
 import Http
 import Json.Decode as Decode
@@ -6608,10 +6608,6 @@ subscriptionRowView browserTimeZone mainFrontendHost maybeThreadHost canCancel c
         state =
             Market.effectiveState subscription
 
-        actionStatus : SubmitStatus
-        actionStatus =
-            Dict.get subscription.id cancelingSubscriptions |> Maybe.withDefault Idle
-
         -- Only the buyer's own profile can link to its fulfillment thread (that's the buyer's chat).
         threadLink : Html Msg
         threadLink =
@@ -6649,46 +6645,55 @@ subscriptionRowView browserTimeZone mainFrontendHost maybeThreadHost canCancel c
         , timestampLineView "Canceled" browserTimeZone subscription.canceledAt
         , timestampLineView "Service ended" browserTimeZone subscription.serviceTerminatedAt
         , threadLink
-        , if canCancel && state == SUBSCRIPTIONACTIVE then
-            div [ class "profile-subscription-cancel" ]
-                [ button
-                    [ class "profile-edit-button"
-                    , onClick (CancelSubscriptionClicked subscription)
-                    , disabled (actionStatus == Submitting)
-                    ]
-                    [ text
-                        (if actionStatus == Submitting then
-                            "Canceling…"
-
-                         else
-                            "Cancel Subscription"
-                        )
-                    ]
-                , editErrorView actionStatus
-                ]
-
-          -- Resume = buying the product again *as the signed-in account*, so it can only ever resume that
-          -- account's own subscription: never offered on someone else's profile (an admin's view).
-          else if maybeThreadHost /= Nothing && state == SUBSCRIPTIONACTIVEBUTCANCELED then
-            div [ class "profile-subscription-cancel" ]
-                [ button
-                    [ class "profile-edit-button"
-                    , onClick (ResumeSubscriptionClicked subscription)
-                    , disabled (actionStatus == Submitting)
-                    ]
-                    [ text
-                        (if actionStatus == Submitting then
-                            "Resuming…"
-
-                         else
-                            "Resume Subscription"
-                        )
-                    ]
-                , editErrorView actionStatus
-                ]
+        , if Market.isBilledByApple subscription && (state == SUBSCRIPTIONACTIVE || state == SUBSCRIPTIONACTIVEBUTCANCELED) then
+            appStoreManageView
 
           else
-            text ""
+            let
+                actionStatus : SubmitStatus
+                actionStatus =
+                    Dict.get subscription.id cancelingSubscriptions |> Maybe.withDefault Idle
+            in
+            if canCancel && state == SUBSCRIPTIONACTIVE then
+                div [ class "profile-subscription-cancel" ]
+                    [ button
+                        [ class "profile-edit-button"
+                        , onClick (CancelSubscriptionClicked subscription)
+                        , disabled (actionStatus == Submitting)
+                        ]
+                        [ text
+                            (if actionStatus == Submitting then
+                                "Canceling…"
+
+            else
+                                "Cancel Subscription"
+                            )
+                        ]
+                    , editErrorView actionStatus
+                    ]
+
+            -- Resume = buying the product again *as the signed-in account*, so it can only ever resume that
+            -- account's own subscription: never offered on someone else's profile (an admin's view).
+            else if maybeThreadHost /= Nothing && state == SUBSCRIPTIONACTIVEBUTCANCELED then
+                div [ class "profile-subscription-cancel" ]
+                    [ button
+                        [ class "profile-edit-button"
+                        , onClick (ResumeSubscriptionClicked subscription)
+                        , disabled (actionStatus == Submitting)
+                        ]
+                        [ text
+                            (if actionStatus == Submitting then
+                                "Resuming…"
+
+            else
+                                "Resume Subscription"
+                            )
+                        ]
+                    , editErrorView actionStatus
+                    ]
+
+            else
+                text ""
         , billingHistoryView browserTimeZone subscription.billingHistory
         ]
 
@@ -6962,7 +6967,7 @@ billingHistoryRowView browserTimeZone purchase =
                 ( [], [] ) ->
                     ""
 
-        cardSuffix : Maybe { a | cardBrand : String, cardLast4 : String } -> String
+        cardSuffix : Maybe { a | cardBrand : String, cardLast4 : String, viaAppStore : Bool } -> String
         cardSuffix maybeMethod =
             maybeMethod |> Maybe.map (\m -> " · " ++ formatCardMethod m) |> Maybe.withDefault ""
     in
@@ -6972,13 +6977,30 @@ billingHistoryRowView browserTimeZone purchase =
         ]
 
 
+{-| An App Store subscription is billed and cancelled by Apple, never by this server
+(`CancelMarketSubscription` refuses it with `manage_in_app_store`), so instead of a Cancel button
+it points the person at their App Store subscription settings.
+-}
+appStoreManageView : Html msg
+appStoreManageView =
+    div [ class "profile-subscription-cancel" ]
+        [ text "Billed by the App Store. To cancel or change it, open your "
+        , a [ href Market.appStoreSubscriptionsUrl, target "_blank", rel "noopener noreferrer" ] [ text "App Store subscription settings" ]
+        , text "."
+        ]
+
+
 {-| E.g. "Visa •••• 4242" -- works for both `MarketPaymentMethod` and `MarketRefundMethod` (same
 `cardBrand`/`cardLast4` fields, structurally, just distinct generated types -- see
 `market.proto`'s own doc on why they're kept separate).
 -}
-formatCardMethod : { a | cardBrand : String, cardLast4 : String } -> String
+formatCardMethod : { a | cardBrand : String, cardLast4 : String, viaAppStore : Bool } -> String
 formatCardMethod method =
-    capitalizeWord method.cardBrand ++ " •••• " ++ method.cardLast4
+    if method.viaAppStore then
+        "App Store"
+
+    else
+        capitalizeWord method.cardBrand ++ " •••• " ++ method.cardLast4
 
 
 capitalizeWord : String -> String

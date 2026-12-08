@@ -16,7 +16,7 @@ use crate::marshaling::*;
 use crate::models;
 use crate::protos::*;
 use crate::rpcs::{
-    create_new_occasions, delete_removed_occasions, update_event_details,
+    create_new_occasions, delete_occasion, delete_removed_occasions, update_event_details,
     update_occasions,
 };
 use crate::schema::{occasions, posts};
@@ -620,6 +620,180 @@ mod delete_removed_occasions_specs {
             let author = models::get_user(author.id, conn)?;
             assert_eq!(author.occasion_count, 0);
 
+            Ok(())
+        });
+    }
+}
+
+mod delete_occasion_specs {
+    use super::*;
+
+    fn occasion_request(occasion_id: i64, event_id: Option<i64>) -> Occasion {
+        Occasion {
+            event_id: event_id.map(|id| id.to_proto_id()).unwrap_or_default(),
+            post: Some(Post {
+                id: occasion_id.to_proto_id(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn deletes_only_the_named_occasion_and_returns_the_rest() {
+        let mut conn = test_conn();
+        conn.test_transaction::<_, Status, _>(|conn| {
+            let author = create_user(conn, "dos_author");
+            let author = grant_permissions(conn, &author, vec![Permission::PublishEventsLocally]);
+            let (event, _) = create_event(conn, &author, EventOpts { default_occasion: None, ..Default::default() });
+            let (first, _) = create_occasion(conn, &event, Some(&author), OccasionOpts::default());
+            let (second, second_post) = create_occasion(conn, &event, Some(&author), OccasionOpts::default());
+            let (third, _) = create_occasion(conn, &event, Some(&author), OccasionOpts::default());
+
+            let remaining = delete_occasion(occasion_request(second.post_id, Some(event.post_id)), &author, conn)
+                .expect("delete_occasion should succeed");
+
+            assert!(occasion_row(conn, second.post_id).is_none());
+            assert!(occasion_row(conn, first.post_id).is_some());
+            assert!(occasion_row(conn, third.post_id).is_some());
+            assert_eq!(post_row(conn, second_post.id).id, second_post.id, "the occasion's own Post should survive");
+            let mut ids: Vec<String> = remaining.occasions.iter().filter_map(|o| o.post.as_ref().map(|p| p.id.clone())).collect();
+            ids.sort();
+            let mut expected = vec![first.post_id.to_proto_id(), third.post_id.to_proto_id()];
+            expected.sort();
+            assert_eq!(ids, expected);
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn leaves_occasions_the_caller_does_not_own_or_list_alone() {
+        // `DeleteRemovedOccasions` would delete every occasion missing from the list it is sent; this one never looks at one.
+        let mut conn = test_conn();
+        conn.test_transaction::<_, Status, _>(|conn| {
+            let author = create_user(conn, "dos_owner");
+            let author = grant_permissions(conn, &author, vec![Permission::PublishEventsLocally]);
+            let other = create_user(conn, "dos_other");
+            let (event, _) = create_event(conn, &author, EventOpts { default_occasion: None, ..Default::default() });
+            let (mine, _) = create_occasion(conn, &event, Some(&author), OccasionOpts::default());
+            let (theirs_private, _) = create_occasion(
+                conn,
+                &event,
+                Some(&other),
+                OccasionOpts { visibility: Visibility::Private, ..Default::default() },
+            );
+
+            delete_occasion(occasion_request(mine.post_id, None), &author, conn).ok();
+
+            assert!(occasion_row(conn, mine.post_id).is_none());
+            assert!(
+                occasion_row(conn, theirs_private.post_id).is_some(),
+                "a private date someone else owns is not touched"
+            );
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn refuses_an_occasion_that_belongs_to_a_different_event() {
+        let mut conn = test_conn();
+        conn.test_transaction::<_, Status, _>(|conn| {
+            let author = create_user(conn, "dos_mixup");
+            let author = grant_permissions(conn, &author, vec![Permission::PublishEventsLocally]);
+            let (event, _) = create_event(conn, &author, EventOpts { default_occasion: None, ..Default::default() });
+            let (other_event, _) = create_event(conn, &author, EventOpts { default_occasion: None, ..Default::default() });
+            let (occasion, _) = create_occasion(conn, &event, Some(&author), OccasionOpts::default());
+
+            let err = delete_occasion(occasion_request(occasion.post_id, Some(other_event.post_id)), &author, conn).unwrap_err();
+            assert_eq!(err.message(), "occasion_not_in_event");
+            assert!(occasion_row(conn, occasion.post_id).is_some());
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn an_unknown_or_missing_occasion_is_refused() {
+        let mut conn = test_conn();
+        conn.test_transaction::<_, Status, _>(|conn| {
+            let author = create_user(conn, "dos_unknown");
+            let author = grant_permissions(conn, &author, vec![Permission::PublishEventsLocally]);
+            let err = delete_occasion(occasion_request(9_999_999, None), &author, conn).unwrap_err();
+            assert_eq!(err.code(), tonic::Code::NotFound);
+            let err = delete_occasion(Occasion::default(), &author, conn).unwrap_err();
+            assert_eq!(err.message(), "post_required");
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn a_non_owner_without_moderation_permissions_cannot_delete_an_occasion() {
+        let mut conn = test_conn();
+        conn.test_transaction::<_, Status, _>(|conn| {
+            let author = create_user(conn, "dos_owner2");
+            let author = grant_permissions(conn, &author, vec![Permission::PublishEventsLocally]);
+            let stranger = create_user(conn, "dos_stranger");
+            let (event, _) = create_event(conn, &author, EventOpts { default_occasion: None, ..Default::default() });
+            let (occasion, _) = create_occasion(conn, &event, Some(&author), OccasionOpts::default());
+
+            let err = delete_occasion(occasion_request(occasion.post_id, Some(event.post_id)), &stranger, conn).unwrap_err();
+            assert_ne!(err.message(), "");
+            assert!(occasion_row(conn, occasion.post_id).is_some(), "the occasion should not have been deleted");
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn who_may_not_edit_is_told_nothing_about_which_event_a_date_belongs_to() {
+        let mut conn = test_conn();
+        conn.test_transaction::<_, Status, _>(|conn| {
+            let author = create_user(conn, "dos_leak_owner");
+            let author = grant_permissions(conn, &author, vec![Permission::PublishEventsLocally]);
+            let stranger = create_user(conn, "dos_leak_stranger");
+            let (event, _) = create_event(conn, &author, EventOpts { default_occasion: None, ..Default::default() });
+            let (other_event, _) = create_event(conn, &author, EventOpts { default_occasion: None, ..Default::default() });
+            let (occasion, _) = create_occasion(conn, &event, Some(&author), OccasionOpts::default());
+
+            let matching = delete_occasion(occasion_request(occasion.post_id, Some(event.post_id)), &stranger, conn).unwrap_err();
+            let mismatched = delete_occasion(occasion_request(occasion.post_id, Some(other_event.post_id)), &stranger, conn).unwrap_err();
+            assert_eq!(matching.code(), mismatched.code());
+            assert_eq!(matching.message(), mismatched.message());
+            assert_ne!(mismatched.message(), "occasion_not_in_event");
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn deleting_the_last_date_succeeds_even_though_the_event_then_lists_nothing() {
+        let mut conn = test_conn();
+        conn.test_transaction::<_, Status, _>(|conn| {
+            let author = create_user(conn, "dos_last");
+            let author = grant_permissions(conn, &author, vec![Permission::PublishEventsLocally]);
+            let (event, _) = create_event(conn, &author, EventOpts { default_occasion: None, ..Default::default() });
+            let (only, _) = create_occasion(conn, &event, Some(&author), OccasionOpts::default());
+
+            let reply = delete_occasion(occasion_request(only.post_id, Some(event.post_id)), &author, conn)
+                .expect("the delete itself worked, so the call must say so");
+            assert!(occasion_row(conn, only.post_id).is_none());
+            assert!(reply.occasions.is_empty());
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn an_admin_can_delete_an_occasion_on_someone_elses_event() {
+        let mut conn = test_conn();
+        conn.test_transaction::<_, Status, _>(|conn| {
+            let author = create_user(conn, "dos_admin_author");
+            let author = grant_permissions(conn, &author, vec![Permission::PublishEventsLocally]);
+            let admin = create_user(conn, "dos_admin");
+            let admin = grant_permissions(conn, &admin, vec![Permission::Admin]);
+            let (event, _) = create_event(conn, &author, EventOpts { default_occasion: None, ..Default::default() });
+            let (gone, _) = create_occasion(conn, &event, Some(&author), OccasionOpts::default());
+            let (kept, _) = create_occasion(conn, &event, Some(&author), OccasionOpts::default());
+
+            delete_occasion(occasion_request(gone.post_id, Some(event.post_id)), &admin, conn).expect("an admin may delete it");
+            assert!(occasion_row(conn, gone.post_id).is_none());
+            assert!(occasion_row(conn, kept.post_id).is_some());
             Ok(())
         });
     }

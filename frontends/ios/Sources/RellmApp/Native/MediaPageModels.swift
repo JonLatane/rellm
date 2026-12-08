@@ -1,0 +1,151 @@
+import SwiftUI
+
+/// A list of media from every enabled Rellm server (or, for My Media, one account's own on its server): a kind of
+/// media (video, audio, images, or all), a search, and pages loaded as the reader scrolls. All the paging and merging
+/// rules are `MediaFeedState`'s (core, tested); this loads the pages.
+@MainActor
+final class MediaModel: ObservableObject {
+    /// Whose media this is: one account's, on its own server.
+    struct Owner: Equatable {
+        var host: String
+        var userId: String
+        var accountId: String
+    }
+
+    @Published private(set) var items: [MediaItem] = []
+    @Published private(set) var isLoading = false
+    @Published private(set) var hasLoaded = false
+    @Published private(set) var hasMore = false
+    @Published private(set) var failedHosts: [String] = []
+    @Published var search = ""
+    /// Narrows My Media to one kind (the media pages themselves have a fixed one).
+    @Published var kindFilter: MediaKind?
+
+    let fixedKind: MediaKind?
+    let owner: Owner?
+    private let session: NativeSession
+    private var state = MediaFeedState()
+    private var generation = 0
+    /// What the pages loaded so far were asked with: later pages must use the same, even if the fields have changed since.
+    private var activeSearch = ""
+    private var activeKind: MediaKind?
+
+    init(session: NativeSession, kind: MediaKind? = nil, owner: Owner? = nil) {
+        self.session = session
+        self.fixedKind = kind
+        self.owner = owner
+    }
+
+    var kind: MediaKind? { fixedKind ?? kindFilter }
+
+    var sources: [FeedSource] {
+        if let owner { return [FeedSource(kind: .rellm, host: owner.host)] }
+        return session.activeRellmServers.map { FeedSource(kind: .rellm, host: $0) }
+    }
+
+    func reload() async {
+        generation += 1
+        activeSearch = search
+        activeKind = kind
+        state.reset(sources: sources, ranked: !activeSearch.trimmingCharacters(in: .whitespaces).isEmpty)
+        items = []
+        hasLoaded = false
+        failedHosts = []
+        await loadPages()
+    }
+
+    func loadIfNeeded() async {
+        if !hasLoaded && !isLoading { await reload() }
+    }
+
+    func loadMoreIfNeeded(after item: MediaItem) async {
+        guard hasMore, !isLoading, items.suffix(6).contains(where: { $0.id == item.id }) else { return }
+        await loadPages()
+    }
+
+    private func loadPages() async {
+        let gen = generation
+        let pending = state.pending
+        guard !pending.isEmpty else {
+            hasLoaded = true
+            publish()
+            return
+        }
+        isLoading = true
+        let request = RellmDataSource.MediaRequest(kind: activeKind, userId: owner?.userId, searchText: activeSearch, page: 0)
+        let pages = pending.map { ($0, state.page(for: $0)) }
+        let session = self.session
+        let accountId = owner?.accountId
+        await withTaskGroup(of: (FeedSource, RellmDataSource.MediaPage?).self) { group in
+            for (source, page) in pages {
+                group.addTask {
+                    var next = request
+                    next.page = page
+                    guard let data = await session.dataSource(host: source.host, account: accountId) else { return (source, nil) }
+                    return (source, try? await data.media(next))
+                }
+            }
+            for await (source, result) in group {
+                guard gen == generation else { continue }
+                if let result { state.record(result.items, hasMore: result.hasMore, for: source) } else { state.fail(source) }
+            }
+        }
+        guard gen == generation else { return }
+        isLoading = false
+        hasLoaded = true
+        publish()
+        await session.reload()
+    }
+
+    private func publish() {
+        // My Media lists what the *kind* chip says; a server may send more than was asked (a stale cache, an old server).
+        items = state.items.filter { item in kind.map { item.kind == $0 } ?? true }
+        hasMore = state.hasMore
+        failedHosts = state.failedSources.map(\.host)
+    }
+
+    func delete(_ item: MediaItem) async -> Bool {
+        guard let data = session.dataSource(host: item.source.host, account: owner?.accountId) else { return false }
+        do {
+            try await data.deleteMedia(id: item.mediaId)
+            // Everything after it moved up a place on the server, so the pages already loaded no longer line up with the
+            // next offset: start the listing over (same search and kind).
+            await reload()
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    func rename(_ item: MediaItem, name: String, description: String) async -> Bool {
+        guard let data = session.dataSource(host: item.source.host, account: owner?.accountId) else { return false }
+        do {
+            _ = try await data.updateMedia(id: item.mediaId, name: name, description: description)
+            await reload()
+            return true
+        } catch {
+            return false
+        }
+    }
+}
+
+/// The signed-in account's storage, subscriptions and AI models, loaded when the Accounts panel (or My Media) needs them.
+@MainActor
+final class AccountDetailsModel: ObservableObject {
+    @Published private(set) var details: [String: AccountDetails] = [:]
+    @Published private(set) var loading: Set<String> = []
+    private let session: NativeSession
+
+    init(session: NativeSession) { self.session = session }
+
+    func load(_ account: RellmAccount) async {
+        guard !loading.contains(account.id), let data = session.dataSource(host: account.host, account: account.id) else { return }
+        loading.insert(account.id)
+        let result = await data.accountDetails()
+        loading.remove(account.id)
+        details[account.id] = result
+        await session.reload()
+    }
+
+    func forget(accountId: String) { details[accountId] = nil }
+}

@@ -9,7 +9,7 @@ struct UsersPage: View {
 
     var body: some View {
         let model = holder.model(session: session)
-        UsersList(model: model, servers: session.rellmServers)
+        UsersList(model: model, servers: session.activeRellmServers, mainHost: session.mainHost)
             .contentMargins(.bottom, barInset, for: .scrollContent)
             .contentMargins(.bottom, barInset, for: .scrollIndicators)
     }
@@ -29,6 +29,7 @@ struct UsersPage: View {
 private struct UsersList: View {
     @ObservedObject var model: UsersModel
     let servers: [String]
+    let mainHost: String
     @Environment(\.appTheme) private var theme
 
     var body: some View {
@@ -61,6 +62,10 @@ private struct UsersList: View {
         .searchable(text: $model.search, prompt: "Search people")
         .onSubmit(of: .search) { Task { await model.reload() } }
         .onChange(of: model.host) { _, _ in Task { await model.reload() } }
+        // A server switched off in the Accounts panel isn't searched any more: back to the app's own.
+        .onChange(of: servers, initial: true) { _, now in
+            if !now.contains(model.host) { model.host = mainHost }
+        }
         .task { if model.users.isEmpty && !model.isLoading { await model.reload() } }
         .refreshable { await model.reload() }
     }

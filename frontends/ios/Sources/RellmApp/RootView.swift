@@ -30,7 +30,13 @@ struct RootView: View {
         #endif
         .task { await model.start() }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { Task { await model.refreshIfStale() } }
+            model.session.inbox.isActive = phase == .active
+            if phase == .active {
+                Task {
+                    await model.refreshIfStale()
+                    await model.session.inbox.refresh()
+                }
+            }
         }
     }
 }
@@ -45,6 +51,11 @@ private struct MainTabs: View {
     let palette: BrandPalette
     let dark: Bool
 
+    /// The audio queue and player, shared by every tab.
+    @StateObject private var playback = PlaybackCenter()
+    /// The wide layout's sidebar (open or collapsed).
+    @StateObject private var sidebar = SidebarState()
+
     @State private var selection = "home"
     /// Tabs that have been shown: their pages exist (and keep their state) from then on.
     @State private var visited: Set<String> = ["home"]
@@ -58,6 +69,24 @@ private struct MainTabs: View {
                 .ignoresSafeArea(edges: .bottom)
         }
         .tint(palette.tint.color)
+        .environment(\.tabNavigator, navigator)
+        .environmentObject(playback)
+        .environmentObject(sidebar)
+        // An account that is its server's active one is played with the shared token, so a change to either set of tokens
+        // refreshes both (`pinnedAccountAuthorizers` reads whichever is newer).
+        .onChange(of: session.mediaAuthorizer, initial: true) { _, new in
+            playback.authorizer = new
+            playback.accountAuthorizers = session.pinnedAccountAuthorizers
+        }
+        // A queue started from another account's My Media plays with that account's own token, which is kept fresh while it plays.
+        .onChange(of: session.accountMediaTokens, initial: true) { _, _ in playback.accountAuthorizers = session.pinnedAccountAuthorizers }
+        .onChange(of: playback.queueAccountId) { old, new in
+            if let old { session.unpinMediaAccount(old) }
+            if let new { session.pinMediaAccount(new) }
+        }
+        .sheet(isPresented: $playback.showsFullPlayer) {
+            AudioPlayerSheet(playback: playback).environment(\.appTheme, AppTheme(branding: model.branding, dark: dark))
+        }
         .onChange(of: model.tabItems.map(\.id)) { _, ids in
             // The server changed its navigation and the selected tab is gone.
             if !ids.contains(selection) { selection = "home" }
@@ -66,43 +95,100 @@ private struct MainTabs: View {
             visited.insert(new)
             session.accountsOpen = false
         }
-    }
-
-    private func content(safeBottom: CGFloat) -> some View {
-        GeometryReader { proxy in
-            ZStack(alignment: .bottom) {
-                pages(size: proxy.size, safeBottom: safeBottom)
-                if session.accountsOpen {
-                    Color.black.opacity(0.25)
-                        .ignoresSafeArea()
-                        .onTapGesture { withAnimation(.smooth) { session.accountsOpen = false } }
-                        .transition(.opacity)
-                        .accessibilityHidden(true)
-                    AccountsPanel { withAnimation(.smooth) { session.accountsOpen = false } }
-                        .padding(.horizontal, NavBarMetrics.horizontalPadding)
-                        .padding(.bottom, NavBarMetrics.top(safeBottom: safeBottom) + 8)
-                        .padding(.top, 60)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-                NativeNavigationBar(
-                    items: model.tabItems, selection: $selection, palette: palette, dark: dark,
-                    accountsOpen: session.accountsOpen, signedIn: !session.book.isEmpty,
-                    toggleAccounts: { withAnimation(.smooth) { session.accountsOpen.toggle() } }
-                )
-                .padding(.bottom, NavBarMetrics.bottomPadding(safeBottom: safeBottom))
-            }
-            .frame(width: proxy.size.width, height: proxy.size.height)
+        .sheet(item: $session.composer) { request in
+            ComposerView(request: request)
         }
     }
 
-    private func pages(size: CGSize, safeBottom: CGFloat) -> some View {
+    /// What the Home strips' maximize buttons use: the tab the server gives a page, if it has one.
+    private var navigator: TabNavigator {
+        func tab(_ page: PredefinedPage) -> AppTabItem? { model.tabItems.first { $0.target == .page(page) } }
+        return TabNavigator(
+            canOpen: { tab($0) != nil },
+            open: { page in
+                guard let item = tab(page) else { return }
+                withAnimation(.smooth) { selection = item.id }
+            })
+    }
+
+    /// Narrow windows (a phone upright) get the floating bar at the bottom; wide ones (a Mac window, an iPad, a phone
+    /// on its side) a collapsible sidebar on the left with the tabs at the top and the Profiles button at the bottom.
+    private func content(safeBottom: CGFloat) -> some View {
+        GeometryReader { proxy in
+            let wide = proxy.size.width >= NavBarMetrics.sidebarMinWidth
+            let sidebarShown = wide && sidebar.isExpanded
+            let column: CGFloat = sidebarShown ? NavBarMetrics.sidebarWidth + 16 : 0
+            let pageSize = CGSize(width: proxy.size.width - column, height: proxy.size.height)
+            // What the bottom of a scrolling page leaves free: the floating bar (narrow) or just the home indicator.
+            let inset = wide ? safeBottom + 12 : PageInsets.bottom(safeBottom: safeBottom)
+            let lift = wide ? safeBottom + 8 : NavBarMetrics.top(safeBottom: safeBottom) + 8
+            HStack(spacing: 0) {
+                if sidebarShown {
+                    NativeSidebar(
+                        items: model.tabItems, selection: $selection, palette: palette, dark: dark,
+                        accountsOpen: session.accountsOpen, signedIn: !session.book.isEmpty,
+                        toggleAccounts: { withAnimation(.smooth) { session.accountsOpen.toggle() } },
+                        collapse: { withAnimation(.smooth) { sidebar.isExpanded = false } }
+                    )
+                    .padding(.horizontal, 8)
+                    .padding(.top, 4)
+                    .padding(.bottom, max(safeBottom, 8))
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+                }
+                ZStack(alignment: wide ? .bottomLeading : .bottom) {
+                    pages(size: pageSize, barInset: inset)
+                    if session.accountsOpen {
+                        Color.black.opacity(0.25)
+                            .ignoresSafeArea()
+                            .onTapGesture { withAnimation(.smooth) { session.accountsOpen = false } }
+                            .transition(.opacity)
+                            .accessibilityHidden(true)
+                        // A card above the Accounts button, never the full screen: bottom right over the bar, or (wide)
+                        // bottom left beside the sidebar's Profiles button. The panel itself handles swiping it away.
+                        HStack {
+                            if !wide { Spacer(minLength: 0) }
+                            AccountsPanel(maxHeight: max(0, proxy.size.height - (wide ? safeBottom + 8 : NavBarMetrics.top(safeBottom: safeBottom)) - proxy.safeAreaInsets.top - 80)) {
+                                withAnimation(.smooth) { session.accountsOpen = false }
+                            }
+                            if wide { Spacer(minLength: 0) }
+                        }
+                        .padding(.horizontal, wide ? 8 : NavBarMetrics.horizontalPadding)
+                        .padding(.bottom, lift)
+                        .frame(maxHeight: .infinity, alignment: .bottom)
+                        .transition(.scale(scale: 0.85, anchor: wide ? .bottomLeading : .bottomTrailing).combined(with: .opacity))
+                    }
+                    // Under the Accounts card it would sit on the card's last rows; it comes back when the card closes.
+                    if playback.current != nil && !session.accountsOpen {
+                        AudioMiniPlayer(playback: playback)
+                            .padding(.horizontal, wide ? 12 : NavBarMetrics.horizontalPadding)
+                            .padding(.bottom, lift)
+                    }
+                    if !wide {
+                        NativeNavigationBar(
+                            items: model.tabItems, selection: $selection, palette: palette, dark: dark,
+                            accountsOpen: session.accountsOpen, signedIn: !session.book.isEmpty,
+                            toggleAccounts: { withAnimation(.smooth) { session.accountsOpen.toggle() } }
+                        )
+                        .padding(.bottom, NavBarMetrics.bottomPadding(safeBottom: safeBottom))
+                    }
+                }
+                .frame(width: pageSize.width, height: pageSize.height)
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
+            .animation(reduceMotion ? nil : .smooth, value: sidebarShown)
+            .onChange(of: wide, initial: true) { _, isWide in sidebar.isAvailable = isWide }
+        }
+    }
+
+    private func pages(size: CGSize, barInset: CGFloat) -> some View {
         let items = model.tabItems
         let selected = items.firstIndex { $0.id == selection } ?? 0
         return ZStack {
             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                 Group {
                     if visited.contains(item.id) || item.id == selection {
-                        TabPage(item: item, safeBottom: safeBottom)
+                        TabPage(item: item, barInset: barInset, playerShown: playback.current != nil)
+                            .environment(\.tabIsSelected, item.id == selection)
                     } else {
                         Color.clear
                     }
@@ -119,20 +205,47 @@ private struct MainTabs: View {
     }
 }
 
-/// Where a mention or a tapped name leads: pushed onto the tab's own stack.
+/// Where a mention, a tapped name, post or event leads: pushed onto the tab's own stack.
 @MainActor
 private final class TabRouter: ObservableObject {
-    @Published var path: [ProfileRef] = []
+    @Published var path: [AppRoute] = []
+}
+
+/// The envelope in the bar, with what is waiting for the reader (unread messages and tags to approve).
+private struct MessagesBarIcon: View {
+    @ObservedObject var inbox: InboxModel
+
+    var body: some View {
+        Image(systemName: "envelope")
+            .overlay(alignment: .topTrailing) {
+                if inbox.badge > 0 {
+                    Text(inbox.badge > 99 ? "99+" : "\(inbox.badge)")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 4)
+                        .frame(minWidth: 14, minHeight: 14)
+                        .background(Color.red, in: Capsule())
+                        .offset(x: 8, y: -8)
+                        .accessibilityHidden(true)
+                }
+            }
+            .accessibilityValue(inbox.badge > 0 ? "\(inbox.badge) waiting" : "")
+    }
 }
 
 /// One tab: a navigation stack in the server's colors, with the page the tab is for (and profiles pushed over it).
 private struct TabPage: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var session: NativeSession
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appTheme) private var theme
+    @EnvironmentObject private var sidebar: SidebarState
     @StateObject private var router = TabRouter()
     let item: AppTabItem
-    let safeBottom: CGFloat
+    /// How much of the page's bottom the bar (or just the home indicator) covers.
+    let barInset: CGFloat
+    /// The mini player sits over the bar, so the page's content ends a little higher.
+    var playerShown = false
 
     var body: some View {
         NavigationStack(path: $router.path) {
@@ -141,18 +254,52 @@ private struct TabPage: View {
                 .background(theme.background.ignoresSafeArea())
                 .navigationTitle(item.id == "home" ? model.displayName : item.title)
                 .navigationBarTitleDisplayMode(.inline)
-                .navigationDestination(for: ProfileRef.self) { ProfilePage(ref: $0) }
+                .navigationDestination(for: AppRoute.self) { RouteDestination(route: $0) }
+                .toolbar {
+                    // With the sidebar closed, its button lives here, and so does the Profiles button.
+                    ToolbarItem(placement: .topBarLeading) {
+                        if sidebar.isAvailable && !sidebar.isExpanded {
+                            Button { withAnimation(.smooth) { sidebar.isExpanded = true } } label: { Image(systemName: "sidebar.left") }
+                                .keyboardShortcut("s", modifiers: [.command, .control])
+                                .accessibilityLabel("Show Sidebar")
+                        }
+                    }
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        if sidebar.isAvailable && !sidebar.isExpanded {
+                            Button { withAnimation(.smooth) { session.accountsOpen.toggle() } } label: {
+                                Image(systemName: session.book.isEmpty ? "person.crop.circle" : "person.crop.circle.fill")
+                            }
+                            .accessibilityLabel(session.book.isEmpty ? "Login" : "Profiles")
+                        }
+                        if !session.rellmAccounts.isEmpty {
+                            Button { router.path.append(.messages) } label: { MessagesBarIcon(inbox: session.inbox) }
+                                .accessibilityLabel("Messages")
+                        }
+                        Button { router.path.append(.starred) } label: { Image(systemName: "star") }
+                            .accessibilityLabel("Starred")
+                        Menu {
+                            Button { session.composer = .post(host: nil, replyTo: nil) } label: { Label("New Post", systemImage: "square.and.pencil") }
+                            Button { session.composer = .event(host: nil) } label: { Label("New Event", systemImage: "calendar.badge.plus") }
+                            Button { session.composer = .message(host: nil, to: []) } label: { Label("New Message", systemImage: "envelope") }
+                        } label: {
+                            Image(systemName: "plus")
+                        }
+                        .accessibilityLabel("Create")
+                    }
+                }
         }
         .toolbarBackground(theme.bar, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbarColorScheme(theme.theme.primary.isDark ? .dark : .light, for: .navigationBar)
-        .environment(\.barInset, PageInsets.bottom(safeBottom: safeBottom))
+        .environment(\.barInset, barInset + (playerShown ? 64 : 0))
+        .environment(\.openRoute, { router.path.append($0) })
         .environment(
             \.openURL,
             OpenURLAction { url in
-                // A mention opens the person's profile inside the app; everything else goes to the browser.
-                if let ref = ProfileRef(url: url) {
-                    router.path.append(ref)
+                // A mention opens the person's profile inside the app, a link to a post or event of one of the reader's servers
+                // opens it here too; everything else goes to the browser.
+                if let route = session.route(for: url) {
+                    router.path.append(route)
                     return .handled
                 }
                 return .systemAction
@@ -168,6 +315,11 @@ private struct TabPage: View {
         case .page(.posts)?: PostsPage()
         case .page(.people)?: UsersPage()
         case .page(.about)?: AboutPage()
+        case .page(.media)?: MediaTabPage()
+        case .page(.video)?: MediaKindPage(kind: .video)
+        case .page(.audio)?: MediaKindPage(kind: .audio)
+        case .page(.images)?: MediaKindPage(kind: .image)
+        case .page(.market)?: MarketPage()
         case .page(_)?:
             UnavailablePage(title: item.title, path: item.path)
         case .post(let id)?: PostTabPage(postId: id)

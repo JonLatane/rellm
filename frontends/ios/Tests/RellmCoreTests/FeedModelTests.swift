@@ -168,6 +168,42 @@ final class EventCalendarTests: XCTestCase {
             startsAt: date(start), endsAt: date(end), timeZoneId: zone)
     }
 
+    func testDaysStayOnTheStartOfTheirDayWhereAZoneSkipsMidnight() throws {
+        // São Paulo's clock went from 00:00 to 01:00 on 2018-11-04: that day starts at 01:00 and the next at 00:00.
+        let zone = try XCTUnwrap(TimeZone(identifier: "America/Sao_Paulo"))
+        let cal = calendar(zone)
+        let anchor = cal.anchor(for: date("2018-11-06T12:00:00-02:00", zone), span: .week)
+        let days = cal.days(of: anchor, span: .week, events: [event("e", "2018-11-06T10:00:00-02:00", "2018-11-06T11:00:00-02:00")], now: date("2018-11-06T12:00:00-02:00", zone))
+        XCTAssertEqual(days.count, 7)
+        let withEvent = days.filter { !$0.events.isEmpty }
+        XCTAssertEqual(withEvent.count, 1, "the event shows on its own day")
+        for day in days { XCTAssertEqual(day.date, cal.calendar.startOfDay(for: day.date)) }
+    }
+
+    func testShiftedWeekAndDayRangesStartAtMidnight() throws {
+        let zone = try XCTUnwrap(TimeZone(identifier: "America/Sao_Paulo"))
+        let cal = calendar(zone)
+        // Sunday 2018-11-04 starts at 01:00; paging a day back and forward again keeps whatever time of day the anchor had.
+        let lateOctober = date("2018-10-28T00:00:00-03:00", zone)
+        let shifted = cal.shifted(lateOctober, span: .week, by: 1)
+        let range = cal.range(of: shifted, span: .week)
+        XCTAssertEqual(range.lowerBound, cal.calendar.startOfDay(for: shifted))
+        let day = cal.range(of: cal.shifted(date("2018-11-03T00:00:00-03:00", zone), span: .day, by: 1), span: .day)
+        XCTAssertEqual(day.lowerBound, cal.calendar.startOfDay(for: day.lowerBound))
+        XCTAssertEqual(day.upperBound, cal.calendar.startOfDay(for: date("2018-11-05T12:00:00-02:00", zone)))
+    }
+
+    func testMonthGridEndingAtASkippedMidnightHasWholeWeeks() throws {
+        // São Paulo's Sunday 2018-11-04 starts at 01:00, and it is the day after October's last grid week (Oct 28 - Nov 3).
+        let zone = try XCTUnwrap(TimeZone(identifier: "America/Sao_Paulo"))
+        let cal = calendar(zone)
+        let october = date("2018-10-15T12:00:00-03:00", zone)
+        let weeks = cal.weeks(of: october, events: [], now: october)
+        XCTAssertEqual(weeks.count, 5)
+        XCTAssertTrue(weeks.allSatisfy { $0.count == 7 })
+        XCTAssertEqual(cal.gridRange(for: october).upperBound, cal.calendar.startOfDay(for: date("2018-11-04T12:00:00-02:00", zone)))
+    }
+
     func testMonthGridCoversWholeWeeks() {
         let cal = calendar()
         // December 2026 starts on a Tuesday and ends on a Thursday: Sun Nov 29 ... Sat Jan 2.
@@ -182,6 +218,42 @@ final class EventCalendarTests: XCTestCase {
         let range = cal.gridRange(for: date("2026-12-15T12:00:00Z"))
         XCTAssertEqual(range.lowerBound, date("2026-11-29T00:00:00Z"))
         XCTAssertEqual(range.upperBound, date("2027-01-03T00:00:00Z"))
+    }
+
+    func testLayoutsOfferedByPageKind() {
+        XCTAssertEqual(EventLayout.allowed(embedded: false), [.list, .grid, .row, .calendar])
+        XCTAssertEqual(EventLayout.allowed(embedded: true), [.row, .calendar], "a strip is a row or a calendar")
+        XCTAssertEqual(EventLayout.initial(embedded: true), .row)
+        XCTAssertEqual(EventLayout.initial(embedded: false), .list)
+        XCTAssertEqual(EventLayout.allCases.filter(\.showsMonth), [.calendar])
+    }
+
+    func testUpcomingKeepsRunningAndTodaysEventsSoonestFirst() {
+        let cal = calendar()
+        let now = date("2026-12-07T15:00:00Z")
+        let morning = event("morning", "2026-12-07T08:00:00Z", "2026-12-07T09:00:00Z")  // over, but today
+        let running = event("running", "2026-12-07T14:00:00Z", "2026-12-07T16:00:00Z")
+        let later = event("later", "2026-12-09T10:00:00Z", "2026-12-09T11:00:00Z")
+        let yesterday = event("yesterday", "2026-12-06T10:00:00Z", "2026-12-06T11:00:00Z")
+        XCTAssertEqual(cal.upcoming([later, yesterday, running, morning], now: now).map(\.id), ["morning", "running", "later"])
+    }
+
+    func testWeekAndDaySpans() {
+        let cal = calendar()  // Sunday-first
+        let wed = date("2026-12-09T15:30:00Z")
+        XCTAssertEqual(cal.anchor(for: wed, span: .week), date("2026-12-06T00:00:00Z"))
+        XCTAssertEqual(cal.anchor(for: wed, span: .day), date("2026-12-09T00:00:00Z"))
+        XCTAssertEqual(cal.anchor(for: wed, span: .month), date("2026-12-01T00:00:00Z"))
+        let week = cal.anchor(for: wed, span: .week)
+        XCTAssertEqual(cal.range(of: week, span: .week), date("2026-12-06T00:00:00Z")..<date("2026-12-13T00:00:00Z"))
+        XCTAssertEqual(cal.shifted(week, span: .week, by: -1), date("2026-11-29T00:00:00Z"))
+        XCTAssertEqual(cal.shifted(date("2026-12-01T00:00:00Z"), span: .month, by: 1), date("2027-01-01T00:00:00Z"))
+        let trip = event("trip", "2026-12-07T22:00:00Z", "2026-12-08T10:00:00Z")
+        let days = cal.days(of: week, span: .week, events: [trip], now: wed)
+        XCTAssertEqual(days.count, 7)
+        XCTAssertEqual(days.filter { !$0.events.isEmpty }.map(\.date), [date("2026-12-07T00:00:00Z"), date("2026-12-08T00:00:00Z")])
+        XCTAssertEqual(days.filter(\.isToday).map(\.date), [date("2026-12-09T00:00:00Z")])
+        XCTAssertEqual(cal.days(of: cal.anchor(for: wed, span: .day), span: .day, events: [], now: wed).count, 1)
     }
 
     func testMondayFirstWeeksAndSymbols() {

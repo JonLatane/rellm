@@ -145,7 +145,7 @@ struct BlueskyAPI: Sendable {
 
     /// One page of a feed. With an `accessJwt` the call goes to the account's PDS (which serves it as that account);
     /// without one, to the public AppView.
-    func feed(_ feed: Feed, host: String?, accessJwt: String?, cursor: String? = nil, limit: Int = 30) async throws -> FeedPage {
+    func feed(_ feed: Feed, host: String?, accessJwt: String?, cursor: String? = nil, limit: Int = 30, appView: String? = nil) async throws -> FeedPage {
         var query = [("limit", String(limit))]
         let method: String
         switch feed {
@@ -161,7 +161,10 @@ struct BlueskyAPI: Sendable {
             query.append(("filter", "posts_no_replies"))
         }
         if let cursor { query.append(("cursor", cursor)) }
-        let json = try await get(host: accessJwt == nil ? Self.publicHost : (host ?? Self.defaultPDS), method: method, query: query, bearer: accessJwt)
+        // An anonymous read goes to the AppView the server recommends (a public-looking name, nothing sent to it but the
+        // query), else to Bluesky's own.
+        let anonymousHost = appView.flatMap { Self.isSafePDSHost($0) ? $0 : nil } ?? Self.publicHost
+        let json = try await get(host: accessJwt == nil ? anonymousHost : (host ?? Self.defaultPDS), method: method, query: query, bearer: accessJwt)
         return FeedPage(items: json["feed"]?.array ?? [], cursor: json["cursor"]?.text)
     }
 
