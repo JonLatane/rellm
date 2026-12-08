@@ -203,7 +203,15 @@ struct MyMediaView: View {
             await model.reload()
             await details.load(account)
         }
-        .task(id: account.id) { await details.load(account) }
+        .environment(\.mediaAuthorizer, session.mediaAuthorizer(for: account))
+        .task(id: account.id) {
+            // A server's non-active account has no shared media token: this account's own is kept fresh while it is shown.
+            session.pinMediaAccount(account.id)
+            await details.load(account)
+            // Held until the account changes or the page goes away (the sleep is cancelled), then released.
+            try? await Task.sleep(for: .seconds(60 * 60 * 24 * 365))
+            session.unpinMediaAccount(account.id)
+        }
         .confirmationDialog(
             "Delete this?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible,
             presenting: deleting

@@ -23,6 +23,10 @@ final class NativeSession: ObservableObject {
     private var mediaEpoch = 0
     /// Which account each published token (by server key) was minted for.
     private var mediaTokenAccounts: [String: String] = [:]
+    /// Accounts whose private media is on screen (or playing) although they aren't their server's active account: their own
+    /// tokens are kept fresh too, by account ID. A count per account, since My Media and the player can both hold one.
+    private var pinnedMediaAccounts: [String: Int] = [:]
+    @Published private(set) var accountMediaTokens: [String: String] = [:]
     private var pendingFederation: FederationDefaults?
     /// The Accounts panel (the floating sheet over the page) is open.
     @Published var accountsOpen = false
@@ -101,6 +105,7 @@ final class NativeSession: ObservableObject {
             if seen.insert(key).inserted, let active = latest.activeRellmAccount(on: host) { wanted.append((key, active.id)) }
         }
         let accounts = self.accounts
+        await refreshPinnedMediaTokens(book: latest, epoch: epoch)
         await withTaskGroup(of: (String, String, String)?.self) { group in
             for item in wanted {
                 group.addTask {
@@ -117,6 +122,62 @@ final class NativeSession: ObservableObject {
                 if tokens != mediaAuthorizer.tokens { mediaAuthorizer = MediaAuthorizer(tokens: tokens) }
             }
         }
+    }
+
+    /// Keeps `accountMediaTokens` for the pinned accounts that are still signed in and enabled.
+    private func refreshPinnedMediaTokens(book: AccountBook, epoch: Int) async {
+        let ids = pinnedMediaAccounts.keys.filter { id in book.rellm.contains { $0.id == id && $0.enabled && !$0.needsPassword } }
+        let accounts = self.accounts
+        var tokens = accountMediaTokens.filter { ids.contains($0.key) }
+        await withTaskGroup(of: (String, String)?.self) { group in
+            for id in ids {
+                group.addTask {
+                    guard let token = try? await accounts.accessToken(for: id) else { return nil }
+                    return (id, token)
+                }
+            }
+            for await result in group {
+                if let (id, token) = result { tokens[id] = token }
+            }
+        }
+        guard epoch == mediaEpoch, tokens != accountMediaTokens else { return }
+        accountMediaTokens = tokens
+    }
+
+    /// Starts keeping `account`'s own media token fresh (My Media for it is open, or it is playing).
+    func pinMediaAccount(_ id: String) {
+        pinnedMediaAccounts[id, default: 0] += 1
+        Task { [weak self] in await self?.refreshMediaAuthorization() }
+    }
+
+    func unpinMediaAccount(_ id: String) {
+        guard let count = pinnedMediaAccounts[id] else { return }
+        if count <= 1 {
+            pinnedMediaAccounts[id] = nil
+            if accountMediaTokens[id] != nil { accountMediaTokens[id] = nil }
+        } else {
+            pinnedMediaAccounts[id] = count - 1
+        }
+    }
+
+    /// The media tokens to draw/play `account`'s private media with: the session's, with that server's token swapped for the
+    /// account's own when it isn't the server's active account (the app keeps one shared token per server otherwise). Until
+    /// that token has been minted the server's token is left out rather than a wrong account's sent.
+    func mediaAuthorizer(for account: RellmAccount) -> MediaAuthorizer {
+        if book.activeRellmAccount(on: account.host)?.id == account.id { return mediaAuthorizer }
+        var tokens = mediaAuthorizer.tokens
+        let key = MediaAuthorizer.key(host: account.host)
+        tokens[key] = accountMediaTokens[account.id]
+        return MediaAuthorizer(tokens: tokens.compactMapValues { $0 })
+    }
+
+    /// `mediaAuthorizer(for:)` for every pinned account, by account ID (what the player uses).
+    var pinnedAccountAuthorizers: [String: MediaAuthorizer] {
+        var result: [String: MediaAuthorizer] = [:]
+        for id in pinnedMediaAccounts.keys {
+            if let account = book.rellm.first(where: { $0.id == id }) { result[id] = mediaAuthorizer(for: account) }
+        }
+        return result
     }
 
     /// Stops sending a token the moment the account it belongs to is no longer a server's active one (signed out, disabled,
@@ -180,11 +241,9 @@ final class NativeSession: ObservableObject {
     /// The signed-in, enabled Rellm accounts (each can be used to act on its server).
     var rellmAccounts: [RellmAccount] { book.rellm.filter { $0.enabled && !$0.needsPassword } }
 
-    /// The accounts My Media can show: one per server -- the one whose token draws that server's private media (the app
-    /// keeps one media token per server).
-    var mediaAccounts: [RellmAccount] {
-        rellmAccounts.filter { book.activeRellmAccount(on: $0.host)?.id == $0.id }
-    }
+    /// The accounts My Media can show: every signed-in one (a server's non-active accounts get their own media token while
+    /// they are shown, `pinMediaAccount`).
+    var mediaAccounts: [RellmAccount] { rellmAccounts }
 
     /// `account`: act as that account only (My Media, its own storage and subscriptions); otherwise as the server's
     /// active one, or anonymously.

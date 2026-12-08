@@ -173,7 +173,7 @@ struct MediaListContent: View {
 
     private func open(_ item: MediaItem, at index: Int) {
         switch item.kind {
-        case .audio: playback.play(model.items, startAt: index)
+        case .audio: playback.play(model.items, startAt: index, accountId: model.owner?.accountId)
         case .video, .image: viewing = item
         case .other:
             break

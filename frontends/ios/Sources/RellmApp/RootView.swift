@@ -73,6 +73,12 @@ private struct MainTabs: View {
         .environmentObject(playback)
         .environmentObject(sidebar)
         .onChange(of: session.mediaAuthorizer, initial: true) { _, new in playback.authorizer = new }
+        // A queue started from another account's My Media plays with that account's own token, which is kept fresh while it plays.
+        .onChange(of: session.accountMediaTokens, initial: true) { _, _ in playback.accountAuthorizers = session.pinnedAccountAuthorizers }
+        .onChange(of: playback.queueAccountId) { old, new in
+            if let old { session.unpinMediaAccount(old) }
+            if let new { session.pinMediaAccount(new) }
+        }
         .sheet(isPresented: $playback.showsFullPlayer) {
             AudioPlayerSheet(playback: playback).environment(\.appTheme, AppTheme(branding: model.branding, dark: dark))
         }

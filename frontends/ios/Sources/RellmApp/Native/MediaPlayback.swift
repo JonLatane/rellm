@@ -21,6 +21,13 @@ final class PlaybackCenter: ObservableObject {
     var authorizer = MediaAuthorizer() {
         didSet { if authorizer != oldValue { reauthorizeCurrent() } }
     }
+    /// The account the queue's media belongs to when it was started from one account's My Media (nil: the server's active
+    /// account, i.e. `authorizer`), and the tokens for such accounts, kept current by the root view.
+    @Published private(set) var queueAccountId: String?
+    var accountAuthorizers: [String: MediaAuthorizer] = [:] {
+        didSet { if queueAccountId != nil, accountAuthorizers != oldValue { reauthorizeCurrent() } }
+    }
+    private var activeAuthorizer: MediaAuthorizer { queueAccountId.flatMap { accountAuthorizers[$0] } ?? authorizer }
     /// The URL (token included) the current item was opened with.
     private var loadedURL: URL?
 
@@ -42,9 +49,10 @@ final class PlaybackCenter: ObservableObject {
     // MARK: Controls
 
     /// Plays `items` from `start`. Non-audio items in the list are skipped over.
-    func play(_ items: [MediaItem], startAt start: Int) {
+    func play(_ items: [MediaItem], startAt start: Int, accountId: String? = nil) {
         let audio = items.enumerated().filter { $0.element.kind == .audio }
         guard let first = audio.first(where: { $0.offset >= start }) ?? audio.first else { return }
+        queueAccountId = accountId
         queue = audio.map(\.element)
         load(at: audio.firstIndex { $0.offset == first.offset } ?? 0)
         showsFullPlayer = false
@@ -78,6 +86,7 @@ final class PlaybackCenter: ObservableObject {
 
     func stop() {
         teardown()
+        queueAccountId = nil
         queue = []
         index = nil
         isPlaying = false
@@ -94,7 +103,7 @@ final class PlaybackCenter: ObservableObject {
     /// be refused: when the tokens are renewed, reopen the current item with the new one, at the same place.
     private func reauthorizeCurrent() {
         guard let index, queue.indices.contains(index), let url = queue[index].fileURL else { return }
-        guard authorizer.authorize(url) != loadedURL else { return }
+        guard activeAuthorizer.authorize(url) != loadedURL else { return }
         load(at: index, startAt: position, autoplay: isPlaying || failed)
     }
 
@@ -110,7 +119,7 @@ final class PlaybackCenter: ObservableObject {
         installCommandsIfNeeded()
 
         // The token goes in at the moment the file is asked for (it expires, so it is never kept in the model).
-        let authorized = authorizer.authorize(url)
+        let authorized = activeAuthorizer.authorize(url)
         loadedURL = authorized
         let item = AVPlayerItem(url: authorized)
         let player = AVPlayer(playerItem: item)
@@ -419,7 +428,7 @@ struct AudioPlayerSheet: View {
             Text("Up Next").font(.headline)
             ForEach(Array(playback.queue.enumerated()), id: \.element.id) { index, item in
                 Button {
-                    playback.play(playback.queue, startAt: index)
+                    playback.play(playback.queue, startAt: index, accountId: playback.queueAccountId)
                     playback.showsFullPlayer = true
                 } label: {
                     HStack {
