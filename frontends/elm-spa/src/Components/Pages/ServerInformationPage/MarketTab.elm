@@ -757,7 +757,7 @@ appleEditView privateKeySaved edit =
             ]
             []
         )
-    , Common.settingsNote "Optional. An App Store Connect API key (Users and Access, Integrations, App Store Connect API; role App Manager or Admin) lets this server set each product's App Store price for you (the product's \"Set App Store Price\" button on the Market page). The private key is never shown again once saved; leave it blank to keep the one saved. Clear all three fields to remove the key."
+    , Common.settingsNote "Optional. An App Store Connect API key (Users and Access, Integrations, App Store Connect API; role App Manager or Admin) lets this server set each product's App Store price for you (the product's \"Set App Store Price\" button on the Market page). The private key is never shown again once saved; leave it blank to keep the one saved. Clear all three fields to remove the key. Note that for a one-time product the button replaces the product's whole manual price schedule in App Store Connect with the one US price: regional price overrides and scheduled price changes made there are removed (subscriptions keep their other territories and existing subscribers' prices)."
     , div [ class "server-details-feature-settings-actions" ]
         [ Common.editSaveButton AppleSaveClicked edit.status
         , Common.editCancelButton AppleCancelClicked edit.status

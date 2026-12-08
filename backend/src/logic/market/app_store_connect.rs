@@ -347,6 +347,8 @@ fn set_subscription_price(api: &dyn AppStoreConnectApi, app: &str, apple_product
     Ok(PriceSet { price: cents, is_subscription: true })
 }
 
+/// Note: the schedule written here is the product's *whole* manual schedule (one immediate US price), so regional overrides
+/// and scheduled changes made in App Store Connect are replaced. The Elm button and Market tab say so.
 fn set_in_app_purchase_price(api: &dyn AppStoreConnectApi, app: &str, apple_product_id: &str, requested_cents: i64) -> Result<PriceSet, Status> {
     let purchase = first_id(&api.get(&endpoint(&format!("/v1/apps/{app}/inAppPurchasesV2"), &[("filter[productId]", apple_product_id), ("limit", "1")]))?)
         .ok_or_else(not_found)?;

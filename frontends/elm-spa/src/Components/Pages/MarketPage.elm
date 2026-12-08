@@ -1170,7 +1170,11 @@ applePriceSyncView model product =
                 Dict.get product.id model.applePriceSyncs == Just SyncingApplePrice
         in
         div [ class "market-apple-price-sync" ]
-            [ button [ onClick (SyncApplePriceClicked product), disabled syncing ]
+            [ button
+                [ onClick (SyncApplePriceClicked product)
+                , disabled syncing
+                , title "Sets the US App Store price. For a one-time product this replaces its whole price schedule in App Store Connect (regional overrides and scheduled changes are removed)."
+                ]
                 [ text
                     (if syncing then
                         "Setting App Store Price…"
