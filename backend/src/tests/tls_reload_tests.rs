@@ -240,6 +240,7 @@ fn unreachable_pool() -> Arc<Pool<ConnectionManager<PgConnection>>> {
     Arc::new(
         Pool::builder()
             .min_idle(Some(0))
+            .connection_timeout(Duration::from_millis(300))
             .build_unchecked(ConnectionManager::<PgConnection>::new("postgres://unreachable.invalid/none")),
     )
 }
@@ -292,6 +293,8 @@ fn plain_http_status(port: u16) -> Option<u16> {
 async fn port_80_switches_to_redirect_only_once_tls_is_configured() {
     let _guard = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     clear_tls_env();
+    // The "HTTPS is serving" flag is process-wide and other tests latch it; this one starts from "not yet".
+    crate::servers::tls_reload::reset_active_for_test();
     let dir = tempfile::tempdir().unwrap();
     let (live_crt, live_key) = (dir.path().join("tls.crt"), dir.path().join("tls.key"));
     // Safety: serialized by TEST_ENV_LOCK.
@@ -301,6 +304,8 @@ async fn port_80_switches_to_redirect_only_once_tls_is_configured() {
         std::env::set_var("TLS_RELOAD_INTERVAL_SECS", "1");
     }
     let port = free_port();
+    // Unlike the TLS-handshake tests above, this one needs a real database: the app routes (what port 80 serves before
+    // TLS exists) and the redirect's backend-domain lookup both query it. Same `test_pool()` as the rest of the suite.
     let server = start_rocket_http_port(
         port as i32,
         crate::tests::factories::test_pool(),

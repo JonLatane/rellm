@@ -227,7 +227,11 @@ pub fn start_tonic_server(
                             continue;
                         }
                         // TLS material appeared but isn't usable: loop around, which (strictly) refuses to serve.
-                        None if became_strict.load(std::sync::atomic::Ordering::SeqCst) => continue,
+                        None if became_strict.load(std::sync::atomic::Ordering::SeqCst) => {
+                            // Remembered from here on: even if the files vanish again, never go back to unencrypted.
+                            strict = true;
+                            continue;
+                        }
                         None => {
                             ::log::warn!("Tonic server stopped unexpectedly. Sending a panic! to stop the Rellm server...");
                             panic!("Tonic server stopped on {}", tonic_addr)

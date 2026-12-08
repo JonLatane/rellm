@@ -52,6 +52,7 @@ pub fn start_rocket_secure_on(
             tls_reload::env_material().filter(|env| *env != material);
         // Material that failed to launch; the watcher won't offer it again until the files change.
         let mut bad: Option<tls_reload::TlsMaterial> = None;
+        let stopping = tls_reload::watch_for_shutdown();
         // Rocket wants file paths. Its own private scratch directory (0700, removed when this task ends), not the
         // working directory, so the private key never lands in a checkout.
         let tls_dir = tempfile::tempdir().expect("Unable to create a directory for the TLS files");
@@ -119,6 +120,8 @@ pub fn start_rocket_secure_on(
             }
             let new_material = next.lock().unwrap().take();
             match new_material {
+                // The process is stopping (the certificate change landed during the same drain): don't relaunch.
+                Some(_) if stopping.load(std::sync::atomic::Ordering::SeqCst) => return,
                 // Shut down because the certificate changed: launch again with it.
                 Some(new_material) => {
                     last_good = Some(std::mem::replace(&mut material, new_material));
@@ -184,6 +187,7 @@ pub fn start_rocket_http_port(
     mut as_redirect: bool,
 ) -> JoinHandle<()> {
     rocket::tokio::spawn(async move {
+        let stopping = tls_reload::watch_for_shutdown();
         loop {
             as_redirect = as_redirect || tls_reload::is_active() || tls_reload::configured();
             let figment = rocket::Config::figment()
@@ -220,7 +224,7 @@ pub fn start_rocket_http_port(
                 report_error(e);
                 return;
             }
-            if switch.load(std::sync::atomic::Ordering::SeqCst) {
+            if switch.load(std::sync::atomic::Ordering::SeqCst) && !stopping.load(std::sync::atomic::Ordering::SeqCst) {
                 info!("TLS is now configured; port {} switches to redirecting to HTTPS.", port);
                 as_redirect = true;
                 continue;

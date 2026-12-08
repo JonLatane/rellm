@@ -85,6 +85,12 @@ pub fn mark_active() {
     ACTIVE.send_replace(true);
 }
 
+/// Tests share one process, so the flag latches across them; the ones that depend on it start from false.
+#[cfg(test)]
+pub(crate) fn reset_active_for_test() {
+    ACTIVE.send_replace(false);
+}
+
 pub fn is_active() -> bool {
     *ACTIVE.borrow()
 }
@@ -100,7 +106,8 @@ fn poll_interval() -> Duration {
 /// Resolves once [`configured`] becomes true (TLS material, even unusable material, showed up in the mounted
 /// files). Never resolves when TLS isn't file-based, since nothing else can change under a running process.
 pub async fn wait_until_configured() {
-    if !watches_files() {
+    // `configured()` counts a populated file at *either* path, so watch when either is set (not only a complete pair).
+    if env_var("TLS_CERT_FILE").is_none() && env_var("TLS_KEY_FILE").is_none() {
         return std::future::pending().await;
     }
     let interval = poll_interval();
@@ -138,6 +145,18 @@ pub async fn shutdown_requested() {
     {
         let _ = tokio::signal::ctrl_c().await;
     }
+}
+
+/// A flag that turns true once the process is asked to stop (ctrl-c / SIGTERM). Supervisors that re-launch a listener
+/// check it first, so a certificate change landing during shutdown doesn't start a replacement nobody will stop.
+pub fn watch_for_shutdown() -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+    let stopping = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = stopping.clone();
+    tokio::spawn(async move {
+        shutdown_requested().await;
+        flag.store(true, std::sync::atomic::Ordering::SeqCst);
+    });
+    stopping
 }
 
 /// The TLS material to serve with right now: the mounted files if configured and readable, else the
@@ -191,26 +210,24 @@ async fn wait_for_change_with(
     // Material we already rejected (implausible, or it failed to launch), so it's reported once, not every poll.
     let mut rejected: Option<TlsMaterial> = bad;
     loop {
+        // Look first, then sleep: files that are already there (a server that just stopped serving unencrypted because
+        // they appeared) are picked up at once rather than a whole poll interval later.
+        if let Some(found) = read_files(&cert_path, &key_path) {
+            if Some(&found) != serving && rejected.as_ref() != Some(&found) {
+                tokio::time::sleep(settle).await;
+                if let Some(settled) = read_files(&cert_path, &key_path) {
+                    if Some(&settled) != serving {
+                        if settled.is_plausible() {
+                            info!("TLS certificate files changed; reloading listeners.");
+                            return settled;
+                        }
+                        warn!("TLS certificate files changed but don't look like a PEM certificate and key; keeping the current certificate.");
+                        rejected = Some(settled);
+                    }
+                }
+            }
+        }
         tokio::time::sleep(interval).await;
-        let Some(found) = read_files(&cert_path, &key_path) else {
-            continue;
-        };
-        if Some(&found) == serving || rejected.as_ref() == Some(&found) {
-            continue;
-        }
-        tokio::time::sleep(settle).await;
-        let Some(settled) = read_files(&cert_path, &key_path) else {
-            continue;
-        };
-        if Some(&settled) == serving {
-            continue;
-        }
-        if settled.is_plausible() {
-            info!("TLS certificate files changed; reloading listeners.");
-            return settled;
-        }
-        warn!("TLS certificate files changed but don't look like a PEM certificate and key; keeping the current certificate.");
-        rejected = Some(settled);
     }
 }
 
@@ -322,6 +339,45 @@ mod tests {
         set_env("TLS_KEY", "anything");
         assert!(configured(), "env vars count too, even half a pair");
         clear_env();
+    }
+
+    #[tokio::test]
+    async fn files_already_present_are_picked_up_without_waiting_a_poll_interval() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        clear_env();
+        let dir = tempfile::tempdir().unwrap();
+        let (cert_path, key_path) = (dir.path().join("tls.crt"), dir.path().join("tls.key"));
+        std::fs::write(&cert_path, CERT_A).unwrap();
+        std::fs::write(&key_path, KEY).unwrap();
+        set_env("TLS_CERT_FILE", &cert_path);
+        set_env("TLS_KEY_FILE", &key_path);
+        // A one-minute poll interval, but the files are already there: only the settle delay applies.
+        let found = tokio::time::timeout(
+            Duration::from_secs(5),
+            wait_for_change_with(None, None, Duration::from_secs(60), Duration::from_millis(20)),
+        )
+        .await
+        .expect("should not wait for a poll interval");
+        assert_eq!(found.cert, CERT_A);
+        clear_env();
+    }
+
+    #[tokio::test]
+    async fn wait_until_configured_reacts_to_a_single_populated_path() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        clear_env();
+        let dir = tempfile::tempdir().unwrap();
+        let cert_path = dir.path().join("tls.crt");
+        // Only one of the two path variables is set, as `configured()` allows.
+        set_env("TLS_CERT_FILE", &cert_path);
+        set_env("TLS_RELOAD_INTERVAL_SECS", "1");
+        let waiting = tokio::spawn(wait_until_configured());
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!waiting.is_finished());
+        std::fs::write(&cert_path, "garbage").unwrap();
+        tokio::time::timeout(Duration::from_secs(5), waiting).await.expect("should notice the populated file").unwrap();
+        clear_env();
+        unsafe { std::env::remove_var("TLS_RELOAD_INTERVAL_SECS") };
     }
 
     #[test]
