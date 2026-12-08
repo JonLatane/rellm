@@ -107,6 +107,10 @@ type alias Model =
     , connectStatus : ServerDependentView.ConnectStatus
     , fetchStarted : Bool
 
+    -- Why the last "Delete Occasion" failed (e.g. the event's server is older than the `DeleteOccasion` RPC), shown under
+    -- its button; cleared by the next attempt.
+    , occasionDeleteError : Maybe String
+
     -- Mirrors `Components.Pages.PostPage.Model.fetchedAccountId` exactly --
     -- the `RellmAccounts.rellmAccountId` of whichever account was signed in on
     -- `targetHost` (the Event's own server) when the currently-held
@@ -583,6 +587,7 @@ init shared pageIsSecure query rawPostId navKey =
                 , eventStatus = LoadingEvent
                 , connectStatus = ServerDependentView.NotConnected
                 , fetchStarted = False
+                , occasionDeleteError = Nothing
                 , fetchedAccountId = Nothing
                 , occasionHistoryDisplay = OnlyFuture
                 , occasionLayout = StripLayout
@@ -1548,7 +1553,7 @@ updateInner shared msg model =
             ( model, Effect.fromShared (Shared.RequestDelete (Shared.ConfirmEventDelete event model.targetHost)) )
 
         DeleteOccasionClicked occasion event ->
-            ( model, Effect.fromShared (Shared.RequestDelete (Shared.ConfirmOccasionDelete occasion event model.targetHost)) )
+            ( { model | occasionDeleteError = Nothing }, Effect.fromShared (Shared.RequestDelete (Shared.ConfirmOccasionDelete occasion event model.targetHost)) )
 
         ConnectClicked ->
             ( { model | connectStatus = ServerDependentView.Connecting }
@@ -1701,6 +1706,7 @@ updateInner shared msg model =
                             , occasionId = newOccasionId
                             , eventStatus = LoadingEvent
                             , fetchStarted = False
+                            , occasionDeleteError = Nothing
                             , fetchedAccountId = Nothing
                             , occasionHistoryDisplay = OnlyFuture
                             , occasionAnimations = Dict.empty
@@ -1856,6 +1862,9 @@ updateInner shared msg model =
                         -- only shows once there were at least two -- but
                         -- covers it exactly as gracefully as `GotEventDeleteResult`
                         -- would).
+                        Shared.GotOccasionDeleteResult (Err err) ->
+                            ( { model | occasionDeleteError = Just ("Couldn't delete the date: " ++ AccountsPanel.grpcErrorToString err) }, Effect.none )
+
                         Shared.GotOccasionDeleteResult (Ok ( _, updatedEvent )) ->
                             case List.head updatedEvent.occasions of
                                 Just sibling ->
@@ -3003,6 +3012,12 @@ eventDetailView shared model event occasion =
                     , div [ class "post-detail-edit-row" ]
                         [ deleteButtonView maybeAccount event eventPost
                         , deleteOccasionButtonView maybeAccount event eventPost occasion
+                        , case model.occasionDeleteError of
+                            Just err ->
+                                span [ class "post-error" ] [ text err ]
+
+                            Nothing ->
+                                text ""
                         ]
                     ]
 

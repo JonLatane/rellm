@@ -49,8 +49,12 @@ final class EventDetailModel: ObservableObject {
         do {
             let fetched = try await data.eventDetail(eventId: eventId)
             // The reader switched accounts while this was loading: it is the old account's view (and its private note), and a
-            // load for the account now in use has replaced or will replace it.
-            guard loadingFor == account?.id else { return }
+            // load for the account now in use has replaced or will replace it. Asked for here, not left to the RSVP form's own
+            // reload: before the first answer arrives that form isn't on screen, and the page would wait for it forever.
+            guard loadingFor == account?.id else {
+                await load(force: true)
+                return
+            }
             loadedAccountId = loadingFor
             if let loaded = fetched {
                 detail = loaded
@@ -68,7 +72,10 @@ final class EventDetailModel: ObservableObject {
             if detail == nil { state = .failed(FeedFailure.message(for: error)) }
         }
         let loadedViewer = await who
-        guard loadingFor == account?.id else { return }
+        guard loadingFor == account?.id else {
+            await load(force: true)
+            return
+        }
         viewer = loadedViewer
         await loadRsvps()
         await session.reload()

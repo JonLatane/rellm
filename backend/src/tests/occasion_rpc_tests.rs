@@ -743,6 +743,43 @@ mod delete_occasion_specs {
     }
 
     #[test]
+    fn who_may_not_edit_is_told_nothing_about_which_event_a_date_belongs_to() {
+        let mut conn = test_conn();
+        conn.test_transaction::<_, Status, _>(|conn| {
+            let author = create_user(conn, "dos_leak_owner");
+            let author = grant_permissions(conn, &author, vec![Permission::PublishEventsLocally]);
+            let stranger = create_user(conn, "dos_leak_stranger");
+            let (event, _) = create_event(conn, &author, EventOpts { default_occasion: None, ..Default::default() });
+            let (other_event, _) = create_event(conn, &author, EventOpts { default_occasion: None, ..Default::default() });
+            let (occasion, _) = create_occasion(conn, &event, Some(&author), OccasionOpts::default());
+
+            let matching = delete_occasion(occasion_request(occasion.post_id, Some(event.post_id)), &stranger, conn).unwrap_err();
+            let mismatched = delete_occasion(occasion_request(occasion.post_id, Some(other_event.post_id)), &stranger, conn).unwrap_err();
+            assert_eq!(matching.code(), mismatched.code());
+            assert_eq!(matching.message(), mismatched.message());
+            assert_ne!(mismatched.message(), "occasion_not_in_event");
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn deleting_the_last_date_succeeds_even_though_the_event_then_lists_nothing() {
+        let mut conn = test_conn();
+        conn.test_transaction::<_, Status, _>(|conn| {
+            let author = create_user(conn, "dos_last");
+            let author = grant_permissions(conn, &author, vec![Permission::PublishEventsLocally]);
+            let (event, _) = create_event(conn, &author, EventOpts { default_occasion: None, ..Default::default() });
+            let (only, _) = create_occasion(conn, &event, Some(&author), OccasionOpts::default());
+
+            let reply = delete_occasion(occasion_request(only.post_id, Some(event.post_id)), &author, conn)
+                .expect("the delete itself worked, so the call must say so");
+            assert!(occasion_row(conn, only.post_id).is_none());
+            assert!(reply.occasions.is_empty());
+            Ok(())
+        });
+    }
+
+    #[test]
     fn an_admin_can_delete_an_occasion_on_someone_elses_event() {
         let mut conn = test_conn();
         conn.test_transaction::<_, Status, _>(|conn| {
