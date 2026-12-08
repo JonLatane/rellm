@@ -43,6 +43,9 @@ diesel::table! {
         hosting_details -> Nullable<Jsonb>,
         subscription_id -> Nullable<Int8>,
         created_at -> Timestamp,
+        apple_product_id -> Varchar,
+        revoked_original_transaction_id -> Nullable<Varchar>,
+        auto_renew_off -> Bool,
     }
 }
 

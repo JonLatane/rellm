@@ -404,9 +404,8 @@ final class MarketAndAccountDetailsTests: XCTestCase {
         let now = Date()
         ledger.record(token: "ABC-DEF", host: "rellm.org", accountId: "a1", now: now)
         XCTAssertEqual(ledger.entry(forToken: "abc-def")?.host, "rellm.org", "tokens match without regard to case")
-        let accounts = [(host: "other.example", accountId: "a2"), (host: "rellm.org", accountId: "a1")]
-        XCTAssertEqual(ledger.candidates(forToken: "abc-def", accounts: accounts).map(\.accountId), ["a1"], "a known purchase goes to its own server only")
-        XCTAssertEqual(ledger.candidates(forToken: "unknown", accounts: accounts).map(\.accountId), ["a2", "a1"], "an unknown one is offered to each account")
+        XCTAssertEqual(ledger.destination(forToken: "abc-def")?.accountId, "a1", "a known purchase goes to its own server only")
+        XCTAssertNil(ledger.destination(forToken: "unknown"), "a purchase nobody remembers goes nowhere")
         ledger.remove(token: "ABC-DEF")
         XCTAssertNil(ledger.entry(forToken: "abc-def"))
         ledger.record(token: "old", host: "rellm.org", accountId: "a1", now: now.addingTimeInterval(-ApplePurchaseLedger.lifetime - 1))

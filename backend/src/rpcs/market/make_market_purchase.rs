@@ -199,8 +199,15 @@ fn start_apple_purchase(
         .clone()
         .filter(|id| !id.is_empty())
         .ok_or_else(|| Status::new(Code::FailedPrecondition, "product_not_sold_in_app_store"))?;
+    // A limited product's slot is only consumed once the transaction is redeemed, so attempts that are still open count against
+    // it here: otherwise any number of buyers could start paying for the last one, and Apple would charge every one of them.
+    if product.available_count > 0
+        && i64::from(product.sold_count) + models::count_open_apple_intents(product.id, conn)? >= i64::from(product.available_count)
+    {
+        return Err(Status::new(Code::FailedPrecondition, "product_sold_out"));
+    }
     let hosting_details = request.rellm_hosting_details.as_ref().map(rellm_hosting_details_to_json);
-    let intent = models::insert_apple_intent(current_user.id, product.id, hosting_details, conn)?;
+    let intent = models::insert_apple_intent(current_user.id, product.id, &apple_product_id, hosting_details, conn)?;
     Ok(MakeMarketPurchaseResponse {
         checkout_url: String::new(),
         resumed_subscription: None,

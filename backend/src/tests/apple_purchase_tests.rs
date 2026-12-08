@@ -614,8 +614,10 @@ fn expiry_ends_the_subscription_and_the_termination_job_takes_the_entitlement_ba
     conn.test_transaction::<_, tonic::Status, _>(|conn| {
         setup(conn);
         let buyer = create_user(conn, "apple_expire");
-        let (product, _attempt, subscription) = subscribe(conn, &buyer, "9000", in_days(30));
-        let expired = transaction_payload("9000", "9000", "org.rellm.test.storage", "", Some(SystemTime::now() - Duration::from_secs(60)));
+        let period_end = in_days(30);
+        let (product, _attempt, subscription) = subscribe(conn, &buyer, "9000", period_end);
+        // Apple's notice names the period that ended, which is the one the subscription is on.
+        let expired = transaction_payload("9000", "9000", "org.rellm.test.storage", "", Some(period_end));
 
         deliver(conn, &notification("EXPIRED", "VOLUNTARY", Some(&expired)))?;
         let ended = row(conn, &subscription.id);
@@ -696,6 +698,164 @@ fn a_new_subscription_can_start_from_apples_notification_before_the_app_redeems_
         let subscription = redeem(conn, &buyer, &first)?;
         assert_eq!(subscription.billing_history.len(), 1);
         assert_eq!(models::get_market_product(product.id, conn)?.sold_count, 1);
+        Ok(())
+    });
+}
+
+#[test]
+fn late_notices_about_an_older_period_never_end_what_a_renewal_already_paid_for() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "apple_late_notice");
+        let first_end = in_days(30);
+        let (_product, attempt, subscription) = subscribe(conn, &buyer, "9300", first_end);
+        let renewal = transaction_payload("9301", "9300", "org.rellm.test.storage", &attempt.app_account_token, Some(in_days(60)));
+        redeem(conn, &buyer, &renewal)?;
+        let renewed_until = row(conn, &subscription.id).renews_at.unwrap();
+
+        // The first period's expiry and refund arrive after the renewal: they are about a period that is over anyway.
+        let first = transaction_payload("9300", "9300", "org.rellm.test.storage", &attempt.app_account_token, Some(first_end));
+        deliver(conn, &notification("EXPIRED", "VOLUNTARY", Some(&first)))?;
+        let mut refunded_first = first.clone();
+        refunded_first["revocationDate"] = json!(millis(SystemTime::now()));
+        deliver(conn, &notification("REFUND", "", Some(&refunded_first)))?;
+
+        let after = row(conn, &subscription.id);
+        assert!(after.canceled_at.is_none(), "the renewed period is still paid for");
+        assert_eq!(after.renews_at.unwrap(), renewed_until);
+        // The first period's money was still given back.
+        let amounts: Vec<i32> = market_payments::table
+            .inner_join(market_purchases::table)
+            .filter(market_purchases::subscription_id.eq(after.id))
+            .order(market_payments::id.asc())
+            .select(market_payments::amount)
+            .load(conn)
+            .unwrap();
+        assert_eq!(amounts, vec![1199, 1199, -1199]);
+        Ok(())
+    });
+}
+
+#[test]
+fn someone_elses_revoked_receipt_changes_nothing() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let owner = create_user(conn, "apple_refund_owner");
+        let other = create_user(conn, "apple_refund_other");
+        let (_product, attempt, subscription) = subscribe(conn, &owner, "9400", in_days(30));
+        let mut revoked = transaction_payload("9400", "9400", "org.rellm.test.storage", &attempt.app_account_token, Some(in_days(30)));
+        revoked["revocationDate"] = json!(millis(SystemTime::now()));
+
+        let err = redeem(conn, &other, &revoked).unwrap_err();
+        assert_eq!(err.message(), "apple_transaction_not_yours");
+        let after = row(conn, &subscription.id);
+        assert!(after.canceled_at.is_none(), "another account's submission can't end the subscription");
+        let refunds: i64 = market_payments::table.filter(market_payments::amount.lt(0)).count().get_result(conn).unwrap();
+        assert_eq!(refunds, 0);
+        Ok(())
+    });
+}
+
+#[test]
+fn a_refund_that_arrives_before_the_first_redemption_still_keeps_the_receipt_from_fulfilling() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "apple_early_refund");
+        let product = a_product(conn, Some("org.rellm.test.storage"), PurchasePeriod::Monthly);
+        let attempt = start(conn, &buyer, &product);
+        let mut revoked = transaction_payload("9500", "9500", "org.rellm.test.storage", &attempt.app_account_token, Some(in_days(30)));
+        revoked["revocationDate"] = json!(millis(SystemTime::now()));
+        deliver(conn, &notification("REFUND", "", Some(&revoked)))?;
+
+        // The original receipt is still validly signed, and says nothing about the revocation.
+        let original = transaction_payload("9500", "9500", "org.rellm.test.storage", &attempt.app_account_token, Some(in_days(30)));
+        let err = redeem(conn, &buyer, &original).unwrap_err();
+        assert_eq!(err.message(), "apple_transaction_revoked");
+        let subscriptions: i64 = market_subscriptions::table
+            .filter(market_subscriptions::buyer_id.eq(buyer.id))
+            .count()
+            .get_result(conn)
+            .unwrap();
+        assert_eq!(subscriptions, 0, "nothing was created for a revoked purchase");
+        assert_eq!(models::get_market_product(product.id, conn)?.sold_count, 0);
+        Ok(())
+    });
+}
+
+#[test]
+fn turning_auto_renew_off_before_the_first_redemption_starts_the_subscription_canceled() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "apple_early_off");
+        let product = a_product(conn, Some("org.rellm.test.storage"), PurchasePeriod::Monthly);
+        let attempt = start(conn, &buyer, &product);
+        let first = transaction_payload("9600", "9600", "org.rellm.test.storage", &attempt.app_account_token, Some(in_days(30)));
+        deliver(conn, &notification("DID_CHANGE_RENEWAL_STATUS", "AUTO_RENEW_DISABLED", Some(&first)))?;
+
+        let subscription = redeem(conn, &buyer, &first)?;
+        let created = row(conn, &subscription.id);
+        assert!(created.canceled_at.is_some(), "it must not renew");
+        assert!(created.renews_at.is_some_and(|end| end > SystemTime::now()), "but it is paid up");
+        assert_eq!(models::get_market_product(product.id, conn)?.sold_count, 0, "a canceled subscription holds no slot");
+        Ok(())
+    });
+}
+
+#[test]
+fn editing_the_catalogs_app_store_id_does_not_strand_open_purchases_or_renewals() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "apple_catalog_edit");
+        let product = a_product(conn, Some("org.rellm.test.old"), PurchasePeriod::Monthly);
+        let attempt = start(conn, &buyer, &product);
+        assert_eq!(attempt.apple_product_id, "org.rellm.test.old");
+        // The admin remaps the product while the buyer is still in the App Store's sheet.
+        diesel::update(market_products::table.filter(market_products::id.eq(product.id)))
+            .set(market_products::apple_product_id.eq(Some("org.rellm.test.new")))
+            .execute(conn)
+            .unwrap();
+
+        let first = transaction_payload("9700", "9700", "org.rellm.test.old", &attempt.app_account_token, Some(in_days(30)));
+        let subscription = redeem(conn, &buyer, &first).expect("what was promised when the attempt began is what counts");
+        // ... and so do its renewals.
+        let renewal = transaction_payload("9701", "9700", "org.rellm.test.old", &attempt.app_account_token, Some(in_days(60)));
+        assert_eq!(redeem(conn, &buyer, &renewal)?.id, subscription.id);
+        // A receipt for any other product is still refused.
+        let wrong = transaction_payload("9702", "9700", "org.rellm.test.other", &attempt.app_account_token, Some(in_days(90)));
+        assert_eq!(redeem(conn, &buyer, &wrong).unwrap_err().message(), "apple_product_mismatch");
+        Ok(())
+    });
+}
+
+#[test]
+fn open_purchase_attempts_hold_the_slots_of_a_limited_product() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let first = create_user(conn, "apple_last_slot_a");
+        let second = create_user(conn, "apple_last_slot_b");
+        let product = a_product(conn, Some("org.rellm.test.limited"), PurchasePeriod::Monthly);
+        diesel::update(market_products::table.filter(market_products::id.eq(product.id)))
+            .set(market_products::available_count.eq(1))
+            .execute(conn)
+            .unwrap();
+        start(conn, &first, &product);
+        let err = make_market_purchase(
+            MakeMarketPurchaseRequest {
+                market_product_id: product.id.to_proto_id(),
+                payment_provider: PaymentProvider::Apple as i32,
+                ..Default::default()
+            },
+            &second,
+            conn,
+        )
+        .unwrap_err();
+        assert_eq!(err.message(), "product_sold_out", "the last slot is spoken for while its buyer is paying");
         Ok(())
     });
 }

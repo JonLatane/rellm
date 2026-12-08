@@ -41,8 +41,9 @@ enum AppleRedemptionFailure: Equatable, Sendable {
 /// Which server and account each App Store purchase was started on, kept on the device until it has been redeemed.
 ///
 /// One App Store app serves every Rellm server, and a transaction arrives in `Transaction.updates` with nothing but the
-/// token the server issued: this is how the app knows which server to hand it to. (A purchase made on another of the
-/// reader's devices has no entry; the app then offers it to each server the reader is signed in to, see `candidates`.)
+/// token the server issued: this is how the app knows which server to hand it to. A transaction nobody remembers (a
+/// purchase made on another of the reader's devices, or one older than `lifetime`) is never offered to any server: the
+/// signed receipt identifies the Apple account, so it only goes to the server that started the purchase.
 struct ApplePurchaseLedger: Codable, Equatable, Sendable {
     struct Entry: Codable, Equatable, Sendable {
         var host: String
@@ -52,8 +53,9 @@ struct ApplePurchaseLedger: Codable, Equatable, Sendable {
 
     private(set) var entries: [String: Entry] = [:]
 
-    /// Entries older than this are dropped: a purchase that was never completed leaves no trace for long.
-    static let lifetime: TimeInterval = 30 * 24 * 3600
+    /// Entries older than this are dropped: a purchase that was never completed leaves no trace for long. (The server keeps
+    /// an unredeemed purchase open for as long.)
+    static let lifetime: TimeInterval = 60 * 24 * 3600
 
     private static func key(_ token: String) -> String { token.lowercased() }
 
@@ -70,10 +72,8 @@ struct ApplePurchaseLedger: Codable, Equatable, Sendable {
         entries = entries.filter { now.timeIntervalSince($0.value.startedAt) < Self.lifetime }
     }
 
-    /// Where to offer a transaction carrying `token`: the server and account it was started on if known, otherwise each of
-    /// `accounts` (the reader's signed-in accounts, as host + id pairs) in order.
-    func candidates(forToken token: String, accounts: [(host: String, accountId: String)]) -> [(host: String, accountId: String)] {
-        if let entry = entry(forToken: token) { return [(entry.host, entry.accountId)] }
-        return accounts
+    /// Where to hand a transaction carrying `token`: the server and account the purchase was started on, or nowhere.
+    func destination(forToken token: String) -> (host: String, accountId: String)? {
+        entry(forToken: token).map { ($0.host, $0.accountId) }
     }
 }

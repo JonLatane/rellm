@@ -85,30 +85,22 @@ final class AppStorePurchases {
         // Apple's own check of the signature on this device; the server repeats it against Apple's root certificate.
         guard case .verified(let transaction) = result, let uuid = transaction.appAccountToken, let session else { return false }
         let token = uuid.uuidString.lowercased()
-        let accounts = session.rellmAccounts.map { (host: $0.host, accountId: $0.id) }
-        for candidate in ledger.candidates(forToken: token, accounts: accounts) {
-            guard let data = session.dataSource(host: candidate.host, account: candidate.accountId) else { continue }
-            do {
-                _ = try await data.redeemAppleTransaction(signedTransaction: result.jwsRepresentation)
-            } catch {
-                switch AppleRedemptionFailure(error) {
-                case .rejected:
-                    // The server knows it and won't take it: asking another server changes nothing.
-                    return false
-                case .notForThisServer, .retryLater:
-                    // Another server's purchase, or a server that couldn't answer: ask the next. Whatever stays
-                    // unredeemed is delivered again at the next launch.
-                    continue
-                }
-            }
-            // Renewals carry the same token: remembering it again keeps them pointed at this server.
-            ledger.record(token: token, host: candidate.host, accountId: candidate.accountId)
-            save()
-            await transaction.finish()
-            session.marketChanged()
-            return true
+        // Only the server that started the purchase gets the receipt (it names the buyer's Apple account); a transaction
+        // this device has no record of stays unfinished and is never sent anywhere.
+        guard let candidate = ledger.destination(forToken: token),
+              let data = session.dataSource(host: candidate.host, account: candidate.accountId) else { return false }
+        do {
+            _ = try await data.redeemAppleTransaction(signedTransaction: result.jwsRepresentation)
+        } catch {
+            // Rejected, or a server that couldn't answer: it stays unredeemed and is delivered again at the next launch.
+            return false
         }
-        return false
+        // Renewals carry the same token: remembering it again keeps them pointed at this server.
+        ledger.record(token: token, host: candidate.host, accountId: candidate.accountId)
+        save()
+        await transaction.finish()
+        session.marketChanged()
+        return true
     }
 
     private func save() {

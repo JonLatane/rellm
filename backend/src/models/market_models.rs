@@ -682,16 +682,28 @@ pub struct AppleIntent {
     /// The subscription a transaction made of it (`None` while still open).
     pub subscription_id: Option<i64>,
     pub created_at: SystemTime,
+    /// The App Store product the attempt was made for (what the catalog said then, whatever it says now).
+    pub apple_product_id: String,
+    /// Apple revoked/refunded this purchase before anything redeemed it: its original receipt must never fulfill it.
+    pub revoked_original_transaction_id: Option<String>,
+    /// The buyer turned auto-renew off before the first transaction was redeemed.
+    pub auto_renew_off: bool,
 }
 
-/// Open attempts older than this are forgotten (nobody finishes a StoreKit purchase a week later).
-const APPLE_INTENT_OPEN_FOR: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 60 * 60);
+/// Open attempts older than this are forgotten. Long, because a deferred purchase (Ask to Buy) or an app that was offline
+/// can be settled well after it began, and a forgotten attempt turns a paid transaction into one nobody can match.
+const APPLE_INTENT_OPEN_FOR: std::time::Duration = std::time::Duration::from_secs(60 * 24 * 60 * 60);
+
+/// A fresh attempt holds one of a limited product's slots for this long (see `count_open_apple_intents`): long enough to finish
+/// a purchase, short enough that an abandoned one doesn't keep a slot from anyone.
+pub const APPLE_INTENT_HOLDS_SLOT_FOR: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
 /// Starts a purchase attempt: a fresh random UUID token for `buyer_id` buying `product_id`. Also forgets the
 /// buyer's own abandoned attempts past `APPLE_INTENT_OPEN_FOR`, so the table stays small without a job.
 pub fn insert_apple_intent(
     buyer_id: i64,
     product_id: i64,
+    apple_product_id: &str,
     hosting_details: Option<serde_json::Value>,
     conn: &mut PgPooledConnection,
 ) -> Result<AppleIntent, Status> {
@@ -707,11 +719,28 @@ pub fn insert_apple_intent(
             apple_purchase_intents::token.eq(uuid::Uuid::new_v4().to_string()),
             apple_purchase_intents::buyer_id.eq(buyer_id),
             apple_purchase_intents::product_id.eq(product_id),
+            apple_purchase_intents::apple_product_id.eq(apple_product_id),
             apple_purchase_intents::hosting_details.eq(hosting_details),
         ))
         .get_result::<AppleIntent>(conn)
         .map_err(|e| {
             log::error!("Failed to create apple purchase intent: {:?}", crate::logic::log_redaction::safe_error(&e));
+            Status::new(Code::Internal, "failed_to_start_purchase")
+        })
+}
+
+/// How many attempts for `product_id` are still open and recent enough to be holding a slot: not yet redeemed, begun within
+/// `APPLE_INTENT_HOLDS_SLOT_FOR`. Counted against a limited product's remaining stock when a new attempt starts, so that
+/// several buyers can't all start paying for the last slot.
+pub fn count_open_apple_intents(product_id: i64, conn: &mut PgConnection) -> Result<i64, Status> {
+    apple_purchase_intents::table
+        .filter(apple_purchase_intents::product_id.eq(product_id))
+        .filter(apple_purchase_intents::subscription_id.is_null())
+        .filter(apple_purchase_intents::created_at.gt(SystemTime::now() - APPLE_INTENT_HOLDS_SLOT_FOR))
+        .count()
+        .get_result::<i64>(conn)
+        .map_err(|e| {
+            log::error!("Failed to count open apple purchase intents: {:?}", crate::logic::log_redaction::safe_error(&e));
             Status::new(Code::Internal, "failed_to_start_purchase")
         })
 }

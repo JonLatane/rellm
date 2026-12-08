@@ -328,7 +328,7 @@ Products are bought with the App Store (StoreKit 2) -- the app never sends anyon
   to the server (`RedeemAppleTransaction`). The server checks it against Apple's root certificate itself.
 * One app serves every Rellm server, so `ApplePurchaseLedger` remembers on the device which server and account each token
   came from. Renewals, Ask-to-Buy approvals and purchases interrupted by a relaunch arrive in `Transaction.updates` /
-  `Transaction.unfinished` and are given to the same server (a transaction nobody remembers is offered to each account).
+  `Transaction.unfinished` and are given to the same server (a transaction nobody remembers is never sent anywhere: the signed receipt names the buyer's Apple account, so only the server that started the purchase gets it).
   A transaction is only `finish()`ed once a server has taken it.
 * App Store subscriptions are billed and cancelled by Apple: the server refuses to cancel them (`manage_in_app_store`), and
   the app links to the App Store's subscription settings instead. Server admins set the App Store Server Notifications V2
