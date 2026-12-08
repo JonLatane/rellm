@@ -51,6 +51,8 @@ struct MediaItem: Identifiable, Equatable, Hashable, Sendable {
     var credits: [Credit]
     /// A still to show in a grid: a picture's medium copy, a video's poster frame, an audio track's cover art or waveform.
     var thumbnailURL: URL?
+    /// A picture sized for a full screen (an image's large copy, else its medium one, else the original).
+    var viewURL: URL?
     /// The file itself (token-less: private media is authorized when it is drawn or played, `MediaAuthorizer`).
     var fileURL: URL?
     var generated: Bool
@@ -92,7 +94,7 @@ struct MediaAdapter: Sendable {
             createdAt: media.hasCreatedAt ? media.createdAt.date : nil,
             totalBytes: media.sizes.reduce(0) { $0 + $1.sizeBytes }, originalBytes: original?.sizeBytes ?? 0,
             credits: Self.credits(media.metadata, has: media.hasMetadata),
-            thumbnailURL: thumbnail(media, kind: kind), fileURL: fileURL(media),
+            thumbnailURL: thumbnail(media, kind: kind), viewURL: viewURL(media, kind: kind), fileURL: fileURL(media),
             generated: media.generated, visibility: media.visibility, isExternal: external)
     }
 
@@ -105,6 +107,14 @@ struct MediaAdapter: Sendable {
     private func fileURL(_ media: Rellm_Media) -> URL? {
         if media.hasURL, let url = Self.externalURL(media.url) { return url }
         return endpoint.mediaURL(id: media.id)
+    }
+
+    private func viewURL(_ media: Rellm_Media, kind: MediaKind) -> URL? {
+        guard kind == .image else { return nil }
+        if media.hasURL, let url = Self.externalURL(media.url) { return url }
+        let conversions = Set(media.sizes.map(\.conversion))
+        let size = conversions.contains(.large) ? "large" : (conversions.contains(.medium) ? "medium" : nil)
+        return endpoint.mediaURL(id: media.id, size: size)
     }
 
     /// The still to draw: which copy exists decides what to ask for (an unknown `size` falls back to a differently sized

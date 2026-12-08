@@ -9,5 +9,7 @@
   <key>com.apple.security.app-sandbox</key><true/>
   <!-- Talking to the server (HTTPS). -->
   <key>com.apple.security.network.client</key><true/>
+  <!-- Uploading media: the files the person picks in the open panel. -->
+  <key>com.apple.security.files.user-selected.read-only</key><true/>
 </dict>
 </plist>

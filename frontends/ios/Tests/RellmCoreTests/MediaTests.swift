@@ -39,6 +39,10 @@ final class MediaAdapterTests: XCTestCase {
         let converted = adapter.item(media("b", [size(.original, "image/png"), size(.medium, "image/jpeg", bytes: 40)]))
         XCTAssertEqual(converted.thumbnailURL?.absoluteString, "https://rellm.org/media/b?size=medium")
         XCTAssertEqual(converted.fileURL?.absoluteString, "https://rellm.org/media/b")
+        XCTAssertEqual(converted.viewURL?.absoluteString, "https://rellm.org/media/b?size=medium")
+        let big = adapter.item(media("c", [size(.original, "image/png"), size(.medium, "image/jpeg"), size(.large, "image/jpeg")]))
+        XCTAssertEqual(big.viewURL?.absoluteString, "https://rellm.org/media/c?size=large")
+        XCTAssertNil(adapter.item(media("d", [size(.original, "video/mp4")])).viewURL)
         XCTAssertEqual(converted.totalBytes, 140)
         XCTAssertEqual(converted.originalBytes, 100)
         XCTAssertEqual(converted.id, "rellm.org/b")
@@ -100,7 +104,7 @@ final class MediaFeedStateTests: XCTestCase {
         MediaItem(
             id: "\(source.host)/\(id)", mediaId: id, source: source, name: id, description: nil, contentType: "video/mp4", kind: .video,
             authorId: nil, authorName: nil, createdAt: seconds.map { Date(timeIntervalSince1970: $0) }, totalBytes: 1, originalBytes: 1,
-            credits: [], thumbnailURL: nil, fileURL: nil, generated: false, visibility: .globalPublic, isExternal: false)
+            credits: [], thumbnailURL: nil, viewURL: nil, fileURL: nil, generated: false, visibility: .globalPublic, isExternal: false)
     }
 
     func testServersAreMergedNewestFirstAndPagedIndependently() {

@@ -45,6 +45,9 @@ private struct MainTabs: View {
     let palette: BrandPalette
     let dark: Bool
 
+    /// The audio queue and player, shared by every tab.
+    @StateObject private var playback = PlaybackCenter()
+
     @State private var selection = "home"
     /// Tabs that have been shown: their pages exist (and keep their state) from then on.
     @State private var visited: Set<String> = ["home"]
@@ -59,6 +62,11 @@ private struct MainTabs: View {
         }
         .tint(palette.tint.color)
         .environment(\.tabNavigator, navigator)
+        .environmentObject(playback)
+        .onChange(of: session.mediaAuthorizer, initial: true) { _, new in playback.authorizer = new }
+        .sheet(isPresented: $playback.showsFullPlayer) {
+            AudioPlayerSheet(playback: playback).environment(\.appTheme, AppTheme(branding: model.branding, dark: dark))
+        }
         .onChange(of: model.tabItems.map(\.id)) { _, ids in
             // The server changed its navigation and the selected tab is gone.
             if !ids.contains(selection) { selection = "home" }
@@ -96,6 +104,11 @@ private struct MainTabs: View {
                         .padding(.top, 60)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
+                if playback.current != nil {
+                    AudioMiniPlayer(playback: playback)
+                        .padding(.horizontal, NavBarMetrics.horizontalPadding)
+                        .padding(.bottom, NavBarMetrics.top(safeBottom: safeBottom) + 8)
+                }
                 NativeNavigationBar(
                     items: model.tabItems, selection: $selection, palette: palette, dark: dark,
                     accountsOpen: session.accountsOpen, signedIn: !session.book.isEmpty,
@@ -114,7 +127,7 @@ private struct MainTabs: View {
             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                 Group {
                     if visited.contains(item.id) || item.id == selection {
-                        TabPage(item: item, safeBottom: safeBottom)
+                        TabPage(item: item, safeBottom: safeBottom, playerShown: playback.current != nil)
                     } else {
                         Color.clear
                     }
@@ -145,6 +158,8 @@ private struct TabPage: View {
     @StateObject private var router = TabRouter()
     let item: AppTabItem
     let safeBottom: CGFloat
+    /// The mini player sits over the bar, so the page's content ends a little higher.
+    var playerShown = false
 
     var body: some View {
         NavigationStack(path: $router.path) {
@@ -158,7 +173,7 @@ private struct TabPage: View {
         .toolbarBackground(theme.bar, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbarColorScheme(theme.theme.primary.isDark ? .dark : .light, for: .navigationBar)
-        .environment(\.barInset, PageInsets.bottom(safeBottom: safeBottom))
+        .environment(\.barInset, PageInsets.bottom(safeBottom: safeBottom) + (playerShown ? 64 : 0))
         .environment(
             \.openURL,
             OpenURLAction { url in
@@ -180,6 +195,11 @@ private struct TabPage: View {
         case .page(.posts)?: PostsPage()
         case .page(.people)?: UsersPage()
         case .page(.about)?: AboutPage()
+        case .page(.media)?: MediaTabPage()
+        case .page(.video)?: MediaKindPage(kind: .video)
+        case .page(.audio)?: MediaKindPage(kind: .audio)
+        case .page(.images)?: MediaKindPage(kind: .image)
+        case .page(.market)?: MarketPage()
         case .page(_)?:
             UnavailablePage(title: item.title, path: item.path)
         case .post(let id)?: PostTabPage(postId: id)

@@ -143,6 +143,14 @@ final class NativeSession: ObservableObject {
     /// Every Rellm server the app reads from, the app's own first.
     var rellmServers: [String] { book.rellmServers(main: endpoint.host) }
 
+    /// The Rellm servers whose content shows: the app's own, and the others the reader hasn't switched off.
+    var activeRellmServers: [String] {
+        rellmServers.filter { $0 == endpoint.host || !book.isPaused(FeedSource(kind: .rellm, host: $0)) }
+    }
+
+    /// The signed-in, enabled Rellm accounts (each can be used to act on its server).
+    var rellmAccounts: [RellmAccount] { book.rellm.filter { $0.enabled && !$0.needsPassword } }
+
     func dataSource(host: String?) -> RellmDataSource? {
         guard let endpoint = host.flatMap({ ServerEndpoint($0) }) ?? Optional(self.endpoint) else { return nil }
         return RellmDataSource(endpoint: endpoint, rpc: rpc, accounts: accounts)

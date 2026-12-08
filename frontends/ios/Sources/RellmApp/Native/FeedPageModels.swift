@@ -237,7 +237,7 @@ final class EventsModel: ObservableObject {
     var sources: [FeedSource] {
         if let filter { return filter.rellmHost.map { [FeedSource(kind: .rellm, host: $0)] } ?? [] }
         // Servers the reader switched off (the recommended ones that aren't pinned) don't show events.
-        return session.rellmServers.map { FeedSource(kind: .rellm, host: $0) }.filter { $0.host == session.mainHost || !session.book.isPaused($0) }
+        return session.activeRellmServers.map { FeedSource(kind: .rellm, host: $0) }
     }
 
     private var started = false

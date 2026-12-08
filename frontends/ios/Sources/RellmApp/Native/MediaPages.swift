@@ -1,0 +1,416 @@
+import SwiftUI
+
+// MARK: Pages
+
+/// The Video, Audio and Images tabs: one kind of media from every server the reader has enabled -- a grid of videos, a
+/// track list, a photo grid -- with a search box.
+struct MediaKindPage: View {
+    let kind: MediaKind
+    @EnvironmentObject private var session: NativeSession
+    @StateObject private var holder = Holder()
+    @Environment(\.barInset) private var barInset
+
+    var body: some View {
+        let model = holder.model(session: session, kind: kind)
+        ScrollView {
+            MediaListContent(model: model).padding(.top, 8)
+        }
+        .contentMargins(.bottom, barInset, for: .scrollContent)
+        .contentMargins(.bottom, barInset, for: .scrollIndicators)
+        .refreshable { await model.reload() }
+        .onChange(of: session.book.feedContext) { _, _ in Task { await model.reload() } }
+    }
+
+    @MainActor
+    final class Holder: ObservableObject {
+        private var created: MediaModel?
+        func model(session: NativeSession, kind: MediaKind) -> MediaModel {
+            if let created { return created }
+            let model = MediaModel(session: session, kind: kind)
+            created = model
+            return model
+        }
+    }
+}
+
+/// The Media tab: Video, Audio and Images side by side, and (when signed in) My Media.
+struct MediaTabPage: View {
+    enum MediaSection: String, CaseIterable, Identifiable {
+        case video = "Video", audio = "Audio", images = "Images", mine = "My Media"
+        var id: String { rawValue }
+    }
+
+    @EnvironmentObject private var session: NativeSession
+    @StateObject private var holder = Holder()
+    @State private var section: MediaSection = .video
+    @Environment(\.barInset) private var barInset
+
+    var body: some View {
+        let sections = session.rellmAccounts.isEmpty ? Array(MediaSection.allCases.dropLast()) : MediaSection.allCases
+        VStack(spacing: 0) {
+            Picker("Section", selection: $section) {
+                ForEach(sections) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            switch section {
+            case .mine: MyMediaView()
+            default: listPage(section)
+            }
+        }
+        .onChange(of: session.rellmAccounts.isEmpty) { _, empty in
+            if empty && section == .mine { section = .video }
+        }
+    }
+
+    private func listPage(_ section: MediaSection) -> some View {
+        let model = holder.model(session: session, section: section)
+        return ScrollView {
+            MediaListContent(model: model)
+        }
+        .id(section)
+        .contentMargins(.bottom, barInset, for: .scrollContent)
+        .contentMargins(.bottom, barInset, for: .scrollIndicators)
+        .refreshable { await model.reload() }
+        .onChange(of: session.book.feedContext) { _, _ in Task { await model.reload() } }
+    }
+
+    @MainActor
+    final class Holder: ObservableObject {
+        private var models: [MediaSection: MediaModel] = [:]
+        func model(session: NativeSession, section: MediaSection) -> MediaModel {
+            if let existing = models[section] { return existing }
+            let kind: MediaKind? = section == .video ? .video : (section == .audio ? .audio : .image)
+            let model = MediaModel(session: session, kind: kind)
+            models[section] = model
+            return model
+        }
+    }
+}
+
+// MARK: The list
+
+/// The media of a `MediaModel`, laid out by its kind. Puts no scroll view of its own around itself.
+struct MediaListContent: View {
+    @ObservedObject var model: MediaModel
+    /// My Media adds a delete/rename menu to every row.
+    var manage: ((MediaItem) -> MediaManagement)?
+    @EnvironmentObject private var playback: PlaybackCenter
+    @Environment(\.appTheme) private var theme
+    @State private var viewing: MediaItem?
+    @State private var searchText = ""
+
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: 12) {
+            searchField
+            if !model.failedHosts.isEmpty {
+                Label("Couldn't load from \(model.failedHosts.joined(separator: ", "))", systemImage: "exclamationmark.triangle")
+                    .font(.footnote).foregroundStyle(.orange)
+            }
+            content
+            footer
+        }
+        .padding(.horizontal, 12)
+        .task { await model.loadIfNeeded() }
+        .fullScreenCover(item: $viewing) { item in
+            if item.kind == .video {
+                VideoViewer(item: item)
+            } else {
+                ImageGallery(items: model.items.filter { $0.kind == .image }, start: item)
+            }
+        }
+    }
+
+    private var searchField: some View {
+        HStack {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("Search \(model.fixedKind.map { $0 == .image ? "images" : $0.rawValue } ?? "media")", text: $searchText)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .onSubmit { search() }
+            if !searchText.isEmpty {
+                Button { searchText = ""; search() } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                    .accessibilityLabel("Clear search")
+            }
+        }
+        .padding(10)
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func search() {
+        model.search = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task { await model.reload() }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch model.fixedKind {
+        case .video?:
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 12, alignment: .top)], spacing: 14) {
+                ForEach(model.items) { item in
+                    VideoCard(item: item, manage: manage?(item)) { viewing = item }
+                        .onAppear { Task { await model.loadMoreIfNeeded(after: item) } }
+                }
+            }
+        case .image?:
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 4)], spacing: 4) {
+                ForEach(model.items) { item in
+                    ImageCell(item: item, manage: manage?(item)) { viewing = item }
+                        .onAppear { Task { await model.loadMoreIfNeeded(after: item) } }
+                }
+            }
+        default:
+            // Audio, and every kind mixed (My Media): rows.
+            ForEach(Array(model.items.enumerated()), id: \.element.id) { index, item in
+                MediaRow(item: item, manage: manage?(item)) { open(item, at: index) }
+                    .onAppear { Task { await model.loadMoreIfNeeded(after: item) } }
+            }
+        }
+    }
+
+    private func open(_ item: MediaItem, at index: Int) {
+        switch item.kind {
+        case .audio: playback.play(model.items, startAt: index)
+        case .video, .image: viewing = item
+        case .other:
+            break
+        }
+    }
+
+    @ViewBuilder
+    private var footer: some View {
+        if model.isLoading || !model.hasLoaded {
+            ProgressView().frame(maxWidth: .infinity).padding()
+        } else if model.items.isEmpty {
+            ContentUnavailableView(
+                searchText.isEmpty ? "Nothing here yet" : "No matches", systemImage: model.fixedKind.map(MediaThumbnail.symbol) ?? "photo.on.rectangle",
+                description: Text(searchText.isEmpty ? "Pull down to refresh." : "Try another search."))
+        } else if !model.hasMore {
+            Text("That's everything").font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding()
+        }
+    }
+}
+
+/// What My Media can do with an item.
+struct MediaManagement {
+    var rename: () -> Void
+    var delete: () -> Void
+}
+
+// MARK: Cells
+
+private struct ManageMenu: View {
+    let management: MediaManagement
+    var body: some View {
+        Menu {
+            Button { management.rename() } label: { Label("Edit Details", systemImage: "pencil") }
+            Button(role: .destructive) { management.delete() } label: { Label("Delete", systemImage: "trash") }
+        } label: {
+            Image(systemName: "ellipsis.circle").font(.title3).frame(width: 36, height: 36).contentShape(Rectangle())
+        }
+        .accessibilityLabel("More")
+    }
+}
+
+struct VideoCard: View {
+    let item: MediaItem
+    var manage: MediaManagement?
+    let open: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button(action: open) {
+                MediaThumbnail(item: item)
+                    .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .overlay {
+                        Image(systemName: "play.circle.fill").font(.system(size: 44)).symbolRenderingMode(.palette)
+                            .foregroundStyle(.white, .black.opacity(0.45)).shadow(radius: 4)
+                    }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Play \(item.title)")
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                    if let byline = item.byline { Text(byline).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                }
+                Spacer(minLength: 0)
+                if let manage { ManageMenu(management: manage) }
+            }
+        }
+    }
+}
+
+struct ImageCell: View {
+    let item: MediaItem
+    var manage: MediaManagement?
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            Color.clear
+                .aspectRatio(1, contentMode: .fit)
+                .overlay { MediaThumbnail(item: item) }
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(item.title)
+        .contextMenu {
+            if let manage {
+                Button { manage.rename() } label: { Label("Edit Details", systemImage: "pencil") }
+                Button(role: .destructive) { manage.delete() } label: { Label("Delete", systemImage: "trash") }
+            }
+        }
+    }
+}
+
+struct MediaRow: View {
+    let item: MediaItem
+    var manage: MediaManagement?
+    let open: () -> Void
+    @EnvironmentObject private var playback: PlaybackCenter
+    @Environment(\.appTheme) private var theme
+    @Environment(\.mediaAuthorizer) private var authorizer
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button {
+                if item.kind == .other, let url = item.fileURL { openURL(authorizer.authorize(url)) } else { open() }
+            } label: {
+                HStack(spacing: 12) {
+                    MediaThumbnail(item: item)
+                        .frame(width: 54, height: 54)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .overlay {
+                            if item.kind == .audio, playback.current?.id == item.id {
+                                Image(systemName: playback.isPlaying ? "speaker.wave.2.fill" : "speaker.fill")
+                                    .foregroundStyle(.white).padding(6).background(.black.opacity(0.5), in: Circle())
+                            }
+                        }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                            .foregroundStyle(playback.current?.id == item.id ? theme.accent : Color.primary)
+                        if let byline = item.byline { Text(byline).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                        Text("\(item.kind == .other ? "File" : item.kind.rawValue.capitalized) · \(ByteFormat.string(item.originalBytes))")
+                            .font(.caption2).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if let manage { ManageMenu(management: manage) }
+        }
+    }
+}
+
+// MARK: Images, full screen
+
+/// Photos one at a time, swiping between them, with pinch to zoom and a details drawer.
+struct ImageGallery: View {
+    let items: [MediaItem]
+    @State var selection: String
+    @State private var showsDetails = false
+    @Environment(\.dismiss) private var dismiss
+
+    init(items: [MediaItem], start: MediaItem) {
+        self.items = items
+        _selection = State(initialValue: start.id)
+    }
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            Color.black.ignoresSafeArea()
+            TabView(selection: $selection) {
+                ForEach(items) { item in
+                    ZoomableImage(item: item).tag(item.id)
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .ignoresSafeArea()
+            HStack {
+                Button { dismiss() } label: { Image(systemName: "xmark.circle.fill").font(.title) }
+                    .accessibilityLabel("Close")
+                Spacer()
+                if let current {
+                    if current.visibility == .globalPublic, let url = current.fileURL {
+                        ShareLink(item: url) { Image(systemName: "square.and.arrow.up").font(.title3) }
+                    }
+                    Button { withAnimation { showsDetails.toggle() } } label: { Image(systemName: "info.circle").font(.title3) }
+                        .accessibilityLabel("Details")
+                }
+            }
+            .symbolRenderingMode(.hierarchical)
+            .foregroundStyle(.white)
+            .padding(16)
+        }
+        .overlay(alignment: .bottom) {
+            if showsDetails, let current { MediaDetails(item: current).transition(.move(edge: .bottom)) }
+        }
+    }
+
+    private var current: MediaItem? { items.first { $0.id == selection } }
+}
+
+private struct ZoomableImage: View {
+    let item: MediaItem
+    @State private var scale: CGFloat = 1
+    @State private var baseScale: CGFloat = 1
+
+    var body: some View {
+        Group {
+            if let url = item.viewURL ?? item.fileURL {
+                MediaImage(url: url) { phase in
+                    switch phase {
+                    case .success(let image): image.resizable().scaledToFit()
+                    case .failure: Label("Couldn't load this image", systemImage: "photo").foregroundStyle(.white)
+                    default: ProgressView().tint(.white)
+                    }
+                }
+            }
+        }
+        .scaleEffect(scale)
+        .gesture(
+            MagnifyGesture()
+                .onChanged { scale = max(1, min(6, baseScale * $0.magnification)) }
+                .onEnded { _ in
+                    baseScale = scale
+                    if scale < 1.05 { withAnimation { scale = 1; baseScale = 1 } }
+                }
+        )
+        .onTapGesture(count: 2) { withAnimation { scale = scale > 1 ? 1 : 2.5; baseScale = scale } }
+        .accessibilityLabel(item.title)
+    }
+}
+
+/// A media item's details: who, when, what it costs, its credits and description.
+struct MediaDetails: View {
+    let item: MediaItem
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(item.title).font(.headline)
+            if let description = item.description, !description.isEmpty { Text(description).font(.subheadline) }
+            if let author = item.authorName { row("By", author) }
+            if let date = item.createdAt { row("Added", date.formatted(date: .abbreviated, time: .omitted)) }
+            row("Size", ByteFormat.string(item.originalBytes))
+            ForEach(item.credits, id: \.label) { row($0.label, $0.value) }
+            row("Server", item.source.host)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.regularMaterial)
+    }
+
+    private func row(_ label: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(label).font(.footnote).foregroundStyle(.secondary).frame(width: 70, alignment: .leading)
+            Text(value).font(.footnote)
+        }
+    }
+}
