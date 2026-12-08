@@ -715,16 +715,20 @@ pub fn insert_apple_intent(
         .filter(apple_purchase_intents::apple_product_id.eq(apple_product_id))
         .filter(apple_purchase_intents::subscription_id.is_null())
         .filter(apple_purchase_intents::created_at.gt(SystemTime::now() - APPLE_INTENT_HOLDS_SLOT_FOR))
-        .first::<AppleIntent>(conn)
-        .optional()
+        .order(apple_purchase_intents::created_at.desc())
+        .load::<AppleIntent>(conn)
         .map_err(|e| {
             log::error!("Failed to look up open apple purchase intent: {:?}", crate::logic::log_redaction::safe_error(&e));
             Status::new(Code::Internal, "failed_to_start_purchase")
-        })?;
+        })?
+        // Only an attempt with the *same* hosting details is taken up again: a token already handed to the App Store may be paid
+        // at any moment, and that payment must fulfill what it was started for, not a later checkout's different domain/contact.
+        .into_iter()
+        .find(|open| open.hosting_details == hosting_details);
     if let Some(open) = reusable {
         return diesel::update(apple_purchase_intents::table.filter(apple_purchase_intents::token.eq(&open.token)))
             // Retrying renews the hold: the sheet the buyer is about to see must not outlive the slot it is paying for.
-            .set((apple_purchase_intents::hosting_details.eq(hosting_details), apple_purchase_intents::created_at.eq(SystemTime::now())))
+            .set(apple_purchase_intents::created_at.eq(SystemTime::now()))
             .get_result::<AppleIntent>(conn)
             .map_err(|e| {
                 log::error!("Failed to update apple purchase intent: {:?}", crate::logic::log_redaction::safe_error(&e));

@@ -342,6 +342,32 @@ fn starting_an_apple_purchase_needs_the_app_store_set_up_and_a_product_sold_ther
     });
 }
 
+#[test]
+fn a_retried_checkout_with_different_hosting_details_gets_its_own_token() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "apple_details");
+        let product = a_product(conn, Some("org.rellm.test.hosting"), PurchasePeriod::Monthly);
+        let first = serde_json::json!({"domain": "one.example.com"});
+        let second = serde_json::json!({"domain": "two.example.com"});
+        let insert = |details: Option<Value>, conn: &mut crate::db_connection::PgPooledConnection| {
+            models::insert_apple_intent(buyer.id, product.id, "org.rellm.test.hosting", details, conn)
+        };
+
+        let a = insert(Some(first.clone()), conn)?;
+        // The same details take the attempt up again; different ones must not rewrite a token that may already be paid.
+        assert_eq!(insert(Some(first.clone()), conn)?.token, a.token);
+        let b = insert(Some(second.clone()), conn)?;
+        assert_ne!(b.token, a.token);
+        assert_eq!(b.hosting_details, Some(second));
+        // The first token still carries what it was started for.
+        assert_eq!(insert(Some(first.clone()), conn)?.token, a.token);
+        assert_eq!(insert(Some(first.clone()), conn)?.hosting_details, Some(first));
+        Ok(())
+    });
+}
+
 // --- redeeming ---------------------------------------------------------------------------------------------------
 
 #[test]
