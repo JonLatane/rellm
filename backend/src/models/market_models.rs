@@ -777,7 +777,7 @@ fn insert_apple_intent_locked(
 
 /// How many attempts for `product_id` are still open and recent enough to be holding a slot: not yet redeemed, begun within
 /// `APPLE_INTENT_HOLDS_SLOT_FOR`. Counted against a limited product's remaining stock when a new attempt starts, so that
-/// several buyers can't all start paying for the last slot. `except_buyer_id`'s own earlier attempts don't count: someone who
+/// several buyers can't all start paying for the last slot. Counted per buyer: a buyer's several attempts hold one slot. `except_buyer_id`'s own earlier attempts don't count: someone who
 /// closed the App Store sheet and tries again isn't competing with themself.
 pub fn count_open_apple_intents(product_id: i64, except_buyer_id: i64, conn: &mut PgConnection) -> Result<i64, Status> {
     apple_purchase_intents::table
@@ -785,7 +785,8 @@ pub fn count_open_apple_intents(product_id: i64, except_buyer_id: i64, conn: &mu
         .filter(apple_purchase_intents::buyer_id.ne(except_buyer_id))
         .filter(apple_purchase_intents::subscription_id.is_null())
         .filter(apple_purchase_intents::created_at.gt(SystemTime::now() - APPLE_INTENT_HOLDS_SLOT_FOR))
-        .count()
+        // One hold per buyer, however many attempts (different hosting details each get a token) they have open.
+        .select(diesel::dsl::count_distinct(apple_purchase_intents::buyer_id))
         .get_result::<i64>(conn)
         .map_err(|e| {
             log::error!("Failed to count open apple purchase intents: {:?}", crate::logic::log_redaction::safe_error(&e));

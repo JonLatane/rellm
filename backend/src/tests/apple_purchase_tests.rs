@@ -364,6 +364,8 @@ fn a_retried_checkout_with_different_hosting_details_gets_its_own_token() {
         // The first token still carries what it was started for.
         assert_eq!(insert(Some(first.clone()), conn)?.token, a.token);
         assert_eq!(insert(Some(first.clone()), conn)?.hosting_details, Some(first));
+        // However many attempts a buyer has open, they hold one slot against other buyers.
+        assert_eq!(models::count_open_apple_intents(product.id, buyer.id + 1_000_000, conn)?, 1);
         Ok(())
     });
 }
