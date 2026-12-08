@@ -707,6 +707,24 @@ pub fn insert_apple_intent(
     hosting_details: Option<serde_json::Value>,
     conn: &mut PgPooledConnection,
 ) -> Result<AppleIntent, Status> {
+    // Starts by one buyer for one product (two devices tapping at once) run one at a time, so both can't find nothing to reuse
+    // and each insert a hold of their own.
+    conn.transaction::<AppleIntent, TxError, _>(|conn| {
+        diesel::sql_query("SELECT pg_advisory_xact_lock(hashtext($1))")
+            .bind::<diesel::sql_types::Text, _>(format!("apple-intent:{buyer_id}:{product_id}"))
+            .execute(conn)?;
+        insert_apple_intent_locked(buyer_id, product_id, apple_product_id, hosting_details, conn).map_err(TxError::Status)
+    })
+    .map_err(|e| e.into_status("start apple purchase"))
+}
+
+fn insert_apple_intent_locked(
+    buyer_id: i64,
+    product_id: i64,
+    apple_product_id: &str,
+    hosting_details: Option<serde_json::Value>,
+    conn: &mut PgPooledConnection,
+) -> Result<AppleIntent, Status> {
     // One open attempt per buyer and product holds its slot: trying again (after closing the App Store's sheet, say) takes the
     // same attempt up again, so repeated starts can't pile up holds against other buyers.
     let reusable = apple_purchase_intents::table
