@@ -239,23 +239,29 @@ pub fn cents_of(price: &str) -> Option<i64> {
     whole.checked_mul(100)?.checked_add(fraction)
 }
 
-/// Every price point of `first_url` (following `links.next`), as `(id, cents)`.
-fn price_points(api: &dyn AppStoreConnectApi, first_url: String) -> Result<Vec<(String, i64)>, Status> {
+/// Every `data` item of the list at `first_url`, following `links.next` (at most `MAX_PAGES` pages).
+fn paged(api: &dyn AppStoreConnectApi, first_url: String) -> Result<Vec<Value>, Status> {
     let mut found = vec![];
     let mut next = Some(first_url);
     for _ in 0..MAX_PAGES {
         let Some(url) = next.take() else { break };
         let page = api.get(&url)?;
-        for point in page.get("data").and_then(Value::as_array).into_iter().flatten() {
-            let id = point.get("id").and_then(Value::as_str);
-            let cents = point.pointer("/attributes/customerPrice").and_then(Value::as_str).and_then(cents_of);
-            if let (Some(id), Some(cents)) = (id, cents) {
-                found.push((id.to_string(), cents));
-            }
-        }
+        found.extend(page.get("data").and_then(Value::as_array).into_iter().flatten().cloned());
         next = page.pointer("/links/next").and_then(Value::as_str).map(str::to_string);
     }
     Ok(found)
+}
+
+/// Every price point of `first_url` (following `links.next`), as `(id, cents)`.
+fn price_points(api: &dyn AppStoreConnectApi, first_url: String) -> Result<Vec<(String, i64)>, Status> {
+    Ok(paged(api, first_url)?
+        .iter()
+        .filter_map(|point| {
+            let id = point.get("id").and_then(Value::as_str)?;
+            let cents = point.pointer("/attributes/customerPrice").and_then(Value::as_str).and_then(cents_of)?;
+            Some((id.to_string(), cents))
+        })
+        .collect())
 }
 
 /// The cheapest of `points` that costs at least `requested`.
@@ -294,23 +300,19 @@ pub fn set_price(
 }
 
 fn set_subscription_price(api: &dyn AppStoreConnectApi, app: &str, apple_product_id: &str, requested_cents: i64) -> Result<PriceSet, Status> {
-    // A subscription lives in a group; its product ID is an attribute of the subscription.
-    let groups = api.get(&endpoint(
-        &format!("/v1/apps/{app}/subscriptionGroups"),
-        &[("include", "subscriptions"), ("limit", "200"), ("limit[subscriptions]", "200")],
-    ))?;
-    let subscription = groups
-        .get("included")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .find(|item| {
-            item.get("type").and_then(Value::as_str) == Some("subscriptions")
-                && item.pointer("/attributes/productId").and_then(Value::as_str) == Some(apple_product_id)
-        })
-        .and_then(|item| item.get("id").and_then(Value::as_str))
-        .ok_or_else(not_found)?
-        .to_string();
+    // A subscription lives in a group; its product ID is an attribute of the subscription. Groups, then each group's
+    // subscriptions, are listed page by page (Apple caps the page sizes, so nothing is asked for in one go).
+    let mut subscription = None;
+    'groups: for group in paged(api, endpoint(&format!("/v1/apps/{app}/subscriptionGroups"), &[("limit", "200")]))? {
+        let Some(group) = group.get("id").and_then(Value::as_str) else { continue };
+        for item in paged(api, endpoint(&format!("/v1/subscriptionGroups/{group}/subscriptions"), &[("limit", "200")]))? {
+            if item.pointer("/attributes/productId").and_then(Value::as_str) == Some(apple_product_id) {
+                subscription = item.get("id").and_then(Value::as_str).map(str::to_string);
+                break 'groups;
+            }
+        }
+    }
+    let subscription = subscription.ok_or_else(not_found)?;
 
     let points = price_points(
         api,

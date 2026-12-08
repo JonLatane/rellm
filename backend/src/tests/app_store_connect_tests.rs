@@ -75,11 +75,15 @@ fn app_found() -> FakeApi {
     FakeApi::default().answer("/v1/apps?", json!({"data": [{"id": "app1"}]}))
 }
 
-fn subscription_catalog() -> Value {
-    json!({"data": [{"id": "group1"}], "included": [
-        {"type": "subscriptions", "id": "other", "attributes": {"productId": "org.rellm.other"}},
-        {"type": "subscriptions", "id": "sub1", "attributes": {"productId": "org.rellm.monthly"}},
-    ]})
+/// Answers for an app with one subscription group holding two subscriptions.
+fn with_subscription_catalog(api: FakeApi) -> FakeApi {
+    api.answer("/v1/apps/app1/subscriptionGroups", json!({"data": [{"id": "group1"}]})).answer(
+        "/v1/subscriptionGroups/group1/subscriptions",
+        json!({"data": [
+            {"type": "subscriptions", "id": "other", "attributes": {"productId": "org.rellm.other"}},
+            {"type": "subscriptions", "id": "sub1", "attributes": {"productId": "org.rellm.monthly"}},
+        ]}),
+    )
 }
 
 #[test]
@@ -127,12 +131,10 @@ fn the_bearer_token_is_an_es256_jwt_apple_would_accept() {
 
 #[test]
 fn a_subscription_gets_the_cheapest_price_point_at_or_above_the_request() {
-    let api = app_found()
-        .answer("/v1/apps/app1/subscriptionGroups", subscription_catalog())
-        .answer(
-            "/v1/subscriptions/sub1/pricePoints",
-            points(&[("p499", "4.99"), ("p1499", "14.99"), ("p1179", "11.79"), ("p999", "9.99")]),
-        );
+    let api = with_subscription_catalog(app_found()).answer(
+        "/v1/subscriptions/sub1/pricePoints",
+        points(&[("p499", "4.99"), ("p1499", "14.99"), ("p1179", "11.79"), ("p999", "9.99")]),
+    );
     let set = app_store_connect::set_price(&api, "org.rellm.test", "org.rellm.monthly", true, 1179).unwrap();
     assert_eq!((set.price, set.is_subscription), (1179, true));
     // Territory and bundle are filtered server-side, and the other subscription isn't touched.
@@ -153,9 +155,7 @@ fn a_subscription_gets_the_cheapest_price_point_at_or_above_the_request() {
 #[test]
 fn a_request_between_price_points_rounds_up_and_one_above_them_all_is_refused() {
     let make = || {
-        app_found()
-            .answer("/v1/apps/app1/subscriptionGroups", subscription_catalog())
-            .answer("/v1/subscriptions/sub1/pricePoints", points(&[("p999", "9.99"), ("p1499", "14.99")]))
+        with_subscription_catalog(app_found()).answer("/v1/subscriptions/sub1/pricePoints", points(&[("p999", "9.99"), ("p1499", "14.99")]))
     };
     let api = make();
     assert_eq!(app_store_connect::set_price(&api, "b", "org.rellm.monthly", true, 1000).unwrap().price, 1499);
@@ -171,8 +171,7 @@ fn price_points_are_read_across_pages() {
         "data": [{"id": "p999", "attributes": {"customerPrice": "9.99"}}],
         "links": {"next": "https://api.appstoreconnect.apple.com/v1/subscriptions/sub1/pricePoints?cursor=page2"},
     });
-    let api = app_found()
-        .answer("/v1/apps/app1/subscriptionGroups", subscription_catalog())
+    let api = with_subscription_catalog(app_found())
         .answer("cursor=page2", points(&[("p1179", "11.79")]))
         .answer("/v1/subscriptions/sub1/pricePoints", first);
     assert_eq!(app_store_connect::set_price(&api, "b", "org.rellm.monthly", true, 1100).unwrap().price, 1179);
@@ -202,7 +201,7 @@ fn an_unknown_app_or_product_is_reported_and_apples_failures_become_statuses() {
     let none = FakeApi::default();
     assert_eq!(app_store_connect::set_price(&none, "b", "p", true, 100).unwrap_err().message(), "app_store_product_not_found");
 
-    let no_such_subscription = app_found().answer("/v1/apps/app1/subscriptionGroups", subscription_catalog());
+    let no_such_subscription = with_subscription_catalog(app_found());
     let e = app_store_connect::set_price(&no_such_subscription, "b", "org.rellm.missing", true, 100).unwrap_err();
     assert_eq!((e.code(), e.message()), (Code::FailedPrecondition, "app_store_product_not_found"));
 
@@ -215,6 +214,34 @@ fn an_unknown_app_or_product_is_reported_and_apples_failures_become_statuses() {
     let down = FakeApi::default().fail("/v1/apps?", ConnectError::Unreachable);
     let e = app_store_connect::set_price(&down, "b", "p", true, 100).unwrap_err();
     assert_eq!((e.code(), e.message()), (Code::Unavailable, "app_store_connect_unreachable"));
+}
+
+#[test]
+fn a_subscription_in_a_later_group_or_page_is_found_with_only_page_sizes_apple_allows() {
+    let groups_page_1 = json!({
+        "data": [{"id": "group1"}],
+        "links": {"next": "https://api.appstoreconnect.apple.com/v1/apps/app1/subscriptionGroups?cursor=g2"},
+    });
+    let group2_page_1 = json!({
+        "data": [{"id": "other", "attributes": {"productId": "org.rellm.other"}}],
+        "links": {"next": "https://api.appstoreconnect.apple.com/v1/subscriptionGroups/group2/subscriptions?cursor=s2"},
+    });
+    let api = app_found()
+        .answer("cursor=g2", json!({"data": [{"id": "group2"}]}))
+        .answer("/v1/apps/app1/subscriptionGroups", groups_page_1)
+        .answer("/v1/subscriptionGroups/group1/subscriptions", json!({"data": [{"id": "x", "attributes": {"productId": "org.rellm.x"}}]}))
+        .answer("cursor=s2", json!({"data": [{"id": "sub9", "attributes": {"productId": "org.rellm.annual"}}]}))
+        .answer("/v1/subscriptionGroups/group2/subscriptions", group2_page_1)
+        .answer("/v1/subscriptions/sub9/pricePoints", points(&[("p1", "49.99")]));
+    let set = app_store_connect::set_price(&api, "b", "org.rellm.annual", true, 4000).unwrap();
+    assert_eq!(set.price, 4999);
+    assert_eq!(api.posts.borrow()[0].1["data"]["relationships"]["subscription"]["data"]["id"], "sub9");
+    // Apple refuses page sizes over 200 (and over 50 for an included resource): none is ever asked for.
+    for url in api.gets.borrow().iter() {
+        assert!(!url.contains("limit%5B"), "{url}");
+        let limit = url.split("limit=").nth(1).and_then(|l| l.split('&').next()).and_then(|l| l.parse::<u32>().ok());
+        assert!(limit.is_none_or(|l| l <= 200), "{url}");
+    }
 }
 
 // --- credentials -------------------------------------------------------------------------------------------------------
@@ -362,8 +389,7 @@ fn syncing_a_price_needs_an_admin_and_everything_it_sets_prices_from() {
         assert!(!plan_apple_price(&request(&once), &admin, conn)?.is_subscription);
 
         // The plan runs against the API without a database.
-        let api = app_found()
-            .answer("/v1/apps/app1/subscriptionGroups", subscription_catalog())
+        let api = with_subscription_catalog(app_found())
             .answer("/v1/subscriptions/sub1/pricePoints", points(&[("p1179", "11.79"), ("p1299", "12.99")]));
         let response = apply_price_plan(&plan, &api)?;
         assert_eq!(response.apple_product_id, "org.rellm.monthly");
