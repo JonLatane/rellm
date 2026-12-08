@@ -67,7 +67,13 @@ final class MarketModel: ObservableObject {
     func canBuy(_ product: MarketProductItem) -> Bool {
         guard catalogReady, status?.enabled ?? true else { return false }
         if status?.stripeConfigured ?? true { return true }
-        return subscriptions.contains { $0.productId == product.id && $0.state == .endsAtRenewal }
+        return resumable(product) != nil
+    }
+
+    /// The canceled-but-still-paid subscription to `product`, if any: buying it again restores that subscription, with
+    /// *its* price and renewal date, not the catalog's.
+    func resumable(_ product: MarketProductItem) -> SubscriptionItem? {
+        subscriptions.first { $0.productId == product.id && $0.state == .endsAtRenewal }
     }
 
     func reload() async {
@@ -168,6 +174,8 @@ private struct MarketContent: View {
     @ObservedObject var model: MarketModel
     @EnvironmentObject private var session: NativeSession
     @State private var checkout: WebLink?
+    /// A subscription the reader asked to restore, awaiting their confirmation of its terms.
+    @State private var resuming: ResumeRequest?
     @Environment(\.barInset) private var barInset
     @Environment(\.appTheme) private var theme
 
@@ -201,6 +209,19 @@ private struct MarketContent: View {
         .onChange(of: session.book.feedContext) { _, _ in Task { await model.reload() } }
         .onChange(of: model.host) { _, _ in Task { await model.reload() } }
         .sheet(item: $checkout, onDismiss: { Task { await model.reload() } }) { SafariView(url: $0.url).ignoresSafeArea() }
+        .confirmationDialog(
+            "Resume this subscription?", isPresented: Binding(get: { resuming != nil }, set: { if !$0 { resuming = nil } }),
+            titleVisibility: .visible, presenting: resuming
+        ) { request in
+            Button("Resume · \(request.subscription.price)") {
+                Task {
+                    if let url = await model.buy(request.product) { checkout = WebLink(url: url) }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { request in
+            Text(request.message)
+        }
     }
 
     private func serverPicker(_ model: MarketModel) -> some View {
@@ -226,7 +247,13 @@ private struct MarketContent: View {
             ForEach(model.products) { product in
                 ProductCard(
                     product: product, signedIn: model.account != nil, canBuy: model.canBuy(product), buying: model.buyingId == product.id,
+                    resumable: model.resumable(product),
                     buy: {
+                        // Restoring a canceled subscription restarts billing at *its* terms: say what they are first.
+                        if let subscription = model.resumable(product) {
+                            resuming = ResumeRequest(product: product, subscription: subscription)
+                            return
+                        }
                         Task {
                             if let url = await model.buy(product) { checkout = WebLink(url: url) }
                         }
@@ -238,12 +265,29 @@ private struct MarketContent: View {
     }
 }
 
+/// A canceled subscription the reader may restore, and what restoring it means.
+struct ResumeRequest: Identifiable {
+    let product: MarketProductItem
+    let subscription: SubscriptionItem
+    var id: String { subscription.id }
+
+    var message: String {
+        var text = "Automatic billing starts again at \(subscription.price), the price you subscribed at."
+        if let renews = subscription.renewsAt {
+            text += " It renews on \(renews.formatted(date: .abbreviated, time: .omitted))."
+        }
+        return text
+    }
+}
+
 struct ProductCard: View {
     let product: MarketProductItem
     let signedIn: Bool
     /// The catalog on screen is the current server's, loaded, and the server takes orders.
     let canBuy: Bool
     let buying: Bool
+    /// The canceled subscription this card's Buy would restore instead of starting a purchase.
+    var resumable: SubscriptionItem?
     let buy: () -> Void
     let signIn: () -> Void
     let openOnWeb: () -> Void
@@ -260,7 +304,14 @@ struct ProductCard: View {
                 Spacer(minLength: 0)
             }
             HStack {
-                Text(product.price).font(.title3.weight(.semibold))
+                if let resumable {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(resumable.price).font(.title3.weight(.semibold))
+                        Text("your current price").font(.caption2).foregroundStyle(.secondary)
+                    }
+                } else {
+                    Text(product.price).font(.title3.weight(.semibold))
+                }
                 Spacer()
                 action
             }
@@ -284,7 +335,7 @@ struct ProductCard: View {
             Button("Sign in to buy", action: signIn).buttonStyle(.bordered)
         } else {
             Button(action: buy) {
-                if buying { ProgressView() } else { Text("Buy") }
+                if buying { ProgressView() } else { Text(resumable == nil ? "Buy" : "Resume") }
             }
             .buttonStyle(.borderedProminent)
             .disabled(buying || !canBuy)
