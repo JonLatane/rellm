@@ -573,14 +573,19 @@ extension RellmDataSource {
             interested: Int(response.interestedAttendees), notGoing: Int(response.notGoingCount))
     }
 
+    /// Saves the signed-in reader's answer. Whoever is signed in *now* is the attendee (a cached answer from another account
+    /// on this server is not reused), and a note left unset keeps what the answer already had -- `UpsertRsvp` replaces both
+    /// notes with what it is sent, so the one this form doesn't show must be sent back as it was.
     @discardableResult
-    func setRsvp(occasionId: String, existing: RsvpItem?, choice: RsvpChoice, guests: Int = 1, publicNote: String = "") async throws -> RsvpItem {
-        // The server finds the RSVP by *who is attending* in the request (not by its id or the session), so the signed-in
-        // user goes in as the attendee, as the web app does. Signed out, there is no one to RSVP as.
-        let signedInId = await activeAccount()?.userId
-        guard let attendeeId = existing?.userId ?? signedInId else { throw AccountError.sessionEnded }
+    func setRsvp(
+        occasionId: String, existing: RsvpItem?, choice: RsvpChoice, guests: Int = 1, publicNote: String? = nil, privateNote: String? = nil
+    ) async throws -> RsvpItem {
+        // The server finds the RSVP by *who is attending* in the request (not by its id or the session), so the signed-in user
+        // goes in as the attendee, as the web app does. Signed out, there is no one to RSVP as.
+        guard let attendeeId = await activeAccount()?.userId else { throw AccountError.sessionEnded }
+        let mine = existing.flatMap { $0.userId == attendeeId ? $0 : nil }
         var rsvp = Rellm_Rsvp()
-        if let existing { rsvp.id = existing.id }
+        if let mine { rsvp.id = mine.id }
         var attendee = Rellm_UserAttendee()
         attendee.userID = attendeeId
         rsvp.userAttendee = attendee
@@ -588,14 +593,21 @@ extension RellmDataSource {
         rsvp.status = choice.proto
         // The number of people coming, the reader included: the server refuses fewer than one.
         rsvp.numberOfGuests = UInt32(max(1, guests))
-        rsvp.publicNote = publicNote
+        rsvp.publicNote = publicNote ?? mine?.publicNote ?? ""
+        rsvp.privateNote = privateNote ?? mine?.privateNote ?? ""
         let response: Rellm_Rsvp = try await call("UpsertRsvp", rsvp)
         return Self.rsvpItem(response, adapter: await adapter())
     }
 
+    /// Takes an answer back. Like saving one, the request names the attendee (the answer's own, else the signed-in reader).
     func deleteRsvp(_ item: RsvpItem) async throws {
+        let signedInId = await activeAccount()?.userId
+        guard let attendeeId = item.userId ?? signedInId else { throw AccountError.sessionEnded }
         var rsvp = Rellm_Rsvp()
         rsvp.id = item.id
+        var attendee = Rellm_UserAttendee()
+        attendee.userID = attendeeId
+        rsvp.userAttendee = attendee
         rsvp.occasionID = item.occasionId
         let _: Google_Protobuf_Empty = try await call("DeleteRsvp", rsvp)
     }

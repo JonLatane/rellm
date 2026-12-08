@@ -350,11 +350,24 @@ final class WritesTests: XCTestCase {
         XCTAssertEqual(RellmDataSource.recurringStarts(after: first, count: 1, every: .month, timeZoneId: "America/New_York").map { calendar.component(.month, from: $0) }, [4])
     }
 
+    private func signedInHarness(userId: String = "u7") async -> (FakeRellm, RellmDataSource) {
+        let fake = FakeRellm()
+        let rpc = RellmRPC(transport: fake)
+        let accounts = AccountService(store: InMemorySecretStore(), rpc: rpc)
+        var me = RellmAccount(host: "rellm.org", userId: userId, username: "me", refreshToken: "r", accessToken: "t")
+        me.accessTokenExpiresAt = Date().addingTimeInterval(3600)
+        await accounts.update { $0.rellm = [me] }
+        return (fake, RellmDataSource(endpoint: endpoint, rpc: rpc, accounts: accounts))
+    }
+
+    private func rsvpItem(userId: String?, guests: Int = 1, publicNote: String = "", privateNote: String = "") -> RsvpItem {
+        RsvpItem(id: "r9", occasionId: "o1", userId: userId, name: "Jon", avatarURL: nil, choice: .interested, requested: false, guests: guests, publicNote: publicNote, privateNote: privateNote)
+    }
+
     func testRsvpsMapGoingAndGuestsAndUpsertKeepsTheExistingId() async throws {
-        let (fake, data) = harness()
+        let (fake, data) = await signedInHarness(userId: "u1")
         fake.on("UpsertRsvp") { call in (try? Rellm_Rsvp(serializedBytes: call.body)) ?? Rellm_Rsvp() }
-        let existing = RsvpItem(id: "r9", occasionId: "o1", userId: "u1", name: "Jon", avatarURL: nil, choice: .interested, requested: false, guests: 0, publicNote: "", privateNote: "")
-        let saved = try await data.setRsvp(occasionId: "o1", existing: existing, choice: .going, guests: 2, publicNote: "see you")
+        let saved = try await data.setRsvp(occasionId: "o1", existing: rsvpItem(userId: "u1", guests: 0), choice: .going, guests: 2, publicNote: "see you")
         XCTAssertEqual(saved.id, "r9")
         XCTAssertEqual(saved.choice, .going)
         XCTAssertEqual(saved.guests, 2)
@@ -362,19 +375,34 @@ final class WritesTests: XCTestCase {
     }
 
     func testAnRsvpAlwaysCountsAtLeastTheReaderAndNamesThemAsTheAttendee() async throws {
-        let fake = FakeRellm()
-        let rpc = RellmRPC(transport: fake)
-        let accounts = AccountService(store: InMemorySecretStore(), rpc: rpc)
-        var me = RellmAccount(host: "rellm.org", userId: "u7", username: "me", refreshToken: "r", accessToken: "t")
-        me.accessTokenExpiresAt = Date().addingTimeInterval(3600)
-        await accounts.update { $0.rellm = [me] }
-        let data = RellmDataSource(endpoint: endpoint, rpc: rpc, accounts: accounts)
+        let (fake, data) = await signedInHarness()
         fake.on("UpsertRsvp") { call in (try? Rellm_Rsvp(serializedBytes: call.body)) ?? Rellm_Rsvp() }
         _ = try await data.setRsvp(occasionId: "o1", existing: nil, choice: .going)
         _ = try await data.setRsvp(occasionId: "o1", existing: nil, choice: .going, guests: 0)
         let sent = try fake.calls("UpsertRsvp").map { try Rellm_Rsvp(serializedBytes: $0.body) }
         XCTAssertEqual(sent.map(\.numberOfGuests), [1, 1])
         XCTAssertEqual(sent.map(\.userAttendee.userID), ["u7", "u7"], "the server finds the RSVP by who is attending")
+    }
+
+    func testChangingAnRsvpKeepsTheNoteTheFormDoesNotShow() async throws {
+        let (fake, data) = await signedInHarness()
+        fake.on("UpsertRsvp") { call in (try? Rellm_Rsvp(serializedBytes: call.body)) ?? Rellm_Rsvp() }
+        let existing = rsvpItem(userId: "u7", publicNote: "public hello", privateNote: "private from the web")
+        _ = try await data.setRsvp(occasionId: "o1", existing: existing, choice: .going, guests: 2)
+        _ = try await data.setRsvp(occasionId: "o1", existing: existing, choice: .going, privateNote: "new private")
+        let sent = try fake.calls("UpsertRsvp").map { try Rellm_Rsvp(serializedBytes: $0.body) }
+        XCTAssertEqual(sent.map(\.publicNote), ["public hello", "public hello"])
+        XCTAssertEqual(sent.map(\.privateNote), ["private from the web", "new private"])
+    }
+
+    func testAnAnswerCachedForAnotherAccountIsNotReused() async throws {
+        let (fake, data) = await signedInHarness(userId: "u7")
+        fake.on("UpsertRsvp") { call in (try? Rellm_Rsvp(serializedBytes: call.body)) ?? Rellm_Rsvp() }
+        _ = try await data.setRsvp(occasionId: "o1", existing: rsvpItem(userId: "u1", privateNote: "theirs"), choice: .going)
+        let sent = try Rellm_Rsvp(serializedBytes: fake.calls("UpsertRsvp")[0].body)
+        XCTAssertEqual(sent.userAttendee.userID, "u7", "whoever is signed in now is the attendee")
+        XCTAssertEqual(sent.id, "", "the other account's answer isn't updated")
+        XCTAssertEqual(sent.privateNote, "")
     }
 
     func testAnRsvpNeedsASignedInReader() async {
@@ -385,6 +413,16 @@ final class WritesTests: XCTestCase {
             XCTFail("expected an error")
         } catch {}
         XCTAssertTrue(fake.calls("UpsertRsvp").isEmpty)
+    }
+
+    func testRemovingAnRsvpNamesTheAttendee() async throws {
+        let (fake, data) = await signedInHarness()
+        fake.on("DeleteRsvp") { _ in Google_Protobuf_Empty() }
+        try await data.deleteRsvp(rsvpItem(userId: "u7"))
+        try await data.deleteRsvp(rsvpItem(userId: nil))
+        let sent = try fake.calls("DeleteRsvp").map { try Rellm_Rsvp(serializedBytes: $0.body) }
+        XCTAssertEqual(sent.map(\.userAttendee.userID), ["u7", "u7"])
+        XCTAssertEqual(sent.map(\.occasionID), ["o1", "o1"])
     }
 
     // MARK: Following

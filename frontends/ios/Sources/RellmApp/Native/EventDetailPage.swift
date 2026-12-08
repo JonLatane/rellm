@@ -93,7 +93,7 @@ final class EventDetailModel: ObservableObject {
 
     func rsvp(_ choice: RsvpChoice, guests: Int, note: String) async {
         guard let occasion else { return }
-        if await run({ _ = try await $0.setRsvp(occasionId: occasion.id, existing: occasion.myRsvp, choice: choice, guests: guests, publicNote: note) }) {
+        if await run({ _ = try await $0.setRsvp(occasionId: occasion.id, existing: occasion.myRsvp, choice: choice, guests: guests, privateNote: note) }) {
             await load(force: true)
         }
     }
@@ -391,7 +391,7 @@ private struct RsvpSection: View {
                     }
                 }
                 Stepper(guests == 1 ? "Just me" : "\(guests) people", value: $guests, in: 1...20)
-                TextField("Note for the host (optional)", text: $note).textFieldStyle(.roundedBorder)
+                TextField("Private note for the host (optional)", text: $note).textFieldStyle(.roundedBorder)
                 if occasion.myRsvp != nil {
                     Button("Remove my RSVP", role: .destructive) { Task { await model.removeRsvp() } }.font(.subheadline)
                 }
@@ -417,7 +417,7 @@ private struct RsvpSection: View {
 
     private func sync() {
         guests = max(1, occasion.myRsvp?.guests ?? 1)
-        note = occasion.myRsvp?.publicNote ?? ""
+        note = occasion.myRsvp?.privateNote ?? ""
     }
 
     private func people(_ title: String, _ items: [RsvpItem]) -> some View {
