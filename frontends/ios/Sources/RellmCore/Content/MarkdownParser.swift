@@ -171,12 +171,16 @@ struct MarkdownParser: Sendable {
         var collected: [String] = []
         var index = start
         let spansBlanks = Self.htmlSpansBlankLines.contains(name)
+        // Only a table/list with no closing tag anywhere after it is "left open" (a blank line inside a cell or list item that
+        // does close is just a blank line).
+        let hasLaterClose = !Self.htmlOnlyMarkupContinues.contains(name)
+            || lines[start...].contains { $0.range(of: "</\(name)", options: .caseInsensitive) != nil }
         while index < lines.count {
             let line = lines[index]
             if line.trimmingCharacters(in: .whitespaces).isEmpty {
                 if !spansBlanks || Self.htmlBalanced(collected, name: name) { break }
                 // A table or list that was never closed ends where its markup does: prose after a blank line is not part of it.
-                if Self.htmlOnlyMarkupContinues.contains(name), !Self.nextNonBlankStartsTag(lines, after: index) { break }
+                if !hasLaterClose, !Self.nextNonBlankStartsTag(lines, after: index) { break }
                 // Keep going through blank lines only while the element is still open.
                 collected.append(line)
                 index += 1
@@ -469,6 +473,9 @@ struct MarkdownParser: Sendable {
             static let maxScanned = 200_000
         }
         private let work = HTMLWork()
+        /// `<https://...>` autolinks: how far past a `<` to look for the `>` (a longer one is text, and a run of `<` would
+        /// otherwise rescan far ahead once each).
+        private static let maxAutolinkLength = 1024
 
         func parse(_ chars: [Character], style: RichStyle, insideLink: Bool = false) -> [RichInline] {
             var output: [RichInline] = []
@@ -563,7 +570,7 @@ struct MarkdownParser: Sendable {
                         i = next
                         continue
                     }
-                    if !insideLink, let close = chars[i...].firstIndex(of: ">"), close > i + 1 {
+                    if !insideLink, let close = chars[i..<min(chars.count, i + Self.maxAutolinkLength)].firstIndex(of: ">"), close > i + 1 {
                         let inner = String(chars[(i + 1)..<close])
                         if !inner.contains(" "), (inner.hasPrefix("http://") || inner.hasPrefix("https://") || inner.hasPrefix("mailto:")),
                             let safe = LinkSafety.safeURL(inner)
@@ -617,11 +624,14 @@ struct MarkdownParser: Sendable {
                     return ([.image(url: safe, alt: attributes["alt"] ?? "")], end + 1)
                 }
                 guard !selfClosing, name == "a" || styles[name] != nil else { return nil }
-                guard work.depth < HTMLWork.maxDepth, work.scanned + (chars.count - end) <= HTMLWork.maxScanned else { return nil }
+                guard work.depth < HTMLWork.maxDepth, work.scanned < HTMLWork.maxScanned else { return nil }
                 work.depth += 1
                 defer { work.depth -= 1 }
-                let close = Self.findClosingTag(name, in: chars, from: end + 1)
-                work.scanned += (close?.end ?? chars.count) - end
+                var budget = HTMLWork.maxScanned - work.scanned
+                let close = Self.findClosingTag(name, in: chars, from: end + 1, budget: &budget)
+                work.scanned = HTMLWork.maxScanned - max(budget, 0)
+                // Search ran out of budget before finding the end: the tag stays as typed rather than taking the rest of the text.
+                if close == nil, budget <= 0 { return nil }
                 let inner = Array(chars[(end + 1)..<(close?.start ?? chars.count)])
                 let next = close?.end ?? chars.count
                 if name == "a" {
@@ -638,24 +648,29 @@ struct MarkdownParser: Sendable {
             }
         }
 
-        /// The `</name>` closing the element whose content starts at `from`, honoring nested elements of the same name.
-        static func findClosingTag(_ name: String, in chars: [Character], from: Int) -> (start: Int, end: Int)? {
+        /// The `</name>` closing the element whose content starts at `from`, honoring nested elements of the same name. Every
+        /// character visited -- including the ones a failed tag scan looked at -- is charged to `budget`; when it runs out the
+        /// search gives up (nil), so malformed markup can't make the work grow with the square of the text.
+        static func findClosingTag(_ name: String, in chars: [Character], from: Int, budget: inout Int) -> (start: Int, end: Int)? {
             var depth = 1
             var i = from
-            while i < chars.count {
-                if chars[i] == "<", i + 1 < chars.count, let end = HTMLContentParser.tagEnd(chars, from: i + 1),
-                    let token = HTMLContentParser.tokenize(String(chars[i...end])).first
-                {
-                    switch token {
-                    case .open(let tag, _, let selfClosing) where tag == name && !selfClosing: depth += 1
-                    case .close(let tag) where tag == name:
-                        depth -= 1
-                        if depth == 0 { return (i, end + 1) }
-                    default: break
+            while i < chars.count, budget > 0 {
+                if chars[i] == "<", i + 1 < chars.count {
+                    let end = HTMLContentParser.tagEnd(chars, from: i + 1)
+                    budget -= (end ?? min(chars.count, i + 1 + HTMLContentParser.maxTagLength)) - i
+                    if let end, let token = HTMLContentParser.tokenize(String(chars[i...end])).first {
+                        switch token {
+                        case .open(let tag, _, let selfClosing) where tag == name && !selfClosing: depth += 1
+                        case .close(let tag) where tag == name:
+                            depth -= 1
+                            if depth == 0 { return (i, end + 1) }
+                        default: break
+                        }
+                        i = end + 1
+                        continue
                     }
-                    i = end + 1
-                    continue
                 }
+                budget -= 1
                 i += 1
             }
             return nil

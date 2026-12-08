@@ -222,7 +222,15 @@ fn apply_fulfillment_notes(
     // including the buyer's `notes_last_read`, which `MarkFulfillmentNotesRead` may have moved since the
     // row was read above -- is left exactly as it is at write time, so neither writer can put a stale
     // copy back over the other's change.
-    let updated = diesel::update(market_subscriptions::table.filter(market_subscriptions::id.eq(existing.id)))
+    // Compare-and-swap on the chat's length: `existing` was read before the checks above, so a note appended in between (another
+    // admin, a retry) must not be written over with a history that lacks it -- the caller gets `Aborted` and re-reads.
+    let notes_unchanged = diesel::dsl::sql::<diesel::sql_types::Bool>(&format!(
+        "coalesce(jsonb_array_length(CASE WHEN jsonb_typeof(market_subscriptions.details->'fulfillment_notes') = 'array' \
+         THEN market_subscriptions.details->'fulfillment_notes' ELSE '[]'::jsonb END), 0) = {already_stored}"
+    ));
+    let updated = diesel::update(
+        market_subscriptions::table.filter(market_subscriptions::id.eq(existing.id)).filter(notes_unchanged),
+    )
         .set(
             market_subscriptions::details.eq(diesel::dsl::sql::<Jsonb>(
                 "jsonb_set(jsonb_set(market_subscriptions.details, '{fulfillment_notes}', ",
@@ -233,10 +241,12 @@ fn apply_fulfillment_notes(
             .sql(", true)")),
         )
         .get_result::<models::MarketSubscription>(conn)
+        .optional()
         .map_err(|e| {
             log::error!("Failed to update market subscription: {:?}", crate::logic::log_redaction::safe_error(&e));
             Status::new(Code::Internal, "failed_to_update_subscription")
-        })?;
+        })?
+        .ok_or_else(|| Status::new(Code::Aborted, "fulfillment_notes_changed"))?;
 
     let mut by_buyer = build_subscriptions_for_buyers(&[updated.buyer_id], conn)?;
     let mut marshaled = by_buyer

@@ -69,8 +69,9 @@ struct InboxSnapshot: Equatable, Sendable {
     /// Whose notes don't count as unread: the account the snapshot is of.
     var viewerId: String = ""
     /// Whether the account is an admin of its server, so the Fulfillment tab is theirs even while the queue is empty (a
-    /// non-empty `fulfillment` is only ever sent to an admin).
-    var isAdmin = false
+    /// non-empty `fulfillment` is only ever sent to an admin). nil: not known (not asked this time, or the lookup failed);
+    /// the model keeps what it last learned.
+    var isAdmin: Bool?
 
     var unreadMessages: Int { threads.reduce(0) { $0 + $1.unreadCount } }
     var pendingTags: Int { tags.filter(\.isPending).count }
@@ -102,16 +103,18 @@ extension RellmAdapter {
 extension RellmDataSource {
     /// Messages and tag approvals in one read (the `GetInbox` snapshot). The web app keeps this live with a stream; the app
     /// asks again when the page appears, on pull-to-refresh and while it is open.
-    func inbox() async throws -> InboxSnapshot {
+    func inbox(checkAdmin: Bool = true) async throws -> InboxSnapshot {
         let response: Rellm_Inbox = try await call("GetInbox", Rellm_GetInboxRequest())
         let adapter = await adapter()
         // Orders in the answer mean an admin asked; with none, the account's permissions say (an admin of a quiet server
-        // still has a Fulfillment tab to open).
-        let isAdmin: Bool
+        // still has a Fulfillment tab to open) -- looked up only when asked to, and nil when that fails, never "not an admin".
+        let isAdmin: Bool?
         if !response.fulfillmentSubscriptions.isEmpty {
             isAdmin = true
+        } else if checkAdmin {
+            isAdmin = try? await viewer().isAdmin
         } else {
-            isAdmin = (try? await viewer().isAdmin) ?? false
+            isAdmin = nil
         }
         return InboxSnapshot(
             threads: MessageThread.group(response.messages.map(adapter.message)), tags: response.tags.map(adapter.tagItem),

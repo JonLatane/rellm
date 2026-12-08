@@ -163,18 +163,19 @@ struct RichBlocksView: View {
         case .table(let rows):
             RichTableView(rows: rows)
         case .image(let url, let alt):
-            if let url = URL(string: url) {
-                AsyncImage(url: url) { phase in
-                    switch phase {
-                    case .success(let image): image.resizable().scaledToFit()
-                    case .failure: Text(alt).foregroundStyle(.secondary)
-                    default: ProgressView()
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .accessibilityLabel(alt)
-            }
+            InlineImageView(url: url, alt: alt, link: nil, fullWidth: true)
         }
+    }
+}
+
+private struct LoadsRemoteImagesKey: EnvironmentKey { static let defaultValue = true }
+
+extension EnvironmentValues {
+    /// Whether images in the content load by themselves. Off for messages, which anyone can send: an image there is
+    /// fetched only when the reader taps it, so opening a conversation tells no third party's server that it was opened.
+    var loadsRemoteImages: Bool {
+        get { self[LoadsRemoteImagesKey.self] }
+        set { self[LoadsRemoteImagesKey.self] = newValue }
     }
 }
 
@@ -184,6 +185,8 @@ struct InlineImageView: View {
     let url: String
     let alt: String
     let link: String?
+    /// A picture of its own (a block) uses the width; one in a line of text or a table cell stays small.
+    var fullWidth = false
 
     var body: some View {
         if let target = link.flatMap(URL.init(string:)) {
@@ -193,8 +196,11 @@ struct InlineImageView: View {
         }
     }
 
+    @Environment(\.loadsRemoteImages) private var loadsAutomatically
+    @State private var tapped = false
+
     @ViewBuilder private var image: some View {
-        if let url = URL(string: url) {
+        if let url = URL(string: url), loadsAutomatically || tapped {
             AsyncImage(url: url) { phase in
                 switch phase {
                 case .success(let image): image.resizable().scaledToFit()
@@ -202,8 +208,14 @@ struct InlineImageView: View {
                 default: ProgressView()
                 }
             }
-            .frame(maxWidth: 260, maxHeight: 260, alignment: .leading)
+            .frame(maxWidth: fullWidth ? .infinity : 260, maxHeight: fullWidth ? nil : 260, alignment: .leading)
             .accessibilityLabel(alt.isEmpty ? "Image" : alt)
+        } else if URL(string: url) != nil {
+            Button { tapped = true } label: {
+                Label(alt.isEmpty ? "Load image" : "Load image: \(alt)", systemImage: "photo")
+                    .font(.footnote)
+            }
+            .buttonStyle(.bordered)
         }
     }
 }

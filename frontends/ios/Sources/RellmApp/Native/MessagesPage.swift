@@ -46,7 +46,7 @@ final class InboxModel: ObservableObject {
     /// As in the web app, the Subscriptions and Fulfillment tabs only exist for readers who have any.
     var hasSubscriptions: Bool { snapshots.values.contains { !$0.subscriptions.isEmpty } }
     /// Any signed-in account that is an admin (even with no orders yet).
-    var hasFulfillment: Bool { snapshots.values.contains { $0.isAdmin || !$0.fulfillment.isEmpty } }
+    var hasFulfillment: Bool { snapshots.values.contains { $0.isAdmin == true || !$0.fulfillment.isEmpty } }
 
     /// A subscription chat as it is now (it changes under an open page: a note arrives, a marker moves).
     func thread(_ id: String, accountId: String, admin: Bool) -> FulfillmentThread? {
@@ -73,6 +73,9 @@ final class InboxModel: ObservableObject {
         snapshots[accountId] = snapshot
     }
 
+    private var adminCheckedAt: [String: Date] = [:]
+    private static let adminRecheck: TimeInterval = 600
+
     func refresh() async {
         guard let session else { return }
         let accounts = session.rellmAccounts
@@ -90,18 +93,32 @@ final class InboxModel: ObservableObject {
             if mine == generation { loading = false }
             hasLoaded = true
         }
+        // Whether an account is an admin is asked again only now and then (it costs a request on every poll otherwise).
+        var checking: Set<String> = []
+        for account in accounts {
+            let known = snapshots[account.id]?.isAdmin != nil
+            if !known || Date().timeIntervalSince(adminCheckedAt[account.id] ?? .distantPast) > Self.adminRecheck {
+                checking.insert(account.id)
+            }
+        }
+        let checkingNow = checking
         await withTaskGroup(of: (String, InboxSnapshot?).self) { group in
             for account in accounts {
                 group.addTask {
                     guard let data = await session.dataSource(host: account.host, account: account.id) else { return (account.id, nil) }
-                    return (account.id, try? await data.inbox())
+                    return (account.id, try? await data.inbox(checkAdmin: checkingNow.contains(account.id)))
                 }
             }
             for await (id, snapshot) in group {
                 // An account removed while this was in flight stays removed.
                 guard session.rellmAccounts.contains(where: { $0.id == id }) else { continue }
                 guard mine == generation, localChanges[id, default: 0] == changesAtStart[id, default: 0] else { continue }
-                if let snapshot {
+                if var snapshot {
+                    if snapshot.isAdmin == nil {
+                        snapshot.isAdmin = snapshots[id]?.isAdmin  // not asked, or the lookup failed: keep what was learned
+                    } else if checkingNow.contains(id) {
+                        adminCheckedAt[id] = Date()
+                    }
                     snapshots[id] = snapshot
                     failed.remove(id)
                 } else {
@@ -150,6 +167,7 @@ struct MessagesPage: View {
     var body: some View {
         let inbox = session.inbox
         MessagesContent(inbox: inbox, tab: $tab)
+            .environment(\.loadsRemoteImages, false)
             .contentMargins(.bottom, barInset, for: .scrollContent)
             .contentMargins(.bottom, barInset, for: .scrollIndicators)
             .navigationTitle("Messages")
@@ -231,7 +249,7 @@ struct MessagesContent: View {
     /// Fulfillment is the admin accounts' tab: another account's orders don't make a plain account's section an (empty) queue.
     private func onShownTab(_ account: RellmAccount) -> Bool {
         guard shownTab == .fulfillment, let snapshot = inbox.snapshots[account.id] else { return true }
-        return snapshot.isAdmin || !snapshot.fulfillment.isEmpty
+        return snapshot.isAdmin == true || !snapshot.fulfillment.isEmpty
     }
 
     /// The selected tab, or Messages if its tab has gone (the last subscription ended).
@@ -498,7 +516,7 @@ private struct MessageBubble: View {
                 if !mine, let sender = message.sender { Text(sender.name).font(.caption.weight(.semibold)).foregroundStyle(.secondary) }
                 VStack(alignment: .leading, spacing: 4) {
                     if let subject = message.subject { Text(subject).font(.subheadline.weight(.semibold)) }
-                    RichBlocksView(blocks: message.body)
+                    RichBlocksView(blocks: message.body).environment(\.loadsRemoteImages, false)
                 }
                 .padding(10)
                 .background(mine ? theme.accent.opacity(0.18) : Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
@@ -527,7 +545,7 @@ private struct TagRow: View {
             if let post = tag.post {
                 VStack(alignment: .leading, spacing: 4) {
                     if let title = post.title { Text(title).font(.headline) }
-                    if !post.content.isEmpty { RichBlocksView(blocks: post.content).lineLimit(4) }
+                    if !post.content.isEmpty { RichBlocksView(blocks: post.content).lineLimit(4).environment(\.loadsRemoteImages, false) }
                 }
                 .contentShape(Rectangle())
                 .onTapGesture { openRoute(.post(host: account.host, id: tag.postId)) }

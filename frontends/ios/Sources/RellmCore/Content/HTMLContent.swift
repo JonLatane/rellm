@@ -95,11 +95,16 @@ struct HTMLContentParser: Sendable {
         return tokens
     }
 
+    static let maxTagLength = 4096
+
     /// The `>` that ends a tag, honoring quoted attribute values.
     static func tagEnd(_ chars: [Character], from: Int) -> Int? {
         var quote: Character?
         var j = from
-        while j < chars.count {
+        // No real tag is this long: a `<` with no `>` close by is text, and not worth scanning the rest of a long post for
+        // (a run of them would otherwise rescan it once each).
+        let limit = min(chars.count, from + maxTagLength)
+        while j < limit {
             let c = chars[j]
             if let q = quote {
                 if c == q { quote = nil }

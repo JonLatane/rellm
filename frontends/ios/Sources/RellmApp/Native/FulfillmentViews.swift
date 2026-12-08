@@ -80,7 +80,8 @@ private struct FulfillmentThreadContent: View {
     @State private var busy = false
     @State private var error: String?
     @State private var opened = false
-    @State private var opening = false
+    /// Opening or reading the chat failed: offer "Try Again".
+    @State private var needsRetry = false
 
     var body: some View {
         let thread = inbox.thread(threadId, accountId: account.id, admin: admin)
@@ -90,10 +91,10 @@ private struct FulfillmentThreadContent: View {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 10) {
                             header(thread)
-                            if !opened, let error {
+                            if needsRetry, let error {
                                 HStack {
                                     ErrorLine(message: error)
-                                    Button("Try Again") { Task { await open() } }.buttonStyle(.bordered).disabled(opening)
+                                    Button("Try Again") { Task { await retry() } }.buttonStyle(.bordered).disabled(busy)
                                 }
                             }
                             ForEach(thread.notes) { note in
@@ -106,6 +107,8 @@ private struct FulfillmentThreadContent: View {
                     }
                     .onChange(of: thread.notes.count) { _, _ in
                         if let last = thread.notes.last { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } }
+                        // A note that lands while the chat is open is read as it arrives, so the badge doesn't keep counting it.
+                        Task { await readWhileOpen() }
                     }
                 }
                 if admin { composer(thread) } else { Color.clear.frame(height: 0).clearingBarAndKeyboard() }
@@ -169,39 +172,71 @@ private struct FulfillmentThreadContent: View {
         .background(theme.background)
     }
 
-    /// Opening a chat reads it (the buyer's marker, or the admin's own), and an hosting order still awaiting an admin
-    /// moves to In Progress -- once per time the page opens, never twice at the same moment.
+    /// Opening a chat reads it (the buyer's marker, or the admin's own), and a hosting order still awaiting an admin
+    /// moves to In Progress -- once per time the page opens. Opening, retrying, reading and sending share the one `busy`
+    /// guard, so two writes never start from the same copy of the chat (the server refuses the second one if they do).
     private func open() async {
-        guard !opening, !opened, let thread = inbox.thread(threadId, accountId: account.id, admin: admin),
+        guard !busy, !opened, let thread = inbox.thread(threadId, accountId: account.id, admin: admin),
             let data = session.dataSource(host: account.host, account: account.id)
         else { return }
-        opening = true
-        defer { opening = false }
+        busy = true
+        defer { busy = false }
         error = nil
+        needsRetry = false
         do {
             if admin, thread.isHosting, thread.status == .awaitingHostAdmin {
-                busy = true
-                defer { busy = false }
                 let saved = try await data.appendFulfillmentNote(to: thread, userId: account.userId, text: "", status: .inProgress)
                 inbox.replace(saved, accountId: account.id, admin: true)
             }
-            if let current = inbox.thread(threadId, accountId: account.id, admin: admin),
-                current.unreadCount(readerId: account.userId, asAdmin: admin) > 0
-            {
-                let saved = try await data.markFulfillmentNotesRead(current, asAdmin: admin)
-                inbox.replace(saved, accountId: account.id, admin: admin)
-            }
             opened = true
         } catch {
-            // Not opened: the status or the read marker didn't change (a dropped connection, or another admin adding a note
-            // first). Bring the thread up to date and let the reader try again.
-            self.error = "Couldn't open this order: \(WriteFailure.message(for: error))"
+            // Not opened: the status didn't change (a dropped connection, or another admin adding a note first). Bring the
+            // thread up to date and let the reader try again.
+            fail("Couldn't open this order", error)
             await inbox.refresh()
+            return
+        }
+        await markRead()
+    }
+
+    private func retry() async {
+        if opened { await readWhileOpen() } else { await open() }
+    }
+
+    /// For notes that arrive while the page is open.
+    private func readWhileOpen() async {
+        guard opened, !busy else { return }
+        busy = true
+        defer { busy = false }
+        await markRead()
+    }
+
+    /// Moves the reader's marker past what's shown. A note that lands while that is in flight is caught by looking again.
+    /// Call only while holding `busy`.
+    private func markRead() async {
+        guard let data = session.dataSource(host: account.host, account: account.id) else { return }
+        for _ in 0..<3 {
+            guard let current = inbox.thread(threadId, accountId: account.id, admin: admin),
+                current.unreadCount(readerId: account.userId, asAdmin: admin) > 0
+            else { return }
+            do {
+                let saved = try await data.markFulfillmentNotesRead(current, asAdmin: admin)
+                inbox.replace(saved, accountId: account.id, admin: admin)
+                needsRetry = false
+            } catch {
+                fail("Couldn't mark this chat as read", error)
+                return
+            }
         }
     }
 
+    private func fail(_ what: String, _ cause: Error) {
+        error = "\(what): \(WriteFailure.message(for: cause))"
+        needsRetry = true
+    }
+
     private func send(_ thread: FulfillmentThread, status: Rellm_FulfillmentStatus) async {
-        guard let data = session.dataSource(host: account.host, account: account.id) else { return }
+        guard !busy, let data = session.dataSource(host: account.host, account: account.id) else { return }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         busy = true
         error = nil

@@ -193,6 +193,28 @@ final class MarkdownParserTests: XCTestCase {
         XCTAssertEqual(rows.count, 2)
     }
 
+    func testABlankLineInsideAClosedTableCellKeepsTheTableTogether() {
+        let blocks = parse("<table>\n<tr><td>first paragraph\n\nsecond paragraph</td></tr>\n</table>\n\nafter")
+        XCTAssertEqual(blocks.count, 2)
+        guard case .table(let rows) = blocks[0] else { return XCTFail("expected a table, got \(blocks[0])") }
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertTrue(RichInline.plainText(rows[0][0].content).contains("second paragraph"))
+    }
+
+    func testMalformedMarkupDoesNotScanQuadratically() {
+        // Neither of these may take more than a moment: `<` with no `>` anywhere, and open tags with no close.
+        for (label, text) in [
+            ("bare <", String(repeating: "<", count: 30_000)),
+            ("open quotes", String(repeating: "<a href=\"", count: 5_000)),
+            ("unclosed pairs", String(repeating: "<b><i>", count: 10_000)),
+        ] {
+            let started = Date()
+            _ = parse(text)
+            let took = Date().timeIntervalSince(started)
+            XCTAssertLessThan(took, 5, label)
+        }
+    }
+
     func testInlineHTMLNestingAndUnclosedTagsStayBounded() {
         // Hundreds of nested bold tags: parsed to a bounded depth, the rest left as typed -- and no crash.
         let deep = String(repeating: "<b>", count: 500) + "x" + String(repeating: "</b>", count: 500)
