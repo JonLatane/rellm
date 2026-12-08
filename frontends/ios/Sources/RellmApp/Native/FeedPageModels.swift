@@ -316,6 +316,8 @@ final class EventsModel: ObservableObject {
         if newSpan != span {
             span = newSpan
             month = calendar.anchor(for: Date(), span: newSpan)
+            // The grid moved to today: a day picked before it may lie outside it, and the agenda would show that day.
+            selectedDay = nil
         }
         if changed { Task { await reload() } }
     }
