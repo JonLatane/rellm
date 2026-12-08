@@ -10,7 +10,7 @@ final class StarredModel: ObservableObject {
 
     init(session: NativeSession) { self.session = session }
 
-    static func key(_ entry: StarredPosts.Entry) -> String { "\(entry.host)/\(entry.postId)" }
+    nonisolated static func key(_ entry: StarredPosts.Entry) -> String { "\(entry.host)/\(entry.postId)" }
 
     func load() async {
         let entries = session.starred.entries.filter { posts[Self.key($0)] == nil }
