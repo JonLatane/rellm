@@ -206,3 +206,47 @@ final class FederationDefaultsTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(AccountBook.self, from: JSONEncoder().encode(next)), next)
     }
 }
+
+final class HomeConfigTests: XCTestCase {
+    private func home(_ bytes: [UInt8]) throws -> HomeConfig? {
+        try ServerBranding.decode(serverConfiguration: PB.serverConfiguration(home: bytes)).tabs.home
+    }
+
+    func testUnsetMeansDefaultFeedWithStrip() throws {
+        XCTAssertNil(try ServerBranding.decode(serverConfiguration: PB.serverConfiguration()).tabs.home)
+        let home = try XCTUnwrap(try home([]))
+        XCTAssertEqual(home.target, .feed)
+        XCTAssertTrue(home.showsEventsStrip)
+        XCTAssertEqual(home.stripCalendarSpan, .week)
+        XCTAssertFalse(home.stripAsRow)
+    }
+
+    func testTargetsAndStripRules() throws {
+        XCTAssertEqual(try home(PB.homePage(tab: 10))?.target, .events)
+        XCTAssertEqual(try home(PB.homePage(tab: 11))?.target, .posts)
+        XCTAssertEqual(try home(PB.homePage(tab: 12))?.target, .feed, "People and About aren't valid home targets")
+        XCTAssertFalse(try XCTUnwrap(home(PB.homePage(tab: 10, strip: true))).showsEventsStrip, "Events already is the strip's content")
+        let post = try XCTUnwrap(try home(PB.homePage(postId: "p1")))
+        XCTAssertEqual(post.target, .post("p1"))
+        XCTAssertFalse(post.showsEventsStrip)
+        XCTAssertTrue(try XCTUnwrap(home(PB.homePage(postId: "p1", strip: true))).showsEventsStrip)
+    }
+
+    func testPinnedPostsAndStripLook() throws {
+        let home = try XCTUnwrap(try home(PB.homePage(pinned: ["a", "", "b"], row: true, span: 1)))
+        XCTAssertEqual(home.pinnedPostIds, ["a", "b"])
+        XCTAssertTrue(home.stripAsRow)
+        XCTAssertEqual(home.stripCalendarSpan, .month)
+        XCTAssertEqual(try XCTUnwrap(self.home(PB.homePage(span: 3))).stripCalendarSpan, .day)
+        XCTAssertEqual(try XCTUnwrap(self.home(PB.homePage(span: 99))).stripCalendarSpan, .week, "an unknown mode falls back to the week")
+    }
+
+    func testMalformedHomeKeepsTheTabs() throws {
+        let tab = PB.tab(page: 11, path: "posts")
+        var bytes = PB.serverConfiguration(tabs: [tab], home: [0x0A, 0x09, 0x01])
+        bytes += []
+        let branding = try ServerBranding.decode(serverConfiguration: bytes)
+        XCTAssertEqual(branding.tabs.tabs.count, 1)
+        XCTAssertNil(branding.tabs.home)
+    }
+}

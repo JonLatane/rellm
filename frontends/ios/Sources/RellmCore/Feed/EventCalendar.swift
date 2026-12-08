@@ -49,11 +49,55 @@ struct EventCalendar: Sendable {
         return weekStart..<gridEnd
     }
 
-    private func weekStartOnOrBefore(_ date: Date) -> Date {
+    func weekStartOnOrBefore(_ date: Date) -> Date {
         let day = calendar.startOfDay(for: date)
         let weekday = calendar.component(.weekday, from: day)
         let back = (weekday - calendar.firstWeekday + 7) % 7
         return calendar.date(byAdding: .day, value: -back, to: day)!
+    }
+
+    // MARK: Spans (the month, a week, or a day)
+
+    /// The date a calendar of `span` is anchored at when it shows `date`: the first of the month, the first day of the
+    /// week, or the day.
+    func anchor(for date: Date, span: CalendarSpan) -> Date {
+        switch span {
+        case .month: return startOfMonth(containing: date)
+        case .week: return weekStartOnOrBefore(date)
+        case .day: return calendar.startOfDay(for: date)
+        }
+    }
+
+    /// What to ask the server for: the month's whole-week grid, the week, or the day.
+    func range(of anchor: Date, span: CalendarSpan) -> Range<Date> {
+        switch span {
+        case .month: return gridRange(for: anchor)
+        case .week: return anchor..<calendar.date(byAdding: .day, value: 7, to: anchor)!
+        case .day: return anchor..<calendar.date(byAdding: .day, value: 1, to: anchor)!
+        }
+    }
+
+    /// The anchor `count` spans away (negative: earlier).
+    func shifted(_ anchor: Date, span: CalendarSpan, by count: Int) -> Date {
+        switch span {
+        case .month: return month(anchor, offset: count)
+        case .week: return calendar.date(byAdding: .day, value: 7 * count, to: anchor) ?? anchor
+        case .day: return calendar.date(byAdding: .day, value: count, to: anchor) ?? anchor
+        }
+    }
+
+    /// The days of a week or a day (a month is `weeks`), each with its events.
+    func days(of anchor: Date, span: CalendarSpan, events: [FeedEvent], now: Date) -> [CalendarDay] {
+        let byDay = eventsByDay(events)
+        let today = calendar.startOfDay(for: now)
+        let range = self.range(of: anchor, span: span)
+        var result: [CalendarDay] = []
+        var day = range.lowerBound
+        while day < range.upperBound {
+            result.append(CalendarDay(date: day, inMonth: true, isToday: day == today, events: byDay[day] ?? []))
+            day = calendar.date(byAdding: .day, value: 1, to: day)!
+        }
+        return result
     }
 
     /// The month as weeks of seven days.
@@ -126,5 +170,50 @@ struct EventCalendar: Sendable {
             text += " (\(zone.abbreviation(for: event.startsAt) ?? id))"
         }
         return text
+    }
+}
+
+/// How the Events page lays its events out -- the same four layouts as the web app (`EventsDisplayMode`).
+enum EventLayout: String, CaseIterable, Identifiable, Sendable {
+    /// One full-width column of cards, a heading per day.
+    case list = "List"
+    /// A wrapping grid of fixed-size tiles.
+    case grid = "Grid"
+    /// A single horizontally scrolling row of the same tiles.
+    case row = "Row"
+    /// A month grid.
+    case calendar = "Calendar"
+
+    var id: String { rawValue }
+
+    var systemImage: String {
+        switch self {
+        case .list: return "list.bullet"
+        case .grid: return "square.grid.2x2"
+        case .row: return "rectangle.split.3x1"
+        case .calendar: return "calendar"
+        }
+    }
+
+    /// The layouts a page offers. The Events tab has them all; the embedded copies (Home, a profile) are a strip, so they
+    /// offer the row and the calendar.
+    static func allowed(embedded: Bool) -> [EventLayout] { embedded ? [.row, .calendar] : [.list, .grid, .row, .calendar] }
+
+    /// What an embedded copy opens in, and the Events tab.
+    static func initial(embedded: Bool) -> EventLayout { embedded ? .row : .list }
+
+    /// The calendar needs the month on screen; every other layout is "what's coming".
+    var showsMonth: Bool { self == .calendar }
+
+    /// Days of upcoming events the non-calendar layouts ask for (and, a day back, what is still running).
+    static let upcomingDays = 120
+}
+
+extension EventCalendar {
+    /// What is still to come or happening today, soonest first: events that have ended don't belong in a "coming up"
+    /// list (an event running right now, or earlier today, stays until the day is over).
+    func upcoming(_ events: [FeedEvent], now: Date) -> [FeedEvent] {
+        events.filter { $0.endsAt >= now || calendar.isDate($0.startsAt, inSameDayAs: now) }
+            .sorted { ($0.startsAt, $0.id) < ($1.startsAt, $1.id) }
     }
 }

@@ -58,6 +58,7 @@ private struct MainTabs: View {
                 .ignoresSafeArea(edges: .bottom)
         }
         .tint(palette.tint.color)
+        .environment(\.tabNavigator, navigator)
         .onChange(of: model.tabItems.map(\.id)) { _, ids in
             // The server changed its navigation and the selected tab is gone.
             if !ids.contains(selection) { selection = "home" }
@@ -66,6 +67,17 @@ private struct MainTabs: View {
             visited.insert(new)
             session.accountsOpen = false
         }
+    }
+
+    /// What the Home strips' maximize buttons use: the tab the server gives a page, if it has one.
+    private var navigator: TabNavigator {
+        func tab(_ page: PredefinedPage) -> AppTabItem? { model.tabItems.first { $0.target == .page(page) } }
+        return TabNavigator(
+            canOpen: { tab($0) != nil },
+            open: { page in
+                guard let item = tab(page) else { return }
+                withAnimation(.smooth) { selection = item.id }
+            })
     }
 
     private func content(safeBottom: CGFloat) -> some View {

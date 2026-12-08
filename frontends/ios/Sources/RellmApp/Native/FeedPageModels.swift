@@ -189,16 +189,13 @@ final class PostsModel: ObservableObject {
 /// Events, a month at a time, for the calendar and the agenda.
 @MainActor
 final class EventsModel: ObservableObject {
-    enum Layout: String, CaseIterable, Identifiable {
-        case calendar = "Calendar"
-        case agenda = "Agenda"
-        var id: String { rawValue }
-    }
-
     @Published private(set) var events: [FeedEvent] = []
+    /// What the calendar is anchored at: the first of the month, of the week, or the day, by `span`.
     @Published private(set) var month: Date
+    /// How much the calendar shows at once: a month (the Events tab), or -- in a strip -- the week the server chose.
+    @Published private(set) var span: CalendarSpan
     @Published var selectedDay: Date?
-    @Published var layout: Layout = .calendar
+    @Published var layout: EventLayout
     @Published private(set) var bar = Countabilibar()
     @Published private(set) var chips: [Countabilibar.SourceCount] = []
     @Published private(set) var isLoading = false
@@ -213,21 +210,34 @@ final class EventsModel: ObservableObject {
     private var loadedRange: Range<Date>?
     private var generation = 0
 
-    init(session: NativeSession, filter: FeedAuthorFilter? = nil, calendar: EventCalendar = EventCalendar(), now: Date = Date()) {
+    /// An embedded copy (Home, a profile) is a strip: it offers the row and the calendar.
+    let embedded: Bool
+
+    init(
+        session: NativeSession, filter: FeedAuthorFilter? = nil, embedded: Bool = false, layout: EventLayout? = nil,
+        span: CalendarSpan? = nil, calendar: EventCalendar = EventCalendar(), now: Date = Date()
+    ) {
         self.session = session
+        self.embedded = embedded
+        self.layout = layout ?? EventLayout.initial(embedded: embedded)
+        // The Events tab shows a month; an embedded strip a week, unless the server said otherwise.
+        self.span = span ?? (embedded ? .week : .month)
         self.filter = filter
         self.calendar = calendar
-        self.month = calendar.startOfMonth(containing: now)
+        self.month = calendar.anchor(for: now, span: self.span)
     }
 
     var weeks: [[CalendarDay]] { calendar.weeks(of: month, events: events, now: Date()) }
-    var agenda: [(day: Date, events: [FeedEvent])] {
-        let now = Date()
-        return calendar.agenda(events.filter { $0.endsAt >= now || calendar.calendar.isDateInToday($0.startsAt) }, from: now)
-    }
+    /// The days of a week or a day span (`weeks` is the month).
+    var spanDays: [CalendarDay] { calendar.days(of: month, span: span, events: events, now: Date()) }
+    /// What is coming (soonest first), for the list, grid and row.
+    var upcoming: [FeedEvent] { calendar.upcoming(events, now: Date()) }
+    /// The same grouped by day, for the list.
+    var agenda: [(day: Date, events: [FeedEvent])] { calendar.agenda(upcoming, from: Date()) }
     var sources: [FeedSource] {
         if let filter { return filter.rellmHost.map { [FeedSource(kind: .rellm, host: $0)] } ?? [] }
-        return session.rellmServers.map { FeedSource(kind: .rellm, host: $0) }
+        // Servers the reader switched off (the recommended ones that aren't pinned) don't show events.
+        return session.rellmServers.map { FeedSource(kind: .rellm, host: $0) }.filter { $0.host == session.mainHost || !session.book.isPaused($0) }
     }
 
     private var started = false
@@ -247,8 +257,8 @@ final class EventsModel: ObservableObject {
         let gen = generation
         isLoading = true
         failedHosts = []
-        // The calendar shows the month's grid; the agenda shows what's coming.
-        let range = layout == .calendar ? calendar.gridRange(for: month) : (Date().addingTimeInterval(-86_400))..<(Date().addingTimeInterval(86_400 * 120))
+        // The calendar shows the month's grid; every other layout shows what's coming.
+        let range = layout.showsMonth ? calendar.range(of: month, span: span) : (Date().addingTimeInterval(-86_400))..<(Date().addingTimeInterval(86_400 * Double(EventLayout.upcomingDays)))
         loadedRange = range
         let sources = self.sources.filter { bar.shouldFetch($0) }
         // A hidden server isn't fetched, but what it already sent stays (so its count in the Countabilibar doesn't vanish
@@ -286,14 +296,24 @@ final class EventsModel: ObservableObject {
     }
 
     func shift(by months: Int) {
-        month = calendar.month(month, offset: months)
+        month = calendar.shifted(month, span: span, by: months)
         selectedDay = nil
         Task { await reload() }
     }
 
     func goToToday() {
-        month = calendar.startOfMonth(containing: Date())
+        month = calendar.anchor(for: Date(), span: span)
         selectedDay = calendar.calendar.startOfDay(for: Date())
+        Task { await reload() }
+    }
+
+    /// Switches between a month and a week (the strip's calendar), keeping the day on screen.
+    func setSpan(_ new: CalendarSpan) {
+        guard new != span else { return }
+        let now = Date()
+        let focus = selectedDay ?? (calendar.range(of: month, span: span).contains(now) ? now : month)
+        span = new
+        month = calendar.anchor(for: focus, span: new)
         Task { await reload() }
     }
 

@@ -184,6 +184,42 @@ final class EventCalendarTests: XCTestCase {
         XCTAssertEqual(range.upperBound, date("2027-01-03T00:00:00Z"))
     }
 
+    func testLayoutsOfferedByPageKind() {
+        XCTAssertEqual(EventLayout.allowed(embedded: false), [.list, .grid, .row, .calendar])
+        XCTAssertEqual(EventLayout.allowed(embedded: true), [.row, .calendar], "a strip is a row or a calendar")
+        XCTAssertEqual(EventLayout.initial(embedded: true), .row)
+        XCTAssertEqual(EventLayout.initial(embedded: false), .list)
+        XCTAssertEqual(EventLayout.allCases.filter(\.showsMonth), [.calendar])
+    }
+
+    func testUpcomingKeepsRunningAndTodaysEventsSoonestFirst() {
+        let cal = calendar()
+        let now = date("2026-12-07T15:00:00Z")
+        let morning = event("morning", "2026-12-07T08:00:00Z", "2026-12-07T09:00:00Z")  // over, but today
+        let running = event("running", "2026-12-07T14:00:00Z", "2026-12-07T16:00:00Z")
+        let later = event("later", "2026-12-09T10:00:00Z", "2026-12-09T11:00:00Z")
+        let yesterday = event("yesterday", "2026-12-06T10:00:00Z", "2026-12-06T11:00:00Z")
+        XCTAssertEqual(cal.upcoming([later, yesterday, running, morning], now: now).map(\.id), ["morning", "running", "later"])
+    }
+
+    func testWeekAndDaySpans() {
+        let cal = calendar()  // Sunday-first
+        let wed = date("2026-12-09T15:30:00Z")
+        XCTAssertEqual(cal.anchor(for: wed, span: .week), date("2026-12-06T00:00:00Z"))
+        XCTAssertEqual(cal.anchor(for: wed, span: .day), date("2026-12-09T00:00:00Z"))
+        XCTAssertEqual(cal.anchor(for: wed, span: .month), date("2026-12-01T00:00:00Z"))
+        let week = cal.anchor(for: wed, span: .week)
+        XCTAssertEqual(cal.range(of: week, span: .week), date("2026-12-06T00:00:00Z")..<date("2026-12-13T00:00:00Z"))
+        XCTAssertEqual(cal.shifted(week, span: .week, by: -1), date("2026-11-29T00:00:00Z"))
+        XCTAssertEqual(cal.shifted(date("2026-12-01T00:00:00Z"), span: .month, by: 1), date("2027-01-01T00:00:00Z"))
+        let trip = event("trip", "2026-12-07T22:00:00Z", "2026-12-08T10:00:00Z")
+        let days = cal.days(of: week, span: .week, events: [trip], now: wed)
+        XCTAssertEqual(days.count, 7)
+        XCTAssertEqual(days.filter { !$0.events.isEmpty }.map(\.date), [date("2026-12-07T00:00:00Z"), date("2026-12-08T00:00:00Z")])
+        XCTAssertEqual(days.filter(\.isToday).map(\.date), [date("2026-12-09T00:00:00Z")])
+        XCTAssertEqual(cal.days(of: cal.anchor(for: wed, span: .day), span: .day, events: [], now: wed).count, 1)
+    }
+
     func testMondayFirstWeeksAndSymbols() {
         let cal = EventCalendar(timeZone: utc, firstWeekday: 2, locale: Locale(identifier: "en_US"))
         XCTAssertEqual(cal.weekdaySymbols().count, 7)

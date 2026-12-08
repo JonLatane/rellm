@@ -1,0 +1,74 @@
+import SwiftUI
+
+/// Lets a page send the reader to another tab (the Home strips' "maximize" buttons go to the Events and Posts tabs).
+/// The root view fills it in from the server's navigation; without a matching tab there is nowhere to go, so no button.
+struct TabNavigator {
+    var canOpen: (PredefinedPage) -> Bool = { _ in false }
+    var open: (PredefinedPage) -> Void = { _ in }
+}
+
+private struct TabNavigatorKey: EnvironmentKey { static let defaultValue = TabNavigator() }
+
+extension EnvironmentValues {
+    var tabNavigator: TabNavigator {
+        get { self[TabNavigatorKey.self] }
+        set { self[TabNavigatorKey.self] = newValue }
+    }
+}
+
+/// A Home section's heading: its title, an optional control (a layout switch), and a "maximize" button to the tab that
+/// shows the same thing full size -- the web app's ⛶ link.
+struct SectionHeader<Trailing: View>: View {
+    let title: String
+    var maximizes: PredefinedPage?
+    var collapsed: Binding<Bool>?
+    @ViewBuilder var trailing: () -> Trailing
+    @Environment(\.tabNavigator) private var navigator
+    @Environment(\.appTheme) private var theme
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if let collapsed {
+                Button {
+                    withAnimation(.smooth) { collapsed.wrappedValue.toggle() }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.bold))
+                            .rotationEffect(.degrees(collapsed.wrappedValue ? 0 : 90))
+                        Text(title).font(.title3.weight(.bold))
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(title)
+                .accessibilityValue(collapsed.wrappedValue ? "Collapsed" : "Expanded")
+                .accessibilityHint("Shows or hides the section")
+            } else {
+                Text(title).font(.title3.weight(.bold))
+            }
+            Spacer(minLength: 0)
+            trailing()
+            if let page = maximizes, navigator.canOpen(page) {
+                Button {
+                    navigator.open(page)
+                } label: {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(width: 34, height: 34)
+                        .background(theme.wash, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(theme.accent)
+                .accessibilityLabel("Open \(page.defaultTitle)")
+            }
+        }
+        .padding(.horizontal, 12)
+    }
+}
+
+extension SectionHeader where Trailing == EmptyView {
+    init(title: String, maximizes: PredefinedPage? = nil, collapsed: Binding<Bool>? = nil) {
+        self.init(title: title, maximizes: maximizes, collapsed: collapsed) { EmptyView() }
+    }
+}

@@ -1,19 +1,20 @@
 import SwiftUI
 
-/// Events as a month calendar (tap a day to see its events) or an agenda of what's coming, with the Countabilibar
-/// over it. Embeddable (Home, profiles): the caller supplies the scroll view.
+/// Events in the web app's four layouts -- List (a column of cards under a heading per day), Grid (wrapping tiles),
+/// Row (one scrolling row of tiles) and Calendar (a month; tap a day to see its events) -- with the Countabilibar over
+/// them. Embeddable (Home, profiles: `strip`): the caller supplies the scroll view, and the layouts offered are the
+/// strip's (Row, Calendar), with a shorter calendar.
 struct EventsContent: View {
     @ObservedObject var model: EventsModel
     var showControls = true
+    /// An embedded copy: no Countabilibar, and a shorter calendar.
+    var strip = false
     @Environment(\.appTheme) private var theme
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 12) {
             if showControls {
-                Picker("Layout", selection: Binding(get: { model.layout }, set: { model.layout = $0; Task { await model.reload() } })) {
-                    ForEach(EventsModel.Layout.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
+                layoutPicker
                 CountabilibarView(
                     chips: model.chips, hasHidden: model.bar.hasHidden,
                     toggleSource: { model.toggle(source: $0) }, toggleAuthor: { model.toggle(author: $0) },
@@ -21,12 +22,19 @@ struct EventsContent: View {
                     failures: model.failedHosts.map { (FeedSource(kind: .rellm, host: $0), "Couldn't load") })
             }
             switch model.layout {
+            case .list: list
+            case .grid: grid
+            case .row: row
             case .calendar: calendar
-            case .agenda: agenda
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, strip ? 0 : 12)
         .task { await model.loadIfNeeded() }
+    }
+
+    /// The layout switch. Also used on its own by the Home strip's header.
+    var layoutPicker: some View {
+        EventLayoutPicker(model: model)
     }
 
     // MARK: Calendar
@@ -35,30 +43,76 @@ struct EventsContent: View {
         VStack(spacing: 8) {
             HStack {
                 Button { model.shift(by: -1) } label: { Image(systemName: "chevron.left") }
-                    .accessibilityLabel("Previous month")
+                    .accessibilityLabel("Previous \(spanName)")
                 Spacer()
-                Text(model.month, format: .dateTime.month(.wide).year()).font(.headline)
+                VStack(spacing: 0) {
+                    Text(calendarTitle).font(.headline)
+                }
                 Spacer()
+                if strip && model.span != .day {
+                    Menu {
+                        Picker("Show", selection: Binding(get: { model.span }, set: { model.setSpan($0) })) {
+                            Text("Week").tag(CalendarSpan.week)
+                            Text("Month").tag(CalendarSpan.month)
+                        }
+                    } label: {
+                        Image(systemName: "calendar.badge.clock")
+                    }
+                    .accessibilityLabel("Calendar size")
+                    .padding(.trailing, 6)
+                }
                 Button { model.shift(by: 1) } label: { Image(systemName: "chevron.right") }
-                    .accessibilityLabel("Next month")
+                    .accessibilityLabel("Next \(spanName)")
             }
             .padding(.horizontal, 4)
-            HStack(spacing: 0) {
-                ForEach(Array(model.calendar.weekdaySymbols().enumerated()), id: \.offset) { _, symbol in
-                    Text(symbol).font(.caption.weight(.semibold)).foregroundStyle(.secondary).frame(maxWidth: .infinity)
-                }
-            }
-            let weeks = model.weeks
-            VStack(spacing: 4) {
-                ForEach(Array(weeks.enumerated()), id: \.offset) { _, week in
-                    HStack(spacing: 4) {
-                        ForEach(week) { day in dayCell(day) }
+            if model.span != .day {
+                HStack(spacing: 0) {
+                    ForEach(Array(model.calendar.weekdaySymbols().enumerated()), id: \.offset) { _, symbol in
+                        Text(symbol).font(.caption.weight(.semibold)).foregroundStyle(.secondary).frame(maxWidth: .infinity)
                     }
                 }
+            }
+            switch model.span {
+            case .month:
+                let weeks = model.weeks
+                VStack(spacing: 4) {
+                    ForEach(Array(weeks.enumerated()), id: \.offset) { _, week in
+                        HStack(spacing: 4) {
+                            ForEach(week) { day in dayCell(day) }
+                        }
+                    }
+                }
+            case .week:
+                HStack(spacing: 4) {
+                    ForEach(model.spanDays) { day in dayCell(day) }
+                }
+            case .day:
+                EmptyView()
             }
             Button("Today") { model.goToToday() }.font(.subheadline).buttonStyle(.bordered)
             if model.isLoading { ProgressView() }
             selectedDayEvents
+        }
+    }
+
+    private var spanName: String {
+        switch model.span {
+        case .month: return "month"
+        case .week: return "week"
+        case .day: return "day"
+        }
+    }
+
+    private var calendarTitle: String {
+        let cal = model.calendar
+        switch model.span {
+        case .month: return model.month.formatted(Date.FormatStyle(date: .omitted, time: .omitted, locale: cal.calendar.locale ?? .current, calendar: cal.calendar, timeZone: cal.calendar.timeZone).month(.wide).year())
+        case .week:
+            let end = cal.calendar.date(byAdding: .day, value: 6, to: model.month) ?? model.month
+            let style = Date.FormatStyle(date: .omitted, time: .omitted, locale: cal.calendar.locale ?? .current, calendar: cal.calendar, timeZone: cal.calendar.timeZone).month(.abbreviated).day()
+            return "\(model.month.formatted(style)) – \(end.formatted(style))"
+        case .day:
+            return model.month.formatted(Date.FormatStyle(date: .omitted, time: .omitted, locale: cal.calendar.locale ?? .current, calendar: cal.calendar, timeZone: cal.calendar.timeZone).weekday(.wide).month(.wide).day())
         }
     }
 
@@ -82,7 +136,7 @@ struct EventsContent: View {
                 }
                 .frame(height: 5)
             }
-            .frame(maxWidth: .infinity, minHeight: 44)
+            .frame(maxWidth: .infinity, minHeight: strip ? 38 : 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -93,7 +147,8 @@ struct EventsContent: View {
 
     @ViewBuilder
     private var selectedDayEvents: some View {
-        if let selected = model.selectedDay {
+        // A one-day calendar shows its day's events straight away; the others, the day that was tapped.
+        if let selected = model.span == .day ? model.month : model.selectedDay {
             let events = model.calendar.eventsByDay(model.events)[model.calendar.calendar.startOfDay(for: selected)] ?? []
             VStack(alignment: .leading, spacing: 8) {
                 Text(selected, format: .dateTime.weekday(.wide).month(.wide).day()).font(.headline)
@@ -107,10 +162,10 @@ struct EventsContent: View {
         }
     }
 
-    // MARK: Agenda
+    // MARK: List, Grid, Row
 
     @ViewBuilder
-    private var agenda: some View {
+    private var list: some View {
         let days = model.agenda
         if model.isLoading && days.isEmpty {
             ProgressView().frame(maxWidth: .infinity).padding()
@@ -126,6 +181,106 @@ struct EventsContent: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private var grid: some View {
+        let events = model.upcoming
+        if model.isLoading && events.isEmpty {
+            ProgressView().frame(maxWidth: .infinity).padding()
+        } else if events.isEmpty {
+            ContentUnavailableView("No upcoming events", systemImage: "calendar")
+        } else {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 10, alignment: .top)], spacing: 10) {
+                ForEach(events) { EventTile(event: $0, calendar: model.calendar) }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var row: some View {
+        let events = model.upcoming
+        if model.isLoading && events.isEmpty {
+            ProgressView().frame(maxWidth: .infinity).padding()
+        } else if events.isEmpty {
+            Text("No upcoming events").font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8)
+        } else {
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 10) {
+                    ForEach(events) { EventTile(event: $0, calendar: model.calendar).frame(width: 220) }
+                }
+                .scrollTargetLayout()
+            }
+            .scrollTargetBehavior(.viewAligned)
+            // The row runs to the screen's edges; its first tile lines up with the content.
+            .padding(.horizontal, strip ? -4 : -12)
+            .contentMargins(.horizontal, strip ? 4 : 12, for: .scrollContent)
+        }
+    }
+}
+
+/// The List/Grid/Row/Calendar switch: the layouts the page offers (`EventLayout.allowed`), as a segmented control.
+struct EventLayoutPicker: View {
+    @ObservedObject var model: EventsModel
+
+    var body: some View {
+        Picker(
+            "Layout",
+            selection: Binding(
+                get: { model.layout },
+                set: { model.layout = $0; Task { await model.reload() } })
+        ) {
+            ForEach(EventLayout.allowed(embedded: model.embedded)) { Text($0.rawValue).tag($0) }
+        }
+        .pickerStyle(.segmented)
+    }
+}
+
+/// A compact event card for the Grid and the Row: a picture if it has one, then the title, when and where.
+struct EventTile: View {
+    let event: FeedEvent
+    let calendar: EventCalendar
+    @Environment(\.appTheme) private var theme
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        Button {
+            if let link = event.permalink { openURL(link) }
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                if let media = event.media.first(where: { $0.kind == .image }), let url = media.previewURL ?? Optional(media.url) {
+                    MediaImage(url: url) { phase in
+                        switch phase {
+                        case .success(let image): image.resizable().scaledToFill()
+                        default: theme.wash
+                        }
+                    }
+                    .frame(height: 96)
+                    .frame(maxWidth: .infinity)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .accessibilityHidden(true)
+                }
+                Text(event.startsAt, format: .dateTime.weekday(.abbreviated).month(.abbreviated).day())
+                    .font(.caption.weight(.semibold)).foregroundStyle(theme.accent)
+                Text(event.title).font(.subheadline.weight(.semibold)).lineLimit(2).multilineTextAlignment(.leading)
+                Text(calendar.timeRange(event)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                if let location = event.location, !location.isEmpty {
+                    Label(location, systemImage: "mappin.and.ellipse").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                HStack(spacing: 6) {
+                    AvatarView(url: event.author.avatarURL, name: event.author.name, size: 18)
+                    Text(event.author.name).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, minHeight: 150, alignment: .topLeading)
+            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
+            .contentShape(RoundedRectangle(cornerRadius: 14))
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint(event.permalink == nil ? "" : "Opens the event")
     }
 }
 

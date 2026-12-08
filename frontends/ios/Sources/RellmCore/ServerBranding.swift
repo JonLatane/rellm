@@ -66,6 +66,8 @@ struct ServerBranding: Codable, Equatable, Sendable {
 struct NavigationTabs: Codable, Equatable, Sendable {
     /// Empty means "the server didn't customize": the default Events/Posts/People/About set.
     var tabs: [NavigationTab] = []
+    /// What the Home tab shows, when the server customized it (`CustomNavigationTabSet.home`).
+    var home: HomeConfig?
 
     /// The tabs to show, after the always-present Home tab.
     var effectiveTabs: [NavigationTab] {
@@ -260,6 +262,10 @@ extension NavigationTabs {
         var result = NavigationTabs()
         var reader = ProtoReader(bytes)
         while let field = try reader.next() {
+            if field.number == 1, let homeBytes = field.value.message {
+                // A malformed home block costs only the customization, never the tabs.
+                result.home = try? HomeConfig.decode(homeBytes)
+            }
             if field.number == 2, let tabBytes = field.value.message, let tab = try NavigationTab.decode(tabBytes) {
                 result.tabs.append(tab)
             }
@@ -375,4 +381,75 @@ struct FederationDefaults: Codable, Equatable, Sendable {
         var seen = Set<String>()
         return entries.filter { seen.insert($0.host).inserted }
     }
+}
+
+// MARK: - The Home tab
+
+/// How wide a calendar strip looks (`CalendarDisplayMode`).
+enum CalendarSpan: Int, Codable, Sendable {
+    case week = 0
+    case month = 1
+    case day = 3
+}
+
+/// What the Home tab shows (`CustomHomePage`): what `/` renders, posts pinned above it, and whether (and how) the
+/// Events strip sits over it.
+struct HomeConfig: Codable, Equatable, Sendable {
+    enum Target: Codable, Equatable, Sendable {
+        /// The default: the Events strip over the Posts feed.
+        case feed
+        case events
+        case posts
+        /// One post instead of the feed.
+        case post(String)
+    }
+
+    var target: Target = .feed
+    /// Posts pinned to the top (`pinned_post_ids`), in the order the admin set.
+    var pinnedPostIds: [String] = []
+    /// Only meaningful for `.post`: the strip sits above that post.
+    var showEventsStrip = false
+    /// The strip opens as a row (else as a calendar).
+    var stripAsRow = false
+    var stripCalendarSpan: CalendarSpan = .week
+
+    /// Whether the Events strip shows over the content: always for the default feed, never when the target already is
+    /// Events or Posts, and as the admin chose over a single post.
+    var showsEventsStrip: Bool {
+        switch target {
+        case .feed: return true
+        case .events, .posts: return false
+        case .post: return showEventsStrip
+        }
+    }
+
+    /// `CustomHomePage`: `tab = 1`, `post_id = 2`, `pinned_post_ids = 3`, `show_events_strip = 4`,
+    /// `default_events_strip_to_row = 5`, `default_events_strip_calendar_display_mode = 6`.
+    static func decode(_ bytes: [UInt8]) throws -> HomeConfig {
+        var home = HomeConfig()
+        var reader = ProtoReader(bytes)
+        while let field = try reader.next() {
+            switch field.number {
+            case 1:
+                switch field.value.uint {
+                case PredefinedPage.events.rawValue.asUInt64: home.target = .events
+                case PredefinedPage.posts.rawValue.asUInt64: home.target = .posts
+                default: home.target = .feed
+                }
+            case 2:
+                if let id = field.value.string, !id.isEmpty { home.target = .post(id) }
+            case 3:
+                if let id = field.value.string, !id.isEmpty { home.pinnedPostIds.append(id) }
+            case 4: home.showEventsStrip = field.value.uint == 1
+            case 5: home.stripAsRow = field.value.uint == 1
+            case 6: home.stripCalendarSpan = field.value.uint.flatMap { Int(exactly: $0) }.flatMap { CalendarSpan(rawValue: $0) } ?? .week
+            default: break
+            }
+        }
+        return home
+    }
+}
+
+private extension Int {
+    var asUInt64: UInt64 { UInt64(self) }
 }
