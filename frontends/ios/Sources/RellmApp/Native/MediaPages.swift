@@ -332,7 +332,14 @@ struct MediaRow: View {
                 .appendingPathComponent(UUID().uuidString, isDirectory: true)
             folder = created
             try FileManager.default.createDirectory(at: created, withIntermediateDirectories: true)
-            let name = item.title.isEmpty ? url.lastPathComponent : item.title.replacingOccurrences(of: "/", with: "-")
+            // The title is what the reader named it, so it may carry no extension; the served name (Content-Disposition,
+            // else the URL) says what kind of file it is, and receiving apps decide what to do with it from that.
+            let served = response.suggestedFilename ?? url.lastPathComponent
+            let servedExtension = (served as NSString).pathExtension
+            var name = item.title.isEmpty ? served : item.title.replacingOccurrences(of: "/", with: "-")
+            if !servedExtension.isEmpty, (name as NSString).pathExtension.lowercased() != servedExtension.lowercased() {
+                name += "." + servedExtension
+            }
             let destination = created.appendingPathComponent(name)
             try FileManager.default.moveItem(at: temporary, to: destination)
             lastExport = destination
