@@ -7,6 +7,9 @@ enum NavBarMetrics {
     static let gap: CGFloat = 8
     static let horizontalPadding: CGFloat = 12
     static let accountsWidth: CGFloat = 76
+    /// At this width and wider (a Mac window, an iPad, a phone on its side) the tabs move to a sidebar on the left.
+    static let sidebarMinWidth: CGFloat = 700
+    static let sidebarWidth: CGFloat = 248
 
     /// Space under the bar. It sits close to the bottom edge, following the screen's corner as the system tab bar does:
     /// only a little of the home indicator's area (`safeBottom`, 34 pt on a phone with one) is left under it.
@@ -103,13 +106,23 @@ private struct TabStrip: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    @ViewBuilder
     private func icon(_ item: AppTabItem) -> some View {
+        TabIconImage(item: item, dark: dark, size: 21)
+    }
+}
+
+/// A tab's icon: its custom image, else its SF Symbol.
+struct TabIconImage: View {
+    let item: AppTabItem
+    let dark: Bool
+    var size: CGFloat = 21
+
+    var body: some View {
         if let image = (dark ? item.darkImage : nil) ?? item.image {
             // Every icon is drawn at one size, whatever it is (`TabIconRenderer` made them all the same square).
             Image(uiImage: image).renderingMode(.original).resizable().scaledToFit()
         } else {
-            Image(systemName: item.systemImage).font(.system(size: 21))
+            Image(systemName: item.systemImage).font(.system(size: size))
         }
     }
 }
@@ -144,5 +157,124 @@ private struct AccountsButton: View {
         .glassSurface(in: Capsule(), interactive: true)
         .accessibilityLabel(signedIn ? "Profiles" : "Login")
         .accessibilityAddTraits(open ? .isSelected : [])
+    }
+}
+
+// MARK: - Sidebar (wide windows)
+
+/// Whether the sidebar is open. Closed, it is gone entirely; a button in each page's navigation bar brings it back.
+@MainActor
+final class SidebarState: ObservableObject {
+    private static let key = "rellm.sidebar.expanded"
+    /// The window is wide enough for a sidebar at all.
+    @Published var isAvailable = false
+    @Published var isExpanded: Bool {
+        didSet { UserDefaults.standard.set(isExpanded, forKey: Self.key) }
+    }
+
+    init() {
+        isExpanded = UserDefaults.standard.object(forKey: Self.key) as? Bool ?? true
+    }
+
+    func toggle() { isExpanded.toggle() }
+}
+
+/// The wide layout's navigation: the server's tabs from the top, the Login/Profiles button at the bottom, in a
+/// floating Liquid Glass column that can be collapsed (the button at its top; ⌃⌘S).
+struct NativeSidebar: View {
+    let items: [AppTabItem]
+    @Binding var selection: String
+    let palette: BrandPalette
+    let dark: Bool
+    let accountsOpen: Bool
+    let signedIn: Bool
+    let toggleAccounts: () -> Void
+    let collapse: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Spacer()
+                Button(action: collapse) {
+                    Image(systemName: "sidebar.left")
+                        .font(.system(size: 17))
+                        .frame(width: 36, height: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut("s", modifiers: [.command, .control])
+                .accessibilityLabel("Hide Sidebar")
+            }
+            .padding(.horizontal, 8)
+            .padding(.top, 6)
+            ScrollView {
+                VStack(spacing: 2) {
+                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                        row(item, index: index)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+            }
+            Divider().padding(.horizontal, 12)
+            accountsRow
+                .padding(8)
+        }
+        .frame(width: NavBarMetrics.sidebarWidth)
+        .glassSurface(in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+    }
+
+    private func row(_ item: AppTabItem, index: Int) -> some View {
+        let selected = item.id == selection
+        let button = Button {
+            selection = item.id
+        } label: {
+            HStack(spacing: 12) {
+                TabIconImage(item: item, dark: dark, size: 18)
+                    .frame(width: 24, height: 24)
+                Text(item.title)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 40)
+            .background {
+                if selected { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(palette.tint.color.opacity(0.18)) }
+            }
+            .foregroundStyle(selected ? palette.tint.color : Color.primary)
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        // ⌘1...⌘9 for the first nine tabs.
+        return Group {
+            if index < 9 {
+                button.keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
+            } else {
+                button
+            }
+        }
+    }
+
+    private var accountsRow: some View {
+        Button(action: toggleAccounts) {
+            HStack(spacing: 12) {
+                Image(systemName: signedIn ? "person.crop.circle.fill" : "person.crop.circle")
+                    .font(.system(size: 20))
+                    .frame(width: 24, height: 24)
+                Text(signedIn ? "Profiles" : "Login")
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 44)
+            .background {
+                if accountsOpen { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(palette.tint.color.opacity(0.18)) }
+            }
+            .foregroundStyle(accountsOpen ? palette.tint.color : Color.primary)
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(signedIn ? "Profiles" : "Login")
+        .accessibilityAddTraits(accountsOpen ? .isSelected : [])
     }
 }

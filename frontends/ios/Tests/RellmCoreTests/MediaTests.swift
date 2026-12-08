@@ -416,3 +416,25 @@ final class MarketAndAccountDetailsTests: XCTestCase {
         XCTAssertNil([item("a", state: .canceled, price: "x", renews: 100)].resumable(forProduct: "p"))
     }
 }
+
+final class UploadProgressTests: XCTestCase {
+    func testProgressIsByBytesAcrossTheBatch() {
+        let progress = UploadProgress(sizes: [100, 300])
+        XCTAssertEqual(progress.fraction(fileIndex: 0, sent: 0), 0)
+        XCTAssertEqual(progress.fraction(fileIndex: 0, sent: 100), 0.25)
+        XCTAssertEqual(progress.fraction(fileIndex: 1, sent: 0), 0.25)
+        XCTAssertEqual(progress.fraction(fileIndex: 1, sent: 150), 0.625)
+        XCTAssertEqual(progress.fraction(fileIndex: 1, sent: 999), 1, "more than the file's size doesn't overshoot")
+    }
+
+    func testEmptyAndZeroLengthBatches() {
+        XCTAssertEqual(UploadProgress(sizes: []).fraction(fileIndex: 0, sent: 0), 1)
+        XCTAssertEqual(UploadProgress(sizes: [0, 0]).fraction(fileIndex: 1, sent: 0), 0.5)
+    }
+
+    func testPercentIsClampedAndRoundedDown() {
+        XCTAssertEqual(UploadProgress.percent(0.426), "42%")
+        XCTAssertEqual(UploadProgress.percent(2), "100%")
+        XCTAssertEqual(UploadProgress.percent(-1), "0%")
+    }
+}

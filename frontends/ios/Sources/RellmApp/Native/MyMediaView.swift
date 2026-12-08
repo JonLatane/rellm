@@ -27,7 +27,8 @@ struct PickedFile: Transferable {
 final class MediaUploader: ObservableObject {
     enum State: Equatable {
         case idle
-        case uploading(name: String, remaining: Int)
+        /// `fraction` is 0...1 across the whole batch.
+        case uploading(name: String, remaining: Int, fraction: Double)
         case failed(String)
     }
 
@@ -45,8 +46,11 @@ final class MediaUploader: ObservableObject {
             return 0
         }
         var uploaded = 0
+        let progress = UploadProgress(sizes: files.map { file in
+            ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.int64Value ?? 0
+        })
         for (offset, file) in files.enumerated() {
-            state = .uploading(name: file.lastPathComponent, remaining: files.count - offset)
+            state = .uploading(name: file.lastPathComponent, remaining: files.count - offset, fraction: progress.fraction(fileIndex: offset, sent: 0))
             defer { if removeAfter { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) } }
             do {
                 let token = try await session.accounts.accessToken(for: account.id)
@@ -55,7 +59,14 @@ final class MediaUploader: ObservableObject {
                     state = .failed("Sign in again to upload.")
                     return uploaded
                 }
-                let (body, response) = try await URLSession.shared.upload(for: request, fromFile: file)
+                let watcher = UploadWatcher { [weak self] sent in
+                    Task { @MainActor in
+                        guard let self, case .uploading(let name, let remaining, let shown) = self.state else { return }
+                        let fraction = max(shown, progress.fraction(fileIndex: offset, sent: sent))
+                        self.state = .uploading(name: name, remaining: remaining, fraction: fraction)
+                    }
+                }
+                let (body, response) = try await URLSession.shared.upload(for: request, fromFile: file, delegate: watcher)
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                 guard (200..<300).contains(status) else {
                     state = .failed(MediaUpload.failureMessage(status: status, body: String(data: body, encoding: .utf8) ?? ""))
@@ -72,6 +83,49 @@ final class MediaUploader: ObservableObject {
     }
 
     func clear() { state = .idle }
+}
+
+/// Reports how many bytes of an upload have gone out (the per-task delegate of `URLSession.upload`).
+private final class UploadWatcher: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let report: @Sendable (Int64) -> Void
+    init(_ report: @escaping @Sendable (Int64) -> Void) { self.report = report }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+        report(totalBytesSent)
+    }
+}
+
+/// A determinate progress bar for the uploader's current state ("Uploading photo.jpg (+2 more) · 42%"); nothing when idle.
+struct UploadStatusView: View {
+    @ObservedObject var uploader: MediaUploader
+
+    var body: some View {
+        switch uploader.state {
+        case .idle:
+            EmptyView()
+        case .uploading(let name, let remaining, let fraction):
+            VStack(alignment: .leading, spacing: 4) {
+                ProgressView(value: fraction)
+                HStack {
+                    Text("Uploading \(name)\(remaining > 1 ? " (+\(remaining - 1) more)" : "")")
+                        .lineLimit(1)
+                    Spacer()
+                    Text(UploadProgress.percent(fraction)).monospacedDigit()
+                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Uploading \(name)")
+            .accessibilityValue(UploadProgress.percent(fraction))
+        case .failed(let message):
+            HStack {
+                Label(message, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.red)
+                Spacer()
+                Button("OK") { uploader.clear() }.font(.footnote)
+            }
+        }
+    }
 }
 
 /// The signed-in reader's own media: what they've uploaded, with its storage use, an upload button, and each item's
@@ -303,20 +357,7 @@ private struct UploadSection: View {
                     .buttonStyle(.bordered)
             }
             .disabled(isUploading || busy)
-            switch uploader.state {
-            case .idle: EmptyView()
-            case .uploading(let name, let remaining):
-                HStack(spacing: 8) {
-                    ProgressView()
-                    Text("Uploading \(name)\(remaining > 1 ? " (+\(remaining - 1) more)" : "")…").font(.footnote).lineLimit(1)
-                }
-            case .failed(let message):
-                HStack {
-                    Label(message, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.red)
-                    Spacer()
-                    Button("OK") { uploader.clear() }.font(.footnote)
-                }
-            }
+            UploadStatusView(uploader: uploader)
         }
         .padding(.horizontal, 12)
     }

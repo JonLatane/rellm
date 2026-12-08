@@ -56,6 +56,12 @@ connected) that opens the Accounts panel. The bar sits close to the bottom edge 
 the screen's corner as the system's tab bar does). Pages are created when their tab is first shown and then kept, so
 switching tabs never loses your place; switching slides them left or right.
 
+In a **wide window** (700 pt or more: a Mac window, an iPad, a phone on its side; `NavBarMetrics.sidebarMinWidth`) the
+bar becomes a floating glass **sidebar** on the left (`NativeSidebar`): the tabs from the top (⌘1...⌘9), the
+Login/Profiles button at the bottom, and a button at its top (⌃⌘S) that collapses it completely. Collapsed, a sidebar
+button (and Profiles) appear in each page's navigation bar to bring it back; the choice is remembered. The Accounts card
+then opens at the bottom left, beside the button, and the mini player sits along the bottom of the page.
+
 What each of the server's tabs shows:
 
 | Tab | Page |
@@ -67,7 +73,7 @@ What each of the server's tabs shows:
 | About | the server's description (Markdown) |
 | a pinned post | that post |
 | a profile | that user's profile |
-| Media, Video, Audio, Images | the server's media (every enabled server, searchable); audio plays in a mini and a full player, video in a full-screen player, images in a gallery; signed in, a My Media section uploads, renames and deletes |
+| Media, Video, Audio, Images | the server's media (every enabled server, searchable); audio plays in a mini and a full player, video in a full-screen player, images in a gallery; signed in, a My Media section uploads (with a progress bar by bytes across the batch), renames and deletes |
 | Market | products and the reader's subscriptions; buying opens the server's web checkout in a Safari sheet (hosting is set up on the web) |
 | anything else (Elm has no group pages either) | says so and offers "Open in browser" (Safari, never an in-app web view) |
 

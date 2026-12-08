@@ -53,6 +53,8 @@ private struct MainTabs: View {
 
     /// The audio queue and player, shared by every tab.
     @StateObject private var playback = PlaybackCenter()
+    /// The wide layout's sidebar (open or collapsed).
+    @StateObject private var sidebar = SidebarState()
 
     @State private var selection = "home"
     /// Tabs that have been shown: their pages exist (and keep their state) from then on.
@@ -69,6 +71,7 @@ private struct MainTabs: View {
         .tint(palette.tint.color)
         .environment(\.tabNavigator, navigator)
         .environmentObject(playback)
+        .environmentObject(sidebar)
         .onChange(of: session.mediaAuthorizer, initial: true) { _, new in playback.authorizer = new }
         .sheet(isPresented: $playback.showsFullPlayer) {
             AudioPlayerSheet(playback: playback).environment(\.appTheme, AppTheme(branding: model.branding, dark: dark))
@@ -97,54 +100,83 @@ private struct MainTabs: View {
             })
     }
 
+    /// Narrow windows (a phone upright) get the floating bar at the bottom; wide ones (a Mac window, an iPad, a phone
+    /// on its side) a collapsible sidebar on the left with the tabs at the top and the Profiles button at the bottom.
     private func content(safeBottom: CGFloat) -> some View {
         GeometryReader { proxy in
-            ZStack(alignment: .bottom) {
-                pages(size: proxy.size, safeBottom: safeBottom)
-                if session.accountsOpen {
-                    Color.black.opacity(0.25)
-                        .ignoresSafeArea()
-                        .onTapGesture { withAnimation(.smooth) { session.accountsOpen = false } }
-                        .transition(.opacity)
-                        .accessibilityHidden(true)
-                    // A card above the Accounts button (bottom right), never the full screen: it keeps clear of the status
-                    // bar and the nav bar, and the panel itself handles swiping it away.
-                    HStack {
-                        Spacer(minLength: 0)
-                        AccountsPanel(maxHeight: max(0, proxy.size.height - NavBarMetrics.top(safeBottom: safeBottom) - proxy.safeAreaInsets.top - 80)) {
-                            withAnimation(.smooth) { session.accountsOpen = false }
+            let wide = proxy.size.width >= NavBarMetrics.sidebarMinWidth
+            let sidebarShown = wide && sidebar.isExpanded
+            let column: CGFloat = sidebarShown ? NavBarMetrics.sidebarWidth + 16 : 0
+            let pageSize = CGSize(width: proxy.size.width - column, height: proxy.size.height)
+            // What the bottom of a scrolling page leaves free: the floating bar (narrow) or just the home indicator.
+            let inset = wide ? safeBottom + 12 : PageInsets.bottom(safeBottom: safeBottom)
+            let lift = wide ? safeBottom + 8 : NavBarMetrics.top(safeBottom: safeBottom) + 8
+            HStack(spacing: 0) {
+                if sidebarShown {
+                    NativeSidebar(
+                        items: model.tabItems, selection: $selection, palette: palette, dark: dark,
+                        accountsOpen: session.accountsOpen, signedIn: !session.book.isEmpty,
+                        toggleAccounts: { withAnimation(.smooth) { session.accountsOpen.toggle() } },
+                        collapse: { withAnimation(.smooth) { sidebar.isExpanded = false } }
+                    )
+                    .padding(.horizontal, 8)
+                    .padding(.top, 4)
+                    .padding(.bottom, max(safeBottom, 8))
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+                }
+                ZStack(alignment: wide ? .bottomLeading : .bottom) {
+                    pages(size: pageSize, barInset: inset)
+                    if session.accountsOpen {
+                        Color.black.opacity(0.25)
+                            .ignoresSafeArea()
+                            .onTapGesture { withAnimation(.smooth) { session.accountsOpen = false } }
+                            .transition(.opacity)
+                            .accessibilityHidden(true)
+                        // A card above the Accounts button, never the full screen: bottom right over the bar, or (wide)
+                        // bottom left beside the sidebar's Profiles button. The panel itself handles swiping it away.
+                        HStack {
+                            if !wide { Spacer(minLength: 0) }
+                            AccountsPanel(maxHeight: max(0, proxy.size.height - (wide ? safeBottom + 8 : NavBarMetrics.top(safeBottom: safeBottom)) - proxy.safeAreaInsets.top - 80)) {
+                                withAnimation(.smooth) { session.accountsOpen = false }
+                            }
+                            if wide { Spacer(minLength: 0) }
                         }
+                        .padding(.horizontal, wide ? 8 : NavBarMetrics.horizontalPadding)
+                        .padding(.bottom, lift)
+                        .frame(maxHeight: .infinity, alignment: .bottom)
+                        .transition(.scale(scale: 0.85, anchor: wide ? .bottomLeading : .bottomTrailing).combined(with: .opacity))
                     }
-                    .padding(.horizontal, NavBarMetrics.horizontalPadding)
-                    .padding(.bottom, NavBarMetrics.top(safeBottom: safeBottom) + 8)
-                    .frame(maxHeight: .infinity, alignment: .bottom)
-                    .transition(.scale(scale: 0.85, anchor: .bottomTrailing).combined(with: .opacity))
+                    // Under the Accounts card it would sit on the card's last rows; it comes back when the card closes.
+                    if playback.current != nil && !session.accountsOpen {
+                        AudioMiniPlayer(playback: playback)
+                            .padding(.horizontal, wide ? 12 : NavBarMetrics.horizontalPadding)
+                            .padding(.bottom, lift)
+                    }
+                    if !wide {
+                        NativeNavigationBar(
+                            items: model.tabItems, selection: $selection, palette: palette, dark: dark,
+                            accountsOpen: session.accountsOpen, signedIn: !session.book.isEmpty,
+                            toggleAccounts: { withAnimation(.smooth) { session.accountsOpen.toggle() } }
+                        )
+                        .padding(.bottom, NavBarMetrics.bottomPadding(safeBottom: safeBottom))
+                    }
                 }
-                // Under the Accounts card it would sit on the card's last rows; it comes back when the card closes.
-                if playback.current != nil && !session.accountsOpen {
-                    AudioMiniPlayer(playback: playback)
-                        .padding(.horizontal, NavBarMetrics.horizontalPadding)
-                        .padding(.bottom, NavBarMetrics.top(safeBottom: safeBottom) + 8)
-                }
-                NativeNavigationBar(
-                    items: model.tabItems, selection: $selection, palette: palette, dark: dark,
-                    accountsOpen: session.accountsOpen, signedIn: !session.book.isEmpty,
-                    toggleAccounts: { withAnimation(.smooth) { session.accountsOpen.toggle() } }
-                )
-                .padding(.bottom, NavBarMetrics.bottomPadding(safeBottom: safeBottom))
+                .frame(width: pageSize.width, height: pageSize.height)
             }
-            .frame(width: proxy.size.width, height: proxy.size.height)
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
+            .animation(reduceMotion ? nil : .smooth, value: sidebarShown)
+            .onChange(of: wide, initial: true) { _, isWide in sidebar.isAvailable = isWide }
         }
     }
 
-    private func pages(size: CGSize, safeBottom: CGFloat) -> some View {
+    private func pages(size: CGSize, barInset: CGFloat) -> some View {
         let items = model.tabItems
         let selected = items.firstIndex { $0.id == selection } ?? 0
         return ZStack {
             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                 Group {
                     if visited.contains(item.id) || item.id == selection {
-                        TabPage(item: item, safeBottom: safeBottom, playerShown: playback.current != nil)
+                        TabPage(item: item, barInset: barInset, playerShown: playback.current != nil)
                             .environment(\.tabIsSelected, item.id == selection)
                     } else {
                         Color.clear
@@ -196,9 +228,11 @@ private struct TabPage: View {
     @EnvironmentObject private var session: NativeSession
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appTheme) private var theme
+    @EnvironmentObject private var sidebar: SidebarState
     @StateObject private var router = TabRouter()
     let item: AppTabItem
-    let safeBottom: CGFloat
+    /// How much of the page's bottom the bar (or just the home indicator) covers.
+    let barInset: CGFloat
     /// The mini player sits over the bar, so the page's content ends a little higher.
     var playerShown = false
 
@@ -211,7 +245,21 @@ private struct TabPage: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .navigationDestination(for: AppRoute.self) { RouteDestination(route: $0) }
                 .toolbar {
+                    // With the sidebar closed, its button lives here, and so does the Profiles button.
+                    ToolbarItem(placement: .topBarLeading) {
+                        if sidebar.isAvailable && !sidebar.isExpanded {
+                            Button { withAnimation(.smooth) { sidebar.isExpanded = true } } label: { Image(systemName: "sidebar.left") }
+                                .keyboardShortcut("s", modifiers: [.command, .control])
+                                .accessibilityLabel("Show Sidebar")
+                        }
+                    }
                     ToolbarItemGroup(placement: .topBarTrailing) {
+                        if sidebar.isAvailable && !sidebar.isExpanded {
+                            Button { withAnimation(.smooth) { session.accountsOpen.toggle() } } label: {
+                                Image(systemName: session.book.isEmpty ? "person.crop.circle" : "person.crop.circle.fill")
+                            }
+                            .accessibilityLabel(session.book.isEmpty ? "Login" : "Profiles")
+                        }
                         if !session.rellmAccounts.isEmpty {
                             Button { router.path.append(.messages) } label: { MessagesBarIcon(inbox: session.inbox) }
                                 .accessibilityLabel("Messages")
@@ -232,7 +280,7 @@ private struct TabPage: View {
         .toolbarBackground(theme.bar, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbarColorScheme(theme.theme.primary.isDark ? .dark : .light, for: .navigationBar)
-        .environment(\.barInset, PageInsets.bottom(safeBottom: safeBottom) + (playerShown ? 64 : 0))
+        .environment(\.barInset, barInset + (playerShown ? 64 : 0))
         .environment(\.openRoute, { router.path.append($0) })
         .environment(
             \.openURL,

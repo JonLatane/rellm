@@ -552,11 +552,7 @@ struct MediaAttachSheet: View {
                     }
                     .buttonStyle(.bordered)
                     .disabled(staging || isUploading(uploader.state))
-                    switch uploader.state {
-                    case .idle: EmptyView()
-                    case .uploading(let name, _): HStack { ProgressView(); Text("Uploading \(name)…").font(.footnote).lineLimit(1) }
-                    case .failed(let message): ErrorLine(message: message)
-                    }
+                    UploadStatusView(uploader: uploader)
                     if model.items.isEmpty && model.hasLoaded {
                         Text("Nothing in your media yet.").foregroundStyle(.secondary)
                     }

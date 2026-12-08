@@ -266,3 +266,25 @@ enum MediaUpload {
         }
     }
 }
+
+/// How far along a batch of uploads is, by bytes (so one big video isn't counted the same as a small photo).
+struct UploadProgress: Equatable, Sendable {
+    /// The size of every file in the batch, in upload order.
+    private(set) var sizes: [Int64]
+
+    init(sizes: [Int64]) { self.sizes = sizes.map { max(0, $0) } }
+
+    var totalBytes: Int64 { sizes.reduce(0, +) }
+
+    /// 0...1 while file `index` has had `sent` of its bytes sent (files before it are done). An empty batch is done.
+    func fraction(fileIndex index: Int, sent: Int64) -> Double {
+        let total = totalBytes
+        guard total > 0 else { return sizes.isEmpty ? 1 : Double(max(0, min(index, sizes.count))) / Double(sizes.count) }
+        let done = sizes.prefix(max(0, index)).reduce(0, +)
+        let current = index >= 0 && index < sizes.count ? min(max(0, sent), sizes[index]) : 0
+        return min(1, Double(done + current) / Double(total))
+    }
+
+    /// "42%".
+    static func percent(_ fraction: Double) -> String { "\(Int((min(1, max(0, fraction)) * 100).rounded(.down)))%" }
+}
