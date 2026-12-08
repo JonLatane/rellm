@@ -176,10 +176,15 @@ struct MediaFeedState: Sendable, Equatable {
     private(set) var sources: [FeedSource: SourceState] = [:]
     private var loaded: [FeedSource: [MediaItem]] = [:]
 
+    /// Whether the listing is a search: each server answers a search best match first, and that order is kept (it is
+    /// merged across servers by rank, not sorted by date).
+    private(set) var ranked = false
+
     /// Starts over with these servers.
-    mutating func reset(sources newSources: [FeedSource]) {
+    mutating func reset(sources newSources: [FeedSource], ranked isRanked: Bool = false) {
         sources = Dictionary(uniqueKeysWithValues: newSources.map { ($0, SourceState()) })
         loaded = [:]
+        ranked = isRanked
     }
 
     /// The servers still worth asking for another page.
@@ -209,9 +214,15 @@ struct MediaFeedState: Sendable, Equatable {
 
     var failedSources: [FeedSource] { sources.filter { $0.value.failed }.map(\.key).sorted { $0.id < $1.id } }
 
-    /// Everything loaded, newest first (undated last), a server's own order breaking ties.
+    /// Everything loaded: newest first (undated last), a server's own order breaking ties -- or, for a search, each
+    /// server's best-first order, the servers taking turns (every server's best, then every server's second best...).
     var items: [MediaItem] {
-        loaded.values.flatMap { $0 }.sorted {
+        if ranked {
+            let lists = loaded.keys.sorted { $0.id < $1.id }.map { loaded[$0] ?? [] }
+            let longest = lists.map(\.count).max() ?? 0
+            return (0..<longest).flatMap { position in lists.compactMap { position < $0.count ? $0[position] : nil } }
+        }
+        return loaded.values.flatMap { $0 }.sorted {
             switch ($0.createdAt, $1.createdAt) {
             case (let a?, let b?) where a != b: return a > b
             case (_?, nil): return true

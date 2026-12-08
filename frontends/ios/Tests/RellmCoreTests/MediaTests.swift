@@ -107,6 +107,18 @@ final class MediaFeedStateTests: XCTestCase {
             credits: [], thumbnailURL: nil, viewURL: nil, fileURL: nil, generated: false, visibility: .globalPublic, isExternal: false)
     }
 
+    func testASearchKeepsEachServersRankingAndLetsServersTakeTurns() {
+        var state = MediaFeedState()
+        state.reset(sources: [a, b], ranked: true)
+        // a's best match is its oldest item; b's has the newest.
+        state.record([item("a-best", a, at: 1), item("a-next", a, at: 90)], hasMore: false, for: a)
+        state.record([item("b-best", b, at: 50), item("b-next", b, at: 2)], hasMore: false, for: b)
+        XCTAssertEqual(state.items.map(\.mediaId), ["a-best", "b-best", "a-next", "b-next"])
+        state.reset(sources: [a, b])
+        state.record([item("x", a, at: 1), item("y", a, at: 90)], hasMore: false, for: a)
+        XCTAssertEqual(state.items.map(\.mediaId), ["y", "x"], "browsing is newest first")
+    }
+
     func testServersAreMergedNewestFirstAndPagedIndependently() {
         var state = MediaFeedState()
         state.reset(sources: [a, b])

@@ -47,7 +47,7 @@ final class MediaModel: ObservableObject {
         generation += 1
         activeSearch = search
         activeKind = kind
-        state.reset(sources: sources)
+        state.reset(sources: sources, ranked: !activeSearch.trimmingCharacters(in: .whitespaces).isEmpty)
         items = []
         hasLoaded = false
         failedHosts = []
