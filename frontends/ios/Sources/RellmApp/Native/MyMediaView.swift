@@ -242,7 +242,7 @@ struct MyMediaView: View {
         // Files picked for one account are never confirmed or uploaded as another.
         .onChange(of: account.id) { _, _ in cancelPending() }
         .confirmationDialog(
-            "Upload to \((accounts.first { $0.id == pending?.accountId } ?? account).host)?",
+            "Upload as \(uploadTargetName(accounts, pending, fallback: account))?",
             isPresented: Binding(get: { pending != nil }, set: { if !$0 { cancelPending() } }),
             titleVisibility: .visible, presenting: pending
         ) { batch in
@@ -264,7 +264,7 @@ struct MyMediaView: View {
             }
             Button("Cancel", role: .cancel) { cancelPending() }
         } message: { batch in
-            Text("Uploads are public: anyone with the link can see them, and they count against your storage on \((accounts.first { $0.id == batch.accountId } ?? account).host).")
+            Text("Uploads are public: anyone with the link can see them, and they count against the storage of \(uploadTargetName(accounts, batch, fallback: account)).")
         }
         .sheet(item: $editing) { item in
             EditMediaSheet(item: item) { name, description in await model.rename(item, name: name, description: description) }
@@ -289,12 +289,26 @@ struct MyMediaView: View {
                 picks = []
                 skippedPicks = skipped
                 if !files.isEmpty {
+                    // The reader switched accounts while the files were being copied: they were picked for another account's
+                    // page, so they are dropped rather than offered over this one.
+                    let shown = session.mediaAccounts.first(where: { $0.id == accountId }) ?? session.mediaAccounts.first
+                    guard shown?.id == pickedFor else {
+                        files.forEach { try? FileManager.default.removeItem(at: $0.deletingLastPathComponent()) }
+                        return
+                    }
                     // Only one batch waits for confirmation; copies of an earlier one that is still waiting go.
                     cancelPending()
                     pending = PendingUpload(files: files, removeAfter: true, accountId: pickedFor)
                 }
             }
         }
+    }
+
+    /// "@name on host" for the account a batch was picked for: the account is named, not just its server, since two accounts on
+    /// one server read alike otherwise.
+    private func uploadTargetName(_ accounts: [RellmAccount], _ batch: PendingUpload?, fallback: RellmAccount) -> String {
+        let target = accounts.first { $0.id == batch?.accountId } ?? fallback
+        return "@\(target.username) on \(target.host)"
     }
 
     /// Dropping a batch the reader didn't confirm: its copies in the temporary folder go.
