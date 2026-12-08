@@ -1125,6 +1125,28 @@ fn reversing_a_refund_keeps_a_cancellation_the_buyer_made_before_it() {
 }
 
 #[test]
+fn reversing_the_refund_of_a_renewal_never_recorded_records_it() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "apple_refund_unrecorded");
+        let (_product, attempt, subscription) = subscribe(conn, &buyer, "9972", in_days(30));
+        let id = subscription.id.clone();
+        let first_end = row(conn, &id).renews_at.unwrap();
+        // The renewal is refunded before the server ever saw it charged, then the refund is reversed.
+        let renewal = transaction_payload("9973", "9972", "org.rellm.test.storage", &attempt.app_account_token, Some(in_days(60)));
+        let mut refunded = renewal.clone();
+        refunded["revocationDate"] = json!(millis(SystemTime::now()));
+        deliver(conn, &notification("REFUND", "", Some(&refunded)))?;
+        deliver(conn, &notification("REFUND_REVERSED", "", Some(&renewal)))?;
+        let restored = row(conn, &id);
+        assert!(restored.canceled_at.is_none());
+        assert!(restored.renews_at.unwrap() > first_end, "the renewal's period is recorded");
+        Ok(())
+    });
+}
+
+#[test]
 fn renewal_setting_order_holds_across_the_first_redemption_and_old_receipts_revive_nothing() {
     let mut conn = test_conn();
     conn.test_transaction::<_, tonic::Status, _>(|conn| {

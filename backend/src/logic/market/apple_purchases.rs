@@ -779,7 +779,14 @@ pub fn handle_notification(
             now,
             conn,
         ),
-        ("REFUND_REVERSED", _) => reverse_refund(&transaction, now, conn),
+        ("REFUND_REVERSED", _) => reverse_refund(&transaction, now, conn).and_then(|()| {
+            // A refund that arrived before the charge was ever recorded left nothing to restore: the reinstated charge is
+            // recorded now, as a notice of the charge itself would have (a no-op when it is already known).
+            match models::get_market_purchase_by_apple_transaction_id(&transaction.transaction_id, conn)? {
+                Some(_) => Ok(()),
+                None => process_transaction(&transaction, None, now, conn).map(|_| ()),
+            }
+        }),
         ("REFUND" | "REVOKE", _) => {
             let revoked = AppleTransaction { revoked_at: transaction.revoked_at.or(Some(now)), ..transaction.clone() };
             process_transaction(&revoked, None, now, conn).map(|_| ())
