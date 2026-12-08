@@ -42,6 +42,8 @@ final class NativeSession: ObservableObject {
     @Published private(set) var starred = StarredPosts()
     /// The reader's messages and tag approvals (the badge on the bar; the Messages page).
     let inbox: InboxModel
+    /// What the other servers look like (the Accounts panel's chips).
+    let serverBrandings = ServerBrandingStore()
     /// Buying through the App Store, and giving what was bought to its server.
     private(set) lazy var purchases = AppStorePurchases(session: self, defaults: defaults)
     /// Bumped when a purchase completes outside the Market page (a renewal, an Ask to Buy approval), so it loads again.

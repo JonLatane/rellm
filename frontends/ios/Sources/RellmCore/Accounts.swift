@@ -76,6 +76,10 @@ struct AccountBook: Codable, Equatable, Sendable {
     /// What of the server's recommendations has been taken up already ("server:host", "mastodon:host", "bluesky:host"), so a
     /// server removed on purpose isn't added back at the next launch -- while a newly recommended one still arrives.
     var importedDefaults: [String] = []
+    /// The order the reader put the servers in (`serverKey`s); anything not listed follows in the default order.
+    var serverOrder: [String] = []
+    /// The same for accounts (`accountKey`s).
+    var accountOrder: [String] = []
 
     init() {}
 
@@ -91,6 +95,8 @@ struct AccountBook: Codable, Equatable, Sendable {
         browsedBluesky = try c.decodeIfPresent(String.self, forKey: .browsedBluesky)
         pausedSources = try c.decodeIfPresent([String].self, forKey: .pausedSources) ?? []
         importedDefaults = try c.decodeIfPresent([String].self, forKey: .importedDefaults) ?? []
+        serverOrder = try c.decodeIfPresent([String].self, forKey: .serverOrder) ?? []
+        accountOrder = try c.decodeIfPresent([String].self, forKey: .accountOrder) ?? []
     }
 
     /// What decides which feeds are loaded and as whom: who is signed in, and whether each is in use. Tokens aren't part
