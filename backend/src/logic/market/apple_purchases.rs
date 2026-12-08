@@ -652,17 +652,30 @@ pub fn apply_change(
             SubscriptionChange::AutoRenewOn => Some(false),
             SubscriptionChange::Expired => None,
         };
-        if let (Some(off), Some(token)) = (setting, app_account_token) {
+        // The attempt is found by the notice's account token or, when it carries none, by the subscription it became -- so the
+        // setting is remembered either way (a later refund reversal reads it from there).
+        let attempt_token: Option<String> = match app_account_token {
+            Some(token) => Some(token.to_ascii_lowercase()),
+            None => match models::get_market_subscription_by_apple_original_transaction_id(original_transaction_id, conn)? {
+                Some(subscription) => apple_purchase_intents::table
+                    .filter(apple_purchase_intents::subscription_id.eq(subscription.id))
+                    .select(apple_purchase_intents::token)
+                    .first::<String>(conn)
+                    .optional()?,
+                None => None,
+            },
+        };
+        if let (Some(off), Some(token)) = (setting, attempt_token.as_deref()) {
             let stamp = signed_at.unwrap_or(now);
             let known = apple_purchase_intents::table
-                .filter(apple_purchase_intents::token.eq(token.to_ascii_lowercase()))
+                .filter(apple_purchase_intents::token.eq(token))
                 .count()
                 .get_result::<i64>(conn)?
                 > 0;
             if known {
                 let latest = diesel::update(
                     apple_purchase_intents::table
-                        .filter(apple_purchase_intents::token.eq(token.to_ascii_lowercase()))
+                        .filter(apple_purchase_intents::token.eq(token))
                         .filter(
                             apple_purchase_intents::auto_renew_signed_at
                                 .is_null()

@@ -1149,6 +1149,29 @@ fn reversing_the_refund_of_a_renewal_never_recorded_records_it() {
 }
 
 #[test]
+fn a_renewal_notice_without_an_account_token_is_still_remembered_for_a_later_refund_reversal() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "apple_tokenless_notice");
+        let (_product, attempt, subscription) = subscribe(conn, &buyer, "9974", in_days(30));
+        let id = subscription.id.clone();
+        let paid = transaction_payload("9974", "9974", "org.rellm.test.storage", &attempt.app_account_token, Some(in_days(30)));
+        let mut tokenless = paid.clone();
+        tokenless.as_object_mut().unwrap().remove("appAccountToken");
+        deliver(conn, &notification("DID_CHANGE_RENEWAL_STATUS", "AUTO_RENEW_DISABLED", Some(&tokenless)))?;
+        assert!(row(conn, &id).canceled_at.is_some());
+
+        let mut refunded = paid.clone();
+        refunded["revocationDate"] = json!(millis(SystemTime::now()));
+        deliver(conn, &notification("REFUND", "", Some(&refunded)))?;
+        deliver(conn, &notification("REFUND_REVERSED", "", Some(&paid)))?;
+        assert!(row(conn, &id).canceled_at.is_some(), "the buyer's cancellation survives the refund and its reversal");
+        Ok(())
+    });
+}
+
+#[test]
 fn renewal_setting_order_holds_across_the_first_redemption_and_old_receipts_revive_nothing() {
     let mut conn = test_conn();
     conn.test_transaction::<_, tonic::Status, _>(|conn| {
