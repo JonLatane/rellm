@@ -80,8 +80,10 @@ const RELOAD_DRAIN: Duration = Duration::from_secs(15);
 /// tonic reads its certificate once, when the server starts, so to pick up a renewed certificate (see
 /// [`tls_reload`]) the server is shut down gracefully and started again with the new one. If the new
 /// certificate is unusable, the last one that worked keeps being served until the files change again. A server
-/// that starts with no certificate at all (a new site whose certificate is still being issued) serves insecurely
-/// until one appears, then restarts with it.
+/// that starts with no TLS material at all (a new site whose certificate is still being issued) serves insecurely
+/// until one appears, then restarts with it. But a server that is configured for TLS ([`tls_reload::configured`])
+/// or has ever served it **never goes back to unencrypted**: with no usable certificate it doesn't serve gRPC at
+/// all until one appears.
 pub fn start_tonic_server(
     pool: Arc<PgPool>,
     bucket: Arc<s3::Bucket>,
@@ -103,13 +105,15 @@ pub fn start_tonic_server(
                 material = Some(candidate);
             }
             Err(details) => {
-                info!("Error configuring TLS. Connections are not secure.");
+                warn!("Error configuring TLS with this certificate.");
                 report_error(details);
                 bad = Some(candidate);
             }
         }
     }
     let secure_mode = material.is_some();
+    // Once true, never serve unencrypted again (see above).
+    let mut strict = secure_mode || tls_reload::configured();
 
     tokio::spawn(async move {
         let bind_ip: std::net::IpAddr = crate::bind_address()
@@ -118,11 +122,12 @@ pub fn start_tonic_server(
         let tonic_addr = SocketAddr::new(bind_ip, port);
         let mut last_good: Option<TlsMaterial> = None;
         loop {
+            strict |= material.is_some();
             let tonic_server = match material.as_ref() {
                 Some(m) => match Server::builder().tls_config(tls_config(m)) {
                     Ok(server) => server,
                     Err(details) => {
-                        info!("Error configuring TLS. Connections are not secure.");
+                        warn!("Error configuring TLS with this certificate.");
                         report_error(details);
                         match last_good.take() {
                             Some(good) if Some(&good) != material.as_ref() => {
@@ -130,10 +135,19 @@ pub fn start_tonic_server(
                                 bad = material.replace(good);
                                 continue;
                             }
-                            _ => Server::builder(),
+                            // Nothing to fall back to, and unencrypted is not an option: wait for usable material.
+                            _ => {
+                                bad = material.take();
+                                continue;
+                            }
                         }
                     }
                 },
+                None if strict => {
+                    ::log::error!("TLS is configured but there is no usable certificate. Not serving gRPC (it never falls back to unencrypted) until one appears.");
+                    material = Some(tls_reload::wait_for_change(None, bad.clone()).await);
+                    continue;
+                }
                 None => {
                     warn!("No TLS keys available. Connections are not secure.");
                     Server::builder()

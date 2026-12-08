@@ -14,7 +14,7 @@ use std::{
 use diesel::{r2d2::{ConnectionManager, Pool}, PgConnection};
 use s3::{creds::Credentials, Bucket, Region};
 
-use crate::servers::{start_rocket_secure_on, tls_reload::TEST_ENV_LOCK};
+use crate::servers::{start_rocket_secure_on, start_tonic_server, tls_reload::TEST_ENV_LOCK};
 
 fn have_openssl() -> bool {
     Command::new("openssl").arg("version").stdout(Stdio::null()).status().map(|s| s.success()).unwrap_or(false)
@@ -140,6 +140,78 @@ async fn secure_listener_serves_renewed_certificate_without_restart() {
     server.abort();
     unsafe {
         for v in ["TLS_CERT_FILE", "TLS_KEY_FILE", "TLS_RELOAD_INTERVAL_SECS"] {
+            std::env::remove_var(v);
+        }
+    }
+    result.unwrap();
+}
+
+/// A server configured for TLS never serves unencrypted, however broken its certificate: with unusable certificate
+/// files it doesn't listen at all (rather than falling back to plaintext), starts TLS when a usable certificate
+/// appears, and keeps serving the last good one if the files later break.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tonic_never_falls_back_to_unencrypted_once_tls_is_configured() {
+    if !have_openssl() {
+        eprintln!("openssl not installed; skipping");
+        return;
+    }
+    let _guard = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    mint(dir.path(), "one", "cert-one");
+    let (live_crt, live_key) = (dir.path().join("tls.crt"), dir.path().join("tls.key"));
+    // TLS is configured (there's material), but unusable.
+    std::fs::write(&live_crt, "not a certificate").unwrap();
+    std::fs::write(&live_key, "not a key").unwrap();
+    // Safety: serialized by TEST_ENV_LOCK; nothing else reads these.
+    unsafe {
+        std::env::set_var("TLS_CERT_FILE", &live_crt);
+        std::env::set_var("TLS_KEY_FILE", &live_key);
+        std::env::set_var("TLS_RELOAD_INTERVAL_SECS", "1");
+        std::env::remove_var("TLS_CERT");
+        std::env::remove_var("TLS_KEY");
+        std::env::remove_var("CA_CERT");
+    }
+
+    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let pool = Pool::builder()
+        .min_idle(Some(0))
+        .build_unchecked(ConnectionManager::<PgConnection>::new("postgres://unreachable.invalid/none"));
+    let bucket = Bucket::new(
+        "unreachable",
+        Region::Custom { region: "none".into(), endpoint: "http://unreachable.invalid".into() },
+        Credentials::new(Some("a"), Some("b"), None, None, None).unwrap(),
+    )
+    .unwrap()
+    .with_path_style();
+    // Safety: as above (bind_address is read by the server at startup).
+    unsafe { std::env::set_var("RELLM_BIND_ADDRESS", "127.0.0.1") };
+    // tonic's TLS needs the process-wide rustls provider, which `main` installs before starting any server.
+    crate::init_crypto();
+    let secure = start_tonic_server(Arc::new(pool), Arc::new(*bucket), port).expect("start");
+    assert!(!secure, "no usable certificate at startup");
+
+    let result = tokio::task::spawn_blocking(move || {
+        // Unusable certificate: nothing is listening -- in particular, no plaintext listener.
+        std::thread::sleep(Duration::from_secs(4));
+        assert!(
+            std::net::TcpStream::connect(("127.0.0.1", port)).is_err(),
+            "the server must not listen unencrypted while its TLS certificate is unusable"
+        );
+
+        // A usable certificate appears: TLS starts, with no restart.
+        std::fs::copy(dir.path().join("one.crt"), &live_crt).unwrap();
+        std::fs::copy(dir.path().join("one.key"), &live_key).unwrap();
+        wait_until_serving(port, "cert-one");
+
+        // The files break again: the last good certificate keeps being served, still encrypted.
+        std::fs::write(&live_crt, "not a certificate").unwrap();
+        std::thread::sleep(Duration::from_secs(6));
+        assert!(served_subject(port).is_some_and(|s| s.contains("cert-one")), "TLS with the last good certificate");
+    })
+    .await;
+
+    unsafe {
+        for v in ["TLS_CERT_FILE", "TLS_KEY_FILE", "TLS_RELOAD_INTERVAL_SECS", "RELLM_BIND_ADDRESS"] {
             std::env::remove_var(v);
         }
     }

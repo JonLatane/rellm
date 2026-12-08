@@ -213,9 +213,11 @@ Supported flags:
 
     let mut rocket_handles: Vec<JoinHandle<()>> = vec![];
 
+    // Port 80 only redirects to HTTPS -- and never serves the app in the clear -- whenever the server is configured
+    // for TLS, even if that TLS isn't working at the moment (see `servers::tls_reload::configured`).
     let launch_http_as_redirect =
         // !cdn_grpc && external_cdn_config.is_none() && 
-        tls_configuration_successful;
+        tls_configuration_successful || servers::tls_reload::configured();
 
     log::info!(
         "Insecure HTTP port 80 server is in {} mode.",

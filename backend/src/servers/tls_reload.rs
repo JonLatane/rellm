@@ -57,6 +57,20 @@ fn read_files(cert_path: &str, key_path: &str) -> Option<TlsMaterial> {
     Some(TlsMaterial { cert, key })
 }
 
+/// Whether this server is *configured to be secure*: any TLS material has been provided -- a non-empty `TLS_CERT` or
+/// `TLS_KEY`, or a non-empty file at `TLS_CERT_FILE`/`TLS_KEY_FILE` (even one that turns out to be unusable).
+///
+/// A server for which this is true never serves unencrypted connections: with a certificate it can't use, it
+/// refuses connections rather than downgrading. (With *no* material at all -- a first deploy before any
+/// certificate exists -- the server runs unencrypted, as it always has, until one appears.)
+pub fn configured() -> bool {
+    let non_empty_file = |path: String| std::fs::metadata(path).map(|m| m.is_file() && m.len() > 0).unwrap_or(false);
+    env_var("TLS_CERT").is_some()
+        || env_var("TLS_KEY").is_some()
+        || env_var("TLS_CERT_FILE").is_some_and(non_empty_file)
+        || env_var("TLS_KEY_FILE").is_some_and(non_empty_file)
+}
+
 /// The TLS material to serve with right now: the mounted files if configured and readable, else the
 /// `TLS_CERT`/`TLS_KEY` env vars, else `None` (the server runs without TLS).
 pub fn current() -> Option<TlsMaterial> {
@@ -220,6 +234,29 @@ mod tests {
         std::fs::write(&key_path, KEY).unwrap();
         let first = tokio::time::timeout(Duration::from_secs(5), watcher).await.unwrap().unwrap();
         assert_eq!(first.cert, CERT_A);
+        clear_env();
+    }
+
+    #[test]
+    fn configured_means_any_tls_material_was_provided() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        clear_env();
+        assert!(!configured(), "nothing provided: a first deploy, still allowed to run unencrypted");
+
+        let dir = tempfile::tempdir().unwrap();
+        let (cert_path, key_path) = (dir.path().join("tls.crt"), dir.path().join("tls.key"));
+        set_env("TLS_CERT_FILE", &cert_path);
+        set_env("TLS_KEY_FILE", &key_path);
+        assert!(!configured(), "Secret mounted but not populated yet");
+        std::fs::write(&cert_path, "").unwrap();
+        assert!(!configured(), "empty files don't count");
+
+        std::fs::write(&cert_path, "garbage").unwrap();
+        assert!(configured(), "any content counts, even unusable: it must not downgrade");
+        clear_env();
+
+        set_env("TLS_KEY", "anything");
+        assert!(configured(), "env vars count too, even half a pair");
         clear_env();
     }
 

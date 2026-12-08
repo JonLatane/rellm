@@ -57,6 +57,8 @@ cert-manager renews each certificate about 30 days before it expires, by proving
 
 Servers load the certificate from the mounted Secret (`TLS_CERT_FILE`/`TLS_KEY_FILE` in the server manifests) and **reload it on their own** within a couple of minutes of cert-manager renewing it -- no restart. (The older `TLS_CERT`/`TLS_KEY` env vars, which are only read when a pod starts, remain as a fallback.) `TLS_RELOAD_INTERVAL_SECS` (default 30) sets how often the files are checked.
 
+**Never downgrades.** Once any TLS material is present (a non-empty `TLS_CERT`/`TLS_KEY`, or non-empty certificate/key files), the server never serves unencrypted connections again: if a certificate can't be used (garbage in the Secret, a mismatched key) it keeps serving the last good one, or -- if it never had one -- doesn't listen on gRPC at all until a usable one appears, and port 80 only redirects to HTTPS. Only a server that was started with *no* TLS material whatsoever (a first deploy, before any certificate exists) runs unencrypted, until the first certificate shows up. Port 8000, the internal plain-HTTP listener behind your ingress/CDN, is unaffected.
+
 ### When renewal fails
 ```bash
 rellm deploy check_certmanager_credential -n my-site   # is the stored token accepted? what do the certs say?
