@@ -147,16 +147,16 @@ pub async fn shutdown_requested() {
     }
 }
 
-/// A flag that turns true once the process is asked to stop (ctrl-c / SIGTERM). Supervisors that re-launch a listener
-/// check it first, so a certificate change landing during shutdown doesn't start a replacement nobody will stop.
-pub fn watch_for_shutdown() -> std::sync::Arc<std::sync::atomic::AtomicBool> {
-    let stopping = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let flag = stopping.clone();
+/// Turns true once the process is asked to stop (ctrl-c / SIGTERM). A supervisor that re-launches a listener checks it
+/// first, and also connects it to each replacement's shutdown handle (`Receiver::wait_for` resolves at once if it's
+/// already true), so a stop that races a re-launch can't leave a listener nobody will ever stop.
+pub fn watch_for_shutdown() -> tokio::sync::watch::Receiver<bool> {
+    let (stopping, observer) = tokio::sync::watch::channel(false);
     tokio::spawn(async move {
         shutdown_requested().await;
-        flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        stopping.send_replace(true);
     });
-    stopping
+    observer
 }
 
 /// The TLS material to serve with right now: the mounted files if configured and readable, else the

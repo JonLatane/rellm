@@ -104,8 +104,18 @@ pub fn start_rocket_secure_on(
                 }
             });
 
+            // ...and when the process is asked to stop -- including a stop that raced this (re)launch.
+            let stop = rocket::tokio::spawn({
+                let (mut stopping, shutdown) = (stopping.clone(), rocket.shutdown());
+                async move {
+                    let _ = stopping.wait_for(|stopped| *stopped).await;
+                    shutdown.notify();
+                }
+            });
+
             let launched = rocket.launch().await;
             reload.abort();
+            stop.abort();
             if let Err(e) = launched {
                 warn!("Unable to start secure Rocket server on port {}", port);
                 report_error(e);
@@ -121,7 +131,7 @@ pub fn start_rocket_secure_on(
             let new_material = next.lock().unwrap().take();
             match new_material {
                 // The process is stopping (the certificate change landed during the same drain): don't relaunch.
-                Some(_) if stopping.load(std::sync::atomic::Ordering::SeqCst) => return,
+                Some(_) if *stopping.borrow() => return,
                 // Shut down because the certificate changed: launch again with it.
                 Some(new_material) => {
                     last_good = Some(std::mem::replace(&mut material, new_material));
@@ -215,7 +225,15 @@ pub fn start_rocket_http_port(
                     shutdown.notify();
                 })
             });
+            let stop = rocket::tokio::spawn({
+                let (mut stopping, shutdown) = (stopping.clone(), rocket.shutdown());
+                async move {
+                    let _ = stopping.wait_for(|stopped| *stopped).await;
+                    shutdown.notify();
+                }
+            });
             let launched = rocket.launch().await;
+            stop.abort();
             if let Some(watcher) = watcher {
                 watcher.abort();
             }
@@ -224,7 +242,7 @@ pub fn start_rocket_http_port(
                 report_error(e);
                 return;
             }
-            if switch.load(std::sync::atomic::Ordering::SeqCst) && !stopping.load(std::sync::atomic::Ordering::SeqCst) {
+            if switch.load(std::sync::atomic::Ordering::SeqCst) && !*stopping.borrow() {
                 info!("TLS is now configured; port {} switches to redirecting to HTTPS.", port);
                 as_redirect = true;
                 continue;
