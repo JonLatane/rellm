@@ -28,6 +28,14 @@ indirect enum RichBlock: Equatable, Sendable {
     }
 }
 
+/// The most a table may lay out: a post's text is small, but a table pads every row to its widest, so a few thousand
+/// characters of `|` could otherwise ask for millions of cells. Parsers keep within this; the rest is cut (HTML) or left
+/// as plain text (Markdown).
+enum RichTableLimits {
+    static let maxColumns = 20
+    static let maxRows = 200
+}
+
 /// One cell of a `RichBlock.table`.
 struct RichTableCell: Equatable, Sendable {
     enum Alignment: Equatable, Sendable { case leading, center, trailing }

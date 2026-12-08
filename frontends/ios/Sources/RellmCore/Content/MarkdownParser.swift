@@ -192,7 +192,8 @@ struct MarkdownParser: Sendable {
     private func pipeTable(_ lines: [String], from start: Int) -> (RichBlock, Int)? {
         guard start + 1 < lines.count, Self.indentWidth(lines[start]) <= 3, lines[start].contains("|") else { return nil }
         let header = Self.splitRow(lines[start])
-        guard let alignments = Self.delimiterRow(lines[start + 1]), alignments.count == header.count, !header.isEmpty else { return nil }
+        guard let alignments = Self.delimiterRow(lines[start + 1]), alignments.count == header.count, !header.isEmpty,
+              header.count <= RichTableLimits.maxColumns else { return nil }
         var rows: [[RichTableCell]] = [
             header.enumerated().map { RichTableCell(content: inlines($1), isHeader: true, alignment: alignments[$0]) }
         ]
@@ -200,6 +201,8 @@ struct MarkdownParser: Sendable {
         while index < lines.count {
             let line = lines[index]
             if line.trimmingCharacters(in: .whitespaces).isEmpty || Self.startsBlock(line) { break }
+            // Rows past the cap stay as the plain text they were written as.
+            if rows.count >= RichTableLimits.maxRows { break }
             var cells = Self.splitRow(line)
             if cells.count > header.count { cells = Array(cells.prefix(header.count)) }
             while cells.count < header.count { cells.append("") }

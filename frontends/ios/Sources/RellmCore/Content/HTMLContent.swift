@@ -374,7 +374,10 @@ struct HTMLContentParser: Sendable {
             var rows: [[RichTableCell]] = []
             var row: [RichTableCell]?
             func endRow() {
-                if let finished = row, !finished.isEmpty { rows.append(finished) }
+                // Rows past the cap are dropped, and cells past the column cap: a grid is as wide as its widest row.
+                if let finished = row, !finished.isEmpty, rows.count < RichTableLimits.maxRows {
+                    rows.append(Array(finished.prefix(RichTableLimits.maxColumns)))
+                }
                 row = nil
             }
             while let token = reader.next() {
@@ -420,7 +423,9 @@ struct HTMLContentParser: Sendable {
                     default: alignment = .leading
                     }
                     if row == nil { row = [] }
-                    row?.append(RichTableCell(content: Self.flatten(cell.finish()), isHeader: name == "th", alignment: alignment))
+                    if (row?.count ?? 0) < RichTableLimits.maxColumns {
+                        row?.append(RichTableCell(content: Self.flatten(cell.finish()), isHeader: name == "th", alignment: alignment))
+                    }
                 default:
                     continue  // thead, tbody, caption, colgroup... and stray text between cells
                 }

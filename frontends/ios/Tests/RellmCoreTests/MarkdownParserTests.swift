@@ -168,6 +168,21 @@ final class MarkdownParserTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(started), 10)
     }
 
+    func testSparseTablesStayWithinTheCellBudget() {
+        // A header far wider than the cap is not a table at all.
+        let wide = "|" + String(repeating: "a|", count: 5000) + "\n|" + String(repeating: "-|", count: 5000) + "\n|x|"
+        for block in parse(wide) { if case .table = block { XCTFail("an oversized pipe table must not render as a table") } }
+        // Rows past the cap are left out of the grid, and the grid is never wider than the cap.
+        let rows = (0..<1000).map { "|\($0)|" }.joined(separator: "\n")
+        guard case .table(let grid)? = parse("|h|\n|-|\n" + rows).first else { return XCTFail("expected a table") }
+        XCTAssertLessThanOrEqual(grid.count, RichTableLimits.maxRows)
+        // HTML: many cells in one row and many rows are both cut.
+        let html = "<table>" + (0..<1000).map { _ in "<tr>" + String(repeating: "<td>c", count: 1000) }.joined() + "</table>"
+        guard case .table(let cut)? = parse(html).first else { return XCTFail("expected a table") }
+        XCTAssertLessThanOrEqual(cut.count, RichTableLimits.maxRows)
+        XCTAssertLessThanOrEqual(cut.map(\.count).max() ?? 0, RichTableLimits.maxColumns)
+    }
+
     func testHTMLTableRenders() {
         let html = """
             Intro
