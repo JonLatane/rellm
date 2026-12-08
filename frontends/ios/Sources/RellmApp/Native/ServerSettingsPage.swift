@@ -1036,7 +1036,10 @@ private struct MarketSettingsForm: View {
             Section {
                 Toggle("Open the Market", isOn: $enabled)
             } footer: {
-                Text(model.current.marketSettings.stripeConfigured ? "Stripe is set up: the Market can take payments." : "Stripe isn't set up yet, so the Market can't take payments.")
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(model.current.marketSettings.stripeConfigured ? "Stripe is set up: the web Market can take payments." : "Stripe isn't set up yet, so the web Market can't take payments.")
+                    Text(model.current.marketSettings.appleConfigured ? "The App Store is set up: the iOS app can sell products that have an App Store product ID. Their prices are 18% above the web price." : "The App Store isn't set up yet, so the iOS app can't sell anything.")
+                }
             }
             SettingsSaveSection(model: model, dirty: enabled != saved) {
                 let enabled = enabled
@@ -1045,6 +1048,12 @@ private struct MarketSettingsForm: View {
             ProviderSection<Rellm_StripeConfig>(model: model, title: "Stripe", enabled: \.stripeEnabled, texts: [
                 ("Secret key", \.stripeSecretKey, true), ("Publishable key", \.stripePublishableKey, false), ("Webhook signing secret", \.stripeWebhookSigningSecret, true),
             ], extra: [], read: { $0.stripeConfig }, write: { $0.stripeConfig = $1 })
+            // No secrets: the server checks purchases against Apple's own root certificate. In App Store Connect, point the
+            // production and sandbox Server Notifications URLs at https://<this server>/webhooks/apple.
+            ProviderSection<Rellm_AppleConfig>(model: model, title: "App Store", enabled: \.appleEnabled, texts: [
+                ("Bundle ID of the iOS app", \.appleBundleID, false),
+            ], extra: [("Accept sandbox (TestFlight) purchases", \.appleAllowSandbox)],
+            read: { $0.marketSettings.appleConfig }, write: { $0.marketSettings.appleConfig = $1 })
         }
         .navigationTitle("Market")
         .navigationBarTitleDisplayMode(.inline)

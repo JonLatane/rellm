@@ -34,6 +34,10 @@ final class NativeSession: ObservableObject {
     @Published private(set) var starred = StarredPosts()
     /// The reader's messages and tag approvals (the badge on the bar; the Messages page).
     let inbox: InboxModel
+    /// Buying through the App Store, and giving what was bought to its server.
+    private(set) lazy var purchases = AppStorePurchases(session: self, defaults: defaults)
+    /// Bumped when a purchase completes outside the Market page (a renewal, an Ask to Buy approval), so it loads again.
+    @Published private(set) var marketRevision = 0
     private let defaults: UserDefaults
     private var viewers: [String: Viewer] = [:]
     private static let starredKey = "rellm.starred.v1"
@@ -64,6 +68,8 @@ final class NativeSession: ObservableObject {
         storageProblem = await accounts.storageProblem
         isLoaded = true
         inbox.startPolling()
+        // Transactions that finished while the app was closed (or outside a purchase) are handed to their servers.
+        purchases.start()
         // What the server recommended before the accounts finished loading is taken up now.
         if let pending = pendingFederation {
             pendingFederation = nil
@@ -151,6 +157,11 @@ final class NativeSession: ObservableObject {
             pruneMediaTokens(for: latest)  // a signed-out account's token stops being sent *now*
             Task { [weak self] in await self?.refreshMediaAuthorization() }
         }
+    }
+
+    /// A purchase was completed or changed: the Market page and the Accounts panel's subscriptions load again.
+    func marketChanged() {
+        marketRevision += 1
     }
 
     var mainHost: String { endpoint.host }

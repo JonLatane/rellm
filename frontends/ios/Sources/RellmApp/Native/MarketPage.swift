@@ -15,7 +15,8 @@ struct WebLink: Identifiable {
 }
 
 /// A server's Market: its products (storage, AI access, access, a subdomain, hosting), and the reader's own
-/// subscriptions. Buying opens the server's web checkout.
+/// subscriptions. Buying goes through the App Store (StoreKit): the server prepares each purchase and the app gives it
+/// the signed transaction afterwards (`AppStorePurchases`).
 @MainActor
 final class MarketModel: ObservableObject {
     @Published private(set) var products: [MarketProductItem] = []
@@ -58,21 +59,26 @@ final class MarketModel: ObservableObject {
     var unavailableReason: String? {
         guard let status else { return nil }
         if !status.enabled { return "This server's Market is closed." }
-        if !status.stripeConfigured { return "This server isn't set up to take payments yet." }
+        if !status.appleConfigured { return "This server doesn't sell through the App Store yet." }
         return nil
     }
 
     /// Whether the cards on screen are the current server's and loaded.
     private var catalogReady: Bool { catalogHost == host && !isLoading }
 
-    /// Whether `product` can be bought: its catalog is the shown server's and loaded, and the server takes orders. Without
-    /// payments set up, a canceled-but-paid-for subscription can still be resumed -- that needs no checkout.
+    /// Whether `product` can be bought: its catalog is the shown server's and loaded, and either the server sells it through
+    /// the App Store or a canceled-but-paid-for subscription to it can be resumed (that needs no new purchase).
     func canBuy(_ product: MarketProductItem) -> Bool {
         // Not before the subscriptions are known: buying a product whose canceled subscription is waiting restores that
         // one at *its* terms, and the reader must be shown them first.
         guard catalogReady, subscriptionsLoaded, status?.enabled ?? true else { return false }
-        if status?.stripeConfigured ?? true { return true }
-        return resumable(product) != nil
+        if resumable(product) != nil { return true }
+        return product.soldInApp && (status?.appleConfigured ?? true)
+    }
+
+    /// The App Store subscription to `product` the reader already has, if any: it is managed in the App Store.
+    func appleSubscription(_ product: MarketProductItem) -> SubscriptionItem? {
+        subscriptions.appleSubscription(forProduct: product.id)
     }
 
     /// The canceled-but-still-paid subscription to `product`, if any: buying it again restores that subscription, with
@@ -121,57 +127,84 @@ final class MarketModel: ObservableObject {
         await session.reload()
     }
 
-    /// Starts a purchase: the checkout page to open, or `nil` (with `message` saying why, or that a subscription resumed).
-    /// `confirmed` is the restore the reader approved the terms of, if this purchase is one.
-    func buy(_ product: MarketProductItem, confirmed: ResumeRequest? = nil) async -> URL? {
+    /// Buys `product` with the App Store, or -- when `confirmed` is a canceled subscription the reader approved the terms of --
+    /// resumes that subscription. `message` says how it went.
+    func buy(_ product: MarketProductItem, confirmed: ResumeRequest? = nil) async {
         // Only from the catalog of the server shown, once it has loaded: ids are per server.
         let buyingHost = host
-        guard canBuy(product), catalogHost == buyingHost, let buyer = account else { return nil }
+        guard canBuy(product), catalogHost == buyingHost, let buyer = account else { return }
         // What was approved was one account's subscription: another account (the first one signed out meanwhile) isn't it.
         if let confirmed, confirmed.accountId != buyer.id {
             // Refresh first (it clears the message), then say why nothing was bought.
             await reload()
             message = "The account changed. Review the subscription and try again."
-            return nil
+            return
         }
         // The RPC acts as exactly this account, never another one that happens to be active by then.
-        guard let data = session.dataSource(host: buyingHost, account: buyer.id) else { return nil }
+        guard let data = session.dataSource(host: buyingHost, account: buyer.id) else { return }
         buyingId = product.id
         defer { buyingId = nil }
         do {
-            // The server restores a canceled subscription *instead of* checking out, at that subscription's terms. Look
+            // The server restores a canceled subscription *instead of* a new purchase, at that subscription's terms. Look
             // again right before asking: what restores must be what the reader approved (nothing, for a new purchase).
             let fresh = try await data.mySubscriptions()
             // The reader may have switched server or account while that was in flight: nothing below is theirs to see then.
-            guard await stillBuying(on: buyingHost, as: buyer.id) else { return nil }
+            guard await stillBuying(on: buyingHost, as: buyer.id) else { return }
             let current = fresh.resumable(forProduct: product.id)
             if current != confirmed?.subscription {
                 subscriptions = fresh.filter { $0.state != .canceled }
                 message = current == nil
                     ? "Your subscription changed. Try again."
                     : "You have a canceled subscription to this. Review its terms and resume it."
-                return nil
+                return
             }
-            let outcome = try await data.startPurchase(productId: product.id)
-            switch outcome {
-            case .checkout(let url):
-                // A checkout page for a selection the reader has left isn't opened over the new one.
-                return await stillBuying(on: buyingHost, as: buyer.id) ? url : nil
-            case .resumed:
-                // Refresh first (it clears the message), then say so.
+            if confirmed != nil {
+                // Resuming an earlier (web-billed) subscription takes no payment: the server just turns billing back on.
+                guard case .resumed = try await data.startPurchase(productId: product.id) else {
+                    message = "Couldn't resume the subscription. Try again later."
+                    return
+                }
                 await reload()
                 message = "Your subscription is active again."
-                return nil
-            case .invalid:
-                message = "The server didn't send a checkout page. Try again later."
-                return nil
+                return
+            }
+            guard product.soldInApp else {
+                message = "That isn't sold in the app."
+                return
+            }
+            // The App Store would charge the reader again for a product they already hold; send them to manage it instead.
+            if fresh.appleSubscription(forProduct: product.id) != nil {
+                subscriptions = fresh.filter { $0.state != .canceled }
+                message = "You already have this through the App Store. Manage it in your App Store subscription settings."
+                return
+            }
+            guard case .apple(let purchase) = try await data.startPurchase(productId: product.id, provider: .apple) else {
+                message = "The server couldn't start an App Store purchase. Try again later."
+                return
+            }
+            // The App Store's own sheet shows the price and takes the payment; nothing is charged before the reader confirms it.
+            guard await stillBuying(on: buyingHost, as: buyer.id) else { return }
+            let outcome = await session.purchases.buy(purchase, host: buyingHost, accountId: buyer.id)
+            // Refresh first (it clears the message), then say how it went.
+            switch outcome {
+            case .purchased:
+                await reload()
+                message = "Thank you! Your purchase is active."
+            case .paidServerPending:
+                message = "Your purchase went through with the App Store. It will show up here as soon as the server can be reached."
+            case .cancelled:
+                break
+            case .pending:
+                message = "Your purchase is waiting for approval. It will show up here once it is approved."
+            case .productUnavailable:
+                message = "The App Store doesn't offer this product yet. Try again later."
+            case .failed:
+                message = "The purchase didn't go through. Nothing was charged."
             }
         } catch let error as RPCError {
             message = Self.message(for: error)
-            return nil
         } catch {
             message = "Couldn't start the purchase. Check your connection and try again."
-            return nil
         }
     }
 
@@ -187,7 +220,10 @@ final class MarketModel: ObservableObject {
     private static func message(for error: RPCError) -> String {
         switch error.message {
         case "sold_out", "product_sold_out": return "That one is sold out."
-        case "payments_not_configured", "stripe_not_configured": return "This server isn't set up to take payments yet."
+        case "payments_not_configured", "stripe_not_configured", "apple_not_configured":
+            return "This server isn't set up to take payments yet."
+        case "product_not_sold_in_app_store": return "That isn't sold in the app."
+        case "manage_in_app_store": return "That subscription is managed in your App Store subscription settings."
         case "market_disabled": return "This server's Market is closed."
         default: return "Couldn't start the purchase."
         }
@@ -221,10 +257,6 @@ private struct MarketContent: View {
     @State private var checkout: WebLink?
     /// A subscription the reader asked to restore, awaiting their confirmation of its terms.
     @State private var resuming: ResumeRequest?
-    /// Whether this page is on screen: a checkout that finishes starting after the reader has left isn't opened over
-    /// whatever they went to.
-    @State private var isShown = false
-    @Environment(\.tabIsSelected) private var tabIsSelected
     @Environment(\.barInset) private var barInset
     @Environment(\.appTheme) private var theme
 
@@ -254,7 +286,7 @@ private struct MarketContent: View {
         .contentMargins(.bottom, barInset, for: .scrollContent)
         .contentMargins(.bottom, barInset, for: .scrollIndicators)
         .refreshable { await model.reload() }
-        .onChange(of: tabIsSelected, initial: true) { _, selected in isShown = selected }
+        .onChange(of: session.marketRevision) { _, _ in Task { await model.reload() } }
         .task { await model.reload() }
         .onChange(of: session.book.feedContext) { _, _ in Task { await model.reload() } }
         .onChange(of: model.host) { _, _ in Task { await model.reload() } }
@@ -264,9 +296,7 @@ private struct MarketContent: View {
             titleVisibility: .visible, presenting: resuming
         ) { request in
             Button("Resume · \(request.subscription.price)") {
-                Task {
-                    if let url = await model.buy(request.product, confirmed: request), isShown { checkout = WebLink(url: url) }
-                }
+                Task { await model.buy(request.product, confirmed: request) }
             }
             Button("Cancel", role: .cancel) {}
         } message: { request in
@@ -297,7 +327,7 @@ private struct MarketContent: View {
             ForEach(model.products) { product in
                 ProductCard(
                     product: product, signedIn: model.account != nil, canBuy: model.canBuy(product), buying: model.buyingId == product.id,
-                    resumable: model.resumable(product),
+                    resumable: model.resumable(product), appleSubscription: model.appleSubscription(product),
                     buy: {
                         // Restoring a canceled subscription restarts billing at *its* terms: say what they are first.
                         if let subscription = model.resumable(product) {
@@ -305,9 +335,7 @@ private struct MarketContent: View {
                             resuming = ResumeRequest(product: product, subscription: subscription, accountId: account.id)
                             return
                         }
-                        Task {
-                            if let url = await model.buy(product), isShown { checkout = WebLink(url: url) }
-                        }
+                        Task { await model.buy(product) }
                     },
                     signIn: { withAnimation(.smooth) { session.accountsOpen = true } },
                     openOnWeb: { if let url = ServerEndpoint(model.host)?.url(path: "/market") { checkout = WebLink(url: url) } })
@@ -341,6 +369,8 @@ struct ProductCard: View {
     let buying: Bool
     /// The canceled subscription this card's Buy would restore instead of starting a purchase.
     var resumable: SubscriptionItem?
+    /// The reader's running App Store subscription to this product, if any: managed in the App Store.
+    var appleSubscription: SubscriptionItem?
     let buy: () -> Void
     let signIn: () -> Void
     let openOnWeb: () -> Void
@@ -384,8 +414,12 @@ struct ProductCard: View {
             Text("Sold out").font(.subheadline).foregroundStyle(.secondary)
         } else if product.needsWebForm {
             Button("Set up on the web", action: openOnWeb).buttonStyle(.bordered)
+        } else if appleSubscription != nil {
+            Link("Manage in App Store", destination: SubscriptionItem.appStoreManagementURL).buttonStyle(.bordered)
         } else if !signedIn {
             Button("Sign in to buy", action: signIn).buttonStyle(.bordered)
+        } else if !product.soldInApp && resumable == nil {
+            Text("Not sold in the app").font(.subheadline).foregroundStyle(.secondary)
         } else {
             Button(action: buy) {
                 if buying { ProgressView() } else { Text(resumable == nil ? "Buy" : "Resume") }
@@ -408,6 +442,10 @@ struct SubscriptionRow: View {
                 Text(detail).font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
+            if item.billedByApple {
+                // Billed and cancelled by the App Store, never by the server.
+                Link("Manage", destination: SubscriptionItem.appStoreManagementURL).font(.caption.weight(.semibold))
+            }
         }
         .padding(12)
         .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))

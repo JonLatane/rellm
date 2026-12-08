@@ -301,7 +301,121 @@ final class MarketAndAccountDetailsTests: XCTestCase {
             return configuration
         }
         let status = await data.marketStatus()
-        XCTAssertEqual(status, RellmDataSource.MarketStatus(enabled: true, stripeConfigured: false))
+        XCTAssertEqual(status, RellmDataSource.MarketStatus(enabled: true, stripeConfigured: false, appleConfigured: false))
+        fake.on("GetServerConfiguration") { _ in
+            var configuration = Rellm_ServerConfiguration()
+            configuration.marketSettings.enabled = true
+            configuration.marketSettings.appleConfigured = true
+            return configuration
+        }
+        let apple = await data.marketStatus()
+        XCTAssertEqual(apple, RellmDataSource.MarketStatus(enabled: true, stripeConfigured: false, appleConfigured: true))
+    }
+
+    func testAnAppleProductShowsTheAppStorePriceAndHostingIsNeverSoldInTheApp() async throws {
+        let (fake, data, _) = harness()
+        fake.on("GetMarketProducts") { _ in
+            var storage = Self.product("s", .mediaStorage, amount: 500)
+            storage.appleProductID = "org.example.storage5"
+            storage.appleAmount = 590
+            var plain = Self.product("p", .mediaStorage, amount: 500)
+            plain.appleAmount = 590  // no App Store product: not sold in the app
+            var hosting = Self.product("h", .rellmHosting, amount: 2000, period: .annual)
+            hosting.appleProductID = "org.example.hosting"
+            hosting.appleAmount = 2360
+            var response = Rellm_GetMarketProductsResponse()
+            response.marketProducts = [storage, plain, hosting]
+            return response
+        }
+        let products = try await data.products()
+        XCTAssertTrue(products[0].soldInApp)
+        XCTAssertEqual(products[0].price, "$5.90 / month", "the App Store price is 18% above the web price")
+        XCTAssertFalse(products[1].soldInApp)
+        XCTAssertEqual(products[1].price, "$5.00 / month")
+        XCTAssertFalse(products[2].soldInApp, "hosting needs web-collected details")
+        XCTAssertEqual(products[2].price, "$20.00 / year")
+    }
+
+    func testAnApplePurchaseIsPreparedByTheServerAndCarriesItsToken() async throws {
+        let (fake, data, _) = harness()
+        let token = "6F9619FF-8B86-D011-B42D-00C04FC964FF"
+        fake.on("MakeMarketPurchase") { call in
+            var request = Rellm_MakeMarketPurchaseRequest()
+            try? request.merge(serializedBytes: call.body)
+            XCTAssertEqual(request.paymentProvider, .apple)
+            var response = Rellm_MakeMarketPurchaseResponse()
+            response.applePurchase.appleProductID = "org.example.storage5"
+            response.applePurchase.appAccountToken = token
+            return response
+        }
+        let outcome = try await data.startPurchase(productId: "s", provider: .apple)
+        guard case .apple(let purchase) = outcome else { return XCTFail("expected an App Store purchase, got \(outcome)") }
+        XCTAssertEqual(purchase.appleProductId, "org.example.storage5")
+        XCTAssertEqual(purchase.token, token.lowercased(), "tokens are kept lower-case, as the server stores them")
+        XCTAssertEqual(purchase.accountToken, UUID(uuidString: token))
+        // A purchase without a usable token or product can't be bought.
+        for (product, bad) in [("org.example.storage5", "not-a-uuid"), ("", token)] {
+            fake.on("MakeMarketPurchase") { _ in
+                var response = Rellm_MakeMarketPurchaseResponse()
+                response.applePurchase.appleProductID = product
+                response.applePurchase.appAccountToken = bad
+                return response
+            }
+            let refused = try await data.startPurchase(productId: "s", provider: .apple)
+            XCTAssertEqual(refused, .invalid)
+        }
+    }
+
+    func testRedeemingATransactionSendsTheJWSAndReturnsTheSubscription() async throws {
+        let (fake, data, _) = harness()
+        fake.on("RedeemAppleTransaction") { call in
+            var request = Rellm_RedeemAppleTransactionRequest()
+            try? request.merge(serializedBytes: call.body)
+            XCTAssertEqual(request.signedTransaction, "header.payload.signature")
+            var subscription = Rellm_MarketSubscription()
+            subscription.id = "sub"
+            subscription.state = .subscriptionActive
+            subscription.billedBy = .apple
+            subscription.amount = 590
+            subscription.currency = 840
+            subscription.period = .monthly
+            return subscription
+        }
+        let subscription = try await data.redeemAppleTransaction(signedTransaction: "header.payload.signature")
+        XCTAssertEqual(subscription.id, "sub")
+        XCTAssertTrue(subscription.billedByApple)
+        XCTAssertEqual(subscription.state, .active)
+    }
+
+    private struct OfflineError: Error {}
+
+    func testRefusalsOfATransactionSayWhetherToTryAnotherServerGiveUpOrRetry() {
+        XCTAssertEqual(AppleRedemptionFailure(RPCError(code: 5, message: "apple_purchase_unknown")), .notForThisServer)
+        XCTAssertEqual(AppleRedemptionFailure(RPCError(code: 7, message: "apple_transaction_not_yours")), .notForThisServer)
+        XCTAssertEqual(AppleRedemptionFailure(RPCError(code: 9, message: "apple_not_configured")), .notForThisServer)
+        XCTAssertEqual(AppleRedemptionFailure(RPCError(code: 3, message: "apple_transaction_expired")), .rejected)
+        XCTAssertEqual(AppleRedemptionFailure(RPCError(code: 3, message: "apple_sandbox_not_accepted")), .rejected)
+        XCTAssertEqual(AppleRedemptionFailure(RPCError(code: 16, message: "invalid_auth_token")), .retryLater)
+        XCTAssertEqual(AppleRedemptionFailure(OfflineError()), .retryLater)
+    }
+
+    func testTheLedgerRemembersWhereAPurchaseStartedUntilItIsRedeemedOrOld() {
+        var ledger = ApplePurchaseLedger()
+        let now = Date()
+        ledger.record(token: "ABC-DEF", host: "rellm.org", accountId: "a1", now: now)
+        XCTAssertEqual(ledger.entry(forToken: "abc-def")?.host, "rellm.org", "tokens match without regard to case")
+        let accounts = [(host: "other.example", accountId: "a2"), (host: "rellm.org", accountId: "a1")]
+        XCTAssertEqual(ledger.candidates(forToken: "abc-def", accounts: accounts).map(\.accountId), ["a1"], "a known purchase goes to its own server only")
+        XCTAssertEqual(ledger.candidates(forToken: "unknown", accounts: accounts).map(\.accountId), ["a2", "a1"], "an unknown one is offered to each account")
+        ledger.remove(token: "ABC-DEF")
+        XCTAssertNil(ledger.entry(forToken: "abc-def"))
+        ledger.record(token: "old", host: "rellm.org", accountId: "a1", now: now.addingTimeInterval(-ApplePurchaseLedger.lifetime - 1))
+        ledger.record(token: "new", host: "rellm.org", accountId: "a1", now: now)
+        XCTAssertNil(ledger.entry(forToken: "old"), "stale entries are pruned")
+        XCTAssertNotNil(ledger.entry(forToken: "new"))
+        // It survives a relaunch.
+        let decoded = try? JSONDecoder().decode(ApplePurchaseLedger.self, from: JSONEncoder().encode(ledger))
+        XCTAssertEqual(decoded, ledger)
     }
 
     func testACallScopedToAnAccountUsesThatAccountsToken() async throws {

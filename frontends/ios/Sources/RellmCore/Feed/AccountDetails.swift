@@ -87,10 +87,20 @@ struct MarketProductItem: Identifiable, Equatable, Sendable {
     var sold: Int
     var soldOut: Bool { available.map { sold >= $0 } ?? false }
     var delisted: Bool
+    /// The App Store product that sells this one, set by the server's admin; `nil` if it isn't sold in the app.
+    var appleProductId: String? = nil
+    /// What the App Store listing should cost: the regular price plus 18% (Apple keeps 15%), worked out by the server.
+    var appleAmount: UInt32 = 0
     /// Hosting needs details (a domain, sizes, a contact) the app doesn't collect: it is bought on the web.
     var needsWebForm: Bool { kind == .hosting }
 
-    var price: String { Money.format(amount: amount, currency: currency) + period.suffix }
+    /// Bought in the app, through the App Store. (Hosting is set up on the web, whatever the admin entered.)
+    var soldInApp: Bool { appleProductId != nil && appleAmount > 0 && !needsWebForm }
+
+    /// What it costs where it is bought: in the app, the App Store price (18% above the web price); elsewhere the regular one.
+    var price: String {
+        Money.format(amount: soldInApp ? appleAmount : amount, currency: currency) + period.suffix
+    }
 }
 
 /// The reader's own subscription to a product.
@@ -105,6 +115,11 @@ struct SubscriptionItem: Identifiable, Equatable, Sendable {
     var state: State
     var price: String
     var renewsAt: Date?
+    /// Billed and cancelled by the App Store, not by the server: it is managed in the App Store's subscription settings.
+    var billedByApple = false
+
+    /// Where a person ends or changes an App Store subscription.
+    static let appStoreManagementURL = URL(string: "https://apps.apple.com/account/subscriptions")!
 
     var stateText: String {
         switch state {
@@ -116,11 +131,17 @@ struct SubscriptionItem: Identifiable, Equatable, Sendable {
 }
 
 extension Sequence where Element == SubscriptionItem {
+    /// The App Store subscription to `productId` that is still running (active, or canceled but paid up): it is managed in the
+    /// App Store's subscription settings, and buying it again from the app isn't offered.
+    func appleSubscription(forProduct productId: String) -> SubscriptionItem? {
+        first { $0.productId == productId && $0.billedByApple && $0.state != .canceled }
+    }
+
     /// The subscription buying `productId` again would restore: canceled but paid up, still running. Mirrors the server
     /// (`get_resumable_market_subscription`): of several, the one that runs longest. Whether one is still running is the
     /// server's call (`state`), not this device's clock's.
     func resumable(forProduct productId: String) -> SubscriptionItem? {
-        filter { $0.productId == productId && $0.state == .endsAtRenewal }
+        filter { $0.productId == productId && $0.state == .endsAtRenewal && !$0.billedByApple }
             .max { ($0.renewsAt ?? .distantPast) < ($1.renewsAt ?? .distantPast) }
     }
 }
@@ -214,7 +235,8 @@ enum MarketAdapter {
         return MarketProductItem(
             id: product.id, kind: kind, title: text.title, summary: text.summary, amount: product.amount, currency: product.currency,
             period: period(product.period), available: product.availableCount == 0 ? nil : Int(product.availableCount),
-            sold: Int(product.soldCount), delisted: product.hasDelistedAt)
+            sold: Int(product.soldCount), delisted: product.hasDelistedAt,
+            appleProductId: product.appleProductID.isEmpty ? nil : product.appleProductID, appleAmount: product.appleAmount)
     }
 
     static func subscription(_ subscription: Rellm_MarketSubscription) -> SubscriptionItem {
@@ -228,6 +250,6 @@ enum MarketAdapter {
         let price = Money.format(amount: subscription.amount, currency: subscription.currency) + period(subscription.period).suffix
         return SubscriptionItem(
             id: subscription.id, productId: item.id, kind: kind(subscription.type), title: item.title, summary: item.summary, state: state, price: price,
-            renewsAt: subscription.hasRenewsAt ? subscription.renewsAt.date : nil)
+            renewsAt: subscription.hasRenewsAt ? subscription.renewsAt.date : nil, billedByApple: subscription.billedBy == .apple)
     }
 }

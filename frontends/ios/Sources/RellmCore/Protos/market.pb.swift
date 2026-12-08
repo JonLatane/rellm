@@ -213,6 +213,49 @@ nonisolated enum Rellm_FulfillmentStatus: SwiftProtobuf.Enum, Swift.CaseIterable
 
 }
 
+/// Who takes the buyer's money. Native app (iOS/macOS) clients buy through the App Store -- Apple's rules require
+/// in-app purchase for digital goods -- so every product has an Apple price as well as its Stripe one; see
+/// `MarketProduct.apple_product_id`.
+nonisolated enum Rellm_PaymentProvider: SwiftProtobuf.Enum, Swift.CaseIterable {
+  typealias RawValue = Int
+
+  /// Stripe Checkout (a hosted page in the buyer's browser) and, for recurring products, Stripe off-session renewals.
+  case stripe // = 0
+
+  /// The App Store: bought with StoreKit in the native app, verified by the server from Apple's signed transactions
+  /// (`RedeemAppleTransaction`) and App Store Server Notifications (`POST /webhooks/apple`). Apple does the billing,
+  /// renewals and refunds; the server follows what Apple says.
+  case apple // = 1
+  case UNRECOGNIZED(Int)
+
+  init() {
+    self = .stripe
+  }
+
+  init?(rawValue: Int) {
+    switch rawValue {
+    case 0: self = .stripe
+    case 1: self = .apple
+    default: self = .UNRECOGNIZED(rawValue)
+    }
+  }
+
+  var rawValue: Int {
+    switch self {
+    case .stripe: return 0
+    case .apple: return 1
+    case .UNRECOGNIZED(let i): return i
+    }
+  }
+
+  // The compiler won't synthesize support with the UNRECOGNIZED case.
+  static let allCases: [Rellm_PaymentProvider] = [
+    .stripe,
+    .apple,
+  ]
+
+}
+
 nonisolated enum Rellm_GetMarketSubscriptionsRequestType: SwiftProtobuf.Enum, Swift.CaseIterable {
   typealias RawValue = Int
 
@@ -463,6 +506,26 @@ nonisolated struct Rellm_MarketProduct: @unchecked Sendable {
   /// Clears the value of `delistedAt`. Subsequent reads from it will return its default value.
   mutating func clearDelistedAt() {_uniqueStorage()._delistedAt = nil}
 
+  /// The identifier of this product's in-app purchase in App Store Connect (e.g. `org.rellm.storage_10gb`) -- what the
+  /// native app asks StoreKit for. Admin-set; blank means the product is not sold through the App Store (the native app
+  /// then says so instead of offering a purchase). Unique across a server's products. Create it as a *non-consumable*
+  /// for `PURCHASE_PERIOD_INDEFINITE`, or an *auto-renewable subscription* of the matching length for
+  /// `PURCHASE_PERIOD_MONTHLY`/`PURCHASE_PERIOD_ANNUAL`.
+  var appleProductID: String {
+    get {_storage._appleProductID}
+    set {_uniqueStorage()._appleProductID = newValue}
+  }
+
+  /// Read-only, set by the server whenever `apple_product_id` is: the price (same unit/`currency` as `amount`) the
+  /// App Store product should be set to in App Store Connect -- `amount` plus 18% (rounded up), which covers Apple's
+  /// 15% commission (`amount / (1 - 0.15)` is ~17.6%, rounded up to 18%). It is what an admin should pick there; the
+  /// buyer is always charged what the App Store itself shows (its price points and storefront currencies decide),
+  /// which is what the purchase is recorded at. Ignored on any request.
+  var appleAmount: UInt32 {
+    get {_storage._appleAmount}
+    set {_uniqueStorage()._appleAmount = newValue}
+  }
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   /// Type-specific configuration for this product, matching `type` above -- e.g. how much media
@@ -579,11 +642,52 @@ nonisolated struct Rellm_MakeMarketPurchaseRequest: Sendable {
   /// Clears the value of `rellmHostingDetails`. Subsequent reads from it will return its default value.
   mutating func clearRellmHostingDetails() {self._rellmHostingDetails = nil}
 
+  /// Who the buyer pays: Stripe (the default; the response carries a `checkout_url`) or the App Store (the response
+  /// carries an `apple_purchase` to hand to StoreKit, and the purchase is only recorded once the signed transaction is
+  /// sent back with `RedeemAppleTransaction`). Every precondition (Market open, product listed and not sold out, hosting
+  /// details, a free subdomain label) is checked first either way.
+  var paymentProvider: Rellm_PaymentProvider = .stripe
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
 
   fileprivate var _rellmHostingDetails: Rellm_RellmHostingPurchaseDetails? = nil
+}
+
+/// What a native app needs to buy a product from the App Store, returned in place of a checkout page.
+nonisolated struct Rellm_ApplePurchase: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The StoreKit product identifier to purchase (`MarketProduct.apple_product_id`).
+  var appleProductID: String = String()
+
+  /// A fresh, single-use UUID naming this purchase attempt on the server -- the app passes it to StoreKit as the
+  /// purchase's `appAccountToken`, which Apple then repeats in every transaction of the purchase (renewals included). It
+  /// is what ties the transaction to the buyer, the product and (for hosting) the details they entered: a signed
+  /// transaction without one the server issued to the redeeming account is refused.
+  var appAccountToken: String = String()
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+/// *Authenticated*. Sends the server a transaction StoreKit completed (its `jwsRepresentation`, the compact JWS Apple
+/// signed) so the purchase it paid for is recorded and fulfilled, or a renewal extended. See `RedeemAppleTransaction`.
+nonisolated struct Rellm_RedeemAppleTransactionRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The transaction's signed JWS exactly as StoreKit produced it (`VerificationResult.jwsRepresentation`).
+  var signedTransaction: String = String()
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
 }
 
 /// A pending Stripe Checkout Session, ready to redirect the buyer's browser to.
@@ -613,11 +717,22 @@ nonisolated struct Rellm_MakeMarketPurchaseResponse: Sendable {
   /// Clears the value of `resumedSubscription`. Subsequent reads from it will return its default value.
   mutating func clearResumedSubscription() {self._resumedSubscription = nil}
 
+  /// Set (and `checkout_url` empty) for a `PAYMENT_PROVIDER_APPLE` purchase that needs StoreKit.
+  var applePurchase: Rellm_ApplePurchase {
+    get {_applePurchase ?? Rellm_ApplePurchase()}
+    set {_applePurchase = newValue}
+  }
+  /// Returns true if `applePurchase` has been explicitly set.
+  var hasApplePurchase: Bool {self._applePurchase != nil}
+  /// Clears the value of `applePurchase`. Subsequent reads from it will return its default value.
+  mutating func clearApplePurchase() {self._applePurchase = nil}
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
 
   fileprivate var _resumedSubscription: Rellm_MarketSubscription? = nil
+  fileprivate var _applePurchase: Rellm_ApplePurchase? = nil
 }
 
 /// One completed billing event -- the initial purchase or a later recurring renewal charge -- for a
@@ -835,6 +950,10 @@ nonisolated struct Rellm_MarketPaymentMethod: Sendable {
   /// 4-digit year.
   var cardExpYear: UInt32 = 0
 
+  /// Set instead of the card fields when the payment was made through the App Store (Apple shows the buyer
+  /// their own payment method; the server never learns it).
+  var viaAppStore: Bool = false
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
@@ -907,6 +1026,9 @@ nonisolated struct Rellm_MarketRefundMethod: Sendable {
 
   /// 4-digit year.
   var cardExpYear: UInt32 = 0
+
+  /// Set instead of the card fields when the refund was made through the App Store, like `MarketPaymentMethod.via_app_store`.
+  var viaAppStore: Bool = false
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -1249,6 +1371,15 @@ nonisolated struct Rellm_MarketSubscription: @unchecked Sendable {
   var hasAdminNotesLastRead: Bool {_storage._adminNotesLastRead != nil}
   /// Clears the value of `adminNotesLastRead`. Subsequent reads from it will return its default value.
   mutating func clearAdminNotesLastRead() {_uniqueStorage()._adminNotesLastRead = nil}
+
+  /// Who bills this subscription. `PAYMENT_PROVIDER_APPLE` ones are billed, renewed, canceled and refunded by Apple, so
+  /// they can't be canceled here (`CancelMarketSubscription` answers `manage_in_app_store`: the buyer ends one in
+  /// their App Store subscription settings, and the server follows once Apple says so) or resumed here (buying the
+  /// product again from the app does it, through the App Store).
+  var billedBy: Rellm_PaymentProvider {
+    get {_storage._billedBy}
+    set {_uniqueStorage()._billedBy = newValue}
+  }
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -1641,6 +1772,10 @@ nonisolated extension Rellm_FulfillmentStatus: SwiftProtobuf._ProtoNameProviding
   static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0FULFILLMENT_STATUS_AWAITING_HOST_ADMIN\0\u{1}FULFILLMENT_STATUS_FULFILLED\0\u{1}FULFILLMENT_STATUS_IN_PROGRESS\0")
 }
 
+nonisolated extension Rellm_PaymentProvider: SwiftProtobuf._ProtoNameProviding {
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0PAYMENT_PROVIDER_STRIPE\0\u{1}PAYMENT_PROVIDER_APPLE\0")
+}
+
 nonisolated extension Rellm_GetMarketSubscriptionsRequestType: SwiftProtobuf._ProtoNameProviding {
   static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0GET_MARKET_SUBSCRIPTIONS_REQUEST_FOR_PURCHASE\0\u{1}GET_MARKET_SUBSCRIPTIONS_REQUEST_FOR_FULFILLMENT_ADMIN\0\u{1}GET_MARKET_SUBSCRIPTIONS_REQUEST_FOR_ALL_ADMIN\0")
 }
@@ -1651,7 +1786,7 @@ nonisolated extension Rellm_MarketSubscriptionState: SwiftProtobuf._ProtoNamePro
 
 nonisolated extension Rellm_MarketProduct: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".MarketProduct"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}type\0\u{1}period\0\u{1}amount\0\u{1}currency\0\u{3}available_count\0\u{3}sold_count\0\u{4}\u{3}media_storage_subscription_details\0\u{3}ai_grant_subscription_details\0\u{3}rellm_hosting_subscription_details\0\u{3}permissions_access_subscription_details\0\u{3}subdomain_subscription_details\0\u{4}\u{6}created_at\0\u{3}delisted_at\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}type\0\u{1}period\0\u{1}amount\0\u{1}currency\0\u{3}available_count\0\u{3}sold_count\0\u{4}\u{3}media_storage_subscription_details\0\u{3}ai_grant_subscription_details\0\u{3}rellm_hosting_subscription_details\0\u{3}permissions_access_subscription_details\0\u{3}subdomain_subscription_details\0\u{4}\u{6}created_at\0\u{3}delisted_at\0\u{3}apple_product_id\0\u{3}apple_amount\0")
 
   fileprivate class _StorageClass {
     var _id: String = String()
@@ -1664,6 +1799,8 @@ nonisolated extension Rellm_MarketProduct: SwiftProtobuf.Message, SwiftProtobuf.
     var _details: Rellm_MarketProduct.OneOf_Details?
     var _createdAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
     var _delistedAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+    var _appleProductID: String = String()
+    var _appleAmount: UInt32 = 0
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -1684,6 +1821,8 @@ nonisolated extension Rellm_MarketProduct: SwiftProtobuf.Message, SwiftProtobuf.
       _details = source._details
       _createdAt = source._createdAt
       _delistedAt = source._delistedAt
+      _appleProductID = source._appleProductID
+      _appleAmount = source._appleAmount
     }
   }
 
@@ -1776,6 +1915,8 @@ nonisolated extension Rellm_MarketProduct: SwiftProtobuf.Message, SwiftProtobuf.
         }()
         case 20: try { try decoder.decodeSingularMessageField(value: &_storage._createdAt) }()
         case 21: try { try decoder.decodeSingularMessageField(value: &_storage._delistedAt) }()
+        case 22: try { try decoder.decodeSingularStringField(value: &_storage._appleProductID) }()
+        case 23: try { try decoder.decodeSingularUInt32Field(value: &_storage._appleAmount) }()
         default: break
         }
       }
@@ -1838,6 +1979,12 @@ nonisolated extension Rellm_MarketProduct: SwiftProtobuf.Message, SwiftProtobuf.
       try { if let v = _storage._delistedAt {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 21)
       } }()
+      if !_storage._appleProductID.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._appleProductID, fieldNumber: 22)
+      }
+      if _storage._appleAmount != 0 {
+        try visitor.visitSingularUInt32Field(value: _storage._appleAmount, fieldNumber: 23)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -1857,6 +2004,8 @@ nonisolated extension Rellm_MarketProduct: SwiftProtobuf.Message, SwiftProtobuf.
         if _storage._details != rhs_storage._details {return false}
         if _storage._createdAt != rhs_storage._createdAt {return false}
         if _storage._delistedAt != rhs_storage._delistedAt {return false}
+        if _storage._appleProductID != rhs_storage._appleProductID {return false}
+        if _storage._appleAmount != rhs_storage._appleAmount {return false}
         return true
       }
       if !storagesAreEqual {return false}
@@ -1977,7 +2126,7 @@ nonisolated extension Rellm_GetMarketSubscriptionsResponse: SwiftProtobuf.Messag
 
 nonisolated extension Rellm_MakeMarketPurchaseRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".MakeMarketPurchaseRequest"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}market_product_id\0\u{3}rellm_hosting_details\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}market_product_id\0\u{3}rellm_hosting_details\0\u{3}payment_provider\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1987,6 +2136,7 @@ nonisolated extension Rellm_MakeMarketPurchaseRequest: SwiftProtobuf.Message, Sw
       switch fieldNumber {
       case 1: try { try decoder.decodeSingularStringField(value: &self.marketProductID) }()
       case 2: try { try decoder.decodeSingularMessageField(value: &self._rellmHostingDetails) }()
+      case 3: try { try decoder.decodeSingularEnumField(value: &self.paymentProvider) }()
       default: break
       }
     }
@@ -2003,12 +2153,81 @@ nonisolated extension Rellm_MakeMarketPurchaseRequest: SwiftProtobuf.Message, Sw
     try { if let v = self._rellmHostingDetails {
       try visitor.visitSingularMessageField(value: v, fieldNumber: 2)
     } }()
+    if self.paymentProvider != .stripe {
+      try visitor.visitSingularEnumField(value: self.paymentProvider, fieldNumber: 3)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   static func ==(lhs: Rellm_MakeMarketPurchaseRequest, rhs: Rellm_MakeMarketPurchaseRequest) -> Bool {
     if lhs.marketProductID != rhs.marketProductID {return false}
     if lhs._rellmHostingDetails != rhs._rellmHostingDetails {return false}
+    if lhs.paymentProvider != rhs.paymentProvider {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_ApplePurchase: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".ApplePurchase"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}apple_product_id\0\u{3}app_account_token\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.appleProductID) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.appAccountToken) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.appleProductID.isEmpty {
+      try visitor.visitSingularStringField(value: self.appleProductID, fieldNumber: 1)
+    }
+    if !self.appAccountToken.isEmpty {
+      try visitor.visitSingularStringField(value: self.appAccountToken, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_ApplePurchase, rhs: Rellm_ApplePurchase) -> Bool {
+    if lhs.appleProductID != rhs.appleProductID {return false}
+    if lhs.appAccountToken != rhs.appAccountToken {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_RedeemAppleTransactionRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".RedeemAppleTransactionRequest"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}signed_transaction\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.signedTransaction) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.signedTransaction.isEmpty {
+      try visitor.visitSingularStringField(value: self.signedTransaction, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_RedeemAppleTransactionRequest, rhs: Rellm_RedeemAppleTransactionRequest) -> Bool {
+    if lhs.signedTransaction != rhs.signedTransaction {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -2016,7 +2235,7 @@ nonisolated extension Rellm_MakeMarketPurchaseRequest: SwiftProtobuf.Message, Sw
 
 nonisolated extension Rellm_MakeMarketPurchaseResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".MakeMarketPurchaseResponse"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}checkout_url\0\u{3}resumed_subscription\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}checkout_url\0\u{3}resumed_subscription\0\u{3}apple_purchase\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2026,6 +2245,7 @@ nonisolated extension Rellm_MakeMarketPurchaseResponse: SwiftProtobuf.Message, S
       switch fieldNumber {
       case 1: try { try decoder.decodeSingularStringField(value: &self.checkoutURL) }()
       case 2: try { try decoder.decodeSingularMessageField(value: &self._resumedSubscription) }()
+      case 3: try { try decoder.decodeSingularMessageField(value: &self._applePurchase) }()
       default: break
       }
     }
@@ -2042,12 +2262,16 @@ nonisolated extension Rellm_MakeMarketPurchaseResponse: SwiftProtobuf.Message, S
     try { if let v = self._resumedSubscription {
       try visitor.visitSingularMessageField(value: v, fieldNumber: 2)
     } }()
+    try { if let v = self._applePurchase {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 3)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
   static func ==(lhs: Rellm_MakeMarketPurchaseResponse, rhs: Rellm_MakeMarketPurchaseResponse) -> Bool {
     if lhs.checkoutURL != rhs.checkoutURL {return false}
     if lhs._resumedSubscription != rhs._resumedSubscription {return false}
+    if lhs._applePurchase != rhs._applePurchase {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -2267,7 +2491,7 @@ nonisolated extension Rellm_MarketPayment: SwiftProtobuf.Message, SwiftProtobuf.
 
 nonisolated extension Rellm_MarketPaymentMethod: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".MarketPaymentMethod"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}card_brand\0\u{3}card_last4\0\u{3}card_exp_month\0\u{3}card_exp_year\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}card_brand\0\u{3}card_last4\0\u{3}card_exp_month\0\u{3}card_exp_year\0\u{3}via_app_store\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2279,6 +2503,7 @@ nonisolated extension Rellm_MarketPaymentMethod: SwiftProtobuf.Message, SwiftPro
       case 2: try { try decoder.decodeSingularStringField(value: &self.cardLast4) }()
       case 3: try { try decoder.decodeSingularUInt32Field(value: &self.cardExpMonth) }()
       case 4: try { try decoder.decodeSingularUInt32Field(value: &self.cardExpYear) }()
+      case 5: try { try decoder.decodeSingularBoolField(value: &self.viaAppStore) }()
       default: break
       }
     }
@@ -2297,6 +2522,9 @@ nonisolated extension Rellm_MarketPaymentMethod: SwiftProtobuf.Message, SwiftPro
     if self.cardExpYear != 0 {
       try visitor.visitSingularUInt32Field(value: self.cardExpYear, fieldNumber: 4)
     }
+    if self.viaAppStore != false {
+      try visitor.visitSingularBoolField(value: self.viaAppStore, fieldNumber: 5)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -2305,6 +2533,7 @@ nonisolated extension Rellm_MarketPaymentMethod: SwiftProtobuf.Message, SwiftPro
     if lhs.cardLast4 != rhs.cardLast4 {return false}
     if lhs.cardExpMonth != rhs.cardExpMonth {return false}
     if lhs.cardExpYear != rhs.cardExpYear {return false}
+    if lhs.viaAppStore != rhs.viaAppStore {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -2366,7 +2595,7 @@ nonisolated extension Rellm_MarketRefund: SwiftProtobuf.Message, SwiftProtobuf._
 
 nonisolated extension Rellm_MarketRefundMethod: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".MarketRefundMethod"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}card_brand\0\u{3}card_last4\0\u{3}card_exp_month\0\u{3}card_exp_year\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}card_brand\0\u{3}card_last4\0\u{3}card_exp_month\0\u{3}card_exp_year\0\u{3}via_app_store\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2378,6 +2607,7 @@ nonisolated extension Rellm_MarketRefundMethod: SwiftProtobuf.Message, SwiftProt
       case 2: try { try decoder.decodeSingularStringField(value: &self.cardLast4) }()
       case 3: try { try decoder.decodeSingularUInt32Field(value: &self.cardExpMonth) }()
       case 4: try { try decoder.decodeSingularUInt32Field(value: &self.cardExpYear) }()
+      case 5: try { try decoder.decodeSingularBoolField(value: &self.viaAppStore) }()
       default: break
       }
     }
@@ -2396,6 +2626,9 @@ nonisolated extension Rellm_MarketRefundMethod: SwiftProtobuf.Message, SwiftProt
     if self.cardExpYear != 0 {
       try visitor.visitSingularUInt32Field(value: self.cardExpYear, fieldNumber: 4)
     }
+    if self.viaAppStore != false {
+      try visitor.visitSingularBoolField(value: self.viaAppStore, fieldNumber: 5)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -2404,6 +2637,7 @@ nonisolated extension Rellm_MarketRefundMethod: SwiftProtobuf.Message, SwiftProt
     if lhs.cardLast4 != rhs.cardLast4 {return false}
     if lhs.cardExpMonth != rhs.cardExpMonth {return false}
     if lhs.cardExpYear != rhs.cardExpYear {return false}
+    if lhs.viaAppStore != rhs.viaAppStore {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -2576,7 +2810,7 @@ nonisolated extension Rellm_PermissionsAccessPurchaseDetails: SwiftProtobuf.Mess
 
 nonisolated extension Rellm_MarketSubscription: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".MarketSubscription"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}buyer\0\u{1}type\0\u{1}period\0\u{1}amount\0\u{1}currency\0\u{3}market_product\0\u{3}billing_history\0\u{1}state\0\u{3}media_storage_subscription_details\0\u{3}ai_grant_subscription_details\0\u{3}rellm_hosting_subscription_details\0\u{3}permissions_access_subscription_details\0\u{3}subdomain_subscription_details\0\u{4}\u{6}created_at\0\u{3}renews_at\0\u{3}canceled_at\0\u{3}service_terminated_at\0\u{3}admin_notes_last_read\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}buyer\0\u{1}type\0\u{1}period\0\u{1}amount\0\u{1}currency\0\u{3}market_product\0\u{3}billing_history\0\u{1}state\0\u{3}media_storage_subscription_details\0\u{3}ai_grant_subscription_details\0\u{3}rellm_hosting_subscription_details\0\u{3}permissions_access_subscription_details\0\u{3}subdomain_subscription_details\0\u{4}\u{6}created_at\0\u{3}renews_at\0\u{3}canceled_at\0\u{3}service_terminated_at\0\u{3}admin_notes_last_read\0\u{3}billed_by\0")
 
   fileprivate class _StorageClass {
     var _id: String = String()
@@ -2594,6 +2828,7 @@ nonisolated extension Rellm_MarketSubscription: SwiftProtobuf.Message, SwiftProt
     var _canceledAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
     var _serviceTerminatedAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
     var _adminNotesLastRead: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+    var _billedBy: Rellm_PaymentProvider = .stripe
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -2619,6 +2854,7 @@ nonisolated extension Rellm_MarketSubscription: SwiftProtobuf.Message, SwiftProt
       _canceledAt = source._canceledAt
       _serviceTerminatedAt = source._serviceTerminatedAt
       _adminNotesLastRead = source._adminNotesLastRead
+      _billedBy = source._billedBy
     }
   }
 
@@ -2716,6 +2952,7 @@ nonisolated extension Rellm_MarketSubscription: SwiftProtobuf.Message, SwiftProt
         case 22: try { try decoder.decodeSingularMessageField(value: &_storage._canceledAt) }()
         case 23: try { try decoder.decodeSingularMessageField(value: &_storage._serviceTerminatedAt) }()
         case 24: try { try decoder.decodeSingularMessageField(value: &_storage._adminNotesLastRead) }()
+        case 25: try { try decoder.decodeSingularEnumField(value: &_storage._billedBy) }()
         default: break
         }
       }
@@ -2793,6 +3030,9 @@ nonisolated extension Rellm_MarketSubscription: SwiftProtobuf.Message, SwiftProt
       try { if let v = _storage._adminNotesLastRead {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 24)
       } }()
+      if _storage._billedBy != .stripe {
+        try visitor.visitSingularEnumField(value: _storage._billedBy, fieldNumber: 25)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -2817,6 +3057,7 @@ nonisolated extension Rellm_MarketSubscription: SwiftProtobuf.Message, SwiftProt
         if _storage._canceledAt != rhs_storage._canceledAt {return false}
         if _storage._serviceTerminatedAt != rhs_storage._serviceTerminatedAt {return false}
         if _storage._adminNotesLastRead != rhs_storage._adminNotesLastRead {return false}
+        if _storage._billedBy != rhs_storage._billedBy {return false}
         return true
       }
       if !storagesAreEqual {return false}

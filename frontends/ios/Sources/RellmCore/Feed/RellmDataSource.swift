@@ -207,11 +207,17 @@ extension RellmDataSource {
         case checkout(URL)
         /// An earlier, canceled-but-paid subscription was resumed: nothing to pay.
         case resumed
-        /// The server answered with neither (a missing or non-https page): not something to open.
+        /// Buy `ApplePurchase.appleProductId` with StoreKit, tagged with the token, then `redeemAppleTransaction`.
+        case apple(ApplePurchase)
+        /// The server answered with nothing usable (a missing or non-https page, a malformed App Store purchase).
         case invalid
     }
 
     static func outcome(of response: Rellm_MakeMarketPurchaseResponse) -> CheckoutOutcome {
+        if response.hasApplePurchase {
+            let purchase = ApplePurchase(appleProductId: response.applePurchase.appleProductID, token: response.applePurchase.appAccountToken.lowercased())
+            return !purchase.appleProductId.isEmpty && purchase.accountToken != nil ? .apple(purchase) : .invalid
+        }
         // The URL came from a server (any Rellm server the reader picked, not only trusted ones), and payment is taken on
         // the page it names: only an https page on Stripe's own checkout host is opened. (A Stripe account with a custom
         // checkout domain isn't recognized; that is the conservative side of the trade, and the buyer can use the web.)
@@ -227,22 +233,37 @@ extension RellmDataSource {
         return host == "stripe.com" || host.hasSuffix(".stripe.com")
     }
 
-    func startPurchase(productId: String) async throws -> CheckoutOutcome {
+    /// `provider` `.stripe` (the default) resumes a canceled Stripe subscription or answers with a web checkout; `.apple`
+    /// prepares an App Store purchase (`CheckoutOutcome.apple`).
+    func startPurchase(productId: String, provider: Rellm_PaymentProvider = .stripe) async throws -> CheckoutOutcome {
         var request = Rellm_MakeMarketPurchaseRequest()
         request.marketProductID = productId
+        request.paymentProvider = provider
         let response: Rellm_MakeMarketPurchaseResponse = try await call("MakeMarketPurchase", request)
         return Self.outcome(of: response)
+    }
+
+    /// Hands the server an App Store transaction (the JWS StoreKit gives, `VerificationResult.jwsRepresentation`): the server
+    /// verifies it against Apple's root certificate, then starts, renews or ends the subscription it belongs to. Safe to
+    /// repeat for the same transaction.
+    func redeemAppleTransaction(signedTransaction: String) async throws -> SubscriptionItem {
+        var request = Rellm_RedeemAppleTransactionRequest()
+        request.signedTransaction = signedTransaction
+        let response: Rellm_MarketSubscription = try await call("RedeemAppleTransaction", request)
+        return MarketAdapter.subscription(response)
     }
 
     /// Whether this server's Market is open, and whether it can take payments (the public signals in its configuration).
     struct MarketStatus: Equatable, Sendable {
         var enabled: Bool
         var stripeConfigured: Bool
+        /// The server accepts App Store purchases (an admin turned them on and set the app's bundle ID).
+        var appleConfigured: Bool = false
     }
 
     func marketStatus() async -> MarketStatus? {
         guard let configuration: Rellm_ServerConfiguration = try? await call("GetServerConfiguration", Google_Protobuf_Empty()) else { return nil }
-        return MarketStatus(enabled: configuration.marketSettings.enabled, stripeConfigured: configuration.marketSettings.stripeConfigured)
+        return MarketStatus(enabled: configuration.marketSettings.enabled, stripeConfigured: configuration.marketSettings.stripeConfigured, appleConfigured: configuration.marketSettings.appleConfigured)
     }
 
     // MARK: The account

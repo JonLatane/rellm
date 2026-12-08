@@ -1678,9 +1678,28 @@ nonisolated struct Rellm_MarketSettings: Sendable {
   /// admin-only.
   var stripeConfigured: Bool = false
 
+  /// Whether the App Store can be used to buy right now (`apple_config.apple_enabled` with a bundle identifier). Computed
+  /// live, public, for the same reason as `stripe_configured`: the native app greys out buying without ever seeing
+  /// `AppleConfig`.
+  var appleConfigured: Bool = false
+
+  /// App Store (in-app purchase) settings, used by the native iOS/macOS app. Kept here -- not as a top-level
+  /// `ServerConfiguration` field like `stripe_config` -- because it holds nothing secret (see `AppleConfig`), so it is public like
+  /// the rest of `MarketSettings`. A `ConfigureServer` that leaves it unset keeps what is stored.
+  var appleConfig: Rellm_AppleConfig {
+    get {_appleConfig ?? Rellm_AppleConfig()}
+    set {_appleConfig = newValue}
+  }
+  /// Returns true if `appleConfig` has been explicitly set.
+  var hasAppleConfig: Bool {self._appleConfig != nil}
+  /// Clears the value of `appleConfig`. Subsequent reads from it will return its default value.
+  mutating func clearAppleConfig() {self._appleConfig = nil}
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
+
+  fileprivate var _appleConfig: Rellm_AppleConfig? = nil
 }
 
 /// Search settings for a server. Edited on the Server Information page's Settings tab.
@@ -2648,6 +2667,31 @@ nonisolated struct Rellm_StripeConfig: Sendable {
   /// `Stripe-Signature` header on incoming webhook deliveries. Never serialized once written --
   /// same write-only treatment as `stripe_secret_key` above.
   var stripeWebhookSigningSecret: String = String()
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+/// What the server needs to accept App Store purchases for the Marketplace (`market.proto`). No secrets: transactions and
+/// server notifications are signed by Apple, and are checked against Apple's own root certificate (built into the
+/// server), so nothing here has to be kept private. Create the products in App Store Connect and name them on each
+/// `MarketProduct.apple_product_id`; point *App Store Server Notifications (version 2)* at `/webhooks/apple` on this
+/// server's backend host so renewals, cancellations and refunds reach it.
+nonisolated struct Rellm_AppleConfig: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var appleEnabled: Bool = false
+
+  /// The native app's bundle identifier (e.g. `org.rellm.app`). A signed transaction for any other app is refused.
+  var appleBundleID: String = String()
+
+  /// Whether transactions and notifications from Apple's *sandbox* (TestFlight, App Review, development builds) are
+  /// accepted too. Off by default: anyone can make free sandbox purchases, so on a production server this must only be
+  /// on while testing.
+  var appleAllowSandbox: Bool = false
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -3759,7 +3803,7 @@ nonisolated extension Rellm_MediaSettings: SwiftProtobuf.Message, SwiftProtobuf.
 
 nonisolated extension Rellm_MarketSettings: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".MarketSettings"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}enabled\0\u{3}stripe_configured\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}enabled\0\u{3}stripe_configured\0\u{3}apple_configured\0\u{3}apple_config\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -3769,24 +3813,38 @@ nonisolated extension Rellm_MarketSettings: SwiftProtobuf.Message, SwiftProtobuf
       switch fieldNumber {
       case 1: try { try decoder.decodeSingularBoolField(value: &self.enabled) }()
       case 2: try { try decoder.decodeSingularBoolField(value: &self.stripeConfigured) }()
+      case 3: try { try decoder.decodeSingularBoolField(value: &self.appleConfigured) }()
+      case 4: try { try decoder.decodeSingularMessageField(value: &self._appleConfig) }()
       default: break
       }
     }
   }
 
   func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
     if self.enabled != false {
       try visitor.visitSingularBoolField(value: self.enabled, fieldNumber: 1)
     }
     if self.stripeConfigured != false {
       try visitor.visitSingularBoolField(value: self.stripeConfigured, fieldNumber: 2)
     }
+    if self.appleConfigured != false {
+      try visitor.visitSingularBoolField(value: self.appleConfigured, fieldNumber: 3)
+    }
+    try { if let v = self._appleConfig {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 4)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
   static func ==(lhs: Rellm_MarketSettings, rhs: Rellm_MarketSettings) -> Bool {
     if lhs.enabled != rhs.enabled {return false}
     if lhs.stripeConfigured != rhs.stripeConfigured {return false}
+    if lhs.appleConfigured != rhs.appleConfigured {return false}
+    if lhs._appleConfig != rhs._appleConfig {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -4793,6 +4851,46 @@ nonisolated extension Rellm_StripeConfig: SwiftProtobuf.Message, SwiftProtobuf._
     if lhs.stripeSecretKey != rhs.stripeSecretKey {return false}
     if lhs.stripePublishableKey != rhs.stripePublishableKey {return false}
     if lhs.stripeWebhookSigningSecret != rhs.stripeWebhookSigningSecret {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_AppleConfig: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".AppleConfig"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}apple_enabled\0\u{3}apple_bundle_id\0\u{3}apple_allow_sandbox\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularBoolField(value: &self.appleEnabled) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.appleBundleID) }()
+      case 3: try { try decoder.decodeSingularBoolField(value: &self.appleAllowSandbox) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.appleEnabled != false {
+      try visitor.visitSingularBoolField(value: self.appleEnabled, fieldNumber: 1)
+    }
+    if !self.appleBundleID.isEmpty {
+      try visitor.visitSingularStringField(value: self.appleBundleID, fieldNumber: 2)
+    }
+    if self.appleAllowSandbox != false {
+      try visitor.visitSingularBoolField(value: self.appleAllowSandbox, fieldNumber: 3)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_AppleConfig, rhs: Rellm_AppleConfig) -> Bool {
+    if lhs.appleEnabled != rhs.appleEnabled {return false}
+    if lhs.appleBundleID != rhs.appleBundleID {return false}
+    if lhs.appleAllowSandbox != rhs.appleAllowSandbox {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

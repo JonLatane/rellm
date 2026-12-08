@@ -6,8 +6,8 @@ name and icon. Its pages parallel the web app's (the Elm SPA in `frontends/elm-s
 
 * **Pages are SwiftUI**: Home (pinned posts that collapse, an Events strip in Row or a shortened Calendar, "maximize" buttons
   to the Events/Posts tabs), Posts, Events (Row, List, Grid and Calendar views), Media, Video, Audio (a mini player and a
-  full player with lock-screen controls, playing in the background), Market (products and your subscriptions; checkout opens
-  in a Safari sheet), People, About, profiles, **My Media** (upload, rename, delete) and the Accounts panel, with the
+  full player with lock-screen controls, playing in the background), Market (products and your subscriptions, bought with the
+  App Store), People, About, profiles, **My Media** (upload, rename, delete) and the Accounts panel, with the
   server's colors run through the web app's contrast rules ([Theme](#theme)).
 * **The server's federation is imported at launch.** The other Rellm servers, Mastodon instances and Bluesky feed in the
   server configuration are added once (one you remove stays removed; each can be switched off in the panel).
@@ -74,7 +74,7 @@ What each of the server's tabs shows:
 | a pinned post | that post |
 | a profile | that user's profile |
 | Media, Video, Audio, Images | the server's media (every enabled server, searchable); audio plays in a mini and a full player, video in a full-screen player, images in a gallery; signed in, a My Media section uploads (with a progress bar by bytes across the batch), renames and deletes |
-| Market | products and the reader's subscriptions; buying opens the server's web checkout in a Safari sheet (hosting is set up on the web) |
+| Market | products and the reader's subscriptions; buying goes through the App Store (StoreKit 2; see [Market purchases](#market-purchases)); hosting is set up on the web |
 | anything else (Elm has no group pages either) | says so and offers "Open in browser" (Safari, never an in-app web view) |
 
 Beyond the tabs, the bar at the top has **Messages** (envelope, with an unread/pending-tag badge), **Starred** (star) and
@@ -83,7 +83,7 @@ tags, star, RSVP and occasions); a profile for a Rellm user shows follow state, 
 follow requests), contacts, "Message" and, for yourself, **Edit Profile** (picture, name, username, bio, visibility,
 email/phone with verification and sign-in switches, password, signed-in devices, delete account). On the About tab an
 admin gets **Server Settings**: About, Theme (colors, logo, navigation tabs and home page), Features (People, Groups,
-Posts, Events, Media), Search, Permissions, Sign-in and contact (with the SMS/email provider keys), Market (with Stripe),
+Posts, Events, Media), Search, Permissions, Sign-in and contact (with the SMS/email provider keys), Market (with Stripe and the App Store),
 Federation, CDN and Cluster -- everything the web app's Server Information page edits except the custom CSS.
 
 **Known limitation:** accounts signed in to the *old* (web-view) app live in that web view's storage, which a native
@@ -307,10 +307,29 @@ The native app reads and browses; it does **not yet**:
 * Edit the server's **custom CSS** (web only, by design), or the other web-only admin tools: sync sources/destinations, AI
   providers, subdomain settings, "Generate Media", the Subscriptions/Fulfillment tabs of Messages, admin editing of
   *another* user's account, and Mastodon/Bluesky post stars (the Starred page lists Rellm posts and events).
-* Hosting products on the Market are bought on the web.
+* Hosting products on the Market are bought on the web; products without an App Store product ID aren't sold in the app.
 * Sign in to Rellm with an SMS/email code (password only) or handle two-factor challenges.
 * Receive push notifications. The inbox (Messages, tags) refreshes by polling every 30 s while the app is open instead of
   holding a `StreamInbox` stream.
 * Mac-specific polish: a menu bar with real commands, multiple windows, keyboard shortcuts for the tabs.
 * The server's "tab style" (icon-only / text-only / ...) -- the native tab bar always shows icon and title.
 * Per-subdomain Rellm sites need no special handling: set `BRAND_SERVER_HOST` to the subdomain's host.
+
+## Market purchases
+
+Products are bought with the App Store (StoreKit 2) -- the app never sends anyone to a web checkout to buy.
+
+* An admin gives each product an **App Store product ID** (Market tab on the web, or the product's form) and sets the
+  matching price in App Store Connect: **18% above the web price**, to cover Apple's 15% fee. The server shows that target
+  (`apple_amount`) and the app displays it; it can't set the App Store price itself, and what Apple actually charged is what
+  the server records.
+* Buying: the server prepares the purchase (`MakeMarketPurchase` with `payment_provider = APPLE` answers with the App Store
+  product and a random token), the app buys it with that token as `appAccountToken`, then gives the signed transaction
+  to the server (`RedeemAppleTransaction`). The server checks it against Apple's root certificate itself.
+* One app serves every Rellm server, so `ApplePurchaseLedger` remembers on the device which server and account each token
+  came from. Renewals, Ask-to-Buy approvals and purchases interrupted by a relaunch arrive in `Transaction.updates` /
+  `Transaction.unfinished` and are given to the same server (a transaction nobody remembers is offered to each account).
+  A transaction is only `finish()`ed once a server has taken it.
+* App Store subscriptions are billed and cancelled by Apple: the server refuses to cancel them (`manage_in_app_store`), and
+  the app links to the App Store's subscription settings instead. Server admins set the App Store Server Notifications V2
+  URL of the app to `https://<server>/webhooks/apple`, which keeps renewals, expiry and refunds current without the app.
