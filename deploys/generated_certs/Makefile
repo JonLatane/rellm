@@ -1,5 +1,9 @@
 .NOTPARALLEL:
 
+# The prompts below use bash's `read -s`/`-p`; make's default /bin/sh is dash on Debian/Ubuntu (and so in CI),
+# which rejects them ("read: Illegal option -s").
+SHELL := /bin/bash
+
 # Configure these variables to deploy/test the official Rellm images on your own cluster.
 NAMESPACE ?= rellm
 
@@ -21,8 +25,8 @@ deploy_certmanager:
 deploy_certmanager_credential:
 	@read -p "Enter your Kubernetes provider (default: digitalocean): " k8s_provider; \
 	k8s_provider=$${k8s_provider:-digitalocean}; \
-	$(MAKE) deploy_certmanager_credential_$${k8s_provider}_store_apitoken; \
-	$(MAKE) deploy_certmanager_credential_$${k8s_provider}_prepare; \
+	$(MAKE) deploy_certmanager_credential_$${k8s_provider}_store_apitoken && \
+	$(MAKE) deploy_certmanager_credential_$${k8s_provider}_prepare && \
 	$(MAKE) deploy_certmanager_credential_$${k8s_provider}_apply
 deploy_certmanager_credential_apply:
 	@read -p "Enter your Kubernetes provider (default: digitalocean): " k8s_provider; \
@@ -31,14 +35,47 @@ deploy_certmanager_credential_clean:
 	@read -p "Enter your Kubernetes provider (default: digitalocean): " k8s_provider; \
 	$(MAKE) deploy_certmanager_credential_$${k8s_provider:-digitalocean}_clean
 
+# Renewal health. cert-manager renews ~30 days before expiry; when it can't (an expired or revoked DNS API token is
+# the usual cause) it keeps retrying quietly until the certificate runs out. See README.md, "When renewal fails".
+
+# Does the stored DigitalOcean token still work, and what do this namespace's certificates say?
+check_certmanager_credential:
+	@token=$$(kubectl get secret digitalocean-dns -n $(NAMESPACE) -o jsonpath='{.data.access-token}' | base64 -d); \
+	if [ -z "$$token" ]; then echo "No digitalocean-dns Secret with an access-token in namespace $(NAMESPACE)."; exit 1; fi; \
+	code=$$(printf 'header = "Authorization: Bearer %s"\n' "$$token" | \
+	  curl -s -o /dev/null -w '%{http_code}' -m 20 -K - "https://api.digitalocean.com/v2/domains?per_page=1"); \
+	case "$$code" in \
+	  200) echo "OK: the DigitalOcean token in $(NAMESPACE)/digitalocean-dns is accepted (read access verified; write access to DNS, which renewal needs, is only exercised by a renewal)." ;; \
+	  401) echo "REJECTED (401): the DigitalOcean token in $(NAMESPACE)/digitalocean-dns is expired or revoked. Fix: rellm deploy rotate_certmanager_credential -n $(NAMESPACE)"; kubectl get certificate -n $(NAMESPACE); exit 1 ;; \
+	  *) echo "Unexpected response from the DigitalOcean API: HTTP $$code"; exit 1 ;; \
+	esac; \
+	kubectl get certificate -n $(NAMESPACE)
+
+# Throws away stuck ACME orders/challenges (namespace-wide on purpose: cert-manager just recreates any attempt
+# that was still healthy) so cert-manager starts a fresh attempt right away. After a *failed* attempt it also
+# backs off for up to hours between tries; cert-manager's own `cmctl renew` skips that, so it's used when installed.
+retry_certificate_renewal:
+	kubectl delete challenges.acme.cert-manager.io,orders.acme.cert-manager.io --all -n $(NAMESPACE) --ignore-not-found
+	@if command -v cmctl >/dev/null 2>&1; then cmctl renew --all -n $(NAMESPACE); \
+	else echo "(Install cmctl -- https://cert-manager.io/docs/reference/cmctl/ -- to also skip cert-manager's retry backoff after a failed attempt.)"; fi
+
+# The fix for "renewal failed because the DNS API token expired": store the new token, then retry right away.
+rotate_certmanager_credential:
+	$(MAKE) deploy_certmanager_credential_digitalocean_store_apitoken
+	$(MAKE) retry_certificate_renewal
+	@echo "Watch with: kubectl get certificate -n $(NAMESPACE) -w. Servers reload a renewed certificate on their own; an older image needs: rellm deploy restart_backend -n $(NAMESPACE)"
+
 # DigitalOcean Cert-Manager targets
 deploy_certmanager_credential_digitalocean_clean:
 	rm -f k8s/cert-manager.digitalocean.generated.yaml
-deploy_certmanager_credential_digitalocean_store_apitoken:
+# Creates the token Secret, or replaces it if it exists (so this is also how you rotate an expired token).
+deploy_certmanager_credential_digitalocean_store_apitoken: deploy_ensure_namespace
 	@read -s -p "Enter your Cert-Manager API token (hidden): " cert_manager_api_token; \
 	echo; \
 	cert_manager_api_token=$$(echo "$$cert_manager_api_token" | xargs); \
-	kubectl create secret generic digitalocean-dns --from-literal=access-token="$$cert_manager_api_token" -n $(NAMESPACE)
+	if [ -z "$$cert_manager_api_token" ]; then echo "No token entered; nothing changed." >&2; exit 1; fi; \
+	kubectl create secret generic digitalocean-dns --from-literal=access-token="$$cert_manager_api_token" -n $(NAMESPACE) \
+	  --dry-run=client -o yaml | kubectl apply -f -
 deploy_certmanager_credential_digitalocean_prepare:
 	@read -p "Enter your Cert-Manager domain: " cert_manager_domain; \
 	read -p "Enter an administrator email for Cert-Manager: " cert_manager_email; \

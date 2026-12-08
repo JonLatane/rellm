@@ -113,7 +113,9 @@ Supported environment variables (and examples):
     OBJECT_STORAGE_ACCESS_KEY=ROOTNAME
     OBJECT_STORAGE_SECRET_KEY=CHANGEME123
 
-    TLS_CERT_PATH=/path/to/cert.pem
+    TLS_CERT_FILE=/etc/rellm/tls/tls.crt   (PEM files, re-read every TLS_RELOAD_INTERVAL_SECS=30 so a
+    TLS_KEY_FILE=/etc/rellm/tls/tls.key     renewed certificate is picked up without a restart)
+    TLS_CERT / TLS_KEY                      (the PEM contents themselves; read once at startup)
 
 Supported flags:
 
@@ -211,9 +213,11 @@ Supported flags:
 
     let mut rocket_handles: Vec<JoinHandle<()>> = vec![];
 
+    // Port 80 only redirects to HTTPS -- and never serves the app in the clear -- whenever the server is configured
+    // for TLS, even if that TLS isn't working at the moment (see `servers::tls_reload::configured`).
     let launch_http_as_redirect =
         // !cdn_grpc && external_cdn_config.is_none() && 
-        tls_configuration_successful;
+        tls_configuration_successful || servers::tls_reload::configured();
 
     log::info!(
         "Insecure HTTP port 80 server is in {} mode.",
@@ -229,7 +233,7 @@ Supported flags:
         bucket.clone(),
         tempdir.clone(),
     ));
-    rocket_handles.push(start_rocket_unsecured(
+    rocket_handles.push(servers::start_rocket_http_port(
         80,
         pool.clone(),
         bucket.clone(),

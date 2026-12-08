@@ -516,6 +516,9 @@ jobs:
   test_e2e:
     name: Test End-to-End (2 servers + Elm SPA)
     runs-on: ubuntu-26.04
+    # A normal run takes ~5 min. Without this a hung step (a stream or browser script that never gets its answer) holds the
+    # runner for GitHub's 6 h default, and everything gated on this job waits behind it.
+    timeout-minutes: 30
     needs:
       - build_rust_binaries
       - build_elm_ui
@@ -608,6 +611,8 @@ jobs:
     if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/claude/awesome-maxwell-5wc7z5' || github.head_ref == 'claude/awesome-maxwell-5wc7z5' || github.ref == 'refs/heads/claude/charming-keller-fh3cu9' || github.head_ref == 'claude/charming-keller-fh3cu9' || github.ref == 'refs/heads/claude/messaging-panel-streaming-uxwhor' || github.head_ref == 'claude/messaging-panel-streaming-uxwhor'
     runs-on: ubuntu-26.04
     continue-on-error: ${{ matrix.best_effort }}
+    # Legs take 5-18 min (the simulations talk to live servers); cap a hung one well short of the 6 h default.
+    timeout-minutes: 45
     needs:
       - build_rust_binaries
       - build_elm_ui
