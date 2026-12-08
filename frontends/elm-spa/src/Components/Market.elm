@@ -27,6 +27,7 @@ module Components.Market exposing
     , saveSubdomainSettings
     , withoutSiteSettings
     , setUserSubdomain
+    , syncApplePrice
     , purchasePeriodLabel
     , purchaseTypeDescription
     , purchaseTypeEmoji
@@ -232,6 +233,26 @@ updateMarketProduct accountsPanelModel maybeAccountServer product =
         maybeAccountServer
         (\server token ->
             Grpc.new Rellm.updateMarketProduct product
+                |> Grpc.setHost (RellmServers.rellmServerUrl server)
+                |> withAccessToken (Just token)
+                |> Grpc.toTask
+        )
+
+
+{-| *Admin only.* Asks the server to set the product's App Store price (the web price plus 18%, rounded up to a price point
+Apple sells) through the App Store Connect API. See `SyncApplePriceRequest`.
+-}
+syncApplePrice :
+    AccountsPanel.Model
+    -> AccountsPanel.MaybeAccountServer
+    -> String
+    -> Task Grpc.Error ( Maybe AccountsPanel.Msg, Proto.Rellm.SyncApplePriceResponse )
+syncApplePrice accountsPanelModel maybeAccountServer marketProductId =
+    AccountsPanel.performWithAccountServer
+        accountsPanelModel
+        maybeAccountServer
+        (\server token ->
+            Grpc.new Rellm.syncApplePrice { marketProductId = marketProductId }
                 |> Grpc.setHost (RellmServers.rellmServerUrl server)
                 |> withAccessToken (Just token)
                 |> Grpc.toTask

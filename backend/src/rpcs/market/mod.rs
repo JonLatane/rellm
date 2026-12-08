@@ -8,6 +8,9 @@ pub use get_market_products::get_market_products;
 mod create_market_product;
 pub use create_market_product::create_market_product;
 
+mod sync_apple_price;
+pub use sync_apple_price::{PricePlan, apply_price_plan, plan_apple_price, run_price_plan};
+
 mod update_market_product;
 pub use update_market_product::update_market_product;
 

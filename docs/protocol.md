@@ -130,6 +130,7 @@
     - [GroupListingType](#rellm-GroupListingType)
   
 - [server_configuration.proto](#server_configuration-proto)
+    - [AppStoreConnectConfig](#rellm-AppStoreConnectConfig)
     - [AppleConfig](#rellm-AppleConfig)
     - [BirdConfig](#rellm-BirdConfig)
     - [ClusterConductorState](#rellm-ClusterConductorState)
@@ -248,6 +249,8 @@
     - [RellmHostingSubscriptionDetails](#rellm-RellmHostingSubscriptionDetails)
     - [SubdomainPurchaseDetails](#rellm-SubdomainPurchaseDetails)
     - [SubdomainSubscriptionDetails](#rellm-SubdomainSubscriptionDetails)
+    - [SyncApplePriceRequest](#rellm-SyncApplePriceRequest)
+    - [SyncApplePriceResponse](#rellm-SyncApplePriceResponse)
   
     - [FulfillmentStatus](#rellm-FulfillmentStatus)
     - [GetMarketSubscriptionsRequestType](#rellm-GetMarketSubscriptionsRequestType)
@@ -1433,6 +1436,7 @@ discarded and a fresh keypair generated, so it&#39;s single-use per completed/fa
 | GetMarketSubscriptions | [GetMarketSubscriptionsRequest](#rellm-GetMarketSubscriptionsRequest) | [GetMarketSubscriptionsResponse](#rellm-GetMarketSubscriptionsResponse) | Gets MarketSubscriptions -- self-scoped (&#34;MY subscriptions&#34;, `GET_MARKET_SUBSCRIPTIONS_REQUEST_FOR_PURCHASE`, the default) for any authenticated caller, or every `PURCHASE_TYPE_RELLM_HOSTING` subscription across every buyer (`GET_MARKET_SUBSCRIPTIONS_REQUEST_FOR_FULFILLMENT_ADMIN`, backing `/market/fulfillment` -- see `RellmHostingSubscriptionDetails.fulfillment_status`&#39;s own doc) for an Admin. *Authenticated*. |
 | MakeMarketPurchase | [MakeMarketPurchaseRequest](#rellm-MakeMarketPurchaseRequest) | [MakeMarketPurchaseResponse](#rellm-MakeMarketPurchaseResponse) | Starts (or resumes) buying a MarketProduct for the current user, returning a Stripe Checkout URL to redirect to. *Authenticated*. See `MakeMarketPurchaseRequest`&#39;s own doc -- no MarketPurchase/ MarketSubscription is created by this call itself, only once Stripe confirms payment via webhook. If the buyer already has a `SUBSCRIPTION_ACTIVE_BUT_CANCELED` subscription to the product, it is resumed on the spot instead (no checkout, no charge) -- see `MakeMarketPurchaseResponse.resumed_subscription`. |
 | RedeemAppleTransaction | [RedeemAppleTransactionRequest](#rellm-RedeemAppleTransactionRequest) | [MarketSubscription](#rellm-MarketSubscription) | Records a purchase (or a renewal) the App Store completed. *Authenticated*. The native app sends the signed transaction StoreKit returned after `MakeMarketPurchase` with `PAYMENT_PROVIDER_APPLE`; the server verifies Apple&#39;s signature and certificate chain, that it is for this server&#39;s app and the product named by the purchase attempt (its `appAccountToken`), and that the token was issued to the caller -- then creates the subscription, applies the entitlement and returns it. Idempotent: redeeming a transaction already recorded returns its subscription. A transaction of an existing subscription (a renewal, or buying again after it lapsed) extends it instead. The App Store Server Notifications webhook (`POST /webhooks/apple`) reports the same events without the app running. |
+| SyncApplePrice | [SyncApplePriceRequest](#rellm-SyncApplePriceRequest) | [SyncApplePriceResponse](#rellm-SyncApplePriceResponse) | Sets a product&#39;s App Store price from this server, through the App Store Connect API credentials in `ServerConfiguration.app_store_connect_config`. *Admin only*. The price is the lowest App Store price point at or above `MarketProduct.apple_amount` in the US base territory (the product must be priced in US dollars, and its `apple_product_id` must already exist in App Store Connect -- this sets its price, it doesn&#39;t create the product). A subscription&#39;s current subscribers keep the price they pay. Errors: `app_store_connect_not_configured`, `product_not_sold_in_app_store`, `apple_price_needs_usd`, `app_store_product_not_found`, `app_store_price_unavailable`, `app_store_connect_rejected` (Apple refused the credentials or the change). |
 | CancelMarketSubscription | [MarketSubscription](#rellm-MarketSubscription) | [MarketSubscription](#rellm-MarketSubscription) | Cancels a MarketSubscription by setting `canceled_at` to now -- entitlement (media storage quota, granted permissions, etc.) stays active until whichever is later of `renews_at`/`canceled_at`; the `renew_market_subscriptions` background job is what actually revokes it and sets `service_terminated_at`, once both have passed. *Authenticated* -- the subscription&#39;s own buyer, or an Admin. Refused (`manage_in_app_store`) for a subscription the App Store bills (`MarketSubscription.billed_by`): Apple keeps charging until the buyer cancels it in their App Store settings. |
 | UpdateMarketSubscription | [MarketSubscription](#rellm-MarketSubscription) | [MarketSubscription](#rellm-MarketSubscription) | Appends to a MarketSubscription&#39;s own `fulfillment_notes` (any `PurchaseType` -- see `MediaStorageSubscriptionDetails.fulfillment_notes`; the request&#39;s `details` must be the variant matching the subscription&#39;s type; nothing else -- every other field, including `additional_information`, is immutable after purchase and silently ignored if changed) -- backs `/market/fulfillment`. A new entry must be appended (not inserted/reordered/removed) after whatever&#39;s already stored, and its `user_id` must match the caller&#39;s own -- the server stamps `created_at` itself, ignoring whatever the client sent. Its `note` text is required unless the entry also changes `fulfillment_status` from the previous entry&#39;s own value (see `FulfillmentNote.note`&#39;s own doc). `fulfillment_status` on the returned `RellmHostingSubscriptionDetails` is always the last appended entry&#39;s own value -- there&#39;s no way to set it independently of a note. *Authenticated*, requires Admin (for now -- see that field&#39;s own doc on why this may loosen to &#34;buyer, or Admin&#34; later). |
 | MarkFulfillmentNotesRead | [MarkFulfillmentNotesReadRequest](#rellm-MarkFulfillmentNotesReadRequest) | [MarketSubscription](#rellm-MarketSubscription) | Marks all of a MarketSubscription&#39;s current `fulfillment_notes` read (any `PurchaseType`) by stamping its details&#39; `notes_last_read` with now. *Authenticated*, and only the subscription&#39;s own buyer (`PermissionDenied` otherwise -- even an Admin, since the marker is the buyer&#39;s) -- or, with `as_host_admin`, any Admin, moving their own `admin_notes_last_read` instead. Idempotent. Returns the updated subscription. |
@@ -3816,6 +3820,28 @@ The type of group listing to get.
 
 
 
+<a name="rellm-AppStoreConnectConfig"></a>
+
+### AppStoreConnectConfig
+Credentials for the App Store Connect API (https://developer.apple.com/documentation/appstoreconnectapi), which lets
+this server set a product&#39;s App Store price itself (`SyncApplePrice`) instead of the admin entering it by hand in App
+Store Connect. Create a *Team Key* under App Store Connect &gt; Users and Access &gt; Integrations &gt; App Store Connect API
+(role: App Manager or Admin), then copy its Issuer ID, its Key ID and the downloaded `.p8` private key. Nothing here is
+ever used except to call that API, and all three are needed.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| connect_issuer_id | [string](#string) |  | The team&#39;s Issuer ID (a UUID shown above the keys list). |
+| connect_key_id | [string](#string) |  | The key&#39;s ID (10 characters, e.g. `2X9R4HXF34`). |
+| connect_private_key | [string](#string) |  | The contents of the `.p8` file (a PKCS#8 PEM, `-----BEGIN PRIVATE KEY-----`...). Never serialized once written (write-only; a blank value on `ConfigureServer` means &#34;leave what&#39;s stored alone&#34;). |
+| connect_private_key_set | [bool](#bool) |  | Output only: a private key is stored (ignored by `ConfigureServer`), so a client can show &#34;saved&#34; without the key. |
+
+
+
+
+
+
 <a name="rellm-AppleConfig"></a>
 
 ### AppleConfig
@@ -4406,6 +4432,7 @@ Configuration for a Rellm server instance.
 | postmark_config | [PostmarkConfig](#rellm-PostmarkConfig) | optional | Postmark Config -- see [`PostmarkConfig`](#rellm-PostmarkConfig). Only serialized for admin users. |
 | sendgrid_config | [SendgridConfig](#rellm-SendgridConfig) | optional | SendGrid Config -- see [`SendgridConfig`](#rellm-SendgridConfig). Only serialized for admin users. |
 | mailgun_config | [MailgunConfig](#rellm-MailgunConfig) | optional | Mailgun Config -- see [`MailgunConfig`](#rellm-MailgunConfig). Only serialized for admin users. |
+| app_store_connect_config | [AppStoreConnectConfig](#rellm-AppStoreConnectConfig) | optional | App Store Connect API credentials, used to set a Market product&#39;s App Store price from this server (`SyncApplePrice`). See [`AppStoreConnectConfig`](#rellm-AppStoreConnectConfig). Only serialized for admin users. |
 | subdomain_settings | [SubdomainSettings](#rellm-SubdomainSettings) | optional | Set *only* on the virtual configuration a server returns to requests addressed to a user&#39;s Rellm Subdomain (`jon.bullcity.social` for `bullcity.social/jon` -- see [`SubdomainSettings`](#rellm-SubdomainSettings)). Never stored on a real `ServerConfiguration` and ignored by [`ConfigureServer`](#grpc-api-ConfigureServer): it is derived from the owner&#39;s [`UserSubdomain`](#rellm-UserSubdomain) (stored on the user), and edited through [`SaveSubdomainSettings`](#grpc-api-SaveSubdomainSettings). Clients tell a subdomain from a full server by checking `subdomain_settings?.subdomain_of`. |
 
 
@@ -6173,6 +6200,43 @@ was bought or enabled by an admin.
 | fulfillment_status | [FulfillmentStatus](#rellm-FulfillmentStatus) |  | The fulfillment chat -- see `MediaStorageSubscriptionDetails.fulfillment_status`. Always `FULFILLMENT_STATUS_FULFILLED` (the system fulfills this type automatically). |
 | fulfillment_notes | [FulfillmentNote](#rellm-FulfillmentNote) | repeated |  |
 | notes_last_read | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional |  |
+
+
+
+
+
+
+<a name="rellm-SyncApplePriceRequest"></a>
+
+### SyncApplePriceRequest
+Admin only. Sets the App Store price of a product (the one named by `MarketProduct.apple_product_id`) to the lowest App
+Store price point not below `MarketProduct.apple_amount`, through the App Store Connect API
+(`ServerConfiguration.app_store_connect_config`). See `SyncApplePrice`.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| market_product_id | [string](#string) |  |  |
+
+
+
+
+
+
+<a name="rellm-SyncApplePriceResponse"></a>
+
+### SyncApplePriceResponse
+What `SyncApplePrice` set.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| apple_product_id | [string](#string) |  | The App Store product that was priced. |
+| price | [int64](#int64) |  | The price now set in the base territory (USA), in US cents: the lowest App Store price point at or above the product&#39;s `apple_amount`, which can be a little over it (Apple only sells fixed price points). |
+| requested_price | [int64](#int64) |  | What the product&#39;s `apple_amount` asked for, in US cents. |
+| territory | [string](#string) |  | The territory the price was set for. Apple derives the other territories from it for in-app purchases; for a subscription the other territories keep their own prices until set in App Store Connect. |
+| is_subscription | [bool](#bool) |  | Whether this was a subscription (true) or a one-time in-app purchase. |
+| existing_subscribers_keep_price | [bool](#bool) |  | For a subscription: people already subscribed keep the price they pay now (only new subscribers pay the new price). |
 
 
 

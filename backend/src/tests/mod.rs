@@ -55,6 +55,7 @@ mod embeddings_tests;
 mod get_users_tests;
 mod tag_tests;
 mod apple_purchase_tests;
+mod app_store_connect_tests;
 mod market_fulfillment_tests;
 mod market_renewal_tests;
 mod market_subscription_push_tests;

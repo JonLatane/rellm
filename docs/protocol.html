@@ -411,6 +411,9 @@ svg { z-index: 99; position: fixed; border: 0px; top: 0px; right: 0; }
         <p><a href="#server_configuration-proto">server_configuration.proto</a></p>
         <ul>
           <li>
+            <p><a href="#rellm-AppStoreConnectConfig">AppStoreConnectConfig</a></p>
+          </li>
+          <li>
             <p><a href="#rellm-AppleConfig">AppleConfig</a></p>
           </li>
           <li>
@@ -734,6 +737,12 @@ svg { z-index: 99; position: fixed; border: 0px; top: 0px; right: 0; }
           </li>
           <li>
             <p><a href="#rellm-SubdomainSubscriptionDetails">SubdomainSubscriptionDetails</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-SyncApplePriceRequest">SyncApplePriceRequest</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-SyncApplePriceResponse">SyncApplePriceResponse</a></p>
           </li>
           <li>
             <p><a href="#rellm-FulfillmentStatus">FulfillmentStatus</a></p>
@@ -2637,6 +2646,12 @@ directory</a> is (<code>{name}</code> denotes a
           <td><a href="#rellm-RedeemAppleTransactionRequest">RedeemAppleTransactionRequest</a></td>
           <td><a href="#rellm-MarketSubscription">MarketSubscription</a></td>
           <td>Records a purchase (or a renewal) the App Store completed. <em>Authenticated</em>. The native app sends the signed transaction StoreKit returned after <code>MakeMarketPurchase</code> with <code>PAYMENT_PROVIDER_APPLE</code>; the server verifies Apple's signature and certificate chain, that it is for this server's app and the product named by the purchase attempt (its <code>appAccountToken</code>), and that the token was issued to the caller -- then creates the subscription, applies the entitlement and returns it. Idempotent: redeeming a transaction already recorded returns its subscription. A transaction of an existing subscription (a renewal, or buying again after it lapsed) extends it instead. The App Store Server Notifications webhook (<code>POST /webhooks/apple</code>) reports the same events without the app running.</td>
+        </tr>
+        <tr>
+          <td>SyncApplePrice</td>
+          <td><a href="#rellm-SyncApplePriceRequest">SyncApplePriceRequest</a></td>
+          <td><a href="#rellm-SyncApplePriceResponse">SyncApplePriceResponse</a></td>
+          <td>Sets a product's App Store price from this server, through the App Store Connect API credentials in <code>ServerConfiguration.app_store_connect_config</code>. <em>Admin only</em>. The price is the lowest App Store price point at or above <code>MarketProduct.apple_amount</code> in the US base territory (the product must be priced in US dollars, and its <code>apple_product_id</code> must already exist in App Store Connect -- this sets its price, it doesn't create the product). A subscription's current subscribers keep the price they pay. Errors: <code>app_store_connect_not_configured</code>, <code>product_not_sold_in_app_store</code>, <code>apple_price_needs_usd</code>, <code>app_store_product_not_found</code>, <code>app_store_price_unavailable</code>, <code>app_store_connect_rejected</code> (Apple refused the credentials or the change).</td>
         </tr>
         <tr>
           <td>CancelMarketSubscription</td>
@@ -7908,6 +7923,51 @@ directory</a> is (<code>{name}</code> denotes a
     <p><a name="server_configuration-proto"></a></p>
     <p align="right"><a href="#top">Top</a></p>
     <h2 id="server_configurationproto"><a class="anchor" aria-hidden="true" tabindex="-1" href="#server_configurationproto"><span class="octicon octicon-link"></span></a>server_configuration.proto</h2>
+    <p><a name="rellm-AppStoreConnectConfig"></a></p>
+    <h3 id="appstoreconnectconfig"><a class="anchor" aria-hidden="true" tabindex="-1" href="#appstoreconnectconfig"><span class="octicon octicon-link"></span></a>AppStoreConnectConfig</h3>
+    <p>
+      Credentials for the App Store Connect API (<a href="https://developer.apple.com/documentation/appstoreconnectapi">https://developer.apple.com/documentation/appstoreconnectapi</a>), which lets
+      this server set a product's App Store price itself (<code>SyncApplePrice</code>) instead of the admin entering it by hand in App
+      Store Connect. Create a <em>Team Key</em> under App Store Connect > Users and Access > Integrations > App Store Connect API
+      (role: App Manager or Admin), then copy its Issuer ID, its Key ID and the downloaded <code>.p8</code> private key. Nothing here is
+      ever used except to call that API, and all three are needed.
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Label</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>connect_issuer_id</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>The team's Issuer ID (a UUID shown above the keys list).</td>
+        </tr>
+        <tr>
+          <td>connect_key_id</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>The key's ID (10 characters, e.g. <code>2X9R4HXF34</code>).</td>
+        </tr>
+        <tr>
+          <td>connect_private_key</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>The contents of the <code>.p8</code> file (a PKCS#8 PEM, <code>-----BEGIN PRIVATE KEY-----</code>...). Never serialized once written (write-only; a blank value on <code>ConfigureServer</code> means "leave what's stored alone").</td>
+        </tr>
+        <tr>
+          <td>connect_private_key_set</td>
+          <td><a href="#bool">bool</a></td>
+          <td></td>
+          <td>Output only: a private key is stored (ignored by <code>ConfigureServer</code>), so a client can show "saved" without the key.</td>
+        </tr>
+      </tbody>
+    </table>
     <p><a name="rellm-AppleConfig"></a></p>
     <h3 id="appleconfig"><a class="anchor" aria-hidden="true" tabindex="-1" href="#appleconfig"><span class="octicon octicon-link"></span></a>AppleConfig</h3>
     <p>
@@ -9313,6 +9373,12 @@ directory</a> is (<code>{name}</code> denotes a
           <td><a href="#rellm-MailgunConfig">MailgunConfig</a></td>
           <td>optional</td>
           <td>Mailgun Config -- see <a href="#rellm-MailgunConfig"><code>MailgunConfig</code></a>. Only serialized for admin users.</td>
+        </tr>
+        <tr>
+          <td>app_store_connect_config</td>
+          <td><a href="#rellm-AppStoreConnectConfig">AppStoreConnectConfig</a></td>
+          <td>optional</td>
+          <td>App Store Connect API credentials, used to set a Market product's App Store price from this server (<code>SyncApplePrice</code>). See <a href="#rellm-AppStoreConnectConfig"><code>AppStoreConnectConfig</code></a>. Only serialized for admin users.</td>
         </tr>
         <tr>
           <td>subdomain_settings</td>
@@ -12943,6 +13009,82 @@ Instagram account</strong>. Unlike <a href="#rellm-FacebookPage"><code>FacebookP
           <td><a href="#google-protobuf-Timestamp">google.protobuf.Timestamp</a></td>
           <td>optional</td>
           <td></td>
+        </tr>
+      </tbody>
+    </table>
+    <p><a name="rellm-SyncApplePriceRequest"></a></p>
+    <h3 id="syncapplepricerequest"><a class="anchor" aria-hidden="true" tabindex="-1" href="#syncapplepricerequest"><span class="octicon octicon-link"></span></a>SyncApplePriceRequest</h3>
+    <p>
+      Admin only. Sets the App Store price of a product (the one named by <code>MarketProduct.apple_product_id</code>) to the lowest App
+      Store price point not below <code>MarketProduct.apple_amount</code>, through the App Store Connect API
+      (<code>ServerConfiguration.app_store_connect_config</code>). See <code>SyncApplePrice</code>.
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Label</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>market_product_id</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td></td>
+        </tr>
+      </tbody>
+    </table>
+    <p><a name="rellm-SyncApplePriceResponse"></a></p>
+    <h3 id="syncapplepriceresponse"><a class="anchor" aria-hidden="true" tabindex="-1" href="#syncapplepriceresponse"><span class="octicon octicon-link"></span></a>SyncApplePriceResponse</h3>
+    <p>What <code>SyncApplePrice</code> set.</p>
+    <table>
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Label</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>apple_product_id</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>The App Store product that was priced.</td>
+        </tr>
+        <tr>
+          <td>price</td>
+          <td><a href="#int64">int64</a></td>
+          <td></td>
+          <td>The price now set in the base territory (USA), in US cents: the lowest App Store price point at or above the product's <code>apple_amount</code>, which can be a little over it (Apple only sells fixed price points).</td>
+        </tr>
+        <tr>
+          <td>requested_price</td>
+          <td><a href="#int64">int64</a></td>
+          <td></td>
+          <td>What the product's <code>apple_amount</code> asked for, in US cents.</td>
+        </tr>
+        <tr>
+          <td>territory</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>The territory the price was set for. Apple derives the other territories from it for in-app purchases; for a subscription the other territories keep their own prices until set in App Store Connect.</td>
+        </tr>
+        <tr>
+          <td>is_subscription</td>
+          <td><a href="#bool">bool</a></td>
+          <td></td>
+          <td>Whether this was a subscription (true) or a one-time in-app purchase.</td>
+        </tr>
+        <tr>
+          <td>existing_subscribers_keep_price</td>
+          <td><a href="#bool">bool</a></td>
+          <td></td>
+          <td>For a subscription: people already subscribed keep the price they pay now (only new subscribers pay the new price).</td>
         </tr>
       </tbody>
     </table>

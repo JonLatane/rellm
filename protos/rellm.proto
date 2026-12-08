@@ -1397,6 +1397,14 @@ service Rellm {
   // transaction of an existing subscription (a renewal, or buying again after it lapsed) extends it instead. The
   // App Store Server Notifications webhook (`POST /webhooks/apple`) reports the same events without the app running.
   rpc RedeemAppleTransaction(RedeemAppleTransactionRequest) returns (MarketSubscription) {}
+  // Sets a product's App Store price from this server, through the App Store Connect API credentials in
+  // `ServerConfiguration.app_store_connect_config`. *Admin only*. The price is the lowest App Store price point at or above
+  // `MarketProduct.apple_amount` in the US base territory (the product must be priced in US dollars, and its
+  // `apple_product_id` must already exist in App Store Connect -- this sets its price, it doesn't create the product). A
+  // subscription's current subscribers keep the price they pay. Errors: `app_store_connect_not_configured`,
+  // `product_not_sold_in_app_store`, `apple_price_needs_usd`, `app_store_product_not_found`, `app_store_price_unavailable`,
+  // `app_store_connect_rejected` (Apple refused the credentials or the change).
+  rpc SyncApplePrice(SyncApplePriceRequest) returns (SyncApplePriceResponse) {}
   // Cancels a MarketSubscription by setting `canceled_at` to now -- entitlement (media storage quota,
   // granted permissions, etc.) stays active until whichever is later of `renews_at`/`canceled_at`; the
   // `renew_market_subscriptions` background job is what actually revokes it and sets

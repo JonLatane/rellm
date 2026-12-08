@@ -266,6 +266,31 @@ message RedeemAppleTransactionRequest {
   string signed_transaction = 1;
 }
 
+// Admin only. Sets the App Store price of a product (the one named by `MarketProduct.apple_product_id`) to the lowest App
+// Store price point not below `MarketProduct.apple_amount`, through the App Store Connect API
+// (`ServerConfiguration.app_store_connect_config`). See `SyncApplePrice`.
+message SyncApplePriceRequest {
+  string market_product_id = 1;
+}
+
+// What `SyncApplePrice` set.
+message SyncApplePriceResponse {
+  // The App Store product that was priced.
+  string apple_product_id = 1;
+  // The price now set in the base territory (USA), in US cents: the lowest App Store price point at or above the
+  // product's `apple_amount`, which can be a little over it (Apple only sells fixed price points).
+  int64 price = 2;
+  // What the product's `apple_amount` asked for, in US cents.
+  int64 requested_price = 3;
+  // The territory the price was set for. Apple derives the other territories from it for in-app purchases; for a
+  // subscription the other territories keep their own prices until set in App Store Connect.
+  string territory = 4;
+  // Whether this was a subscription (true) or a one-time in-app purchase.
+  bool is_subscription = 5;
+  // For a subscription: people already subscribed keep the price they pay now (only new subscribers pay the new price).
+  bool existing_subscribers_keep_price = 6;
+}
+
 // A pending Stripe Checkout Session, ready to redirect the buyer's browser to.
 message MakeMarketPurchaseResponse {
   // Redirect the buyer's browser here (a Stripe-hosted Checkout page) to complete payment. Expires

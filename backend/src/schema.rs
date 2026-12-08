@@ -36,6 +36,16 @@ diesel::table! {
 }
 
 diesel::table! {
+    app_store_connect_credentials (singleton) {
+        singleton -> Bool,
+        issuer_id -> Varchar,
+        key_id -> Varchar,
+        private_key -> Varchar,
+        updated_at -> Timestamp,
+    }
+}
+
+diesel::table! {
     apple_revoked_transactions (transaction_id) {
         transaction_id -> Varchar,
         original_transaction_id -> Varchar,
@@ -778,6 +788,7 @@ diesel::joinable!(user_subdomains -> users (user_id));
 diesel::allow_tables_to_appear_in_same_query!(
     ai_provider_grants,
     ai_providers,
+    app_store_connect_credentials,
     apple_purchase_intents,
     apple_revoked_transactions,
     rsvps,

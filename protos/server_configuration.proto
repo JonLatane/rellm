@@ -187,6 +187,10 @@ message ServerConfiguration {
   // Mailgun Config -- see [`MailgunConfig`](#rellm-MailgunConfig). Only serialized for admin users.
   optional MailgunConfig mailgun_config = 133;
 
+  // App Store Connect API credentials, used to set a Market product's App Store price from this server
+  // (`SyncApplePrice`). See [`AppStoreConnectConfig`](#rellm-AppStoreConnectConfig). Only serialized for admin users.
+  optional AppStoreConnectConfig app_store_connect_config = 134;
+
   // Set *only* on the virtual configuration a server returns to requests addressed to a user's
   // Rellm Subdomain (`jon.bullcity.social` for `bullcity.social/jon` -- see [`SubdomainSettings`](#rellm-SubdomainSettings)).
   // Never stored on a real `ServerConfiguration` and ignored by [`ConfigureServer`](#grpc-api-ConfigureServer): it is
@@ -1230,6 +1234,23 @@ message AppleConfig {
   // accepted too. Off by default: anyone can make free sandbox purchases, so on a production server this must only be
   // on while testing.
   bool apple_allow_sandbox = 3;
+}
+
+// Credentials for the App Store Connect API (https://developer.apple.com/documentation/appstoreconnectapi), which lets
+// this server set a product's App Store price itself (`SyncApplePrice`) instead of the admin entering it by hand in App
+// Store Connect. Create a *Team Key* under App Store Connect > Users and Access > Integrations > App Store Connect API
+// (role: App Manager or Admin), then copy its Issuer ID, its Key ID and the downloaded `.p8` private key. Nothing here is
+// ever used except to call that API, and all three are needed.
+message AppStoreConnectConfig {
+  // The team's Issuer ID (a UUID shown above the keys list).
+  string connect_issuer_id = 1;
+  // The key's ID (10 characters, e.g. `2X9R4HXF34`).
+  string connect_key_id = 2;
+  // The contents of the `.p8` file (a PKCS#8 PEM, `-----BEGIN PRIVATE KEY-----`...). Never serialized once written
+  // (write-only; a blank value on `ConfigureServer` means "leave what's stored alone").
+  string connect_private_key = 3;
+  // Output only: a private key is stored (ignored by `ConfigureServer`), so a client can show "saved" without the key.
+  bool connect_private_key_set = 4;
 }
 
 // Postmark (https://postmarkapp.com) Config -- transactional email, sent via Postmark's Email API

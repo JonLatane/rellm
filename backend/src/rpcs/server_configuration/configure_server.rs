@@ -19,6 +19,16 @@ pub fn configure_server(
     validate_configuration(&request)?;
 
     let mut new_config = request.to_db();
+    // The App Store Connect API key lives in its own table (`server_configurations` is at the column limit). Saved
+    // first, so a bad key refuses the whole save before anything else changes; an unset message leaves it alone.
+    if let Some(connect) = request.app_store_connect_config.as_ref() {
+        crate::logic::app_store_connect::save_connect_credentials(
+            &connect.connect_issuer_id,
+            &connect.connect_key_id,
+            &connect.connect_private_key,
+            conn,
+        )?;
+    }
     // `FacebookAuthConfig.app_secret` is write-only -- `to_proto` always blanks it before it
     // reaches a client (see `ToProtoServerConfiguration`), so an empty incoming value means
     // "leave whatever's already stored alone," not "clear it." Setting
@@ -514,7 +524,9 @@ pub fn configure_server(
             // query model when turned on, free its memory when turned off.
             crate::logic::embeddings::apply_semantic_search_setting(conn);
             log::info!("ConfigureServer: configuration updated");
-            Ok(configuration.to_proto())
+            let mut proto = configuration.to_proto();
+            proto.app_store_connect_config = crate::logic::app_store_connect::connect_config_proto(conn);
+            Ok(proto)
         }
         Err(e) => {
             log::error!("ConfigureServer failed. Error: {:?}", crate::logic::log_redaction::safe_error(&e));

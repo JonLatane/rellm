@@ -876,6 +876,25 @@ impl Rellm for RellmService {
         authenticated_rpc!(self, rpcs::redeem_apple_transaction, request)
     }
 
+    async fn sync_apple_price(
+        &self,
+        request: Request<SyncApplePriceRequest>,
+    ) -> Result<Response<SyncApplePriceResponse>, Status> {
+        // Not `authenticated_rpc!`: the calls to Apple take seconds, and the pool has only a few connections -- so what the
+        // call needs is read on one connection that goes back to the pool, and Apple is called holding none.
+        let (user_id, plan) = {
+            let mut conn = get_connection(&self.pool)?;
+            let user = auth::get_auth_user(&request, &mut conn)?
+                .ok_or(Status::new(Code::Unauthenticated, "authentication_required"))?;
+            (user.id, rpcs::plan_apple_price(request.get_ref(), &user, &mut conn)?)
+        };
+        let result = tokio::task::spawn_blocking(move || rpcs::run_price_plan(&plan))
+            .await
+            .map_err(|_| Status::new(Code::Internal, "app_store_price_failed"))?;
+        log::info!("Authenticated RPC: sync_apple_price user_id={} {}", user_id, rpc_outcome(&result));
+        result.map(Response::new)
+    }
+
     async fn upsert_rsvp(
         &self,
         request: Request<Rsvp>,

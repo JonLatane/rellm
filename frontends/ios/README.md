@@ -321,8 +321,10 @@ Products are bought with the App Store (StoreKit 2) -- the app never sends anyon
 
 * An admin gives each product an **App Store product ID** (Market tab on the web, or the product's form) and sets the
   matching price in App Store Connect: **18% above the web price**, to cover Apple's 15% fee. The server shows that target
-  (`apple_amount`) and the app displays it; it can't set the App Store price itself, and what Apple actually charged is what
-  the server records.
+  (`apple_amount`) and the app displays it. With an App Store Connect API key saved on the server (Market tab on the web),
+  each product's **Set App Store Price** button has the server set it through the App Store Connect API (to the cheapest
+  price point at or above the target, US territory; the app has no screen for the key or the button). What Apple actually
+  charged is what the server records.
 * Buying: the server prepares the purchase (`MakeMarketPurchase` with `payment_provider = APPLE` answers with the App Store
   product and a random token), the app buys it with that token as `appAccountToken`, then gives the signed transaction
   to the server (`RedeemAppleTransaction`). The server checks it against Apple's root certificate itself.
