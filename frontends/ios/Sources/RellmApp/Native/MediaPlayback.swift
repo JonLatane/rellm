@@ -25,7 +25,13 @@ final class PlaybackCenter: ObservableObject {
     /// account, i.e. `authorizer`), and the tokens for such accounts, kept current by the root view.
     @Published private(set) var queueAccountId: String?
     @Published var accountAuthorizers: [String: MediaAuthorizer] = [:] {
-        didSet { if queueAccountId != nil, accountAuthorizers != oldValue { reauthorizeCurrent() } }
+        didSet {
+            guard let id = queueAccountId else { return }
+            // Once the account has tokens of its own the starting ones are never needed again: were the account signed out
+            // later, they must not come back as a fallback.
+            if accountAuthorizers[id] != nil { queueAuthorizer = nil }
+            if accountAuthorizers != oldValue { reauthorizeCurrent() }
+        }
     }
     /// What the queue's account's media was being drawn with when it was started (the caller's own authorizer), used until the
     /// root view has the account's pinned tokens -- so the first request is never made as some other account.
@@ -61,7 +67,11 @@ final class PlaybackCenter: ObservableObject {
         let audio = items.enumerated().filter { $0.element.kind == .audio }
         guard let first = audio.first(where: { $0.offset >= start }) ?? audio.first else { return }
         queueAccountId = accountId
-        self.queueAuthorizer = accountId == nil ? nil : (queueAuthorizer ?? self.queueAuthorizer)
+        if let accountId, accountAuthorizers[accountId] == nil {
+            self.queueAuthorizer = queueAuthorizer ?? self.queueAuthorizer
+        } else {
+            self.queueAuthorizer = nil
+        }
         queue = audio.map(\.element)
         load(at: audio.firstIndex { $0.offset == first.offset } ?? 0)
         showsFullPlayer = false
