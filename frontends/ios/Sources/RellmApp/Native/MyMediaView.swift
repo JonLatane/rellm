@@ -90,6 +90,8 @@ struct MyMediaView: View {
     @State private var skippedPicks = 0
     /// Files chosen but not uploaded yet: uploads are public, so the reader confirms first.
     @State private var pending: PendingUpload?
+    /// Photos are being copied for upload (before the reader has been asked to confirm).
+    @State private var staging = false
     @Environment(\.barInset) private var barInset
 
     init(accountId: String? = nil) { _accountId = State(initialValue: accountId) }
@@ -117,7 +119,7 @@ struct MyMediaView: View {
             VStack(alignment: .leading, spacing: 12) {
                 if accounts.count > 1 { accountPicker(account: account, accounts: accounts) }
                 StorageMeterSection(account: account, details: details)
-                UploadSection(uploader: upload, picks: $picks, importing: $importing)
+                UploadSection(uploader: upload, picks: $picks, importing: $importing, busy: staging || pending != nil)
                 Picker("Kind", selection: Binding(get: { model.kindFilter }, set: { model.kindFilter = $0; Task { await model.reload() } })) {
                     Text("All").tag(MediaKind?.none)
                     Text("Video").tag(MediaKind?.some(.video))
@@ -191,11 +193,14 @@ struct MyMediaView: View {
         .fileImporter(isPresented: $importing, allowedContentTypes: [.audio, .movie, .image, .item], allowsMultipleSelection: true) { result in
             guard case .success(let urls) = result, !urls.isEmpty else { return }
             // The security-scoped access is taken again when the upload starts, after the reader confirms.
+            cancelPending()
             pending = PendingUpload(files: urls, removeAfter: false)
         }
         .onChange(of: picks) { _, items in
-            guard !items.isEmpty else { return }
+            guard !items.isEmpty, !staging else { return }
+            staging = true
             Task {
+                defer { staging = false }
                 var files: [URL] = []
                 var skipped = 0
                 for item in items {
@@ -203,7 +208,11 @@ struct MyMediaView: View {
                 }
                 picks = []
                 skippedPicks = skipped
-                if !files.isEmpty { pending = PendingUpload(files: files, removeAfter: true) }
+                if !files.isEmpty {
+                    // Only one batch waits for confirmation; copies of an earlier one that is still waiting go.
+                    cancelPending()
+                    pending = PendingUpload(files: files, removeAfter: true)
+                }
             }
         }
     }
@@ -280,6 +289,8 @@ private struct UploadSection: View {
     @ObservedObject var uploader: MediaUploader
     @Binding var picks: [PhotosPickerItem]
     @Binding var importing: Bool
+    /// Another selection is being copied or is waiting for the reader to confirm it.
+    let busy: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -291,7 +302,7 @@ private struct UploadSection: View {
                 Button { importing = true } label: { Label("Files", systemImage: "folder") }
                     .buttonStyle(.bordered)
             }
-            .disabled(isUploading)
+            .disabled(isUploading || busy)
             switch uploader.state {
             case .idle: EmptyView()
             case .uploading(let name, let remaining):
