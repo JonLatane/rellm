@@ -39,8 +39,7 @@ Want to contribute to quick setup for other cloud providers? It should only take
     2. Generate and store your Cert-Manager-supported DNS provider's credentials.
         * DigitalOcean:
             * [Get an access token here](https://cloud.digitalocean.com/account/api/tokens).
-            * Base64-encode it with `echo -n '<your DigitalOcean API token>' | base64`
-            * Save it to K8s with `kubectl create secret generic digitalocean-dns --from-literal=access-token=<your Base64-encoded token> -n rellm`. (If you deployed to a namespace other than `rellm`, change it here.)
+            * Save it to K8s with `kubectl create secret generic digitalocean-dns --from-literal=access-token=<your DigitalOcean API token> -n rellm`. (If you deployed to a namespace other than `rellm`, change it here. Pass the token as-is: `--from-literal` does the Base64 encoding itself, and encoding it first stores a token DigitalOcean rejects.)
         * Other DNS providers: TBD. Search the web for "`<your provider> cert-manager dns01 wildcard`" for a start! The idea is to get your Cert-Manager/DNS provider to issue a cert for `yourdomain.com` and save it to the TLS secret `rellm-generated-tls` in the `rellm` namespace.
             * Contribute please 🙏🏻 Make a PR with your instructions here, a `backend/k8s/cert-manager.<your-provider>.template.yaml`, and new corresponding `make` targets for the next step!
 4. Generate your Cert-Manager authority and certificate from the template included here, and apply them to your cluster.
@@ -49,6 +48,24 @@ Want to contribute to quick setup for other cloud providers? It should only take
     * If something goes wrong, `kubectl describe certificate rellm-letsencrypt-cert -n rellm` to see details on what's going on with certificate generation.
 6. `make restart_backend` to use the Cert-Manager certificates.
 7. You can validate your install with `make deploy_test_be`, similar to with an unsecured deployment. But now you must specify the domain. (By default, it targets your deployed external IP, and your domain cert isn't valid against an IP address.) So, simply do `TEST_GRPC_TARGET=example.domain:27707 make deploy_test_be`.
+
+### Renewals, token expiry and reloading
+cert-manager renews each certificate about 30 days before it expires, by proving domain ownership to Let's Encrypt with a DNS record it creates through the DigitalOcean API token you stored. **If that token expires or is revoked, renewals fail silently** and the site goes down when the certificate runs out. Two things keep that from happening:
+
+* **Create the token without an expiry** (or put its expiry in your calendar) when you generate it at DigitalOcean. The token needs read+write on the domain's DNS only.
+* **A daily check** ([`.github/workflows/cert_expiry_check.yml`](../../.github/workflows/cert_expiry_check.yml)) probes the certificate every hostname really serves and opens a GitHub issue when one is within 14 days of expiring (or can't be reached). Add new sites to its `HOSTS` list.
+
+Servers load the certificate from the mounted Secret (`TLS_CERT_FILE`/`TLS_KEY_FILE` in the server manifests) and **reload it on their own** within a couple of minutes of cert-manager renewing it -- no restart. (The older `TLS_CERT`/`TLS_KEY` env vars, which are only read when a pod starts, remain as a fallback.) `TLS_RELOAD_INTERVAL_SECS` (default 30) sets how often the files are checked.
+
+**Never downgrades.** Once any TLS material is present (a non-empty `TLS_CERT`/`TLS_KEY`, or non-empty certificate/key files), the server never serves unencrypted connections again: if a certificate can't be used (garbage in the Secret, a mismatched key) it keeps serving the last good one, or -- if it never had one -- doesn't listen on gRPC at all until a usable one appears, and port 80 only redirects to HTTPS. Only a server that was started with *no* TLS material whatsoever (a first deploy, before any certificate exists) runs unencrypted, until the first certificate shows up. Port 8000 is unaffected: it is a deliberate plain-HTTP listener meant as the origin for a CDN or ingress, and `server_external.yaml` publishes it on the LoadBalancer, so on that kind of deployment the app is reachable unencrypted on 8000 regardless of certificates. Don't expose it (use a Traefik-ingress deployment, or firewall it) if that matters to you.
+
+### When renewal fails
+```bash
+rellm deploy check_certmanager_credential -n my-site   # is the stored token accepted? what do the certs say?
+rellm deploy rotate_certmanager_credential -n my-site  # store a new token (hidden prompt) and retry renewal now
+kubectl get certificate,challenge -n my-site           # watch for READY=True
+```
+A challenge stuck `pending` with `401 Unable to authenticate you` in `kubectl describe challenge -n my-site` is an expired/revoked token. `rellm deploy retry_certificate_renewal -n my-site` alone clears stuck orders/challenges without changing the token. If the Secret has a fresh certificate but the site still serves the old one, you're on an image from before reloading existed: `rellm deploy restart_backend -n my-site`.
 
 ## Use certs from another CA
 Perhaps you have a `server.pem` and `server.key` from your own CA. Make sure to specify the domain name you want the certs for (it can be a wildcard).

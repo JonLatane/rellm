@@ -368,12 +368,11 @@ Per site (shown for namespace `my-site` and domain `my-site.example.com`; the na
    ```bash
    rellm deploy create_internal_central_data_backend -n my-site
    ```
-3. **TLS.** Prompts for the provider (press Enter for `digitalocean`), your DigitalOcean API token (hidden), the domain and an admin email. The certificate can take a few minutes; the pods read it at startup, so restart them once it's `READY`:
+3. **TLS.** Prompts for the provider (press Enter for `digitalocean`), your DigitalOcean API token (hidden), the domain and an admin email. The certificate can take a few minutes. The server mounts it as files and reloads it on its own once it's `READY`, so there's nothing to restart (an image from before reloading existed reads it only at startup; `rellm deploy restart_backend -n my-site` then). Renewals use that same API token, so create it without an expiry; if renewals ever fail, see [When renewal fails](./generated_certs/README.md#when-renewal-fails):
 
    ```bash
    rellm deploy deploy_certmanager_credential -n my-site
    kubectl get certificate -n my-site -w     # wait for READY=True
-   rellm deploy restart_backend -n my-site
    ```
 4. **Route the domain through Traefik:**
 

@@ -125,6 +125,13 @@ spec:
                   name: rellm-generated-tls
                   key: tls.crt
                   optional: true
+            # The same Secret, mounted as files below: unlike the TLS_CERT/TLS_KEY env vars above (read once,
+            # when the container starts, and kept only as a fallback for older images), the kubelet refreshes
+            # mounted files when cert-manager renews the certificate, and the server reloads from them.
+            - name: TLS_CERT_FILE
+              value: /etc/rellm/tls/tls.crt
+            - name: TLS_KEY_FILE
+              value: /etc/rellm/tls/tls.key
             - name: CA_CERT
               valueFrom:
                 configMapKeyRef:
@@ -147,6 +154,16 @@ spec:
             - containerPort: 27705
               protocol: TCP
               name: rellm-mail
+          volumeMounts:
+            # No subPath: the kubelet only updates a Secret volume's files in place when it's mounted whole.
+            - name: tls
+              mountPath: /etc/rellm/tls
+              readOnly: true
+      volumes:
+        - name: tls
+          secret:
+            secretName: rellm-generated-tls
+            optional: true
 ---
 # See server_internal.yaml's identical comment -- runs backend/background_jobs.sh in a single
 # long-running pod instead of one k8s CronJob per job. replicas MUST stay at 1 and strategy MUST

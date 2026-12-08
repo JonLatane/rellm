@@ -1,0 +1,81 @@
+name: TLS certificate expiry check
+
+# Daily probe of the certificate every Rellm hostname actually serves. cert-manager renews certificates
+# ~30 days before expiry, so anything under WARN_DAYS means renewal (or the server picking the renewal up) has
+# been failing for weeks. On a problem this opens (or comments on) a GitHub issue -- which emails the repo's
+# watchers -- and closes it again once everything is healthy.
+#
+# Why it exists: ato.band's cert-manager DigitalOcean API token expired, renewals failed silently for
+# weeks, and the site went down when the certificate ran out. Fixing a renewal: see
+# deploys/generated_certs/README.md ("When renewal fails").
+on:
+  schedule:
+    - cron: '17 14 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    env:
+      # The *.getj.online names are the shared ingress' origin certificates (what cert-manager manages and
+      # what the server loads; the public names may sit behind Cloudflare, which shows its own edge cert).
+      # :27707 is the gRPC listener, which loads (and reloads) its certificate separately from the web one on 443.
+      # Add a host here when you add a site.
+      HOSTS: >-
+        ato.band.getj.online
+        bullcity.social.getj.online
+        jonline.io.getj.online
+        oakcity.social.getj.online
+        backend.rellm.org
+        ato.band.getj.online:27707
+        bullcity.social.getj.online:27707
+        jonline.io.getj.online:27707
+        oakcity.social.getj.online:27707
+        backend.rellm.org:27707
+        neurospicysteve.bullcity.social:27707
+        neurospicysteve.bullcity.social
+        rellm.org
+        ato.band
+        bullcity.social
+        jonline.io
+        oakcity.social
+      WARN_DAYS: 14
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check certificates
+        id: check
+        run: .github/workflows/scripts/check_cert_expiry.sh
+        continue-on-error: true
+      - name: Open/update or close the tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OUTCOME: ${{ steps.check.outcome }}
+        run: |
+          title="TLS certificate problem (cert expiry check)"
+          existing="$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
+            --jq "[.[] | select(.title == \"$title\")][0].number // empty")"
+          if [ "$OUTCOME" = "failure" ]; then
+            {
+              echo "The scheduled certificate check found a problem ([run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)):"
+              echo
+              cat cert_report.md 2>/dev/null || echo "(The check failed before writing its report; see the run log.)"
+              echo
+              echo "Most likely cert-manager can't renew: \`kubectl get certificate,challenge -A\` and \`kubectl describe challenge -n <namespace>\`;"
+              echo "a \`401 Unable to authenticate you\` from DigitalOcean means the \`digitalocean-dns\` Secret's API token expired or was revoked"
+              echo "(see deploys/generated_certs/README.md, \"When renewal fails\"). If the Secret has a fresh certificate but the server still"
+              echo "serves the old one, restart the \`rellm\` deployment."
+            } > issue_body.md
+            if [ -n "$existing" ]; then
+              gh issue comment "$existing" --body-file issue_body.md
+            else
+              gh issue create --title "$title" --body-file issue_body.md
+            fi
+            exit 1
+          elif [ -n "$existing" ]; then
+            gh issue close "$existing" --comment "All certificates are healthy again."
+          fi

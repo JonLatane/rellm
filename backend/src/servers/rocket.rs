@@ -1,6 +1,7 @@
 use std::{fs, sync::Arc};
 
-use crate::{db_connection::PgPool, env_var};
+use crate::db_connection::PgPool;
+use super::tls_reload;
 use crate::{report_error, web};
 
 use ::log::{info, warn};
@@ -10,43 +11,156 @@ use rocket_async_compression::Compression;
 use tokio::task::JoinHandle;
 
 /// Starts a secure Rocket instance on port 443 in a separate thread.
+///
+/// Rocket reads its certificate once, at launch, so to pick up a renewed certificate (see
+/// [`tls_reload`](super::tls_reload)) the instance is shut down gracefully and launched again with the new
+/// one. If the new certificate fails to launch, the last one that worked is served until the files change
+/// again.
 pub fn start_rocket_secure(
     pool: Arc<PgPool>,
     bucket: Arc<s3::Bucket>,
     tempdir: Arc<tempfile::TempDir>,
 ) -> JoinHandle<()> {
-    let cert = env_var("TLS_CERT");
-    let key = env_var("TLS_KEY");
+    start_rocket_secure_on(443, pool, bucket, tempdir)
+}
 
-    let server_build = match (cert, key) {
-        (Some(cert), Some(key)) => {
-            info!("Configuring Rocket TLS...");
-
-            fs::write(".tls.crt", cert).expect("Unable to write TLS certificate");
-            fs::write(".tls.key", key).expect("Unable to write TLS key");
-            let figment = rocket::Config::figment()
-                .merge(("port", 443))
-                .merge(("address", crate::bind_address()))
-                .merge(("tls.certs", ".tls.crt"))
-                .merge(("tls.key", ".tls.key"));
-            Some(create_rocket(figment, pool, bucket, tempdir))
-        }
-        _ => None,
-    };
-
-    rocket::tokio::spawn(async {
-        match server_build {
-            None => (),
-            Some(rocket) => match rocket.launch().await {
-                Ok(_) => (),
-                Err(e) => {
-                    warn!("Unable to start secure Rocket server on port 443");
-                    report_error(e);
+/// [`start_rocket_secure`] on a port of the caller's choosing (so tests needn't bind 443).
+pub fn start_rocket_secure_on(
+    port: u16,
+    pool: Arc<PgPool>,
+    bucket: Arc<s3::Bucket>,
+    tempdir: Arc<tempfile::TempDir>,
+) -> JoinHandle<()> {
+    rocket::tokio::spawn(async move {
+        // One subscription to "the process is stopping" for this task's whole life, created before anything can wait
+        // on it, so a stop can't slip between two separate subscriptions.
+        let stopping = tls_reload::watch_for_shutdown();
+        // No certificate yet (a new site whose certificate is still being issued): wait for the first one to
+        // appear in the mounted files, rather than needing a restart. (Never returns if TLS isn't file-based.)
+        let mut material = match tls_reload::current() {
+            Some(material) => material,
+            // Nothing configured that could ever change (an intentionally unencrypted deployment): no secure server.
+            None if !tls_reload::watches_files() => return,
+            None => {
+                info!("No TLS certificate yet; the secure server starts when one appears.");
+                // Waiting must not keep the process from exiting on SIGTERM/ctrl-c.
+                let mut stop = stopping.clone();
+                tokio::select! {
+                    material = tls_reload::wait_for_change(None, None) => material,
+                    _ = stop.wait_for(|stopped| *stopped) => return,
                 }
-            },
+            }
         };
-        ()
+        // The certificate may have shown up in the same instant as the stop: then there's nothing to start.
+        if *stopping.borrow() {
+            return;
+        }
+        // If the mounted files turn out to be unusable at startup, the env vars' certificate (when set) is next.
+        let mut last_good: Option<tls_reload::TlsMaterial> =
+            tls_reload::env_material().filter(|env| *env != material);
+        // Material that failed to launch; the watcher won't offer it again until the files change.
+        let mut bad: Option<tls_reload::TlsMaterial> = None;
+        // Rocket wants file paths. Its own private scratch directory (0700, removed when this task ends), not the
+        // working directory, so the private key never lands in a checkout.
+        let tls_dir = tempfile::tempdir().expect("Unable to create a directory for the TLS files");
+        let (cert_path, key_path) = (tls_dir.path().join("tls.crt"), tls_dir.path().join("tls.key"));
+        loop {
+            info!("Configuring Rocket TLS...");
+            write_private(&cert_path, &material.cert).expect("Unable to write TLS certificate");
+            write_private(&key_path, &material.key).expect("Unable to write TLS key");
+            let figment = rocket::Config::figment()
+                .merge(("port", port))
+                .merge(("address", crate::bind_address()))
+                .merge(("tls.certs", cert_path.clone()))
+                .merge(("tls.key", key_path.clone()));
+            let rocket = match create_rocket(figment, pool.clone(), bucket.clone(), tempdir.clone())
+                .ignite()
+                .await
+            {
+                Ok(rocket) => rocket,
+                Err(e) => {
+                    warn!("Unable to start secure Rocket server on port {}", port);
+                    report_error(e);
+                    match last_good.take() {
+                        // The new certificate is unusable: go back to the one that worked.
+                        Some(good) if good != material => {
+                            warn!("Reverting to the previous TLS certificate.");
+                            bad = Some(std::mem::replace(&mut material, good));
+                            continue;
+                        }
+                        _ => return,
+                    }
+                }
+            };
+
+            // HTTPS is coming up: port 80 (if it started without TLS) switches to redirect-only.
+            tls_reload::mark_active();
+            // Shut this instance down (gracefully) when the certificate files change. The new material is
+            // recorded *before* Rocket is told to shut down, so whatever ends `launch()` below, "the certificate
+            // changed" is decided by this slot, not by whether the watcher task happens to have finished yet.
+            let next: Arc<std::sync::Mutex<Option<tls_reload::TlsMaterial>>> = Default::default();
+            let shutdown = rocket.shutdown();
+            let serving = material.clone();
+            let ignore = bad.clone();
+            let reload = rocket::tokio::spawn({
+                let next = next.clone();
+                async move {
+                    let new_material = tls_reload::wait_for_change(Some(&serving), ignore).await;
+                    *next.lock().unwrap() = Some(new_material);
+                    shutdown.notify();
+                }
+            });
+
+            // ...and when the process is asked to stop -- including a stop that raced this (re)launch.
+            let stop = rocket::tokio::spawn({
+                let (mut stopping, shutdown) = (stopping.clone(), rocket.shutdown());
+                async move {
+                    let _ = stopping.wait_for(|stopped| *stopped).await;
+                    shutdown.notify();
+                }
+            });
+
+            let launched = rocket.launch().await;
+            reload.abort();
+            stop.abort();
+            if let Err(e) = launched {
+                warn!("Unable to start secure Rocket server on port {}", port);
+                report_error(e);
+                match last_good.take() {
+                    Some(good) if good != material => {
+                        warn!("Reverting to the previous TLS certificate.");
+                        bad = Some(std::mem::replace(&mut material, good));
+                        continue;
+                    }
+                    _ => return,
+                }
+            }
+            let new_material = next.lock().unwrap().take();
+            match new_material {
+                // The process is stopping (the certificate change landed during the same drain): don't relaunch.
+                Some(_) if *stopping.borrow() => return,
+                // Shut down because the certificate changed: launch again with it.
+                Some(new_material) => {
+                    last_good = Some(std::mem::replace(&mut material, new_material));
+                }
+                // Shut down for any other reason (SIGTERM, ctrl-c): we're done.
+                None => return,
+            }
+        }
     })
+}
+
+/// Writes a file only its owner can read (the TLS private key goes through here).
+fn write_private(path: &std::path::Path, contents: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)?.write_all(contents.as_bytes())
 }
 
 pub fn start_rocket_unsecured(
@@ -75,6 +189,73 @@ pub fn start_rocket_unsecured(
             }
         };
         ()
+    })
+}
+
+/// Port 80. Redirect-only (to HTTPS) when `as_redirect` -- and from then on always: once TLS is configured, or HTTPS is
+/// serving, this never serves the app unencrypted again. A server that *started* without any TLS (so `as_redirect` is
+/// false) is restarted as a redirect the moment HTTPS comes up or TLS material shows up, rather than leaving port 80
+/// serving the app in the clear until the pod is restarted.
+pub fn start_rocket_http_port(
+    port: i32,
+    pool: Arc<PgPool>,
+    bucket: Arc<s3::Bucket>,
+    tempdir: Arc<tempfile::TempDir>,
+    mut as_redirect: bool,
+) -> JoinHandle<()> {
+    rocket::tokio::spawn(async move {
+        let stopping = tls_reload::watch_for_shutdown();
+        loop {
+            as_redirect = as_redirect || tls_reload::is_active() || tls_reload::configured();
+            let figment = rocket::Config::figment()
+                .merge(("port", port))
+                .merge(("address", crate::bind_address()));
+            let build = if as_redirect {
+                create_rocket_https_redirect(figment, pool.clone(), bucket.clone(), tempdir.clone())
+            } else {
+                create_rocket(figment, pool.clone(), bucket.clone(), tempdir.clone())
+            };
+            let rocket = match build.ignite().await {
+                Ok(rocket) => rocket,
+                Err(e) => {
+                    warn!("Unable to start Rocket server on port {}", port);
+                    report_error(e);
+                    return;
+                }
+            };
+            let switch = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let watcher = (!as_redirect).then(|| {
+                let (shutdown, switch) = (rocket.shutdown(), switch.clone());
+                rocket::tokio::spawn(async move {
+                    tls_reload::wait_until_secure().await;
+                    switch.store(true, std::sync::atomic::Ordering::SeqCst);
+                    shutdown.notify();
+                })
+            });
+            let stop = rocket::tokio::spawn({
+                let (mut stopping, shutdown) = (stopping.clone(), rocket.shutdown());
+                async move {
+                    let _ = stopping.wait_for(|stopped| *stopped).await;
+                    shutdown.notify();
+                }
+            });
+            let launched = rocket.launch().await;
+            stop.abort();
+            if let Some(watcher) = watcher {
+                watcher.abort();
+            }
+            if let Err(e) = launched {
+                warn!("Unable to start Rocket server on port {}", port);
+                report_error(e);
+                return;
+            }
+            if switch.load(std::sync::atomic::Ordering::SeqCst) && !*stopping.borrow() {
+                info!("TLS is now configured; port {} switches to redirecting to HTTPS.", port);
+                as_redirect = true;
+                continue;
+            }
+            return;
+        }
     })
 }
 
