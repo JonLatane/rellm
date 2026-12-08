@@ -92,7 +92,7 @@ struct MediaAdapter: Sendable {
             authorId: media.hasAuthor ? media.author.userID : nil,
             authorName: media.hasAuthor ? Self.authorName(media.author) : nil,
             createdAt: media.hasCreatedAt ? media.createdAt.date : nil,
-            totalBytes: media.sizes.reduce(0) { $0 + $1.sizeBytes }, originalBytes: original?.sizeBytes ?? 0,
+            totalBytes: media.sizes.reduce(UInt64(0)) { $0.addingReportingOverflow($1.sizeBytes).overflow ? UInt64.max : $0 + $1.sizeBytes }, originalBytes: original?.sizeBytes ?? 0,
             credits: Self.credits(media.metadata, has: media.hasMetadata),
             thumbnailURL: thumbnail(media, kind: kind), viewURL: viewURL(media, kind: kind), fileURL: fileURL(media),
             generated: media.generated, visibility: media.visibility, isExternal: external)

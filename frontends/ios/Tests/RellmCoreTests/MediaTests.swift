@@ -32,6 +32,11 @@ final class MediaAdapterTests: XCTestCase {
         XCTAssertNil(MediaKind.other.contentTypeFilter)
     }
 
+    func testSizesFromAServerThatAddUpPastTheMaximumDoNotTrap() {
+        let huge = media("h", [size(.original, "video/mp4", bytes: UInt64.max), size(.medium, "video/mp4", bytes: 10)])
+        XCTAssertEqual(MediaAdapter(endpoint: endpoint).item(huge).totalBytes, UInt64.max, "saturates instead of crashing")
+    }
+
     func testAnImageUsesItsMediumCopyWhenThereIsOne() {
         let adapter = MediaAdapter(endpoint: endpoint)
         let plain = adapter.item(media("a", [size(.original, "image/png")]))
