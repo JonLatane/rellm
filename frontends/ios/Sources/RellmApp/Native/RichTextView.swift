@@ -108,6 +108,8 @@ struct RichBlocksView: View {
             .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
         case .rule:
             Divider()
+        case .table(let rows):
+            RichTableView(rows: rows)
         case .image(let url, let alt):
             if let url = URL(string: url) {
                 AsyncImage(url: url) { phase in
@@ -121,5 +123,46 @@ struct RichBlocksView: View {
                 .accessibilityLabel(alt)
             }
         }
+    }
+}
+
+/// A table (HTML or pipe), as a grid with hairlines and bold header cells. Wider than the screen, it scrolls sideways
+/// rather than squeezing its columns to nothing.
+struct RichTableView: View {
+    let rows: [[RichTableCell]]
+    @Environment(\.appTheme) private var theme
+
+    private var columns: Int { rows.map(\.count).max() ?? 0 }
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
+                ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, row in
+                    GridRow {
+                        ForEach(0..<columns, id: \.self) { column in
+                            cell(column < row.count ? row[column] : nil, striped: rowIndex % 2 == 1)
+                        }
+                    }
+                }
+            }
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.35), lineWidth: 0.5))
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+        }
+    }
+
+    private func cell(_ cell: RichTableCell?, striped: Bool) -> some View {
+        Group {
+            if let cell {
+                RichInlineText(cell.content, weight: cell.isHeader ? .bold : nil)
+                    .multilineTextAlignment(cell.alignment == .center ? .center : cell.alignment == .trailing ? .trailing : .leading)
+                    .frame(minWidth: 60, maxWidth: 260, alignment: cell.alignment == .center ? .center : cell.alignment == .trailing ? .trailing : .leading)
+            } else {
+                Color.clear.frame(width: 60, height: 1)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(cell?.isHeader == true ? theme.accent.opacity(0.14) : striped ? Color.secondary.opacity(0.07) : Color.clear)
+        .overlay(Rectangle().stroke(Color.secondary.opacity(0.25), lineWidth: 0.5))
     }
 }

@@ -112,7 +112,7 @@ private struct MainTabs: View {
     }
 
     /// Narrow windows (a phone upright) get the floating bar at the bottom; wide ones (a Mac window, an iPad, a phone
-    /// on its side) a collapsible sidebar on the left with the tabs at the top and the Profiles button at the bottom.
+    /// on its side) a collapsible sidebar on the left with the tabs at the top and the Accounts button at the bottom.
     private func content(safeBottom: CGFloat) -> some View {
         GeometryReader { proxy in
             let wide = proxy.size.width >= NavBarMetrics.sidebarMinWidth
@@ -144,7 +144,7 @@ private struct MainTabs: View {
                             .transition(.opacity)
                             .accessibilityHidden(true)
                         // A card above the Accounts button, never the full screen: bottom right over the bar, or (wide)
-                        // bottom left beside the sidebar's Profiles button. The panel itself handles swiping it away.
+                        // bottom left beside the sidebar's Accounts button. The panel itself handles swiping it away.
                         HStack {
                             if !wide { Spacer(minLength: 0) }
                             AccountsPanel(maxHeight: max(0, proxy.size.height - (wide ? safeBottom + 8 : NavBarMetrics.top(safeBottom: safeBottom)) - proxy.safeAreaInsets.top - 80)) {
@@ -252,11 +252,11 @@ private struct TabPage: View {
             page
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(theme.background.ignoresSafeArea())
-                .navigationTitle(item.id == "home" ? model.displayName : item.title)
+                .navigationTitle(item.id == "home" ? model.shortName : item.title)
                 .navigationBarTitleDisplayMode(.inline)
                 .navigationDestination(for: AppRoute.self) { RouteDestination(route: $0) }
                 .toolbar {
-                    // With the sidebar closed, its button lives here, and so does the Profiles button.
+                    // With the sidebar closed, its button lives here, and so does the Accounts button.
                     ToolbarItem(placement: .topBarLeading) {
                         if sidebar.isAvailable && !sidebar.isExpanded {
                             Button { withAnimation(.smooth) { sidebar.isExpanded = true } } label: { Image(systemName: "sidebar.left") }
@@ -269,7 +269,7 @@ private struct TabPage: View {
                             Button { withAnimation(.smooth) { session.accountsOpen.toggle() } } label: {
                                 Image(systemName: session.book.isEmpty ? "person.crop.circle" : "person.crop.circle.fill")
                             }
-                            .accessibilityLabel(session.book.isEmpty ? "Login" : "Profiles")
+                            .accessibilityLabel(session.book.isEmpty ? "Login" : "Accounts")
                         }
                         if !session.rellmAccounts.isEmpty {
                             Button { router.path.append(.messages) } label: { MessagesBarIcon(inbox: session.inbox) }

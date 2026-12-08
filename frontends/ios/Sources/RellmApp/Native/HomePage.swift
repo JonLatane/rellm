@@ -16,7 +16,6 @@ struct HomePage: View {
         let models = holder.models(session: session, config: config)
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                header
                 if !config.pinnedPostIds.isEmpty {
                     PinnedPostsSection(ids: config.pinnedPostIds, model: models.pinned, collapsed: $pinnedCollapsed)
                 }
@@ -67,21 +66,6 @@ struct HomePage: View {
                 if config.target == .events { await models.events.reload() }
                 await models.pinned.load(ids: config.pinnedPostIds, session: session)
             }
-        }
-    }
-
-    @ViewBuilder
-    private var header: some View {
-        let blocks = MarkdownParser(base: session.endpoint.url(path: "/")).parse(app.branding.description ?? "")
-        if !blocks.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(app.displayName).font(.title2.weight(.bold))
-                RichBlocksView(blocks: blocks)
-            }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
-            .padding(.horizontal, 12)
         }
     }
 

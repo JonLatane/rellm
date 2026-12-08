@@ -2,8 +2,11 @@ import Foundation
 
 /// A CommonMark/GFM-flavored Markdown parser for post content -- the subset people actually write in a social network
 /// (headings, emphasis, links, images, lists, quotes, code, rules), matching the web app, which renders with `marked` in
-/// `gfm` + `breaks` mode: a single newline is a line break. Raw HTML is never interpreted (it is shown as text), and
-/// only http(s)/mailto links survive, so nothing a stranger writes can do more than show text, links and images.
+/// `gfm` + `breaks` mode: a single newline is a line break. Like the web app, which lets `marked` pass HTML through
+/// and sanitizes it, a small safe subset of raw HTML is read -- block HTML such as `<table>`, and inline `<a href>`,
+/// `<b>`/`<strong>`, `<i>`/`<em>`, `<code>`, `<br>`, `<img>` -- through `HTMLContentParser`, which drops scripts, styles
+/// and unknown tags (keeping their text). Only http(s)/mailto links survive, so nothing a stranger writes can do more
+/// than show text, links and images.
 struct MarkdownParser: Sendable {
     /// Where relative links and images (`/media/<id>`) resolve to: the server the content is from.
     var base: URL?
@@ -53,6 +56,18 @@ struct MarkdownParser: Sendable {
                 }
                 index += 1  // the closing fence (or past the end: an unclosed fence runs to the end)
                 result.append(.code(language: fence.language, text: code.joined(separator: "\n")))
+                continue
+            }
+            // Block-level HTML (a `<table>`, `<div>`...), read as HTML.
+            if paragraph.isEmpty, let (html, next) = htmlBlock(lines, from: index) {
+                result.append(contentsOf: html)
+                index = next
+                continue
+            }
+            // A GFM pipe table: a header row, then a `---|:---:` delimiter row.
+            if paragraph.isEmpty, let (table, next) = pipeTable(lines, from: index) {
+                result.append(table)
+                index = next
                 continue
             }
             // Indented code (not inside a paragraph).
@@ -115,6 +130,129 @@ struct MarkdownParser: Sendable {
             index += 1
         }
         flushParagraph()
+        return result
+    }
+
+    // MARK: HTML blocks and tables
+
+    /// Tags whose line starts a block of HTML (CommonMark's "type 6" set, minus the ones Markdown covers better).
+    private static let htmlBlockTags: Set<String> = [
+        "table", "div", "p", "center", "section", "article", "details", "summary", "figure", "figcaption", "aside",
+        "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre", "ul", "ol", "dl", "hr", "header", "footer", "nav", "main",
+    ]
+    /// Of those, the ones that may contain blank lines (everything else ends at the first blank line, as in CommonMark).
+    private static let htmlSpansBlankLines: Set<String> = ["table", "div", "center", "section", "article", "details", "figure", "ul", "ol", "dl", "blockquote", "pre"]
+
+    /// The HTML block starting at `start`, parsed to blocks, and the index after it -- nil if the line isn't one.
+    private func htmlBlock(_ lines: [String], from start: Int) -> ([RichBlock], Int)? {
+        let first = lines[start]
+        guard Self.indentWidth(first) <= 3 else { return nil }
+        let trimmed = first.drop { $0 == " " }
+        guard trimmed.first == "<", trimmed.count > 1 else { return nil }
+        let name = String(trimmed.dropFirst().prefix { $0.isLetter || $0.isNumber }).lowercased()
+        guard Self.htmlBlockTags.contains(name) else { return nil }
+        // The tag must be a tag: `<p` followed by whitespace, `>` or `/` (not `<pre-x`, `<paragraph`).
+        let after = trimmed.dropFirst(1 + name.count).first
+        guard after == nil || after == " " || after == ">" || after == "/" || after == "\t" else { return nil }
+
+        var collected: [String] = []
+        var index = start
+        let spansBlanks = Self.htmlSpansBlankLines.contains(name)
+        while index < lines.count {
+            let line = lines[index]
+            if line.trimmingCharacters(in: .whitespaces).isEmpty {
+                if !spansBlanks || Self.htmlBalanced(collected, name: name) { break }
+                // Keep going through blank lines only while the element is still open.
+                collected.append(line)
+                index += 1
+                continue
+            }
+            collected.append(line)
+            index += 1
+            if spansBlanks, Self.htmlBalanced(collected, name: name) { break }
+        }
+        let html = collected.joined(separator: "\n")
+        return (HTMLContentParser(emoji: emoji, base: base).parse(html), index)
+    }
+
+    /// Whether every `<name>` opened in the lines has been closed.
+    private static func htmlBalanced(_ lines: [String], name: String) -> Bool {
+        var depth = 0
+        for token in HTMLContentParser.tokenize(lines.joined(separator: "\n")) {
+            switch token {
+            case .open(let tag, _, let selfClosing) where tag == name && !selfClosing: depth += 1
+            case .close(let tag) where tag == name: depth -= 1
+            default: break
+            }
+        }
+        return depth <= 0
+    }
+
+    /// `| a | b |` / `|---|:-:|` / rows... (GFM). The header row's cells and the delimiter row's must be the same number.
+    private func pipeTable(_ lines: [String], from start: Int) -> (RichBlock, Int)? {
+        guard start + 1 < lines.count, Self.indentWidth(lines[start]) <= 3, lines[start].contains("|") else { return nil }
+        let header = Self.splitRow(lines[start])
+        guard let alignments = Self.delimiterRow(lines[start + 1]), alignments.count == header.count, !header.isEmpty else { return nil }
+        var rows: [[RichTableCell]] = [
+            header.enumerated().map { RichTableCell(content: inlines($1), isHeader: true, alignment: alignments[$0]) }
+        ]
+        var index = start + 2
+        while index < lines.count {
+            let line = lines[index]
+            if line.trimmingCharacters(in: .whitespaces).isEmpty || Self.startsBlock(line) { break }
+            var cells = Self.splitRow(line)
+            if cells.count > header.count { cells = Array(cells.prefix(header.count)) }
+            while cells.count < header.count { cells.append("") }
+            rows.append(cells.enumerated().map { RichTableCell(content: inlines($1), alignment: alignments[$0]) })
+            index += 1
+        }
+        return (.table(rows: rows), index)
+    }
+
+    /// A table row's cells: split on unescaped `|` outside code spans, edge pipes dropped, each trimmed.
+    static func splitRow(_ line: String) -> [String] {
+        var cells: [String] = []
+        var current = ""
+        var inCode = false
+        var chars = Array(line.trimmingCharacters(in: .whitespaces))
+        if chars.first == "|" { chars.removeFirst() }
+        var i = 0
+        var closedWithPipe = false
+        while i < chars.count {
+            let c = chars[i]
+            closedWithPipe = false
+            if c == "\\", i + 1 < chars.count, chars[i + 1] == "|" {
+                current.append("|")
+                i += 2
+                continue
+            }
+            if c == "`" { inCode.toggle() }
+            if c == "|", !inCode {
+                cells.append(current.trimmingCharacters(in: .whitespaces))
+                current = ""
+                closedWithPipe = true
+            } else {
+                current.append(c)
+            }
+            i += 1
+        }
+        if !closedWithPipe { cells.append(current.trimmingCharacters(in: .whitespaces)) }
+        return cells
+    }
+
+    /// The alignments a delimiter row (`---`, `:--`, `:-:`, `--:`) gives its columns, nil if the line isn't one.
+    static func delimiterRow(_ line: String) -> [RichTableCell.Alignment]? {
+        guard line.contains("-"), line.contains("|") || line.trimmingCharacters(in: .whitespaces).hasPrefix(":") else { return nil }
+        let cells = splitRow(line)
+        guard !cells.isEmpty else { return nil }
+        var result: [RichTableCell.Alignment] = []
+        for cell in cells {
+            let left = cell.hasPrefix(":")
+            let right = cell.hasSuffix(":")
+            let dashes = cell.dropFirst(left ? 1 : 0).dropLast(right ? 1 : 0)
+            guard !dashes.isEmpty, dashes.allSatisfy({ $0 == "-" }) else { return nil }
+            result.append(left && right ? .center : right ? .trailing : .leading)
+        }
         return result
     }
 
@@ -392,6 +530,12 @@ struct MarkdownParser: Sendable {
                         i += 1
                     }
                 case "<":
+                    if let (html, next) = htmlInline(chars, at: i, style: style, insideLink: insideLink) {
+                        flush()
+                        output.append(contentsOf: html)
+                        i = next
+                        continue
+                    }
                     if !insideLink, let close = chars[i...].firstIndex(of: ">"), close > i + 1 {
                         let inner = String(chars[(i + 1)..<close])
                         if !inner.contains(" "), (inner.hasPrefix("http://") || inner.hasPrefix("https://") || inner.hasPrefix("mailto:")),
@@ -422,6 +566,68 @@ struct MarkdownParser: Sendable {
             }
             flush()
             return output
+        }
+
+        /// Inline HTML at `start`: `<a href>..</a>`, `<b>`/`<strong>`, `<i>`/`<em>`, `<u>`, `<s>`/`<del>`, `<code>`, `<br>`,
+        /// `<img>`; a stray closing tag of those is dropped. Anything else (`<span>`, `<script>`, a literal `<`) is nil, so
+        /// the text stays as typed.
+        private func htmlInline(_ chars: [Character], at start: Int, style: RichStyle, insideLink: Bool) -> ([RichInline], Int)? {
+            guard start + 1 < chars.count, chars[start + 1].isLetter || chars[start + 1] == "/",
+                let end = HTMLContentParser.tagEnd(chars, from: start + 1)
+            else { return nil }
+            guard let token = HTMLContentParser.tokenize(String(chars[start...end])).first else { return nil }
+            let styles: [String: RichStyle] = [
+                "b": .bold, "strong": .bold, "i": .italic, "em": .italic, "u": [], "s": .strikethrough, "del": .strikethrough,
+                "strike": .strikethrough, "code": .code,
+            ]
+            switch token {
+            case .close(let name):
+                return styles[name] != nil || name == "a" ? ([], end + 1) : nil
+            case .open(let name, let attributes, let selfClosing):
+                if name == "br" { return ([.lineBreak], end + 1) }
+                if name == "img" {
+                    guard let src = attributes["src"], let safe = LinkSafety.safeURL(src, relativeTo: markdown.base) else { return ([], end + 1) }
+                    return ([.image(url: safe, alt: attributes["alt"] ?? "")], end + 1)
+                }
+                guard !selfClosing, name == "a" || styles[name] != nil else { return nil }
+                let close = Self.findClosingTag(name, in: chars, from: end + 1)
+                let inner = Array(chars[(end + 1)..<(close?.start ?? chars.count)])
+                let next = close?.end ?? chars.count
+                if name == "a" {
+                    guard !insideLink else { return (parse(inner, style: style, insideLink: true), next) }
+                    guard let safe = LinkSafety.safeURL(attributes["href"] ?? "", relativeTo: markdown.base) else {
+                        return (parse(inner, style: style), next)
+                    }
+                    let children = parse(inner, style: style, insideLink: true)
+                    return (children.isEmpty ? [] : [.link(children, url: safe)], next)
+                }
+                return (parse(inner, style: style.union(styles[name] ?? []), insideLink: insideLink), next)
+            case .text:
+                return nil
+            }
+        }
+
+        /// The `</name>` closing the element whose content starts at `from`, honoring nested elements of the same name.
+        static func findClosingTag(_ name: String, in chars: [Character], from: Int) -> (start: Int, end: Int)? {
+            var depth = 1
+            var i = from
+            while i < chars.count {
+                if chars[i] == "<", i + 1 < chars.count, let end = HTMLContentParser.tagEnd(chars, from: i + 1),
+                    let token = HTMLContentParser.tokenize(String(chars[i...end])).first
+                {
+                    switch token {
+                    case .open(let tag, _, let selfClosing) where tag == name && !selfClosing: depth += 1
+                    case .close(let tag) where tag == name:
+                        depth -= 1
+                        if depth == 0 { return (i, end + 1) }
+                    default: break
+                    }
+                    i = end + 1
+                    continue
+                }
+                i += 1
+            }
+            return nil
         }
 
         /// `*x*`, `**x**`, `***x***`, `_x_`, `__x__`, `~~x~~` at `start`: the inner characters, the index after the closing

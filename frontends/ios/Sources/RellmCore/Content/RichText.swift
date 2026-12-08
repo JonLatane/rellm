@@ -11,6 +11,8 @@ indirect enum RichBlock: Equatable, Sendable {
     case rule
     /// An image on a line of its own.
     case image(url: String, alt: String)
+    /// A table (an HTML `<table>` or a GFM pipe table): rows of cells, header cells flagged.
+    case table(rows: [[RichTableCell]])
 
     /// The text alone, for accessibility labels, search and tests.
     var plainText: String {
@@ -21,8 +23,17 @@ indirect enum RichBlock: Equatable, Sendable {
         case .code(_, let text): return text
         case .rule: return ""
         case .image(_, let alt): return alt
+        case .table(let rows): return rows.map { $0.map { RichInline.plainText($0.content) }.joined(separator: "\t") }.joined(separator: "\n")
         }
     }
+}
+
+/// One cell of a `RichBlock.table`.
+struct RichTableCell: Equatable, Sendable {
+    enum Alignment: Equatable, Sendable { case leading, center, trailing }
+    var content: [RichInline]
+    var isHeader = false
+    var alignment: Alignment = .leading
 }
 
 struct RichStyle: OptionSet, Equatable, Sendable {
@@ -49,6 +60,12 @@ extension RichBlock {
         case .heading(let level, let inlines): return .heading(level: level, inlines.map { $0.resolvingLocalHost(host) })
         case .quote(let blocks): return .quote(blocks.map { $0.resolvingLocalHost(host) })
         case .list(let ordered, let start, let items): return .list(ordered: ordered, start: start, items: items.map { $0.map { $0.resolvingLocalHost(host) } })
+        case .table(let rows):
+            return .table(rows: rows.map { $0.map { cell in
+                var copy = cell
+                copy.content = cell.content.map { $0.resolvingLocalHost(host) }
+                return copy
+            } })
         case .code, .rule, .image: return self
         }
     }

@@ -115,9 +115,12 @@ final class MarkdownParserTests: XCTestCase {
         XCTAssertEqual(parse("in 2024.\n2020. was a year").count, 1)
     }
 
-    func testRawHtmlIsShownAsTextNotInterpreted() {
+    func testOnlyASafeSubsetOfRawHtmlIsInterpreted() {
+        // Scripts are never run (nor made into anything but text); formatting is read, attributes like `onerror` dropped,
+        // and an image whose source isn't a web address or a path on the server is dropped.
         XCTAssertEqual(parse("<script>alert(1)</script>").first?.plainText, "<script>alert(1)</script>")
-        XCTAssertEqual(parse("<b>hi</b> <img src=x onerror=y>").first?.plainText, "<b>hi</b> <img src=x onerror=y>")
+        XCTAssertEqual(parse("<b>hi</b> <img src=x onerror=y>"), [.paragraph([.text("hi", .bold), .text(" ", [])])])
+        XCTAssertEqual(parse("<img src=\"https://x.example/a.png\" alt=\"A\" onerror=\"y\">"), [.paragraph([.image(url: "https://x.example/a.png", alt: "A")])])
     }
 
     func testEscapes() {
@@ -163,6 +166,74 @@ final class MarkdownParserTests: XCTestCase {
         _ = parse(String(repeating: "- ", count: 200) + "x")
         _ = parse(String(repeating: "`", count: 3001))
         XCTAssertLessThan(Date().timeIntervalSince(started), 10)
+    }
+
+    func testHTMLTableRenders() {
+        let html = """
+            Intro
+
+            <table>
+              <thead><tr><th>Item</th><th align="right">Price</th></tr></thead>
+              <tbody>
+                <tr><td><a href="https://shop.example/tee">Tee</a></td><td>$20</td></tr>
+
+                <tr><td>Hat</td><td><b>$15</b></td></tr>
+              </tbody>
+            </table>
+            After
+            """
+        let blocks = parse(html)
+        XCTAssertEqual(blocks.count, 3)
+        XCTAssertEqual(blocks[0].plainText, "Intro")
+        XCTAssertEqual(blocks[2].plainText, "After")
+        guard case .table(let rows) = blocks[1] else { return XCTFail("expected a table, got \(blocks[1])") }
+        XCTAssertEqual(rows.count, 3)
+        XCTAssertEqual(rows[0].map(\.isHeader), [true, true])
+        XCTAssertEqual(rows[0][1].alignment, .trailing)
+        XCTAssertEqual(rows[1][0].content, [.link([.text("Tee", [])], url: "https://shop.example/tee")])
+        XCTAssertEqual(rows[2][1].content, [.text("$15", .bold)])
+        XCTAssertEqual(blocks[1].plainText, "Item\tPrice\nTee\t$20\nHat\t$15")
+    }
+
+    func testHTMLTableToleratesOmittedCloseTagsAndNestedTables() {
+        guard case .table(let rows)? = parse("<table><tr><td>a<td>b<tr><td>c<td><table><tr><td>deep</td></tr></table></table>").first else {
+            return XCTFail("expected a table")
+        }
+        XCTAssertEqual(rows.map { $0.map { RichInline.plainText($0.content) } }, [["a", "b"], ["c", "deep"]])
+    }
+
+    func testHTMLTableNeverRunsScriptsOrUnsafeLinks() {
+        let blocks = parse("<table><tr><td><script>alert(1)</script><a href=\"javascript:alert(2)\">click</a></td></tr></table>")
+        guard case .table(let rows)? = blocks.first else { return XCTFail("expected a table") }
+        XCTAssertEqual(rows[0][0].content, [.text("click", [])])
+    }
+
+    func testPipeTables() {
+        let blocks = parse("| Name | Qty |\n|:--|--:|\n| **Tee** | 2 |\n| Hat |\n\nafter")
+        guard case .table(let rows) = blocks[0] else { return XCTFail("expected a table") }
+        XCTAssertEqual(rows.count, 3)
+        XCTAssertEqual(rows[0].map(\.alignment), [.leading, .trailing])
+        XCTAssertEqual(rows[1][0].content, [.text("Tee", .bold)])
+        XCTAssertEqual(rows[2].map { RichInline.plainText($0.content) }, ["Hat", ""])
+        XCTAssertEqual(blocks[1].plainText, "after")
+        // A lone pipe row, or a rule under text, isn't a table.
+        XCTAssertEqual(parse("a | b\n---").first, .heading(level: 2, [.text("a | b", [])]))
+        XCTAssertEqual(parse("a | b").first?.plainText, "a | b")
+    }
+
+    func testInlineHTMLLinksAndFormatting() {
+        XCTAssertEqual(parse("see <a href=\"https://x.example/a\">the <b>shop</b></a> now"), [.paragraph([
+            .text("see ", []), .link([.text("the ", []), .text("shop", .bold)], url: "https://x.example/a"), .text(" now", []),
+        ])])
+        XCTAssertEqual(parse("a<br>b <i>it</i> <code>x</code>"), [.paragraph([
+            .text("a", []), .lineBreak, .text("b ", []), .text("it", .italic), .text(" ", []), .text("x", .code),
+        ])])
+        // Relative links resolve against the server; unsafe ones keep only their text; autolinks still work.
+        XCTAssertEqual(parse("<a href=\"/post/1\">p</a>"), [.paragraph([.link([.text("p", [])], url: "https://rellm.org/post/1")])])
+        XCTAssertEqual(parse("<a href=\"javascript:x\">p</a>"), [.paragraph([.text("p", [])])])
+        XCTAssertEqual(parse("<https://x.example>").first?.plainText, "https://x.example")
+        // Unknown tags and plain comparisons stay as typed.
+        XCTAssertEqual(parse("1 < 2 and <span>x</span>").first?.plainText, "1 < 2 and <span>x</span>")
     }
 
     func testEmptyInput() {
