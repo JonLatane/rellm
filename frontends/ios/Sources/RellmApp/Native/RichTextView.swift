@@ -187,20 +187,29 @@ struct InlineImageView: View {
     let link: String?
     /// A picture of its own (a block) uses the width; one in a line of text or a table cell stays small.
     var fullWidth = false
+    @Environment(\.loadsRemoteImages) private var loadsAutomatically
+    /// The address the reader tapped to load: a different one (the content was edited under this view) needs a new tap.
+    @State private var approvedURL: String?
 
     var body: some View {
-        if let target = link.flatMap(URL.init(string:)) {
-            Link(destination: target) { image }
-        } else {
-            image
+        if loadsAutomatically || approvedURL == url {
+            if let target = link.flatMap(URL.init(string:)) {
+                Link(destination: target) { image }
+            } else {
+                image
+            }
+        } else if URL(string: url) != nil {
+            // Loading is its own control, never inside the link: tapping it must not also open the destination.
+            Button { approvedURL = url } label: {
+                Label(alt.isEmpty ? "Load image" : "Load image: \(alt)", systemImage: "photo")
+                    .font(.footnote)
+            }
+            .buttonStyle(.bordered)
         }
     }
 
-    @Environment(\.loadsRemoteImages) private var loadsAutomatically
-    @State private var tapped = false
-
     @ViewBuilder private var image: some View {
-        if let url = URL(string: url), loadsAutomatically || tapped {
+        if let url = URL(string: url) {
             AsyncImage(url: url) { phase in
                 switch phase {
                 case .success(let image): image.resizable().scaledToFit()
@@ -210,12 +219,6 @@ struct InlineImageView: View {
             }
             .frame(maxWidth: fullWidth ? .infinity : 260, maxHeight: fullWidth ? nil : 260, alignment: .leading)
             .accessibilityLabel(alt.isEmpty ? "Image" : alt)
-        } else if URL(string: url) != nil {
-            Button { tapped = true } label: {
-                Label(alt.isEmpty ? "Load image" : "Load image: \(alt)", systemImage: "photo")
-                    .font(.footnote)
-            }
-            .buttonStyle(.bordered)
         }
     }
 }

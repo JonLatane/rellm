@@ -146,6 +146,34 @@ struct MarkdownParser: Sendable {
     /// Elements whose content is all markup, so a blank line followed by plain text means the element was left open.
     private static let htmlOnlyMarkupContinues: Set<String> = ["table", "ul", "ol", "dl"]
 
+    /// Whether the `<name>` opened at `lines[start]` is closed (every `<name` open matched by a `</name`, by exact tag name) --
+    /// looking at most `htmlLookaheadLines` ahead (one still open by then counts as left open).
+    private static let htmlLookaheadLines = 300
+    private static func htmlCloses(_ lines: [String], from start: Int, name: String) -> Bool {
+        let open = "<" + name
+        let close = "</" + name
+        var depth = 0
+        func tagBoundary(_ rest: Substring, _ prefix: String) -> Bool {
+            guard let next = rest.dropFirst(prefix.count).first else { return true }
+            return next == ">" || next == "/" || next.isWhitespace
+        }
+        for line in lines[start..<min(lines.count, start + htmlLookaheadLines)] {
+            let lower = line.lowercased()
+            var from = lower.startIndex
+            while let lt = lower[from...].firstIndex(of: "<") {
+                let rest = lower[lt...]
+                if rest.hasPrefix(close), tagBoundary(rest, close) {
+                    depth -= 1
+                    if depth <= 0 { return true }
+                } else if rest.hasPrefix(open), tagBoundary(rest, open) {
+                    depth += 1
+                }
+                from = lower.index(after: lt)
+            }
+        }
+        return false
+    }
+
     private static func nextNonBlankStartsTag(_ lines: [String], after index: Int) -> Bool {
         var i = index + 1
         while i < lines.count {
@@ -173,12 +201,25 @@ struct MarkdownParser: Sendable {
         let spansBlanks = Self.htmlSpansBlankLines.contains(name)
         // Only a table/list with no closing tag anywhere after it is "left open" (a blank line inside a cell or list item that
         // does close is just a blank line).
-        let hasLaterClose = !Self.htmlOnlyMarkupContinues.contains(name)
-            || lines[start...].contains { $0.range(of: "</\(name)", options: .caseInsensitive) != nil }
+        let hasLaterClose = !Self.htmlOnlyMarkupContinues.contains(name) || Self.htmlCloses(lines, from: start, name: name)
+        // How many `<name>` are open so far, kept as lines are added (re-reading everything collected at each line would make a
+        // long block quadratic).
+        var depth = 0
+        func add(_ line: String) {
+            collected.append(line)
+            guard spansBlanks else { return }
+            for token in HTMLContentParser.tokenize(line) {
+                switch token {
+                case .open(let tag, _, let selfClosing) where tag == name && !selfClosing: depth += 1
+                case .close(let tag) where tag == name: depth -= 1
+                default: break
+                }
+            }
+        }
         while index < lines.count {
             let line = lines[index]
             if line.trimmingCharacters(in: .whitespaces).isEmpty {
-                if !spansBlanks || Self.htmlBalanced(collected, name: name) { break }
+                if !spansBlanks || depth <= 0 { break }
                 // A table or list that was never closed ends where its markup does: prose after a blank line is not part of it.
                 if !hasLaterClose, !Self.nextNonBlankStartsTag(lines, after: index) { break }
                 // Keep going through blank lines only while the element is still open.
@@ -186,25 +227,12 @@ struct MarkdownParser: Sendable {
                 index += 1
                 continue
             }
-            collected.append(line)
+            add(line)
             index += 1
-            if spansBlanks, Self.htmlBalanced(collected, name: name) { break }
+            if spansBlanks, depth <= 0 { break }
         }
         let html = collected.joined(separator: "\n")
         return (HTMLContentParser(emoji: emoji, base: base).parse(html), index)
-    }
-
-    /// Whether every `<name>` opened in the lines has been closed.
-    private static func htmlBalanced(_ lines: [String], name: String) -> Bool {
-        var depth = 0
-        for token in HTMLContentParser.tokenize(lines.joined(separator: "\n")) {
-            switch token {
-            case .open(let tag, _, let selfClosing) where tag == name && !selfClosing: depth += 1
-            case .close(let tag) where tag == name: depth -= 1
-            default: break
-            }
-        }
-        return depth <= 0
     }
 
     /// `| a | b |` / `|---|:-:|` / rows... (GFM). The header row's cells and the delimiter row's must be the same number.
@@ -659,15 +687,24 @@ struct MarkdownParser: Sendable {
                     let end = HTMLContentParser.tagEnd(chars, from: i + 1)
                     budget -= (end ?? min(chars.count, i + 1 + HTMLContentParser.maxTagLength)) - i
                     if let end, let token = HTMLContentParser.tokenize(String(chars[i...end])).first {
+                        // Only a tag the tokenizer recognizes at `i` is stepped over: a literal `<` (`1 < 2`) before a real
+                        // closing tag is text, and the `>` that ends that tag is still ahead.
                         switch token {
-                        case .open(let tag, _, let selfClosing) where tag == name && !selfClosing: depth += 1
-                        case .close(let tag) where tag == name:
-                            depth -= 1
-                            if depth == 0 { return (i, end + 1) }
-                        default: break
+                        case .open(let tag, _, let selfClosing):
+                            if tag == name && !selfClosing { depth += 1 }
+                            i = end + 1
+                            budget -= 1
+                            continue
+                        case .close(let tag):
+                            if tag == name {
+                                depth -= 1
+                                if depth == 0 { return (i, end + 1) }
+                            }
+                            i = end + 1
+                            continue
+                        case .text:
+                            break
                         }
-                        i = end + 1
-                        continue
                     }
                 }
                 budget -= 1

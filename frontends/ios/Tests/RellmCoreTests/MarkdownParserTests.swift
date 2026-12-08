@@ -201,6 +201,29 @@ final class MarkdownParserTests: XCTestCase {
         XCTAssertTrue(RichInline.plainText(rows[0][0].content).contains("second paragraph"))
     }
 
+    func testALiteralLessThanInsideStyledTextDoesNotSwallowTheClose() {
+        guard case .paragraph(let inlines)? = parse("<b>1 < 2</b> outside").first else { return XCTFail("expected a paragraph") }
+        let outside = inlines.compactMap { inline -> RichStyle? in
+            if case .text(let text, let style) = inline, text.contains("outside") { return style }
+            return nil
+        }
+        XCTAssertEqual(outside.count, 1)
+        XCTAssertFalse(outside[0].contains(.bold), "the text after </b> must not be bold")
+    }
+
+    func testUnclosedTablesRecoverEvenWhenALaterTableCloses() {
+        // The first table is never closed (its blank line is followed by prose); the second one is closed on its own.
+        let blocks = parse("<table>\n<tr><td>a</td></tr>\n\nprose between\n\n<table>\n<tr><td>b</td></tr>\n</table>")
+        XCTAssertTrue(blocks.contains { $0.plainText == "prose between" }, "got \(blocks)")
+    }
+
+    func testManyUnclosedBlocksSeparatedByProseStayFast() {
+        let text = (0..<3_000).map { _ in "<table>\n<tr><td>x</td></tr>\n\nprose" }.joined(separator: "\n\n")
+        let started = Date()
+        XCTAssertFalse(parse(text).isEmpty)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 10)
+    }
+
     func testMalformedMarkupDoesNotScanQuadratically() {
         // Neither of these may take more than a moment: `<` with no `>` anywhere, and open tags with no close.
         for (label, text) in [

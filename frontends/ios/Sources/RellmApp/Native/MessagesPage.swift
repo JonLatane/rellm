@@ -60,11 +60,17 @@ final class InboxModel: ObservableObject {
         guard var snapshot = snapshots[accountId] else { return }
         localChanges[accountId, default: 0] += 1
         func merged(_ old: FulfillmentThread, isAdminList: Bool) -> FulfillmentThread {
-            var updated = thread
-            // The marker of the list not being changed stays what that list had.
+            // A poll may already hold notes newer than this answer (which was asked for before they were written): those
+            // stay, and only the answer's markers are taken.
+            let pollIsNewer = thread.notes.count < old.notes.count
+            var updated = pollIsNewer ? old : thread
             if isAdminList != admin {
+                // The marker of the list not being changed stays what that list had.
                 updated.notesLastRead = old.notesLastRead
                 updated.adminNotesLastRead = old.adminNotesLastRead
+            } else if pollIsNewer {
+                updated.notesLastRead = thread.notesLastRead
+                updated.adminNotesLastRead = thread.adminNotesLastRead
             }
             return updated
         }

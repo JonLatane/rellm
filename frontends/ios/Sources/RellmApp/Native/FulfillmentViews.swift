@@ -82,6 +82,8 @@ private struct FulfillmentThreadContent: View {
     @State private var opened = false
     /// Opening or reading the chat failed: offer "Try Again".
     @State private var needsRetry = false
+    /// A note landed while something else held `busy`: read once that is done.
+    @State private var readPending = false
 
     var body: some View {
         let thread = inbox.thread(threadId, accountId: account.id, admin: admin)
@@ -180,9 +182,9 @@ private struct FulfillmentThreadContent: View {
             let data = session.dataSource(host: account.host, account: account.id)
         else { return }
         busy = true
-        defer { busy = false }
         error = nil
         needsRetry = false
+        defer { release() }
         do {
             if admin, thread.isHosting, thread.status == .awaitingHostAdmin {
                 let saved = try await data.appendFulfillmentNote(to: thread, userId: account.userId, text: "", status: .inProgress)
@@ -203,12 +205,25 @@ private struct FulfillmentThreadContent: View {
         if opened { await readWhileOpen() } else { await open() }
     }
 
-    /// For notes that arrive while the page is open.
+    /// For notes that arrive while the page is open. One that lands while another write holds `busy` is read when that ends.
     private func readWhileOpen() async {
-        guard opened, !busy else { return }
+        guard opened else { return }
+        guard !busy else {
+            readPending = true
+            return
+        }
         busy = true
-        defer { busy = false }
+        defer { release() }
         await markRead()
+    }
+
+    /// Ends the exclusive section, and starts the read a note asked for while it was held.
+    private func release() {
+        busy = false
+        if readPending {
+            readPending = false
+            Task { await readWhileOpen() }
+        }
     }
 
     /// Moves the reader's marker past what's shown. A note that lands while that is in flight is caught by looking again.
@@ -216,13 +231,17 @@ private struct FulfillmentThreadContent: View {
     private func markRead() async {
         guard let data = session.dataSource(host: account.host, account: account.id) else { return }
         for _ in 0..<3 {
+            readPending = false
             guard let current = inbox.thread(threadId, accountId: account.id, admin: admin),
                 current.unreadCount(readerId: account.userId, asAdmin: admin) > 0
             else { return }
             do {
                 let saved = try await data.markFulfillmentNotesRead(current, asAdmin: admin)
                 inbox.replace(saved, accountId: account.id, admin: admin)
-                needsRetry = false
+                if needsRetry {
+                    needsRetry = false
+                    error = nil
+                }
             } catch {
                 fail("Couldn't mark this chat as read", error)
                 return
@@ -240,14 +259,19 @@ private struct FulfillmentThreadContent: View {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         busy = true
         error = nil
-        defer { busy = false }
+        defer { release() }
         do {
             let saved = try await data.appendFulfillmentNote(to: thread, userId: account.userId, text: text, status: status)
             inbox.replace(saved, accountId: account.id, admin: admin)
             draft = ""
             await inbox.refresh()
+            // Whatever the refresh brought in (another admin's or the buyer's note) is read too.
+            if opened { await markRead() }
         } catch {
             self.error = WriteFailure.message(for: error)
+            // The note was refused because the chat moved on (another admin wrote first): show it as it is now, keeping the
+            // draft, so the next send is against the current history instead of a stale copy.
+            await inbox.refresh()
         }
     }
 }
