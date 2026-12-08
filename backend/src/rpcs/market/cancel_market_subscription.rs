@@ -37,6 +37,12 @@ pub fn cancel_market_subscription(
         validate_permission(&Some(current_user), Permission::Admin)?;
     }
 
+    // Apple bills these until the buyer cancels in their App Store subscription settings: canceling here would free the
+    // slot and revoke the entitlement while Apple kept charging. (The server follows Apple's own notification instead.)
+    if existing.apple_original_transaction_id.is_some() {
+        return Err(Status::new(Code::FailedPrecondition, "manage_in_app_store"));
+    }
+
     // Only the call that actually flips `canceled_at` frees the slot, atomically with it under the
     // product's row lock -- see `cancel_market_subscription_and_release_slot`. Everything else (already
     // canceled, whether still `SUBSCRIPTION_ACTIVE_BUT_CANCELED` or fully `SUBSCRIPTION_CANCELED`) is the

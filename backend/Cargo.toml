@@ -150,6 +150,7 @@ psl = "2"
 # In-memory approximate nearest-neighbor index (USearch, C++ via cxx) for the per-namespace
 # `vector_search_service`. Off by default: nothing else needs it, and it adds a C++ build.
 usearch = { version = "2.26", optional = true }
+x509-parser = { version = "0.18.1", features = ["verify"] }
 
 [features]
 static_pq = ["dep:pq-sys"]

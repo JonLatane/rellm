@@ -353,6 +353,19 @@ pub fn configure_server(
         );
     }
 
+    // `market_settings.apple_config` left unset by the client (older ones don't know it) keeps what is stored; set, it
+    // replaces it (nothing in it is secret, so there is nothing to merge field by field).
+    if request.market_settings.as_ref().is_some_and(|m| m.apple_config.is_none()) {
+        let existing_apple_config = get_server_configuration_model(conn)
+            .ok()
+            .and_then(|c| c.market_settings)
+            .and_then(|m| serde_json::from_value::<protos::MarketSettings>(m).ok())
+            .and_then(|m| m.apple_config);
+        if let (Some(existing), Some(market)) = (existing_apple_config, new_config.market_settings.as_mut()) {
+            market["apple_config"] = serde_json::to_value(existing).unwrap();
+        }
+    }
+
     // `media_settings.server_media_usage_bytes`/`server_media_usage_calculated_at`/
     // `server_object_storage_usage_bytes`/`server_object_storage_usage_calculated_at` are
     // read-only -- populated only by the `calculate_server_media_usage`/

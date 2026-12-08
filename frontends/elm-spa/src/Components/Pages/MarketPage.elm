@@ -34,7 +34,7 @@ import Dict exposing (Dict)
 import Effect exposing (Effect)
 import Gen.Route as Route
 import Grpc
-import Html exposing (Html, button, div, h1, input, label, option, p, select, span, text, textarea)
+import Html exposing (Html, button, div, h1, input, label, option, p, select, small, span, text, textarea)
 import Html.Attributes exposing (checked, class, disabled, placeholder, selected, title, type_, value)
 import Html.Events exposing (onClick, onInput)
 import Proto.Rellm
@@ -120,6 +120,7 @@ type alias ProductForm =
     , amountText : String
     , currency : Int
     , availableCountText : String
+    , appleProductIdText : String
     , mediaAllocationText : String
     , mediaAllocationUnit : ByteFormat.ByteUnit
     , aiProviderId : String
@@ -145,6 +146,7 @@ defaultProductForm =
     , amountText = ""
     , currency = Market.usdCurrencyCode
     , availableCountText = ""
+    , appleProductIdText = ""
     , mediaAllocationText = ""
     , mediaAllocationUnit = ByteFormat.GB
     , aiProviderId = ""
@@ -176,6 +178,7 @@ productFormFromProduct product =
                 , period = product.period
                 , amountText = String.fromInt product.amount
                 , currency = product.currency
+                , appleProductIdText = product.appleProductId
                 , availableCountText =
                     if product.availableCount == 0 then
                         ""
@@ -726,6 +729,7 @@ productFromForm existing form =
         , amount = Maybe.withDefault 0 (String.toInt form.amountText)
         , currency = form.currency
         , availableCount = Maybe.withDefault 0 (String.toInt form.availableCountText)
+        , appleProductId = String.trim form.appleProductIdText
         , details = detailsFromForm form
     }
 
@@ -1282,6 +1286,40 @@ typeAndPeriodSelectors form =
     ]
 
 
+{-| The App Store product ID input (blank = not sold in the iOS app), with the price the server
+expects the App Store listing to have: Apple keeps 15% of what it charges, so the target is 18%
+above the regular price (`Market.appleTargetAmount`, mirroring the server's `apple_price`). The
+server can't set App Store prices; the admin picks the matching tier in App Store Connect.
+-}
+appleProductIdField : ((ProductForm -> String -> ProductForm) -> String -> msg) -> ProductForm -> List (Html msg)
+appleProductIdField change form =
+    let
+        amount : Int
+        amount =
+            Maybe.withDefault 0 (String.toInt form.amountText)
+    in
+    [ input
+        [ placeholder "App Store product ID (blank = not sold in the iOS app)"
+        , value form.appleProductIdText
+        , onInput (change (\f text -> { f | appleProductIdText = text }))
+        ]
+        []
+    , if String.trim form.appleProductIdText /= "" && amount > 0 then
+        small [ class "market-apple-price-hint" ]
+            [ text
+                ("Set the App Store price to "
+                    ++ Market.formatAmount (Market.appleTargetAmount amount) form.currency
+                    ++ " (18% above "
+                    ++ Market.formatAmount amount form.currency
+                    ++ ", to cover Apple's 15% fee)."
+                )
+            ]
+
+      else
+        text ""
+    ]
+
+
 {-| The fields common to every `ProductForm` use, whether creating (`AddFormFieldChanged`, no
 `productId`) or editing an existing row (`RowEditFieldChanged productId`) -- `change` abstracts over
 that difference, same shape as `AIProviderGrantForm`'s own per-provider `Dict` update helpers.
@@ -1310,7 +1348,8 @@ productFormView aiProviders change form =
             , onInput (change (\f text -> { f | availableCountText = text }))
             ]
             []
-        :: (case form.type_ of
+        :: appleProductIdField change form
+        ++ (case form.type_ of
                 PURCHASETYPEMEDIASTORAGE ->
                     [ byteSizeSelectorView change
                         "Storage Allocation"

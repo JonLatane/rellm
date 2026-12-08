@@ -869,6 +869,12 @@ impl Rellm for RellmService {
     ) -> Result<Response<MakeMarketPurchaseResponse>, Status> {
         authenticated_rpc!(self, rpcs::make_market_purchase, request)
     }
+    async fn redeem_apple_transaction(
+        &self,
+        request: Request<RedeemAppleTransactionRequest>,
+    ) -> Result<Response<MarketSubscription>, Status> {
+        authenticated_rpc!(self, rpcs::redeem_apple_transaction, request)
+    }
 
     async fn upsert_rsvp(
         &self,

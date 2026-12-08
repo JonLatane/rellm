@@ -10,7 +10,7 @@ use diesel::*;
 use tonic::{Code, Status};
 
 use crate::db_connection::PgPooledConnection;
-use crate::schema::{market_payments, market_products, market_purchases, market_subscriptions};
+use crate::schema::{apple_purchase_intents, market_payments, market_products, market_purchases, market_subscriptions};
 
 #[derive(Debug, Queryable, Identifiable, AsChangeset, Clone)]
 #[diesel(table_name = market_products)]
@@ -38,6 +38,8 @@ pub struct MarketProduct {
     /// settable directly by a client (see `rpcs::market::update_market_product`, which silently
     /// ignores any `sold_count` a request sends, same treatment as `type`/`period`).
     pub sold_count: i32,
+    /// The in-app purchase identifier in App Store Connect (`MarketProduct.apple_product_id`); `None` = not sold there.
+    pub apple_product_id: Option<String>,
 }
 
 #[derive(Debug, Insertable)]
@@ -70,6 +72,8 @@ pub struct MarketSubscription {
     pub stripe_customer_id: Option<String>,
     pub stripe_payment_method_id: Option<String>,
     pub service_terminated_at: Option<SystemTime>,
+    /// Apple's id of the subscription's first transaction (the same on every renewal): set = billed by the App Store.
+    pub apple_original_transaction_id: Option<String>,
 }
 
 #[derive(Debug, Insertable)]
@@ -100,6 +104,8 @@ pub struct MarketPurchase {
     /// Stripe bookkeeping only -- never marshaled into a proto type.
     pub stripe_checkout_session_id: Option<String>,
     pub stripe_payment_intent_id: Option<String>,
+    /// The App Store transaction this billing event is (one per purchase or renewal).
+    pub apple_transaction_id: Option<String>,
 }
 
 #[derive(Debug, Insertable)]
@@ -131,6 +137,7 @@ pub struct MarketPayment {
     pub stripe_payment_intent_id: Option<String>,
     pub stripe_refund_id: Option<String>,
     pub method: Option<serde_json::Value>,
+    pub apple_transaction_id: Option<String>,
 }
 
 #[derive(Debug, Insertable)]
@@ -392,6 +399,9 @@ pub fn get_resumable_market_subscription(
     market_subscriptions::table
         .filter(market_subscriptions::buyer_id.eq(buyer_id))
         .filter(market_subscriptions::product_id.eq(product_id))
+        // The App Store bills its own subscriptions: there is nothing for the server to resume (buying again through
+        // StoreKit is what re-subscribes -- `logic::market::apple_purchases`).
+        .filter(market_subscriptions::apple_original_transaction_id.is_null())
         .filter(market_subscriptions::canceled_at.is_not_null())
         .filter(market_subscriptions::service_terminated_at.is_null())
         .filter(market_subscriptions::renews_at.gt(SystemTime::now()))
@@ -655,5 +665,95 @@ pub fn insert_market_payment(
         .map_err(|e| {
             log::error!("Failed to create market payment: {:?}", crate::logic::log_redaction::safe_error(&e));
             Status::new(Code::Internal, "failed_to_create_payment")
+        })
+}
+
+
+/// A purchase attempt `MakeMarketPurchase` handed out for the App Store (`apple_purchase_intents`): `token` is what the app
+/// gives StoreKit as the purchase's `appAccountToken`.
+#[derive(Debug, Queryable, Identifiable, Clone)]
+#[diesel(table_name = apple_purchase_intents, primary_key(token))]
+pub struct AppleIntent {
+    pub token: String,
+    pub buyer_id: i64,
+    pub product_id: i64,
+    /// `RellmHostingPurchaseDetails` JSON, for a hosting product.
+    pub hosting_details: Option<serde_json::Value>,
+    /// The subscription a transaction made of it (`None` while still open).
+    pub subscription_id: Option<i64>,
+    pub created_at: SystemTime,
+}
+
+/// Open attempts older than this are forgotten (nobody finishes a StoreKit purchase a week later).
+const APPLE_INTENT_OPEN_FOR: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 60 * 60);
+
+/// Starts a purchase attempt: a fresh random UUID token for `buyer_id` buying `product_id`. Also forgets the
+/// buyer's own abandoned attempts past `APPLE_INTENT_OPEN_FOR`, so the table stays small without a job.
+pub fn insert_apple_intent(
+    buyer_id: i64,
+    product_id: i64,
+    hosting_details: Option<serde_json::Value>,
+    conn: &mut PgPooledConnection,
+) -> Result<AppleIntent, Status> {
+    let _ = diesel::delete(
+        apple_purchase_intents::table
+            .filter(apple_purchase_intents::buyer_id.eq(buyer_id))
+            .filter(apple_purchase_intents::subscription_id.is_null())
+            .filter(apple_purchase_intents::created_at.lt(SystemTime::now() - APPLE_INTENT_OPEN_FOR)),
+    )
+    .execute(conn);
+    insert_into(apple_purchase_intents::table)
+        .values((
+            apple_purchase_intents::token.eq(uuid::Uuid::new_v4().to_string()),
+            apple_purchase_intents::buyer_id.eq(buyer_id),
+            apple_purchase_intents::product_id.eq(product_id),
+            apple_purchase_intents::hosting_details.eq(hosting_details),
+        ))
+        .get_result::<AppleIntent>(conn)
+        .map_err(|e| {
+            log::error!("Failed to create apple purchase intent: {:?}", crate::logic::log_redaction::safe_error(&e));
+            Status::new(Code::Internal, "failed_to_start_purchase")
+        })
+}
+
+/// The attempt `token` (lower-cased: Apple writes UUIDs in either case) names, if the server ever issued it.
+pub fn get_apple_intent(token: &str, conn: &mut PgConnection) -> Result<Option<AppleIntent>, Status> {
+    apple_purchase_intents::table
+        .filter(apple_purchase_intents::token.eq(token.to_ascii_lowercase()))
+        .first::<AppleIntent>(conn)
+        .optional()
+        .map_err(|e| {
+            log::error!("Failed to look up apple purchase intent: {:?}", crate::logic::log_redaction::safe_error(&e));
+            Status::new(Code::Internal, "db_error")
+        })
+}
+
+/// The subscription Apple's `original_transaction_id` belongs to, if one was recorded.
+pub fn get_market_subscription_by_apple_original_transaction_id(
+    original_transaction_id: &str,
+    conn: &mut PgConnection,
+) -> Result<Option<MarketSubscription>, Status> {
+    market_subscriptions::table
+        .filter(market_subscriptions::apple_original_transaction_id.eq(original_transaction_id))
+        .first::<MarketSubscription>(conn)
+        .optional()
+        .map_err(|e| {
+            log::error!("Failed to look up apple subscription: {:?}", crate::logic::log_redaction::safe_error(&e));
+            Status::new(Code::Internal, "db_error")
+        })
+}
+
+/// The purchase recorded for Apple's `transaction_id`, if any.
+pub fn get_market_purchase_by_apple_transaction_id(
+    transaction_id: &str,
+    conn: &mut PgConnection,
+) -> Result<Option<MarketPurchase>, Status> {
+    market_purchases::table
+        .filter(market_purchases::apple_transaction_id.eq(transaction_id))
+        .first::<MarketPurchase>(conn)
+        .optional()
+        .map_err(|e| {
+            log::error!("Failed to look up apple purchase: {:?}", crate::logic::log_redaction::safe_error(&e));
+            Status::new(Code::Internal, "db_error")
         })
 }

@@ -1,0 +1,624 @@
+//! Market purchases made through the App Store (`PAYMENT_PROVIDER_APPLE`, bought with StoreKit in the native app).
+//!
+//! Stripe is the other provider and works the other way round: the server asks Stripe to bill the buyer. Here Apple does all
+//! of the billing, renewing, canceling and refunding, and the server only *follows* what Apple signed: a transaction the app
+//! hands to `RedeemAppleTransaction`, or a notification Apple POSTs to `/webhooks/apple`. Both end up in
+//! [`process_transaction`] (a purchase or a renewal) or one of the `apply_*` functions (cancel/resume/expire/refund), all of
+//! which are idempotent -- the app and Apple tell the server about the same event, usually more than once.
+//!
+//! What ties a transaction to *who bought what*:
+//!
+//! * `MakeMarketPurchase` (Apple) records a purchase attempt (`apple_purchase_intents`: buyer, product, hosting details) and
+//!   returns its random UUID. The app passes it to StoreKit as the purchase's `appAccountToken`, which Apple repeats on every
+//!   transaction of that purchase -- renewals included -- and which is signed along with the rest. A transaction without a token
+//!   the server issued is none of its business, and one redeemed by a different account than the token was issued to is refused.
+//! * The product must be the one the transaction is for (`apple_product_id`), and the bundle identifier the configured app's.
+//!
+//! The first transaction creates the `MarketSubscription` (like Stripe's `checkout.session.completed`, including the one for
+//! a one-time purchase); its `apple_original_transaction_id` is what every later transaction and notification finds it by.
+//! Prices: `MarketProduct.apple_amount` is what the product should cost in App Store Connect (`amount` + 18%, covering Apple's
+//! 15% cut); the payment recorded is what Apple says was actually charged.
+
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use diesel::*;
+use serde_json::Value;
+use tonic::{Code, Status};
+
+use crate::db_connection::PgPooledConnection;
+use crate::logic::apple_jws::AppleVerifier;
+use crate::logic::{fulfill_purchase, stripe_payments};
+use crate::marshaling::{
+    app_store_method_json, rellm_hosting_details_to_json, ToProtoPurchasePeriod, ToProtoPurchaseType,
+};
+use crate::models;
+use crate::protos::*;
+use crate::rpcs::get_server_configuration_proto;
+use crate::schema::{apple_purchase_intents, market_payments, market_purchases, market_subscriptions};
+
+/// How much dearer a product is in the App Store than on the web, as a percent -- Apple keeps 15% of what the buyer pays
+/// (the Small Business Program rate), so a price `p` nets `0.85 p`; 18% over the web price nets just over the web price
+/// (`1.18 * 0.85 = 1.003`).
+pub const APPLE_PRICE_UPLIFT_PERCENT: u64 = 18;
+
+/// `amount` (smallest unit of its currency) plus [`APPLE_PRICE_UPLIFT_PERCENT`], rounded up -- see
+/// `MarketProduct.apple_amount`.
+pub fn apple_price(amount: u32) -> u32 {
+    let uplifted = (u64::from(amount) * (100 + APPLE_PRICE_UPLIFT_PERCENT)).div_ceil(100);
+    u32::try_from(uplifted).unwrap_or(u32::MAX)
+}
+
+/// A subscription Apple bills whose renewal date passed this long ago with no renewal told to the server (by the app or by
+/// Apple's notification) is taken as lapsed. Apple retries a failed charge for up to 60 days, but its notifications -- and the
+/// renewal itself -- have long since arrived by then in the ordinary case; this only covers a missed delivery.
+const APPLE_RENEWAL_GRACE: Duration = Duration::from_secs(3 * 24 * 60 * 60);
+
+/// The configured `AppleConfig`, when the App Store can be used (`apple_enabled` with a bundle identifier).
+pub fn usable_server_apple_config(conn: &mut PgPooledConnection) -> Option<AppleConfig> {
+    get_server_configuration_proto(conn)
+        .ok()
+        .and_then(|c| c.market_settings)
+        .and_then(|m| m.apple_config)
+        .filter(|c| c.apple_enabled && !c.apple_bundle_id.trim().is_empty())
+}
+
+/// The fields of Apple's `JWSTransactionDecodedPayload` this server uses.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AppleTransaction {
+    pub transaction_id: String,
+    /// The same on every transaction of a subscription: what identifies it.
+    pub original_transaction_id: String,
+    pub bundle_id: String,
+    pub product_id: String,
+    /// The purchase attempt's token (`appAccountToken`), lower-cased.
+    pub app_account_token: Option<String>,
+    /// `Production`, `Sandbox`, or (development) `Xcode`/`LocalTesting`.
+    pub environment: String,
+    /// When the paid-for period ends (subscriptions only).
+    pub expires_at: Option<SystemTime>,
+    /// When Apple refunded/revoked it, if it did.
+    pub revoked_at: Option<SystemTime>,
+    /// The price charged, in milliunits of `currency` (Apple's own unit: 1/1000).
+    pub price_milli: Option<i64>,
+    /// ISO 4217 alpha code of `currency`.
+    pub currency: Option<String>,
+}
+
+impl AppleTransaction {
+    pub fn from_payload(payload: &Value) -> Result<Self, Status> {
+        let text = |key: &str| payload.get(key).and_then(Value::as_str).filter(|v| !v.is_empty()).map(str::to_string);
+        let millis = |key: &str| {
+            payload
+                .get(key)
+                .and_then(Value::as_i64)
+                .filter(|ms| *ms >= 0)
+                .map(|ms| UNIX_EPOCH + Duration::from_millis(ms as u64))
+        };
+        let invalid = || Status::new(Code::InvalidArgument, "apple_transaction_invalid");
+        Ok(AppleTransaction {
+            transaction_id: text("transactionId").ok_or_else(invalid)?,
+            original_transaction_id: text("originalTransactionId").ok_or_else(invalid)?,
+            bundle_id: text("bundleId").ok_or_else(invalid)?,
+            product_id: text("productId").ok_or_else(invalid)?,
+            app_account_token: text("appAccountToken").map(|t| t.to_ascii_lowercase()),
+            environment: text("environment").unwrap_or_default(),
+            expires_at: millis("expiresDate"),
+            revoked_at: millis("revocationDate"),
+            price_milli: payload.get("price").and_then(Value::as_i64),
+            currency: text("currency"),
+        })
+    }
+
+    /// What Apple actually charged, in `MarketProduct.amount`'s unit and `currency`'s ISO 4217 numeric code -- `None` when Apple
+    /// sent no price, or in a currency the Market has no code for (the caller then records the product's own price).
+    pub fn paid(&self) -> Option<(i32, i32)> {
+        let numeric = stripe_payments::currency_numeric_code(self.currency.as_deref()?)?;
+        // Milliunits -> the smallest unit: a hundredth of a unit for most currencies, the unit itself for zero-decimal ones.
+        let divisor = if stripe_payments::is_zero_decimal_currency(numeric) { 1000 } else { 10 };
+        let amount = i32::try_from(self.price_milli?.checked_div(divisor)?).ok().filter(|a| *a >= 0)?;
+        Some((amount, i32::try_from(numeric).ok()?))
+    }
+}
+
+/// Checks `payload` came from this server's app, in an environment it accepts, and parses it.
+pub fn accept_transaction(payload: &Value, config: &AppleConfig) -> Result<AppleTransaction, Status> {
+    let transaction = AppleTransaction::from_payload(payload)?;
+    if transaction.bundle_id != config.apple_bundle_id.trim() {
+        return Err(Status::new(Code::InvalidArgument, "apple_transaction_wrong_app"));
+    }
+    if transaction.environment != "Production" && !config.apple_allow_sandbox {
+        return Err(Status::new(Code::FailedPrecondition, "apple_sandbox_not_accepted"));
+    }
+    Ok(transaction)
+}
+
+/// Verifies a StoreKit transaction's JWS (see [`AppleVerifier`]) and [`accept_transaction`]s it.
+pub fn verify_transaction(
+    verifier: &AppleVerifier,
+    signed_transaction: &str,
+    config: &AppleConfig,
+    now: SystemTime,
+) -> Result<AppleTransaction, Status> {
+    let payload = verifier
+        .verify(signed_transaction, now)
+        .map_err(|e| Status::new(Code::InvalidArgument, e.code()))?;
+    accept_transaction(&payload, config)
+}
+
+/// `conn.transaction`'s error type: it must absorb Diesel's errors (a rollback goes through them) while carrying the `Status`
+/// every step here returns.
+struct TxError(Status);
+
+impl From<diesel::result::Error> for TxError {
+    fn from(error: diesel::result::Error) -> Self {
+        log::error!("App Store transaction failed: {:?}", crate::logic::log_redaction::safe_error(&error));
+        TxError(Status::new(Code::Internal, "db_error"))
+    }
+}
+
+impl From<Status> for TxError {
+    fn from(status: Status) -> Self {
+        TxError(status)
+    }
+}
+
+fn locked<T>(
+    original_transaction_id: &str,
+    conn: &mut PgPooledConnection,
+    body: impl FnOnce(&mut PgPooledConnection) -> Result<T, TxError>,
+) -> Result<T, Status> {
+    let result = conn
+        .transaction::<T, TxError, _>(|conn| {
+            // One event at a time per subscription: a redelivery (or the app and Apple's notification at once) waits, then
+            // sees what the first recorded.
+            diesel::sql_query("SELECT pg_advisory_xact_lock(hashtext($1))")
+                .bind::<diesel::sql_types::Text, _>(original_transaction_id.to_string())
+                .execute(conn)?;
+            body(conn)
+        })
+        .map_err(|e| e.0);
+    // A new or ended subdomain subscription changes what its host resolves to -- forgotten only *after* the commit.
+    crate::logic::subdomains::invalidate_cache();
+    result
+}
+
+fn set_apple_ids(
+    purchase_id: i64,
+    payment_id: i64,
+    transaction_id: &str,
+    conn: &mut PgPooledConnection,
+) -> Result<(), Status> {
+    let fail = |e: diesel::result::Error| {
+        log::error!("Failed to record apple transaction ids: {:?}", crate::logic::log_redaction::safe_error(&e));
+        Status::new(Code::Internal, "db_error")
+    };
+    diesel::update(market_purchases::table.filter(market_purchases::id.eq(purchase_id)))
+        .set(market_purchases::apple_transaction_id.eq(transaction_id))
+        .execute(conn)
+        .map_err(fail)?;
+    diesel::update(market_payments::table.filter(market_payments::id.eq(payment_id)))
+        .set(market_payments::apple_transaction_id.eq(transaction_id))
+        .execute(conn)
+        .map_err(fail)?;
+    Ok(())
+}
+
+/// Records and fulfills what a transaction paid for: a new subscription for the first transaction of a purchase, an extension
+/// of the existing one for a renewal (or buying again after a lapse). `expected_buyer` is the signed-in account redeeming it
+/// (`None` for Apple's own notification, which is trusted to say it for whoever the purchase attempt was for). Returns the
+/// subscription's id.
+///
+/// Errors: `NotFound`/`apple_purchase_unknown` -- no purchase attempt of this server's has this transaction's token (it was
+/// made for another server, or never through `MakeMarketPurchase`); `PermissionDenied`/`apple_transaction_not_yours`;
+/// `FailedPrecondition`/`apple_product_mismatch`/`apple_transaction_expired`/`apple_transaction_revoked`. Nothing is recorded on
+/// any error.
+pub fn process_transaction(
+    transaction: &AppleTransaction,
+    expected_buyer: Option<i64>,
+    now: SystemTime,
+    conn: &mut PgPooledConnection,
+) -> Result<i64, Status> {
+    locked(&transaction.original_transaction_id, conn, |conn| {
+        if transaction.revoked_at.is_some() {
+            return apply_refund(transaction, now, conn).map_err(TxError::from);
+        }
+        if let Some(purchase) = models::get_market_purchase_by_apple_transaction_id(&transaction.transaction_id, conn)? {
+            // Already recorded (the app and Apple's notification both reporting it, or a redelivery).
+            let subscription_id = purchase
+                .subscription_id
+                .ok_or_else(|| Status::new(Code::Internal, "purchase_without_subscription"))?;
+            check_buyer(expected_buyer, purchase.buyer_id)?;
+            return Ok(subscription_id);
+        }
+        match models::get_market_subscription_by_apple_original_transaction_id(&transaction.original_transaction_id, conn)? {
+            Some(subscription) => {
+                check_buyer(expected_buyer, subscription.buyer_id)?;
+                Ok(record_renewal(transaction, &subscription, now, conn)?)
+            }
+            None => Ok(record_first_purchase(transaction, expected_buyer, now, conn)?),
+        }
+    })
+}
+
+fn check_buyer(expected: Option<i64>, actual: i64) -> Result<(), Status> {
+    match expected {
+        Some(expected) if expected != actual => {
+            Err(Status::new(Code::PermissionDenied, "apple_transaction_not_yours"))
+        }
+        _ => Ok(()),
+    }
+}
+
+fn product_for(
+    transaction: &AppleTransaction,
+    product_id: i64,
+    conn: &mut PgPooledConnection,
+) -> Result<models::MarketProduct, Status> {
+    let product = models::get_market_product(product_id, conn)?;
+    if product.apple_product_id.as_deref() != Some(transaction.product_id.as_str()) {
+        return Err(Status::new(Code::FailedPrecondition, "apple_product_mismatch"));
+    }
+    Ok(product)
+}
+
+fn record_first_purchase(
+    transaction: &AppleTransaction,
+    expected_buyer: Option<i64>,
+    now: SystemTime,
+    conn: &mut PgPooledConnection,
+) -> Result<i64, Status> {
+    let token = transaction
+        .app_account_token
+        .as_deref()
+        .ok_or_else(|| Status::new(Code::NotFound, "apple_purchase_unknown"))?;
+    let intent = models::get_apple_intent(token, conn)?
+        .ok_or_else(|| Status::new(Code::NotFound, "apple_purchase_unknown"))?;
+    check_buyer(expected_buyer, intent.buyer_id)?;
+    let product = product_for(transaction, intent.product_id, conn)?;
+    let purchase_type = product.product_type.clone().to_proto_purchase_type().unwrap_or(PurchaseType::MediaStorage);
+    let period = product.period.clone().to_proto_purchase_period().unwrap_or(PurchasePeriod::Indefinite);
+
+    let renews_at = if period == PurchasePeriod::Indefinite {
+        None
+    } else {
+        let expires_at = transaction.expires_at.ok_or_else(|| Status::new(Code::InvalidArgument, "apple_transaction_invalid"))?;
+        if expires_at <= now {
+            return Err(Status::new(Code::FailedPrecondition, "apple_transaction_expired"));
+        }
+        Some(expires_at)
+    };
+
+    // What the buyer entered / what the product grants, as the Stripe webhook builds them.
+    let (purchase_details, subscription_details) = match purchase_type {
+        PurchaseType::RellmHosting => {
+            let product_details: RellmHostingSubscriptionDetails =
+                serde_json::from_value(product.details.clone()).unwrap_or_default();
+            let entered: RellmHostingPurchaseDetails = intent
+                .hosting_details
+                .clone()
+                .and_then(|d| serde_json::from_value(d).ok())
+                .ok_or_else(|| Status::new(Code::FailedPrecondition, "rellm_hosting_details_required"))?;
+            let details = rellm_hosting_details_to_json(&RellmHostingPurchaseDetails {
+                db_size_bytes: 0,
+                object_storage_size_bytes: 0,
+                additional_description: product_details.additional_description,
+                ..entered
+            });
+            (details.clone(), details)
+        }
+        PurchaseType::Subdomain => {
+            // The label was free when the attempt started; two buyers can race, and Apple has already charged. There is no
+            // refund to issue from here (Apple refunds on the buyer's request), so the transaction is refused and left for
+            // the buyer to request one -- a plain error rather than a half-created purchase.
+            let buyer = models::get_user(intent.buyer_id, conn)?;
+            let label = crate::logic::subdomains::validate_label_available(&buyer, conn)?;
+            (
+                crate::logic::subdomains::subdomain_purchase_details_json_for_label(&label),
+                crate::logic::subdomains::new_subscription_details_json(),
+            )
+        }
+        _ => (product.details.clone(), product.details.clone()),
+    };
+
+    let (amount, currency) = transaction.paid().unwrap_or((product.amount, product.currency));
+    let subscription = models::insert_market_subscription(
+        &models::NewMarketSubscription {
+            buyer_id: intent.buyer_id,
+            product_id: product.id,
+            product_type: product.product_type.clone(),
+            period: product.period.clone(),
+            amount,
+            currency,
+            details: subscription_details,
+            renews_at,
+            stripe_customer_id: None,
+            stripe_payment_method_id: None,
+        },
+        conn,
+    )?;
+    diesel::update(market_subscriptions::table.filter(market_subscriptions::id.eq(subscription.id)))
+        .set(market_subscriptions::apple_original_transaction_id.eq(&transaction.original_transaction_id))
+        .execute(conn)
+        .map_err(|e| {
+            log::error!("Failed to mark subscription as apple-billed: {:?}", crate::logic::log_redaction::safe_error(&e));
+            Status::new(Code::Internal, "db_error")
+        })?;
+    insert_billing_event(transaction, intent.buyer_id, &product, &subscription, purchase_details.clone(), amount, currency, conn)?;
+    diesel::update(apple_purchase_intents::table.filter(apple_purchase_intents::token.eq(&intent.token)))
+        .set(apple_purchase_intents::subscription_id.eq(subscription.id))
+        .execute(conn)
+        .map_err(|e| {
+            log::error!("Failed to link apple purchase intent: {:?}", crate::logic::log_redaction::safe_error(&e));
+            Status::new(Code::Internal, "db_error")
+        })?;
+    models::increment_market_product_sold_count(product.id, conn);
+    fulfill_purchase(purchase_type, intent.buyer_id, &purchase_details, conn)?;
+    Ok(subscription.id)
+}
+
+/// One `market_purchases` + `market_payments` pair for `transaction` on `subscription`.
+#[allow(clippy::too_many_arguments)]
+fn insert_billing_event(
+    transaction: &AppleTransaction,
+    buyer_id: i64,
+    product: &models::MarketProduct,
+    subscription: &models::MarketSubscription,
+    details: Value,
+    amount: i32,
+    currency: i32,
+    conn: &mut PgPooledConnection,
+) -> Result<(), Status> {
+    let purchase = models::insert_market_purchase(
+        &models::NewMarketPurchase {
+            buyer_id,
+            product_id: product.id,
+            subscription_id: Some(subscription.id),
+            product_type: product.product_type.clone(),
+            details,
+            stripe_checkout_session_id: None,
+            stripe_payment_intent_id: None,
+        },
+        conn,
+    )?;
+    let payment = models::insert_market_payment(
+        &models::NewMarketPayment {
+            purchase_id: purchase.id,
+            amount,
+            currency,
+            stripe_payment_intent_id: None,
+            stripe_refund_id: None,
+            method: Some(app_store_method_json()),
+        },
+        conn,
+    )?;
+    set_apple_ids(purchase.id, payment.id, &transaction.transaction_id, conn)
+}
+
+/// A later transaction of an existing subscription: the next period, or buying again after it lapsed or was canceled.
+fn record_renewal(
+    transaction: &AppleTransaction,
+    subscription: &models::MarketSubscription,
+    now: SystemTime,
+    conn: &mut PgPooledConnection,
+) -> Result<i64, Status> {
+    let product = product_for(transaction, subscription.product_id, conn)?;
+    let purchase_type = subscription.product_type.clone().to_proto_purchase_type().unwrap_or(PurchaseType::MediaStorage);
+    let details = if purchase_type == PurchaseType::Subdomain {
+        crate::logic::subdomains::subdomain_purchase_details_json_for_buyer(subscription.buyer_id, conn)?
+    } else {
+        subscription.details.clone()
+    };
+    let (amount, currency) = transaction.paid().unwrap_or((subscription.amount, subscription.currency));
+    insert_billing_event(transaction, subscription.buyer_id, &product, subscription, details.clone(), amount, currency, conn)?;
+
+    // The paid-for period only ever moves forward: an old transaction arriving late is recorded but changes nothing else.
+    let current_end = subscription.renews_at;
+    let new_end = match (transaction.expires_at, current_end) {
+        (Some(expires), Some(current)) => Some(expires.max(current)),
+        (Some(expires), None) => Some(expires),
+        (None, current) => current,
+    };
+    let still_paid_for = new_end.is_some_and(|end| end > now);
+    if new_end != current_end {
+        diesel::update(market_subscriptions::table.filter(market_subscriptions::id.eq(subscription.id)))
+            .set(market_subscriptions::renews_at.eq(new_end))
+            .execute(conn)
+            .map_err(|e| {
+                log::error!("Failed to extend subscription: {:?}", crate::logic::log_redaction::safe_error(&e));
+                Status::new(Code::Internal, "db_error")
+            })?;
+    }
+    // Paying for another period (a renewal, or buying again after canceling/lapsing) brings the subscription back.
+    if still_paid_for && subscription.canceled_at.is_some() {
+        diesel::update(market_subscriptions::table.filter(market_subscriptions::id.eq(subscription.id)))
+            .set((
+                market_subscriptions::canceled_at.eq(None::<SystemTime>),
+                market_subscriptions::service_terminated_at.eq(None::<SystemTime>),
+            ))
+            .execute(conn)
+            .map_err(|e| {
+                log::error!("Failed to revive subscription: {:?}", crate::logic::log_redaction::safe_error(&e));
+                Status::new(Code::Internal, "db_error")
+            })?;
+        // Canceling freed the product's slot; coming back takes one again.
+        models::increment_market_product_sold_count(subscription.product_id, conn);
+    }
+    if still_paid_for {
+        fulfill_purchase(purchase_type, subscription.buyer_id, &details, conn)?;
+    }
+    Ok(subscription.id)
+}
+
+/// Apple refunded or revoked `transaction`: records the refund and ends the subscription now (the termination job then takes the
+/// entitlement back). Idempotent. Returns the subscription's id.
+fn apply_refund(transaction: &AppleTransaction, now: SystemTime, conn: &mut PgPooledConnection) -> Result<i64, Status> {
+    let subscription = models::get_market_subscription_by_apple_original_transaction_id(&transaction.original_transaction_id, conn)?
+        .ok_or_else(|| Status::new(Code::NotFound, "apple_purchase_unknown"))?;
+    let Some(purchase) = models::get_market_purchase_by_apple_transaction_id(&transaction.transaction_id, conn)? else {
+        // Refund of a transaction the server never recorded (e.g. an older period): nothing to give back, but the
+        // subscription it belongs to is still ended below.
+        end_now(&subscription, now, conn)?;
+        return Ok(subscription.id);
+    };
+    let already_refunded = market_payments::table
+        .filter(market_payments::purchase_id.eq(purchase.id))
+        .filter(market_payments::amount.lt(0))
+        .count()
+        .get_result::<i64>(conn)
+        .map_err(|e| {
+            log::error!("Failed to look up refunds: {:?}", crate::logic::log_redaction::safe_error(&e));
+            Status::new(Code::Internal, "db_error")
+        })?
+        > 0;
+    if !already_refunded {
+        let payment = market_payments::table
+            .filter(market_payments::purchase_id.eq(purchase.id))
+            .filter(market_payments::amount.ge(0))
+            .first::<models::MarketPayment>(conn)
+            .map_err(|e| {
+                log::error!("Failed to load payment to refund: {:?}", crate::logic::log_redaction::safe_error(&e));
+                Status::new(Code::Internal, "db_error")
+            })?;
+        let refund = models::insert_market_payment(
+            &models::NewMarketPayment {
+                purchase_id: purchase.id,
+                amount: -payment.amount,
+                currency: payment.currency,
+                stripe_payment_intent_id: None,
+                stripe_refund_id: None,
+                method: Some(app_store_method_json()),
+            },
+            conn,
+        )?;
+        diesel::update(market_payments::table.filter(market_payments::id.eq(refund.id)))
+            .set(market_payments::apple_transaction_id.eq(&transaction.transaction_id))
+            .execute(conn)
+            .map_err(|e| {
+                log::error!("Failed to record refund: {:?}", crate::logic::log_redaction::safe_error(&e));
+                Status::new(Code::Internal, "db_error")
+            })?;
+    }
+    end_now(&subscription, now, conn)?;
+    Ok(subscription.id)
+}
+
+/// Cancels `subscription` (releasing its slot, once) and makes its paid-for period over as of `now`, so the next termination run
+/// revokes the entitlement.
+fn end_now(subscription: &models::MarketSubscription, now: SystemTime, conn: &mut PgPooledConnection) -> Result<(), Status> {
+    models::cancel_market_subscription_and_release_slot(subscription.id, subscription.product_id, conn)?;
+    if subscription.renews_at.is_none_or(|end| end > now) {
+        diesel::update(market_subscriptions::table.filter(market_subscriptions::id.eq(subscription.id)))
+            .set(market_subscriptions::renews_at.eq(now))
+            .execute(conn)
+            .map_err(|e| {
+                log::error!("Failed to end subscription: {:?}", crate::logic::log_redaction::safe_error(&e));
+                Status::new(Code::Internal, "db_error")
+            })?;
+    }
+    Ok(())
+}
+
+/// What a notification says about a subscription's renewal setting or end, beyond a new transaction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubscriptionChange {
+    /// The buyer turned auto-renew off (the paid-for period still runs).
+    AutoRenewOff,
+    /// The buyer turned auto-renew back on.
+    AutoRenewOn,
+    /// The subscription ran out (not renewed, or billing never recovered).
+    Expired,
+}
+
+/// Applies `change` to the subscription `original_transaction_id` names, if the server has it (a notification for a purchase
+/// made against another server, or not yet redeemed, is simply not ours to act on).
+pub fn apply_change(
+    original_transaction_id: &str,
+    change: SubscriptionChange,
+    expires_at: Option<SystemTime>,
+    now: SystemTime,
+    conn: &mut PgPooledConnection,
+) -> Result<(), Status> {
+    locked(original_transaction_id, conn, |conn| {
+        let Some(subscription) = models::get_market_subscription_by_apple_original_transaction_id(original_transaction_id, conn)? else {
+            return Ok(());
+        };
+        match change {
+            SubscriptionChange::AutoRenewOff => {
+                models::cancel_market_subscription_and_release_slot(subscription.id, subscription.product_id, conn)?;
+            }
+            SubscriptionChange::AutoRenewOn => {
+                if subscription.canceled_at.is_some() && subscription.service_terminated_at.is_none() {
+                    models::resume_market_subscription_and_claim_slot(subscription.id, subscription.product_id, conn)?;
+                }
+            }
+            SubscriptionChange::Expired => {
+                // Apple's own expiry moment, when it gave one (the period can end before the server last heard).
+                let ended_at = expires_at.map_or(now, |end| end.min(now));
+                end_now(&subscription, ended_at, conn)?;
+            }
+        }
+        Ok(())
+    })
+}
+
+/// What a due Apple-billed subscription should do in the renewal job: nothing yet (Apple renews it itself, and tells the server),
+/// or end it because the renewal never reached the server.
+pub fn apple_subscription_lapsed(subscription: &models::MarketSubscription, now: SystemTime) -> bool {
+    subscription.renews_at.is_some_and(|due| now.duration_since(due).is_ok_and(|late| late >= APPLE_RENEWAL_GRACE))
+}
+
+/// Handles one App Store Server Notification V2 (`signedPayload`): verifies it (and the transaction inside it) like any other Apple
+/// payload, then follows it -- a new or renewed transaction is recorded, a renewal-setting change, expiry or refund applied. A
+/// notification about a purchase this server has no record of (made against another server sharing the app, or not redeemed yet)
+/// is quietly acknowledged: the app redeems it the next time it runs, and renewals of it follow from there.
+///
+/// An `Err` whose code is `Internal` is the server's own failure (Apple should redeliver); any other is about the notification
+/// itself and redelivering it would change nothing.
+pub fn handle_notification(
+    verifier: &AppleVerifier,
+    signed_payload: &str,
+    config: &AppleConfig,
+    now: SystemTime,
+    conn: &mut PgPooledConnection,
+) -> Result<(), Status> {
+    let payload = verifier
+        .verify(signed_payload, now)
+        .map_err(|e| Status::new(Code::InvalidArgument, e.code()))?;
+    let notification_type = payload.get("notificationType").and_then(Value::as_str).unwrap_or_default();
+    let subtype = payload.get("subtype").and_then(Value::as_str).unwrap_or_default();
+    let Some(signed_transaction) = payload.pointer("/data/signedTransactionInfo").and_then(Value::as_str) else {
+        // `TEST` (Apple's "send test notification") and anything else without a transaction: nothing to follow.
+        return Ok(());
+    };
+    let transaction = verify_transaction(verifier, signed_transaction, config, now)?;
+    log::info!("App Store notification {} {} for transaction {}", notification_type, subtype, transaction.transaction_id);
+
+    let outcome = match (notification_type, subtype) {
+        ("SUBSCRIBED" | "DID_RENEW" | "ONE_TIME_CHARGE" | "OFFER_REDEEMED", _) => {
+            process_transaction(&transaction, None, now, conn).map(|_| ())
+        }
+        ("DID_CHANGE_RENEWAL_STATUS", "AUTO_RENEW_DISABLED") => {
+            apply_change(&transaction.original_transaction_id, SubscriptionChange::AutoRenewOff, None, now, conn)
+        }
+        ("DID_CHANGE_RENEWAL_STATUS", "AUTO_RENEW_ENABLED") => {
+            apply_change(&transaction.original_transaction_id, SubscriptionChange::AutoRenewOn, None, now, conn)
+        }
+        ("EXPIRED" | "GRACE_PERIOD_EXPIRED", _) => apply_change(
+            &transaction.original_transaction_id,
+            SubscriptionChange::Expired,
+            transaction.expires_at,
+            now,
+            conn,
+        ),
+        ("REFUND" | "REVOKE", _) => {
+            let revoked = AppleTransaction { revoked_at: transaction.revoked_at.or(Some(now)), ..transaction.clone() };
+            process_transaction(&revoked, None, now, conn).map(|_| ())
+        }
+        _ => Ok(()),
+    };
+    match outcome {
+        // Not this server's purchase (or not redeemed yet): acknowledged, see above.
+        Err(e) if e.code() == Code::NotFound && e.message() == "apple_purchase_unknown" => Ok(()),
+        other => other,
+    }
+}

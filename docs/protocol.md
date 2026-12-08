@@ -130,6 +130,7 @@
     - [GroupListingType](#rellm-GroupListingType)
   
 - [server_configuration.proto](#server_configuration-proto)
+    - [AppleConfig](#rellm-AppleConfig)
     - [BirdConfig](#rellm-BirdConfig)
     - [ClusterConductorState](#rellm-ClusterConductorState)
     - [ClusterResourceLimit](#rellm-ClusterResourceLimit)
@@ -222,6 +223,7 @@
 - [market.proto](#market-proto)
     - [AIGrantPurchaseDetails](#rellm-AIGrantPurchaseDetails)
     - [AIGrantSubscriptionDetails](#rellm-AIGrantSubscriptionDetails)
+    - [ApplePurchase](#rellm-ApplePurchase)
     - [FulfillmentNote](#rellm-FulfillmentNote)
     - [GetMarketProductsRequest](#rellm-GetMarketProductsRequest)
     - [GetMarketProductsResponse](#rellm-GetMarketProductsResponse)
@@ -241,6 +243,7 @@
     - [MediaStorageSubscriptionDetails](#rellm-MediaStorageSubscriptionDetails)
     - [PermissionsAccessPurchaseDetails](#rellm-PermissionsAccessPurchaseDetails)
     - [PermissionsAccessSubscriptionDetails](#rellm-PermissionsAccessSubscriptionDetails)
+    - [RedeemAppleTransactionRequest](#rellm-RedeemAppleTransactionRequest)
     - [RellmHostingPurchaseDetails](#rellm-RellmHostingPurchaseDetails)
     - [RellmHostingSubscriptionDetails](#rellm-RellmHostingSubscriptionDetails)
     - [SubdomainPurchaseDetails](#rellm-SubdomainPurchaseDetails)
@@ -249,6 +252,7 @@
     - [FulfillmentStatus](#rellm-FulfillmentStatus)
     - [GetMarketSubscriptionsRequestType](#rellm-GetMarketSubscriptionsRequestType)
     - [MarketSubscriptionState](#rellm-MarketSubscriptionState)
+    - [PaymentProvider](#rellm-PaymentProvider)
     - [PurchasePeriod](#rellm-PurchasePeriod)
     - [PurchaseType](#rellm-PurchaseType)
   
@@ -1428,7 +1432,8 @@ discarded and a fresh keypair generated, so it&#39;s single-use per completed/fa
 | UpdateMarketProduct | [MarketProduct](#rellm-MarketProduct) | [MarketProduct](#rellm-MarketProduct) | Updates a MarketProduct&#39;s amount/currency/details/delisted_at. *Authenticated*, requires Admin. `type`/`period` are immutable after creation and are ignored if changed. |
 | GetMarketSubscriptions | [GetMarketSubscriptionsRequest](#rellm-GetMarketSubscriptionsRequest) | [GetMarketSubscriptionsResponse](#rellm-GetMarketSubscriptionsResponse) | Gets MarketSubscriptions -- self-scoped (&#34;MY subscriptions&#34;, `GET_MARKET_SUBSCRIPTIONS_REQUEST_FOR_PURCHASE`, the default) for any authenticated caller, or every `PURCHASE_TYPE_RELLM_HOSTING` subscription across every buyer (`GET_MARKET_SUBSCRIPTIONS_REQUEST_FOR_FULFILLMENT_ADMIN`, backing `/market/fulfillment` -- see `RellmHostingSubscriptionDetails.fulfillment_status`&#39;s own doc) for an Admin. *Authenticated*. |
 | MakeMarketPurchase | [MakeMarketPurchaseRequest](#rellm-MakeMarketPurchaseRequest) | [MakeMarketPurchaseResponse](#rellm-MakeMarketPurchaseResponse) | Starts (or resumes) buying a MarketProduct for the current user, returning a Stripe Checkout URL to redirect to. *Authenticated*. See `MakeMarketPurchaseRequest`&#39;s own doc -- no MarketPurchase/ MarketSubscription is created by this call itself, only once Stripe confirms payment via webhook. If the buyer already has a `SUBSCRIPTION_ACTIVE_BUT_CANCELED` subscription to the product, it is resumed on the spot instead (no checkout, no charge) -- see `MakeMarketPurchaseResponse.resumed_subscription`. |
-| CancelMarketSubscription | [MarketSubscription](#rellm-MarketSubscription) | [MarketSubscription](#rellm-MarketSubscription) | Cancels a MarketSubscription by setting `canceled_at` to now -- entitlement (media storage quota, granted permissions, etc.) stays active until whichever is later of `renews_at`/`canceled_at`; the `renew_market_subscriptions` background job is what actually revokes it and sets `service_terminated_at`, once both have passed. *Authenticated* -- the subscription&#39;s own buyer, or an Admin. |
+| RedeemAppleTransaction | [RedeemAppleTransactionRequest](#rellm-RedeemAppleTransactionRequest) | [MarketSubscription](#rellm-MarketSubscription) | Records a purchase (or a renewal) the App Store completed. *Authenticated*. The native app sends the signed transaction StoreKit returned after `MakeMarketPurchase` with `PAYMENT_PROVIDER_APPLE`; the server verifies Apple&#39;s signature and certificate chain, that it is for this server&#39;s app and the product named by the purchase attempt (its `appAccountToken`), and that the token was issued to the caller -- then creates the subscription, applies the entitlement and returns it. Idempotent: redeeming a transaction already recorded returns its subscription. A transaction of an existing subscription (a renewal, or buying again after it lapsed) extends it instead. The App Store Server Notifications webhook (`POST /webhooks/apple`) reports the same events without the app running. |
+| CancelMarketSubscription | [MarketSubscription](#rellm-MarketSubscription) | [MarketSubscription](#rellm-MarketSubscription) | Cancels a MarketSubscription by setting `canceled_at` to now -- entitlement (media storage quota, granted permissions, etc.) stays active until whichever is later of `renews_at`/`canceled_at`; the `renew_market_subscriptions` background job is what actually revokes it and sets `service_terminated_at`, once both have passed. *Authenticated* -- the subscription&#39;s own buyer, or an Admin. Refused (`manage_in_app_store`) for a subscription the App Store bills (`MarketSubscription.billed_by`): Apple keeps charging until the buyer cancels it in their App Store settings. |
 | UpdateMarketSubscription | [MarketSubscription](#rellm-MarketSubscription) | [MarketSubscription](#rellm-MarketSubscription) | Appends to a MarketSubscription&#39;s own `fulfillment_notes` (any `PurchaseType` -- see `MediaStorageSubscriptionDetails.fulfillment_notes`; the request&#39;s `details` must be the variant matching the subscription&#39;s type; nothing else -- every other field, including `additional_information`, is immutable after purchase and silently ignored if changed) -- backs `/market/fulfillment`. A new entry must be appended (not inserted/reordered/removed) after whatever&#39;s already stored, and its `user_id` must match the caller&#39;s own -- the server stamps `created_at` itself, ignoring whatever the client sent. Its `note` text is required unless the entry also changes `fulfillment_status` from the previous entry&#39;s own value (see `FulfillmentNote.note`&#39;s own doc). `fulfillment_status` on the returned `RellmHostingSubscriptionDetails` is always the last appended entry&#39;s own value -- there&#39;s no way to set it independently of a note. *Authenticated*, requires Admin (for now -- see that field&#39;s own doc on why this may loosen to &#34;buyer, or Admin&#34; later). |
 | MarkFulfillmentNotesRead | [MarkFulfillmentNotesReadRequest](#rellm-MarkFulfillmentNotesReadRequest) | [MarketSubscription](#rellm-MarketSubscription) | Marks all of a MarketSubscription&#39;s current `fulfillment_notes` read (any `PurchaseType`) by stamping its details&#39; `notes_last_read` with now. *Authenticated*, and only the subscription&#39;s own buyer (`PermissionDenied` otherwise -- even an Admin, since the marker is the buyer&#39;s) -- or, with `as_host_admin`, any Admin, moving their own `admin_notes_last_read` instead. Idempotent. Returns the updated subscription. |
 | GenerateMedia | [GenerateMediaRequest](#rellm-GenerateMediaRequest) | [Media](#rellm-Media) | Generates (or edits, given reference `media_ids`) an image via one of the current user&#39;s AIModels, storing it as a new Media and, if `target` is set, attaching it to that Post/Event. *Authenticated* - caller must own or have been granted access to the chosen AIProvider, and (if `target` is set) have edit access to that Post/Event. A grantee (never the provider&#39;s own owner) spends real AIProviderGrant.tokens_remaining on every call - the provider&#39;s own reported token usage once generation succeeds, or (rejected before any request is even sent to the provider) a rough pre-flight estimate of the request&#39;s input cost alone, whichever catches an insufficient balance first. |
@@ -3811,6 +3816,27 @@ The type of group listing to get.
 
 
 
+<a name="rellm-AppleConfig"></a>
+
+### AppleConfig
+What the server needs to accept App Store purchases for the Marketplace (`market.proto`). No secrets: transactions and
+server notifications are signed by Apple, and are checked against Apple&#39;s own root certificate (built into the
+server), so nothing here has to be kept private. Create the products in App Store Connect and name them on each
+`MarketProduct.apple_product_id`; point *App Store Server Notifications (version 2)* at `/webhooks/apple` on this
+server&#39;s backend host so renewals, cancellations and refunds reach it.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| apple_enabled | [bool](#bool) |  |  |
+| apple_bundle_id | [string](#string) |  | The native app&#39;s bundle identifier (e.g. `org.rellm.app`). A signed transaction for any other app is refused. |
+| apple_allow_sandbox | [bool](#bool) |  | Whether transactions and notifications from Apple&#39;s *sandbox* (TestFlight, App Review, development builds) are accepted too. Off by default: anyone can make free sandbox purchases, so on a production server this must only be on while testing. |
+
+
+
+
+
+
 <a name="rellm-BirdConfig"></a>
 
 ### BirdConfig
@@ -4195,6 +4221,8 @@ work at all.
 | ----- | ---- | ----- | ----------- |
 | enabled | [bool](#bool) |  |  |
 | stripe_configured | [bool](#bool) |  | Whether Stripe is actually usable right now -- `stripe_config.stripe_enabled` is true AND a `stripe_secret_key` is on file. Computed live on every `GetServerConfiguration` (never read back from whatever was last saved to `market_settings` itself), and -- like `enabled` above -- deliberately never stripped for non-admins: it&#39;s the public &#34;can I actually buy something here&#34; signal a buyer needs (e.g. to grey out `/market/product/:id`&#39;s &#34;Buy&#34; button with a &#34;Stripe is not configured&#34; message) without ever exposing `StripeConfig` itself, which stays admin-only. |
+| apple_configured | [bool](#bool) |  | Whether the App Store can be used to buy right now (`apple_config.apple_enabled` with a bundle identifier). Computed live, public, for the same reason as `stripe_configured`: the native app greys out buying without ever seeing `AppleConfig`. |
+| apple_config | [AppleConfig](#rellm-AppleConfig) | optional | App Store (in-app purchase) settings, used by the native iOS/macOS app. Kept here -- not as a top-level `ServerConfiguration` field like `stripe_config` -- because it holds nothing secret (see `AppleConfig`), so it is public like the rest of `MarketSettings`. A `ConfigureServer` that leaves it unset keeps what is stored. |
 
 
 
@@ -5608,6 +5636,22 @@ see that message&#39;s own doc for why it&#39;s still a distinct type.
 
 
 
+<a name="rellm-ApplePurchase"></a>
+
+### ApplePurchase
+What a native app needs to buy a product from the App Store, returned in place of a checkout page.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| apple_product_id | [string](#string) |  | The StoreKit product identifier to purchase (`MarketProduct.apple_product_id`). |
+| app_account_token | [string](#string) |  | A fresh, single-use UUID naming this purchase attempt on the server -- the app passes it to StoreKit as the purchase&#39;s `appAccountToken`, which Apple then repeats in every transaction of the purchase (renewals included). It is what ties the transaction to the buyer, the product and (for hosting) the details they entered: a signed transaction without one the server issued to the redeeming account is refused. |
+
+
+
+
+
+
 <a name="rellm-FulfillmentNote"></a>
 
 ### FulfillmentNote
@@ -5708,6 +5752,7 @@ still-valid product id.
 | ----- | ---- | ----- | ----------- |
 | market_product_id | [string](#string) |  |  |
 | rellm_hosting_details | [RellmHostingPurchaseDetails](#rellm-RellmHostingPurchaseDetails) | optional | Only meaningful (and required) for a `PURCHASE_TYPE_RELLM_HOSTING` product -- the buyer&#39;s desired domain/contact info/notes, carried through to Stripe as Checkout Session metadata and copied onto the resulting `MarketPurchase`/`MarketSubscription` once payment completes. |
+| payment_provider | [PaymentProvider](#rellm-PaymentProvider) |  | Who the buyer pays: Stripe (the default; the response carries a `checkout_url`) or the App Store (the response carries an `apple_purchase` to hand to StoreKit, and the purchase is only recorded once the signed transaction is sent back with `RedeemAppleTransaction`). Every precondition (Market open, product listed and not sold out, hosting details, a free subdomain label) is checked first either way. |
 
 
 
@@ -5724,6 +5769,7 @@ A pending Stripe Checkout Session, ready to redirect the buyer&#39;s browser to.
 | ----- | ---- | ----- | ----------- |
 | checkout_url | [string](#string) |  | Redirect the buyer&#39;s browser here (a Stripe-hosted Checkout page) to complete payment. Expires after Stripe&#39;s own Checkout Session timeout if never completed -- since no `MarketPurchase` row is created until the webhook fires (see this message&#39;s own request&#39;s doc), an abandoned/expired checkout leaves no trace at all. |
 | resumed_subscription | [MarketSubscription](#rellm-MarketSubscription) | optional | Set *instead of* a checkout (and `checkout_url` is then empty) when the buyer already has a `SUBSCRIPTION_ACTIVE_BUT_CANCELED` subscription to this same product: they&#39;ve already paid for the rest of the period, so buying again just resumes it -- `canceled_at` is cleared, the slot it freed is claimed again (`MarketProduct.sold_count`), and nothing is charged. The returned subscription is the resumed one, now `SUBSCRIPTION_ACTIVE`. Clients must check this before redirecting to `checkout_url`. |
+| apple_purchase | [ApplePurchase](#rellm-ApplePurchase) | optional | Set (and `checkout_url` empty) for a `PAYMENT_PROVIDER_APPLE` purchase that needs StoreKit. |
 
 
 
@@ -5785,6 +5831,7 @@ safe to display (brand/last4/expiry) -- never a full card number.
 | card_last4 | [string](#string) |  | Last 4 digits of the card number. |
 | card_exp_month | [uint32](#uint32) |  | 1-12. |
 | card_exp_year | [uint32](#uint32) |  | 4-digit year. |
+| via_app_store | [bool](#bool) |  | Set instead of the card fields when the payment was made through the App Store (Apple shows the buyer their own payment method; the server never learns it). |
 
 
 
@@ -5818,6 +5865,8 @@ supplied by the client is ignored -- see that field&#39;s own doc).
 | subdomain_subscription_details | [SubdomainSubscriptionDetails](#rellm-SubdomainSubscriptionDetails) |  |  |
 | created_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) |  | When this product was created. Server-stamped -- `CreateMarketProduct` ignores any client-sent value. |
 | delisted_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | If set, the MarketProduct is not purchasable -- still shown to admins (see `GetMarketProductsResponse.market_products`&#39; own doc), but hidden from every other caller and rejected by `MakeMarketPurchase`. Note: clients toggle listings by setting this, but the server will always set it to the time of the request, not the time sent *by* the request. |
+| apple_product_id | [string](#string) |  | The identifier of this product&#39;s in-app purchase in App Store Connect (e.g. `org.rellm.storage_10gb`) -- what the native app asks StoreKit for. Admin-set; blank means the product is not sold through the App Store (the native app then says so instead of offering a purchase). Unique across a server&#39;s products. Create it as a *non-consumable* for `PURCHASE_PERIOD_INDEFINITE`, or an *auto-renewable subscription* of the matching length for `PURCHASE_PERIOD_MONTHLY`/`PURCHASE_PERIOD_ANNUAL`. |
+| apple_amount | [uint32](#uint32) |  | Read-only, set by the server whenever `apple_product_id` is: the price (same unit/`currency` as `amount`) the App Store product should be set to in App Store Connect -- `amount` plus 18% (rounded up), which covers Apple&#39;s 15% commission (`amount / (1 - 0.15)` is ~17.6%, rounded up to 18%). It is what an admin should pick there; the buyer is always charged what the App Store itself shows (its price points and storefront currencies decide), which is what the purchase is recorded at. Ignored on any request. |
 
 
 
@@ -5891,6 +5940,7 @@ otherwise-independent messages, matching the MarketPayment/MarketRefund split it
 | card_last4 | [string](#string) |  | Last 4 digits of the card number. |
 | card_exp_month | [uint32](#uint32) |  | 1-12. |
 | card_exp_year | [uint32](#uint32) |  | 4-digit year. |
+| via_app_store | [bool](#bool) |  | Set instead of the card fields when the refund was made through the App Store, like `MarketPaymentMethod.via_app_store`. |
 
 
 
@@ -5930,6 +5980,7 @@ other purchase type gets, even though it never actually bills again.
 | canceled_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | Set once the subscription will no longer renew -- either the buyer/admin explicitly canceled it (CancelMarketSubscription) or a renewal charge failed. The subscription&#39;s entitlement (media storage quota, granted permissions, etc.) stays active until whichever is later of renews_at/canceled_at, at which point renew_market_subscriptions.rs revokes it and sets service_terminated_at. Also the moment `MarketProduct.sold_count` is decremented, freeing this subscription&#39;s slot for a new buyer (see that field&#39;s own doc). Cleared again (and the slot re-claimed) if the buyer resumes the subscription before it lapses -- see `MarketSubscriptionState.SUBSCRIPTION_ACTIVE_BUT_CANCELED` and `state` above, which is what clients should branch on rather than inspecting this field. |
 | service_terminated_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | The time permissions were removed, media storage quotas reset, etc. -- i.e. when `logic::market::market_fulfillment::terminate_entitlement` actually ran for this subscription. Always unset while `canceled_at` is unset; may remain unset for a while *after* `canceled_at` is set, since the entitlement intentionally stays active until the later of `renews_at`/`canceled_at` (see `canceled_at`&#39;s own doc) -- a buyer who cancels mid-period keeps what they already paid for through the end of that period. |
 | admin_notes_last_read | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | The *requesting Admin&#39;s own* read marker on this subscription&#39;s fulfillment chat: when they last opened it, moved by [`MarkFulfillmentNotesRead`](#grpc-api-MarkFulfillmentNotesRead) with `as_host_admin`. Only set on the subscriptions an Admin gets from an admin listing (`GET_MARKET_SUBSCRIPTIONS_REQUEST_FOR_ALL_ADMIN`/`..._FOR_FULFILLMENT_ADMIN`, `Inbox.fulfillment_subscriptions`) and only once they have opened it; unset for everyone else. From an Admin&#39;s point of view a note is *unread* if someone other than themself wrote it and it is newer than this (or this is unset) -- every Admin has their own marker, since Admins share the subscriptions; the buyer&#39;s own marker is `notes_last_read` in `details`. |
+| billed_by | [PaymentProvider](#rellm-PaymentProvider) |  | Who bills this subscription. `PAYMENT_PROVIDER_APPLE` ones are billed, renewed, canceled and refunded by Apple, so they can&#39;t be canceled here (`CancelMarketSubscription` answers `manage_in_app_store`: the buyer ends one in their App Store subscription settings, and the server follows once Apple says so) or resumed here (buying the product again from the app does it, through the App Store). |
 
 
 
@@ -6017,6 +6068,22 @@ tell &#34;what to claw back&#34; apart from &#34;what was originally billed&#34;
 | fulfillment_status | [FulfillmentStatus](#rellm-FulfillmentStatus) |  | The fulfillment chat for this subscription -- *every* `PurchaseType` has one, not just `PURCHASE_TYPE_RELLM_HOSTING` (see `RellmHostingSubscriptionDetails.fulfillment_status`/`fulfillment_notes`/ `notes_last_read`, whose semantics these three fields share exactly: append-only notes via `UpdateMarketSubscription`, the buyer&#39;s read marker via `MarkFulfillmentNotesRead`, `fulfillment_status` always the last note&#39;s status). Only meaningful on a `MarketSubscription`&#39;s own `details`: on a `MarketProduct.details` they&#39;re always empty/unset. Unlike Rellm hosting, nothing about these types *needs* an admin: the system fulfills them automatically, so `fulfillment_status` is always `FULFILLMENT_STATUS_FULFILLED` (derived on read, and `UpdateMarketSubscription` rejects a note that changes it) -- the chat is just a way for a host admin and the buyer to talk about the subscription. |
 | fulfillment_notes | [FulfillmentNote](#rellm-FulfillmentNote) | repeated |  |
 | notes_last_read | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional |  |
+
+
+
+
+
+
+<a name="rellm-RedeemAppleTransactionRequest"></a>
+
+### RedeemAppleTransactionRequest
+Authenticated*. Sends the server a transaction StoreKit completed (its `jwsRepresentation`, the compact JWS Apple
+signed) so the purchase it paid for is recorded and fulfilled, or a renewal extended. See `RedeemAppleTransaction`.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| signed_transaction | [string](#string) |  | The transaction&#39;s signed JWS exactly as StoreKit produced it (`VerificationResult.jwsRepresentation`). |
 
 
 
@@ -6163,6 +6230,20 @@ paying again.
 | SUBSCRIPTION_ACTIVE | 0 | Not canceled -- will renew (or, for a `PURCHASE_PERIOD_INDEFINITE` one, simply stays in force) and the entitlement is in effect. The default (proto3&#39;s implicit `0`). |
 | SUBSCRIPTION_ACTIVE_BUT_CANCELED | 1 | `canceled_at` is set, but the period already paid for hasn&#39;t run out yet (i.e. now is still before the later of `canceled_at`/`renews_at`, and `service_terminated_at` is unset): the entitlement is still in effect, it just won&#39;t renew. Buying the same product again *resumes* this subscription (clears `canceled_at`, no new charge) rather than starting a second one. |
 | SUBSCRIPTION_CANCELED | 2 | Canceled and the paid-for period is over (`service_terminated_at` set, or the later of `canceled_at`/`renews_at` has passed and the `renew_market_subscriptions` job simply hasn&#39;t gotten to revoking the entitlement yet). Terminal: buying the product again starts a brand new subscription. |
+
+
+
+<a name="rellm-PaymentProvider"></a>
+
+### PaymentProvider
+Who takes the buyer&#39;s money. Native app (iOS/macOS) clients buy through the App Store -- Apple&#39;s rules require
+in-app purchase for digital goods -- so every product has an Apple price as well as its Stripe one; see
+`MarketProduct.apple_product_id`.
+
+| Name | Number | Description |
+| ---- | ------ | ----------- |
+| PAYMENT_PROVIDER_STRIPE | 0 | Stripe Checkout (a hosted page in the buyer&#39;s browser) and, for recurring products, Stripe off-session renewals. |
+| PAYMENT_PROVIDER_APPLE | 1 | The App Store: bought with StoreKit in the native app, verified by the server from Apple&#39;s signed transactions (`RedeemAppleTransaction`) and App Store Server Notifications (`POST /webhooks/apple`). Apple does the billing, renewals and refunds; the server follows what Apple says. |
 
 
 

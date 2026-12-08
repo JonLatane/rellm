@@ -877,7 +877,7 @@ fn market_settings_defaults_to_disabled_for_a_server_that_never_set_it() {
         let config = get_server_configuration_proto(conn).expect("failed to fetch base config");
         assert_eq!(
             config.market_settings,
-            Some(MarketSettings { enabled: false, stripe_configured: false })
+            Some(MarketSettings { enabled: false, ..Default::default() })
         );
 
         Ok(())
@@ -898,7 +898,7 @@ fn market_settings_stays_visible_to_non_admins_and_unauthenticated_callers() {
         // `stripe_configured` is never actually written -- `configure_server`/`to_proto` always
         // recompute it live (see that field's own proto doc) -- but it's still required here to
         // construct this `MarketSettings` literal at all.
-        config.market_settings = Some(MarketSettings { enabled: true, stripe_configured: false });
+        config.market_settings = Some(MarketSettings { enabled: true, ..Default::default() });
         configure_server(config, &admin, conn).expect("configure should succeed");
 
         let non_admin = create_user(conn, "cst_market_non_admin");
@@ -906,14 +906,14 @@ fn market_settings_stays_visible_to_non_admins_and_unauthenticated_callers() {
             .expect("get_server_configuration should succeed");
         assert_eq!(
             non_admin_result.market_settings,
-            Some(MarketSettings { enabled: true, stripe_configured: false })
+            Some(MarketSettings { enabled: true, ..Default::default() })
         );
 
         let unauthenticated_result =
             get_server_configuration((), &None, conn).expect("get_server_configuration should succeed");
         assert_eq!(
             unauthenticated_result.market_settings,
-            Some(MarketSettings { enabled: true, stripe_configured: false })
+            Some(MarketSettings { enabled: true, ..Default::default() })
         );
 
         Ok(())

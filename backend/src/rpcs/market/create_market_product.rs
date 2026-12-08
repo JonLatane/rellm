@@ -29,6 +29,7 @@ pub fn create_market_product(
         return Err(Status::new(Code::InvalidArgument, "currency_required"));
     }
     validate_details_match_type(purchase_type, &request.details)?;
+    let apple_product_id = validated_apple_product_id(&request.apple_product_id, None, conn)?;
 
     let inserted = insert_into(market_products::table)
         .values(&models::NewMarketProduct {
@@ -44,8 +45,53 @@ pub fn create_market_product(
             log::error!("Failed to create market product: {:?}", crate::logic::log_redaction::safe_error(&e));
             Status::new(Code::Internal, "failed_to_create_product")
         })?;
+    let inserted = set_apple_product_id(inserted, apple_product_id, conn)?;
 
     Ok(MarshalableMarketProduct(inserted).to_proto())
+}
+
+/// `MarketProduct.apple_product_id` as stored: trimmed, `None` when blank, otherwise a plausible App Store Connect product
+/// identifier (letters, digits, `.`, `_`, `-`; at most 200) not already another product's (`apple_product_id_taken`) --
+/// `own_id` is the product being updated, which may keep its own.
+pub(super) fn validated_apple_product_id(
+    requested: &str,
+    own_id: Option<i64>,
+    conn: &mut PgPooledConnection,
+) -> Result<Option<String>, Status> {
+    let requested = requested.trim();
+    if requested.is_empty() {
+        return Ok(None);
+    }
+    if requested.len() > 200 || !requested.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')) {
+        return Err(Status::new(Code::InvalidArgument, "invalid_apple_product_id"));
+    }
+    let mut taken = market_products::table.filter(market_products::apple_product_id.eq(requested)).into_boxed();
+    if let Some(own_id) = own_id {
+        taken = taken.filter(market_products::id.ne(own_id));
+    }
+    let taken = taken.count().get_result::<i64>(conn).map_err(|e| {
+        log::error!("Failed to check apple product id: {:?}", crate::logic::log_redaction::safe_error(&e));
+        Status::new(Code::Internal, "db_error")
+    })? > 0;
+    if taken {
+        return Err(Status::new(Code::AlreadyExists, "apple_product_id_taken"));
+    }
+    Ok(Some(requested.to_string()))
+}
+
+/// Writes `apple_product_id` (an explicit `UPDATE`: a derived changeset would skip a `None`, so a blank id could never clear it).
+pub(super) fn set_apple_product_id(
+    product: models::MarketProduct,
+    apple_product_id: Option<String>,
+    conn: &mut PgPooledConnection,
+) -> Result<models::MarketProduct, Status> {
+    diesel::update(market_products::table.filter(market_products::id.eq(product.id)))
+        .set(market_products::apple_product_id.eq(apple_product_id))
+        .get_result::<models::MarketProduct>(conn)
+        .map_err(|e| {
+            log::error!("Failed to set apple product id: {:?}", crate::logic::log_redaction::safe_error(&e));
+            Status::new(Code::Internal, "failed_to_update_product")
+        })
 }
 
 /// A `MarketProduct.details` variant must match its own `type` -- e.g. a

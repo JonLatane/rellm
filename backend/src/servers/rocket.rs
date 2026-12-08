@@ -129,6 +129,7 @@ fn create_rocket<T: rocket::figment::Provider>(
     routes.append(&mut (*web::MEDIA_ENDPOINTS).clone());
     routes.append(&mut (*web::MEDIA_HLS_ENDPOINTS).clone());
     routes.append(&mut (*web::STRIPE_WEBHOOK_ENDPOINTS).clone());
+    routes.append(&mut (*web::APPLE_WEBHOOK_ENDPOINTS).clone());
     routes.append(&mut (*web::CONTACT_INTEGRATIONS_WEBHOOK_ENDPOINTS).clone());
     routes.append(&mut (*web::CUSTOM_CSS_PAGES).clone());
     routes.append(&mut (*web::ELM_PAGES).clone());

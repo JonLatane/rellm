@@ -36,6 +36,17 @@ diesel::table! {
 }
 
 diesel::table! {
+    apple_purchase_intents (token) {
+        token -> Varchar,
+        buyer_id -> Int8,
+        product_id -> Int8,
+        hosting_details -> Nullable<Jsonb>,
+        subscription_id -> Nullable<Int8>,
+        created_at -> Timestamp,
+    }
+}
+
+diesel::table! {
     auth_attempts (id) {
         id -> Int8,
         kind -> Varchar,
@@ -247,6 +258,7 @@ diesel::table! {
         stripe_payment_intent_id -> Nullable<Varchar>,
         stripe_refund_id -> Nullable<Varchar>,
         method -> Nullable<Jsonb>,
+        apple_transaction_id -> Nullable<Varchar>,
     }
 }
 
@@ -262,6 +274,7 @@ diesel::table! {
         delisted_at -> Nullable<Timestamp>,
         available_count -> Int4,
         sold_count -> Int4,
+        apple_product_id -> Nullable<Varchar>,
     }
 }
 
@@ -276,6 +289,7 @@ diesel::table! {
         created_at -> Timestamp,
         stripe_checkout_session_id -> Nullable<Varchar>,
         stripe_payment_intent_id -> Nullable<Varchar>,
+        apple_transaction_id -> Nullable<Varchar>,
     }
 }
 
@@ -295,6 +309,7 @@ diesel::table! {
         stripe_customer_id -> Nullable<Varchar>,
         stripe_payment_method_id -> Nullable<Varchar>,
         service_terminated_at -> Nullable<Timestamp>,
+        apple_original_transaction_id -> Nullable<Varchar>,
     }
 }
 
@@ -693,6 +708,9 @@ diesel::table! {
 diesel::joinable!(ai_provider_grants -> ai_providers (ai_provider_id));
 diesel::joinable!(ai_provider_grants -> users (grantee_id));
 diesel::joinable!(ai_providers -> users (user_id));
+diesel::joinable!(apple_purchase_intents -> market_products (product_id));
+diesel::joinable!(apple_purchase_intents -> market_subscriptions (subscription_id));
+diesel::joinable!(apple_purchase_intents -> users (buyer_id));
 diesel::joinable!(subdomain_frontend_hosts -> users (user_id));
 diesel::joinable!(rsvps -> occasions (occasion_id));
 diesel::joinable!(occasion_sync_destinations -> occasions (occasion_id));
@@ -749,6 +767,7 @@ diesel::joinable!(user_subdomains -> users (user_id));
 diesel::allow_tables_to_appear_in_same_query!(
     ai_provider_grants,
     ai_providers,
+    apple_purchase_intents,
     rsvps,
     occasion_sync_destinations,
     occasions,

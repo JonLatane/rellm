@@ -5,7 +5,10 @@ module Components.Market exposing
     , allCurrencies
     , allPurchaseTypes
     , amountInputLabel
+    , appleTargetAmount
+    , appStoreSubscriptionsUrl
     , cancelMarketSubscription
+    , isBilledByApple
     , createMarketProduct
     , currencyLabel
     , effectiveState
@@ -68,6 +71,7 @@ import Proto.Rellm.GetMarketSubscriptionsRequestType exposing (GetMarketSubscrip
 import Proto.Rellm.MarketProduct.Details as ProductDetails
 import Proto.Rellm.MarketSubscriptionState exposing (MarketSubscriptionState(..))
 import Proto.Rellm.Permission exposing (Permission)
+import Proto.Rellm.PaymentProvider exposing (PaymentProvider(..))
 import Proto.Rellm.PurchasePeriod exposing (PurchasePeriod(..))
 import Proto.Rellm.PurchaseType exposing (PurchaseType(..))
 import Proto.Rellm.Rellm as Rellm
@@ -405,9 +409,18 @@ confirms payment.
 makeMarketPurchase :
     AccountsPanel.Model
     -> AccountsPanel.MaybeAccountServer
-    -> MakeMarketPurchaseRequest
+    -> { marketProductId : String, rellmHostingDetails : Maybe RellmHostingPurchaseDetails }
     -> Task Grpc.Error ( Maybe AccountsPanel.Msg, MakeMarketPurchaseResponse )
-makeMarketPurchase accountsPanelModel maybeAccountServer request =
+makeMarketPurchase accountsPanelModel maybeAccountServer { marketProductId, rellmHostingDetails } =
+    let
+        -- The web app always pays through Stripe; App Store purchases only exist in the native iOS app.
+        request : MakeMarketPurchaseRequest
+        request =
+            { marketProductId = marketProductId
+            , rellmHostingDetails = rellmHostingDetails
+            , paymentProvider = PAYMENTPROVIDERSTRIPE
+            }
+    in
     AccountsPanel.performWithAccountServer
         accountsPanelModel
         maybeAccountServer
@@ -538,6 +551,29 @@ periodSortOrder period =
 
         PurchasePeriodUnrecognized_ _ ->
             3
+
+
+{-| What the App Store listing of a product should cost, in the same minor units as `amount`:
+18% more than the regular price (Apple keeps 15%), rounded up. Mirrors the server's `apple_price`
+(`ceil(amount * 118 / 100)`); the server shows the same number as `MarketProduct.apple_amount`.
+-}
+appleTargetAmount : Int -> Int
+appleTargetAmount amount =
+    (amount * 118 + 99) // 100
+
+
+{-| Whether the App Store (not this server's Stripe) bills a subscription. Such a subscription is
+managed and cancelled in the App Store's own settings, never with `CancelMarketSubscription`.
+-}
+isBilledByApple : MarketSubscription -> Bool
+isBilledByApple subscription =
+    subscription.billedBy == PAYMENTPROVIDERAPPLE
+
+
+{-| Where a person ends an App Store subscription. -}
+appStoreSubscriptionsUrl : String
+appStoreSubscriptionsUrl =
+    "https://apps.apple.com/account/subscriptions"
 
 
 {-| `amount` is in the currency's smallest unit (e.g. USD cents; already the whole-unit amount for a

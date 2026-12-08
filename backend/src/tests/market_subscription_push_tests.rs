@@ -51,6 +51,8 @@ fn hosting_product(conn: &mut Conn, admin: &models::User) -> MarketProduct {
             delisted_at: None,
             available_count: 0,
             sold_count: 0,
+            apple_product_id: String::new(),
+            apple_amount: 0,
             details: None,
         },
         admin,
@@ -340,6 +342,8 @@ fn marking_read_works_for_any_subscription_type_and_rejects_unknown_ids() {
                 delisted_at: None,
                 available_count: 0,
                 sold_count: 0,
+                apple_product_id: String::new(),
+                apple_amount: 0,
                 details: Some(market_product::Details::MediaStorageSubscriptionDetails(
                     MediaStorageSubscriptionDetails { allocation_bytes: 1, ..Default::default() },
                 )),
@@ -425,6 +429,8 @@ fn media_storage_subscription(conn: &mut Conn, buyer: &models::User, admin: &mod
             delisted_at: None,
             available_count: 0,
             sold_count: 0,
+            apple_product_id: String::new(),
+            apple_amount: 0,
             details: Some(market_product::Details::MediaStorageSubscriptionDetails(MediaStorageSubscriptionDetails {
                 allocation_bytes: 1,
                 ..Default::default()

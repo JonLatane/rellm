@@ -1,0 +1,769 @@
+//! Specs for App Store purchases (`logic::market::apple_jws`, `logic::market::apple_purchases`, `RedeemAppleTransaction`,
+//! `MakeMarketPurchase` with `PAYMENT_PROVIDER_APPLE`, App Store Server Notifications). Apple's own signing keys obviously aren't
+//! available, so the specs sign with a test chain (`fixtures/apple`, see its README) and have the verifier trust that chain's
+//! root -- every check the production verifier does is the same.
+
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use base64::prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD};
+use base64::Engine;
+use diesel::*;
+use ring::rand::SystemRandom;
+use ring::signature::{EcdsaKeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
+use serde_json::{json, Value};
+
+use crate::logic::apple_jws::{AppleJwsError, AppleVerifier};
+use crate::logic::apple_purchases::{self, apple_price};
+use crate::logic::renew_subscriptions_of_type;
+use crate::marshaling::{ToProtoId, ToStringPurchasePeriod, ToStringPurchaseType};
+use crate::models;
+use crate::protos::*;
+use crate::rpcs::{
+    cancel_market_subscription, create_market_product, make_market_purchase, redeem_apple_transaction_with,
+    update_market_product,
+};
+use crate::schema::{market_payments, market_products, market_purchases, market_subscriptions};
+use crate::tests::factories::*;
+
+const ROOT: &[u8] = include_bytes!("fixtures/apple/root.der");
+const INTERMEDIATE: &[u8] = include_bytes!("fixtures/apple/inter.der");
+const LEAF: &[u8] = include_bytes!("fixtures/apple/leaf.der");
+const LEAF_UNMARKED: &[u8] = include_bytes!("fixtures/apple/leaf_unmarked.der");
+const EVIL_ROOT: &[u8] = include_bytes!("fixtures/apple/evil_root.der");
+const LEAF_KEY: &[u8] = include_bytes!("fixtures/apple/leaf_key.pk8");
+
+const BUNDLE: &str = "org.rellm.test";
+
+fn verifier() -> AppleVerifier {
+    AppleVerifier::with_root(ROOT.to_vec())
+}
+
+fn b64(bytes: &[u8]) -> String {
+    BASE64_STANDARD.encode(bytes)
+}
+
+/// A compact ES256 JWS over `payload` signed by the test leaf key with `chain` in `x5c` (like Apple's).
+fn sign_with(payload: &Value, chain: &[&[u8]], alg: &str) -> String {
+    let header = json!({ "alg": alg, "x5c": chain.iter().map(|c| b64(c)).collect::<Vec<_>>() });
+    let signing_input = format!(
+        "{}.{}",
+        BASE64_URL_SAFE_NO_PAD.encode(header.to_string()),
+        BASE64_URL_SAFE_NO_PAD.encode(payload.to_string())
+    );
+    let rng = SystemRandom::new();
+    let key = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, LEAF_KEY, &rng).unwrap();
+    let signature = key.sign(&rng, signing_input.as_bytes()).unwrap();
+    format!("{signing_input}.{}", BASE64_URL_SAFE_NO_PAD.encode(signature.as_ref()))
+}
+
+fn sign(payload: &Value) -> String {
+    sign_with(payload, &[LEAF, INTERMEDIATE, ROOT], "ES256")
+}
+
+fn millis(t: SystemTime) -> i64 {
+    t.duration_since(UNIX_EPOCH).unwrap().as_millis() as i64
+}
+
+fn in_days(days: u64) -> SystemTime {
+    SystemTime::now() + Duration::from_secs(days * 24 * 3600)
+}
+
+/// What a StoreKit transaction for `product_id` looks like once decoded (Apple's field names).
+fn transaction_payload(
+    transaction_id: &str,
+    original_transaction_id: &str,
+    product_id: &str,
+    token: &str,
+    expires: Option<SystemTime>,
+) -> Value {
+    let mut payload = json!({
+        "transactionId": transaction_id,
+        "originalTransactionId": original_transaction_id,
+        "bundleId": BUNDLE,
+        "productId": product_id,
+        "appAccountToken": token.to_ascii_uppercase(),
+        "environment": "Production",
+        "price": 11_990, // $11.99 in milliunits
+        "currency": "USD",
+    });
+    if let Some(expires) = expires {
+        payload["expiresDate"] = json!(millis(expires));
+    }
+    payload
+}
+
+fn a_product(
+    conn: &mut crate::db_connection::PgPooledConnection,
+    apple_product_id: Option<&str>,
+    period: PurchasePeriod,
+) -> models::MarketProduct {
+    let product = diesel::insert_into(market_products::table)
+        .values(&models::NewMarketProduct {
+            product_type: PurchaseType::MediaStorage.to_string_purchase_type(),
+            period: period.to_string_purchase_period(),
+            amount: 999,
+            currency: 840,
+            details: serde_json::to_value(MediaStorageSubscriptionDetails {
+                allocation_bytes: 5_368_709_120,
+                ..Default::default()
+            })
+            .unwrap(),
+            available_count: 0,
+        })
+        .get_result::<models::MarketProduct>(conn)
+        .expect("failed to insert test product");
+    diesel::update(market_products::table.filter(market_products::id.eq(product.id)))
+        .set(market_products::apple_product_id.eq(apple_product_id))
+        .get_result(conn)
+        .expect("failed to set apple product id")
+}
+
+fn start(
+    conn: &mut crate::db_connection::PgPooledConnection,
+    buyer: &models::User,
+    product: &models::MarketProduct,
+) -> ApplePurchase {
+    make_market_purchase(
+        MakeMarketPurchaseRequest {
+            market_product_id: product.id.to_proto_id(),
+            payment_provider: PaymentProvider::Apple as i32,
+            ..Default::default()
+        },
+        buyer,
+        conn,
+    )
+    .expect("starting an apple purchase should succeed")
+    .apple_purchase
+    .expect("an apple purchase")
+}
+
+fn redeem(
+    conn: &mut crate::db_connection::PgPooledConnection,
+    buyer: &models::User,
+    payload: &Value,
+) -> Result<MarketSubscription, tonic::Status> {
+    redeem_apple_transaction_with(
+        &verifier(),
+        RedeemAppleTransactionRequest { signed_transaction: sign(payload) },
+        buyer,
+        SystemTime::now(),
+        conn,
+    )
+}
+
+fn setup(conn: &mut crate::db_connection::PgPooledConnection) {
+    configure_market(conn, true);
+    configure_apple(conn, BUNDLE, false);
+}
+
+fn row(conn: &mut crate::db_connection::PgPooledConnection, id: &str) -> models::MarketSubscription {
+    models::get_market_subscription(crate::marshaling::ToDbId::to_db_id_or_err(&id.to_string(), "id").unwrap(), conn).unwrap()
+}
+
+// --- the price ---------------------------------------------------------------------------------------------------
+
+#[test]
+fn apple_prices_are_eighteen_percent_higher_rounded_up() {
+    assert_eq!(apple_price(1000), 1180);
+    assert_eq!(apple_price(999), 1179); // 1178.82
+    assert_eq!(apple_price(1), 2); // 1.18
+    assert_eq!(apple_price(0), 0);
+    assert_eq!(apple_price(u32::MAX), u32::MAX);
+    // Netting at least the web price after Apple's 15%.
+    for amount in [100, 499, 999, 1999, 12_345] {
+        assert!(f64::from(apple_price(amount)) * 0.85 >= f64::from(amount));
+    }
+}
+
+#[test]
+fn a_product_shows_its_app_store_price_only_when_it_is_sold_there() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        let with = a_product(conn, Some("org.rellm.test.storage"), PurchasePeriod::Monthly);
+        let without = a_product(conn, None, PurchasePeriod::Monthly);
+        let with = crate::marshaling::MarshalableMarketProduct(with);
+        let without = crate::marshaling::MarshalableMarketProduct(without);
+        use crate::marshaling::ToProtoMarshalableMarketProduct;
+        let with = with.to_proto();
+        assert_eq!(with.apple_product_id, "org.rellm.test.storage");
+        assert_eq!(with.apple_amount, 1179);
+        let without = without.to_proto();
+        assert_eq!(without.apple_product_id, "");
+        assert_eq!(without.apple_amount, 0);
+        Ok(())
+    });
+}
+
+#[test]
+fn an_admin_sets_and_clears_a_products_app_store_id_and_it_must_be_unique() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        let admin = create_user(conn, "apple_admin");
+        let admin = grant_permissions(conn, &admin, vec![Permission::Admin]);
+        let base = MarketProduct {
+            r#type: PurchaseType::MediaStorage as i32,
+            period: PurchasePeriod::Monthly as i32,
+            amount: 500,
+            currency: 840,
+            details: Some(market_product::Details::MediaStorageSubscriptionDetails(MediaStorageSubscriptionDetails {
+                allocation_bytes: 1,
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        let first = create_market_product(
+            MarketProduct { apple_product_id: " org.rellm.one ".to_string(), ..base.clone() },
+            &admin,
+            conn,
+        )?;
+        assert_eq!(first.apple_product_id, "org.rellm.one");
+        assert_eq!(first.apple_amount, 590);
+
+        let taken = create_market_product(
+            MarketProduct { apple_product_id: "org.rellm.one".to_string(), ..base.clone() },
+            &admin,
+            conn,
+        )
+        .unwrap_err();
+        assert_eq!(taken.message(), "apple_product_id_taken");
+        let invalid = create_market_product(
+            MarketProduct { apple_product_id: "not valid!".to_string(), ..base.clone() },
+            &admin,
+            conn,
+        )
+        .unwrap_err();
+        assert_eq!(invalid.message(), "invalid_apple_product_id");
+
+        // Keeping its own id on an update is fine; blanking clears it.
+        let kept = update_market_product(first.clone(), &admin, conn)?;
+        assert_eq!(kept.apple_product_id, "org.rellm.one");
+        let cleared = update_market_product(MarketProduct { apple_product_id: String::new(), ..first }, &admin, conn)?;
+        assert_eq!(cleared.apple_product_id, "");
+        assert_eq!(cleared.apple_amount, 0);
+        Ok(())
+    });
+}
+
+// --- the signature -----------------------------------------------------------------------------------------------
+
+#[test]
+fn a_payload_signed_through_the_trusted_chain_verifies() {
+    let payload = json!({ "hello": "world" });
+    assert_eq!(verifier().verify(&sign(&payload), SystemTime::now()), Ok(payload.clone()));
+    // Apple includes the root in `x5c`; leaving it out is fine too.
+    assert_eq!(
+        verifier().verify(&sign_with(&payload, &[LEAF, INTERMEDIATE], "ES256"), SystemTime::now()),
+        Ok(payload)
+    );
+}
+
+#[test]
+fn a_tampered_payload_is_refused() {
+    let jws = sign(&json!({ "price": 1 }));
+    let mut parts: Vec<&str> = jws.split('.').collect();
+    let forged = BASE64_URL_SAFE_NO_PAD.encode(json!({ "price": 0 }).to_string());
+    parts[1] = &forged;
+    assert_eq!(verifier().verify(&parts.join("."), SystemTime::now()), Err(AppleJwsError::BadSignature));
+}
+
+#[test]
+fn a_chain_that_does_not_lead_to_the_trusted_root_is_refused() {
+    let jws = sign(&json!({}));
+    // The production verifier trusts only Apple's real root, which these test certificates are not issued by.
+    assert_eq!(AppleVerifier::production().verify(&jws, SystemTime::now()), Err(AppleJwsError::BadCertificateChain));
+    // Same name as the real test root, but not its key: the chain's own root differs from the trusted one.
+    let evil = AppleVerifier::with_root(EVIL_ROOT.to_vec());
+    assert_eq!(evil.verify(&jws, SystemTime::now()), Err(AppleJwsError::BadCertificateChain));
+    assert_eq!(
+        evil.verify(&sign_with(&json!({}), &[LEAF, INTERMEDIATE], "ES256"), SystemTime::now()),
+        Err(AppleJwsError::BadCertificateChain)
+    );
+}
+
+#[test]
+fn a_leaf_without_apples_marker_extension_is_refused() {
+    let jws = sign_with(&json!({}), &[LEAF_UNMARKED, INTERMEDIATE, ROOT], "ES256");
+    assert_eq!(verifier().verify(&jws, SystemTime::now()), Err(AppleJwsError::BadCertificateChain));
+}
+
+#[test]
+fn certificates_must_be_within_their_validity() {
+    let jws = sign(&json!({}));
+    let far_future = SystemTime::now() + Duration::from_secs(200 * 365 * 24 * 3600);
+    assert_eq!(verifier().verify(&jws, far_future), Err(AppleJwsError::BadCertificateChain));
+}
+
+#[test]
+fn other_algorithms_and_malformed_input_are_refused() {
+    let payload = json!({});
+    assert_eq!(
+        verifier().verify(&sign_with(&payload, &[LEAF, INTERMEDIATE, ROOT], "none"), SystemTime::now()),
+        Err(AppleJwsError::UnsupportedAlgorithm)
+    );
+    assert_eq!(verifier().verify("not.a.jws", SystemTime::now()), Err(AppleJwsError::Malformed));
+    assert_eq!(verifier().verify("one.two", SystemTime::now()), Err(AppleJwsError::Malformed));
+}
+
+// --- starting a purchase -----------------------------------------------------------------------------------------
+
+#[test]
+fn starting_an_apple_purchase_needs_the_app_store_set_up_and_a_product_sold_there() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        configure_market(conn, true);
+        let buyer = create_user(conn, "apple_start");
+        let sold = a_product(conn, Some("org.rellm.test.a"), PurchasePeriod::Monthly);
+        let unsold = a_product(conn, None, PurchasePeriod::Monthly);
+        let request = |product: &models::MarketProduct| MakeMarketPurchaseRequest {
+            market_product_id: product.id.to_proto_id(),
+            payment_provider: PaymentProvider::Apple as i32,
+            ..Default::default()
+        };
+
+        // The App Store isn't configured yet.
+        assert_eq!(make_market_purchase(request(&sold), &buyer, conn).unwrap_err().message(), "apple_not_configured");
+
+        configure_apple(conn, BUNDLE, false);
+        assert_eq!(
+            make_market_purchase(request(&unsold), &buyer, conn).unwrap_err().message(),
+            "product_not_sold_in_app_store"
+        );
+
+        let response = make_market_purchase(request(&sold), &buyer, conn)?;
+        assert_eq!(response.checkout_url, "");
+        let purchase = response.apple_purchase.unwrap();
+        assert_eq!(purchase.apple_product_id, "org.rellm.test.a");
+        assert!(uuid::Uuid::parse_str(&purchase.app_account_token).is_ok());
+        // Every attempt gets its own token.
+        assert_ne!(start(conn, &buyer, &sold).app_account_token, purchase.app_account_token);
+        Ok(())
+    });
+}
+
+// --- redeeming ---------------------------------------------------------------------------------------------------
+
+#[test]
+fn redeeming_a_transaction_creates_the_subscription_applies_the_entitlement_and_is_idempotent() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "apple_redeem");
+        let product = a_product(conn, Some("org.rellm.test.storage"), PurchasePeriod::Monthly);
+        let attempt = start(conn, &buyer, &product);
+        let expires = in_days(30);
+        let payload = transaction_payload("1001", "1000", "org.rellm.test.storage", &attempt.app_account_token, Some(expires));
+
+        let subscription = redeem(conn, &buyer, &payload)?;
+        assert_eq!(subscription.billed_by, PaymentProvider::Apple as i32);
+        assert_eq!(subscription.state, MarketSubscriptionState::SubscriptionActive as i32);
+        // What Apple charged ($11.99, in cents), not the product's web price ($9.99).
+        assert_eq!((subscription.amount, subscription.currency), (1199, 840));
+        assert_eq!(subscription.billing_history.len(), 1);
+        let payment = &subscription.billing_history[0].market_payments[0];
+        assert_eq!(payment.amount, 1199);
+        assert!(payment.method.as_ref().unwrap().via_app_store);
+        assert_eq!(models::get_user(buyer.id, conn)?.media_storage_limit_bytes, Some(5_368_709_120));
+        assert_eq!(models::get_market_product(product.id, conn)?.sold_count, 1);
+        let stored = row(conn, &subscription.id);
+        assert_eq!(stored.apple_original_transaction_id.as_deref(), Some("1000"));
+        assert!(stored.stripe_customer_id.is_none());
+        assert!(stored.renews_at.unwrap().duration_since(expires).map_or_else(|e| e.duration(), |d| d) < Duration::from_secs(1));
+
+        // The same transaction again (a retry, or Apple's notification as well): the same subscription, nothing more.
+        let again = redeem(conn, &buyer, &payload)?;
+        assert_eq!(again.id, subscription.id);
+        assert_eq!(again.billing_history.len(), 1);
+        assert_eq!(models::get_market_product(product.id, conn)?.sold_count, 1);
+        Ok(())
+    });
+}
+
+#[test]
+fn a_one_time_purchase_has_no_renewal_date() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "apple_indefinite");
+        let product = a_product(conn, Some("org.rellm.test.once"), PurchasePeriod::Indefinite);
+        let attempt = start(conn, &buyer, &product);
+        let payload = transaction_payload("2001", "2001", "org.rellm.test.once", &attempt.app_account_token, None);
+        let subscription = redeem(conn, &buyer, &payload)?;
+        assert!(subscription.renews_at.is_none());
+        assert_eq!(subscription.state, MarketSubscriptionState::SubscriptionActive as i32);
+        Ok(())
+    });
+}
+
+#[test]
+fn a_transaction_only_counts_for_the_account_its_purchase_attempt_was_issued_to() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "apple_owner");
+        let thief = create_user(conn, "apple_thief");
+        let product = a_product(conn, Some("org.rellm.test.storage"), PurchasePeriod::Monthly);
+        let attempt = start(conn, &buyer, &product);
+        let payload = transaction_payload("3001", "3000", "org.rellm.test.storage", &attempt.app_account_token, Some(in_days(30)));
+
+        assert_eq!(redeem(conn, &thief, &payload).unwrap_err().message(), "apple_transaction_not_yours");
+        assert_eq!(models::get_market_product(product.id, conn)?.sold_count, 0);
+        assert_eq!(models::get_user(thief.id, conn)?.media_storage_limit_bytes, None);
+        // The owner still can.
+        redeem(conn, &buyer, &payload)?;
+        // And once recorded, the thief can't claim it by redeeming the same transaction either.
+        assert_eq!(redeem(conn, &thief, &payload).unwrap_err().message(), "apple_transaction_not_yours");
+        Ok(())
+    });
+}
+
+#[test]
+fn transactions_without_one_of_this_servers_tokens_are_refused() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "apple_unknown");
+        a_product(conn, Some("org.rellm.test.storage"), PurchasePeriod::Monthly);
+        let unknown = transaction_payload("4001", "4000", "org.rellm.test.storage", &uuid::Uuid::new_v4().to_string(), Some(in_days(30)));
+        let err = redeem(conn, &buyer, &unknown).unwrap_err();
+        assert_eq!((err.code(), err.message()), (tonic::Code::NotFound, "apple_purchase_unknown"));
+        let mut no_token = unknown.clone();
+        no_token.as_object_mut().unwrap().remove("appAccountToken");
+        assert_eq!(redeem(conn, &buyer, &no_token).unwrap_err().message(), "apple_purchase_unknown");
+        Ok(())
+    });
+}
+
+#[test]
+fn the_transaction_must_be_for_the_configured_app_environment_and_the_attempts_product() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "apple_checks");
+        let product = a_product(conn, Some("org.rellm.test.storage"), PurchasePeriod::Monthly);
+        let attempt = start(conn, &buyer, &product);
+        let good = transaction_payload("5001", "5000", "org.rellm.test.storage", &attempt.app_account_token, Some(in_days(30)));
+
+        let mut other_app = good.clone();
+        other_app["bundleId"] = json!("com.someone.else");
+        assert_eq!(redeem(conn, &buyer, &other_app).unwrap_err().message(), "apple_transaction_wrong_app");
+
+        let mut sandbox = good.clone();
+        sandbox["environment"] = json!("Sandbox");
+        assert_eq!(redeem(conn, &buyer, &sandbox).unwrap_err().message(), "apple_sandbox_not_accepted");
+
+        let mut other_product = good.clone();
+        other_product["productId"] = json!("org.rellm.test.something_else");
+        assert_eq!(redeem(conn, &buyer, &other_product).unwrap_err().message(), "apple_product_mismatch");
+
+        let mut expired = good.clone();
+        expired["expiresDate"] = json!(millis(SystemTime::now() - Duration::from_secs(3600)));
+        assert_eq!(redeem(conn, &buyer, &expired).unwrap_err().message(), "apple_transaction_expired");
+
+        // A transaction that isn't Apple-signed is refused before anything else.
+        let forged = RedeemAppleTransactionRequest { signed_transaction: format!("{}.x", sign(&good)) };
+        assert!(redeem_apple_transaction_with(&verifier(), forged, &buyer, SystemTime::now(), conn).is_err());
+
+        // None of that recorded anything; once the sandbox is allowed, the sandbox transaction goes through.
+        assert_eq!(models::get_market_product(product.id, conn)?.sold_count, 0);
+        configure_apple(conn, BUNDLE, true);
+        redeem(conn, &buyer, &sandbox)?;
+        Ok(())
+    });
+}
+
+#[test]
+fn redeeming_needs_the_app_store_enabled() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        configure_market(conn, true);
+        let buyer = create_user(conn, "apple_disabled");
+        let payload = transaction_payload("6001", "6000", "x", &uuid::Uuid::new_v4().to_string(), None);
+        assert_eq!(redeem(conn, &buyer, &payload).unwrap_err().message(), "apple_not_configured");
+        Ok(())
+    });
+}
+
+// --- renewals, cancellation and refunds ------------------------------------------------------------------------
+
+fn subscribe(
+    conn: &mut crate::db_connection::PgPooledConnection,
+    buyer: &models::User,
+    original: &str,
+    expires: SystemTime,
+) -> (models::MarketProduct, ApplePurchase, MarketSubscription) {
+    subscribe_to(conn, buyer, original, expires, "org.rellm.test.storage")
+}
+
+fn subscribe_to(
+    conn: &mut crate::db_connection::PgPooledConnection,
+    buyer: &models::User,
+    original: &str,
+    expires: SystemTime,
+    apple_product_id: &str,
+) -> (models::MarketProduct, ApplePurchase, MarketSubscription) {
+    let product = a_product(conn, Some(apple_product_id), PurchasePeriod::Monthly);
+    let attempt = start(conn, buyer, &product);
+    let payload = transaction_payload(original, original, apple_product_id, &attempt.app_account_token, Some(expires));
+    let subscription = redeem(conn, buyer, &payload).expect("first transaction should redeem");
+    (product, attempt, subscription)
+}
+
+/// The termination job compares with the database's `now()` (the start of the spec's transaction), so a subscription that ended
+/// "just now" has to be moved back in time first.
+fn backdate_end(conn: &mut crate::db_connection::PgPooledConnection, id: &str) {
+    let hour_ago = SystemTime::now() - Duration::from_secs(3600);
+    diesel::update(market_subscriptions::table.filter(market_subscriptions::id.eq(row(conn, id).id)))
+        .set((market_subscriptions::canceled_at.eq(hour_ago), market_subscriptions::renews_at.eq(hour_ago)))
+        .execute(conn)
+        .unwrap();
+}
+
+fn notification(kind: &str, subtype: &str, transaction: Option<&Value>) -> String {
+    let mut payload = json!({
+        "notificationType": kind,
+        "subtype": subtype,
+        "notificationUUID": uuid::Uuid::new_v4().to_string(),
+        "data": { "bundleId": BUNDLE, "environment": "Production" },
+    });
+    if let Some(transaction) = transaction {
+        payload["data"]["signedTransactionInfo"] = json!(sign(transaction));
+    }
+    sign(&payload)
+}
+
+fn deliver(conn: &mut crate::db_connection::PgPooledConnection, signed: &str) -> Result<(), tonic::Status> {
+    let config = apple_purchases::usable_server_apple_config(conn).expect("configured");
+    apple_purchases::handle_notification(&verifier(), signed, &config, SystemTime::now(), conn)
+}
+
+#[test]
+fn a_renewal_extends_the_subscription_and_adds_to_the_billing_history() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "apple_renew");
+        let (product, attempt, subscription) = subscribe(conn, &buyer, "7000", in_days(30));
+
+        let next_end = in_days(60);
+        let renewal = transaction_payload("7001", "7000", "org.rellm.test.storage", &attempt.app_account_token, Some(next_end));
+        // Apple's notification arrives first (the app isn't running), then the app redeems the same transaction.
+        deliver(conn, &notification("DID_RENEW", "", Some(&renewal)))?;
+        let after = redeem(conn, &buyer, &renewal)?;
+        assert_eq!(after.id, subscription.id);
+        assert_eq!(after.billing_history.len(), 2);
+        let renews_at = row(conn, &subscription.id).renews_at.unwrap();
+        assert!(renews_at.duration_since(next_end).map_or_else(|e| e.duration(), |d| d) < Duration::from_secs(1));
+        assert_eq!(models::get_market_product(product.id, conn)?.sold_count, 1);
+
+        // An older renewal arriving late is recorded but doesn't move the end back.
+        let old = transaction_payload("7002", "7000", "org.rellm.test.storage", &attempt.app_account_token, Some(in_days(15)));
+        redeem(conn, &buyer, &old)?;
+        assert_eq!(row(conn, &subscription.id).renews_at.unwrap(), renews_at);
+        Ok(())
+    });
+}
+
+#[test]
+fn turning_auto_renew_off_and_on_cancels_and_resumes_the_subscription() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "apple_autorenew");
+        let (product, _attempt, subscription) = subscribe(conn, &buyer, "8000", in_days(30));
+        let any_transaction = transaction_payload("8000", "8000", "org.rellm.test.storage", "", Some(in_days(30)));
+
+        deliver(conn, &notification("DID_CHANGE_RENEWAL_STATUS", "AUTO_RENEW_DISABLED", Some(&any_transaction)))?;
+        let canceled = row(conn, &subscription.id);
+        assert!(canceled.canceled_at.is_some());
+        // Still paid for, so the entitlement stays: canceled-but-active, and the slot is free again.
+        assert_eq!(models::get_market_product(product.id, conn)?.sold_count, 0);
+        assert_eq!(models::get_user(buyer.id, conn)?.media_storage_limit_bytes, Some(5_368_709_120));
+        // Doing it twice changes nothing.
+        deliver(conn, &notification("DID_CHANGE_RENEWAL_STATUS", "AUTO_RENEW_DISABLED", Some(&any_transaction)))?;
+        assert_eq!(models::get_market_product(product.id, conn)?.sold_count, 0);
+
+        deliver(conn, &notification("DID_CHANGE_RENEWAL_STATUS", "AUTO_RENEW_ENABLED", Some(&any_transaction)))?;
+        assert!(row(conn, &subscription.id).canceled_at.is_none());
+        assert_eq!(models::get_market_product(product.id, conn)?.sold_count, 1);
+        Ok(())
+    });
+}
+
+#[test]
+fn buying_again_after_canceling_brings_the_subscription_back() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "apple_resubscribe");
+        let (product, attempt, subscription) = subscribe(conn, &buyer, "8500", in_days(30));
+        let any_transaction = transaction_payload("8500", "8500", "org.rellm.test.storage", "", Some(in_days(30)));
+        deliver(conn, &notification("DID_CHANGE_RENEWAL_STATUS", "AUTO_RENEW_DISABLED", Some(&any_transaction)))?;
+
+        let resubscribe = transaction_payload("8501", "8500", "org.rellm.test.storage", &attempt.app_account_token, Some(in_days(60)));
+        let revived = redeem(conn, &buyer, &resubscribe)?;
+        assert_eq!(revived.id, subscription.id);
+        assert!(row(conn, &subscription.id).canceled_at.is_none());
+        assert_eq!(models::get_market_product(product.id, conn)?.sold_count, 1);
+        Ok(())
+    });
+}
+
+#[test]
+fn expiry_ends_the_subscription_and_the_termination_job_takes_the_entitlement_back() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "apple_expire");
+        let (product, _attempt, subscription) = subscribe(conn, &buyer, "9000", in_days(30));
+        let expired = transaction_payload("9000", "9000", "org.rellm.test.storage", "", Some(SystemTime::now() - Duration::from_secs(60)));
+
+        deliver(conn, &notification("EXPIRED", "VOLUNTARY", Some(&expired)))?;
+        let ended = row(conn, &subscription.id);
+        assert!(ended.canceled_at.is_some());
+        assert_eq!(models::get_market_product(product.id, conn)?.sold_count, 0);
+
+        backdate_end(conn, &subscription.id);
+        crate::logic::terminate_subscriptions_of_type(PurchaseType::MediaStorage, conn)?;
+        assert!(row(conn, &subscription.id).service_terminated_at.is_some());
+        assert_ne!(models::get_user(buyer.id, conn)?.media_storage_limit_bytes, Some(5_368_709_120));
+        Ok(())
+    });
+}
+
+#[test]
+fn a_refund_records_the_refund_and_ends_the_subscription_at_once() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "apple_refund");
+        let (product, attempt, subscription) = subscribe(conn, &buyer, "9100", in_days(30));
+        let mut refunded = transaction_payload("9100", "9100", "org.rellm.test.storage", &attempt.app_account_token, Some(in_days(30)));
+        refunded["revocationDate"] = json!(millis(SystemTime::now()));
+
+        deliver(conn, &notification("REFUND", "", Some(&refunded)))?;
+        deliver(conn, &notification("REFUND", "", Some(&refunded)))?; // redelivered
+        let subscription_row_id = row(conn, &subscription.id).id;
+        let amounts: Vec<i32> = market_payments::table
+            .inner_join(market_purchases::table)
+            .filter(market_purchases::subscription_id.eq(subscription_row_id))
+            .order(market_payments::id.asc())
+            .select(market_payments::amount)
+            .load(conn)
+            .unwrap();
+        assert_eq!(amounts, vec![1199, -1199]);
+        let ended = row(conn, &subscription.id);
+        assert!(ended.canceled_at.is_some());
+        assert!(ended.renews_at.unwrap() <= SystemTime::now());
+        assert_eq!(models::get_market_product(product.id, conn)?.sold_count, 0);
+        backdate_end(conn, &subscription.id);
+        crate::logic::terminate_subscriptions_of_type(PurchaseType::MediaStorage, conn)?;
+        assert!(row(conn, &subscription.id).service_terminated_at.is_some());
+        Ok(())
+    });
+}
+
+#[test]
+fn notifications_about_purchases_this_server_never_made_are_acknowledged_and_ignored() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let foreign = transaction_payload("9900", "9900", "org.rellm.test.storage", &uuid::Uuid::new_v4().to_string(), Some(in_days(30)));
+        deliver(conn, &notification("SUBSCRIBED", "INITIAL_BUY", Some(&foreign)))?;
+        deliver(conn, &notification("DID_CHANGE_RENEWAL_STATUS", "AUTO_RENEW_DISABLED", Some(&foreign)))?;
+        deliver(conn, &notification("REFUND", "", Some(&foreign)))?;
+        deliver(conn, &notification("TEST", "", None))?;
+        let count: i64 = market_subscriptions::table.count().get_result(conn).unwrap();
+        assert_eq!(count, market_subscriptions::table.filter(market_subscriptions::apple_original_transaction_id.is_null()).count().get_result::<i64>(conn).unwrap());
+        // A notification that isn't Apple-signed is refused outright.
+        let forged = format!("{}x", notification("TEST", "", None));
+        assert!(deliver(conn, &forged).is_err());
+        Ok(())
+    });
+}
+
+#[test]
+fn a_new_subscription_can_start_from_apples_notification_before_the_app_redeems_it() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "apple_notified_first");
+        let product = a_product(conn, Some("org.rellm.test.storage"), PurchasePeriod::Monthly);
+        let attempt = start(conn, &buyer, &product);
+        let first = transaction_payload("9200", "9200", "org.rellm.test.storage", &attempt.app_account_token, Some(in_days(30)));
+        deliver(conn, &notification("SUBSCRIBED", "INITIAL_BUY", Some(&first)))?;
+        assert_eq!(models::get_user(buyer.id, conn)?.media_storage_limit_bytes, Some(5_368_709_120));
+        // The app's own redeem then finds it already recorded.
+        let subscription = redeem(conn, &buyer, &first)?;
+        assert_eq!(subscription.billing_history.len(), 1);
+        assert_eq!(models::get_market_product(product.id, conn)?.sold_count, 1);
+        Ok(())
+    });
+}
+
+// --- what the server's own jobs and RPCs do with Apple-billed subscriptions -------------------------------------
+
+#[test]
+fn an_apple_billed_subscription_cannot_be_canceled_here() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "apple_cancel");
+        let (_product, _attempt, subscription) = subscribe(conn, &buyer, "9300", in_days(30));
+        let err = cancel_market_subscription(subscription.clone(), &buyer, conn).unwrap_err();
+        assert_eq!((err.code(), err.message()), (tonic::Code::FailedPrecondition, "manage_in_app_store"));
+        assert!(row(conn, &subscription.id).canceled_at.is_none());
+        Ok(())
+    });
+}
+
+#[test]
+fn the_renewal_job_never_charges_apple_subscriptions_and_ends_ones_whose_renewal_never_arrived() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let recent = create_user(conn, "apple_job_recent");
+        let overdue = create_user(conn, "apple_job_overdue");
+        let (_p1, _a1, just_due) = subscribe_to(conn, &recent, "9400", in_days(30), "org.rellm.test.one");
+        let (_p2, _a2, long_overdue) = subscribe_to(conn, &overdue, "9401", in_days(30), "org.rellm.test.two");
+        // Make both due: one an hour ago (Apple will likely tell us shortly), one a week ago (it never did).
+        for (id, ago) in [(&just_due.id, 3600), (&long_overdue.id, 7 * 24 * 3600)] {
+            diesel::update(market_subscriptions::table.filter(market_subscriptions::id.eq(row(conn, id).id)))
+                .set(market_subscriptions::renews_at.eq(SystemTime::now() - Duration::from_secs(ago)))
+                .execute(conn)
+                .unwrap();
+        }
+        renew_subscriptions_of_type(PurchaseType::MediaStorage, conn)?;
+        assert!(row(conn, &just_due.id).canceled_at.is_none());
+        assert!(row(conn, &long_overdue.id).canceled_at.is_some());
+        Ok(())
+    });
+}
+
+#[test]
+fn the_built_in_root_is_apples_root_ca_g3() {
+    use x509_parser::prelude::FromDer;
+    let der = include_bytes!("../logic/market/apple_root_ca_g3.cer");
+    let digest = ring::digest::digest(&ring::digest::SHA256, der);
+    let hex: String = digest.as_ref().iter().map(|b| format!("{b:02x}")).collect();
+    // https://www.apple.com/certificateauthority/ lists this fingerprint for "Apple Root CA - G3".
+    assert_eq!(hex, "63343abfb89a6a03ebb57e9b3f5fa7be7c4f5c756f3017b3a8c488c3653e9179");
+    let (_, cert) = x509_parser::certificate::X509Certificate::from_der(der).unwrap();
+    assert!(cert.subject().to_string().contains("Apple Root CA - G3"));
+    assert!(cert.validity().is_valid());
+}
+
+#[test]
+fn settings_and_payment_methods_stored_before_the_app_store_still_read() {
+    // `market_settings` as an older server wrote it: no `apple_*` keys.
+    let old_settings: MarketSettings = serde_json::from_value(json!({ "enabled": true, "stripe_configured": true })).unwrap();
+    assert!(old_settings.enabled);
+    assert!(old_settings.apple_config.is_none());
+    // A card as an older server recorded it: no `via_app_store`.
+    let old_card = json!({ "card_brand": "visa", "card_last4": "4242", "card_exp_month": 12, "card_exp_year": 2030 });
+    let method = crate::marshaling::method_json_to_market_payment_method(&Some(old_card.clone())).unwrap();
+    assert_eq!((method.card_brand.as_str(), method.via_app_store), ("visa", false));
+    assert!(crate::marshaling::method_json_to_market_refund_method(&Some(old_card)).is_some());
+    // And the App Store's own marker reads back.
+    let apple = crate::marshaling::method_json_to_market_payment_method(&Some(crate::marshaling::app_store_method_json())).unwrap();
+    assert!(apple.via_app_store);
+}

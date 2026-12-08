@@ -343,14 +343,18 @@ impl ToProtoServerConfiguration for models::ServerConfiguration {
         // read from the stored blob (even if a stale value were somehow present there) -- always
         // overwritten with the just-computed live value below, so it can never drift from whether
         // Stripe is actually usable right now.
-        let market_settings: MarketSettings = MarketSettings {
-            stripe_configured,
-            ..self
-                .market_settings
-                .to_owned()
-                .and_then(|c| serde_json::from_value::<MarketSettings>(c).ok())
-                .unwrap_or(MarketSettings { enabled: false, stripe_configured: false })
-        };
+        let stored_market_settings: MarketSettings = self
+            .market_settings
+            .to_owned()
+            .and_then(|c| serde_json::from_value::<MarketSettings>(c).ok())
+            .unwrap_or_default();
+        // Same rule for `apple_configured`: derived from the stored `apple_config`, never trusted from the blob.
+        let apple_configured = stored_market_settings
+            .apple_config
+            .as_ref()
+            .is_some_and(|c| c.apple_enabled && !c.apple_bundle_id.trim().is_empty());
+        let market_settings: MarketSettings =
+            MarketSettings { stripe_configured, apple_configured, ..stored_market_settings };
         // `SearchSettings` -- falls back to the default (semantic search ON) whenever the stored blob
         // is missing (every server before this column existed), same read-time-fallback convention
         // as `market_settings`/`media_settings` above. Public, like `market_settings`.

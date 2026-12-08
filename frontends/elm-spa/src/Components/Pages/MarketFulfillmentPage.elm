@@ -770,7 +770,7 @@ billingHistoryRowView browserTimeZone purchase =
                             [ text ("Refund " ++ Market.formatAmount refund.amount refund.currency ++ cardSuffix refund.method) ]
                     )
 
-        cardSuffix : Maybe { a | cardBrand : String, cardLast4 : String } -> String
+        cardSuffix : Maybe { a | cardBrand : String, cardLast4 : String, viaAppStore : Bool } -> String
         cardSuffix maybeMethod =
             maybeMethod |> Maybe.map (\m -> " · " ++ formatCardMethod m) |> Maybe.withDefault ""
     in
@@ -782,9 +782,13 @@ billingHistoryRowView browserTimeZone purchase =
 `cardBrand`/`cardLast4` fields, structurally, just distinct generated types -- see `market.proto`'s
 own doc on why they're kept separate).
 -}
-formatCardMethod : { a | cardBrand : String, cardLast4 : String } -> String
+formatCardMethod : { a | cardBrand : String, cardLast4 : String, viaAppStore : Bool } -> String
 formatCardMethod method =
-    capitalizeWord method.cardBrand ++ " •••• " ++ method.cardLast4
+    if method.viaAppStore then
+        "App Store"
+
+    else
+        capitalizeWord method.cardBrand ++ " •••• " ++ method.cardLast4
 
 
 capitalizeWord : String -> String

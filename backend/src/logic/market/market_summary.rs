@@ -315,6 +315,8 @@ mod tests {
             details: Some(details),
             available_count: 0,
             sold_count: 0,
+            apple_product_id: String::new(),
+            apple_amount: 0,
         }
     }
 

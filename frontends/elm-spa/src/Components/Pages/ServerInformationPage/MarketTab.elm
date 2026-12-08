@@ -49,7 +49,7 @@ import Grpc
 import Html exposing (Html, button, div, h3, input, span, text)
 import Html.Attributes exposing (class, disabled, placeholder, type_, value)
 import Html.Events exposing (onClick, onInput)
-import Proto.Rellm exposing (MarketSettings, ServerConfiguration, StripeConfig, defaultMarketSettings, defaultStripeConfig)
+import Proto.Rellm exposing (AppleConfig, MarketSettings, ServerConfiguration, StripeConfig, defaultAppleConfig, defaultMarketSettings, defaultStripeConfig)
 import Proto.Rellm.Rellm as Rellm
 import Shared
 import Shared.AccountsPanel as AccountsPanel
@@ -65,6 +65,7 @@ import Task
 type alias Model =
     { stripeConfigEdit : Maybe StripeConfigEdit
     , marketSettingsEdit : Maybe MarketSettingsEdit
+    , appleConfigEdit : Maybe AppleConfigEdit
     , adminMarket : AdminMarketStatus
     }
 
@@ -95,6 +96,13 @@ type Msg
     | MarketCancelClicked
     | MarketSaveClicked
     | GotMarketSaveResult (Result Grpc.Error ( Maybe AccountsPanel.Msg, ServerConfiguration ))
+    | AppleEditClicked
+    | AppleEnabledToggled
+    | AppleBundleIdChanged String
+    | AppleAllowSandboxToggled
+    | AppleCancelClicked
+    | AppleSaveClicked
+    | GotAppleSaveResult (Result Grpc.Error ( Maybe AccountsPanel.Msg, ServerConfiguration ))
     | MarketTabActivated
     | GotAuthenticatedServerConfiguration (Result Grpc.Error ( Maybe AccountsPanel.Msg, ServerConfiguration ))
 
@@ -121,10 +129,22 @@ type alias MarketSettingsEdit =
     }
 
 
+{-| Live only while the App Store settings (`MarketSettings.appleConfig`) are being edited by an admin. Nothing in it is
+secret (see `AppleConfig`'s own proto doc), so it is seeded from what is stored like any other setting.
+-}
+type alias AppleConfigEdit =
+    { enabled : Bool
+    , bundleId : String
+    , allowSandbox : Bool
+    , status : AccountsPanel.FormStatus
+    }
+
+
 init : Model
 init =
     { stripeConfigEdit = Nothing
     , marketSettingsEdit = Nothing
+    , appleConfigEdit = Nothing
     , adminMarket = AdminMarketNotFetched
     }
 
@@ -274,6 +294,61 @@ update shared targetHost msg model =
             , Effect.none
             )
 
+        AppleEditClicked ->
+            let
+                appleConfig : Maybe AppleConfig
+                appleConfig =
+                    adminMarketSettings model |> Maybe.andThen .appleConfig
+            in
+            ( { model
+                | appleConfigEdit =
+                    Just
+                        { enabled = appleConfig |> Maybe.map .appleEnabled |> Maybe.withDefault False
+                        , bundleId = appleConfig |> Maybe.map .appleBundleId |> Maybe.withDefault ""
+                        , allowSandbox = appleConfig |> Maybe.map .appleAllowSandbox |> Maybe.withDefault False
+                        , status = AccountsPanel.Idle
+                        }
+              }
+            , Effect.none
+            )
+
+        AppleEnabledToggled ->
+            ( { model | appleConfigEdit = model.appleConfigEdit |> Maybe.map (\edit -> { edit | enabled = not edit.enabled }) }, Effect.none )
+
+        AppleBundleIdChanged text ->
+            ( { model | appleConfigEdit = model.appleConfigEdit |> Maybe.map (\edit -> { edit | bundleId = text }) }, Effect.none )
+
+        AppleAllowSandboxToggled ->
+            ( { model | appleConfigEdit = model.appleConfigEdit |> Maybe.map (\edit -> { edit | allowSandbox = not edit.allowSandbox }) }, Effect.none )
+
+        AppleCancelClicked ->
+            ( { model | appleConfigEdit = Nothing }, Effect.none )
+
+        AppleSaveClicked ->
+            case ( model.appleConfigEdit, Common.adminAccountFor shared targetHost ) of
+                ( Just edit, Just account ) ->
+                    ( { model | appleConfigEdit = Just { edit | status = AccountsPanel.Submitting } }
+                    , AccountsPanel.updateServerConfig shared.accounts ( Just account.userId, targetHost ) (applyAppleConfig edit)
+                        |> Task.attempt GotAppleSaveResult
+                        |> Effect.fromCmd
+                    )
+
+                _ ->
+                    ( model, Effect.none )
+
+        GotAppleSaveResult (Ok ( maybeAccountsPanelMsg, newConfig )) ->
+            ( { model | appleConfigEdit = Nothing, adminMarket = AdminMarketLoaded newConfig }
+            , Effect.batch
+                [ Common.accountsPanelEffect maybeAccountsPanelMsg
+                , Effect.fromShared (Shared.AccountsPanelMsg (AccountsPanel.GotServerConfigSaveResult targetHost newConfig))
+                ]
+            )
+
+        GotAppleSaveResult (Err err) ->
+            ( { model | appleConfigEdit = model.appleConfigEdit |> Maybe.map (\edit -> { edit | status = AccountsPanel.Errored (AccountsPanel.grpcErrorToString err) }) }
+            , Effect.none
+            )
+
         MarketTabActivated ->
             case ( model.adminMarket, Common.adminAccountFor shared targetHost ) of
                 ( AdminMarketNotFetched, Just account ) ->
@@ -353,6 +428,30 @@ applyMarketSettings edit config =
     { config | marketSettings = Just { existing | enabled = edit.enabled } }
 
 
+{-| Replaces `marketSettings.appleConfig`, keeping the rest of `marketSettings` (`Market Enabled`) as stored.
+-}
+applyAppleConfig : AppleConfigEdit -> ServerConfiguration -> ServerConfiguration
+applyAppleConfig edit config =
+    let
+        existing : MarketSettings
+        existing =
+            Maybe.withDefault defaultMarketSettings config.marketSettings
+    in
+    { config
+        | marketSettings =
+            Just
+                { existing
+                    | appleConfig =
+                        Just
+                            { defaultAppleConfig
+                                | appleEnabled = edit.enabled
+                                , appleBundleId = String.trim edit.bundleId
+                                , appleAllowSandbox = edit.allowSandbox
+                            }
+                }
+    }
+
+
 
 -- VIEW
 
@@ -386,6 +485,14 @@ view maybeAdminAccount model =
 
                         Nothing ->
                             stripeDisplayView maybeAdminAccount (adminStripeConfig model)
+                    )
+                , div []
+                    (case model.appleConfigEdit of
+                        Just edit ->
+                            appleEditView edit
+
+                        Nothing ->
+                            appleDisplayView maybeAdminAccount (adminMarketSettings model |> Maybe.andThen .appleConfig)
                     )
                 ]
         )
@@ -472,6 +579,54 @@ stripeEditView edit =
         ]
     , Common.editErrorView edit.status
     ]
+
+
+appleDisplayView : Maybe RellmAccount -> Maybe AppleConfig -> List (Html Msg)
+appleDisplayView maybeAdminAccount appleConfig =
+    [ h3 [ class "section-title" ] [ text "App Store" ]
+    , Common.settingsRow "App Store Enabled" (Common.switchDisplay (appleConfig |> Maybe.map .appleEnabled |> Maybe.withDefault False))
+    , Common.settingsRow "App Bundle ID" (span [ class "server-details-feature-settings-value" ] [ text (appleConfig |> Maybe.map .appleBundleId |> Maybe.andThen emptyToNothing |> Maybe.withDefault "—") ])
+    , Common.settingsRow "Accept Sandbox Purchases" (Common.switchDisplay (appleConfig |> Maybe.map .appleAllowSandbox |> Maybe.withDefault False))
+    , appleSetupNote
+    , case maybeAdminAccount of
+        Just _ ->
+            button [ class "server-details-rename-button", onClick AppleEditClicked ] [ text "Edit App Store Settings" ]
+
+        Nothing ->
+            text ""
+    ]
+
+
+appleEditView : AppleConfigEdit -> List (Html Msg)
+appleEditView edit =
+    [ h3 [ class "section-title" ] [ text "App Store" ]
+    , Common.settingsRow "App Store Enabled" (Common.flagSwitch edit.enabled AppleEnabledToggled)
+    , Common.settingsRow "App Bundle ID"
+        (input
+            [ class "server-details-rename-input"
+            , placeholder "org.rellm.app"
+            , value edit.bundleId
+            , onInput AppleBundleIdChanged
+            , disabled (edit.status == AccountsPanel.Submitting)
+            ]
+            []
+        )
+    , Common.settingsRow "Accept Sandbox Purchases" (Common.flagSwitch edit.allowSandbox AppleAllowSandboxToggled)
+    , Common.settingsNote "Sandbox purchases (TestFlight, App Review) are free for anyone to make: leave this off on a live server except while testing."
+    , div [ class "server-details-feature-settings-actions" ]
+        [ Common.editSaveButton AppleSaveClicked edit.status
+        , Common.editCancelButton AppleCancelClicked edit.status
+        ]
+    , Common.editErrorView edit.status
+    ]
+
+
+{-| What an admin has to do in App Store Connect for the native app's purchases to reach this server.
+-}
+appleSetupNote : Html Msg
+appleSetupNote =
+    Common.settingsNote
+        "The native iOS/macOS app sells Market products through the App Store. Create each product's in-app purchase in App Store Connect (one-time products as non-consumable, monthly/annual ones as auto-renewable subscriptions), enter its identifier on the product here, and point App Store Server Notifications (version 2) at /webhooks/apple on this server's backend host. App Store prices should be the web price plus 18%, which covers Apple's 15% commission; the product's page shows the exact figure."
 
 
 emptyToNothing : String -> Maybe String

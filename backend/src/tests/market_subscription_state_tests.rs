@@ -125,6 +125,8 @@ fn media_storage_product_request(available_count: u32) -> MarketProduct {
         delisted_at: None,
         available_count,
         sold_count: 0,
+        apple_product_id: String::new(),
+        apple_amount: 0,
         details: Some(market_product::Details::MediaStorageSubscriptionDetails(
             MediaStorageSubscriptionDetails { allocation_bytes: 1_073_741_824, ..Default::default() },
         )),
@@ -211,7 +213,7 @@ fn buy(
     product: &MarketProduct,
 ) -> Result<MakeMarketPurchaseResponse, tonic::Status> {
     make_market_purchase(
-        MakeMarketPurchaseRequest { market_product_id: product.id.clone(), rellm_hosting_details: None },
+        MakeMarketPurchaseRequest { market_product_id: product.id.clone(), rellm_hosting_details: None, ..Default::default() },
         who,
         conn,
     )

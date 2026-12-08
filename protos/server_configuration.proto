@@ -628,6 +628,16 @@ message MarketSettings {
   // "Stripe is not configured" message) without ever exposing `StripeConfig` itself, which stays
   // admin-only.
   bool stripe_configured = 2;
+
+  // Whether the App Store can be used to buy right now (`apple_config.apple_enabled` with a bundle identifier). Computed
+  // live, public, for the same reason as `stripe_configured`: the native app greys out buying without ever seeing
+  // `AppleConfig`.
+  bool apple_configured = 3;
+
+  // App Store (in-app purchase) settings, used by the native iOS/macOS app. Kept here -- not as a top-level
+  // `ServerConfiguration` field like `stripe_config` -- because it holds nothing secret (see `AppleConfig`), so it is public like
+  // the rest of `MarketSettings`. A `ConfigureServer` that leaves it unset keeps what is stored.
+  optional AppleConfig apple_config = 4;
 }
 
 // Search settings for a server. Edited on the Server Information page's Settings tab.
@@ -1205,6 +1215,21 @@ message StripeConfig {
   // `Stripe-Signature` header on incoming webhook deliveries. Never serialized once written --
   // same write-only treatment as `stripe_secret_key` above.
   string stripe_webhook_signing_secret = 4;
+}
+
+// What the server needs to accept App Store purchases for the Marketplace (`market.proto`). No secrets: transactions and
+// server notifications are signed by Apple, and are checked against Apple's own root certificate (built into the
+// server), so nothing here has to be kept private. Create the products in App Store Connect and name them on each
+// `MarketProduct.apple_product_id`; point *App Store Server Notifications (version 2)* at `/webhooks/apple` on this
+// server's backend host so renewals, cancellations and refunds reach it.
+message AppleConfig {
+  bool apple_enabled = 1;
+  // The native app's bundle identifier (e.g. `org.rellm.app`). A signed transaction for any other app is refused.
+  string apple_bundle_id = 2;
+  // Whether transactions and notifications from Apple's *sandbox* (TestFlight, App Review, development builds) are
+  // accepted too. Off by default: anyone can make free sandbox purchases, so on a production server this must only be
+  // on while testing.
+  bool apple_allow_sandbox = 3;
 }
 
 // Postmark (https://postmarkapp.com) Config -- transactional email, sent via Postmark's Email API

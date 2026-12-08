@@ -48,6 +48,12 @@ impl ToProtoMarshalableMarketProduct for MarshalableMarketProduct {
             details: product_details_to_proto(purchase_type, &product.details),
             available_count: product.available_count as u32,
             sold_count: product.sold_count as u32,
+            apple_product_id: product.apple_product_id.clone().unwrap_or_default(),
+            apple_amount: if product.apple_product_id.is_some() {
+                crate::logic::apple_price(product.amount as u32)
+            } else {
+                0
+            },
         }
     }
 }
@@ -166,6 +172,11 @@ impl ToProtoMarshalableMarketSubscription for MarshalableMarketSubscription {
             service_terminated_at: subscription.service_terminated_at.map(|t| t.to_proto()),
             // Only an admin listing sets it -- see `attach_admin_read_markers`.
             admin_notes_last_read: None,
+            billed_by: if subscription.apple_original_transaction_id.is_some() {
+                PaymentProvider::Apple
+            } else {
+                PaymentProvider::Stripe
+            } as i32,
         }
     }
 }
@@ -535,6 +546,17 @@ pub fn card_details_to_json(card: &crate::logic::stripe_payments::CardDetails) -
     })
 }
 
+/// What `market_payments.method` holds for a payment the App Store took (it never tells the server the buyer's card).
+pub fn app_store_method_json() -> serde_json::Value {
+    serde_json::json!({
+        "card_brand": "",
+        "card_last4": "",
+        "card_exp_month": 0,
+        "card_exp_year": 0,
+        "via_app_store": true,
+    })
+}
+
 /// `market_payments.method` -> `MarketPaymentMethod`, for a `MarketPayment` (positive-`amount`
 /// row). `None` whenever the row predates this column, or the charge's payment method couldn't be
 /// resolved from Stripe at the time -- never an error, just an absent display detail.
@@ -578,6 +600,7 @@ mod method_json_tests {
                 card_last4: "4242".to_string(),
                 card_exp_month: 12,
                 card_exp_year: 2030,
+                via_app_store: false,
             }
         );
     }
@@ -593,6 +616,7 @@ mod method_json_tests {
                 card_last4: "4242".to_string(),
                 card_exp_month: 12,
                 card_exp_year: 2030,
+                via_app_store: false,
             }
         );
     }

@@ -411,6 +411,9 @@ svg { z-index: 99; position: fixed; border: 0px; top: 0px; right: 0; }
         <p><a href="#server_configuration-proto">server_configuration.proto</a></p>
         <ul>
           <li>
+            <p><a href="#rellm-AppleConfig">AppleConfig</a></p>
+          </li>
+          <li>
             <p><a href="#rellm-BirdConfig">BirdConfig</a></p>
           </li>
           <li>
@@ -658,6 +661,9 @@ svg { z-index: 99; position: fixed; border: 0px; top: 0px; right: 0; }
             <p><a href="#rellm-AIGrantSubscriptionDetails">AIGrantSubscriptionDetails</a></p>
           </li>
           <li>
+            <p><a href="#rellm-ApplePurchase">ApplePurchase</a></p>
+          </li>
+          <li>
             <p><a href="#rellm-FulfillmentNote">FulfillmentNote</a></p>
           </li>
           <li>
@@ -715,6 +721,9 @@ svg { z-index: 99; position: fixed; border: 0px; top: 0px; right: 0; }
             <p><a href="#rellm-PermissionsAccessSubscriptionDetails">PermissionsAccessSubscriptionDetails</a></p>
           </li>
           <li>
+            <p><a href="#rellm-RedeemAppleTransactionRequest">RedeemAppleTransactionRequest</a></p>
+          </li>
+          <li>
             <p><a href="#rellm-RellmHostingPurchaseDetails">RellmHostingPurchaseDetails</a></p>
           </li>
           <li>
@@ -734,6 +743,9 @@ svg { z-index: 99; position: fixed; border: 0px; top: 0px; right: 0; }
           </li>
           <li>
             <p><a href="#rellm-MarketSubscriptionState">MarketSubscriptionState</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-PaymentProvider">PaymentProvider</a></p>
           </li>
           <li>
             <p><a href="#rellm-PurchasePeriod">PurchasePeriod</a></p>
@@ -2621,10 +2633,16 @@ directory</a> is (<code>{name}</code> denotes a
           <td>Starts (or resumes) buying a MarketProduct for the current user, returning a Stripe Checkout URL to redirect to. <em>Authenticated</em>. See <code>MakeMarketPurchaseRequest</code>'s own doc -- no MarketPurchase/ MarketSubscription is created by this call itself, only once Stripe confirms payment via webhook. If the buyer already has a <code>SUBSCRIPTION_ACTIVE_BUT_CANCELED</code> subscription to the product, it is resumed on the spot instead (no checkout, no charge) -- see <code>MakeMarketPurchaseResponse.resumed_subscription</code>.</td>
         </tr>
         <tr>
+          <td>RedeemAppleTransaction</td>
+          <td><a href="#rellm-RedeemAppleTransactionRequest">RedeemAppleTransactionRequest</a></td>
+          <td><a href="#rellm-MarketSubscription">MarketSubscription</a></td>
+          <td>Records a purchase (or a renewal) the App Store completed. <em>Authenticated</em>. The native app sends the signed transaction StoreKit returned after <code>MakeMarketPurchase</code> with <code>PAYMENT_PROVIDER_APPLE</code>; the server verifies Apple's signature and certificate chain, that it is for this server's app and the product named by the purchase attempt (its <code>appAccountToken</code>), and that the token was issued to the caller -- then creates the subscription, applies the entitlement and returns it. Idempotent: redeeming a transaction already recorded returns its subscription. A transaction of an existing subscription (a renewal, or buying again after it lapsed) extends it instead. The App Store Server Notifications webhook (<code>POST /webhooks/apple</code>) reports the same events without the app running.</td>
+        </tr>
+        <tr>
           <td>CancelMarketSubscription</td>
           <td><a href="#rellm-MarketSubscription">MarketSubscription</a></td>
           <td><a href="#rellm-MarketSubscription">MarketSubscription</a></td>
-          <td>Cancels a MarketSubscription by setting <code>canceled_at</code> to now -- entitlement (media storage quota, granted permissions, etc.) stays active until whichever is later of <code>renews_at</code>/<code>canceled_at</code>; the <code>renew_market_subscriptions</code> background job is what actually revokes it and sets <code>service_terminated_at</code>, once both have passed. <em>Authenticated</em> -- the subscription's own buyer, or an Admin.</td>
+          <td>Cancels a MarketSubscription by setting <code>canceled_at</code> to now -- entitlement (media storage quota, granted permissions, etc.) stays active until whichever is later of <code>renews_at</code>/<code>canceled_at</code>; the <code>renew_market_subscriptions</code> background job is what actually revokes it and sets <code>service_terminated_at</code>, once both have passed. <em>Authenticated</em> -- the subscription's own buyer, or an Admin. Refused (<code>manage_in_app_store</code>) for a subscription the App Store bills (<code>MarketSubscription.billed_by</code>): Apple keeps charging until the buyer cancels it in their App Store settings.</td>
         </tr>
         <tr>
           <td>UpdateMarketSubscription</td>
@@ -7890,6 +7908,45 @@ directory</a> is (<code>{name}</code> denotes a
     <p><a name="server_configuration-proto"></a></p>
     <p align="right"><a href="#top">Top</a></p>
     <h2 id="server_configurationproto"><a class="anchor" aria-hidden="true" tabindex="-1" href="#server_configurationproto"><span class="octicon octicon-link"></span></a>server_configuration.proto</h2>
+    <p><a name="rellm-AppleConfig"></a></p>
+    <h3 id="appleconfig"><a class="anchor" aria-hidden="true" tabindex="-1" href="#appleconfig"><span class="octicon octicon-link"></span></a>AppleConfig</h3>
+    <p>
+      What the server needs to accept App Store purchases for the Marketplace (<code>market.proto</code>). No secrets: transactions and
+      server notifications are signed by Apple, and are checked against Apple's own root certificate (built into the
+      server), so nothing here has to be kept private. Create the products in App Store Connect and name them on each
+      <code>MarketProduct.apple_product_id</code>; point <em>App Store Server Notifications (version 2)</em> at <code>/webhooks/apple</code> on this
+      server's backend host so renewals, cancellations and refunds reach it.
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Label</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>apple_enabled</td>
+          <td><a href="#bool">bool</a></td>
+          <td></td>
+          <td></td>
+        </tr>
+        <tr>
+          <td>apple_bundle_id</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>The native app's bundle identifier (e.g. <code>org.rellm.app</code>). A signed transaction for any other app is refused.</td>
+        </tr>
+        <tr>
+          <td>apple_allow_sandbox</td>
+          <td><a href="#bool">bool</a></td>
+          <td></td>
+          <td>Whether transactions and notifications from Apple's <em>sandbox</em> (TestFlight, App Review, development builds) are accepted too. Off by default: anyone can make free sandbox purchases, so on a production server this must only be on while testing.</td>
+        </tr>
+      </tbody>
+    </table>
     <p><a name="rellm-BirdConfig"></a></p>
     <h3 id="birdconfig"><a class="anchor" aria-hidden="true" tabindex="-1" href="#birdconfig"><span class="octicon octicon-link"></span></a>BirdConfig</h3>
     <p>
@@ -8700,6 +8757,18 @@ directory</a> is (<code>{name}</code> denotes a
           <td><a href="#bool">bool</a></td>
           <td></td>
           <td>Whether Stripe is actually usable right now -- <code>stripe_config.stripe_enabled</code> is true AND a <code>stripe_secret_key</code> is on file. Computed live on every <code>GetServerConfiguration</code> (never read back from whatever was last saved to <code>market_settings</code> itself), and -- like <code>enabled</code> above -- deliberately never stripped for non-admins: it's the public "can I actually buy something here" signal a buyer needs (e.g. to grey out <code>/market/product/:id</code>'s "Buy" button with a "Stripe is not configured" message) without ever exposing <code>StripeConfig</code> itself, which stays admin-only.</td>
+        </tr>
+        <tr>
+          <td>apple_configured</td>
+          <td><a href="#bool">bool</a></td>
+          <td></td>
+          <td>Whether the App Store can be used to buy right now (<code>apple_config.apple_enabled</code> with a bundle identifier). Computed live, public, for the same reason as <code>stripe_configured</code>: the native app greys out buying without ever seeing <code>AppleConfig</code>.</td>
+        </tr>
+        <tr>
+          <td>apple_config</td>
+          <td><a href="#rellm-AppleConfig">AppleConfig</a></td>
+          <td>optional</td>
+          <td>App Store (in-app purchase) settings, used by the native iOS/macOS app. Kept here -- not as a top-level <code>ServerConfiguration</code> field like <code>stripe_config</code> -- because it holds nothing secret (see <code>AppleConfig</code>), so it is public like the rest of <code>MarketSettings</code>. A <code>ConfigureServer</code> that leaves it unset keeps what is stored.</td>
         </tr>
       </tbody>
     </table>
@@ -11679,6 +11748,33 @@ Instagram account</strong>. Unlike <a href="#rellm-FacebookPage"><code>FacebookP
         </tr>
       </tbody>
     </table>
+    <p><a name="rellm-ApplePurchase"></a></p>
+    <h3 id="applepurchase"><a class="anchor" aria-hidden="true" tabindex="-1" href="#applepurchase"><span class="octicon octicon-link"></span></a>ApplePurchase</h3>
+    <p>What a native app needs to buy a product from the App Store, returned in place of a checkout page.</p>
+    <table>
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Label</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>apple_product_id</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>The StoreKit product identifier to purchase (<code>MarketProduct.apple_product_id</code>).</td>
+        </tr>
+        <tr>
+          <td>app_account_token</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>A fresh, single-use UUID naming this purchase attempt on the server -- the app passes it to StoreKit as the purchase's <code>appAccountToken</code>, which Apple then repeats in every transaction of the purchase (renewals included). It is what ties the transaction to the buyer, the product and (for hosting) the details they entered: a signed transaction without one the server issued to the redeeming account is refused.</td>
+        </tr>
+      </tbody>
+    </table>
     <p><a name="rellm-FulfillmentNote"></a></p>
     <h3 id="fulfillmentnote"><a class="anchor" aria-hidden="true" tabindex="-1" href="#fulfillmentnote"><span class="octicon octicon-link"></span></a>FulfillmentNote</h3>
     <p>
@@ -11832,6 +11928,12 @@ Instagram account</strong>. Unlike <a href="#rellm-FacebookPage"><code>FacebookP
           <td>optional</td>
           <td>Only meaningful (and required) for a <code>PURCHASE_TYPE_RELLM_HOSTING</code> product -- the buyer's desired domain/contact info/notes, carried through to Stripe as Checkout Session metadata and copied onto the resulting <code>MarketPurchase</code>/<code>MarketSubscription</code> once payment completes.</td>
         </tr>
+        <tr>
+          <td>payment_provider</td>
+          <td><a href="#rellm-PaymentProvider">PaymentProvider</a></td>
+          <td></td>
+          <td>Who the buyer pays: Stripe (the default; the response carries a <code>checkout_url</code>) or the App Store (the response carries an <code>apple_purchase</code> to hand to StoreKit, and the purchase is only recorded once the signed transaction is sent back with <code>RedeemAppleTransaction</code>). Every precondition (Market open, product listed and not sold out, hosting details, a free subdomain label) is checked first either way.</td>
+        </tr>
       </tbody>
     </table>
     <p><a name="rellm-MakeMarketPurchaseResponse"></a></p>
@@ -11858,6 +11960,12 @@ Instagram account</strong>. Unlike <a href="#rellm-FacebookPage"><code>FacebookP
           <td><a href="#rellm-MarketSubscription">MarketSubscription</a></td>
           <td>optional</td>
           <td>Set <em>instead of</em> a checkout (and <code>checkout_url</code> is then empty) when the buyer already has a <code>SUBSCRIPTION_ACTIVE_BUT_CANCELED</code> subscription to this same product: they've already paid for the rest of the period, so buying again just resumes it -- <code>canceled_at</code> is cleared, the slot it freed is claimed again (<code>MarketProduct.sold_count</code>), and nothing is charged. The returned subscription is the resumed one, now <code>SUBSCRIPTION_ACTIVE</code>. Clients must check this before redirecting to <code>checkout_url</code>.</td>
+        </tr>
+        <tr>
+          <td>apple_purchase</td>
+          <td><a href="#rellm-ApplePurchase">ApplePurchase</a></td>
+          <td>optional</td>
+          <td>Set (and <code>checkout_url</code> empty) for a <code>PAYMENT_PROVIDER_APPLE</code> purchase that needs StoreKit.</td>
         </tr>
       </tbody>
     </table>
@@ -11984,6 +12092,12 @@ Instagram account</strong>. Unlike <a href="#rellm-FacebookPage"><code>FacebookP
           <td></td>
           <td>4-digit year.</td>
         </tr>
+        <tr>
+          <td>via_app_store</td>
+          <td><a href="#bool">bool</a></td>
+          <td></td>
+          <td>Set instead of the card fields when the payment was made through the App Store (Apple shows the buyer their own payment method; the server never learns it).</td>
+        </tr>
       </tbody>
     </table>
     <p><a name="rellm-MarketProduct"></a></p>
@@ -12089,6 +12203,18 @@ Instagram account</strong>. Unlike <a href="#rellm-FacebookPage"><code>FacebookP
           <td><a href="#google-protobuf-Timestamp">google.protobuf.Timestamp</a></td>
           <td>optional</td>
           <td>If set, the MarketProduct is not purchasable -- still shown to admins (see <code>GetMarketProductsResponse.market_products</code>' own doc), but hidden from every other caller and rejected by <code>MakeMarketPurchase</code>. Note: clients toggle listings by setting this, but the server will always set it to the time of the request, not the time sent <em>by</em> the request.</td>
+        </tr>
+        <tr>
+          <td>apple_product_id</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>The identifier of this product's in-app purchase in App Store Connect (e.g. <code>org.rellm.storage_10gb</code>) -- what the native app asks StoreKit for. Admin-set; blank means the product is not sold through the App Store (the native app then says so instead of offering a purchase). Unique across a server's products. Create it as a <em>non-consumable</em> for <code>PURCHASE_PERIOD_INDEFINITE</code>, or an <em>auto-renewable subscription</em> of the matching length for <code>PURCHASE_PERIOD_MONTHLY</code>/<code>PURCHASE_PERIOD_ANNUAL</code>.</td>
+        </tr>
+        <tr>
+          <td>apple_amount</td>
+          <td><a href="#uint32">uint32</a></td>
+          <td></td>
+          <td>Read-only, set by the server whenever <code>apple_product_id</code> is: the price (same unit/<code>currency</code> as <code>amount</code>) the App Store product should be set to in App Store Connect -- <code>amount</code> plus 18% (rounded up), which covers Apple's 15% commission (<code>amount / (1 - 0.15)</code> is ~17.6%, rounded up to 18%). It is what an admin should pick there; the buyer is always charged what the App Store itself shows (its price points and storefront currencies decide), which is what the purchase is recorded at. Ignored on any request.</td>
         </tr>
       </tbody>
     </table>
@@ -12282,6 +12408,12 @@ Instagram account</strong>. Unlike <a href="#rellm-FacebookPage"><code>FacebookP
           <td></td>
           <td>4-digit year.</td>
         </tr>
+        <tr>
+          <td>via_app_store</td>
+          <td><a href="#bool">bool</a></td>
+          <td></td>
+          <td>Set instead of the card fields when the refund was made through the App Store, like <code>MarketPaymentMethod.via_app_store</code>.</td>
+        </tr>
       </tbody>
     </table>
     <p><a name="rellm-MarketSubscription"></a></p>
@@ -12418,6 +12550,12 @@ Instagram account</strong>. Unlike <a href="#rellm-FacebookPage"><code>FacebookP
           <td><a href="#google-protobuf-Timestamp">google.protobuf.Timestamp</a></td>
           <td>optional</td>
           <td>The <em>requesting Admin's own</em> read marker on this subscription's fulfillment chat: when they last opened it, moved by <a href="#grpc-api-MarkFulfillmentNotesRead"><code>MarkFulfillmentNotesRead</code></a> with <code>as_host_admin</code>. Only set on the subscriptions an Admin gets from an admin listing (<code>GET_MARKET_SUBSCRIPTIONS_REQUEST_FOR_ALL_ADMIN</code>/<code>..._FOR_FULFILLMENT_ADMIN</code>, <code>Inbox.fulfillment_subscriptions</code>) and only once they have opened it; unset for everyone else. From an Admin's point of view a note is <em>unread</em> if someone other than themself wrote it and it is newer than this (or this is unset) -- every Admin has their own marker, since Admins share the subscriptions; the buyer's own marker is <code>notes_last_read</code> in <code>details</code>.</td>
+        </tr>
+        <tr>
+          <td>billed_by</td>
+          <td><a href="#rellm-PaymentProvider">PaymentProvider</a></td>
+          <td></td>
+          <td>Who bills this subscription. <code>PAYMENT_PROVIDER_APPLE</code> ones are billed, renewed, canceled and refunded by Apple, so they can't be canceled here (<code>CancelMarketSubscription</code> answers <code>manage_in_app_store</code>: the buyer ends one in their App Store subscription settings, and the server follows once Apple says so) or resumed here (buying the product again from the app does it, through the App Store).</td>
         </tr>
       </tbody>
     </table>
@@ -12587,6 +12725,30 @@ Instagram account</strong>. Unlike <a href="#rellm-FacebookPage"><code>FacebookP
           <td><a href="#google-protobuf-Timestamp">google.protobuf.Timestamp</a></td>
           <td>optional</td>
           <td></td>
+        </tr>
+      </tbody>
+    </table>
+    <p><a name="rellm-RedeemAppleTransactionRequest"></a></p>
+    <h3 id="redeemappletransactionrequest"><a class="anchor" aria-hidden="true" tabindex="-1" href="#redeemappletransactionrequest"><span class="octicon octicon-link"></span></a>RedeemAppleTransactionRequest</h3>
+    <p>
+      Authenticated*. Sends the server a transaction StoreKit completed (its <code>jwsRepresentation</code>, the compact JWS Apple
+      signed) so the purchase it paid for is recorded and fulfilled, or a renewal extended. See <code>RedeemAppleTransaction</code>.
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Label</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>signed_transaction</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>The transaction's signed JWS exactly as StoreKit produced it (<code>VerificationResult.jwsRepresentation</code>).</td>
         </tr>
       </tbody>
     </table>
@@ -12884,6 +13046,34 @@ Instagram account</strong>. Unlike <a href="#rellm-FacebookPage"><code>FacebookP
           <td>SUBSCRIPTION_CANCELED</td>
           <td>2</td>
           <td>Canceled and the paid-for period is over (<code>service_terminated_at</code> set, or the later of <code>canceled_at</code>/<code>renews_at</code> has passed and the <code>renew_market_subscriptions</code> job simply hasn't gotten to revoking the entitlement yet). Terminal: buying the product again starts a brand new subscription.</td>
+        </tr>
+      </tbody>
+    </table>
+    <p><a name="rellm-PaymentProvider"></a></p>
+    <h3 id="paymentprovider"><a class="anchor" aria-hidden="true" tabindex="-1" href="#paymentprovider"><span class="octicon octicon-link"></span></a>PaymentProvider</h3>
+    <p>
+      Who takes the buyer's money. Native app (iOS/macOS) clients buy through the App Store -- Apple's rules require
+      in-app purchase for digital goods -- so every product has an Apple price as well as its Stripe one; see
+      <code>MarketProduct.apple_product_id</code>.
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Number</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>PAYMENT_PROVIDER_STRIPE</td>
+          <td>0</td>
+          <td>Stripe Checkout (a hosted page in the buyer's browser) and, for recurring products, Stripe off-session renewals.</td>
+        </tr>
+        <tr>
+          <td>PAYMENT_PROVIDER_APPLE</td>
+          <td>1</td>
+          <td>The App Store: bought with StoreKit in the native app, verified by the server from Apple's signed transactions (<code>RedeemAppleTransaction</code>) and App Store Server Notifications (<code>POST /webhooks/apple</code>). Apple does the billing, renewals and refunds; the server follows what Apple says.</td>
         </tr>
       </tbody>
     </table>

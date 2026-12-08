@@ -1389,11 +1389,20 @@ service Rellm {
   // If the buyer already has a `SUBSCRIPTION_ACTIVE_BUT_CANCELED` subscription to the product, it is
   // resumed on the spot instead (no checkout, no charge) -- see `MakeMarketPurchaseResponse.resumed_subscription`.
   rpc MakeMarketPurchase(MakeMarketPurchaseRequest) returns (MakeMarketPurchaseResponse) {}
+  // Records a purchase (or a renewal) the App Store completed. *Authenticated*. The native app sends the signed
+  // transaction StoreKit returned after `MakeMarketPurchase` with `PAYMENT_PROVIDER_APPLE`; the server verifies Apple's
+  // signature and certificate chain, that it is for this server's app and the product named by the purchase attempt
+  // (its `appAccountToken`), and that the token was issued to the caller -- then creates the subscription, applies the
+  // entitlement and returns it. Idempotent: redeeming a transaction already recorded returns its subscription. A
+  // transaction of an existing subscription (a renewal, or buying again after it lapsed) extends it instead. The
+  // App Store Server Notifications webhook (`POST /webhooks/apple`) reports the same events without the app running.
+  rpc RedeemAppleTransaction(RedeemAppleTransactionRequest) returns (MarketSubscription) {}
   // Cancels a MarketSubscription by setting `canceled_at` to now -- entitlement (media storage quota,
   // granted permissions, etc.) stays active until whichever is later of `renews_at`/`canceled_at`; the
   // `renew_market_subscriptions` background job is what actually revokes it and sets
   // `service_terminated_at`, once both have passed. *Authenticated* -- the subscription's own buyer,
-  // or an Admin.
+  // or an Admin. Refused (`manage_in_app_store`) for a subscription the App Store bills
+  // (`MarketSubscription.billed_by`): Apple keeps charging until the buyer cancels it in their App Store settings.
   rpc CancelMarketSubscription(MarketSubscription) returns (MarketSubscription) {}
   // Appends to a MarketSubscription's own `fulfillment_notes` (any `PurchaseType` -- see
   // `MediaStorageSubscriptionDetails.fulfillment_notes`; the request's `details` must be the variant matching the

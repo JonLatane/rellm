@@ -26,3 +26,6 @@ pub use make_market_purchase::make_market_purchase;
 
 mod mark_fulfillment_notes_read;
 pub use mark_fulfillment_notes_read::mark_fulfillment_notes_read;
+
+mod redeem_apple_transaction;
+pub use redeem_apple_transaction::{redeem_apple_transaction, redeem_apple_transaction_with};
