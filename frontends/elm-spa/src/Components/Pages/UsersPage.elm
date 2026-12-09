@@ -454,7 +454,7 @@ countabilibarEffect shared model =
         pending =
             model.usersByServer
                 |> Dict.toList
-                |> List.filter (\( _, feed ) -> feed.status == Loading)
+                |> List.filter (\( host, feed ) -> feed.status == Loading && isCountedHost host)
                 |> List.map Tuple.first
                 |> Set.fromList
 
@@ -463,6 +463,7 @@ countabilibarEffect shared model =
             if unfiltered then
                 model.usersByServer
                     |> Dict.toList
+                    |> List.filter (\( host, _ ) -> isCountedHost host)
                     |> List.filterMap
                         (\( host, feed ) ->
                             case feed.status of
@@ -480,6 +481,14 @@ countabilibarEffect shared model =
     Countabilibar.syncMsg Countabilibar.UsersKind pending shown shared.countabilibar
         |> Maybe.map (Shared.CountabilibarSync >> Effect.fromShared)
         |> Maybe.withDefault Effect.none
+
+
+{-| Bluesky search results live under the synthetic `bluesky:search` key -- not an account or AppView the bar could
+label or restore on Back -- so they are listed but not counted.
+-}
+isCountedHost : String -> Bool
+isCountedHost host =
+    host /= "bluesky:search"
 
 
 {-| A listed person as the "author" the Countabilibar counts them under (one user per author, so counts are

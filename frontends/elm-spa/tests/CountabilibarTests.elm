@@ -353,12 +353,12 @@ suite =
                 \_ ->
                     counted [ CountPosts "a.example" [ ( alice, "p1" ), ( bob, "p2" ) ] ]
                         |> Countabilibar.syncMsg PostsKind Set.empty (Dict.fromList [ ( "a.example", [ ( alice, "p1" ) ] ) ])
-                        |> Expect.equal (Just (Batch [ RemovePost "a.example" bob "p2" ]))
+                        |> Expect.equal (Just (Batch [ RemoveMany PostsKind "a.example" [ ( bob, "p2" ) ] ]))
             , test "a server shown nothing of loses all its counts" <|
                 \_ ->
                     counted [ CountPosts "a.example" [ ( alice, "p1" ) ] ]
                         |> Countabilibar.syncMsg PostsKind Set.empty Dict.empty
-                        |> Expect.equal (Just (Batch [ RemovePost "a.example" alice "p1" ]))
+                        |> Expect.equal (Just (Batch [ RemoveMany PostsKind "a.example" [ ( alice, "p1" ) ] ]))
             , test "only touches its own kind: events counted stay when posts are synced" <|
                 \_ ->
                     counted [ CountEvent "a.example" alice "e1" ]
@@ -385,7 +385,7 @@ suite =
                 \_ ->
                     counted [ CountPost "a.example" alice "p1" ]
                         |> Countabilibar.syncMsg PostsKind Set.empty (Dict.fromList [ ( "a.example", [ ( bob, "p1" ) ] ) ])
-                        |> Expect.equal (Just (Batch [ CountPosts "a.example" [ ( bob, "p1" ) ], RemovePost "a.example" alice "p1" ]))
+                        |> Expect.equal (Just (Batch [ CountPosts "a.example" [ ( bob, "p1" ) ], RemoveMany PostsKind "a.example" [ ( alice, "p1" ) ] ]))
             ]
         , describe "videos and tracks"
             [ test "are counted per server and author, alongside posts, and withdrawn individually" <|

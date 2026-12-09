@@ -183,13 +183,13 @@ type Msg
     | CountImages String (List ( Author, String ))
     | Reset
     | RemoveHost String
+      -- Many removals of one kind on one server at once (what `syncMsg` sends, so a big result set shrinking
+      -- costs one recount, not one per item).
+    | RemoveMany Kind String (List ( Author, String ))
     | RemoveAuthor String Author
     | RemovePost String Author String
     | RemoveEvent String Author String
     | RemoveVideo String Author String
-    | RemoveTrack String Author String
-    | RemoveUser String Author String
-    | RemoveImage String Author String
     | HideHost String
     | ShowHost String
     | ToggleHostVisibility String
@@ -433,7 +433,12 @@ syncMsg kind pendingHosts shown model =
              else
                 [ countMsg kind host additions ]
             )
-                ++ List.map (\( author, id ) -> removeMsg kind host author id) removals
+                ++ (if List.isEmpty removals then
+                        []
+
+                    else
+                        [ RemoveMany kind host removals ]
+                   )
     in
     case List.concatMap forHost hosts of
         [] ->
@@ -463,28 +468,6 @@ countMsg kind host pairs =
 
         ImagesKind ->
             CountImages host pairs
-
-
-removeMsg : Kind -> String -> Author -> String -> Msg
-removeMsg kind host author id =
-    case kind of
-        PostsKind ->
-            RemovePost host author id
-
-        EventsKind ->
-            RemoveEvent host author id
-
-        VideosKind ->
-            RemoveVideo host author id
-
-        TracksKind ->
-            RemoveTrack host author id
-
-        UsersKind ->
-            RemoveUser host author id
-
-        ImagesKind ->
-            RemoveImage host author id
 
 
 idsOf : Kind -> AuthorCounts -> Set String
@@ -755,6 +738,9 @@ applyData msg model =
                 , hiddenAuthors = List.filter (\( authorHost, _ ) -> authorHost /= host) model.hiddenAuthors
             }
 
+        RemoveMany kind host pairs ->
+            removeIds kind host pairs model
+
         RemoveAuthor host author ->
             let
                 withoutAuthor : ServerCounts -> ServerCounts
@@ -774,15 +760,6 @@ applyData msg model =
 
         RemoveVideo host author id ->
             removeIds VideosKind host [ ( author, id ) ] model
-
-        RemoveTrack host author id ->
-            removeIds TracksKind host [ ( author, id ) ] model
-
-        RemoveUser host author id ->
-            removeIds UsersKind host [ ( author, id ) ] model
-
-        RemoveImage host author id ->
-            removeIds ImagesKind host [ ( author, id ) ] model
 
         HideHost host ->
             if List.any (\server -> server.host == host) model.hiddenHosts then
@@ -1043,11 +1020,18 @@ viewOrder model =
             sortEntries (Dict.values model.entries)
 
 
+{-| Everything an entry counts, whatever the kind -- what entries rank by.
+-}
+entryTotal : EntryData -> Int
+entryTotal data =
+    data.posts + data.events + data.videos + data.tracks + data.users + data.images
+
+
 {-| Highest-first, ties by key (so the order is total and stable).
 -}
 sortEntries : List Entry -> List Entry
 sortEntries =
-    List.sortBy (\entry -> ( negate (entry.data.posts + entry.data.events), entry.data.key ))
+    List.sortBy (\entry -> ( negate (entryTotal entry.data), entry.data.key ))
 
 
 {-| Reconciles `entries` with the counts: new ones fade in, gone ones fade out. A leaving entry keeps its
@@ -1545,7 +1529,7 @@ panel accountsPanelModel model =
                     ]
                 , div [ class "countabilibar-panel-list" ]
                     (authorEntries model host
-                        |> List.sortBy (\data -> ( negate (data.posts + data.events), data.key ))
+                        |> List.sortBy (\data -> ( negate (entryTotal data), data.key ))
                         |> List.map (panelRow accountsPanelModel (List.any (\server -> server.host == host) model.hiddenHosts))
                     )
                 ]
@@ -1605,12 +1589,12 @@ serverInfoButton server =
 popoverUsers : String -> Model -> List ( String, Bool, Int )
 popoverUsers host model =
     authorEntries model host
-        |> List.sortBy (\data -> ( negate (data.posts + data.events), data.key ))
+        |> List.sortBy (\data -> ( negate (entryTotal data), data.key ))
         |> List.filterMap
             (\data ->
                 case data.kind of
                     AuthorEntry _ author ->
-                        Just ( author.userId, data.visible, data.posts + data.events )
+                        Just ( author.userId, data.visible, entryTotal data )
 
                     ServerEntry _ ->
                         Nothing
