@@ -797,8 +797,8 @@ final class UsersModel: ObservableObject {
                 group.addTask {
                     // As the account the feed was reserved for (never whichever is active when the request goes out: if that
                     // session has ended the request fails rather than being answered as a guest).
-                    let account = viewer == Self.anonymous ? nil : viewer
-                    guard let data = await session.dataSource(host: source.host, account: account) else { return (source, page, ticket, nil) }
+                    let guest = viewer == Self.anonymous
+                    guard let data = await session.dataSource(host: source.host, account: guest ? nil : viewer, anonymous: guest) else { return (source, page, ticket, nil) }
                     return (source, page, ticket, try? await data.users(search: search, page: page))
                 }
             }

@@ -66,7 +66,9 @@ final class MediaModel: ObservableObject {
     /// For a photo gallery that wants more: loads pages until one brings more images (a mixed list's next page may hold none) or
     /// there are no more, or one fails.
     func loadMoreImages() async {
-        guard hasMore, !isLoading else { return }
+        // A page already on its way is waited for (not dropped): it may bring nothing the gallery can use, and the demand stays.
+        while isLoading && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(120)) }
+        guard hasMore, !Task.isCancelled else { return }
         let before = items.filter { $0.kind == .image }.count
         while hasMore && !Task.isCancelled {
             await loadPages()

@@ -209,6 +209,18 @@ final class RellmDataSourceTests: XCTestCase {
         _ = try await accounts.signIn(host: "rellm.org", username: "jon", password: "x")
     }
 
+    func testAnExplicitlyAnonymousSourceSendsNoTokenEvenWithAnAccountActive() async throws {
+        let (fake, accounts, plain) = harness()
+        try await signIn(fake, accounts)
+        fake.on("GetUsers") { _ in Rellm_GetUsersResponse() }
+        _ = try await plain.users()
+        XCTAssertEqual(fake.calls("GetUsers")[0].authorization, "access", "by default the active account is used")
+        var guest = plain
+        guest.anonymous = true
+        _ = try await guest.users()
+        XCTAssertNil(fake.calls("GetUsers")[1].authorization)
+    }
+
     func testPostsAreFetchedAnonymouslyWithoutAnAccount() async throws {
         let (fake, _, data) = harness()
         fake.on("GetPosts") { _ in

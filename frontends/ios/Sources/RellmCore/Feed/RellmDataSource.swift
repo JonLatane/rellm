@@ -13,11 +13,15 @@ struct RellmDataSource: Sendable {
     /// Act as this account (never another one on the same server): My Media and an account's own details. `nil`: the
     /// server's active account, if any, as for browsing.
     var accountId: String?
+    /// Never use an account, even one that signs in meanwhile: a guest's listing must be a guest's. (`accountId` nil alone means
+    /// "whichever account is active when the request goes out".)
+    var anonymous = false
 
     var source: FeedSource { FeedSource(kind: .rellm, host: endpoint.host) }
 
     /// The signed-in account used for this server, if any.
     func activeAccount() async -> RellmAccount? {
+        if anonymous { return nil }
         let book = await accounts.book
         if let accountId {
             return book.rellm.first { $0.id == accountId && $0.host == endpoint.host && $0.enabled && !$0.needsPassword }

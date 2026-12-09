@@ -128,7 +128,7 @@ struct MediaListContent: View {
             } else {
                 // (Reads the model's items as they stand, so what loads while swiping in the gallery joins it.)
                 ImageGallery(items: model.items.filter { $0.kind == .image }, start: item, hasMore: model.hasMore) {
-                    Task { await model.loadMoreImages() }
+                    await model.loadMoreImages()
                 }
             }
         }
@@ -424,12 +424,14 @@ struct ImageGallery: View {
     let items: [MediaItem]
     /// Whether the list the photos come from has more to load, and how to ask for it: swiping near the last one does.
     var hasMore = false
-    var loadMore: () -> Void = {}
+    var loadMore: () async -> Void = {}
+    /// Bumped whenever the reader is near the end: the `.task` below runs the loading, so closing the gallery cancels it.
+    @State private var demand = 0
     @State var selection: String
     @State private var showsDetails = false
     @Environment(\.dismiss) private var dismiss
 
-    init(items: [MediaItem], start: MediaItem, hasMore: Bool = false, loadMore: @escaping () -> Void = {}) {
+    init(items: [MediaItem], start: MediaItem, hasMore: Bool = false, loadMore: @escaping () async -> Void = {}) {
         self.items = items
         self.hasMore = hasMore
         self.loadMore = loadMore
@@ -448,7 +450,12 @@ struct ImageGallery: View {
             .ignoresSafeArea()
             .onChange(of: selection) { _, _ in loadMoreIfNearEnd() }
             // (Also when it opens on one of the last photos, and after each page lands: the reader may be at the end already.)
-            .task(id: items.count) { loadMoreIfNearEnd() }
+            .onChange(of: items.count) { _, _ in loadMoreIfNearEnd() }
+            .onAppear { loadMoreIfNearEnd() }
+            .task(id: demand) {
+                guard demand > 0 else { return }
+                await loadMore()
+            }
             HStack {
                 Button { dismiss() } label: { Image(systemName: "xmark.circle.fill").font(.title) }
                     .accessibilityLabel("Close")
@@ -477,7 +484,7 @@ struct ImageGallery: View {
     private var current: MediaItem? { items.first { $0.id == selection } }
 
     private func loadMoreIfNearEnd() {
-        if hasMore, let index = items.firstIndex(where: { $0.id == selection }), index >= items.count - 3 { loadMore() }
+        if hasMore, let index = items.firstIndex(where: { $0.id == selection }), index >= items.count - 3 { demand += 1 }
     }
 }
 
