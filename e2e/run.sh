@@ -76,7 +76,7 @@ if [ -n "${E2E_VIDEO_SCENARIO:-}" ]; then
   # The SPA is served from the *first server's* address, so that server is the page's own ("main") server -- the way a
   # real server serves its frontend -- and the scenario starts on it.
   ELM_PORT="${E2E_ELM_PORT:-1234}"
-  SERVE_HOST="${SERVER_HOSTS[0]}" node "$ROOT/.claude/skills/elm-sandbox/serve.cjs" "$ELM_PORT" >"$LOGS/elm_static.log" 2>&1 &
+  SERVE_HOST="${SERVER_HOSTS[0]}" node "$ROOT/e2e/serve_spa.cjs" "$ELM_PORT" >"$LOGS/elm_static.log" 2>&1 &
   PIDS+=("$!")
   sleep 1
   echo "== video: ${E2E_VIDEO_SCENARIO} (${E2E_VIDEO_VIEWPORT:-desktop}), SPA at http://${SERVER_HOSTS[0]}:$ELM_PORT"
@@ -106,7 +106,7 @@ else
   fi
   if [ -f "$ELM_DIST" ]; then
     ELM_PORT="${E2E_ELM_PORT:-1234}"
-    node "$ROOT/.claude/skills/elm-sandbox/serve.cjs" "$ELM_PORT" >"$LOGS/elm_static.log" 2>&1 &
+    node "$ROOT/e2e/serve_spa.cjs" "$ELM_PORT" >"$LOGS/elm_static.log" 2>&1 &
     PIDS+=("$!")
     sleep 1
     echo "== browser: Elm SPA (http://localhost:$ELM_PORT) against ${HOSTS}"

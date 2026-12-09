@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 // Static server for the production Elm build (frontends/elm-spa/public, incl. dist/elm.js from
-// `check.sh build`), with SPA fallback to index.html -- what `elm-spa server` does, without needing
+// `.claude/skills/elm-sandbox/check.sh build`), with SPA fallback to index.html -- what `elm-spa server` does, without needing
 // the Elm toolchain to keep running. Local testing only: binds to loopback.
-// Usage: [SERVE_HOST=127.0.0.2] node serve.cjs [port=1234] [public-dir]   (SERVE_HOST: bind address, default loopback 127.0.0.1)
+// Usage: [SERVE_HOST=127.0.0.2] node e2e/serve_spa.cjs [port=1234] [public-dir]   (SERVE_HOST: bind address, default loopback 127.0.0.1)
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
 
-const root = path.resolve(process.argv[3] || path.join(__dirname, "../../../frontends/elm-spa/public"));
+const root = path.resolve(process.argv[3] || path.join(__dirname, "../frontends/elm-spa/public"));
 const port = Number(process.argv[2] || 1234);
 const types = {
   ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json",

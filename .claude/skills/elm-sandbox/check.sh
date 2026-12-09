@@ -5,7 +5,7 @@
 #   check.sh compile    just the compile (fastest real compiler errors)
 #   check.sh review     just elm-review
 #   check.sh test       just the tests (elm-test-rs --offline)
-#   check.sh build      production build into frontends/elm-spa/public/dist (what serve.cjs serves)
+#   check.sh build      production build into frontends/elm-spa/public/dist (what e2e/serve_spa.cjs serves)
 #
 # Uses the Elm the project pins (package.json, installed into node_modules by `npm ci`), NOT the
 # older global `elm` on PATH. Nothing is patched: elm.json/review/elm.json are never modified.
