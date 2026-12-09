@@ -60,20 +60,25 @@ struct CountabilibarView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(chip.isHidden ? "Show \(chip.title)" : "Hide \(chip.title)")
-            Button {
-                if showsAuthors { withAnimation(Motion.smooth) { expanded = expanded == chip.id ? nil : chip.id } }
-            } label: {
-                HStack(spacing: 4) {
-                    SourceLabel(style: style, logoSize: 22)
-                    Text("\(chip.count)").monospacedDigit().foregroundStyle(.secondary)
-                    if showsAuthors && chip.hiddenAuthorCount > 0 {
-                        Text("−\(chip.hiddenAuthorCount)").font(.caption2).foregroundStyle(.orange)
-                    }
+            let label = HStack(spacing: 4) {
+                SourceLabel(style: style, logoSize: 22)
+                Text("\(chip.count)").monospacedDigit().foregroundStyle(.secondary)
+                if showsAuthors && chip.hiddenAuthorCount > 0 {
+                    Text("−\(chip.hiddenAuthorCount)").font(.caption2).foregroundStyle(.orange)
                 }
             }
-            .buttonStyle(.plain)
-            .allowsHitTesting(showsAuthors)
-            .accessibilityLabel("\(chip.title), \(chip.count) \(noun)")
+            if showsAuthors {
+                Button {
+                    withAnimation(Motion.smooth) { expanded = expanded == chip.id ? nil : chip.id }
+                } label: { label }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(chip.title), \(chip.count) \(noun)")
+            } else {
+                // (Nothing to open: the count is plain content, not a control.)
+                label
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(chip.title), \(chip.count) \(noun)")
+            }
         }
         .font(.subheadline)
         .padding(.horizontal, 10)

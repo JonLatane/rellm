@@ -119,6 +119,22 @@ struct Countabilibar: Equatable, Sendable {
         }
     }
 
+    /// Per-source counts only (no authors registered or summarized): for lists where each item *is* its author (People). A hidden
+    /// source keeps its chip (to be re-checked) even with a count of 0; one with nothing to show and not hidden has none.
+    func sourceCounts<Item: Countable>(for items: [Item], sources: [FeedSource]) -> [SourceCount] {
+        var perSource: [FeedSource: Int] = [:]
+        for item in items { perSource[item.source, default: 0] += 1 }
+        var seen = Set<FeedSource>()
+        let all = (sources + perSource.keys.sorted { $0.id < $1.id }).filter { seen.insert($0).inserted }
+        return all
+            .map { SourceCount(source: $0, count: perSource[$0] ?? 0, isHidden: isHidden($0), authors: []) }
+            .filter { $0.count > 0 || $0.isHidden }
+            .sorted {
+                if $0.count != $1.count { return $0.count > $1.count }
+                return $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
+            }
+    }
+
     /// Posts the page should show (hidden ones removed).
     func filtered<Item: Countable>(_ posts: [Item]) -> [Item] { posts.filter { !isHidden($0) } }
 

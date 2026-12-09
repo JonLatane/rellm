@@ -428,7 +428,13 @@ final class EventsModel: ObservableObject {
     /// from it proves nothing -- an overnight event another page's request brought in must not be dropped for it.
     private func merge(_ events: [FeedEvent], into source: FeedSource, covering range: Range<Date>) {
         let capped = events.count >= Self.serverListingLimit
-        let kept = capped ? loaded[source, default: []] : loaded[source, default: []].filter { !($0.endsAt > range.lowerBound && $0.startsAt < range.upperBound) }
+        let returned = Set(events.map(\.id))
+        // What the server returned always wins over the cached copy of the same event (an edit since it was prefetched); what it
+        // didn't return is dropped only when the answer was complete for `range`.
+        let kept = loaded[source, default: []].filter { cached in
+            if returned.contains(cached.id) { return false }
+            return capped || !(cached.endsAt > range.lowerBound && cached.startsAt < range.upperBound)
+        }
         var seen = Set(kept.map(\.id))
         loaded[source] = kept + events.filter { seen.insert($0.id).inserted }
     }
@@ -698,7 +704,15 @@ final class UsersModel: ObservableObject {
         var page = 0
         var hasMore = true
         var failed = false
+        /// A request for the next page is out (so nothing asks again).
+        var loading = false
+        /// Who the reader was on that server when it was asked: what people are visible, and whom they are followed by, depends on it.
+        var viewer: String
     }
+
+    /// The most a server sends in one `GetUsers` page. A full page means there may be more even though the server doesn't say so
+    /// (`has_next_page` is not set for the all-users and text-search listings).
+    private static let serverPageSize = 1000
 
     private let session: NativeSession
     private var feeds: [FeedSource: Feed] = [:]
@@ -714,6 +728,12 @@ final class UsersModel: ObservableObject {
     /// The servers whose people show: the app's own and the others the reader hasn't switched off.
     var sources: [FeedSource] { session.activeRellmServers.map { FeedSource(kind: .rellm, host: $0) } }
 
+    /// Which account the reader is on `source` -- or none: what a feed was loaded as.
+    private func viewer(on source: FeedSource) -> String { session.book.activeRellmAccount(on: source.host)?.id ?? "anonymous" }
+
+    /// The servers in play and who the reader is on each: when it changes, what was loaded for it no longer fits.
+    var context: [String] { sources.map { "\($0.host)=\(viewer(on: $0))" } }
+
     func reload() async {
         generation += 1
         activeSearch = search
@@ -723,16 +743,16 @@ final class UsersModel: ObservableObject {
         await load(sources.filter { bar.shouldFetch($0) })
     }
 
-    /// The servers changed (one switched off or on in the Accounts panel): drop what is no longer in play, fetch what is new.
-    func sourcesChanged() async {
+    /// A server was switched off or on, or the reader signed in or out on one: drop what no longer fits, fetch what is new.
+    func contextChanged() async {
         let current = Set(sources)
-        feeds = feeds.filter { current.contains($0.key) }
+        feeds = feeds.filter { current.contains($0.key) && $0.value.viewer == viewer(on: $0.key) }
         recompute()
         await load(sources.filter { bar.shouldFetch($0) && feeds[$0] == nil })
     }
 
     func loadMoreIfNeeded(after user: FeedUser) async {
-        guard hasMore, !isLoading, users.suffix(5).contains(where: { $0.id == user.id }) else { return }
+        guard hasMore, !isLoading, users.suffix(5).contains(where: { $0.listID == user.listID }) else { return }
         await load(sources.filter { bar.shouldFetch($0) && (feeds[$0]?.hasMore ?? false) })
     }
 
@@ -749,29 +769,36 @@ final class UsersModel: ObservableObject {
         await load(sources.filter { feeds[$0] == nil })
     }
 
-    /// Asks each of `wanted` for its next page, at once, and takes in what comes back.
+    /// Asks each of `wanted` (the ones not already being asked) for its next page, at once, and takes in what comes back.
     private func load(_ wanted: [FeedSource]) async {
-        guard !wanted.isEmpty else { return }
         let gen = generation
         let search = activeSearch
         let session = self.session
-        let pages = wanted.map { ($0, feeds[$0]?.page ?? 0) }
-        isLoading = true
-        defer { if gen == generation { isLoading = false } }
-        await withTaskGroup(of: (FeedSource, Int, RellmDataSource.UsersResult?).self) { group in
-            for (source, page) in pages {
+        // Each is reserved before any waiting, so a second ask for the same server (a chip toggled meanwhile) is a no-op.
+        var asked: [(source: FeedSource, page: Int, viewer: String)] = []
+        for source in wanted where feeds[source]?.loading != true {
+            var feed = feeds[source] ?? Feed(viewer: viewer(on: source))
+            feed.loading = true
+            feeds[source] = feed
+            asked.append((source, feed.page, feed.viewer))
+        }
+        guard !asked.isEmpty else { return }
+        recompute()
+        await withTaskGroup(of: (FeedSource, Int, String, RellmDataSource.UsersResult?).self) { group in
+            for (source, page, viewer) in asked {
                 group.addTask {
-                    guard let data = await session.dataSource(host: source.host) else { return (source, page, nil) }
-                    return (source, page, try? await data.users(search: search, page: page))
+                    guard let data = await session.dataSource(host: source.host) else { return (source, page, viewer, nil) }
+                    return (source, page, viewer, try? await data.users(search: search, page: page))
                 }
             }
-            for await (source, page, result) in group {
-                guard gen == generation else { continue }
-                var feed = feeds[source] ?? Feed()
+            for await (source, page, viewer, result) in group {
+                // An answer to a different question (another search, a server since switched off, someone else signed in) is dropped.
+                guard gen == generation, var feed = feeds[source], feed.viewer == viewer, feed.loading else { continue }
+                feed.loading = false
                 if let result {
                     let known = Set(feed.users.map(\.id))
                     feed.users += result.users.filter { !known.contains($0.id) }
-                    feed.hasMore = result.hasMore
+                    feed.hasMore = result.hasMore || result.users.count >= Self.serverPageSize
                     feed.page = page + 1
                     feed.failed = false
                 } else {
@@ -793,10 +820,10 @@ final class UsersModel: ObservableObject {
         for rank in 0..<(loaded.map(\.count).max() ?? 0) {
             for list in loaded where rank < list.count { mixed.append(list[rank]) }
         }
-        bar.register(mixed, sources: order)
         users = bar.filtered(mixed)
-        chips = bar.counts(for: mixed, sources: order)
+        chips = bar.sourceCounts(for: mixed, sources: order)
         failedHosts = order.filter { feeds[$0]?.failed == true }.map(\.host)
         hasMore = order.contains { bar.shouldFetch($0) && (feeds[$0]?.hasMore ?? false) }
+        isLoading = order.contains { feeds[$0]?.loading == true }
     }
 }

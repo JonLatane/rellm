@@ -9,7 +9,7 @@ struct UsersPage: View {
 
     var body: some View {
         let model = holder.model(session: session)
-        UsersList(model: model, servers: session.activeRellmServers)
+        UsersList(model: model, context: model.context)
             .contentMargins(.bottom, barInset, for: .scrollContent)
             .contentMargins(.bottom, barInset, for: .scrollIndicators)
     }
@@ -28,7 +28,8 @@ struct UsersPage: View {
 
 private struct UsersList: View {
     @ObservedObject var model: UsersModel
-    let servers: [String]
+    /// The servers in use and who the reader is on each (see `UsersModel.context`).
+    let context: [String]
     @Environment(\.appTheme) private var theme
 
     var body: some View {
@@ -49,7 +50,7 @@ private struct UsersList: View {
                     .listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
             }
-            ForEach(model.users) { user in
+            ForEach(model.users, id: \.listID) { user in
                 Group {
                     if let url = user.author.profile?.url {
                         Link(destination: url) { UserRow(user: user) }
@@ -82,8 +83,8 @@ private struct UsersList: View {
             // for text the model already counts as loaded. The model drops a superseded reload by itself.)
             if !Task.isCancelled { Task { await model.reload() } }
         }
-        // A server switched off or on in the Accounts panel leaves or joins the list.
-        .onChange(of: servers) { _, _ in Task { await model.sourcesChanged() } }
+        // A server switched off or on in the Accounts panel leaves or joins the list; signing in or out on one reloads its people.
+        .onChange(of: context) { _, _ in Task { await model.contextChanged() } }
         .task { if model.users.isEmpty && !model.isLoading { await model.reload() } }
         .refreshable { await model.reload() }
     }

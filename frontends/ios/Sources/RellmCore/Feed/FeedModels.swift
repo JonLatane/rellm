@@ -134,6 +134,8 @@ struct FeedUser: Identifiable, Equatable, Sendable {
     var bio: String
     /// Is the viewer following them, if known.
     var following: Bool?
+    /// Identity in a list mixing servers: `id` is the server's own, so two servers can share one.
+    var listID: String { "\(source.id)/\(id)" }
 }
 
 /// A reply under a Mastodon or Bluesky post, with the replies under it.
