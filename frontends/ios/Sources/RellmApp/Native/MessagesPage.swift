@@ -481,6 +481,8 @@ struct MessageThreadPage: View {
         /// Whether `messages` is the conversation's loaded history rather than only the inbox's preview of it.
         @Published private(set) var loadedHistory = false
         private var loadGeneration = 0
+        private var appliedGeneration = 0
+        private var inFlight = 0
 
         init(session: NativeSession, account: RellmAccount, thread: MessageThread) {
             self.session = session
@@ -493,14 +495,19 @@ struct MessageThreadPage: View {
             if started && !force { return }
             started = true
             guard let data = session.dataSource(host: account.host, account: account.id) else { return }
-            // Loads can overlap (the first one, and the refresh after a reply): only the latest one to start may apply its answer,
-            // so a slower, older answer can't put its stale view of the conversation over a newer one.
+            // Loads can overlap (the first one, and the refresh after a reply). A load applies its answer unless a *later-started*
+            // load has already applied one (that one saw the conversation more recently): so a slow, older answer can't put its
+            // stale view over a newer one, but isn't thrown away either when the newer load failed.
             loadGeneration += 1
             let generation = loadGeneration
+            inFlight += 1
             loading = true
-            defer { if generation == loadGeneration { loading = false } }
+            defer {
+                inFlight -= 1
+                loading = inFlight > 0
+            }
             let result = try? await data.messageHistory(groupId: groupId)
-            guard generation == loadGeneration else { return }
+            guard generation > appliedGeneration else { return }
             if let loaded = result, !loaded.messages.isEmpty {
                 let fresh = Set(loaded.messages.map(\.id))
                 let heldOlder = messages.filter { !fresh.contains($0.id) }
@@ -516,6 +523,7 @@ struct MessageThreadPage: View {
                     older = loaded.older
                 }
                 loadedHistory = true
+                appliedGeneration = generation
             }
             await markRead()
         }

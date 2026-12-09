@@ -75,15 +75,17 @@ macro_rules! apply_cutoff {
             Some(Cutoff {
                 created_at,
                 id: Some(id),
-            }) => $query.filter(
-                // One row comparison (not an OR of two conditions), so the `(messaging_group_id, created_at, id)` index can
-                // seek straight to the boundary instead of reading past everything already returned.
-                diesel::dsl::sql::<Bool>("(messages.created_at, messages.id) < (")
-                    .bind::<Timestamp, _>(created_at)
-                    .sql(", ")
-                    .bind::<BigInt, _>(id)
-                    .sql(")"),
-            ),
+            }) => $query
+                // The plain bound lets the existing `(messaging_group_id, created_at)` index seek straight to the boundary
+                // instant and skip everything already returned; the row comparison then settles the ties at that instant.
+                .filter(messages::created_at.le(created_at))
+                .filter(
+                    diesel::dsl::sql::<Bool>("(messages.created_at, messages.id) < (")
+                        .bind::<Timestamp, _>(created_at)
+                        .sql(", ")
+                        .bind::<BigInt, _>(id)
+                        .sql(")"),
+                ),
             Some(Cutoff {
                 created_at,
                 id: None,

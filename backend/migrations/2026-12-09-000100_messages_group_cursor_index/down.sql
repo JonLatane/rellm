@@ -1,1 +1,0 @@
-DROP INDEX CONCURRENTLY IF EXISTS idx_messages_messaging_group_id_created_id;
