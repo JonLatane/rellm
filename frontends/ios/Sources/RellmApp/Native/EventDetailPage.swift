@@ -291,6 +291,7 @@ private struct EventDetailContent: View {
                 if let link = detail.permalink { ShareLink(item: link) { Label("Share", systemImage: "square.and.arrow.up") } }
                 StarButton(post: detail.post)
                 Spacer()
+                if let occasion = model.occasion { EventExportButton(host: model.host, detail: detail, occasion: occasion) }
             }
             .font(.subheadline)
             .buttonStyle(.bordered)

@@ -18,9 +18,12 @@ struct PostsFeedContent: View {
                     PageSearchField(text: Binding(get: { model.searchText }, set: { model.setSearch($0) }), prompt: "Search posts")
                 }
                 // A search or a cutoff decides the order itself, so the sort is only offered without them.
-                FeedModePicker(mode: model.mode, followingAvailable: model.followingAvailable) { model.setMode($0) }
-                    .disabled(!model.sortApplies)
-                    .opacity(model.sortApplies ? 1 : 0.45)
+                HStack(spacing: 10) {
+                    FeedModePicker(mode: model.mode, followingAvailable: model.followingAvailable) { model.setMode($0) }
+                        .disabled(!model.sortApplies)
+                        .opacity(model.sortApplies ? 1 : 0.45)
+                    if let target = model.exportTarget { PostsExportButton(target: target) }
+                }
                 CutoffRow(title: "Posts Before", date: model.before) { model.setBefore($0) }
                 if showsBar {
                     CountabilibarView(
@@ -63,10 +66,11 @@ struct PostsFeedContent: View {
 struct PostsPage: View {
     @EnvironmentObject private var session: NativeSession
     @StateObject private var holder = ModelHolder()
+    @EnvironmentObject private var app: AppModel
     @Environment(\.barInset) private var barInset
 
     var body: some View {
-        let model = holder.model(session: session)
+        let model = holder.model(session: session, mode: app.branding.defaultFeedMode)
         ScrollView {
             PostsFeedContent(model: model)
                 .padding(.top, 8)
@@ -79,15 +83,17 @@ struct PostsPage: View {
             model.reload()
         }
         .onChange(of: session.contentRevision) { _, _ in model.reload() }
+        // The server says how its feed starts (the cached copy first, then the live one).
+        .onChange(of: app.branding.defaultFeedMode) { _, mode in model.applyServerDefault(mode) }
     }
 
     /// Creates the page's model once the session is at hand (a `@StateObject` can't read the environment in its initializer).
     @MainActor
     final class ModelHolder: ObservableObject {
         private var created: PostsModel?
-        func model(session: NativeSession) -> PostsModel {
+        func model(session: NativeSession, mode: FeedMode) -> PostsModel {
             if let created { return created }
-            let model = PostsModel(session: session)
+            let model = PostsModel(session: session, mode: mode)
             created = model
             return model
         }

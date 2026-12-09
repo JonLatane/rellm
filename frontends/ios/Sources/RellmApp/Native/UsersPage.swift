@@ -9,7 +9,7 @@ struct UsersPage: View {
 
     var body: some View {
         let model = holder.model(session: session)
-        UsersList(model: model, servers: session.activeRellmServers, mainHost: session.mainHost)
+        UsersList(model: model, context: model.context)
             .contentMargins(.bottom, barInset, for: .scrollContent)
             .contentMargins(.bottom, barInset, for: .scrollIndicators)
     }
@@ -28,8 +28,8 @@ struct UsersPage: View {
 
 private struct UsersList: View {
     @ObservedObject var model: UsersModel
-    let servers: [String]
-    let mainHost: String
+    /// The servers in use and who the reader is on each (see `UsersModel.context`).
+    let context: [String]
     @Environment(\.appTheme) private var theme
 
     var body: some View {
@@ -38,13 +38,19 @@ private struct UsersList: View {
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 4, trailing: 12))
-            if servers.count > 1 {
-                Picker("Server", selection: $model.host) {
-                    ForEach(servers, id: \.self) { Text($0).tag($0) }
-                }
-                .listRowBackground(Color.clear)
+            // How many people each server has (not per person: each row already is one).
+            if !model.chips.isEmpty || !model.failedHosts.isEmpty {
+                CountabilibarView(
+                    chips: model.chips, hasHidden: model.bar.hasHidden,
+                    toggleSource: { source in Task { await model.toggle(source: source) } }, toggleAuthor: { _ in },
+                    showAll: { Task { await model.showAll() } },
+                    failures: model.failedHosts.map { (FeedSource(kind: .rellm, host: $0), "Couldn't load") },
+                    noun: "people", showsAuthors: false)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
             }
-            ForEach(model.users) { user in
+            ForEach(model.users, id: \.listID) { user in
                 Group {
                     if let url = user.author.profile?.url {
                         Link(destination: url) { UserRow(user: user) }
@@ -77,11 +83,8 @@ private struct UsersList: View {
             // for text the model already counts as loaded. The model drops a superseded reload by itself.)
             if !Task.isCancelled { Task { await model.reload() } }
         }
-        .onChange(of: model.host) { _, _ in Task { await model.reload() } }
-        // A server switched off in the Accounts panel isn't searched any more: back to the app's own.
-        .onChange(of: servers, initial: true) { _, now in
-            if !now.contains(model.host) { model.host = mainHost }
-        }
+        // A server switched off or on in the Accounts panel leaves or joins the list; signing in or out on one reloads its people.
+        .onChange(of: context) { _, _ in Task { await model.contextChanged() } }
         .task { if model.users.isEmpty && !model.isLoading { await model.reload() } }
         .refreshable { await model.reload() }
     }

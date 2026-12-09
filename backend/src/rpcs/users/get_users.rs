@@ -202,7 +202,8 @@ fn semantic_user_page_ids(
         ranked
             .into_iter()
             .skip(page_offset as usize)
-            .take(PAGE_SIZE as usize)
+            // One more than a page: seeing it is how the caller knows there is a next page.
+            .take(PAGE_SIZE as usize + 1)
             .collect(),
     )
 }
@@ -251,9 +252,11 @@ fn get_all_users(
                 .or(users::id.nullable().eq(user.map(|u| u.id))),
         )
         .order(users::created_at.desc())
-        .limit(PAGE_SIZE)
+        // One more than a page: seeing it is how the response knows there is a next page.
+        .limit(PAGE_SIZE + 1)
         .into_boxed();
-    let page_offset: i64 = (request.page.unwrap_or(0) * 100).into();
+    // A page is `PAGE_SIZE` rows, so the next one starts `PAGE_SIZE` further on (not 100: consecutive pages must not overlap).
+    let page_offset: i64 = i64::from(request.page.unwrap_or(0)) * PAGE_SIZE;
     // Set when a semantic-search listing decided which users (and in what order) this page shows.
     let mut semantic_page_ids: Option<Vec<i64>> = None;
 
@@ -279,6 +282,13 @@ fn get_all_users(
             query = query.filter(users::search_text.matches(search_query));
         }
     }
+    let mut has_next_page = false;
+    if let Some(ids) = &mut semantic_page_ids {
+        if ids.len() as i64 > PAGE_SIZE {
+            has_next_page = true;
+            ids.truncate(PAGE_SIZE as usize);
+        }
+    }
     match &semantic_page_ids {
         Some(ids) => query = query.filter(users::id.eq_any(ids.clone())),
         None => query = query.offset(page_offset),
@@ -297,6 +307,10 @@ fn get_all_users(
         let position: HashMap<i64, usize> = ids.iter().enumerate().map(|(i, id)| (*id, i)).collect();
         rows.sort_by_key(|row| position.get(&row.0.id).copied().unwrap_or(usize::MAX));
     }
+    if rows.len() as i64 > PAGE_SIZE {
+        has_next_page = true;
+        rows.truncate(PAGE_SIZE as usize);
+    }
     let users = rows
         .iter()
         .map(|(row_user, follow, target_follow, media_reference)| {
@@ -310,10 +324,7 @@ fn get_all_users(
             )
         })
         .collect();
-    GetUsersResponse {
-        users,
-        has_next_page: false,
-    }
+    GetUsersResponse { users, has_next_page }
 }
 
 fn get_follow_requests(

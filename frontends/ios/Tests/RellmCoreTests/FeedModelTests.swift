@@ -100,10 +100,39 @@ final class CountabilibarTests: XCTestCase {
         ]
         let bar = Countabilibar()
         let chips = bar.counts(for: posts, sources: [rellmA, rellmB, mastodon])
-        XCTAssertEqual(chips.map(\.id), [rellmA.id, mastodon.id, rellmB.id])
-        XCTAssertEqual(chips.map(\.count), [3, 1, 0], "a source with no posts still gets a chip")
+        XCTAssertEqual(chips.map(\.id), [rellmA.id, mastodon.id])
+        XCTAssertEqual(chips.map(\.count), [3, 1], "a source with no posts has no chip")
         XCTAssertEqual(chips[0].authors.map(\.count), [2, 1])
         XCTAssertEqual(chips[0].authors.map(\.author.name), ["ann", "bob"])
+    }
+
+    func testSourceCountsAreCountsOnlyAndKeepAnUncheckedServer() {
+        var bar = Countabilibar()
+        bar.toggle(rellmB)
+        let people = [
+            FeedUser(id: "1", source: rellmA, author: author("1", "ann", rellmA), bio: "", following: nil),
+            FeedUser(id: "2", source: rellmA, author: author("2", "bob", rellmA), bio: "", following: nil),
+        ]
+        let chips = bar.sourceCounts(for: people, sources: [rellmA, rellmB, mastodon])
+        XCTAssertEqual(chips.map(\.id), [rellmA.id, rellmB.id], "a server with nobody and not unchecked has no chip")
+        XCTAssertEqual(chips.map(\.count), [2, 0])
+        XCTAssertTrue(chips.allSatisfy { $0.authors.isEmpty })
+        XCTAssertEqual(chips.last?.isHidden, true)
+    }
+
+    func testPeopleKeepDistinctListIdentitiesAcrossServers() {
+        let a = FeedUser(id: "7", source: rellmA, author: author("7", "ann", rellmA), bio: "", following: nil)
+        let b = FeedUser(id: "7", source: rellmB, author: author("7", "ann", rellmB), bio: "", following: nil)
+        XCTAssertEqual(a.id, b.id)
+        XCTAssertNotEqual(a.listID, b.listID)
+    }
+
+    func testAnUncheckedSourceKeepsItsChipEvenAtZero() {
+        var bar = Countabilibar()
+        bar.toggle(rellmB)
+        let chips = bar.counts(for: [post("1", rellmA, at: 1, by: "ann")], sources: [rellmA, rellmB])
+        XCTAssertEqual(chips.map(\.id), [rellmA.id, rellmB.id])
+        XCTAssertEqual(chips.last?.isHidden, true)
     }
 
     func testHidingASourceOrAuthorFiltersPostsAndKeepsTheChipToUncheck() {

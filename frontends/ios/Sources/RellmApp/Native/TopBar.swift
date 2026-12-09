@@ -24,6 +24,34 @@ extension EnvironmentValues {
     }
 }
 
+private struct BarTopKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
+/// Leaves the top bar's row room for the status bar / camera island -- exactly the part of it that is not already above the
+/// bar. (Where the bar is laid out depends on the safe area its container reports, which can already count some of the
+/// status bar; so the room is measured from where the bar actually starts on screen, never added on blindly.) Touches in
+/// that room, and in the safe area above it, stop at the bar instead of reaching the page scrolling under it.
+private struct StatusBarRoom: ViewModifier {
+    @Environment(\.statusInset) private var statusInset
+    @State private var top: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.top, max(0, statusInset - top))
+            .background(Color.black.opacity(0.001).ignoresSafeArea(edges: .top))
+            .background(GeometryReader { proxy in
+                Color.clear.preference(key: BarTopKey.self, value: proxy.frame(in: .global).minY)
+            })
+            .onPreferenceChange(BarTopKey.self) { top = max(0, $0.rounded()) }
+    }
+}
+
+extension View {
+    func statusBarRoom() -> some View { modifier(StatusBarRoom()) }
+}
+
 private struct ReportScrolledKey: EnvironmentKey { static let defaultValue: (Bool) -> Void = { _ in } }
 
 extension EnvironmentValues {
@@ -98,7 +126,6 @@ struct NativeTopBar: View {
     @EnvironmentObject private var sidebar: SidebarState
     @Environment(\.appTheme) private var theme
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.statusInset) private var statusInset
 
     var body: some View {
         HStack(spacing: 2) {
@@ -137,7 +164,7 @@ struct NativeTopBar: View {
         .padding(.horizontal, 10)
         .frame(height: TopBarMetrics.height)
         // The row sits below the status bar / camera island, which the bar's backdrop covers too.
-        .padding(.top, statusInset)
+        .statusBarRoom()
         .padding(.bottom, TopBarMetrics.fade)
         .background(TopBarBackdrop(scrolled: scrolled))
         .tint(theme.onBar)
@@ -267,7 +294,10 @@ struct StarredBarButton: View {
 /// edges bending what is behind -- with a button to open the same thing as a full page. It has no close button: touching
 /// outside it closes it (`MainTabs`), as with the Accounts card.
 struct TopPanelCard: View {
+    /// The panel the card is for (it is built, as a shell, even while closed).
     let kind: TopPanelKind
+    /// The page inside it: nil while it is closed (and just as it opens), when only the glass is there.
+    let content: TopPanelKind?
     let maxHeight: CGFloat
     let close: () -> Void
     let maximize: () -> Void
@@ -277,30 +307,37 @@ struct TopPanelCard: View {
     private static let corner: CGFloat = 26
 
     var body: some View {
-        NavigationStack {
-            Group {
-                switch kind {
-                case .messages: MessagesPage()
-                case .starred: StarredPage()
+        ZStack {
+            if let content {
+                NavigationStack {
+                    Group {
+                        switch content {
+                        case .messages: MessagesPage()
+                        case .starred: StarredPage()
+                        }
+                    }
+                    // Nothing opaque inside: the glass is the card's background.
+                    .scrollContentBackground(.hidden)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button(action: maximize) { Image(systemName: "arrow.up.left.and.arrow.down.right") }
+                                .accessibilityLabel(content == .messages ? "Open Messages as a page" : "Open Starred as a page")
+                        }
+                    }
+                    .navigationDestination(for: AppRoute.self) { RouteDestination(route: $0) }
                 }
+                // (A different panel is a different stack, not the first one pushed over.)
+                .id(content)
+                .glassNavigationContainer()
+                .toolbarBackground(.hidden, for: .navigationBar)
+                .environment(\.barInset, 12)
+                .environment(\.clearsKeyboard, false)
+                .environment(\.inGlassPanel, true)
+                .environment(\.statusInset, 0)
+                .environment(\.panelActions, PanelActions(maximize: maximizeRoute))
+                .transition(.opacity.combined(with: .offset(y: -8)))
             }
-            // Nothing opaque inside: the glass is the card's background.
-            .scrollContentBackground(.hidden)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(action: maximize) { Image(systemName: "arrow.up.left.and.arrow.down.right") }
-                        .accessibilityLabel(kind == .messages ? "Open Messages as a page" : "Open Starred as a page")
-                }
-            }
-            .navigationDestination(for: AppRoute.self) { RouteDestination(route: $0) }
         }
-        .glassNavigationContainer()
-        .toolbarBackground(.hidden, for: .navigationBar)
-        .environment(\.barInset, 12)
-        .environment(\.clearsKeyboard, false)
-        .environment(\.inGlassPanel, true)
-        .environment(\.statusInset, 0)
-        .environment(\.panelActions, PanelActions(maximize: maximizeRoute))
         .frame(maxWidth: 460)
         .frame(height: maxHeight)
         .glassCard(cornerRadius: Self.corner)

@@ -13,11 +13,15 @@ struct RellmDataSource: Sendable {
     /// Act as this account (never another one on the same server): My Media and an account's own details. `nil`: the
     /// server's active account, if any, as for browsing.
     var accountId: String?
+    /// Never use an account, even one that signs in meanwhile: a guest's listing must be a guest's. (`accountId` nil alone means
+    /// "whichever account is active when the request goes out".)
+    var anonymous = false
 
     var source: FeedSource { FeedSource(kind: .rellm, host: endpoint.host) }
 
     /// The signed-in account used for this server, if any.
     func activeAccount() async -> RellmAccount? {
+        if anonymous { return nil }
         let book = await accounts.book
         if let accountId {
             return book.rellm.first { $0.id == accountId && $0.host == endpoint.host && $0.enabled && !$0.needsPassword }
@@ -134,7 +138,12 @@ struct RellmDataSource: Sendable {
         var request = Rellm_GetUsersRequest()
         request.listingType = listing
         request.page = Int32(page)
-        if let search, !search.isEmpty { request.searchText = search }
+        // `search_text` is only read by the `*_TEXT_SEARCH` listings: sent with `EVERYONE` it is ignored and the server answers
+        // with everyone (which is what a search that "finds unrelated people" was).
+        if let text = search?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+            request.searchText = text
+            if listing == .everyone { request.listingType = .usersTextSearch }
+        }
         let response: Rellm_GetUsersResponse = try await call("GetUsers", request)
         let adapter = await adapter()
         return UsersResult(users: response.users.map(adapter.user), hasMore: response.hasNextPage_p)

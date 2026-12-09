@@ -15,7 +15,8 @@ struct HomePage: View {
 
     var body: some View {
         let config = app.branding.tabs.home ?? HomeConfig()
-        let models = holder.models(session: session, config: config, span: app.branding.calendarSpan)
+        let models = holder.models(
+            session: session, config: config, span: app.branding.calendarSpan, branding: app.branding)
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 // One Countabilibar for everything Home shows (the events strip and the posts), under the top bar, as the web app's.
@@ -30,7 +31,10 @@ struct HomePage: View {
                 }
                 if config.showsEventsStrip {
                     VStack(alignment: .leading, spacing: 8) {
-                        SectionHeader(title: "Events", maximizes: .events) { EventLayoutPicker(model: models.strip).frame(width: 150) }
+                        SectionHeader(title: "Events", maximizes: .events) {
+                            EventToolbarButtons(model: models.strip)
+                            EventLayoutPicker(model: models.strip).frame(width: 150)
+                        }
                         EventsContent(model: models.strip, showControls: false, strip: true)
                             .padding(.horizontal, 12)
                     }
@@ -38,7 +42,11 @@ struct HomePage: View {
                 switch config.target {
                 case .feed, .posts:
                     VStack(alignment: .leading, spacing: 8) {
-                        if config.target == .feed { SectionHeader(title: "Posts", maximizes: .posts) }
+                        if config.target == .feed {
+                            SectionHeader(title: "Posts", maximizes: .posts) {
+                                if let target = models.posts.exportTarget { PostsExportButton(target: target) }
+                            }
+                        }
                         PostsFeedContent(model: models.posts, showsBar: false, showsSearch: false)
                     }
                 case .events:
@@ -64,6 +72,12 @@ struct HomePage: View {
             models.strip.applyServerDefaults(layout: new.asRow ? .row : .calendar, span: new.span)
         }
         .task(id: config.pinnedPostIds) { await models.pinned.load(ids: config.pinnedPostIds, session: session) }
+        // What the server says its feeds start as (the cached copy first, then the live one): the events filter and the sort.
+        .onChange(of: app.branding.hidesStartedOrLongEventsByDefault) { _, hides in
+            models.strip.applyFilterDefault(hides)
+            models.events.applyFilterDefault(hides)
+        }
+        .onChange(of: app.branding.defaultFeedMode) { _, mode in models.posts.applyServerDefault(mode) }
         // The server says how wide its calendar starts (the cached copy first, then the live one).
         // (Recorded even while Home shows something else, but only fetched while it is the Events: a hidden page shouldn't.)
         .onChange(of: app.branding.calendarSpan) { _, span in
@@ -118,13 +132,16 @@ struct HomePage: View {
             let pinned: PinnedPostsModel
         }
         private var created: Models?
-        func models(session: NativeSession, config: HomeConfig, span: CalendarSpan?) -> Models {
+        func models(session: NativeSession, config: HomeConfig, span: CalendarSpan?, branding: ServerBranding) -> Models {
             if let created { return created }
+            let hides = branding.hidesStartedOrLongEventsByDefault
             let made = Models(
-                posts: PostsModel(session: session),
-                strip: EventsModel(session: session, embedded: true, layout: config.stripAsRow ? .row : .calendar, span: config.stripCalendarSpan),
+                posts: PostsModel(session: session, mode: branding.defaultFeedMode),
+                strip: EventsModel(
+                    session: session, embedded: true, layout: config.stripAsRow ? .row : .calendar, span: config.stripCalendarSpan,
+                    hidesStartedOrLong: hides),
                 // The full Events page starts as wide as the server says its calendar does, as the Events tab.
-                events: EventsModel(session: session, span: span),
+                events: EventsModel(session: session, span: span, hidesStartedOrLong: hides),
                 pinned: PinnedPostsModel())
             created = made
             return made

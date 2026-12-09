@@ -55,6 +55,7 @@ struct MediaTabPage: View {
                 ForEach(sections) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented)
+            .blocksTabSwipe()
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             switch section {
@@ -125,7 +126,10 @@ struct MediaListContent: View {
             if item.kind == .video {
                 VideoViewer(item: item)
             } else {
-                ImageGallery(items: model.items.filter { $0.kind == .image }, start: item)
+                // (Reads the model's items as they stand, so what loads while swiping in the gallery joins it.)
+                ImageGallery(items: model.items.filter { $0.kind == .image }, start: item, hasMore: model.hasMore) {
+                    await model.loadMoreImages()
+                }
             }
         }
     }
@@ -156,9 +160,10 @@ struct MediaListContent: View {
                 }
             }
         case .image?:
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 4)], spacing: 4) {
+            // A photo gallery: square tiles, each captioned with its title, author and (when several servers are merged) server.
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 6)], spacing: 6) {
                 ForEach(model.items) { item in
-                    ImageCell(item: item, manage: manage?(item)) { viewing = item }
+                    ImageCell(item: item, showsServer: model.sources.count > 1, manage: manage?(item)) { viewing = item }
                         .onAppear { Task { await model.loadMoreIfNeeded(after: item) } }
                 }
             }
@@ -247,6 +252,8 @@ struct VideoCard: View {
 
 struct ImageCell: View {
     let item: MediaItem
+    /// Whether to name the server (when more than one server's images are merged).
+    var showsServer = false
     var manage: MediaManagement?
     let open: () -> Void
 
@@ -255,17 +262,56 @@ struct ImageCell: View {
             Color.clear
                 .aspectRatio(1, contentMode: .fit)
                 .overlay { MediaThumbnail(item: item) }
-                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .overlay(alignment: .bottom) { caption }
+                .overlay(alignment: .topLeading) { if item.visibility == .licensed { licensedBadge } }
+                .clipShape(RoundedRectangle(cornerRadius: 10))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(item.title)
+        // (The label is set on the button itself, which keeps its action: VoiceOver reads this and opens the gallery.)
+        .accessibilityLabel(accessibilityText)
         .contextMenu {
             if let manage {
                 Button { manage.rename() } label: { Label("Edit Details", systemImage: "pencil") }
                 Button(role: .destructive) { manage.delete() } label: { Label("Delete", systemImage: "trash") }
             }
         }
+    }
+
+    /// The web tile's caption (title, author, server), always shown on a touch screen.
+    private var caption: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(item.title).font(.caption.weight(.semibold)).lineLimit(1)
+            HStack(spacing: 4) {
+                if let author = item.authorName { Text(author).lineLimit(1) }
+                if showsServer { Text(item.source.host).lineLimit(1).opacity(0.85) }
+            }
+            .font(.caption2)
+        }
+        .foregroundStyle(.white)
+        .shadow(radius: 2)
+        .padding(.horizontal, 8)
+        .padding(.top, 18)
+        .padding(.bottom, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .top, endPoint: .bottom))
+    }
+
+    /// "Full quality requires a license; previews are free." (`licensedBadge` on the web).
+    private var licensedBadge: some View {
+        Text("Licensed")
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(.ultraThinMaterial, in: Capsule())
+            .padding(6)
+    }
+
+    private var accessibilityText: String {
+        var parts = [item.title]
+        if let author = item.authorName { parts.append("by \(author)") }
+        if showsServer { parts.append("on \(item.source.host)") }
+        if item.visibility == .licensed { parts.append("licensed") }
+        return parts.joined(separator: ", ")
     }
 }
 
@@ -376,12 +422,19 @@ struct ShareSheet: UIViewControllerRepresentable {
 /// Photos one at a time, swiping between them, with pinch to zoom and a details drawer.
 struct ImageGallery: View {
     let items: [MediaItem]
+    /// Whether the list the photos come from has more to load, and how to ask for it: swiping near the last one does.
+    var hasMore = false
+    var loadMore: () async -> Void = {}
+    /// Bumped whenever the reader is near the end: the `.task` below runs the loading, so closing the gallery cancels it.
+    @State private var demand = 0
     @State var selection: String
     @State private var showsDetails = false
     @Environment(\.dismiss) private var dismiss
 
-    init(items: [MediaItem], start: MediaItem) {
+    init(items: [MediaItem], start: MediaItem, hasMore: Bool = false, loadMore: @escaping () async -> Void = {}) {
         self.items = items
+        self.hasMore = hasMore
+        self.loadMore = loadMore
         _selection = State(initialValue: start.id)
     }
 
@@ -395,10 +448,22 @@ struct ImageGallery: View {
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
             .ignoresSafeArea()
+            .onChange(of: selection) { _, _ in loadMoreIfNearEnd() }
+            // (Also when it opens on one of the last photos, and after each page lands: the reader may be at the end already.)
+            .onChange(of: items.count) { _, _ in loadMoreIfNearEnd() }
+            .onAppear { loadMoreIfNearEnd() }
+            .task(id: demand) {
+                guard demand > 0 else { return }
+                await loadMore()
+            }
             HStack {
                 Button { dismiss() } label: { Image(systemName: "xmark.circle.fill").font(.title) }
                     .accessibilityLabel("Close")
                 Spacer()
+                if let index = items.firstIndex(where: { $0.id == selection }), items.count > 1 {
+                    Text("\(index + 1) / \(items.count)\(hasMore ? "+" : "")").font(.footnote.monospacedDigit())
+                    Spacer()
+                }
                 if let current {
                     if current.visibility == .globalPublic, let url = current.fileURL {
                         ShareLink(item: url) { Image(systemName: "square.and.arrow.up").font(.title3) }
@@ -417,6 +482,10 @@ struct ImageGallery: View {
     }
 
     private var current: MediaItem? { items.first { $0.id == selection } }
+
+    private func loadMoreIfNearEnd() {
+        if hasMore, let index = items.firstIndex(where: { $0.id == selection }), index >= items.count - 3 { demand += 1 }
+    }
 }
 
 private struct ZoomableImage: View {

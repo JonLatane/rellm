@@ -26,10 +26,14 @@ final class PostsModel: ObservableObject {
     private var generation = 0
     private var task: Task<Void, Never>?
     private var started = false
+    private var modeChosen = false
+    /// What the server says the feed starts as (kept even while "Following" is unavailable, so it applies after signing in).
+    private var serverMode: FeedMode?
 
     init(session: NativeSession, mode: FeedMode = .recent, filter: FeedAuthorFilter? = nil) {
         self.session = session
         self.mode = mode
+        self.serverMode = mode
         self.filter = filter
         self.pager = FeedPager(sources: [], order: mode.order)
     }
@@ -66,6 +70,8 @@ final class PostsModel: ObservableObject {
         started = true
         // "Following" needs an account; if the last one went away, fall back rather than show an empty list for good.
         if mode == .following && !followingAvailable { mode = .recent }
+        // ... and the server's own choice of Following, which waited for an account, starts once there is one (unless the reader chose).
+        if !modeChosen, let serverMode, serverMode == .following, followingAvailable, mode != .following { mode = .following }
         generation += 1
         task?.cancel()
         let sources = FeedLoader.sources(book: session.book, mainHost: session.mainHost, mode: effectiveMode, filter: filter)
@@ -109,9 +115,24 @@ final class PostsModel: ObservableObject {
 
     func setMode(_ newMode: FeedMode) {
         guard newMode != mode, newMode != .following || followingAvailable else { return }
+        modeChosen = true
         mode = newMode
         reload()
     }
+
+    /// How the server says its feed starts (`PostSettings.default_sort`), until the reader has picked a sort of their own.
+    /// "Following" needs someone signed in to follow from, so without one the feed starts Recent.
+    func applyServerDefault(_ serverMode: FeedMode) {
+        guard !modeChosen else { return }
+        self.serverMode = serverMode
+        let wanted = serverMode == .following && !followingAvailable ? FeedMode.recent : serverMode
+        guard wanted != mode else { return }
+        mode = wanted
+        if started { reload() }
+    }
+
+    /// The feed the export button offers: the main server's, or one user's.
+    var exportTarget: FeedExportTarget? { FeedExportTarget.of(filter: filter, mainHost: session.mainHost) }
 
     /// The reader scrolled near the end of `post`'s row: show more, and fetch more if that runs low.
     func onAppear(of post: FeedPost) {
@@ -260,6 +281,13 @@ final class EventsModel: ObservableObject {
     @Published private(set) var searchText = ""
     /// "Events After": show what is still going on after this moment (instead of now).
     @Published private(set) var endsAfter: Date?
+    /// The filter ("▽" on the web): leaves out the events that have already started (in the calendar: the ones that last more
+    /// than a day). It starts as the server says (`EventSettings.show_started_or_long_events_by_default`) until the reader
+    /// picks one; it never applies to an "Events After" date, where there is no "already started".
+    @Published private(set) var hidesStartedOrLong: Bool
+    /// Whether anything loaded is something the filter could hide: when not, there is nothing to offer a button for.
+    @Published private(set) var canFilter = false
+    private var filterChosen = false
     private var activeSearch = ""
     private var searchTask: Task<Void, Never>?
 
@@ -277,8 +305,9 @@ final class EventsModel: ObservableObject {
 
     init(
         session: NativeSession, filter: FeedAuthorFilter? = nil, embedded: Bool = false, layout: EventLayout? = nil,
-        span: CalendarSpan? = nil, calendar: EventCalendar = EventCalendar(), now: Date = Date()
+        span: CalendarSpan? = nil, hidesStartedOrLong: Bool = true, calendar: EventCalendar = EventCalendar(), now: Date = Date()
     ) {
+        self.hidesStartedOrLong = hidesStartedOrLong
         self.session = session
         self.embedded = embedded
         self.layout = layout ?? EventLayout.initial(embedded: embedded)
@@ -290,9 +319,33 @@ final class EventsModel: ObservableObject {
         self.month = calendar.anchor(for: now, span: startSpan)
     }
 
+    /// A "Today" that is further than one page away: the page on that side of the calendar shows the destination (not the
+    /// neighbor), so the slide there is one shift however far away it is.
+    struct Jump: Equatable { var direction: Int; var anchor: Date }
+    @Published private(set) var jump: Jump?
+
     var weeks: [[CalendarDay]] { calendar.weeks(of: month, events: events, now: Date()) }
+    /// The three pages a swipe moves through -- the span before the one shown, the one shown, the one after (or the
+    /// destination of a jump) -- as the anchors of each. (`reload` loads all of them.)
+    var pageAnchors: [Date] {
+        var before = calendar.shifted(month, span: span, by: -1)
+        var after = calendar.shifted(month, span: span, by: 1)
+        if let jump { if jump.direction < 0 { before = jump.anchor } else { after = jump.anchor } }
+        return [before, month, after]
+    }
+    /// The month as the three pages' weeks.
+    var monthPages: [[[CalendarDay]]] {
+        let now = Date()
+        return pageAnchors.map { calendar.weeks(of: $0, events: events, now: now) }
+    }
     /// The days of a week or a day span (`weeks` is the month).
     var spanDays: [CalendarDay] { calendar.days(of: month, span: span, events: events, now: Date()) }
+    /// The days of the week (or the day) with the one before and the one after it (21 days, or 3), for the calendar to pan
+    /// across; the middle ones are what is shown.
+    var panDays: [CalendarDay] {
+        let now = Date()
+        return pageAnchors.flatMap { calendar.days(of: $0, span: span, events: events, now: now) }
+    }
     /// What is coming (soonest first), for the list, grid and row.
     var upcoming: [FeedEvent] { calendar.upcoming(events, now: referenceDate) }
     /// The same grouped by day, for the list.
@@ -307,6 +360,8 @@ final class EventsModel: ObservableObject {
     }
 
     private var started = false
+    /// The range the reload in flight is asking for (what its answers are about).
+    private var fetching: Range<Date>?
 
     func loadIfNeeded() async {
         if !started { await reload() }
@@ -317,7 +372,8 @@ final class EventsModel: ObservableObject {
         await reload()
     }
 
-    func reload() async {
+    /// `keepingLoaded`: the calendar moved a little (panned), so what is on screen stays while the rest loads.
+    func reload(keepingLoaded: Bool = false) async {
         started = true
         generation += 1
         let gen = generation
@@ -325,15 +381,83 @@ final class EventsModel: ObservableObject {
         failedHosts = []
         // The calendar shows the month's grid; every other layout shows what's coming.
         let from = referenceDate
-        let range = layout.showsMonth ? calendar.range(of: month, span: span) : (from.addingTimeInterval(-86_400))..<(from.addingTimeInterval(86_400 * Double(EventLayout.upcomingDays)))
-        loadedRange = range
-        let search = activeSearch
-        let cutoff = endsAfter
+        var range = layout.showsMonth ? calendar.range(of: month, span: span) : (from.addingTimeInterval(-86_400))..<(from.addingTimeInterval(86_400 * Double(EventLayout.upcomingDays)))
+        // The calendar is swiped between pages, which show the ones either side as they go: they are loaded too -- by requests
+        // of their own after the page on screen's, so a busy neighbor (a server caps what one request returns) can never crowd
+        // out what is on screen.
+        let neighbors: [Range<Date>]
+        if layout.showsMonth {
+            let all = pagesRange(around: month)
+            neighbors = neighborRanges(around: month)
+            loadedRange = all
+        } else {
+            neighbors = []
+            loadedRange = range
+        }
         let sources = self.sources.filter { bar.shouldFetch($0) }
         // A hidden server isn't fetched, but what it already sent stays (so its count in the Countabilibar doesn't vanish
         // and turning it back on is instant); only what is being refetched is dropped.
-        for source in sources { loaded[source] = nil }
+        if !keepingLoaded { for source in sources { loaded[source] = nil } }
         loaded = loaded.filter { self.sources.contains($0.key) }
+        fetching = range
+        await fetch(range: range, sources: sources) { source, result in
+            self.record(source, result, generation: gen, merging: keepingLoaded)
+        }
+        guard gen == generation else { return }
+        // (What stayed loaded from before is only what still overlaps the pages now drawn.)
+        if keepingLoaded, let window = loadedRange {
+            for (source, events) in loaded { loaded[source] = events.filter { $0.endsAt > window.lowerBound && $0.startsAt < window.upperBound } }
+        }
+        await session.reload()
+        recompute()
+        isLoading = false
+        // The pages either side, once the one on screen is in.
+        for neighbor in neighbors {
+            await fetch(range: neighbor, sources: sources) { source, result in
+                if gen == self.generation, let result { self.merge(result, into: source, covering: neighbor) }
+            }
+            guard gen == generation else { return }
+            recompute()
+        }
+    }
+
+    /// Puts what a server said about `range` into what is loaded for `source`: what was loaded that touches `range` is replaced
+    /// by it (an event edited or deleted since it was prefetched doesn't linger), the rest -- the other pages -- stays.
+    ///
+    /// A response as long as the server's cap may have been cut short (it returns the first 1000 by start time), so absence
+    /// from it proves nothing -- an overnight event another page's request brought in must not be dropped for it.
+    private func merge(_ events: [FeedEvent], into source: FeedSource, covering range: Range<Date>) {
+        let capped = events.count >= Self.serverListingLimit
+        let returned = Set(events.map(\.id))
+        // What the server returned always wins over the cached copy of the same event (an edit since it was prefetched); what it
+        // didn't return is dropped only when the answer was complete for `range`.
+        let kept = loaded[source, default: []].filter { cached in
+            if returned.contains(cached.id) { return false }
+            return capped || !(cached.endsAt > range.lowerBound && cached.startsAt < range.upperBound)
+        }
+        var seen = Set(kept.map(\.id))
+        loaded[source] = kept + events.filter { seen.insert($0.id).inserted }
+    }
+
+    /// The most occasions one `GetEvents` listing returns (`LISTING_OCCASION_LIMIT` in the backend).
+    private static let serverListingLimit = 1000
+
+    /// The pages before and after the one at `anchor`, each as a range of its own.
+    private func neighborRanges(around anchor: Date) -> [Range<Date>] {
+        [-1, 1].map { calendar.range(of: calendar.shifted(anchor, span: span, by: $0), span: span) }
+    }
+
+    /// The calendar's three pages around `anchor`, as one range.
+    private func pagesRange(around anchor: Date) -> Range<Date> {
+        let before = calendar.range(of: calendar.shifted(anchor, span: span, by: -1), span: span)
+        let after = calendar.range(of: calendar.shifted(anchor, span: span, by: 1), span: span)
+        return before.lowerBound..<after.upperBound
+    }
+
+    /// Asks each server for the events in `range`, handing each one's answer over as it arrives.
+    private func fetch(range: Range<Date>, sources: [FeedSource], onResult: (FeedSource, [FeedEvent]?) -> Void) async {
+        let search = activeSearch
+        let cutoff = endsAfter
         let session = self.session
         let filter = self.filter
         let bar = self.bar
@@ -351,19 +475,51 @@ final class EventsModel: ObservableObject {
                     return (source, try? await data.events(request))
                 }
             }
-            for await (source, result) in group {
-                await self.record(source, result, generation: gen)
-            }
+            for await (source, result) in group { onResult(source, result) }
         }
-        guard gen == generation else { return }
-        await session.reload()
-        recompute()
-        isLoading = false
     }
 
-    private func record(_ source: FeedSource, _ result: [FeedEvent]?, generation gen: Int) {
+    /// Loads the page at `anchor` (a far-away "Today") on top of what is loaded, so the calendar can slide there with its events
+    /// in place -- just that page, which is what the slide waits for; its neighbors follow on their own. The range grows to take
+    /// both in. Anything that arrives after the calendar was reloaded (another account, a new search) is dropped.
+    func preload(around anchor: Date) async {
+        guard layout.showsMonth else { return }
+        let gen = generation
+        let range = pagesRange(around: anchor)
+        let sources = self.sources.filter { bar.shouldFetch($0) }
+        let page = calendar.range(of: anchor, span: span)
+        if let current = loadedRange {
+            loadedRange = min(current.lowerBound, range.lowerBound)..<max(current.upperBound, range.upperBound)
+        }
+        await fetch(range: page, sources: sources) { source, result in
+            if gen == generation, let result { merge(result, into: source, covering: page) }
+        }
         guard gen == generation else { return }
-        if let result { loaded[source] = result } else { failedHosts.append(source.host) }
+        recompute()
+        // (The neighbors are the reload after the slide's to fetch -- `finishJump` -- so a slide cut short doesn't ask twice.)
+    }
+
+    /// The calendar is about to slide to `anchor`, `direction` (-1/1) away.
+    func beginJump(to anchor: Date, direction: Int) { jump = Jump(direction: direction, anchor: anchor) }
+
+    /// The slide to the jump's destination has finished: the calendar is there.
+    func finishJump(selecting day: Date? = nil) {
+        guard let jump else { return }
+        self.jump = nil
+        month = jump.anchor
+        selectedDay = day
+        recompute()
+        Task { await reload(keepingLoaded: true) }
+    }
+
+    func selectToday() { selectedDay = calendar.calendar.startOfDay(for: Date()) }
+
+    /// `merging`: the calendar moved a little (its pages were already loaded), so the answer is added to what is there rather than
+    /// replacing it -- the neighbor pages keep their events while the new page's come in.
+    private func record(_ source: FeedSource, _ result: [FeedEvent]?, generation gen: Int, merging: Bool = false) {
+        guard gen == generation else { return }
+        guard let result else { failedHosts.append(source.host); return }
+        if merging, let range = fetching { merge(result, into: source, covering: range) } else { loaded[source] = result }
     }
 
     /// The search field changed: the events follow 311 ms after typing stops (a cleared field acts at once).
@@ -403,7 +559,48 @@ final class EventsModel: ObservableObject {
     func shift(by months: Int) {
         month = calendar.shifted(month, span: span, by: months)
         selectedDay = nil
-        Task { await reload() }
+        Task { await reload(keepingLoaded: true) }
+    }
+
+    /// The week moves by `days` (a swipe settling on a day, or a week on): the events already loaded stay on screen.
+    func moveCalendar(byDays days: Int) {
+        guard days != 0 else { return }
+        month = calendar.calendar.date(byAdding: .day, value: days, to: month) ?? month
+        selectedDay = nil
+        recompute()
+        Task { await reload(keepingLoaded: true) }
+    }
+
+    /// The feed the export button offers: the main server's, or one user's.
+    var exportTarget: FeedExportTarget? { FeedExportTarget.of(filter: filter, mainHost: session.mainHost) }
+
+    /// What the filter button says it does (the web app's tooltip).
+    var filterLabel: String {
+        if layout.showsMonth {
+            return hidesStartedOrLong ? "Showing events that are under 24 hours" : "Hide events that are 24+ hours"
+        }
+        return hidesStartedOrLong ? "Showing only events that haven't started" : "Hide events that have already started"
+    }
+
+    /// A moment has passed: in a list layout an event may since have started, which the filter then leaves out (and with it the
+    /// filter's button and the counts). Calendars and "Events After" lists don't depend on the time.
+    func tick() {
+        guard !layout.showsMonth, endsAfter == nil, hidesStartedOrLong || canFilter else { return }
+        recompute()
+    }
+
+    /// The reader switched the filter.
+    func toggleFilter() {
+        filterChosen = true
+        hidesStartedOrLong.toggle()
+        recompute()
+    }
+
+    /// The server's choice for the filter, until the reader has made theirs.
+    func applyFilterDefault(_ hides: Bool) {
+        guard !filterChosen, hides != hidesStartedOrLong else { return }
+        hidesStartedOrLong = hides
+        recompute()
     }
 
     /// The calendar's day view for `date` (what tapping a day's number, or a week's column header, does).
@@ -469,72 +666,176 @@ final class EventsModel: ObservableObject {
             guard let range else { return true }
             return event.endsAt > range.lowerBound && event.startsAt < range.upperBound
         }
+        // The filter has no meaning against an "Events After" date.
+        let now = Date()
+        let inCalendar = layout.showsMonth
+        let filterable = endsAfter == nil
+        canFilter = filterable && all.contains { $0.isHiddenByFilter(calendar: inCalendar, now: now) }
+        let kept = filterable && hidesStartedOrLong ? all.filter { !$0.isHiddenByFilter(calendar: inCalendar, now: now) } : all
         bar.register(all, sources: sources)
-        events = bar.filtered(all)
-        chips = bar.counts(for: all, sources: sources)
+        events = bar.filtered(kept)
+        // The counts are of what the page shows: with the pages either side loaded too, just the one on screen.
+        if layout.showsMonth {
+            let page = calendar.range(of: month, span: span)
+            chips = bar.counts(for: kept.filter { $0.endsAt > page.lowerBound && $0.startsAt < page.upperBound }, sources: sources)
+        } else {
+            chips = bar.counts(for: kept, sources: sources)
+        }
     }
 }
 
-/// People, a page at a time, from one Rellm server (the reader picks which when there are several).
+/// People from every Rellm server in use, mixed into one list (a page at a time from each), searchable. The Countabilibar above
+/// it counts them per server; unchecking a server hides its people.
 @MainActor
 final class UsersModel: ObservableObject {
+    /// What is shown: the servers' people interleaved (the first of each, the second of each, ...), minus hidden servers'.
     @Published private(set) var users: [FeedUser] = []
+    @Published private(set) var chips: [Countabilibar.SourceCount] = []
+    @Published private(set) var bar = Countabilibar()
     @Published private(set) var isLoading = false
-    @Published private(set) var failed = false
+    /// Servers that didn't answer the last request.
+    @Published private(set) var failedHosts: [String] = []
     @Published private(set) var hasMore = false
     @Published var search = ""
-    @Published var host: String
-    @Published var listing: Rellm_UserListingType = .everyone
+
+    /// Everything one server has sent so far for the current search.
+    private struct Feed {
+        var users: [FeedUser] = []
+        var page = 0
+        var hasMore = true
+        var failed = false
+        /// A request for the next page is out (so nothing asks again).
+        var loading = false
+        /// Who the reader was on that server when it was asked: what people are visible, and whom they are followed by, depends on it.
+        var viewer: String
+        /// Which request is out: an answer to an earlier one (the server was switched off and on meanwhile) isn't this feed's.
+        var ticket = 0
+    }
+    private var lastTicket = 0
+
+    /// The most a server sends in one `GetUsers` page. A full page means there may be more even though the server doesn't say so
+    /// (`has_next_page` is not set for the all-users and text-search listings).
+    private static let serverPageSize = 1000
 
     private let session: NativeSession
-    private var page = 0
+    private var feeds: [FeedSource: Feed] = [:]
     private var generation = 0
     /// What the loaded pages were asked with. Later pages must use the same, even if the field has changed since.
     private var activeSearch = ""
-    private var activeListing: Rellm_UserListingType = .everyone
-    private var activeHost: String
     /// What the loaded list was searched for (so a view knows whether the field has moved on).
     var loadedSearch: String { activeSearch }
+    var failed: Bool { !failedHosts.isEmpty && users.isEmpty && !isLoading }
 
-    init(session: NativeSession) {
-        self.session = session
-        self.host = session.mainHost
-        self.activeHost = session.mainHost
-    }
+    init(session: NativeSession) { self.session = session }
+
+    /// The servers whose people show: the app's own and the others the reader hasn't switched off.
+    var sources: [FeedSource] { session.activeRellmServers.map { FeedSource(kind: .rellm, host: $0) } }
+
+    /// Which account the reader is on `source` -- or none: what a feed was loaded as.
+    private func viewer(on source: FeedSource) -> String { session.book.activeRellmAccount(on: source.host)?.id ?? Self.anonymous }
+    private nonisolated static let anonymous = "anonymous"
+
+    /// The servers in play and who the reader is on each: when it changes, what was loaded for it no longer fits.
+    var context: [String] { sources.map { "\($0.host)=\(viewer(on: $0))" } }
 
     func reload() async {
         generation += 1
         activeSearch = search
-        activeListing = listing
-        activeHost = host
-        page = 0
-        users = []
-        hasMore = false
-        await loadPage()
+        feeds = [:]
+        failedHosts = []
+        recompute()
+        await load(sources.filter { bar.shouldFetch($0) })
+    }
+
+    /// A server was switched off or on, or the reader signed in or out on one: drop what no longer fits, fetch what is new.
+    func contextChanged() async {
+        let current = Set(sources)
+        feeds = feeds.filter { current.contains($0.key) && $0.value.viewer == viewer(on: $0.key) }
+        recompute()
+        await load(sources.filter { bar.shouldFetch($0) && feeds[$0] == nil })
     }
 
     func loadMoreIfNeeded(after user: FeedUser) async {
-        guard hasMore, !isLoading, users.suffix(5).contains(where: { $0.id == user.id }) else { return }
-        await loadPage()
+        // (Not gated on `isLoading`: another server's page being in flight must not swallow this one's turn; `load` skips only the
+        // servers that already have a request out.)
+        guard hasMore, users.suffix(5).contains(where: { $0.listID == user.listID }) else { return }
+        await load(sources.filter { bar.shouldFetch($0) && (feeds[$0]?.hasMore ?? false) })
     }
 
-    private func loadPage() async {
-        guard let data = session.dataSource(host: activeHost) else { return }
+    func toggle(source: FeedSource) async {
+        bar.toggle(source)
+        recompute()
+        // A server unchecked from the start has nothing yet: checking it fetches its first page.
+        await load(sources.filter { bar.shouldFetch($0) && feeds[$0] == nil })
+    }
+
+    func showAll() async {
+        bar.showAll()
+        recompute()
+        await load(sources.filter { feeds[$0] == nil })
+    }
+
+    /// Asks each of `wanted` (the ones not already being asked) for its next page, at once, and takes in what comes back.
+    private func load(_ wanted: [FeedSource]) async {
         let gen = generation
-        isLoading = true
-        failed = false
-        defer { if gen == generation { isLoading = false } }
-        do {
-            let result = try await data.users(listing: activeListing, search: activeSearch, page: page)
-            guard gen == generation else { return }
-            let known = Set(users.map(\.id))
-            users += result.users.filter { !known.contains($0.id) }
-            hasMore = result.hasMore
-            page += 1
-        } catch {
-            guard gen == generation else { return }
-            failed = true
+        let search = activeSearch
+        let session = self.session
+        // Each is reserved before any waiting, so a second ask for the same server (a chip toggled meanwhile) is a no-op.
+        var asked: [(source: FeedSource, page: Int, viewer: String, ticket: Int)] = []
+        for source in wanted where feeds[source]?.loading != true {
+            var feed = feeds[source] ?? Feed(viewer: viewer(on: source))
+            lastTicket += 1
+            feed.loading = true
+            feed.ticket = lastTicket
+            feeds[source] = feed
+            asked.append((source, feed.page, feed.viewer, feed.ticket))
         }
+        guard !asked.isEmpty else { return }
+        recompute()
+        await withTaskGroup(of: (FeedSource, Int, Int, RellmDataSource.UsersResult?).self) { group in
+            for (source, page, viewer, ticket) in asked {
+                group.addTask {
+                    // As the account the feed was reserved for (never whichever is active when the request goes out: if that
+                    // session has ended the request fails rather than being answered as a guest).
+                    let guest = viewer == Self.anonymous
+                    guard let data = await session.dataSource(host: source.host, account: guest ? nil : viewer, anonymous: guest) else { return (source, page, ticket, nil) }
+                    return (source, page, ticket, try? await data.users(search: search, page: page))
+                }
+            }
+            for await (source, page, ticket, result) in group {
+                // An answer to a different question (another search, a server since switched off and on, someone else signed in)
+                // is dropped.
+                guard gen == generation, var feed = feeds[source], feed.ticket == ticket, feed.viewer == viewer(on: source) else { continue }
+                feed.loading = false
+                if let result {
+                    let known = Set(feed.users.map(\.id))
+                    feed.users += result.users.filter { !known.contains($0.id) }
+                    feed.hasMore = result.hasMore || result.users.count >= Self.serverPageSize
+                    feed.page = page + 1
+                    feed.failed = false
+                } else {
+                    feed.failed = true
+                }
+                feeds[source] = feed
+                recompute()
+            }
+        }
+        guard gen == generation else { return }
         await session.reload()
+    }
+
+    private func recompute() {
+        let order = sources
+        let loaded = order.map { feeds[$0]?.users ?? [] }
+        // Round-robin, so no server's people all come first.
+        var mixed: [FeedUser] = []
+        for rank in 0..<(loaded.map(\.count).max() ?? 0) {
+            for list in loaded where rank < list.count { mixed.append(list[rank]) }
+        }
+        users = bar.filtered(mixed)
+        chips = bar.sourceCounts(for: mixed, sources: order)
+        failedHosts = order.filter { feeds[$0]?.failed == true }.map(\.host)
+        hasMore = order.contains { bar.shouldFetch($0) && (feeds[$0]?.hasMore ?? false) }
+        isLoading = order.contains { feeds[$0]?.loading == true }
     }
 }

@@ -10,6 +10,7 @@ protocol Countable {
 
 extension FeedPost: Countable {}
 extension FeedEvent: Countable { var boostedBy: FeedAuthor? { nil } }
+extension FeedUser: Countable { var boostedBy: FeedAuthor? { nil } }
 
 /// The model behind the Countabilibar: a row of per-source chips ("rellm.org 12", "mastodon.social 7") with
 /// checkboxes, and per-author counts inside each. Unchecking a source or an author hides their posts, and for a Rellm
@@ -78,15 +79,16 @@ struct Countabilibar: Equatable, Sendable {
 
     // MARK: Counting
 
-    /// Counts what the page shows. `sources` is every source in play, in the page's own order: one with no posts yet
-    /// still gets a chip (with 0), so the reader sees it is there.
+    /// Counts what the page shows. `sources` is every source in play, in the page's own order; one with no posts has no
+    /// chip (see `counts`).
     mutating func register<Item: Countable>(_ posts: [Item], sources: [FeedSource]) {
         knownSources = sources
         for post in posts { knownAuthors[post.source, default: [:]][post.author.id] = post.author }
     }
 
     /// The chips, most posts first (ties by name), with each source's authors under it in the same order. A hidden
-    /// source or author keeps its place with its count of *loaded* posts, so re-checking brings them back.
+    /// source or author keeps its place with its count of *loaded* posts, so re-checking brings them back. Sources with
+    /// a count of 0 are left out.
     func counts<Item: Countable>(for posts: [Item], sources: [FeedSource]) -> [SourceCount] {
         var perSource: [FeedSource: [String: (author: FeedAuthor, count: Int)]] = [:]
         for post in posts {
@@ -109,10 +111,28 @@ struct Countabilibar: Equatable, Sendable {
                 .sorted { $0.count != $1.count ? $0.count > $1.count : $0.author.name.localizedCaseInsensitiveCompare($1.author.name) == .orderedAscending }
             return SourceCount(source: source, count: list.reduce(0) { $0 + $1.count }, isHidden: isHidden(source), authors: list)
         }
-        return chips.sorted {
+        // A source with nothing to show has no chip -- unless it is unchecked (or has an unchecked author), which is what
+        // the chip is there to undo.
+        return chips.filter { $0.count > 0 || $0.isHidden || $0.hiddenAuthorCount > 0 }.sorted {
             if $0.count != $1.count { return $0.count > $1.count }
             return $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
         }
+    }
+
+    /// Per-source counts only (no authors registered or summarized): for lists where each item *is* its author (People). A hidden
+    /// source keeps its chip (to be re-checked) even with a count of 0; one with nothing to show and not hidden has none.
+    func sourceCounts<Item: Countable>(for items: [Item], sources: [FeedSource]) -> [SourceCount] {
+        var perSource: [FeedSource: Int] = [:]
+        for item in items { perSource[item.source, default: 0] += 1 }
+        var seen = Set<FeedSource>()
+        let all = (sources + perSource.keys.sorted { $0.id < $1.id }).filter { seen.insert($0).inserted }
+        return all
+            .map { SourceCount(source: $0, count: perSource[$0] ?? 0, isHidden: isHidden($0), authors: []) }
+            .filter { $0.count > 0 || $0.isHidden }
+            .sorted {
+                if $0.count != $1.count { return $0.count > $1.count }
+                return $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
+            }
     }
 
     /// Posts the page should show (hidden ones removed).

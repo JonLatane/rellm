@@ -61,6 +61,14 @@ private struct MainTabs: View {
     @State private var selection = "home"
     /// Tabs that have been shown: their pages exist (and keep their state) from then on.
     @State private var visited: Set<String> = ["home"]
+    /// Tabs with a page pushed over their first one (a post, a profile): swiping sideways there is the back gesture's, not the tabs'.
+    @State private var pushedTabs: Set<String> = []
+    /// The Messages / Starred popover is built and kept (glass and all) while closed, so it opens at once; `panelKind` is the
+    /// one it shows (the last opened), and `panelContent` the one whose page is built inside it -- only from just after it
+    /// opens until just after it closes, so the pages don't sit in memory (nor load) while closed.
+    @State private var panelKind: TopPanelKind = .messages
+    @State private var panelContent: TopPanelKind?
+    @State private var panelContentTask: Task<Void, Never>?
 
     var body: some View {
         // The container respects the safe area, so *it* knows the home indicator's and the status bar's heights; what is drawn
@@ -94,6 +102,8 @@ private struct MainTabs: View {
         .onChange(of: model.tabItems.map(\.id)) { _, ids in
             // The server changed its navigation and the selected tab is gone.
             if !ids.contains(selection) { selection = "home" }
+            // A tab that is gone takes its pushed page with it: if it comes back, its page is a fresh root.
+            pushedTabs.formIntersection(ids)
         }
         .onChange(of: selection) { _, new in
             visited.insert(new)
@@ -107,9 +117,30 @@ private struct MainTabs: View {
         }
         .onChange(of: session.panel) { _, panel in
             if panel != nil { withAnimation(.smooth) { session.accountsOpen = false } }
+            syncPanelContent(open: panel)
         }
         .sheet(item: $session.composer) { request in
             ComposerView(request: request)
+        }
+    }
+
+    /// Builds the popover's page just after it starts to open (so the card's animation has the first frames to itself) and
+    /// drops it a while after it has closed (so it fades out with its page in it).
+    private func syncPanelContent(open panel: TopPanelKind?) {
+        panelContentTask?.cancel()
+        if let panel {
+            panelKind = panel
+            panelContentTask = Task {
+                if panelContent == nil { try? await Task.sleep(for: .milliseconds(90)) }
+                guard !Task.isCancelled else { return }
+                withAnimation(Motion.smooth) { panelContent = panel }
+            }
+        } else {
+            panelContentTask = Task {
+                try? await Task.sleep(for: .milliseconds(600))
+                guard !Task.isCancelled else { return }
+                panelContent = nil
+            }
         }
     }
 
@@ -152,43 +183,56 @@ private struct MainTabs: View {
                 }
                 ZStack(alignment: wide ? .bottomLeading : .bottom) {
                     pages(size: pageSize, barInset: inset)
-                    if session.accountsOpen {
-                        Color.black.opacity(0.25)
-                            .ignoresSafeArea()
-                            .onTapGesture { withAnimation(.smooth) { session.accountsOpen = false } }
-                            .transition(.opacity)
-                            .accessibilityHidden(true)
-                        // A card above the Accounts button, never the full screen: bottom right over the bar, or (wide)
-                        // bottom left beside the sidebar's Accounts button. The panel itself handles swiping it away.
-                        HStack {
-                            if !wide { Spacer(minLength: 0) }
-                            AccountsPanel(maxHeight: max(0, proxy.size.height - (wide ? safeBottom + 8 : NavBarMetrics.top(safeBottom: safeBottom)) - safeTop - 80)) {
-                                withAnimation(.smooth) { session.accountsOpen = false }
-                            }
-                            if wide { Spacer(minLength: 0) }
+                    // (Always built, and shown by fading and scaling, so opening it is just that animation.)
+                    let accountsOpen = session.accountsOpen
+                    Color.black.opacity(accountsOpen ? 0.25 : 0)
+                        .ignoresSafeArea()
+                        .onTapGesture { withAnimation(.smooth) { session.accountsOpen = false } }
+                        .allowsHitTesting(accountsOpen)
+                        .accessibilityHidden(true)
+                    // A card above the Accounts button, never the full screen: bottom right over the bar, or (wide)
+                    // bottom left beside the sidebar's Accounts button. The panel itself handles swiping it away.
+                    HStack {
+                        if !wide { Spacer(minLength: 0) }
+                        AccountsPanel(
+                            maxHeight: max(0, proxy.size.height - (keyboard.height > 0 ? keyboard.height + 8 : (wide ? safeBottom + 8 : NavBarMetrics.top(safeBottom: safeBottom))) - safeTop - 80),
+                            isOpen: accountsOpen
+                        ) {
+                            withAnimation(.smooth) { session.accountsOpen = false }
                         }
-                        .padding(.horizontal, wide ? 8 : NavBarMetrics.horizontalPadding)
-                        .padding(.bottom, lift)
-                        .frame(maxHeight: .infinity, alignment: .bottom)
-                        .transition(.scale(scale: 0.85, anchor: wide ? .bottomLeading : .bottomTrailing).combined(with: .opacity))
+                        if wide { Spacer(minLength: 0) }
                     }
+                    .padding(.horizontal, wide ? 8 : NavBarMetrics.horizontalPadding)
+                    // (The keyboard covers the bar; the card -- its fields and buttons are pinned at the bottom -- rides above it.)
+                    .padding(.bottom, keyboard.height > 0 ? keyboard.height + 8 : lift)
+                    .animation(.smooth(duration: 0.25), value: keyboard.height)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                    .scaleEffect(accountsOpen ? 1 : 0.85, anchor: wide ? .bottomLeading : .bottomTrailing)
+                    .opacity(accountsOpen ? 1 : 0)
+                    .allowsHitTesting(accountsOpen)
+                    .accessibilityHidden(!accountsOpen)
                     // The Messages / Starred popover: drops from the top bar like the Create menu does, over the app, on glass.
                     // Touching anywhere outside it closes it (so it has no close button of its own).
-                    if let panel = session.panel {
-                        Color.black.opacity(0.25)
+                    // (The card is always built -- glass, shadow and all -- and shown by fading and scaling, so it opens at once; only
+                    // its page is built after it has begun to open, and dropped a moment after it closes: `panelContent`.)
+                    Group {
+                        let panelOpen = session.panel != nil
+                        let panel = panelKind
+                        Color.black.opacity(panelOpen ? 0.25 : 0)
                             .ignoresSafeArea()
                             .onTapGesture { withAnimation(Motion.smooth) { session.panel = nil } }
-                            .transition(.opacity)
+                            .allowsHitTesting(panelOpen)
                             .accessibilityHidden(true)
                         // Just below the top bar (the status bar's room, then its row).
                         let top = safeTop + TopBarMetrics.height + 2
-                        let bottom = (wide ? safeBottom + 12 : NavBarMetrics.top(safeBottom: safeBottom) + 12) + (playback.current != nil ? 64 : 0)
+                        // Room is left below it and to its left (`PanelMargins`) -- touching there closes it.
+                        let bottom = (wide ? safeBottom + 12 : NavBarMetrics.top(safeBottom: safeBottom) + 12) + (playback.current != nil ? 64 : 0) + PanelMargins.bottom
                         // Never taller than the room above the keyboard: its reply box (which doesn't make room itself, see
                         // `clearsKeyboard`) would otherwise sit behind it in a short window. Without a keyboard the card keeps a
                         // usable minimum.
                         let room = proxy.size.height - top - bottom - keyboard.height
                         TopPanelCard(
-                            kind: panel, maxHeight: keyboard.height > 0 ? max(100, room) : max(220, room),
+                            kind: panel, content: panelContent, maxHeight: keyboard.height > 0 ? max(100, room) : max(220, room),
                             close: { withAnimation(Motion.smooth) { session.panel = nil } },
                             maximize: {
                                 session.pendingRoute = panel == .messages ? .messages : .starred
@@ -218,10 +262,14 @@ private struct MainTabs: View {
                             }
                         )
                         .padding(.top, top)
-                        .padding(.horizontal, 12)
+                        .padding(.leading, PanelMargins.leading)
+                        .padding(.trailing, 12)
                         // Beside the buttons, which are at the right: the card hangs from them.
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                        .transition(.scale(scale: 0.88, anchor: panel == .messages ? UnitPoint(x: 0.74, y: 0) : UnitPoint(x: 0.88, y: 0)).combined(with: .opacity))
+                        .scaleEffect(panelOpen ? 1 : 0.88, anchor: panel == .messages ? UnitPoint(x: 0.74, y: 0) : UnitPoint(x: 0.88, y: 0))
+                        .opacity(panelOpen ? 1 : 0)
+                        .allowsHitTesting(panelOpen)
+                        .accessibilityHidden(!panelOpen)
                     }
                     // Under the Accounts card it would sit on the card's last rows; it comes back when the card closes.
                     if playback.current != nil && !session.accountsOpen {
@@ -282,8 +330,10 @@ private struct MainTabs: View {
             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                 Group {
                     if visited.contains(item.id) || item.id == selection {
-                        TabPage(item: item, barInset: barInset, playerShown: playback.current != nil)
-                            .environment(\.tabIsSelected, item.id == selection)
+                        TabPage(item: item, barInset: barInset, playerShown: playback.current != nil, onPushedChange: { pushed in
+                            if pushed { pushedTabs.insert(item.id) } else { pushedTabs.remove(item.id) }
+                        })
+                        .environment(\.tabIsSelected, item.id == selection)
                     } else {
                         Color.clear
                     }
@@ -297,7 +347,46 @@ private struct MainTabs: View {
         .frame(width: size.width, height: size.height)
         .clipped()
         .animation(reduceMotion ? nil : Animation.smooth(duration: 0.35), value: selection)
+        // A sideways swipe moves to the next / previous tab. (Alongside the pages' own gestures: those that scroll or drag
+        // sideways say so with `blocksTabSwipe()`.)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 30, coordinateSpace: .global).onEnded { drag in
+                // (Blocked only if this very drag -- the same starting point -- began on something that drags sideways itself:
+                // a drag of that kind that was cancelled leaves nothing behind that could block this one.)
+                let blocked = TabSwipeGuard.blockedStart == drag.startLocation
+                TabSwipeGuard.blockedStart = nil
+                guard !blocked, session.panel == nil, !session.accountsOpen, session.eventPreview == nil,
+                    !pushedTabs.contains(selection)
+                else { return }
+                let across = drag.translation.width
+                let down = drag.translation.height
+                // Clearly sideways and decisive; and not from the very edge, where the back gesture starts.
+                guard abs(across) > 60, abs(across) > abs(down) * 2.5, drag.startLocation.x > 24 else { return }
+                let target = selected + (across < 0 ? 1 : -1)
+                guard items.indices.contains(target) else { return }
+                withAnimation(.smooth) { selection = items[target].id }
+            })
     }
+}
+
+/// Set by whatever is being dragged sideways inside a page (a horizontal scroller, a segmented control), so the same drag
+/// doesn't also move to another tab.
+@MainActor
+enum TabSwipeGuard { static var blockedStart: CGPoint? }
+
+extension View {
+    /// For content that scrolls or drags sideways: a drag that starts on it is not a tab swipe.
+    func blocksTabSwipe() -> some View {
+        simultaneousGesture(
+            DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                .onChanged { drag in TabSwipeGuard.blockedStart = drag.startLocation })
+    }
+}
+
+/// The room the Messages / Starred popover leaves free below and to the left of it, so there is somewhere to touch to close it.
+private enum PanelMargins {
+    static let leading: CGFloat = 44
+    static let bottom: CGFloat = 56
 }
 
 /// Where a mention, a tapped name, post or event leads: pushed onto the tab's own stack.
@@ -322,6 +411,8 @@ private struct TabPage: View {
     let barInset: CGFloat
     /// The mini player sits over the bar, so the page's content ends a little higher.
     var playerShown = false
+    /// Whether a page is pushed over the tab's first one (told whenever that changes).
+    var onPushedChange: (Bool) -> Void = { _ in }
 
     var body: some View {
         NavigationStack(path: $router.path) {
@@ -342,6 +433,7 @@ private struct TabPage: View {
         .toolbarColorScheme(theme.theme.primary.isDark ? .dark : .light, for: .navigationBar)
         .environment(\.barInset, barInset + (playerShown ? 64 : 0))
         .environment(\.openRoute, { router.path.append($0) })
+        .onChange(of: router.path.isEmpty) { _, empty in onPushedChange(!empty) }
         // What a popover's "maximize" (or a tap inside one) asked for: the selected tab shows it.
         .onChange(of: session.pendingRoute) { _, route in
             guard let route, tabIsSelected else { return }

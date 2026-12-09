@@ -55,12 +55,28 @@ final class MediaModel: ObservableObject {
     }
 
     func loadIfNeeded() async {
-        if !hasLoaded && !isLoading { await reload() }
+        // A load still winding down (its view went away and came back) is waited for, then the first load is retried if it was
+        // interrupted -- otherwise the returning view would see "loading" with nothing running.
+        while isLoading && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(60)) }
+        if !hasLoaded && !isLoading && !Task.isCancelled { await reload() }
     }
 
     func loadMoreIfNeeded(after item: MediaItem) async {
         guard hasMore, !isLoading, items.suffix(6).contains(where: { $0.id == item.id }) else { return }
         await loadPages()
+    }
+
+    /// For a photo gallery that wants more: loads pages until one brings more images (a mixed list's next page may hold none) or
+    /// there are no more, or one fails.
+    func loadMoreImages() async {
+        // A page already on its way is waited for (not dropped): it may bring nothing the gallery can use, and the demand stays.
+        while isLoading && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(120)) }
+        guard hasMore, !Task.isCancelled else { return }
+        let before = items.filter { $0.kind == .image }.count
+        while hasMore && !Task.isCancelled {
+            await loadPages()
+            if items.filter({ $0.kind == .image }).count > before || !failedHosts.isEmpty { break }
+        }
     }
 
     private func loadPages() async {
@@ -76,22 +92,36 @@ final class MediaModel: ObservableObject {
         let pages = pending.map { ($0, state.page(for: $0)) }
         let session = self.session
         let accountId = owner?.accountId
-        await withTaskGroup(of: (FeedSource, RellmDataSource.MediaPage?).self) { group in
+        // A request cancelled because the caller went away (the gallery closed or asked again) is not a server failure: its source
+        // keeps its page cursor and failure state, so the next load simply retries it.
+        var interrupted = false
+        await withTaskGroup(of: (FeedSource, RellmDataSource.MediaPage?, Bool).self) { group in
             for (source, page) in pages {
                 group.addTask {
                     var next = request
                     next.page = page
-                    guard let data = await session.dataSource(host: source.host, account: accountId) else { return (source, nil) }
-                    return (source, try? await data.media(next))
+                    guard let data = await session.dataSource(host: source.host, account: accountId) else { return (source, nil, false) }
+                    do {
+                        return (source, try await data.media(next), false)
+                    } catch {
+                        let cancelled = Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled
+                        return (source, nil, cancelled)
+                    }
                 }
             }
-            for await (source, result) in group {
+            for await (source, result, cancelled) in group {
                 guard gen == generation else { continue }
+                if cancelled { interrupted = true; continue }
                 if let result { state.record(result.items, hasMore: result.hasMore, for: source) } else { state.fail(source) }
             }
         }
         guard gen == generation else { return }
         isLoading = false
+        if interrupted {
+            // Keep what did arrive; the interrupted sources stay pending for the next call.
+            publish()
+            return
+        }
         hasLoaded = true
         publish()
         await session.reload()

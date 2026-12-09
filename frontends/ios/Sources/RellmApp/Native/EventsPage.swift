@@ -21,7 +21,10 @@ struct EventsContent: View {
                 if showsSearch && !strip {
                     PageSearchField(text: Binding(get: { model.searchText }, set: { model.setSearch($0) }), prompt: "Search events")
                 }
-                layoutPicker
+                HStack(spacing: 10) {
+                    layoutPicker
+                    EventToolbarButtons(model: model)
+                }
                 CutoffRow(title: "Events After", date: model.endsAfter) { model.setEndsAfter($0) }
                 if showsBar {
                     CountabilibarView(
@@ -40,6 +43,13 @@ struct EventsContent: View {
         }
         .padding(.horizontal, strip ? 0 : 12)
         .task { await model.loadIfNeeded() }
+        // A list that is open as an event starts shouldn't keep it (the filter leaves started events out).
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                model.tick()
+            }
+        }
     }
 
     /// The layout switch. Also used on its own by the Home strip's header.
@@ -96,6 +106,7 @@ struct EventsContent: View {
                 }
                 .scrollTargetLayout()
             }
+            .blocksTabSwipe()
             .scrollTargetBehavior(.viewAligned)
             // The row runs to the screen's edges; its first tile lines up with the content.
             .padding(.horizontal, strip ? -4 : -12)
@@ -118,6 +129,7 @@ struct EventLayoutPicker: View {
             ForEach(EventLayout.allowed(embedded: model.embedded)) { Text($0.rawValue).tag($0) }
         }
         .pickerStyle(.segmented)
+        .blocksTabSwipe()
     }
 }
 
@@ -173,6 +185,10 @@ struct EventTile: View {
             .contentShape(RoundedRectangle(cornerRadius: 14))
         }
         .buttonStyle(.plain)
+        // (Beside the tile's button, not in it: a button can't sit inside another.)
+        .overlay(alignment: .bottomTrailing) {
+            if let export = EventExportButton(event: event, compact: true) { export.padding(6) }
+        }
         .accessibilityElement(children: .combine)
         .accessibilityHint(event.permalink == nil ? "" : "Opens the event")
     }
@@ -208,11 +224,15 @@ struct EventCard: View {
                     Text("\(event.goingCount) going · \(event.interestedCount) interested").font(.caption).foregroundStyle(.secondary)
                 }
             }
-            if event.source.kind == .rellm {
-                Button("Open event") { openRoute(.event(host: event.source.host, id: event.eventId)) }
-                    .font(.subheadline.weight(.semibold))
-            } else if let link = event.permalink {
-                Link("Open event", destination: link).font(.subheadline.weight(.semibold))
+            HStack {
+                if event.source.kind == .rellm {
+                    Button("Open event") { openRoute(.event(host: event.source.host, id: event.eventId)) }
+                        .font(.subheadline.weight(.semibold))
+                } else if let link = event.permalink {
+                    Link("Open event", destination: link).font(.subheadline.weight(.semibold))
+                }
+                Spacer(minLength: 0)
+                if let export = EventExportButton(event: event) { export }
             }
         }
         .padding(14)
@@ -232,7 +252,7 @@ struct EventsPage: View {
     @Environment(\.barInset) private var barInset
 
     var body: some View {
-        let model = holder.model(session: session, span: app.branding.calendarSpan)
+        let model = holder.model(session: session, span: app.branding.calendarSpan, hidesStarted: app.branding.hidesStartedOrLongEventsByDefault)
         ScrollView {
             EventsContent(model: model).padding(.top, 8)
         }
@@ -246,14 +266,16 @@ struct EventsPage: View {
         .onChange(of: app.branding.calendarSpan) { _, span in
             if let span { model.applyServerDefaults(layout: model.layout, span: span) }
         }
+        // ... and whether it starts out leaving started/long events off the list.
+        .onChange(of: app.branding.hidesStartedOrLongEventsByDefault) { _, hides in model.applyFilterDefault(hides) }
     }
 
     @MainActor
     final class Holder: ObservableObject {
         private var created: EventsModel?
-        func model(session: NativeSession, span: CalendarSpan?) -> EventsModel {
+        func model(session: NativeSession, span: CalendarSpan?, hidesStarted: Bool) -> EventsModel {
             if let created { return created }
-            let model = EventsModel(session: session, span: span)
+            let model = EventsModel(session: session, span: span, hidesStartedOrLong: hidesStarted)
             created = model
             return model
         }

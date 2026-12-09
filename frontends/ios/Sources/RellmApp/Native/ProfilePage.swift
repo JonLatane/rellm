@@ -98,25 +98,35 @@ enum FeedSection: String, CaseIterable, Identifiable {
 struct ProfileLoaded: View {
     let summary: ProfileSummary
     @EnvironmentObject private var session: NativeSession
+    @EnvironmentObject private var app: AppModel
     @StateObject private var holder = Holder()
     @State private var section: FeedSection = .posts
     @Environment(\.appTheme) private var theme
 
     var body: some View {
-        let models = holder.models(session: session, summary: summary)
+        let models = holder.models(session: session, summary: summary, hidesStarted: app.branding.hidesStartedOrLongEventsByDefault)
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 header
                 if summary.isRellm { RellmProfileSection(summary: summary) }
                 if summary.isRellm {
-                    Picker("Show", selection: $section) { ForEach(FeedSection.allCases) { Text($0.rawValue).tag($0) } }
-                        .pickerStyle(.segmented)
-                        .padding(.horizontal, 12)
+                    HStack(spacing: 10) {
+                        Picker("Show", selection: $section) { ForEach(FeedSection.allCases) { Text($0.rawValue).tag($0) } }
+                            .pickerStyle(.segmented)
+                            .blocksTabSwipe()
+                        // The person's own feeds, as the web profile's export buttons.
+                        if section == .posts, let target = models.posts.exportTarget { PostsExportButton(target: target) }
+                    }
+                    .padding(.horizontal, 12)
                 }
                 switch section {
                 case .posts: PostsFeedContent(model: models.posts, showControls: false)
                 case .events:
-                    EventLayoutPicker(model: models.events).padding(.horizontal, 12)
+                    HStack(spacing: 10) {
+                        EventLayoutPicker(model: models.events)
+                        EventToolbarButtons(model: models.events)
+                    }
+                    .padding(.horizontal, 12)
                     EventsContent(model: models.events, showControls: false, strip: true).padding(.horizontal, 12)
                 }
             }
@@ -126,6 +136,7 @@ struct ProfileLoaded: View {
         .refreshable {
             if section == .posts { await models.posts.refresh() } else { await models.events.reload() }
         }
+        .onChange(of: app.branding.hidesStartedOrLongEventsByDefault) { _, hides in models.events.applyFilterDefault(hides) }
     }
 
     private var header: some View {
@@ -153,11 +164,11 @@ struct ProfileLoaded: View {
     final class Holder: ObservableObject {
         struct Models { let posts: PostsModel; let events: EventsModel }
         private var created: Models?
-        func models(session: NativeSession, summary: ProfileSummary) -> Models {
+        func models(session: NativeSession, summary: ProfileSummary, hidesStarted: Bool) -> Models {
             if let created { return created }
             let made = Models(
                 posts: PostsModel(session: session, filter: summary.filter),
-                events: EventsModel(session: session, filter: summary.filter, embedded: true))
+                events: EventsModel(session: session, filter: summary.filter, embedded: true, hidesStartedOrLong: hidesStarted))
             created = made
             return made
         }

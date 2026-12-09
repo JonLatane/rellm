@@ -277,9 +277,11 @@ final class NativeSession: ObservableObject {
 
     /// `account`: act as that account only (My Media, its own storage and subscriptions); otherwise as the server's
     /// active one, or anonymously.
-    func dataSource(host: String?, account: String? = nil) -> RellmDataSource? {
+    func dataSource(host: String?, account: String? = nil, anonymous: Bool = false) -> RellmDataSource? {
         guard let endpoint = host.flatMap({ ServerEndpoint($0) }) ?? Optional(self.endpoint) else { return nil }
-        return RellmDataSource(endpoint: endpoint, rpc: rpc, accounts: accounts, accountId: account)
+        var data = RellmDataSource(endpoint: endpoint, rpc: rpc, accounts: accounts, accountId: account)
+        data.anonymous = anonymous
+        return data
     }
 
     // MARK: Acting as the reader
