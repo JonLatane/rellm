@@ -33,12 +33,15 @@ struct SectionHeader<Trailing: View>: View {
     let title: String
     var maximizes: PredefinedPage?
     var collapsed: Binding<Bool>?
+    /// A control at the very left, before the title (the Events filter).
+    var leading: AnyView?
     @ViewBuilder var trailing: () -> Trailing
     @Environment(\.tabNavigator) private var navigator
     @Environment(\.appTheme) private var theme
 
     var body: some View {
         HStack(spacing: 10) {
+            if let leading { leading }
             if let collapsed {
                 Button {
                     withAnimation(.smooth) { collapsed.wrappedValue.toggle() }
@@ -81,6 +84,6 @@ struct SectionHeader<Trailing: View>: View {
 
 extension SectionHeader where Trailing == EmptyView {
     init(title: String, maximizes: PredefinedPage? = nil, collapsed: Binding<Bool>? = nil) {
-        self.init(title: title, maximizes: maximizes, collapsed: collapsed) { EmptyView() }
+        self.init(title: title, maximizes: maximizes, collapsed: collapsed, leading: nil) { EmptyView() }
     }
 }

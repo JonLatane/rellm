@@ -31,7 +31,7 @@ struct HomePage: View {
                 }
                 if config.showsEventsStrip {
                     VStack(alignment: .leading, spacing: 8) {
-                        SectionHeader(title: "Events", maximizes: .events) {
+                        SectionHeader(title: "Events", maximizes: .events, leading: AnyView(EventFilterToolbarButton(model: models.strip))) {
                             EventToolbarButtons(model: models.strip)
                             EventLayoutPicker(model: models.strip).frame(width: 150)
                         }

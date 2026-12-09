@@ -215,13 +215,14 @@ struct EventExportButton: View {
     }
 }
 
-/// The Events listing's filter ("▽" on the web: hide events that have already started, or in the calendar the long ones) and
-/// its export button. The filter button grows in when there is something for it to hide, and out again when there isn't.
-struct EventToolbarButtons: View {
+/// The Events listing's filter ("▽" on the web: hide events that have already started, or in the calendar the long ones). It
+/// sits at the left of the Events header / controls row, and grows in when there is something for it to hide, and out again
+/// when there isn't.
+struct EventFilterToolbarButton: View {
     @ObservedObject var model: EventsModel
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 0) {
             if model.canFilter && model.endsAfter == nil {
                 FilterIconButton(
                     symbol: model.hidesStartedOrLong ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle",
@@ -232,8 +233,18 @@ struct EventToolbarButtons: View {
                 .help(model.filterLabel)
                 .transition(.scale(scale: 0.4).combined(with: .opacity))
             }
-            if let target = model.exportTarget { EventsExportButton(target: target) }
         }
+        // Where there is no button, take back the gap its row would still leave after it (those rows space their children by 10).
+        .padding(.trailing, model.canFilter && model.endsAfter == nil ? 0 : -10)
         .animation(Motion.smooth, value: model.canFilter && model.endsAfter == nil)
+    }
+}
+
+/// The Events listing's export button (download / subscribe).
+struct EventToolbarButtons: View {
+    @ObservedObject var model: EventsModel
+
+    var body: some View {
+        if let target = model.exportTarget { EventsExportButton(target: target) }
     }
 }

@@ -22,6 +22,7 @@ struct EventsContent: View {
                     PageSearchField(text: Binding(get: { model.searchText }, set: { model.setSearch($0) }), prompt: "Search events")
                 }
                 HStack(spacing: 10) {
+                    EventFilterToolbarButton(model: model)
                     layoutPicker
                     EventToolbarButtons(model: model)
                 }

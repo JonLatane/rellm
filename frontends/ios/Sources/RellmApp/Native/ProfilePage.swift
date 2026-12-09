@@ -123,6 +123,7 @@ struct ProfileLoaded: View {
                 case .posts: PostsFeedContent(model: models.posts, showControls: false)
                 case .events:
                     HStack(spacing: 10) {
+                        EventFilterToolbarButton(model: models.events)
                         EventLayoutPicker(model: models.events)
                         EventToolbarButtons(model: models.events)
                     }
