@@ -9,11 +9,16 @@
 # job flags pushes that need it.
 name: Server CI/CD
 
+# A push/PR that touches only the native iOS/macOS app (and its own workflow) doesn't run this workflow --
+# nothing here builds or ships it (ios.yml does). A change that also touches anything else still runs.
+# `docs/branding/**` is deliberately *not* ignored: ios.yml uses it, but e2e/video/flows.cjs does too.
 on:
   push:
     branches: ["main"]
+    paths-ignore: ["frontends/ios/**", ".github/workflows/ios.yml"]
   pull_request:
     branches: ["main"]
+    paths-ignore: ["frontends/ios/**", ".github/workflows/ios.yml"]
   workflow_call:
     secrets:
       DOCKERHUB_USERNAME:
