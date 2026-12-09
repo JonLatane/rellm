@@ -334,5 +334,16 @@ final class RellmDataSourceTests: XCTestCase {
         let request = try Rellm_GetUsersRequest(serializedBytes: fake.calls("GetUsers")[0].body)
         XCTAssertEqual(request.searchText, "an")
         XCTAssertEqual(request.page, 1)
+        // A search must use the text-search listing: with `EVERYONE` the server ignores `search_text`.
+        XCTAssertEqual(request.listingType, .usersTextSearch)
+    }
+
+    func testUsersWithoutSearchListEveryone() async throws {
+        let (fake, _, data) = harness()
+        fake.on("GetUsers") { _ in Rellm_GetUsersResponse() }
+        _ = try await data.users(search: "   ")
+        let request = try Rellm_GetUsersRequest(serializedBytes: fake.calls("GetUsers")[0].body)
+        XCTAssertEqual(request.listingType, .everyone)
+        XCTAssertFalse(request.hasSearchText)
     }
 }

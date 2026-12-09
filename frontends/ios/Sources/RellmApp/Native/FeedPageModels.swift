@@ -678,66 +678,125 @@ final class EventsModel: ObservableObject {
     }
 }
 
-/// People, a page at a time, from one Rellm server (the reader picks which when there are several).
+/// People from every Rellm server in use, mixed into one list (a page at a time from each), searchable. The Countabilibar above
+/// it counts them per server; unchecking a server hides its people.
 @MainActor
 final class UsersModel: ObservableObject {
+    /// What is shown: the servers' people interleaved (the first of each, the second of each, ...), minus hidden servers'.
     @Published private(set) var users: [FeedUser] = []
+    @Published private(set) var chips: [Countabilibar.SourceCount] = []
+    @Published private(set) var bar = Countabilibar()
     @Published private(set) var isLoading = false
-    @Published private(set) var failed = false
+    /// Servers that didn't answer the last request.
+    @Published private(set) var failedHosts: [String] = []
     @Published private(set) var hasMore = false
     @Published var search = ""
-    @Published var host: String
-    @Published var listing: Rellm_UserListingType = .everyone
+
+    /// Everything one server has sent so far for the current search.
+    private struct Feed {
+        var users: [FeedUser] = []
+        var page = 0
+        var hasMore = true
+        var failed = false
+    }
 
     private let session: NativeSession
-    private var page = 0
+    private var feeds: [FeedSource: Feed] = [:]
     private var generation = 0
     /// What the loaded pages were asked with. Later pages must use the same, even if the field has changed since.
     private var activeSearch = ""
-    private var activeListing: Rellm_UserListingType = .everyone
-    private var activeHost: String
     /// What the loaded list was searched for (so a view knows whether the field has moved on).
     var loadedSearch: String { activeSearch }
+    var failed: Bool { !failedHosts.isEmpty && users.isEmpty && !isLoading }
 
-    init(session: NativeSession) {
-        self.session = session
-        self.host = session.mainHost
-        self.activeHost = session.mainHost
-    }
+    init(session: NativeSession) { self.session = session }
+
+    /// The servers whose people show: the app's own and the others the reader hasn't switched off.
+    var sources: [FeedSource] { session.activeRellmServers.map { FeedSource(kind: .rellm, host: $0) } }
 
     func reload() async {
         generation += 1
         activeSearch = search
-        activeListing = listing
-        activeHost = host
-        page = 0
-        users = []
-        hasMore = false
-        await loadPage()
+        feeds = [:]
+        failedHosts = []
+        recompute()
+        await load(sources.filter { bar.shouldFetch($0) })
+    }
+
+    /// The servers changed (one switched off or on in the Accounts panel): drop what is no longer in play, fetch what is new.
+    func sourcesChanged() async {
+        let current = Set(sources)
+        feeds = feeds.filter { current.contains($0.key) }
+        recompute()
+        await load(sources.filter { bar.shouldFetch($0) && feeds[$0] == nil })
     }
 
     func loadMoreIfNeeded(after user: FeedUser) async {
         guard hasMore, !isLoading, users.suffix(5).contains(where: { $0.id == user.id }) else { return }
-        await loadPage()
+        await load(sources.filter { bar.shouldFetch($0) && (feeds[$0]?.hasMore ?? false) })
     }
 
-    private func loadPage() async {
-        guard let data = session.dataSource(host: activeHost) else { return }
+    func toggle(source: FeedSource) async {
+        bar.toggle(source)
+        recompute()
+        // A server unchecked from the start has nothing yet: checking it fetches its first page.
+        await load(sources.filter { bar.shouldFetch($0) && feeds[$0] == nil })
+    }
+
+    func showAll() async {
+        bar.showAll()
+        recompute()
+        await load(sources.filter { feeds[$0] == nil })
+    }
+
+    /// Asks each of `wanted` for its next page, at once, and takes in what comes back.
+    private func load(_ wanted: [FeedSource]) async {
+        guard !wanted.isEmpty else { return }
         let gen = generation
+        let search = activeSearch
+        let session = self.session
+        let pages = wanted.map { ($0, feeds[$0]?.page ?? 0) }
         isLoading = true
-        failed = false
         defer { if gen == generation { isLoading = false } }
-        do {
-            let result = try await data.users(listing: activeListing, search: activeSearch, page: page)
-            guard gen == generation else { return }
-            let known = Set(users.map(\.id))
-            users += result.users.filter { !known.contains($0.id) }
-            hasMore = result.hasMore
-            page += 1
-        } catch {
-            guard gen == generation else { return }
-            failed = true
+        await withTaskGroup(of: (FeedSource, Int, RellmDataSource.UsersResult?).self) { group in
+            for (source, page) in pages {
+                group.addTask {
+                    guard let data = await session.dataSource(host: source.host) else { return (source, page, nil) }
+                    return (source, page, try? await data.users(search: search, page: page))
+                }
+            }
+            for await (source, page, result) in group {
+                guard gen == generation else { continue }
+                var feed = feeds[source] ?? Feed()
+                if let result {
+                    let known = Set(feed.users.map(\.id))
+                    feed.users += result.users.filter { !known.contains($0.id) }
+                    feed.hasMore = result.hasMore
+                    feed.page = page + 1
+                    feed.failed = false
+                } else {
+                    feed.failed = true
+                }
+                feeds[source] = feed
+                recompute()
+            }
         }
+        guard gen == generation else { return }
         await session.reload()
+    }
+
+    private func recompute() {
+        let order = sources
+        let loaded = order.map { feeds[$0]?.users ?? [] }
+        // Round-robin, so no server's people all come first.
+        var mixed: [FeedUser] = []
+        for rank in 0..<(loaded.map(\.count).max() ?? 0) {
+            for list in loaded where rank < list.count { mixed.append(list[rank]) }
+        }
+        bar.register(mixed, sources: order)
+        users = bar.filtered(mixed)
+        chips = bar.counts(for: mixed, sources: order)
+        failedHosts = order.filter { feeds[$0]?.failed == true }.map(\.host)
+        hasMore = order.contains { bar.shouldFetch($0) && (feeds[$0]?.hasMore ?? false) }
     }
 }

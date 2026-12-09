@@ -10,6 +10,7 @@ protocol Countable {
 
 extension FeedPost: Countable {}
 extension FeedEvent: Countable { var boostedBy: FeedAuthor? { nil } }
+extension FeedUser: Countable { var boostedBy: FeedAuthor? { nil } }
 
 /// The model behind the Countabilibar: a row of per-source chips ("rellm.org 12", "mastodon.social 7") with
 /// checkboxes, and per-author counts inside each. Unchecking a source or an author hides their posts, and for a Rellm

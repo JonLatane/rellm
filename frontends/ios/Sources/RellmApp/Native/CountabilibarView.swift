@@ -9,6 +9,11 @@ struct CountabilibarView: View {
     var toggleAuthor: (FeedAuthor) -> Void
     var showAll: () -> Void
     var failures: [(source: FeedSource, message: String)] = []
+    /// What the counts count, for VoiceOver ("posts", "people").
+    var noun = "posts"
+    /// Whether a chip opens its authors (with their own counts and checkboxes). Off for People, where each row *is* an author, so
+    /// a per-person count would only repeat the list.
+    var showsAuthors = true
 
     @Environment(\.appTheme) private var theme
     @State private var expanded: String?
@@ -28,7 +33,7 @@ struct CountabilibarView: View {
                     }
                     .blocksTabSwipe()
                 }
-                if let open = chips.first(where: { $0.id == expanded }) {
+                if showsAuthors, let open = chips.first(where: { $0.id == expanded }) {
                     authors(open)
                 }
                 ForEach(Array(failures.enumerated()), id: \.offset) { _, failure in
@@ -56,18 +61,19 @@ struct CountabilibarView: View {
             .buttonStyle(.plain)
             .accessibilityLabel(chip.isHidden ? "Show \(chip.title)" : "Hide \(chip.title)")
             Button {
-                withAnimation(Motion.smooth) { expanded = expanded == chip.id ? nil : chip.id }
+                if showsAuthors { withAnimation(Motion.smooth) { expanded = expanded == chip.id ? nil : chip.id } }
             } label: {
                 HStack(spacing: 4) {
                     SourceLabel(style: style, logoSize: 22)
                     Text("\(chip.count)").monospacedDigit().foregroundStyle(.secondary)
-                    if chip.hiddenAuthorCount > 0 {
+                    if showsAuthors && chip.hiddenAuthorCount > 0 {
                         Text("−\(chip.hiddenAuthorCount)").font(.caption2).foregroundStyle(.orange)
                     }
                 }
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("\(chip.title), \(chip.count) posts")
+            .allowsHitTesting(showsAuthors)
+            .accessibilityLabel("\(chip.title), \(chip.count) \(noun)")
         }
         .font(.subheadline)
         .padding(.horizontal, 10)

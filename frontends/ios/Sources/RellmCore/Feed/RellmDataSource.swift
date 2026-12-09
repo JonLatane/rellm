@@ -134,7 +134,12 @@ struct RellmDataSource: Sendable {
         var request = Rellm_GetUsersRequest()
         request.listingType = listing
         request.page = Int32(page)
-        if let search, !search.isEmpty { request.searchText = search }
+        // `search_text` is only read by the `*_TEXT_SEARCH` listings: sent with `EVERYONE` it is ignored and the server answers
+        // with everyone (which is what a search that "finds unrelated people" was).
+        if let text = search?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+            request.searchText = text
+            if listing == .everyone { request.listingType = .usersTextSearch }
+        }
         let response: Rellm_GetUsersResponse = try await call("GetUsers", request)
         let adapter = await adapter()
         return UsersResult(users: response.users.map(adapter.user), hasMore: response.hasNextPage_p)
