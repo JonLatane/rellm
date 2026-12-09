@@ -24,6 +24,34 @@ extension EnvironmentValues {
     }
 }
 
+private struct BarTopKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
+/// Leaves the top bar's row room for the status bar / camera island -- exactly the part of it that is not already above the
+/// bar. (Where the bar is laid out depends on the safe area its container reports, which can already count some of the
+/// status bar; so the room is measured from where the bar actually starts on screen, never added on blindly.) Touches in
+/// that room, and in the safe area above it, stop at the bar instead of reaching the page scrolling under it.
+private struct StatusBarRoom: ViewModifier {
+    @Environment(\.statusInset) private var statusInset
+    @State private var top: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.top, max(0, statusInset - top))
+            .background(Color.black.opacity(0.001).ignoresSafeArea(edges: .top))
+            .background(GeometryReader { proxy in
+                Color.clear.preference(key: BarTopKey.self, value: proxy.frame(in: .global).minY)
+            })
+            .onPreferenceChange(BarTopKey.self) { top = max(0, $0.rounded()) }
+    }
+}
+
+extension View {
+    func statusBarRoom() -> some View { modifier(StatusBarRoom()) }
+}
+
 private struct ReportScrolledKey: EnvironmentKey { static let defaultValue: (Bool) -> Void = { _ in } }
 
 extension EnvironmentValues {
@@ -98,7 +126,6 @@ struct NativeTopBar: View {
     @EnvironmentObject private var sidebar: SidebarState
     @Environment(\.appTheme) private var theme
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.statusInset) private var statusInset
 
     var body: some View {
         HStack(spacing: 2) {
@@ -137,7 +164,7 @@ struct NativeTopBar: View {
         .padding(.horizontal, 10)
         .frame(height: TopBarMetrics.height)
         // The row sits below the status bar / camera island, which the bar's backdrop covers too.
-        .padding(.top, statusInset)
+        .statusBarRoom()
         .padding(.bottom, TopBarMetrics.fade)
         .background(TopBarBackdrop(scrolled: scrolled))
         .tint(theme.onBar)

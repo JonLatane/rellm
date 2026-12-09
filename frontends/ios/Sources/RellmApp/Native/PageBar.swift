@@ -117,7 +117,6 @@ struct PushedTopBar: View {
     var scrolled = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appTheme) private var theme
-    @Environment(\.statusInset) private var statusInset
 
     var body: some View {
         HStack(spacing: 2) {
@@ -137,7 +136,7 @@ struct PushedTopBar: View {
         }
         .padding(.horizontal, 10)
         .frame(height: TopBarMetrics.height)
-        .padding(.top, statusInset)
+        .statusBarRoom()
         .padding(.bottom, TopBarMetrics.fade)
         .background(TopBarBackdrop(scrolled: scrolled))
         .tint(theme.onBar)
