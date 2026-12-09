@@ -32,8 +32,9 @@ struct HomePage: View {
                 if config.showsEventsStrip {
                     VStack(alignment: .leading, spacing: 8) {
                         SectionHeader(title: "Events", maximizes: .events, leading: AnyView(EventFilterToolbarButton(model: models.strip))) {
-                            EventToolbarButtons(model: models.strip)
                             EventLayoutPicker(model: models.strip).frame(width: 150)
+                            // Last before "maximize", where the Posts header's subscribe button is.
+                            EventToolbarButtons(model: models.strip)
                         }
                         EventsContent(model: models.strip, showControls: false, strip: true)
                             .padding(.horizontal, 12)
@@ -43,11 +44,17 @@ struct HomePage: View {
                 case .feed, .posts:
                     VStack(alignment: .leading, spacing: 8) {
                         if config.target == .feed {
+                            // One row: the sort as a dropdown, the subscribe button and "maximize". (The cutoff lives on the Posts tab.)
                             SectionHeader(title: "Posts", maximizes: .posts) {
+                                FeedModeMenu(
+                                    mode: models.posts.mode, followingAvailable: models.posts.followingAvailable
+                                ) { models.posts.setMode($0) }
+                                .disabled(!models.posts.sortApplies)
+                                .opacity(models.posts.sortApplies ? 1 : 0.45)
                                 if let target = models.posts.exportTarget { PostsExportButton(target: target) }
                             }
                         }
-                        PostsFeedContent(model: models.posts, showsBar: false, showsSearch: false)
+                        PostsFeedContent(model: models.posts, showControls: config.target != .feed, showsBar: false, showsSearch: false)
                     }
                 case .events:
                     EventsContent(model: models.events, showsBar: false, showsSearch: false)

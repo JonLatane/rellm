@@ -128,3 +128,37 @@ struct FeedModePicker: View {
         .blocksTabSwipe()
     }
 }
+
+/// The same three feeds as a compact dropdown, for a header row that has no room for a segmented control (Home's Posts, as the
+/// Elm app's select). Following is offered under the same rule as `FeedModePicker`.
+struct FeedModeMenu: View {
+    let mode: FeedMode
+    let followingAvailable: Bool
+    var select: (FeedMode) -> Void
+    @Environment(\.appTheme) private var theme
+
+    var body: some View {
+        Menu {
+            Picker("Feed", selection: Binding(get: { mode }, set: { select($0) })) {
+                ForEach(FeedMode.allCases.filter { $0 != .following || followingAvailable || mode == .following }) { entry in
+                    Text(entry.title).tag(entry)
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(mode.title).font(.subheadline.weight(.semibold))
+                Image(systemName: "chevron.down").font(.caption2.weight(.bold))
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 34)
+            .background(Capsule().fill(Color.secondary.opacity(0.14)))
+            .overlay(Capsule().strokeBorder(theme.navAccent.opacity(0.25), lineWidth: 1))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.primary)
+        .accessibilityLabel("Sort posts")
+        .accessibilityValue(mode.title)
+        .blocksTabSwipe()
+    }
+}
