@@ -128,7 +128,7 @@ struct MediaListContent: View {
             } else {
                 // (Reads the model's items as they stand, so what loads while swiping in the gallery joins it.)
                 ImageGallery(items: model.items.filter { $0.kind == .image }, start: item, hasMore: model.hasMore) {
-                    Task { await model.loadMoreIfNeeded(after: model.items.last ?? item) }
+                    Task { await model.loadMoreImages() }
                 }
             }
         }
@@ -268,9 +268,8 @@ struct ImageCell: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
+        // (The label is set on the button itself, which keeps its action: VoiceOver reads this and opens the gallery.)
         .accessibilityLabel(accessibilityText)
-        .accessibilityAddTraits(.isButton)
         .contextMenu {
             if let manage {
                 Button { manage.rename() } label: { Label("Edit Details", systemImage: "pencil") }
@@ -447,9 +446,9 @@ struct ImageGallery: View {
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
             .ignoresSafeArea()
-            .onChange(of: selection) { _, now in
-                if hasMore, let index = items.firstIndex(where: { $0.id == now }), index >= items.count - 3 { loadMore() }
-            }
+            .onChange(of: selection) { _, _ in loadMoreIfNearEnd() }
+            // (Also when it opens on one of the last photos, and after each page lands: the reader may be at the end already.)
+            .task(id: items.count) { loadMoreIfNearEnd() }
             HStack {
                 Button { dismiss() } label: { Image(systemName: "xmark.circle.fill").font(.title) }
                     .accessibilityLabel("Close")
@@ -476,6 +475,10 @@ struct ImageGallery: View {
     }
 
     private var current: MediaItem? { items.first { $0.id == selection } }
+
+    private func loadMoreIfNearEnd() {
+        if hasMore, let index = items.firstIndex(where: { $0.id == selection }), index >= items.count - 3 { loadMore() }
+    }
 }
 
 private struct ZoomableImage: View {

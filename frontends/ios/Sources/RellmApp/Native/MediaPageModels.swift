@@ -63,6 +63,17 @@ final class MediaModel: ObservableObject {
         await loadPages()
     }
 
+    /// For a photo gallery that wants more: loads pages until one brings more images (a mixed list's next page may hold none) or
+    /// there are no more, or one fails.
+    func loadMoreImages() async {
+        guard hasMore, !isLoading else { return }
+        let before = items.filter { $0.kind == .image }.count
+        while hasMore && !Task.isCancelled {
+            await loadPages()
+            if items.filter({ $0.kind == .image }).count > before || !failedHosts.isEmpty { break }
+        }
+    }
+
     private func loadPages() async {
         let gen = generation
         let pending = state.pending

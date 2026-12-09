@@ -708,7 +708,10 @@ final class UsersModel: ObservableObject {
         var loading = false
         /// Who the reader was on that server when it was asked: what people are visible, and whom they are followed by, depends on it.
         var viewer: String
+        /// Which request is out: an answer to an earlier one (the server was switched off and on meanwhile) isn't this feed's.
+        var ticket = 0
     }
+    private var lastTicket = 0
 
     /// The most a server sends in one `GetUsers` page. A full page means there may be more even though the server doesn't say so
     /// (`has_next_page` is not set for the all-users and text-search listings).
@@ -729,7 +732,8 @@ final class UsersModel: ObservableObject {
     var sources: [FeedSource] { session.activeRellmServers.map { FeedSource(kind: .rellm, host: $0) } }
 
     /// Which account the reader is on `source` -- or none: what a feed was loaded as.
-    private func viewer(on source: FeedSource) -> String { session.book.activeRellmAccount(on: source.host)?.id ?? "anonymous" }
+    private func viewer(on source: FeedSource) -> String { session.book.activeRellmAccount(on: source.host)?.id ?? Self.anonymous }
+    private nonisolated static let anonymous = "anonymous"
 
     /// The servers in play and who the reader is on each: when it changes, what was loaded for it no longer fits.
     var context: [String] { sources.map { "\($0.host)=\(viewer(on: $0))" } }
@@ -752,7 +756,9 @@ final class UsersModel: ObservableObject {
     }
 
     func loadMoreIfNeeded(after user: FeedUser) async {
-        guard hasMore, !isLoading, users.suffix(5).contains(where: { $0.listID == user.listID }) else { return }
+        // (Not gated on `isLoading`: another server's page being in flight must not swallow this one's turn; `load` skips only the
+        // servers that already have a request out.)
+        guard hasMore, users.suffix(5).contains(where: { $0.listID == user.listID }) else { return }
         await load(sources.filter { bar.shouldFetch($0) && (feeds[$0]?.hasMore ?? false) })
     }
 
@@ -775,25 +781,31 @@ final class UsersModel: ObservableObject {
         let search = activeSearch
         let session = self.session
         // Each is reserved before any waiting, so a second ask for the same server (a chip toggled meanwhile) is a no-op.
-        var asked: [(source: FeedSource, page: Int, viewer: String)] = []
+        var asked: [(source: FeedSource, page: Int, viewer: String, ticket: Int)] = []
         for source in wanted where feeds[source]?.loading != true {
             var feed = feeds[source] ?? Feed(viewer: viewer(on: source))
+            lastTicket += 1
             feed.loading = true
+            feed.ticket = lastTicket
             feeds[source] = feed
-            asked.append((source, feed.page, feed.viewer))
+            asked.append((source, feed.page, feed.viewer, feed.ticket))
         }
         guard !asked.isEmpty else { return }
         recompute()
-        await withTaskGroup(of: (FeedSource, Int, String, RellmDataSource.UsersResult?).self) { group in
-            for (source, page, viewer) in asked {
+        await withTaskGroup(of: (FeedSource, Int, Int, RellmDataSource.UsersResult?).self) { group in
+            for (source, page, viewer, ticket) in asked {
                 group.addTask {
-                    guard let data = await session.dataSource(host: source.host) else { return (source, page, viewer, nil) }
-                    return (source, page, viewer, try? await data.users(search: search, page: page))
+                    // As the account the feed was reserved for (never whichever is active when the request goes out: if that
+                    // session has ended the request fails rather than being answered as a guest).
+                    let account = viewer == Self.anonymous ? nil : viewer
+                    guard let data = await session.dataSource(host: source.host, account: account) else { return (source, page, ticket, nil) }
+                    return (source, page, ticket, try? await data.users(search: search, page: page))
                 }
             }
-            for await (source, page, viewer, result) in group {
-                // An answer to a different question (another search, a server since switched off, someone else signed in) is dropped.
-                guard gen == generation, var feed = feeds[source], feed.viewer == viewer, feed.loading else { continue }
+            for await (source, page, ticket, result) in group {
+                // An answer to a different question (another search, a server since switched off and on, someone else signed in)
+                // is dropped.
+                guard gen == generation, var feed = feeds[source], feed.ticket == ticket, feed.viewer == viewer(on: source) else { continue }
                 feed.loading = false
                 if let result {
                     let known = Set(feed.users.map(\.id))

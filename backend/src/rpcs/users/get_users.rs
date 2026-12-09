@@ -253,7 +253,8 @@ fn get_all_users(
         .order(users::created_at.desc())
         .limit(PAGE_SIZE)
         .into_boxed();
-    let page_offset: i64 = (request.page.unwrap_or(0) * 100).into();
+    // A page is `PAGE_SIZE` rows, so the next one starts `PAGE_SIZE` further on (not 100: consecutive pages must not overlap).
+    let page_offset: i64 = i64::from(request.page.unwrap_or(0)) * PAGE_SIZE;
     // Set when a semantic-search listing decided which users (and in what order) this page shows.
     let mut semantic_page_ids: Option<Vec<i64>> = None;
 
@@ -297,6 +298,8 @@ fn get_all_users(
         let position: HashMap<i64, usize> = ids.iter().enumerate().map(|(i, id)| (*id, i)).collect();
         rows.sort_by_key(|row| position.get(&row.0.id).copied().unwrap_or(usize::MAX));
     }
+    // A full page may be followed by another (there is no way to know without asking).
+    let has_next_page = rows.len() as i64 >= PAGE_SIZE;
     let users = rows
         .iter()
         .map(|(row_user, follow, target_follow, media_reference)| {
@@ -310,10 +313,7 @@ fn get_all_users(
             )
         })
         .collect();
-    GetUsersResponse {
-        users,
-        has_next_page: false,
-    }
+    GetUsersResponse { users, has_next_page }
 }
 
 fn get_follow_requests(
