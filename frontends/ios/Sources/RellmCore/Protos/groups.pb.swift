@@ -273,12 +273,21 @@ nonisolated struct Rellm_GetGroupsResponse: Sendable {
   /// The groups that matched the request.
   var groups: [Rellm_Group] = []
 
-  /// Whether there are more groups to get.
-  var hasNextPage_p: Bool = false
+  /// Whether another page of groups follows (the next `page` number). Unset by a server that predates it.
+  var hasNextPage_p: Bool {
+    get {_hasNextPage_p ?? false}
+    set {_hasNextPage_p = newValue}
+  }
+  /// Returns true if `hasNextPage_p` has been explicitly set.
+  var hasHasNextPage_p: Bool {self._hasNextPage_p != nil}
+  /// Clears the value of `hasNextPage_p`. Subsequent reads from it will return its default value.
+  mutating func clearHasNextPage_p() {self._hasNextPage_p = nil}
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
+
+  fileprivate var _hasNextPage_p: Bool? = nil
 }
 
 /// Used when fetching group members using the [`GetMembers`](#grpc-api-GetMembers) RPC.
@@ -373,12 +382,21 @@ nonisolated struct Rellm_GetMembersResponse: Sendable {
   /// The members that matched the request.
   var members: [Rellm_Member] = []
 
-  /// Whether there are more members to get.
-  var hasNextPage_p: Bool = false
+  /// Whether another page of members follows (the next `page` number). Unset by a server that predates it.
+  var hasNextPage_p: Bool {
+    get {_hasNextPage_p ?? false}
+    set {_hasNextPage_p = newValue}
+  }
+  /// Returns true if `hasNextPage_p` has been explicitly set.
+  var hasHasNextPage_p: Bool {self._hasNextPage_p != nil}
+  /// Clears the value of `hasNextPage_p`. Subsequent reads from it will return its default value.
+  mutating func clearHasNextPage_p() {self._hasNextPage_p = nil}
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
+
+  fileprivate var _hasNextPage_p: Bool? = nil
 }
 
 // MARK: - Code below here is support for the SwiftProtobuf runtime.
@@ -636,25 +654,29 @@ nonisolated extension Rellm_GetGroupsResponse: SwiftProtobuf.Message, SwiftProto
       // enabled. https://github.com/apple/swift-protobuf/issues/1034
       switch fieldNumber {
       case 1: try { try decoder.decodeRepeatedMessageField(value: &self.groups) }()
-      case 2: try { try decoder.decodeSingularBoolField(value: &self.hasNextPage_p) }()
+      case 2: try { try decoder.decodeSingularBoolField(value: &self._hasNextPage_p) }()
       default: break
       }
     }
   }
 
   func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
     if !self.groups.isEmpty {
       try visitor.visitRepeatedMessageField(value: self.groups, fieldNumber: 1)
     }
-    if self.hasNextPage_p != false {
-      try visitor.visitSingularBoolField(value: self.hasNextPage_p, fieldNumber: 2)
-    }
+    try { if let v = self._hasNextPage_p {
+      try visitor.visitSingularBoolField(value: v, fieldNumber: 2)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
   static func ==(lhs: Rellm_GetGroupsResponse, rhs: Rellm_GetGroupsResponse) -> Bool {
     if lhs.groups != rhs.groups {return false}
-    if lhs.hasNextPage_p != rhs.hasNextPage_p {return false}
+    if lhs._hasNextPage_p != rhs._hasNextPage_p {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -759,25 +781,29 @@ nonisolated extension Rellm_GetMembersResponse: SwiftProtobuf.Message, SwiftProt
       // enabled. https://github.com/apple/swift-protobuf/issues/1034
       switch fieldNumber {
       case 1: try { try decoder.decodeRepeatedMessageField(value: &self.members) }()
-      case 2: try { try decoder.decodeSingularBoolField(value: &self.hasNextPage_p) }()
+      case 2: try { try decoder.decodeSingularBoolField(value: &self._hasNextPage_p) }()
       default: break
       }
     }
   }
 
   func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
     if !self.members.isEmpty {
       try visitor.visitRepeatedMessageField(value: self.members, fieldNumber: 1)
     }
-    if self.hasNextPage_p != false {
-      try visitor.visitSingularBoolField(value: self.hasNextPage_p, fieldNumber: 2)
-    }
+    try { if let v = self._hasNextPage_p {
+      try visitor.visitSingularBoolField(value: v, fieldNumber: 2)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
   static func ==(lhs: Rellm_GetMembersResponse, rhs: Rellm_GetMembersResponse) -> Bool {
     if lhs.members != rhs.members {return false}
-    if lhs.hasNextPage_p != rhs.hasNextPage_p {return false}
+    if lhs._hasNextPage_p != rhs._hasNextPage_p {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

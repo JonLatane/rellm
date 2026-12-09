@@ -312,7 +312,7 @@ type alias ExpandedGroup =
 
 
 type Msg
-    = GotServerMessages String (Result Grpc.Error ( Maybe AccountsPanel.Msg, Proto.Rellm.GetMessagesResponse ))
+    = GotServerMessages String Int (Result Grpc.Error ( Maybe AccountsPanel.Msg, Proto.Rellm.GetMessagesResponse ))
       -- The streams delivered a change (`Shared.InboxStreams`; `Shared` sends it to the nav panel's instance, and
       -- `Pages.Messages` to the routed page's): re-derives every list from the new `Shared.Inbox.Model`
       -- (`syncFromInbox`) and refetches whichever expanded threads it touched, once things settle.
@@ -333,7 +333,10 @@ type Msg
       -- `Model.fullyExpandedGroups`' own doc on why this is a separate `Set`
       -- from `inlineOpenGroups` rather than, say, a per-group message count.
     | ShowMoreClicked Messages.Conversation
-    | GotGroupMessages String (Result Grpc.Error ( Maybe AccountsPanel.Msg, Proto.Rellm.GetMessagesResponse ))
+    | -- A thread's messages: the account it was asked for as (`Nothing`: nobody signed in) and the answer. Checked against the
+      -- thread's account *now* (`GotCurrentGroupMessages` is the answer that still is that account's).
+      GotGroupMessages String (Maybe String) (Result Grpc.Error ( Maybe AccountsPanel.Msg, Proto.Rellm.GetMessagesResponse ))
+    | GotCurrentGroupMessages String (Result Grpc.Error ( Maybe AccountsPanel.Msg, Proto.Rellm.GetMessagesResponse ))
       -- Fired once per thread, batching every still-`Messages.isUnread`
       -- message in it into one `MarkMessagesRead` call, right when that
       -- thread finishes loading (`GotGroupMessages`'s own `Ok` branch
@@ -675,9 +678,11 @@ update : AccountsPanel.Model -> Msg -> Model -> ( Model, Cmd Msg, Maybe Accounts
 update accountsPanelModel msg model =
     case msg of
         -- A text search's listing. Ignored once the search is cleared (a response that was still in flight) -- the
-        -- listing is the streamed inbox again by then.
-        GotServerMessages host (Ok ( maybeAccountsPanelMsg, response )) ->
-            if isSearchActive model then
+        -- listing is the streamed inbox again by then -- and when the search has since changed (`generation` is the
+        -- `searchGeneration` it was asked for), so a slow broad search can't replace a newer, narrower one. Its token
+        -- refresh is still forwarded.
+        GotServerMessages host generation (Ok ( maybeAccountsPanelMsg, response )) ->
+            if isSearchActive model && generation == model.searchGeneration then
                 ( { model
                     | messagesByServer =
                         Dict.update host (Maybe.map (\feed -> { feed | status = Loaded response.messages })) model.messagesByServer
@@ -690,8 +695,8 @@ update accountsPanelModel msg model =
             else
                 ( model, Cmd.none, maybeAccountsPanelMsg )
 
-        GotServerMessages host (Err _) ->
-            if isSearchActive model then
+        GotServerMessages host generation (Err _) ->
+            if isSearchActive model && generation == model.searchGeneration then
                 ( { model | messagesByServer = Dict.update host (Maybe.map (\feed -> { feed | status = Failed })) model.messagesByServer }
                     |> syncSidebarAnimations
                 , Cmd.none
@@ -800,7 +805,26 @@ update accountsPanelModel msg model =
             , Nothing
             )
 
-        GotGroupMessages key (Ok ( maybeAccountsPanelMsg, response )) ->
+        GotGroupMessages key requestedAs result ->
+            let
+                -- The thread now belongs to another account than the one this was asked for as (a switch while it loaded):
+                -- what it read is that account's to see, not the reader's, so it is dropped (a token refresh still counts).
+                belongsToAnotherAccount : Bool
+                belongsToAnotherAccount =
+                    case Dict.get key model.expandedGroups of
+                        Just eg ->
+                            eg.accountId /= requestedAs
+
+                        Nothing ->
+                            False
+            in
+            if belongsToAnotherAccount then
+                ( model, Cmd.none, Result.toMaybe result |> Maybe.andThen Tuple.first )
+
+            else
+                update accountsPanelModel (GotCurrentGroupMessages key result) model
+
+        GotCurrentGroupMessages key (Ok ( maybeAccountsPanelMsg, response )) ->
             let
                 -- Every message in this thread that's still unread *as
                 -- fetched* -- what actually gets `markMessageRead`'d below.
@@ -914,11 +938,37 @@ update accountsPanelModel msg model =
             in
             ( finalModel, Cmd.batch [ scrollToPendingMessageCmd newModel, markReadCmd, refetchCmd ], maybeAccountsPanelMsg )
 
-        GotGroupMessages key (Err _) ->
-            ( { model | expandedGroups = Dict.update key (Maybe.map (\eg -> { eg | status = ExpandFailed })) model.expandedGroups }
-            , Cmd.none
-            , Nothing
-            )
+        GotCurrentGroupMessages key (Err err) ->
+            case Dict.get key model.expandedGroups of
+                Just eg ->
+                    if Messages.isDefinitiveDenial err then
+                        -- The account can no longer read this thread: what was read before goes too (not even fading out).
+                        ( dropAnimationsOf eg
+                            { model | expandedGroups = Dict.insert key { eg | status = ExpandFailed, messages = Dict.empty } model.expandedGroups }
+                        , Cmd.none
+                        , Nothing
+                        )
+
+                    else if Dict.isEmpty eg.messages then
+                        ( { model | expandedGroups = Dict.insert key { eg | status = ExpandFailed } model.expandedGroups }, Cmd.none, Nothing )
+
+                    else
+                        -- A refresh that failed for a reason that may pass (the network, a timeout, a busy server): the thread
+                        -- already read stays on screen, and stays stale, so the next change to it (or opening it again) reads it again.
+                        -- (The sidebar's inline rows only exist while loaded, so an inbox change meanwhile may have dropped them:
+                        -- bring them back with the thread.)
+                        ( { model
+                            | expandedGroups = Dict.insert key { eg | status = ExpandLoaded } model.expandedGroups
+                            , staleGroups = Set.insert key model.staleGroups
+                          }
+                            |> syncSidebarAnimations
+                            |> syncDetailThreadAnimations
+                        , Cmd.none
+                        , Nothing
+                        )
+
+                Nothing ->
+                    ( model, Cmd.none, Nothing )
 
         GotMarkReadResult (Ok ( maybeAccountsPanelMsg, _ )) ->
             ( model, Cmd.none, maybeAccountsPanelMsg )
@@ -1613,10 +1663,6 @@ fetchExpand accountsPanelModel model conversation =
         host =
             Messages.conversationHost conversation
 
-        existingMessages : Dict String Message
-        existingMessages =
-            Dict.get key model.expandedGroups |> Maybe.map .messages |> Maybe.withDefault Dict.empty
-
         feed : Maybe ServerFeed
         feed =
             Dict.get host model.messagesByServer
@@ -1628,6 +1674,21 @@ fetchExpand accountsPanelModel model conversation =
         accountUserId : Maybe String
         accountUserId =
             feed |> Maybe.andThen .accountId
+
+        -- What is already read stays while the thread is read again -- unless it was read as another account, whose messages
+        -- the reader (now someone else) mustn't see.
+        existingMessages : Dict String Message
+        existingMessages =
+            case Dict.get key model.expandedGroups of
+                Just eg ->
+                    if eg.accountId == accountUserId then
+                        eg.messages
+
+                    else
+                        Dict.empty
+
+                Nothing ->
+                    Dict.empty
 
         cmd : Cmd Msg
         cmd =
@@ -1658,13 +1719,27 @@ fetchExpand accountsPanelModel model conversation =
                                     Messages.fetchMessage accountsPanelModel accountServer listingType messageId
                     in
                     fetchTask
-                        |> Task.attempt (GotGroupMessages key)
+                        |> Task.attempt (GotGroupMessages key accountUserId)
+
+        -- Another account's messages leave the screen at once, not by fading out (a fade-out would draw them again).
+        cleared : Model
+        cleared =
+            case Dict.get key model.expandedGroups of
+                Just eg ->
+                    if eg.accountId /= accountUserId then
+                        dropAnimationsOf eg model
+
+                    else
+                        model
+
+                Nothing ->
+                    model
     in
-    ( { model
+    ( { cleared
         | expandedGroups =
             Dict.insert key
                 { status = ExpandLoading, messages = existingMessages, conversation = conversation, accountId = accountUserId }
-                model.expandedGroups
+                cleared.expandedGroups
       }
     , cmd
     )
@@ -1981,7 +2056,7 @@ refetchServers accountsPanelModel model entriesToFetch =
         fetchCmd : { server : RellmServer, account : RellmAccount, listingType : MessageListingType } -> Cmd Msg
         fetchCmd entry =
             Messages.fetchMessageListing accountsPanelModel ( Just entry.account.userId, entry.server.frontendHost ) entry.listingType model.searchText
-                |> Task.attempt (GotServerMessages entry.server.frontendHost)
+                |> Task.attempt (GotServerMessages entry.server.frontendHost model.searchGeneration)
 
         prunedMessagesByServer : Dict String ServerFeed
         prunedMessagesByServer =
@@ -2607,7 +2682,7 @@ syncDetailThreadAnimations model =
                         Dict.get (Messages.conversationKey ref) model.expandedGroups
                             |> Maybe.andThen
                                 (\eg ->
-                                    if eg.status == ExpandLoaded then
+                                    if isDisplayable eg then
                                         Just (Dict.values eg.messages)
 
                                     else
@@ -2626,6 +2701,40 @@ syncDetailThreadAnimations model =
                 (\message anim -> { anim | message = message })
                 currentMessages
                 model.detailThreadAnimations
+    }
+
+
+{-| Whether the two-pane detail may show `eg`'s messages: it has loaded, or it is being read again and an earlier read of the same
+account is still there (`fetchExpand` empties another account's). The detail view and `syncDetailThreadAnimations` both ask this,
+so the rows on screen and the rows being animated are always the same.
+-}
+isDisplayable : ExpandedGroup -> Bool
+isDisplayable eg =
+    eg.status == ExpandLoaded || (eg.status == ExpandLoading && not (Dict.isEmpty eg.messages))
+
+
+{-| Forgets the animation entries of `eg`'s messages, in the sidebar and in the detail pane, without fading them out -- for messages
+that must not be drawn again (the reader is now another account, or lost access).
+-}
+dropAnimationsOf : ExpandedGroup -> Model -> Model
+dropAnimationsOf eg model =
+    let
+        host : String
+        host =
+            Messages.conversationHost eg.conversation
+
+        key : String
+        key =
+            Messages.conversationKey eg.conversation
+
+        messageKeys : List String
+        messageKeys =
+            eg.messages |> Dict.values |> List.map (Messages.messageKey host)
+    in
+    { model
+        | detailThreadAnimations = List.foldl Dict.remove model.detailThreadAnimations messageKeys
+        , sidebarAnimations =
+            List.foldl (\messageKey -> Dict.remove ("message:" ++ key ++ "|" ++ messageKey)) model.sidebarAnimations messageKeys
     }
 
 
@@ -3721,7 +3830,15 @@ selectedGroupView time accountsPanelModel model selected =
             p [ class "messages-thread-status" ] [ text "Loading messages…" ]
 
         Just eg ->
-            case eg.status of
+            case
+                -- (A thread already read stays on screen while it is read again -- a long one takes a while -- instead of
+                -- giving way to "Loading messages…".)
+                if isDisplayable eg then
+                    ExpandLoaded
+
+                else
+                    eg.status
+            of
                 ExpandLoading ->
                     p [ class "messages-thread-status" ] [ text "Loading messages…" ]
 

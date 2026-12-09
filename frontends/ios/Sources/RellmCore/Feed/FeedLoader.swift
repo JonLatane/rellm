@@ -11,6 +11,15 @@ enum FeedMode: String, CaseIterable, Sendable, Identifiable {
         case .following: return "Following"
         }
     }
+    /// What the web app's sort `<select>` calls it ("Recent Posts", "Recently Popular Posts", "Following Posts"): the heading of a
+    /// posts section, as Elm's `sortLabel`.
+    var postsTitle: String {
+        switch self {
+        case .recent: return "Recent Posts"
+        case .popular: return "Recently Popular Posts"
+        case .following: return "Following Posts"
+        }
+    }
     var order: FeedOrder { self == .popular ? .rank : .recency }
 
     /// What a feed really asks for. A text search wins over the sort (everyone's posts, the best matches first) and so does a

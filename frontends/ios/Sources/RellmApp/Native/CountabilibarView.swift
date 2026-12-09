@@ -128,3 +128,34 @@ struct FeedModePicker: View {
         .blocksTabSwipe()
     }
 }
+
+/// The three feeds as a dropdown that reads as a section's heading ("Recent Posts", "Recently Popular Posts", "Following
+/// Posts"), for a header row with no room for a segmented control -- Home's Posts, as the Elm app's sort select, which stands in
+/// for the heading. Following is offered under the same rule as `FeedModePicker`.
+struct FeedModeMenu: View {
+    let mode: FeedMode
+    let followingAvailable: Bool
+    var select: (FeedMode) -> Void
+
+    var body: some View {
+        Menu {
+            Picker("Feed", selection: Binding(get: { mode }, set: { select($0) })) {
+                ForEach(FeedMode.allCases.filter { $0 != .following || followingAvailable || mode == .following }) { entry in
+                    Text(entry.postsTitle).tag(entry)
+                }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Text(mode.postsTitle).font(.title3.weight(.bold)).lineLimit(1).minimumScaleFactor(0.8)
+                Image(systemName: "chevron.down").font(.footnote.weight(.bold))
+            }
+            .frame(minHeight: 34)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.primary)
+        .accessibilityLabel("Sort posts")
+        .accessibilityValue(mode.postsTitle)
+        .blocksTabSwipe()
+    }
+}

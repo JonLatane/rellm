@@ -2330,9 +2330,9 @@ type alias Proto__Rellm__PushSubscription =
 {-| The field numbers for the fields of `Proto__Rellm__GetMessagesResponse`. This is mostly useful for internals, like documentation generation.
 
 -}
-fieldNumbersProto__Rellm__GetMessagesResponse : { messages : Int }
+fieldNumbersProto__Rellm__GetMessagesResponse : { messages : Int, hasNextPage : Int, nextPageCursor : Int }
 fieldNumbersProto__Rellm__GetMessagesResponse =
-    { messages = 1 }
+    { messages = 1, hasNextPage = 2, nextPageCursor = 3 }
 
 
 {-| Default for Proto__Rellm__GetMessagesResponse. Should only be used for 'required' decoders as an initial value.
@@ -2340,7 +2340,7 @@ fieldNumbersProto__Rellm__GetMessagesResponse =
 -}
 defaultProto__Rellm__GetMessagesResponse : Proto__Rellm__GetMessagesResponse
 defaultProto__Rellm__GetMessagesResponse =
-    { messages = [] }
+    { messages = [], hasNextPage = Nothing, nextPageCursor = Nothing }
 
 
 {-| Declares how to decode a `Proto__Rellm__GetMessagesResponse` from Bytes. To actually perform the conversion from Bytes, you need to use Protobuf.Decode.decode from eriktim/elm-protocol-buffers.
@@ -2350,7 +2350,13 @@ decodeProto__Rellm__GetMessagesResponse : Protobuf.Decode.Decoder Proto__Rellm__
 decodeProto__Rellm__GetMessagesResponse =
     Protobuf.Decode.message
         defaultProto__Rellm__GetMessagesResponse
-        [ Protobuf.Decode.repeated 1 decodeProto__Rellm__Message .messages (\a r -> { r | messages = a }) ]
+        [ Protobuf.Decode.repeated 1 decodeProto__Rellm__Message .messages (\a r -> { r | messages = a })
+        , Protobuf.Decode.optional 2 (Protobuf.Decode.map Just Protobuf.Decode.bool) (\a r -> { r | hasNextPage = a })
+        , Protobuf.Decode.optional
+            3
+            (Protobuf.Decode.map Just Protobuf.Decode.string)
+            (\a r -> { r | nextPageCursor = a })
+        ]
 
 
 {-| Declares how to encode a `Proto__Rellm__GetMessagesResponse` to Bytes. To actually perform the conversion to Bytes, you need to use Protobuf.Encode.encode from eriktim/elm-protocol-buffers.
@@ -2358,23 +2364,41 @@ decodeProto__Rellm__GetMessagesResponse =
 -}
 encodeProto__Rellm__GetMessagesResponse : Proto__Rellm__GetMessagesResponse -> Protobuf.Encode.Encoder
 encodeProto__Rellm__GetMessagesResponse value =
-    Protobuf.Encode.message [ ( 1, (Protobuf.Encode.list encodeProto__Rellm__Message) value.messages ) ]
+    Protobuf.Encode.message
+        [ ( 1, (Protobuf.Encode.list encodeProto__Rellm__Message) value.messages )
+        , ( 2, (Maybe.map Protobuf.Encode.bool >> Maybe.withDefault Protobuf.Encode.none) value.hasNextPage )
+        , ( 3, (Maybe.map Protobuf.Encode.string >> Maybe.withDefault Protobuf.Encode.none) value.nextPageCursor )
+        ]
 
 
 {-| `Proto__Rellm__GetMessagesResponse` message
 
 -}
 type alias Proto__Rellm__GetMessagesResponse =
-    { messages : List Proto__Rellm__Message }
+    { messages : List Proto__Rellm__Message, hasNextPage : Maybe Bool, nextPageCursor : Maybe String }
 
 
 {-| The field numbers for the fields of `Proto__Rellm__GetMessagesRequest`. This is mostly useful for internals, like documentation generation.
 
 -}
 fieldNumbersProto__Rellm__GetMessagesRequest :
-    { listingType : Int, messageId : Int, messageGroupId : Int, searchText : Int, sentBefore : Int, fromEmail : Int }
+    { listingType : Int
+    , messageId : Int
+    , messageGroupId : Int
+    , searchText : Int
+    , sentBefore : Int
+    , pageCursor : Int
+    , fromEmail : Int
+    }
 fieldNumbersProto__Rellm__GetMessagesRequest =
-    { listingType = 1, messageId = 2, messageGroupId = 3, searchText = 7, sentBefore = 8, fromEmail = 9 }
+    { listingType = 1
+    , messageId = 2
+    , messageGroupId = 3
+    , searchText = 7
+    , sentBefore = 8
+    , pageCursor = 10
+    , fromEmail = 9
+    }
 
 
 {-| Default for Proto__Rellm__GetMessagesRequest. Should only be used for 'required' decoders as an initial value.
@@ -2387,6 +2411,7 @@ defaultProto__Rellm__GetMessagesRequest =
     , messageGroupId = Nothing
     , searchText = Nothing
     , sentBefore = Nothing
+    , pageCursor = Nothing
     , fromEmail = Nothing
     }
 
@@ -2412,6 +2437,7 @@ decodeProto__Rellm__GetMessagesRequest =
             8
             (Protobuf.Decode.map Just Proto.Google.Protobuf.Internals_.decodeProto__Google__Protobuf__Timestamp)
             (\a r -> { r | sentBefore = a })
+        , Protobuf.Decode.optional 10 (Protobuf.Decode.map Just Protobuf.Decode.string) (\a r -> { r | pageCursor = a })
         , Protobuf.Decode.optional 9 (Protobuf.Decode.map Just Protobuf.Decode.string) (\a r -> { r | fromEmail = a })
         ]
 
@@ -2432,6 +2458,7 @@ encodeProto__Rellm__GetMessagesRequest value =
             )
                 value.sentBefore
           )
+        , ( 10, (Maybe.map Protobuf.Encode.string >> Maybe.withDefault Protobuf.Encode.none) value.pageCursor )
         , ( 9, (Maybe.map Protobuf.Encode.string >> Maybe.withDefault Protobuf.Encode.none) value.fromEmail )
         ]
 
@@ -2445,6 +2472,7 @@ type alias Proto__Rellm__GetMessagesRequest =
     , messageGroupId : Maybe String
     , searchText : Maybe String
     , sentBefore : Maybe Proto.Google.Protobuf.Internals_.Proto__Google__Protobuf__Timestamp
+    , pageCursor : Maybe String
     , fromEmail : Maybe String
     }
 
@@ -2852,7 +2880,7 @@ fieldNumbersProto__Rellm__GetMembersResponse =
 -}
 defaultProto__Rellm__GetMembersResponse : Proto__Rellm__GetMembersResponse
 defaultProto__Rellm__GetMembersResponse =
-    { members = [], hasNextPage = False }
+    { members = [], hasNextPage = Nothing }
 
 
 {-| Declares how to decode a `Proto__Rellm__GetMembersResponse` from Bytes. To actually perform the conversion from Bytes, you need to use Protobuf.Decode.decode from eriktim/elm-protocol-buffers.
@@ -2863,7 +2891,7 @@ decodeProto__Rellm__GetMembersResponse =
     Protobuf.Decode.message
         defaultProto__Rellm__GetMembersResponse
         [ Protobuf.Decode.repeated 1 decodeProto__Rellm__Member .members (\a r -> { r | members = a })
-        , Protobuf.Decode.optional 2 Protobuf.Decode.bool (\a r -> { r | hasNextPage = a })
+        , Protobuf.Decode.optional 2 (Protobuf.Decode.map Just Protobuf.Decode.bool) (\a r -> { r | hasNextPage = a })
         ]
 
 
@@ -2874,7 +2902,7 @@ encodeProto__Rellm__GetMembersResponse : Proto__Rellm__GetMembersResponse -> Pro
 encodeProto__Rellm__GetMembersResponse value =
     Protobuf.Encode.message
         [ ( 1, (Protobuf.Encode.list encodeProto__Rellm__Member) value.members )
-        , ( 2, Protobuf.Encode.bool value.hasNextPage )
+        , ( 2, (Maybe.map Protobuf.Encode.bool >> Maybe.withDefault Protobuf.Encode.none) value.hasNextPage )
         ]
 
 
@@ -2882,7 +2910,7 @@ encodeProto__Rellm__GetMembersResponse value =
 
 -}
 type alias Proto__Rellm__GetMembersResponse =
-    { members : List Proto__Rellm__Member, hasNextPage : Bool }
+    { members : List Proto__Rellm__Member, hasNextPage : Maybe Bool }
 
 
 {-| The field numbers for the fields of `Proto__Rellm__GetMembersRequest`. This is mostly useful for internals, like documentation generation.
@@ -3007,7 +3035,7 @@ fieldNumbersProto__Rellm__GetGroupsResponse =
 -}
 defaultProto__Rellm__GetGroupsResponse : Proto__Rellm__GetGroupsResponse
 defaultProto__Rellm__GetGroupsResponse =
-    { groups = [], hasNextPage = False }
+    { groups = [], hasNextPage = Nothing }
 
 
 {-| Declares how to decode a `Proto__Rellm__GetGroupsResponse` from Bytes. To actually perform the conversion from Bytes, you need to use Protobuf.Decode.decode from eriktim/elm-protocol-buffers.
@@ -3018,7 +3046,7 @@ decodeProto__Rellm__GetGroupsResponse =
     Protobuf.Decode.message
         defaultProto__Rellm__GetGroupsResponse
         [ Protobuf.Decode.repeated 1 decodeProto__Rellm__Group .groups (\a r -> { r | groups = a })
-        , Protobuf.Decode.optional 2 Protobuf.Decode.bool (\a r -> { r | hasNextPage = a })
+        , Protobuf.Decode.optional 2 (Protobuf.Decode.map Just Protobuf.Decode.bool) (\a r -> { r | hasNextPage = a })
         ]
 
 
@@ -3029,7 +3057,7 @@ encodeProto__Rellm__GetGroupsResponse : Proto__Rellm__GetGroupsResponse -> Proto
 encodeProto__Rellm__GetGroupsResponse value =
     Protobuf.Encode.message
         [ ( 1, (Protobuf.Encode.list encodeProto__Rellm__Group) value.groups )
-        , ( 2, Protobuf.Encode.bool value.hasNextPage )
+        , ( 2, (Maybe.map Protobuf.Encode.bool >> Maybe.withDefault Protobuf.Encode.none) value.hasNextPage )
         ]
 
 
@@ -3037,7 +3065,7 @@ encodeProto__Rellm__GetGroupsResponse value =
 
 -}
 type alias Proto__Rellm__GetGroupsResponse =
-    { groups : List Proto__Rellm__Group, hasNextPage : Bool }
+    { groups : List Proto__Rellm__Group, hasNextPage : Maybe Bool }
 
 
 {-| The field numbers for the fields of `Proto__Rellm__GetGroupsRequest`. This is mostly useful for internals, like documentation generation.
@@ -4259,9 +4287,9 @@ type alias Proto__Rellm__Event =
 {-| The field numbers for the fields of `Proto__Rellm__GetEventsResponse`. This is mostly useful for internals, like documentation generation.
 
 -}
-fieldNumbersProto__Rellm__GetEventsResponse : { events : Int }
+fieldNumbersProto__Rellm__GetEventsResponse : { events : Int, hasNextPage : Int }
 fieldNumbersProto__Rellm__GetEventsResponse =
-    { events = 1 }
+    { events = 1, hasNextPage = 2 }
 
 
 {-| Default for Proto__Rellm__GetEventsResponse. Should only be used for 'required' decoders as an initial value.
@@ -4269,7 +4297,7 @@ fieldNumbersProto__Rellm__GetEventsResponse =
 -}
 defaultProto__Rellm__GetEventsResponse : Proto__Rellm__GetEventsResponse
 defaultProto__Rellm__GetEventsResponse =
-    { events = [] }
+    { events = [], hasNextPage = Nothing }
 
 
 {-| Declares how to decode a `Proto__Rellm__GetEventsResponse` from Bytes. To actually perform the conversion from Bytes, you need to use Protobuf.Decode.decode from eriktim/elm-protocol-buffers.
@@ -4279,7 +4307,9 @@ decodeProto__Rellm__GetEventsResponse : Protobuf.Decode.Decoder Proto__Rellm__Ge
 decodeProto__Rellm__GetEventsResponse =
     Protobuf.Decode.message
         defaultProto__Rellm__GetEventsResponse
-        [ Protobuf.Decode.repeated 1 decodeProto__Rellm__Event .events (\a r -> { r | events = a }) ]
+        [ Protobuf.Decode.repeated 1 decodeProto__Rellm__Event .events (\a r -> { r | events = a })
+        , Protobuf.Decode.optional 2 (Protobuf.Decode.map Just Protobuf.Decode.bool) (\a r -> { r | hasNextPage = a })
+        ]
 
 
 {-| Declares how to encode a `Proto__Rellm__GetEventsResponse` to Bytes. To actually perform the conversion to Bytes, you need to use Protobuf.Encode.encode from eriktim/elm-protocol-buffers.
@@ -4287,14 +4317,17 @@ decodeProto__Rellm__GetEventsResponse =
 -}
 encodeProto__Rellm__GetEventsResponse : Proto__Rellm__GetEventsResponse -> Protobuf.Encode.Encoder
 encodeProto__Rellm__GetEventsResponse value =
-    Protobuf.Encode.message [ ( 1, (Protobuf.Encode.list encodeProto__Rellm__Event) value.events ) ]
+    Protobuf.Encode.message
+        [ ( 1, (Protobuf.Encode.list encodeProto__Rellm__Event) value.events )
+        , ( 2, (Maybe.map Protobuf.Encode.bool >> Maybe.withDefault Protobuf.Encode.none) value.hasNextPage )
+        ]
 
 
 {-| `Proto__Rellm__GetEventsResponse` message
 
 -}
 type alias Proto__Rellm__GetEventsResponse =
-    { events : List Proto__Rellm__Event }
+    { events : List Proto__Rellm__Event, hasNextPage : Maybe Bool }
 
 
 {-| The field numbers for the fields of `Proto__Rellm__TimeFilter`. This is mostly useful for internals, like documentation generation.
@@ -4398,6 +4431,7 @@ fieldNumbersProto__Rellm__GetEventsRequest :
     , searchText : Int
     , occasionPostIds : Int
     , anonymousAttendeeAuthToken : Int
+    , page : Int
     }
 fieldNumbersProto__Rellm__GetEventsRequest =
     { authorUserId = 2
@@ -4411,6 +4445,7 @@ fieldNumbersProto__Rellm__GetEventsRequest =
     , searchText = 11
     , occasionPostIds = 12
     , anonymousAttendeeAuthToken = 13
+    , page = 15
     }
 
 
@@ -4430,6 +4465,7 @@ defaultProto__Rellm__GetEventsRequest =
     , searchText = Nothing
     , occasionPostIds = []
     , anonymousAttendeeAuthToken = Nothing
+    , page = 0
     }
 
 
@@ -4471,6 +4507,7 @@ decodeProto__Rellm__GetEventsRequest =
             13
             (Protobuf.Decode.map Just Protobuf.Decode.string)
             (\a r -> { r | anonymousAttendeeAuthToken = a })
+        , Protobuf.Decode.optional 15 Protobuf.Decode.uint32 (\a r -> { r | page = a })
         ]
 
 
@@ -4494,6 +4531,7 @@ encodeProto__Rellm__GetEventsRequest value =
           , (Maybe.map Protobuf.Encode.string >> Maybe.withDefault Protobuf.Encode.none)
                 value.anonymousAttendeeAuthToken
           )
+        , ( 15, Protobuf.Encode.uint32 value.page )
         ]
 
 
@@ -4512,6 +4550,7 @@ type alias Proto__Rellm__GetEventsRequest =
     , searchText : Maybe String
     , occasionPostIds : List String
     , anonymousAttendeeAuthToken : Maybe String
+    , page : Int
     }
 
 
@@ -4880,9 +4919,9 @@ type alias Proto__Rellm__SyncPostRequest =
 {-| The field numbers for the fields of `Proto__Rellm__GetTagsResponse`. This is mostly useful for internals, like documentation generation.
 
 -}
-fieldNumbersProto__Rellm__GetTagsResponse : { tags : Int }
+fieldNumbersProto__Rellm__GetTagsResponse : { tags : Int, hasNextPage : Int }
 fieldNumbersProto__Rellm__GetTagsResponse =
-    { tags = 1 }
+    { tags = 1, hasNextPage = 2 }
 
 
 {-| Default for Proto__Rellm__GetTagsResponse. Should only be used for 'required' decoders as an initial value.
@@ -4890,7 +4929,7 @@ fieldNumbersProto__Rellm__GetTagsResponse =
 -}
 defaultProto__Rellm__GetTagsResponse : Proto__Rellm__GetTagsResponse
 defaultProto__Rellm__GetTagsResponse =
-    { tags = [] }
+    { tags = [], hasNextPage = Nothing }
 
 
 {-| Declares how to decode a `Proto__Rellm__GetTagsResponse` from Bytes. To actually perform the conversion from Bytes, you need to use Protobuf.Decode.decode from eriktim/elm-protocol-buffers.
@@ -4900,7 +4939,9 @@ decodeProto__Rellm__GetTagsResponse : Protobuf.Decode.Decoder Proto__Rellm__GetT
 decodeProto__Rellm__GetTagsResponse =
     Protobuf.Decode.message
         defaultProto__Rellm__GetTagsResponse
-        [ Protobuf.Decode.repeated 1 decodeProto__Rellm__Tag .tags (\a r -> { r | tags = a }) ]
+        [ Protobuf.Decode.repeated 1 decodeProto__Rellm__Tag .tags (\a r -> { r | tags = a })
+        , Protobuf.Decode.optional 2 (Protobuf.Decode.map Just Protobuf.Decode.bool) (\a r -> { r | hasNextPage = a })
+        ]
 
 
 {-| Declares how to encode a `Proto__Rellm__GetTagsResponse` to Bytes. To actually perform the conversion to Bytes, you need to use Protobuf.Encode.encode from eriktim/elm-protocol-buffers.
@@ -4908,14 +4949,17 @@ decodeProto__Rellm__GetTagsResponse =
 -}
 encodeProto__Rellm__GetTagsResponse : Proto__Rellm__GetTagsResponse -> Protobuf.Encode.Encoder
 encodeProto__Rellm__GetTagsResponse value =
-    Protobuf.Encode.message [ ( 1, (Protobuf.Encode.list encodeProto__Rellm__Tag) value.tags ) ]
+    Protobuf.Encode.message
+        [ ( 1, (Protobuf.Encode.list encodeProto__Rellm__Tag) value.tags )
+        , ( 2, (Maybe.map Protobuf.Encode.bool >> Maybe.withDefault Protobuf.Encode.none) value.hasNextPage )
+        ]
 
 
 {-| `Proto__Rellm__GetTagsResponse` message
 
 -}
 type alias Proto__Rellm__GetTagsResponse =
-    { tags : List Proto__Rellm__Tag }
+    { tags : List Proto__Rellm__Tag, hasNextPage : Maybe Bool }
 
 
 {-| The field numbers for the fields of `Proto__Rellm__GetTagsRequest`. This is mostly useful for internals, like documentation generation.
@@ -5415,9 +5459,9 @@ type alias Proto__Rellm__Post =
 {-| The field numbers for the fields of `Proto__Rellm__GetPostsResponse`. This is mostly useful for internals, like documentation generation.
 
 -}
-fieldNumbersProto__Rellm__GetPostsResponse : { posts : Int }
+fieldNumbersProto__Rellm__GetPostsResponse : { posts : Int, hasNextPage : Int }
 fieldNumbersProto__Rellm__GetPostsResponse =
-    { posts = 1 }
+    { posts = 1, hasNextPage = 2 }
 
 
 {-| Default for Proto__Rellm__GetPostsResponse. Should only be used for 'required' decoders as an initial value.
@@ -5425,7 +5469,7 @@ fieldNumbersProto__Rellm__GetPostsResponse =
 -}
 defaultProto__Rellm__GetPostsResponse : Proto__Rellm__GetPostsResponse
 defaultProto__Rellm__GetPostsResponse =
-    { posts = [] }
+    { posts = [], hasNextPage = Nothing }
 
 
 {-| Declares how to decode a `Proto__Rellm__GetPostsResponse` from Bytes. To actually perform the conversion from Bytes, you need to use Protobuf.Decode.decode from eriktim/elm-protocol-buffers.
@@ -5435,7 +5479,9 @@ decodeProto__Rellm__GetPostsResponse : Protobuf.Decode.Decoder Proto__Rellm__Get
 decodeProto__Rellm__GetPostsResponse =
     Protobuf.Decode.message
         defaultProto__Rellm__GetPostsResponse
-        [ Protobuf.Decode.repeated 1 decodeProto__Rellm__Post .posts (\a r -> { r | posts = a }) ]
+        [ Protobuf.Decode.repeated 1 decodeProto__Rellm__Post .posts (\a r -> { r | posts = a })
+        , Protobuf.Decode.optional 2 (Protobuf.Decode.map Just Protobuf.Decode.bool) (\a r -> { r | hasNextPage = a })
+        ]
 
 
 {-| Declares how to encode a `Proto__Rellm__GetPostsResponse` to Bytes. To actually perform the conversion to Bytes, you need to use Protobuf.Encode.encode from eriktim/elm-protocol-buffers.
@@ -5443,14 +5489,17 @@ decodeProto__Rellm__GetPostsResponse =
 -}
 encodeProto__Rellm__GetPostsResponse : Proto__Rellm__GetPostsResponse -> Protobuf.Encode.Encoder
 encodeProto__Rellm__GetPostsResponse value =
-    Protobuf.Encode.message [ ( 1, (Protobuf.Encode.list encodeProto__Rellm__Post) value.posts ) ]
+    Protobuf.Encode.message
+        [ ( 1, (Protobuf.Encode.list encodeProto__Rellm__Post) value.posts )
+        , ( 2, (Maybe.map Protobuf.Encode.bool >> Maybe.withDefault Protobuf.Encode.none) value.hasNextPage )
+        ]
 
 
 {-| `Proto__Rellm__GetPostsResponse` message
 
 -}
 type alias Proto__Rellm__GetPostsResponse =
-    { posts : List Proto__Rellm__Post }
+    { posts : List Proto__Rellm__Post, hasNextPage : Maybe Bool }
 
 
 {-| The field numbers for the fields of `Proto__Rellm__GetPostsRequest`. This is mostly useful for internals, like documentation generation.
@@ -7279,7 +7328,7 @@ fieldNumbersProto__Rellm__GetUsersResponse =
 -}
 defaultProto__Rellm__GetUsersResponse : Proto__Rellm__GetUsersResponse
 defaultProto__Rellm__GetUsersResponse =
-    { users = [], hasNextPage = False }
+    { users = [], hasNextPage = Nothing }
 
 
 {-| Declares how to decode a `Proto__Rellm__GetUsersResponse` from Bytes. To actually perform the conversion from Bytes, you need to use Protobuf.Decode.decode from eriktim/elm-protocol-buffers.
@@ -7290,7 +7339,7 @@ decodeProto__Rellm__GetUsersResponse =
     Protobuf.Decode.message
         defaultProto__Rellm__GetUsersResponse
         [ Protobuf.Decode.repeated 1 decodeProto__Rellm__User .users (\a r -> { r | users = a })
-        , Protobuf.Decode.optional 2 Protobuf.Decode.bool (\a r -> { r | hasNextPage = a })
+        , Protobuf.Decode.optional 2 (Protobuf.Decode.map Just Protobuf.Decode.bool) (\a r -> { r | hasNextPage = a })
         ]
 
 
@@ -7301,7 +7350,7 @@ encodeProto__Rellm__GetUsersResponse : Proto__Rellm__GetUsersResponse -> Protobu
 encodeProto__Rellm__GetUsersResponse value =
     Protobuf.Encode.message
         [ ( 1, (Protobuf.Encode.list encodeProto__Rellm__User) value.users )
-        , ( 2, Protobuf.Encode.bool value.hasNextPage )
+        , ( 2, (Maybe.map Protobuf.Encode.bool >> Maybe.withDefault Protobuf.Encode.none) value.hasNextPage )
         ]
 
 
@@ -7309,7 +7358,7 @@ encodeProto__Rellm__GetUsersResponse value =
 
 -}
 type alias Proto__Rellm__GetUsersResponse =
-    { users : List Proto__Rellm__User, hasNextPage : Bool }
+    { users : List Proto__Rellm__User, hasNextPage : Maybe Bool }
 
 
 {-| The field numbers for the fields of `Proto__Rellm__GetUsersRequest`. This is mostly useful for internals, like documentation generation.

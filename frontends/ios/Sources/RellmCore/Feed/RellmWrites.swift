@@ -673,6 +673,6 @@ extension RellmDataSource {
         if let search, !search.isEmpty { request.searchText = search }
         let response: Rellm_GetUsersResponse = try await call("GetUsers", request)
         let adapter = await adapter()
-        return UsersResult(users: response.users.map(adapter.user), hasMore: response.hasNextPage_p)
+        return UsersResult(users: response.users.map(adapter.user), hasMore: Self.usersHaveNextPage(response))
     }
 }

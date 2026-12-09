@@ -64,6 +64,9 @@ message GetEventsRequest {
   // `Occasion.rsvps`/`current_user_rsvp`, same as a logged-in user's own RSVP
   // does automatically.
   optional string anonymous_attendee_auth_token = 13;
+  // The page of occasions to return, counting from 0: a listing returns up to 1000 occasions per page, in start order
+  // (a text search, in rank order). Not used by single `post_id`/`occasion_post_ids` lookups.
+  uint32 page = 15;
 }
 
 // Time filter that works on the `starts_at` and `ends_at` fields of [`Occasion`](#rellm-Occasion).
@@ -119,6 +122,10 @@ enum EventListingType {
 // `{events: {a: {id: a, occasions: [{id: x}, {id: y}]}, ...}, occasionEventIds: {x:a, y:a}}`.
 message GetEventsResponse {
   repeated Event events = 1;
+  // Whether more occasions follow this page: requesting the same listing with the next `page` number returns them. Always `false`
+  // for single `post_id`/`occasion_post_ids` lookups. Unset by a server that predates it (then a page of exactly 1000
+  // occasions is the only sign there may be more).
+  optional bool has_next_page = 2;
 }
 
 // An `Event` is a top-level type used to organize calendar events, RSVPs, and messaging/posting

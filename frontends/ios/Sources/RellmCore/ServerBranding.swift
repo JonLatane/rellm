@@ -207,6 +207,18 @@ struct NavigationTab: Codable, Equatable, Sendable, Identifiable {
         }
     }
 
+    /// The Apple symbol a tab's emoji icon stands in for, when it is a plain "info" glyph (an About tab is usually given a bare
+    /// "i", or the "ℹ" emoji, which a bare "i" or a blue box would draw poorly): the "i in a circle" every Apple app uses.
+    /// `nil` for any other emoji, which is drawn as itself.
+    var emojiSymbol: String? {
+        guard let emoji else { return nil }
+        // (Only the emoji/text presentation selectors and spaces are no part of which glyph it is: a combining accent is,
+        // so "i" + U+0301 -- an accented i -- is not the plain "i".)
+        let glyph = emoji.unicodeScalars.filter { $0.value != 0xFE0E && $0.value != 0xFE0F && !$0.properties.isWhitespace }
+        let text = String(String.UnicodeScalarView(glyph))
+        return ["i", "I", "\u{2139}", "\u{24D8}", "\u{1F6C8}"].contains(text) ? "info.circle" : nil
+    }
+
     /// The default Events/Posts/People/About set -- `CustomNavigationTabSet.tabs` unset.
     static let defaults: [NavigationTab] = [.events, .posts, .people, .about].map {
         NavigationTab(target: .page($0), path: $0.defaultPath)

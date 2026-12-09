@@ -50,8 +50,8 @@ import Dict exposing (Dict)
 import Effect exposing (Effect)
 import Grpc
 import Html exposing (Html, a, button, div, h2, input, p, text)
-import Html.Attributes exposing (class, href, placeholder, style, title, type_, value)
-import Html.Events exposing (onClick, onInput, preventDefaultOn)
+import Html.Attributes exposing (attribute, class, href, placeholder, style, title, type_, value)
+import Html.Events exposing (on, onClick, onInput, preventDefaultOn)
 import Html.Keyed
 import Http
 import Json.Decode as Decode
@@ -123,11 +123,21 @@ type alias Model =
     , path : String
     , searchText : String
     , searchGeneration : Int
+
+    -- How many of the (name-sorted) people are rendered: a listing can hold thousands (`Users.fetchUserPages` follows
+    -- `has_next_page` for up to 10,000), far too many cards for the DOM at once, so the list grows by `shownStep` as the
+    -- `<scroll-sentinel>` after it comes into view. Starts over at `shownStep` with every new search.
+    , shown : Int
     }
 
 
+shownStep : Int
+shownStep =
+    100
+
+
 type Msg
-    = GotUsers String (Maybe String) UsersResult
+    = GotUsers String (Maybe String) Int UsersResult
     | Poll
     | Animate Animation.Msg
     | RemoveUser String
@@ -136,6 +146,7 @@ type Msg
     | SearchTextChanged String
     | SearchDebounceElapsed Int
     | ClearSearchClicked
+    | ShowMoreUsers
 
 
 type SourceUsers
@@ -369,6 +380,7 @@ init shared target federatedTarget navKey path query =
                 , path = path
                 , searchText = Dict.get "search_text" query |> Maybe.withDefault ""
                 , searchGeneration = 0
+                , shown = shownStep
                 }
     in
     -- Closes any open panel (Accounts, Starred, etc.) unconditionally on
@@ -417,15 +429,17 @@ update shared msg model =
 {-| The effect to run *instead of* handling `msg`, when `msg` is the reply to a fetch made as an account
 that's no longer the one `fetchNewSources` last fetched that source's feed as (`SourceFeed.accountId`) --
 logging in/out of the server, or enabling/disabling an account on it, has since started a fetch as the
-new account, and this reply is what the *previous* one could see. Its token refresh is still
+new account, and this reply is what the *previous* one could see -- or, likewise, to a fetch made for a search the
+box has since moved on from (`searchGeneration`: a broad search that pages through many results can land after a
+narrower one and would otherwise replace it). Its token refresh is still
 forwarded: a refresh can rotate the account's refresh token, so losing the new one could force a
 re-login.
 -}
 staleReplyEffect : Msg -> Model -> Maybe (Effect Msg)
 staleReplyEffect msg model =
     case msg of
-        GotUsers key fetchedAs result ->
-            if (Dict.get key model.usersByServer |> Maybe.map .accountId) /= Just fetchedAs then
+        GotUsers key fetchedAs generation result ->
+            if (Dict.get key model.usersByServer |> Maybe.map .accountId) /= Just fetchedAs || generation /= model.searchGeneration then
                 Just
                     (usersResultTokenRefresh result
                         |> Maybe.map (Shared.AccountsPanelMsg >> Effect.fromShared)
@@ -524,7 +538,7 @@ usersResultTokenRefresh result =
 updateInner : Shared.Model -> Msg -> Model -> ( Model, Effect Msg )
 updateInner shared msg model =
     case msg of
-        GotUsers sourceKey _ (UsersLoaded listedUsers maybeAccountsPanelMsg) ->
+        GotUsers sourceKey _ _ (UsersLoaded listedUsers maybeAccountsPanelMsg) ->
             let
                 accountEffect : Effect Msg
                 accountEffect =
@@ -542,7 +556,7 @@ updateInner shared msg model =
             , accountEffect
             )
 
-        GotUsers sourceKey _ (UsersFailed maybeAccountsPanelMsg) ->
+        GotUsers sourceKey _ _ (UsersFailed maybeAccountsPanelMsg) ->
             ( { model
                 | usersByServer =
                     Dict.update sourceKey (Maybe.map (\feed -> { feed | status = Failed })) model.usersByServer
@@ -646,6 +660,10 @@ updateInner shared msg model =
         ClearSearchClicked ->
             applySearchChange shared { model | searchText = "", searchGeneration = model.searchGeneration + 1 }
 
+        ShowMoreUsers ->
+            -- (the button stays, aria-disabled, once everything is shown: a click on it then changes nothing)
+            ( { model | shown = model.shown + shownStep }, Effect.none )
+
 
 {-| Every `UserSource` this listing should ever fetch from -- a single-element list for either kind
 of target (`federatedTarget`'s own account, or `target`'s own host), or, for the unfiltered `Pages.People`
@@ -729,7 +747,7 @@ fetchSourceEffect shared model source =
                 (model.target |> Maybe.map (\( _, user, _ ) -> user.id))
                 (model.target |> Maybe.map (\( _, _, listingType ) -> listingType) |> Maybe.withDefault EVERYONE)
                 model.searchText
-                |> Task.attempt (fromRellmResult >> GotUsers key accountId)
+                |> Task.attempt (fromRellmResult >> GotUsers key accountId model.searchGeneration)
                 |> Effect.fromCmd
 
         MastodonListingSource ref listingType ->
@@ -741,13 +759,13 @@ fetchSourceEffect shared model source =
                     Mastodon.fetchFollowing ref.instanceHost ref.accountId
             )
                 |> Task.map (List.map (\account -> MastodonListedUser { instanceHost = ref.instanceHost, account = account }))
-                |> Task.attempt (fromFederatedResult >> GotUsers key accountId)
+                |> Task.attempt (fromFederatedResult >> GotUsers key accountId model.searchGeneration)
                 |> Effect.fromCmd
 
         MastodonSearchSource ref ->
             Mastodon.searchAccounts ref.instanceHost model.searchText
                 |> Task.map (List.map (\account -> MastodonListedUser { instanceHost = ref.instanceHost, account = account }))
-                |> Task.attempt (fromFederatedResult >> GotUsers key accountId)
+                |> Task.attempt (fromFederatedResult >> GotUsers key accountId model.searchGeneration)
                 |> Effect.fromCmd
 
         BlueskyListingSource ref listingType ->
@@ -763,7 +781,7 @@ fetchSourceEffect shared model source =
                                     Bluesky.fetchFollows accessToken ref.handle
                         )
                         |> Task.map (Tuple.mapSecond (List.map BlueskyListedUser))
-                        |> Task.attempt (fromBlueskyResult viewerAccount >> GotUsers key accountId)
+                        |> Task.attempt (fromBlueskyResult viewerAccount >> GotUsers key accountId model.searchGeneration)
                         |> Effect.fromCmd
 
                 Nothing ->
@@ -777,7 +795,7 @@ fetchSourceEffect shared model source =
                             Bluesky.fetchFollows (AccountsPanel.browsedBlueskyAuth shared.accounts) ref.handle
                     )
                         |> Task.map (List.map BlueskyListedUser)
-                        |> Task.attempt (fromFederatedResult >> GotUsers key accountId)
+                        |> Task.attempt (fromFederatedResult >> GotUsers key accountId model.searchGeneration)
                         |> Effect.fromCmd
 
         BlueskySearchSource ->
@@ -785,13 +803,13 @@ fetchSourceEffect shared model source =
                 Just viewerAccount ->
                     BlueskyAccounts.performWithBlueskyAccount viewerAccount (\accessToken -> Bluesky.searchActors accessToken model.searchText)
                         |> Task.map (Tuple.mapSecond (List.map BlueskyListedUser))
-                        |> Task.attempt (fromBlueskyResult viewerAccount >> GotUsers key accountId)
+                        |> Task.attempt (fromBlueskyResult viewerAccount >> GotUsers key accountId model.searchGeneration)
                         |> Effect.fromCmd
 
                 Nothing ->
                     Bluesky.searchActors (AccountsPanel.browsedBlueskyAuth shared.accounts) model.searchText
                         |> Task.map (List.map BlueskyListedUser)
-                        |> Task.attempt (fromFederatedResult >> GotUsers key accountId)
+                        |> Task.attempt (fromFederatedResult >> GotUsers key accountId model.searchGeneration)
                         |> Effect.fromCmd
 
 
@@ -901,7 +919,7 @@ applySearchChange : Shared.Model -> Model -> ( Model, Effect Msg )
 applySearchChange shared model =
     let
         ( refetchedModel, refetchEffect ) =
-            refetchSources shared model (candidateSources shared model)
+            refetchSources shared { model | shown = shownStep } (candidateSources shared model)
     in
     ( refetchedModel, Effect.batch [ refetchEffect, pushSearchUrl refetchedModel ] )
 
@@ -1204,9 +1222,57 @@ usersListView shared model =
             p [ class "posts-empty" ] [ text "No people yet." ]
 
         else
-            Html.Keyed.node "div"
-                [ class "users-list flip-animated-column" ]
-                (List.map (userAnimationView shared model) sortedAnimations)
+            div []
+                [ Html.Keyed.node "div"
+                    [ class "users-list flip-animated-column" ]
+                    (List.map (userAnimationView shared model) (List.take model.shown sortedAnimations))
+                , if List.length sortedAnimations > shownStep then
+                    let
+                        remaining : Int
+                        remaining =
+                            List.length sortedAnimations - model.shown
+                    in
+                    div []
+                        [ if remaining > 0 then
+                            -- Fires while it is within view, and again whenever its token changes while it still is -- so a
+                            -- window that doesn't fill the screen keeps growing until it does.
+                            Html.node "scroll-sentinel"
+                                [ attribute "data-token" (String.fromInt model.shown ++ "-" ++ String.fromInt (List.length sortedAnimations))
+                                , on "sentinelvisible" (Decode.succeed ShowMoreUsers)
+                                ]
+                                []
+
+                          else
+                            text ""
+
+                        -- The way on for a browser that can't run the sentinel (no `IntersectionObserver`/custom elements), and
+                        -- for the keyboard. It stays (aria-disabled, so it keeps focus) once everything is shown, rather than
+                        -- vanishing under a keyboard reader who just pressed it.
+                        , button
+                            [ class "users-show-more"
+                            , type_ "button"
+                            , attribute "aria-disabled"
+                                (if remaining > 0 then
+                                    "false"
+
+                                 else
+                                    "true"
+                                )
+                            , onClick ShowMoreUsers
+                            ]
+                            [ text
+                                (if remaining > 0 then
+                                    "Show more (" ++ String.fromInt remaining ++ " left)"
+
+                                 else
+                                    "All " ++ String.fromInt (List.length sortedAnimations) ++ " shown"
+                                )
+                            ]
+                        ]
+
+                  else
+                    text ""
+                ]
 
 
 {-| Wraps `userCardView` in a fading/scaling/collapsing animated `<div>` (see

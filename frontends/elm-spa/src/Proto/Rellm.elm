@@ -989,7 +989,7 @@ type alias PushSubscription =
 {-| The field numbers for the fields of `GetMessagesResponse`. This is mostly useful for internals, like documentation generation.
 
 -}
-fieldNumbersGetMessagesResponse : { messages : Int }
+fieldNumbersGetMessagesResponse : { messages : Int, hasNextPage : Int, nextPageCursor : Int }
 fieldNumbersGetMessagesResponse =
     Proto.Rellm.Internals_.fieldNumbersProto__Rellm__GetMessagesResponse
 
@@ -1039,7 +1039,14 @@ type alias GetMessagesResponse =
 
 -}
 fieldNumbersGetMessagesRequest :
-    { listingType : Int, messageId : Int, messageGroupId : Int, searchText : Int, sentBefore : Int, fromEmail : Int }
+    { listingType : Int
+    , messageId : Int
+    , messageGroupId : Int
+    , searchText : Int
+    , sentBefore : Int
+    , pageCursor : Int
+    , fromEmail : Int
+    }
 fieldNumbersGetMessagesRequest =
     Proto.Rellm.Internals_.fieldNumbersProto__Rellm__GetMessagesRequest
 
@@ -1462,11 +1469,6 @@ encodeGetMembersResponse =
  The members that matched the request.
 
 
-### hasNextPage
-
- Whether there are more members to get.
-
-
 -}
 type alias GetMembersResponse =
     Proto.Rellm.Internals_.Proto__Rellm__GetMembersResponse
@@ -1611,11 +1613,6 @@ encodeGetGroupsResponse =
 ### groups
 
  The groups that matched the request.
-
-
-### hasNextPage
-
- Whether there are more groups to get.
 
 
 -}
@@ -2522,7 +2519,7 @@ type alias Event =
 {-| The field numbers for the fields of `GetEventsResponse`. This is mostly useful for internals, like documentation generation.
 
 -}
-fieldNumbersGetEventsResponse : { events : Int }
+fieldNumbersGetEventsResponse : { events : Int, hasNextPage : Int }
 fieldNumbersGetEventsResponse =
     Proto.Rellm.Internals_.fieldNumbersProto__Rellm__GetEventsResponse
 
@@ -2623,6 +2620,7 @@ fieldNumbersGetEventsRequest :
     , searchText : Int
     , occasionPostIds : Int
     , anonymousAttendeeAuthToken : Int
+    , page : Int
     }
 fieldNumbersGetEventsRequest =
     Proto.Rellm.Internals_.fieldNumbersProto__Rellm__GetEventsRequest
@@ -2693,6 +2691,12 @@ encodeGetEventsRequest =
  Loads multiple events by their occasions' Post IDs - returns one
  Event per matching Occasion (see GetEventsResponse's own doc), not
  the requested Occasion's whole parent Event's full occasion list.
+
+
+### page
+
+ The page of occasions to return, counting from 0: a listing returns up to 1000 occasions per page, in start order
+ (a text search, in rank order). Not used by single `post_id`/`occasion_post_ids` lookups.
 
 
 -}
@@ -3094,7 +3098,7 @@ type alias SyncPostRequest =
 {-| The field numbers for the fields of `GetTagsResponse`. This is mostly useful for internals, like documentation generation.
 
 -}
-fieldNumbersGetTagsResponse : { tags : Int }
+fieldNumbersGetTagsResponse : { tags : Int, hasNextPage : Int }
 fieldNumbersGetTagsResponse =
     Proto.Rellm.Internals_.fieldNumbersProto__Rellm__GetTagsResponse
 
@@ -3526,7 +3530,7 @@ type alias Post =
 {-| The field numbers for the fields of `GetPostsResponse`. This is mostly useful for internals, like documentation generation.
 
 -}
-fieldNumbersGetPostsResponse : { posts : Int }
+fieldNumbersGetPostsResponse : { posts : Int, hasNextPage : Int }
 fieldNumbersGetPostsResponse =
     Proto.Rellm.Internals_.fieldNumbersProto__Rellm__GetPostsResponse
 
@@ -5228,11 +5232,6 @@ encodeGetUsersResponse =
 ### users
 
  The users matching the request.
-
-
-### hasNextPage
-
- Whether there are more pages of results.
 
 
 -}

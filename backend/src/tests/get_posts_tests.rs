@@ -2323,16 +2323,19 @@ mod pagination {
         newest_first: Vec<String>,
     ) {
         let page = |conn: &mut crate::db_connection::PgPooledConnection, page: u32| {
-            ids(&get_posts(GetPostsRequest { page, ..request.clone() }, user, conn).unwrap())
+            get_posts(GetPostsRequest { page, ..request.clone() }, user, conn).unwrap()
         };
-        let first = page(conn, 0);
-        let second = page(conn, 1);
-        let third = page(conn, 2);
+        let (first, second, third) = (page(conn, 0), page(conn, 1), page(conn, 2));
 
-        assert_eq!(first.len(), GET_POSTS_PAGE_SIZE as usize);
-        assert_eq!(second.len(), EXTRA);
-        assert!(third.is_empty());
-        assert_eq!([first, second].concat(), newest_first);
+        assert_eq!(first.posts.len(), GET_POSTS_PAGE_SIZE as usize);
+        assert_eq!(second.posts.len(), EXTRA);
+        assert!(third.posts.is_empty());
+        // Only a page that is followed by another one says so (the extra row fetched to know is never returned).
+        assert_eq!(
+            [first.has_next_page, second.has_next_page, third.has_next_page],
+            [Some(true), Some(false), Some(false)]
+        );
+        assert_eq!([ids(&first), ids(&second)].concat(), newest_first);
     }
 
     #[test]
@@ -2486,6 +2489,59 @@ mod pagination {
             let mut expected = all;
             expected.sort();
             assert_eq!(seen, expected);
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn a_last_page_that_is_exactly_full_has_no_next_page() {
+        let mut conn = test_conn();
+        conn.test_transaction::<_, Status, _>(|conn| {
+            let author = create_user(conn, "paging_exact_author");
+            // Exactly one page of posts: a client guessing from the page size alone would ask for a second one.
+            for i in 0..GET_POSTS_PAGE_SIZE as u64 {
+                create_post(
+                    conn,
+                    Some(&author),
+                    PostOpts {
+                        visibility: Visibility::GlobalPublic,
+                        created_at: Some(ago((i + 1) * 60)),
+                        ..Default::default()
+                    },
+                );
+            }
+            let response = get_posts(
+                GetPostsRequest { author_user_id: Some(author.id.to_proto_id()), ..Default::default() },
+                &None,
+                conn,
+            )
+            .unwrap();
+            assert_eq!(response.posts.len(), GET_POSTS_PAGE_SIZE as usize);
+            assert_eq!(response.has_next_page, Some(false));
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn a_single_post_and_its_replies_have_no_next_page() {
+        let mut conn = test_conn();
+        conn.test_transaction::<_, Status, _>(|conn| {
+            let author = create_user(conn, "paging_single_author");
+            let post = create_post(conn, Some(&author), PostOpts { visibility: Visibility::GlobalPublic, ..Default::default() });
+            let single = get_posts(
+                GetPostsRequest { post_id: Some(post.id.to_proto_id()), ..Default::default() },
+                &None,
+                conn,
+            )
+            .unwrap();
+            assert_eq!((single.posts.len(), single.has_next_page), (1, Some(false)));
+            let replies = get_posts(
+                GetPostsRequest { post_id: Some(post.id.to_proto_id()), reply_depth: Some(1), ..Default::default() },
+                &None,
+                conn,
+            )
+            .unwrap();
+            assert_eq!(replies.has_next_page, Some(false));
             Ok(())
         });
     }

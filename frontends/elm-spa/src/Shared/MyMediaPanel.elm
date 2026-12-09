@@ -187,7 +187,9 @@ type Msg
     | SearchChanged String
     | SearchDebounced Int
     | CloseClicked
-    | GotMediaResult (Result Grpc.Error ( Maybe AccountsPanel.Msg, GetMediaResponse ))
+    | GotMediaResult Int (Result Grpc.Error ( Maybe AccountsPanel.Msg, GetMediaResponse ))
+      -- A `GotMediaResult` whose search is still the current one (see its branch in `update`).
+    | GotCurrentMediaResult (Result Grpc.Error ( Maybe AccountsPanel.Msg, GetMediaResponse ))
       -- Fired when a media item's preview is tapped -- a no-op in Browse mode
       -- (`model.selectionType == Nothing`); while `Just (SingleSelect _)`,
       -- `update` closes the panel instead (see its own doc on why that alone
@@ -503,7 +505,7 @@ sendUpdate accountsPanelModel msg model =
                 Ok resolved ->
                     ( opened
                     , fetchTask accountsPanelModel resolved.account opened.searchText
-                        |> Task.attempt GotMediaResult
+                        |> Task.attempt (GotMediaResult opened.searchVersion)
                     , ( Nothing, Nothing )
                     )
 
@@ -541,14 +543,47 @@ sendUpdate accountsPanelModel msg model =
                                 else
                                     model.status
                           }
-                        , fetchTask accountsPanelModel resolved.account model.searchText |> Task.attempt GotMediaResult
+                        , fetchTask accountsPanelModel resolved.account model.searchText |> Task.attempt (GotMediaResult model.searchVersion)
                         , ( Nothing, Nothing )
                         )
 
                     Err _ ->
                         ( model, Cmd.none, ( Nothing, Nothing ) )
 
-        GotMediaResult (Ok ( maybeAccountsPanelMsg, response )) ->
+        -- A reply to a search the box has since moved on from (`version` is the `searchVersion` it was fetched for) is
+        -- dropped -- the newer search's own fetch follows -- so a slow broad search can't replace a narrower one. Its
+        -- token refresh is still forwarded. A current one is handled as `GotCurrentMediaResult`.
+        GotMediaResult version result ->
+            if version == model.searchVersion then
+                sendUpdate accountsPanelModel (GotCurrentMediaResult result) model
+
+            else
+                case result of
+                    Ok ( maybeAccountsPanelMsg, response ) ->
+                        -- The grid is left to the newer search, but a just-uploaded item this reply happens to hold still
+                        -- joins the selection (`pendingUploadSelection`, see `GotUploadResult`) -- the newer search may
+                        -- well not list it.
+                        let
+                            selectedModel : Model
+                            selectedModel =
+                                case model.pendingUploadSelection of
+                                    Just uploadedId ->
+                                        case List.filter (\media -> media.id == uploadedId) response.media |> List.head of
+                                            Just media ->
+                                                addSelectedMedia (toMediaReference media) { model | pendingUploadSelection = Nothing }
+
+                                            Nothing ->
+                                                model
+
+                                    Nothing ->
+                                        model
+                        in
+                        ( selectedModel, Cmd.none, ( maybeAccountsPanelMsg, Nothing ) )
+
+                    Err _ ->
+                        ( model, Cmd.none, ( Nothing, Nothing ) )
+
+        GotCurrentMediaResult (Ok ( maybeAccountsPanelMsg, response )) ->
             -- `GotUploadResult`/`GotDeleteResult` both re-run `fetchTask`
             -- (see their own docs) *without* first bouncing `status` back to
             -- `Fetching` -- so it's still `Fetched <previous list>` right up
@@ -592,7 +627,7 @@ sendUpdate accountsPanelModel msg model =
             in
             ( selectedModel, Cmd.none, ( maybeAccountsPanelMsg, Nothing ) )
 
-        GotMediaResult (Err err) ->
+        GotCurrentMediaResult (Err err) ->
             ( { model | status = FetchFailed (AccountsPanel.grpcErrorToString err) }, Cmd.none, ( Nothing, Nothing ) )
 
         MediaItemClicked mediaId ->
@@ -702,7 +737,7 @@ sendUpdate accountsPanelModel msg model =
                     in
                     ( nextModel
                     , Cmd.batch
-                        [ fetchTask accountsPanelModel resolved.account model.searchText |> Task.attempt GotMediaResult
+                        [ fetchTask accountsPanelModel resolved.account model.searchText |> Task.attempt (GotMediaResult model.searchVersion)
                         , nextCmd
                         ]
                     , ( Nothing, Nothing )
@@ -743,14 +778,26 @@ sendUpdate accountsPanelModel msg model =
             -- (see `GotMediaResult`'s doc) instead of the whole grid
             -- unmounting to "Loading…" and back around it.
             let
+                -- The confirmed delete takes the tile out of the grid right away (its removing-fade
+                -- starts through `syncMediaAnimations`), so it can't linger -- selectable -- if the
+                -- refetch below is dropped as stale or a replacement search fails.
+                withoutDeleted : Model
+                withoutDeleted =
+                    case model.status of
+                        Fetched list ->
+                            syncMediaAnimations { model | status = Fetched (List.filter (\m -> m.id /= media.id) list) }
+
+                        _ ->
+                            model
+
                 clearedModel : Model
                 clearedModel =
-                    { model | deletingIds = Set.remove media.id model.deletingIds }
+                    { withoutDeleted | deletingIds = Set.remove media.id model.deletingIds }
             in
             case resolve accountsPanelModel model.targetHost of
                 Ok resolved ->
                     ( { clearedModel | status = Fetching }
-                    , fetchTask accountsPanelModel resolved.account model.searchText |> Task.attempt GotMediaResult
+                    , fetchTask accountsPanelModel resolved.account model.searchText |> Task.attempt (GotMediaResult model.searchVersion)
                     , ( maybeAccountsPanelMsg, Nothing )
                     )
 

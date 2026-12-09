@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 /// The reader's messages and tag approvals, for every account they have signed in. Asked for again every half minute
@@ -388,6 +389,17 @@ struct MessageThreadPage: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
                         if model.loading && model.messages.isEmpty { ProgressView().frame(maxWidth: .infinity) }
+                        // The history is read in pages and may be longer than the first ones: say so and offer the rest.
+                        if model.hasOlder {
+                            Button {
+                                Task { await model.loadOlder() }
+                            } label: {
+                                if model.loadingOlder { ProgressView() } else { Text("Load older messages") }
+                            }
+                            .buttonStyle(.bordered)
+                            .disabled(model.loadingOlder)
+                            .frame(maxWidth: .infinity)
+                        }
                         ForEach(model.messages) { message in
                             MessageBubble(message: message, mine: message.sender?.id == account.userId).id(message.id)
                         }
@@ -395,8 +407,14 @@ struct MessageThreadPage: View {
                     .padding(12)
                 }
                 .reportsScroll()
-                .onChange(of: model.messages.count) { _, _ in
-                    if let last = model.messages.last { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } }
+                // Follows the newest message -- not the count, which older messages loaded above would change too.
+                .onChange(of: model.messages.last?.id) { _, lastId in
+                    if let lastId { withAnimation { proxy.scrollTo(lastId, anchor: .bottom) } }
+                }
+                // The history usually ends in the very message the inbox preview already showed, so the newest id doesn't change when
+                // it lands above it: land on the newest message once it first loads (not on a later refresh that may have failed).
+                .onChange(of: model.loadedHistory) { _, loaded in
+                    if loaded, let lastId = model.messages.last?.id { proxy.scrollTo(lastId, anchor: .bottom) }
                 }
             }
             // The reply box sits above the bottom bar and the mini player (the page runs under them), and above the keyboard.
@@ -452,10 +470,19 @@ struct MessageThreadPage: View {
     final class ThreadModel: ObservableObject {
         @Published private(set) var messages: [MessageItem]
         @Published private(set) var loading = false
+        @Published private(set) var loadingOlder = false
+        /// Where the conversation's older messages continue (nil: what is shown reaches its start, or the history isn't loaded yet).
+        @Published private(set) var older: RellmDataSource.MessageHistoryCursor?
+        var hasOlder: Bool { older != nil }
         private let session: NativeSession
         private let account: RellmAccount
         private let groupId: String
         private var started = false
+        /// Whether `messages` is the conversation's loaded history rather than only the inbox's preview of it.
+        @Published private(set) var loadedHistory = false
+        private var loadGeneration = 0
+        private var appliedGeneration = 0
+        private var inFlight = 0
 
         init(session: NativeSession, account: RellmAccount, thread: MessageThread) {
             self.session = session
@@ -468,9 +495,51 @@ struct MessageThreadPage: View {
             if started && !force { return }
             started = true
             guard let data = session.dataSource(host: account.host, account: account.id) else { return }
+            // Loads can overlap (the first one, and the refresh after a reply). A load applies its answer unless a *later-started*
+            // load has already applied one (that one saw the conversation more recently): so a slow, older answer can't put its
+            // stale view over a newer one, but isn't thrown away either when the newer load failed.
+            loadGeneration += 1
+            let generation = loadGeneration
+            inFlight += 1
             loading = true
-            defer { loading = false }
-            if let loaded = try? await data.messages(groupId: groupId), !loaded.isEmpty { messages = loaded }
+            defer {
+                inFlight -= 1
+                loading = inFlight > 0
+            }
+            let result = try? await data.messageHistory(groupId: groupId)
+            guard generation > appliedGeneration else { return }
+            if let loaded = result, !loaded.messages.isEmpty {
+                let fresh = Set(loaded.messages.map(\.id))
+                let heldOlder = messages.filter { !fresh.contains($0.id) }
+                if loadedHistory, heldOlder.count < messages.count {
+                    // A refresh (after a reply, say) brings the newest messages: keep the older ones already loaded above them, and
+                    // where the history continues from them, rather than starting over from the newest 2,000. (Only when the two
+                    // overlap -- with no overlap, more than a refresh's worth arrived in between and what is held no longer joins
+                    // up with what was fetched, so the fetched history stands alone.)
+                    messages = heldOlder + loaded.messages
+                    if heldOlder.isEmpty { older = loaded.older }
+                } else {
+                    messages = loaded.messages
+                    older = loaded.older
+                }
+                loadedHistory = true
+                appliedGeneration = generation
+            }
+            await markRead()
+        }
+
+        /// The next stretch of older messages, put above what is shown.
+        func loadOlder() async {
+            guard let cursor = older, !loadingOlder,
+                let data = session.dataSource(host: account.host, account: account.id)
+            else { return }
+            loadingOlder = true
+            defer { loadingOlder = false }
+            guard let loaded = try? await data.messageHistory(groupId: groupId, from: cursor) else { return }
+            // Already in the server's order (oldest first): put what's new above what is shown, no re-sorting on whole seconds.
+            let known = Set(messages.map(\.id))
+            messages = loaded.messages.filter { !known.contains($0.id) } + messages
+            older = loaded.older
             await markRead()
         }
 
@@ -501,10 +570,14 @@ struct MessageThreadPage: View {
     @MainActor
     final class Holder: ObservableObject {
         private var created: ThreadModel?
+        private var forwarding: AnyCancellable?
         func model(session: NativeSession, account: RellmAccount, thread: MessageThread) -> ThreadModel {
             if let created { return created }
             let model = ThreadModel(session: session, account: account, thread: thread)
             created = model
+            // The page observes this holder, not the model: pass the model's changes (loaded history, the "older" button, its
+            // spinner) on, so the page redraws for them even when no inbox update does.
+            forwarding = model.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
             return model
         }
     }

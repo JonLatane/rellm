@@ -358,4 +358,174 @@ final class RellmDataSourceTests: XCTestCase {
         XCTAssertEqual(request.listingType, .everyone)
         XCTAssertFalse(request.hasSearchText)
     }
+
+    // MARK: has_next_page
+
+    func testEventsFollowThePagesTheServerSays() async throws {
+        let (fake, _, data) = harness()
+        fake.on("GetEvents") { call in
+            let request = (try? Rellm_GetEventsRequest(serializedBytes: call.body)) ?? Rellm_GetEventsRequest()
+            switch request.page {
+            case 0: return feedEventResponse(["a", "b"], hasNextPage: true)
+            default: return feedEventResponse(["c"], hasNextPage: false)
+            }
+        }
+        let result = try await data.eventsListing(.init())
+        XCTAssertEqual(result.events.map(\.eventId), ["a", "b", "c"])
+        XCTAssertTrue(result.isComplete)
+        let pages = try fake.calls("GetEvents").map { try Rellm_GetEventsRequest(serializedBytes: $0.body).page }
+        XCTAssertEqual(pages, [0, 1])
+    }
+
+    func testEventsFromAServerThatCannotPageAreNotAskedAgain() async throws {
+        let (fake, _, data) = harness()
+        // No `has_next_page` (an older server, which ignores `page` too): a short answer is complete, a full one may be cut off.
+        fake.on("GetEvents") { _ in feedEventResponse(["a"], hasNextPage: nil) }
+        var result = try await data.eventsListing(.init())
+        XCTAssertTrue(result.isComplete)
+        XCTAssertEqual(fake.calls("GetEvents").count, 1)
+
+        fake.on("GetEvents") { _ in feedEventResponse((0..<1000).map { "e\($0)" }, hasNextPage: nil) }
+        result = try await data.eventsListing(.init())
+        XCTAssertFalse(result.isComplete)
+        XCTAssertEqual(fake.calls("GetEvents").count, 2, "one request each, not a loop")
+    }
+
+    func testAFullPageOfEventsThatIsTheLastOneIsComplete() async throws {
+        let (fake, _, data) = harness()
+        fake.on("GetEvents") { _ in feedEventResponse((0..<1000).map { "e\($0)" }, hasNextPage: false) }
+        let result = try await data.eventsListing(.init())
+        XCTAssertTrue(result.isComplete)
+        XCTAssertEqual(fake.calls("GetEvents").count, 1)
+    }
+
+    func testPostsAndUsersTrustHasNextPageAndOnlyGuessWithoutIt() async throws {
+        let (fake, _, data) = harness()
+        // The server says there is no next page, though this one is full: believed.
+        fake.on("GetPosts") { _ in feedPostsResponse(count: 200, hasNextPage: false) }
+        var result = try await data.posts(.init())
+        XCTAssertFalse(result.hasMore)
+        // Says there is one: believed (and a short page can't contradict it).
+        fake.on("GetPosts") { _ in feedPostsResponse(count: 3, hasNextPage: true) }
+        result = try await data.posts(.init())
+        XCTAssertTrue(result.hasMore)
+        // Says nothing (an older server): a full page has a successor, a short one doesn't.
+        fake.on("GetPosts") { _ in feedPostsResponse(count: 200, hasNextPage: nil) }
+        result = try await data.posts(.init())
+        XCTAssertTrue(result.hasMore)
+        fake.on("GetPosts") { _ in feedPostsResponse(count: 199, hasNextPage: nil) }
+        result = try await data.posts(.init())
+        XCTAssertFalse(result.hasMore)
+
+        fake.on("GetUsers") { _ in feedUsersResponse(count: 1000, hasNextPage: false) }
+        var userResult = try await data.users()
+        XCTAssertFalse(userResult.hasMore)
+        fake.on("GetUsers") { _ in feedUsersResponse(count: 1000, hasNextPage: nil) }
+        userResult = try await data.users()
+        XCTAssertTrue(userResult.hasMore)
+    }
+
+    func testAConversationReadsOlderMessagesWhileTheServerSaysThereAreSome() async throws {
+        let (fake, _, data) = harness()
+        fake.on("GetMessages") { call in
+            let request = (try? Rellm_GetMessagesRequest(serializedBytes: call.body)) ?? Rellm_GetMessagesRequest()
+            return request.hasSentBefore ? feedMessagesResponse(["old"], from: 100, hasNextPage: false) : feedMessagesResponse(["new1", "new2"], from: 2000, hasNextPage: true)
+        }
+        let history = try await data.messageHistory(groupId: "g1")
+        XCTAssertEqual(history.messages.map(\.id), ["old", "new2", "new1"])
+        XCTAssertNil(history.older)
+        let requests = try fake.calls("GetMessages").map { try Rellm_GetMessagesRequest(serializedBytes: $0.body) }
+        XCTAssertEqual(requests.map(\.hasSentBefore), [false, true])
+        // From a server that sends no cursor: the oldest answer is at 1999 s; timestamps are whole seconds and `sent_before` is
+        // exclusive, so asking from the end of that second keeps older messages that share it.
+        XCTAssertEqual(requests[1].sentBefore.date, Date(timeIntervalSince1970: 2000))
+    }
+
+    func testAConversationFollowsTheServersCursorThroughABusySecond() async throws {
+        let (fake, _, data) = harness()
+        fake.on("GetMessages") { call in
+            let request = (try? Rellm_GetMessagesRequest(serializedBytes: call.body)) ?? Rellm_GetMessagesRequest()
+            // Every message of the first two pages shares one second: only the server's cursor can step through them.
+            switch request.hasPageCursor ? request.pageCursor : "" {
+            case "": return feedMessagesResponse(["a", "b"], from: 500, hasNextPage: true, nextPageCursor: "c1", sameSecond: true)
+            case "c1": return feedMessagesResponse(["c", "d"], from: 500, hasNextPage: true, nextPageCursor: "c2", sameSecond: true)
+            default: return feedMessagesResponse(["e"], from: 100, hasNextPage: false)
+            }
+        }
+        let history = try await data.messageHistory(groupId: "g1")
+        // The server's order (newest first: a, b, c, d, e) reversed -- not re-sorted on the tied whole seconds.
+        XCTAssertEqual(history.messages.map(\.id), ["e", "d", "c", "b", "a"])
+        XCTAssertNil(history.older)
+        let requests = try fake.calls("GetMessages").map { try Rellm_GetMessagesRequest(serializedBytes: $0.body) }
+        XCTAssertEqual(requests.map { $0.hasPageCursor ? $0.pageCursor : "-" }, ["-", "c1", "c2"])
+        XCTAssertFalse(requests.contains { $0.hasSentBefore })
+    }
+
+    func testAConversationLongerThanTheCapSaysWhereItContinues() async throws {
+        let (fake, _, data) = harness()
+        fake.on("GetMessages") { call in
+            let request = (try? Rellm_GetMessagesRequest(serializedBytes: call.body)) ?? Rellm_GetMessagesRequest()
+            let page = Int(request.hasPageCursor ? request.pageCursor : "0") ?? 0
+            return feedMessagesResponse(["m\(page)"], from: 10_000 - page, hasNextPage: page < 11, nextPageCursor: page < 11 ? String(page + 1) : nil)
+        }
+        let first = try await data.messageHistory(groupId: "g1")
+        XCTAssertEqual(first.messages.count, RellmDataSource.maxMessagePages)
+        let older = try XCTUnwrap(first.older, "the cap is not the start of the conversation")
+        XCTAssertEqual(older.pageCursor, String(RellmDataSource.maxMessagePages))
+        let rest = try await data.messageHistory(groupId: "g1", from: older)
+        XCTAssertEqual(rest.messages.map(\.id), ["m11", "m10"])
+        XCTAssertNil(rest.older)
+    }
+}
+
+
+// Canned `has_next_page` answers for the paging specs below.
+fileprivate func feedEventResponse(_ ids: [String], hasNextPage: Bool?) -> Rellm_GetEventsResponse {
+    var response = Rellm_GetEventsResponse()
+    response.events = ids.map { id in
+        var event = Rellm_Event()
+        event.post.id = id
+        var occasion = Rellm_Occasion()
+        occasion.post.id = "o-\(id)"
+        event.occasions = [occasion]
+        return event
+    }
+    if let hasNextPage { response.hasNextPage_p = hasNextPage }
+    return response
+}
+
+fileprivate func feedPostsResponse(count: Int, hasNextPage: Bool?) -> Rellm_GetPostsResponse {
+    var response = Rellm_GetPostsResponse()
+    response.posts = (0..<count).map { index in
+        var post = Rellm_Post()
+        post.id = "p\(index)"
+        return post
+    }
+    if let hasNextPage { response.hasNextPage_p = hasNextPage }
+    return response
+}
+
+fileprivate func feedUsersResponse(count: Int, hasNextPage: Bool?) -> Rellm_GetUsersResponse {
+    var response = Rellm_GetUsersResponse()
+    response.users = (0..<count).map { index in
+        var user = Rellm_User()
+        user.id = "u\(index)"
+        user.username = "user\(index)"
+        return user
+    }
+    if let hasNextPage { response.hasNextPage_p = hasNextPage }
+    return response
+}
+
+fileprivate func feedMessagesResponse(_ ids: [String], from seconds: Int, hasNextPage: Bool?, nextPageCursor: String? = nil, sameSecond: Bool = false) -> Rellm_GetMessagesResponse {
+    var response = Rellm_GetMessagesResponse()
+    response.messages = ids.enumerated().map { index, id in
+        var message = Rellm_Message()
+        message.id = id
+        message.createdAt = .init(date: Date(timeIntervalSince1970: Double(sameSecond ? seconds : seconds - index)))
+        return message
+    }
+    if let hasNextPage { response.hasNextPage_p = hasNextPage }
+    if let nextPageCursor { response.nextPageCursor = nextPageCursor }
+    return response
 }

@@ -690,6 +690,52 @@ nonisolated struct Rellm_RedeemAppleTransactionRequest: Sendable {
   init() {}
 }
 
+/// Admin only. Sets the App Store price of a product (the one named by `MarketProduct.apple_product_id`) to the lowest App
+/// Store price point not below `MarketProduct.apple_amount`, through the App Store Connect API
+/// (`ServerConfiguration.app_store_connect_config`). See `SyncApplePrice`.
+nonisolated struct Rellm_SyncApplePriceRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var marketProductID: String = String()
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+/// What `SyncApplePrice` set.
+nonisolated struct Rellm_SyncApplePriceResponse: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The App Store product that was priced.
+  var appleProductID: String = String()
+
+  /// The price now set in the base territory (USA), in US cents: the lowest App Store price point at or above the
+  /// product's `apple_amount`, which can be a little over it (Apple only sells fixed price points).
+  var price: Int64 = 0
+
+  /// What the product's `apple_amount` asked for, in US cents.
+  var requestedPrice: Int64 = 0
+
+  /// The territory the price was set for. Apple derives the other territories from it for in-app purchases; for a
+  /// subscription the other territories keep their own prices until set in App Store Connect.
+  var territory: String = String()
+
+  /// Whether this was a subscription (true) or a one-time in-app purchase.
+  var isSubscription: Bool = false
+
+  /// For a subscription: people already subscribed keep the price they pay now (only new subscribers pay the new price).
+  var existingSubscribersKeepPrice: Bool = false
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
 /// A pending Stripe Checkout Session, ready to redirect the buyer's browser to.
 nonisolated struct Rellm_MakeMarketPurchaseResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
@@ -2228,6 +2274,91 @@ nonisolated extension Rellm_RedeemAppleTransactionRequest: SwiftProtobuf.Message
 
   static func ==(lhs: Rellm_RedeemAppleTransactionRequest, rhs: Rellm_RedeemAppleTransactionRequest) -> Bool {
     if lhs.signedTransaction != rhs.signedTransaction {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_SyncApplePriceRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".SyncApplePriceRequest"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}market_product_id\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.marketProductID) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.marketProductID.isEmpty {
+      try visitor.visitSingularStringField(value: self.marketProductID, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_SyncApplePriceRequest, rhs: Rellm_SyncApplePriceRequest) -> Bool {
+    if lhs.marketProductID != rhs.marketProductID {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_SyncApplePriceResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".SyncApplePriceResponse"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}apple_product_id\0\u{1}price\0\u{3}requested_price\0\u{1}territory\0\u{3}is_subscription\0\u{3}existing_subscribers_keep_price\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.appleProductID) }()
+      case 2: try { try decoder.decodeSingularInt64Field(value: &self.price) }()
+      case 3: try { try decoder.decodeSingularInt64Field(value: &self.requestedPrice) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.territory) }()
+      case 5: try { try decoder.decodeSingularBoolField(value: &self.isSubscription) }()
+      case 6: try { try decoder.decodeSingularBoolField(value: &self.existingSubscribersKeepPrice) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.appleProductID.isEmpty {
+      try visitor.visitSingularStringField(value: self.appleProductID, fieldNumber: 1)
+    }
+    if self.price != 0 {
+      try visitor.visitSingularInt64Field(value: self.price, fieldNumber: 2)
+    }
+    if self.requestedPrice != 0 {
+      try visitor.visitSingularInt64Field(value: self.requestedPrice, fieldNumber: 3)
+    }
+    if !self.territory.isEmpty {
+      try visitor.visitSingularStringField(value: self.territory, fieldNumber: 4)
+    }
+    if self.isSubscription != false {
+      try visitor.visitSingularBoolField(value: self.isSubscription, fieldNumber: 5)
+    }
+    if self.existingSubscribersKeepPrice != false {
+      try visitor.visitSingularBoolField(value: self.existingSubscribersKeepPrice, fieldNumber: 6)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_SyncApplePriceResponse, rhs: Rellm_SyncApplePriceResponse) -> Bool {
+    if lhs.appleProductID != rhs.appleProductID {return false}
+    if lhs.price != rhs.price {return false}
+    if lhs.requestedPrice != rhs.requestedPrice {return false}
+    if lhs.territory != rhs.territory {return false}
+    if lhs.isSubscription != rhs.isSubscription {return false}
+    if lhs.existingSubscribersKeepPrice != rhs.existingSubscribersKeepPrice {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

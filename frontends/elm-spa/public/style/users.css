@@ -1,6 +1,11 @@
 /* People/Following/Followers/Friends listings -- see Components/Pages/UsersPage.elm,
    Components/Users.elm's `userCard`. */
 
+.users-show-more {
+  display: block;
+  margin: 0 auto 1rem;
+}
+
 .users-list {
   display: flex;
   flex-direction: column;

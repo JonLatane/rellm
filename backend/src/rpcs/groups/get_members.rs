@@ -11,6 +11,9 @@ use crate::rpcs::validations::*;
 use crate::schema::media;
 use crate::schema::{follows, memberships, users};
 
+/// Members per page. Queries fetch one more row than this, which only says whether a next page exists.
+const PAGE_SIZE: i64 = 100;
+
 pub fn get_members(
     request: GetMembersRequest,
     user: &Option<&models::User>,
@@ -94,7 +97,7 @@ fn get_all_members(
     let target_follows_columns = target_follows.fields(follows::all_columns);
 
     let matched_user_id = user.map(|u| u.id);
-    let members: Vec<Member> = memberships::table
+    let mut rows = memberships::table
         .inner_join(users::table)
         .left_join(
             follows::table.on(follows::target_user_id
@@ -123,9 +126,9 @@ fn get_all_members(
         //         .eq_any(visibilities)
         //         .or(users::id.nullable().eq(user.map(|u| u.id))),
         // )
-        .order(memberships::created_at.desc())
-        .limit(100)
-        .offset((page * 100).into())
+        .order((memberships::created_at.desc(), memberships::id.desc()))
+        .limit(PAGE_SIZE + 1)
+        .offset(i64::from(page.max(0)) * PAGE_SIZE)
         .load::<(
             models::Membership,
             models::User,
@@ -133,7 +136,10 @@ fn get_all_members(
             Option<models::Follow>,
             Option<models::MediaReference>,
         )>(conn)
-        .unwrap()
+        .unwrap();
+    let has_next_page = rows.len() > PAGE_SIZE as usize;
+    rows.truncate(PAGE_SIZE as usize);
+    let members: Vec<Member> = rows
         .iter()
         .map(
             |(membership, row_user, follow, target_follow, media_reference)| {
@@ -155,7 +161,7 @@ fn get_all_members(
         .collect();
     GetMembersResponse {
         members,
-        has_next_page: false,
+        has_next_page: Some(has_next_page),
     }
 }
 
@@ -183,7 +189,7 @@ fn get_members_by_username(
     let target_follows_columns = target_follows.fields(follows::all_columns);
 
     let matched_user_id = user.map(|u| u.id);
-    let members: Vec<Member> = memberships::table
+    let mut rows = memberships::table
         .inner_join(users::table)
         .left_join(
             follows::table.on(follows::target_user_id
@@ -213,9 +219,9 @@ fn get_members_by_username(
         //         .eq_any(visibilities)
         //         .or(users::id.nullable().eq(user.map(|u| u.id))),
         // )
-        .order(memberships::created_at.desc())
-        .limit(100)
-        .offset((page * 100).into())
+        .order((memberships::created_at.desc(), memberships::id.desc()))
+        .limit(PAGE_SIZE + 1)
+        .offset(i64::from(page.max(0)) * PAGE_SIZE)
         .load::<(
             models::Membership,
             models::User,
@@ -223,7 +229,10 @@ fn get_members_by_username(
             Option<models::Follow>,
             Option<models::MediaReference>,
         )>(conn)
-        .unwrap()
+        .unwrap();
+    let has_next_page = rows.len() > PAGE_SIZE as usize;
+    rows.truncate(PAGE_SIZE as usize);
+    let members: Vec<Member> = rows
         .iter()
         .map(
             |(membership, row_user, follow, target_follow, media_reference)| Member {
@@ -240,6 +249,6 @@ fn get_members_by_username(
         .collect();
     GetMembersResponse {
         members,
-        has_next_page: false,
+        has_next_page: Some(has_next_page),
     }
 }

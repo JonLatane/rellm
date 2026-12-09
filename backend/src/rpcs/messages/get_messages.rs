@@ -1,8 +1,8 @@
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use diesel::{
     dsl::sql,
-    sql_types::{Bool, Text},
+    sql_types::{BigInt, Bool, Text, Timestamp},
     *,
 };
 use diesel_full_text_search::{
@@ -20,8 +20,79 @@ use crate::schema::{message_recipients, messages, messaging_groups, users};
 
 const PAGE_SIZE: i64 = 200;
 
-fn sent_before(request: &GetMessagesRequest) -> Option<SystemTime> {
-    request.sent_before.as_ref().map(|ts| ts.to_db())
+/// 10000-01-01T00:00:00Z in microseconds since the epoch: a `page_cursor` must name an instant before it (any stored
+/// message is, fractional microseconds of the last second of year 9999 included).
+const CURSOR_MICROS_LIMIT: u64 = 253_402_300_800_000_000;
+
+/// Where a listing's next page starts: strictly older than this point. Messages are ordered by
+/// `(created_at, id)` newest first, so a page boundary can fall *inside* a run of messages sharing a
+/// `created_at` (one transaction inserts many with the same `now()`; `sent_before` travels as whole
+/// seconds): `id` is the tie-break that makes the boundary exact.
+#[derive(Clone, Copy)]
+struct Cutoff {
+    created_at: SystemTime,
+    /// `None` for a plain `sent_before`, which has no message to break ties with.
+    id: Option<i64>,
+}
+
+/// The request's cutoff: `page_cursor` (what a previous response's `next_page_cursor` said) wins over
+/// `sent_before`. A cursor is `<microseconds since the epoch>.<message id>`; clients treat it as opaque.
+fn cutoff(request: &GetMessagesRequest) -> Result<Option<Cutoff>, Status> {
+    if let Some(cursor) = request.page_cursor.as_deref() {
+        let invalid = || Status::new(Code::InvalidArgument, "invalid_page_cursor");
+        let (micros, id) = cursor.split_once('.').ok_or_else(invalid)?;
+        let micros: u64 = micros.parse().map_err(|_| invalid())?;
+        let id: i64 = id.parse().map_err(|_| invalid())?;
+        // Only instants the database can hold (and Diesel can encode) are cursors: anything past year 9999 is not one, and
+        // would otherwise fail later as an internal error.
+        if micros >= CURSOR_MICROS_LIMIT || id < 0 {
+            return Err(invalid());
+        }
+        let created_at = UNIX_EPOCH
+            .checked_add(Duration::from_micros(micros))
+            .ok_or_else(invalid)?;
+        return Ok(Some(Cutoff {
+            created_at,
+            id: Some(id),
+        }));
+    }
+    Ok(request.sent_before.as_ref().map(|ts| Cutoff {
+        created_at: ts.to_db(),
+        id: None,
+    }))
+}
+
+/// The cursor that continues a listing after `last`, the oldest message it returned.
+fn next_page_cursor(last: &models::Message) -> Option<String> {
+    let micros = last.created_at.duration_since(UNIX_EPOCH).ok()?.as_micros();
+    Some(format!("{micros}.{}", last.id))
+}
+
+/// Narrows a boxed `messages` query to what lies strictly past `cutoff`, in `(created_at, id)` order.
+macro_rules! apply_cutoff {
+    ($query:expr, $cutoff:expr) => {
+        match $cutoff {
+            Some(Cutoff {
+                created_at,
+                id: Some(id),
+            }) => $query
+                // The plain bound lets the existing `(messaging_group_id, created_at)` index seek straight to the boundary
+                // instant and skip everything already returned; the row comparison then settles the ties at that instant.
+                .filter(messages::created_at.le(created_at))
+                .filter(
+                    diesel::dsl::sql::<Bool>("(messages.created_at, messages.id) < (")
+                        .bind::<Timestamp, _>(created_at)
+                        .sql(", ")
+                        .bind::<BigInt, _>(id)
+                        .sql(")"),
+                ),
+            Some(Cutoff {
+                created_at,
+                id: None,
+            }) => $query.filter(messages::created_at.lt(created_at)),
+            None => $query,
+        }
+    };
 }
 
 // `request.search_text`, trimmed and required non-empty - mirrors `get_users::required_search_text`/
@@ -63,8 +134,11 @@ pub fn get_messages(
         "authentication_required",
     ))?;
 
-    let cutoff = sent_before(&request);
-    let result = match (
+    let cutoff = cutoff(&request)?;
+    // Every listing fetches `PAGE_SIZE + 1` messages: the extra (oldest) one only says there are older ones, and is
+    // dropped below. A single message is not a listing.
+    let is_listing = request.message_id.is_none();
+    let mut result = match (
         request.to_owned().message_id,
         request.to_owned().message_group_id,
         request.to_owned().from_email,
@@ -101,8 +175,18 @@ pub fn get_messages(
         )?,
     };
 
+    let has_next_page = is_listing && result.len() > PAGE_SIZE as usize;
+    result.truncate(PAGE_SIZE as usize);
+    let next_page_cursor = if has_next_page {
+        result.last().and_then(|message| next_page_cursor(&message.0))
+    } else {
+        None
+    };
+
     Ok(GetMessagesResponse {
         messages: convert_messages(&result, user.id, conn),
+        has_next_page: Some(has_next_page),
+        next_page_cursor,
     })
 }
 
@@ -129,7 +213,7 @@ fn get_by_message_id(
             Option<models::Author>,
             models::MessagingGroup,
         )>(conn)
-        .map_err(|_| Status::new(Code::NotFound, "message_not_found"))?;
+        .map_err(|e| lookup_error(e, "message_not_found"))?;
 
     // Non-admin access is limited to messages the user sent or was a To/Cc/Bcc recipient of -
     // matching `get_personal_messages`' own access filter (see its doc comment).
@@ -166,7 +250,7 @@ fn get_messaging_group_messages(
     user: &models::User,
     message_group_id: &str,
     is_system_listing: bool,
-    cutoff: Option<SystemTime>,
+    cutoff: Option<Cutoff>,
     conn: &mut PgPooledConnection,
 ) -> Result<Vec<MarshalableMessage>, Status> {
     let group_db_id = message_group_id
@@ -175,7 +259,7 @@ fn get_messaging_group_messages(
     let group = messaging_groups::table
         .find(group_db_id)
         .first::<models::MessagingGroup>(conn)
-        .map_err(|_| Status::new(Code::NotFound, "messaging_group_not_found"))?;
+        .map_err(|e| lookup_error(e, "messaging_group_not_found"))?;
 
     // Unlike `get_by_message_id`, Bcc'd recipients don't get a pass here - browsing an entire
     // group's history is exactly the access `MessagingGroup.sorted_user_ids` (deliberately
@@ -188,13 +272,11 @@ fn get_messaging_group_messages(
         .left_join(users::table.on(messages::from_user_id.eq(users::id.nullable())))
         .filter(messages::messaging_group_id.eq(group_db_id))
         .select((models::MESSAGE_COLUMNS, models::AUTHOR_COLUMNS.nullable()))
-        .order(messages::created_at.desc())
-        .limit(PAGE_SIZE)
+        .order((messages::created_at.desc(), messages::id.desc()))
+        .limit(PAGE_SIZE + 1)
         .into_boxed();
 
-    if let Some(cutoff) = cutoff {
-        query = query.filter(messages::created_at.lt(cutoff));
-    }
+    query = apply_cutoff!(query, cutoff);
 
     let viewing_user_id = if is_system_listing {
         None
@@ -227,7 +309,7 @@ fn get_by_from_email(
     user: &models::User,
     from_email: &str,
     is_system_listing: bool,
-    cutoff: Option<SystemTime>,
+    cutoff: Option<Cutoff>,
     conn: &mut PgPooledConnection,
 ) -> Result<Vec<MarshalableMessage>, Status> {
     let mut query = messages::table
@@ -248,8 +330,8 @@ fn get_by_from_email(
             models::AUTHOR_COLUMNS.nullable(),
             messaging_groups::all_columns,
         ))
-        .order(messages::created_at.desc())
-        .limit(PAGE_SIZE)
+        .order((messages::created_at.desc(), messages::id.desc()))
+        .limit(PAGE_SIZE + 1)
         .into_boxed();
 
     if !is_system_listing {
@@ -261,9 +343,7 @@ fn get_by_from_email(
         );
     }
 
-    if let Some(cutoff) = cutoff {
-        query = query.filter(messages::created_at.lt(cutoff));
-    }
+    query = apply_cutoff!(query, cutoff);
 
     let viewing_user_id = if is_system_listing {
         None
@@ -294,7 +374,7 @@ fn get_by_from_email(
 fn get_personal_messages(
     user: &models::User,
     search_text: Option<&str>,
-    cutoff: Option<SystemTime>,
+    cutoff: Option<Cutoff>,
     conn: &mut PgPooledConnection,
 ) -> Result<Vec<MarshalableMessage>, Status> {
     let mut query = messages::table
@@ -318,13 +398,11 @@ fn get_personal_messages(
             models::AUTHOR_COLUMNS.nullable(),
             messaging_groups::all_columns,
         ))
-        .order(messages::created_at.desc())
-        .limit(PAGE_SIZE)
+        .order((messages::created_at.desc(), messages::id.desc()))
+        .limit(PAGE_SIZE + 1)
         .into_boxed();
 
-    if let Some(cutoff) = cutoff {
-        query = query.filter(messages::created_at.lt(cutoff));
-    }
+    query = apply_cutoff!(query, cutoff);
 
     if let Some(search_text) = search_text {
         // "simple" (not "english") to match messages_build_search_text/users_build_search_text's
@@ -365,7 +443,7 @@ fn get_personal_messages(
 // `get_messages` before dispatching here).
 fn get_system_messages(
     search_text: Option<&str>,
-    cutoff: Option<SystemTime>,
+    cutoff: Option<Cutoff>,
     conn: &mut PgPooledConnection,
 ) -> Result<Vec<MarshalableMessage>, Status> {
     let mut query = messages::table
@@ -378,13 +456,11 @@ fn get_system_messages(
             models::AUTHOR_COLUMNS.nullable(),
             messaging_groups::all_columns,
         ))
-        .order(messages::created_at.desc())
-        .limit(PAGE_SIZE)
+        .order((messages::created_at.desc(), messages::id.desc()))
+        .limit(PAGE_SIZE + 1)
         .into_boxed();
 
-    if let Some(cutoff) = cutoff {
-        query = query.filter(messages::created_at.lt(cutoff));
-    }
+    query = apply_cutoff!(query, cutoff);
 
     if let Some(search_text) = search_text {
         let message_query = to_tsquery_with_search_config(
@@ -414,4 +490,13 @@ fn get_system_messages(
         .collect();
 
     Ok(result)
+}
+
+/// What a failed single-row lookup means to the client: only a row that is really absent is `NotFound` -- a client treats that as
+/// final (the thread is gone or not theirs) -- while any other database failure is `Internal`, which a client may simply retry.
+fn lookup_error(error: diesel::result::Error, not_found: &'static str) -> Status {
+    match error {
+        diesel::result::Error::NotFound => Status::new(Code::NotFound, not_found),
+        _ => Status::new(Code::Internal, "error_loading_messages"),
+    }
 }

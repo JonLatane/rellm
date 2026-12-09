@@ -576,6 +576,10 @@ type alias ServerFeed =
     -- restored from `Shared.EventsCache` -- a fetch landing replaces them with fresh ones (`cacheAlertView`).
     , fetchedAt : Maybe Time.Posix
     , fromCache : Bool
+
+    -- The events are what a fetch got before a later page failed (`GetEventsResponse.has_next_page` still says more
+    -- follow): shown, but never kept in `Shared.EventsCache` as if whole, so coming back fetches the source again.
+    , incomplete : Bool
     }
 
 
@@ -1266,6 +1270,7 @@ updateInner shared msg model =
                                     , refreshing = False
                                     , fetchedAt = Just (Maybe.withDefault shared.time.now model.now)
                                     , fromCache = False
+                                    , incomplete = response.hasNextPage == Just True
                                 }
                             )
                         )
@@ -2267,6 +2272,7 @@ refetchServers shared model serversToFetch =
                         -- A kept feed keeps its age too -- it only changes once the new events land.
                         , fetchedAt = Dict.get source.key dict |> Maybe.andThen (\feed -> if feed.accountId == accountId then feed.fetchedAt else Nothing)
                         , fromCache = Dict.get source.key dict |> Maybe.map (\feed -> feed.accountId == accountId && feed.fromCache) |> Maybe.withDefault False
+                        , incomplete = Dict.get source.key dict |> Maybe.map (\feed -> feed.accountId == accountId && feed.incomplete) |> Maybe.withDefault False
                         }
                         dict
 
@@ -2400,7 +2406,7 @@ snapshotOf model =
         feeds : Dict String EventsCache.CachedFeed
         feeds =
             model.eventsByServer
-                |> Dict.filter (\key feed -> EventsCache.isCacheable key feed && not (Set.member feed.host model.rsvpdHosts))
+                |> Dict.filter (\key feed -> EventsCache.isCacheable key feed && not feed.incomplete && not (Set.member feed.host model.rsvpdHosts))
                 |> Dict.toList
                 |> List.filterMap
                     (\( key, feed ) ->
@@ -2446,6 +2452,7 @@ seedFromSnapshot snapshot model =
                         , refreshing = False
                         , fetchedAt = cached.fetchedAt
                         , fromCache = True
+                        , incomplete = False
                         }
                     )
                     snapshot.feeds
@@ -2464,9 +2471,12 @@ storeEffect : Msg -> Model -> Effect Msg
 storeEffect msg model =
     case msg of
         GotServerEvents _ _ _ (Ok _) ->
+            -- `snapshotOf` leaves out a feed cut short by a failing later page (`ServerFeed.incomplete`).
+            -- With nothing left to keep, an older snapshot of this path must go too, or Back would restore it and skip the
+            -- fetch the page owes.
             snapshotOf model
                 |> Maybe.map (\snapshot -> Effect.fromShared (Shared.EventsCacheMsg (EventsCache.Store model.path snapshot)))
-                |> Maybe.withDefault Effect.none
+                |> Maybe.withDefault (Effect.fromShared (Shared.EventsCacheMsg (EventsCache.Evict model.path)))
 
         _ ->
             Effect.none

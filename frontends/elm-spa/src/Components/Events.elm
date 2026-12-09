@@ -49,12 +49,12 @@ import Gen.Route
 import Grpc
 import Html exposing (Html, a, div, span, text)
 import Html.Attributes exposing (attribute, class, href, rel, target, title)
-import Proto.Rellm exposing (Event, GetEventsRequest, GetEventsResponse, Location, Occasion, Post, SyncDestination, defaultEvent, defaultGetEventsRequest, defaultOccasion, defaultPost, defaultTimeFilter)
+import Proto.Rellm exposing (Event, GetEventsRequest, GetEventsResponse, Location, Occasion, Post, SyncDestination, defaultEvent, defaultGetEventsRequest, defaultGetEventsResponse, defaultOccasion, defaultPost, defaultTimeFilter)
 import Proto.Rellm.EventListingType exposing (EventListingType(..))
 import Proto.Rellm.Rellm as Rellm
 import Proto.Rellm.SyncSource.Configuration as SyncSourceConfiguration
 import Shared.AccountsPanel as AccountsPanel exposing (performWithOptionalAccountServer)
-import Shared.AccountsPanel.RellmAccounts exposing (RellmAccount)
+import Shared.AccountsPanel.RellmAccounts as RellmAccounts exposing (RellmAccount)
 import Shared.AccountsPanel.RellmServers as RellmServers exposing (RellmServer, withAccessToken)
 import Shared.Conversions exposing (posixToTimestamp, timestampToPosix)
 import Shared.Time as SharedTime
@@ -348,11 +348,51 @@ fetchEvents accountsPanelModel maybeAccountServer authorUserId excludedAuthorUse
         accountsPanelModel
         maybeAccountServer
         (\server maybeToken ->
-            Grpc.new Rellm.getEvents request
-                |> Grpc.setHost (RellmServers.rellmServerUrl server)
-                |> withAccessToken maybeToken
-                |> Grpc.toTask
+            let
+                -- A server answers up to 1000 occasions per page: keep asking while it says there are more
+                -- (`GetEventsResponse.has_next_page`), so a busy calendar isn't silently cut at the first page. A
+                -- server that predates the field doesn't say (`Nothing`) and doesn't know `page` either (it would
+                -- answer page 0 again), so it is not paged.
+                fetchPage : Int -> List Event -> Task Grpc.Error GetEventsResponse
+                fetchPage page earlier =
+                    Grpc.new Rellm.getEvents { request | page = page }
+                        |> Grpc.setHost (RellmServers.rellmServerUrl server)
+                        |> withAccessToken maybeToken
+                        |> Grpc.toTask
+                        |> Task.andThen
+                            (\response ->
+                                let
+                                    events : List Event
+                                    events =
+                                        earlier ++ response.events
+                                in
+                                if response.hasNextPage == Just True && page + 1 < maxListingPages then
+                                    -- A later page failing keeps the pages already read (still saying more follow) --
+                                    -- except a rejected access token, which goes on to the account wrapper (it refreshes
+                                    -- the token and runs the whole listing again).
+                                    fetchPage (page + 1) events
+                                        |> Task.onError
+                                            (\err ->
+                                                if RellmAccounts.isInvalidAccessTokenError err then
+                                                    Task.fail err
+
+                                                else
+                                                    Task.succeed { defaultGetEventsResponse | events = events, hasNextPage = Just True }
+                                            )
+
+                                else
+                                    Task.succeed { response | events = events }
+                            )
+            in
+            fetchPage 0 []
         )
+
+
+{-| The most pages `fetchEvents` follows: 10,000 occasions, far more than a calendar shows.
+-}
+maxListingPages : Int
+maxListingPages =
+    10
 
 
 {-| Fetches the `Event`/`Occasion` data for a batch of `Occasion`

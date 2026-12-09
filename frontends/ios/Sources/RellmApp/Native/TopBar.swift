@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// Which popover drops from the top bar.
 enum TopPanelKind: Equatable, Sendable { case messages, starred }
@@ -24,27 +27,79 @@ extension EnvironmentValues {
     }
 }
 
-private struct BarTopKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+#if canImport(UIKit)
+/// Reports where the view it backs starts in the window (UIKit's own answer -- SwiftUI's `.global` frame can disagree about what
+/// "global" is under a navigation container), whenever it is laid out.
+private struct WindowTopProbe: UIViewRepresentable {
+    let onChange: (CGFloat) -> Void
+
+    func makeUIView(context: Context) -> ProbeView {
+        let view = ProbeView()
+        view.onChange = onChange
+        return view
+    }
+
+    func updateUIView(_ view: ProbeView, context: Context) {
+        view.onChange = onChange
+        view.report()
+    }
+
+    final class ProbeView: UIView {
+        var onChange: ((CGFloat) -> Void)?
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+            backgroundColor = .clear
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            report()
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            report()
+        }
+
+        func report() {
+            guard window != nil else { return }
+            let top = convert(bounds, to: nil).minY
+            DispatchQueue.main.async { [weak self] in self?.onChange?(top) }
+        }
+    }
 }
+#endif
 
 /// Leaves the top bar's row room for the status bar / camera island -- exactly the part of it that is not already above the
-/// bar. (Where the bar is laid out depends on the safe area its container reports, which can already count some of the
-/// status bar; so the room is measured from where the bar actually starts on screen, never added on blindly.) Touches in
-/// that room, and in the safe area above it, stop at the bar instead of reaching the page scrolling under it.
+/// bar. Where the bar is laid out depends on the safe area its container reports, which can already count the status bar (a
+/// navigation stack does, whatever the pages above it ignore); so the room is not guessed but *settled*: the row's actual
+/// top in the window is read back and the room moved by whatever it is off from the status inset, until the row starts just
+/// below the status bar / island, however the container placed the bar. Touches in that room, and in the safe area above it,
+/// stop at the bar instead of reaching the page scrolling under it.
 private struct StatusBarRoom: ViewModifier {
     @Environment(\.statusInset) private var statusInset
-    @State private var top: CGFloat = 0
+    /// The room currently left above the row; `nil` until measured (the whole status inset, the right answer when the container
+    /// leaves the bar at the very top).
+    @State private var room: CGFloat?
 
     func body(content: Content) -> some View {
         content
-            .padding(.top, max(0, statusInset - top))
+            #if canImport(UIKit)
+            .background(WindowTopProbe { settle(rowTop: $0) })
+            #endif
+            .padding(.top, room ?? statusInset)
             .background(Color.black.opacity(0.001).ignoresSafeArea(edges: .top))
-            .background(GeometryReader { proxy in
-                Color.clear.preference(key: BarTopKey.self, value: proxy.frame(in: .global).minY)
-            })
-            .onPreferenceChange(BarTopKey.self) { top = max(0, $0.rounded()) }
+            .onChange(of: statusInset) { _, _ in room = nil }
+    }
+
+    private func settle(rowTop: CGFloat) {
+        let current = room ?? statusInset
+        let next = max(0, (current + statusInset - rowTop).rounded())
+        if abs(next - current) >= 1 { room = next }
     }
 }
 

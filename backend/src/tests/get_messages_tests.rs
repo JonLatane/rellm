@@ -335,6 +335,105 @@ mod by_message_id {
 mod by_message_group_id {
     use super::*;
 
+    /// A page boundary inside a run of messages sharing one `created_at` (what a `sent_before`,
+    /// which travels as whole seconds, cannot step through): the `next_page_cursor` continues
+    /// exactly, with nothing repeated or skipped.
+    #[test]
+    fn pages_exactly_through_more_than_a_page_of_messages_sharing_one_instant() {
+        let mut conn = test_conn();
+        conn.test_transaction::<_, Status, _>(|conn| {
+            let me = create_user(conn, "gmgid_page_me");
+            let me = grant_permissions(conn, &me, vec![Permission::ReadPersonalMessages]);
+            let other = create_user(conn, "gmgid_page_other");
+            let busy_second = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+            let mut expected = vec![];
+            // 205 in the same instant, then 3 older ones.
+            for _ in 0..205 {
+                expected.push(create_message(
+                    conn,
+                    Some(&other),
+                    &[&me],
+                    MessageOpts {
+                        created_at: Some(busy_second),
+                        ..Default::default()
+                    },
+                ));
+            }
+            for older in 0..3u64 {
+                expected.push(create_message(
+                    conn,
+                    Some(&other),
+                    &[&me],
+                    MessageOpts {
+                        created_at: Some(busy_second - Duration::from_secs(10 + older)),
+                        ..Default::default()
+                    },
+                ));
+            }
+            let group_id = expected[0].messaging_group_id.to_proto_id();
+            let request = |page_cursor: Option<String>| GetMessagesRequest {
+                message_group_id: Some(group_id.clone()),
+                page_cursor,
+                ..Default::default()
+            };
+
+            let first = get_messages(request(None), &Some(&me), conn)?;
+            assert_eq!(first.messages.len(), 200);
+            assert_eq!(first.has_next_page, Some(true));
+            let cursor = first.next_page_cursor.clone().expect("a cursor for the next page");
+
+            let second = get_messages(request(Some(cursor)), &Some(&me), conn)?;
+            assert_eq!(second.messages.len(), 8);
+            assert_eq!(second.has_next_page, Some(false));
+            assert_eq!(second.next_page_cursor, None);
+
+            let mut seen: Vec<String> = ids(&first);
+            seen.extend(ids(&second));
+            let unique: std::collections::HashSet<_> = seen.iter().collect();
+            assert_eq!(unique.len(), 208, "no message repeated across the pages");
+            let mut wanted: Vec<String> = expected.iter().map(|m| m.id.to_proto_id()).collect();
+            wanted.sort();
+            seen.sort();
+            assert_eq!(seen, wanted, "no message skipped either");
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn rejects_a_malformed_page_cursor() {
+        let mut conn = test_conn();
+        conn.test_transaction::<_, Status, _>(|conn| {
+            let me = create_user(conn, "gmgid_badcursor_me");
+            let me = grant_permissions(conn, &me, vec![Permission::ReadPersonalMessages]);
+            for cursor in [
+                "",
+                "nope",
+                "12",
+                "a.b",
+                "1.x",
+                "1.-5",
+                // Past what the database can hold.
+                "18446744073709551615.1",
+                "253402300800000000.1",
+            ] {
+                let result = get_messages(
+                    GetMessagesRequest {
+                        page_cursor: Some(cursor.to_string()),
+                        ..Default::default()
+                    },
+                    &Some(&me),
+                    conn,
+                );
+                assert_eq!(
+                    result.err().map(|status| status.message().to_string()),
+                    Some("invalid_page_cursor".to_string()),
+                    "cursor {cursor:?}"
+                );
+            }
+            Ok(())
+        });
+    }
+
     #[test]
     fn returns_group_messages_for_member() {
         let mut conn = test_conn();

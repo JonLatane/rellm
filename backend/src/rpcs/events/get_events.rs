@@ -29,6 +29,11 @@ const LISTING_OCCASION_LIMIT: i64 = 1000;
 const SEARCH_CANDIDATE_LIMIT: i64 = 5000;
 const SINGLE_OCCASION_LIMIT: i64 = 1000;
 
+// Where `GetEventsRequest.page` starts: `LISTING_OCCASION_LIMIT` occasions per page, in start order.
+fn page_offset(request: &GetEventsRequest) -> i64 {
+    i64::from(request.page) * LISTING_OCCASION_LIMIT
+}
+
 type EventLoadData = (
     models::Occasion,
     models::Event,
@@ -99,7 +104,11 @@ pub fn get_events_scoped(
     let _timer = (request.occasion_post_ids.is_empty() && request.listing_type() == EventListingType::EventTextSearch)
         .then(|| embeddings::search_timing::begin(embeddings::EmbeddingKind::Event));
     let excluded = AuthorScope { excluded: excluded_author_db_ids(&request)?, only: only.clone() };
-    let result: Vec<MarshalableEvent> = if !request.occasion_post_ids.is_empty() {
+    // A listing (everything but a single event and an `occasion_post_ids` lookup) is paged: each query fetches one
+    // occasion more than `LISTING_OCCASION_LIMIT`, which is only how `has_next_page` is known.
+    let paged = request.occasion_post_ids.is_empty() && request.post_id.is_none();
+    let offset = page_offset(&request);
+    let mut result: Vec<MarshalableEvent> = if !request.occasion_post_ids.is_empty() {
         get_events_by_occasion_post_ids(user, &request.occasion_post_ids, conn)?
     } else {
         match (
@@ -118,6 +127,7 @@ pub fn get_events_scoped(
                     conn,
                     request.time_filter,
                     &excluded,
+                    offset,
                 )?,
                 _ => return Err(Status::new(Code::InvalidArgument, "group_id_invalid")),
             },
@@ -127,16 +137,19 @@ pub fn get_events_scoped(
                 conn,
                 request.time_filter,
                 &excluded,
+                offset,
             )?,
             (_, _, Some(post_id)) => get_event_by_post_id(user, &post_id, conn)?,
-            _ => get_public_and_following_events(user, conn, request.time_filter, &excluded)?,
+            _ => get_public_and_following_events(user, conn, request.time_filter, &excluded, offset)?,
         }
     };
+    let has_next_page = paged && result.len() > LISTING_OCCASION_LIMIT as usize;
+    result.truncate(LISTING_OCCASION_LIMIT as usize);
     let mut events = convert_events(&result, conn);
     attach_occasion_rsvps(&result, &mut events, &request, user, conn);
     attach_occasion_counts(&result, &mut events, user, conn);
     crate::logic::attach_tags(events.iter_mut().filter_map(|e| e.post.as_mut()).collect(), user, conn);
-    Ok(GetEventsResponse { events })
+    Ok(GetEventsResponse { events, has_next_page: Some(has_next_page) })
 }
 
 // Sets `Event.occasion_count` to each Event's total number of occasions visible to the viewer,
@@ -348,7 +361,8 @@ fn attach_occasion_rsvps(
 
 macro_rules! query_visible_events {
     ($user:expr, $timefilter:expr) => {
-        query_visible_events!($user, $timefilter, LISTING_OCCASION_LIMIT)
+        // One more than a page: the extra row only says whether a next page exists (`get_events_scoped` drops it).
+        query_visible_events!($user, $timefilter, LISTING_OCCASION_LIMIT + 1)
     };
     ($user:expr, $timefilter:expr, $occasion_limit:expr) => {{
         let occasion_posts = alias!(posts as occasion_posts);
@@ -438,7 +452,7 @@ macro_rules! query_visible_events {
             )
             .filter(posts::user_id.is_not_null())
             .filter(occasions::ends_at.gt(ends_after))
-            .order(occasions::starts_at)
+            .order((occasions::starts_at, occasions::post_id))
             .distinct()
             .limit($occasion_limit)
     }};
@@ -482,8 +496,11 @@ fn get_public_and_following_events(
     conn: &mut PgPooledConnection,
     filter: Option<TimeFilter>,
     excluded: &AuthorScope,
+    offset: i64,
 ) -> Result<Vec<MarshalableEvent>, Status> {
-    let query = query_visible_events!(user, filter).filter(exclude_authors!(posts::user_id, excluded));
+    let query = query_visible_events!(user, filter)
+        .filter(exclude_authors!(posts::user_id, excluded))
+        .offset(offset);
     let binding = query.load::<EventLoadData>(conn).unwrap();
     let event_data: Vec<&EventLoadData> = binding.iter().collect();
 
@@ -496,10 +513,12 @@ fn get_user_events(
     conn: &mut PgPooledConnection,
     filter: Option<TimeFilter>,
     excluded: &AuthorScope,
+    offset: i64,
 ) -> Result<Vec<MarshalableEvent>, Status> {
     let query = query_visible_events!(user, filter)
         .filter(posts::user_id.eq(user_id))
-        .filter(exclude_authors!(posts::user_id, excluded));
+        .filter(exclude_authors!(posts::user_id, excluded))
+        .offset(offset);
     let binding = query.load::<EventLoadData>(conn).unwrap();
     let event_data: Vec<&EventLoadData> = binding.iter().collect();
 
@@ -558,7 +577,9 @@ fn get_search_events(
     // narrows that list down to just `id`, the order has to be overridden to match (a plain `id`
     // order is fine here regardless -- this query only collects ids, `binding` below is what's
     // actually ordered by rank).
-    let mut matching_occasion_ids = query_visible_events!(user, request.time_filter)
+    // Every match is a candidate, up to `SEARCH_CANDIDATE_LIMIT` (not the listing's one page) -- the ranking below is what
+    // picks which of them a page shows.
+    let mut matching_occasion_ids = query_visible_events!(user, request.time_filter, SEARCH_CANDIDATE_LIMIT)
         .select(occasions::post_id)
         .order(occasions::post_id)
         .filter(occasions::search_text.matches(search_query))
@@ -607,7 +628,7 @@ fn get_search_events(
             match embeddings::semantic_ranking_global(conn, embeddings::EmbeddingKind::Event, search_text) {
                 Some(nearest) if !nearest.is_empty() => {
                     let nearest_event_ids: Vec<i64> = nearest.iter().map(|(id, _)| *id).collect();
-                    let mut visible = query_visible_events!(user, request.time_filter)
+                    let mut visible = query_visible_events!(user, request.time_filter, SEARCH_CANDIDATE_LIMIT)
                         .select((occasions::post_id, occasions::event_id))
                         .order(occasions::post_id.desc())
                         .filter(exclude_authors!(occasions::user_id, excluded))
@@ -669,7 +690,12 @@ fn get_search_events(
             ranked_ids = embeddings::fuse_rankings(&ranked_ids, &semantic_occasions);
         }
     }
-    ranked_ids.truncate(LISTING_OCCASION_LIMIT as usize);
+    // This page of the ranking, plus the one more occasion that says whether another page follows.
+    let ranked_ids: Vec<i64> = ranked_ids
+        .into_iter()
+        .skip(page_offset(request) as usize)
+        .take(LISTING_OCCASION_LIMIT as usize + 1)
+        .collect();
 
     let occasion_posts = alias!(posts as occasion_posts);
     let occasion_users = alias!(users as occasion_users);
@@ -837,6 +863,7 @@ fn get_group_events(
     conn: &mut PgPooledConnection,
     filter: Option<TimeFilter>,
     excluded: &AuthorScope,
+    offset: i64,
 ) -> Result<Vec<MarshalableEvent>, Status> {
     let group = get_group(group_id, conn);
     match group {
@@ -849,7 +876,8 @@ fn get_group_events(
             let query = query_visible_events!(user, filter)
                 .filter(group_posts::group_id.eq(group_id))
                 .filter(group_posts::group_moderation.eq_any(PASSING_MODERATIONS))
-                .filter(exclude_authors!(posts::user_id, excluded));
+                .filter(exclude_authors!(posts::user_id, excluded))
+                .offset(offset);
             let binding = query.load::<EventLoadData>(conn).unwrap();
             let event_data: Vec<&EventLoadData> = binding.iter().collect();
 

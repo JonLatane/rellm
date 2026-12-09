@@ -292,4 +292,15 @@ final class HomeConfigTests: XCTestCase {
         XCTAssertEqual(branding.tabs.tabs.count, 1)
         XCTAssertNil(branding.tabs.home)
     }
+
+    func testInfoGlyphEmojiIconsUseTheAppleInfoSymbol() {
+        func tab(_ emoji: String?) -> NavigationTab { NavigationTab(target: .page(.about), path: "about", emoji: emoji) }
+        for glyph in ["i", " i ", "I", "\u{2139}", "\u{2139}\u{FE0F}", "\u{24D8}"] {
+            XCTAssertEqual(tab(glyph).emojiSymbol, "info.circle", "\(glyph.unicodeScalars.map(\.value))")
+        }
+        // Anything else is drawn as itself (or, with no emoji, by its page's symbol).
+        // (Accented letters -- precomposed or with a combining accent -- are not the plain "i".)
+        for other in ["\u{1F4C5}", "info", "ii", "", "\u{ED}", "i\u{301}", nil] as [String?] { XCTAssertNil(tab(other).emojiSymbol) }
+        XCTAssertEqual(tab(nil).systemImage, "info.circle")
+    }
 }

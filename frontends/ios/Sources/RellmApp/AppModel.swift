@@ -223,14 +223,19 @@ final class AppModel: ObservableObject {
         var seen: Set<String> = ["home"]
         for tab in branding.tabs.effectiveTabs where seen.insert(tab.id).inserted {
             let image: UIImage?
-            if let emoji = tab.emoji, !emoji.isEmpty {
+            var symbol = tab.systemImage
+            if let infoSymbol = tab.emojiSymbol {
+                // A bare "i" (an About tab's) is the Apple "i in a circle" symbol, not a letter.
+                symbol = infoSymbol
+                image = nil
+            } else if let emoji = tab.emoji, !emoji.isEmpty {
                 image = TabIconRenderer.emoji(emoji)
             } else {
                 image = tab.iconMediaId.flatMap { uploadedIcons[$0] }
             }
             items.append(
                 AppTabItem(
-                    id: tab.id, title: tab.resolvedTitle, target: tab.target, path: tab.webPath, systemImage: tab.systemImage, image: image,
+                    id: tab.id, title: tab.resolvedTitle, target: tab.target, path: tab.webPath, systemImage: symbol, image: image,
                     darkImage: nil))
         }
         tabItems = items

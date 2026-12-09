@@ -2176,7 +2176,7 @@ Response to a [`GetUsersRequest`](#rellm-GetUsersRequest).
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
 | users | [User](#rellm-User) | repeated | The users matching the request. |
-| has_next_page | [bool](#bool) |  | Whether there are more pages of results. |
+| has_next_page | [bool](#bool) | optional | Whether another page of users follows (the next `page` number). Unset by a server that predates it (then a full page of 1000 is the only sign there may be more). |
 
 
 
@@ -2679,6 +2679,7 @@ Text search requests return messages in order of relevance to the search text.
 | message_group_id | [string](#string) | optional | Returns messages that are part of the given messaging group (assuming the user has access to it). |
 | search_text | [string](#string) | optional | Full-text search query, matched against the sender&#39;s username/real name and the message&#39;s subject and body. Required (and only used) when `listing_type` is `TEXT_SEARCH`. |
 | sent_before | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | Request to only return posts that were published or created before the given timestamp. |
+| page_cursor | [string](#string) | optional | Continues a listing where a previous response&#39;s `next_page_cursor` left off. Opaque: pass it back unchanged with the rest of the request the same. Takes precedence over `sent_before`, which can only restart at a whole second and so can&#39;t step through more than a page of messages that share one. |
 | from_email | [string](#string) | optional | Returns messages (assuming the user has access to each) whose email &#34;from&#34; header exactly matches the given value - i.e. `Message.from` as returned by a previous response. Meant for expanding the &#34;sender&#34; grouping a client falls back to when `Message.messaging_group` isn&#39;t set (see that field&#39;s own doc comment): unlike `message_group_id`, there&#39;s no server-side group backing this, so it&#39;s just a straight filter, not an access-controlled entity lookup. Since `from` is unauthenticated/spoofable (see this file&#39;s own top-level doc comment), so is this filter - it matches whatever string the sender&#39;s email client sent, nothing more. |
 
 
@@ -2695,6 +2696,8 @@ Response to a [`GetMessagesRequest`](#rellm-GetMessagesRequest), containing the 
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
 | messages | [Message](#rellm-Message) | repeated | The messages that match the request. May be empty if no messages match. May be shortened to a server-defined limit, dependent on service version, configuration, load, etc. |
+| has_next_page | [bool](#bool) | optional | Whether older messages than these remain: request the same listing again with `page_cursor` set to `next_page_cursor` (or, from a server that sends none, `sent_before` set to the oldest returned message&#39;s `created_at`). Always `false` for a single `message_id`. Unset by a server that predates it (then a full page of 200 is the only sign). |
+| next_page_cursor | [string](#string) | optional | Set when `has_next_page` is true: the `page_cursor` that requests the next (older) page exactly. A client that doesn&#39;t get one (a server that predates it) falls back to `sent_before` with the oldest `created_at`. |
 
 
 
@@ -3036,6 +3039,7 @@ Used for getting posts.
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
 | posts | [Post](#rellm-Post) | repeated | The posts returned by the request. |
+| has_next_page | [bool](#bool) | optional | Whether another page of posts follows: requesting the same listing with the next `page` number returns more. Always `false` for a single `post_id` and for a post&#39;s replies (`reply_depth`), which are not paged. Unset by a server that predates it (then a page of exactly 200 posts is the only sign there may be more). |
 
 
 
@@ -3067,6 +3071,7 @@ The current user&#39;s tags, newest first.
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
 | tags | [Tag](#rellm-Tag) | repeated |  |
+| has_next_page | [bool](#bool) | optional | Whether another page follows (the next `page` number). Unset by a server that predates it (then a full page of 50 is the only sign). |
 
 
 
@@ -3395,6 +3400,7 @@ Valid GetEventsRequest formats:
 | search_text | [string](#string) | optional | Search text for full-text search. |
 | occasion_post_ids | [string](#string) | repeated | Loads multiple events by their occasions&#39; Post IDs - returns one Event per matching Occasion (see GetEventsResponse&#39;s own doc), not the requested Occasion&#39;s whole parent Event&#39;s full occasion list. |
 | anonymous_attendee_auth_token | [string](#string) | optional | Auth token(s) proving ownership of anonymous RSVPs, mirroring `GetRsvpsRequest.anonymous_attendee_auth_token`. Either a plain `&lt;token&gt;`, or several at once as `&lt;occasionId&gt;-&lt;token&gt;--&lt;occasionId&gt;-&lt;token&gt;...` (the form the web frontends keep in their `?anonymousAuthToken=` URL parameter, so it can be passed straight through) -- the occasion id prefix is only advisory; every token is tried against every returned occasion&#39;s RSVPs. Lets an anonymous attendee&#39;s own (possibly still-`PENDING`) [`Rsvp`](#rellm-Rsvp) and its `Occasion.location` (when `EventInfo.hide_location_until_rsvp_approved` is set) surface via each returned `Occasion.rsvps`/`current_user_rsvp`, same as a logged-in user&#39;s own RSVP does automatically. |
+| page | [uint32](#uint32) |  | The page of occasions to return, counting from 0: a listing returns up to 1000 occasions per page, in start order (a text search, in rank order). Not used by single `post_id`/`occasion_post_ids` lookups. |
 
 
 
@@ -3418,6 +3424,7 @@ A client typically &#34;compacts&#34; all responses into its own internal Events
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
 | events | [Event](#rellm-Event) | repeated |  |
+| has_next_page | [bool](#bool) | optional | Whether more occasions follow this page: requesting the same listing with the next `page` number returns them. Always `false` for single `post_id`/`occasion_post_ids` lookups. Unset by a server that predates it (then a page of exactly 1000 occasions is the only sign there may be more). |
 
 
 
@@ -3702,7 +3709,7 @@ Response to a GetGroupsRequest.
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
 | groups | [Group](#rellm-Group) | repeated | The groups that matched the request. |
-| has_next_page | [bool](#bool) |  | Whether there are more groups to get. |
+| has_next_page | [bool](#bool) | optional | Whether another page of groups follows (the next `page` number). Unset by a server that predates it. |
 
 
 
@@ -3736,7 +3743,7 @@ Response to a GetMembersRequest.
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
 | members | [Member](#rellm-Member) | repeated | The members that matched the request. |
-| has_next_page | [bool](#bool) |  | Whether there are more members to get. |
+| has_next_page | [bool](#bool) | optional | Whether another page of members follows (the next `page` number). Unset by a server that predates it. |
 
 
 
