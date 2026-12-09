@@ -43,10 +43,24 @@ final class FederatedThreadTests: XCTestCase {
         let chain = try (2...(MastodonAdapter.maxReplyDepth + 200)).map { try json(status("\($0)", parent: "\($0 - 1)")) }
         let deep = try XCTUnwrap(adapter.thread(status: json(status("1")), ancestors: [], descendants: chain))
         XCTAssertEqual(deep.replyTotal, MastodonAdapter.maxReplyDepth)
+        XCTAssertTrue(deep.repliesTruncated, "a cut thread says so")
         // One very wide level: only `maxReplyNodes` replies are kept.
         let wide = try (0..<(MastodonAdapter.maxReplyNodes + 100)).map { try json(status("w\($0)", parent: "1")) }
         let broad = try XCTUnwrap(adapter.thread(status: json(status("1")), ancestors: [], descendants: wide))
         XCTAssertEqual(broad.replyTotal, MastodonAdapter.maxReplyNodes)
+        XCTAssertTrue(broad.repliesTruncated)
+        let whole = try XCTUnwrap(adapter.thread(status: json(status("1")), ancestors: [], descendants: [json(status("2", parent: "1"))]))
+        XCTAssertFalse(whole.repliesTruncated)
+    }
+
+    func testTheNodeBudgetIsSpentLevelByLevelNotOnTheFirstBranchAlone() throws {
+        let adapter = MastodonAdapter(instance: "m.example")
+        // The first branch is a long chain; the second branch is one short reply that must still make it in.
+        var items = [try json(status("a1", parent: "1")), try json(status("b1", parent: "1")), try json(status("b2", parent: "b1"))]
+        for i in 2...(MastodonAdapter.maxReplyNodes + 50) { items.append(try json(status("a\(i)", parent: "a\(i - 1)"))) }
+        let thread = try XCTUnwrap(adapter.thread(status: json(status("1")), ancestors: [], descendants: items))
+        let second = try XCTUnwrap(thread.replies.first { $0.post.sourceId == "b1" })
+        XCTAssertEqual(second.replies.map(\.post.sourceId), ["b2"])
     }
 
     private func node(_ rkey: String, parent: String? = nil, replies: [String] = []) -> String {

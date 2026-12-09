@@ -56,22 +56,38 @@ struct MastodonAdapter: Sendable {
         for item in descendants {
             if let parent = item["in_reply_to_id"]?.text { children[parent, default: []].append(item) }
         }
-        // A remote server's context can be arbitrarily deep and wide: build at most `maxReplyDepth` levels and
-        // `maxReplyNodes` replies (breadth-first, so the shallow part of the conversation survives a cut), each status once.
+        // A remote server's context can be arbitrarily deep and wide: keep at most `maxReplyDepth` levels and `maxReplyNodes`
+        // replies, chosen level by level (so the shallow part of every branch survives a cut, not just the first branch's
+        // depths), each status once. Only then is the tree built, at most `maxReplyDepth` calls deep.
         var seen: Set<String> = [mainId]
         var budget = Self.maxReplyNodes
-        func replies(to id: String, depth: Int) -> [FeedReply] {
-            guard depth < Self.maxReplyDepth else { return [] }
-            var kept: [(id: String, post: FeedPost)] = []
-            for item in children[id] ?? [] {
-                guard budget > 0, let childId = item["id"]?.text, !seen.contains(childId), let child = post(item) else { continue }
-                seen.insert(childId)
-                budget -= 1
-                kept.append((childId, child))
+        var kept: [String: [(id: String, post: FeedPost)]] = [:]
+        var frontier = [mainId]
+        var depth = 0
+        var truncated = false
+        while !frontier.isEmpty {
+            if depth >= Self.maxReplyDepth {
+                truncated = truncated || frontier.contains { children[$0]?.isEmpty == false }
+                break
             }
-            return kept.map { FeedReply(post: $0.post, replies: replies(to: $0.id, depth: depth + 1)) }
+            var next: [String] = []
+            for parent in frontier {
+                for item in children[parent] ?? [] {
+                    guard let childId = item["id"]?.text, !seen.contains(childId), let child = post(item) else { continue }
+                    guard budget > 0 else { truncated = true; continue }
+                    seen.insert(childId)
+                    budget -= 1
+                    kept[parent, default: []].append((childId, child))
+                    next.append(childId)
+                }
+            }
+            frontier = next
+            depth += 1
         }
-        return FeedThread(ancestors: ancestors.compactMap { post($0) }, post: main, replies: replies(to: mainId, depth: 0))
+        func build(_ id: String) -> [FeedReply] {
+            (kept[id] ?? []).map { FeedReply(post: $0.post, replies: build($0.id)) }
+        }
+        return FeedThread(ancestors: ancestors.compactMap { post($0) }, post: main, replies: build(mainId), repliesTruncated: truncated)
     }
 
     static func emoji(_ json: JSON?) -> [String: String] {

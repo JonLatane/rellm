@@ -134,5 +134,7 @@ struct FeedThread: Equatable, Sendable {
     var ancestors: [FeedPost]
     var post: FeedPost
     var replies: [FeedReply]
+    /// The conversation was longer than the page builds (too deep or too many replies): what is shown is the start of it.
+    var repliesTruncated = false
     var replyTotal: Int { replies.reduce(replies.count) { $0 + $1.replyTotal } }
 }

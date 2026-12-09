@@ -78,6 +78,8 @@ struct HomePage: View {
         // The one search box drives every list Home shows (each waits for the typing to settle on its own).
         // (Only the lists on screen: a hidden one would send its searches to every server for nothing.)
         .onChange(of: searchText) { _, text in forwardSearch(text, to: models, config: config) }
+        // A list that appears later (live branding turning the strip on) takes the query already typed.
+        .onChange(of: config.showsEventsStrip) { _, _ in forwardSearch(searchText, to: models, config: config) }
         .onChange(of: session.contentRevision) { _, _ in
             models.posts.reload()
             Task { if config.showsEventsStrip { await models.strip.reload() } }

@@ -102,6 +102,10 @@ struct FederatedPostPage: View {
                         .font(.subheadline)
                     }
                     Text(thread.replyTotal == 1 ? "1 reply" : "\(thread.replyTotal) replies").font(.headline)
+                    if thread.repliesTruncated {
+                        Text("This conversation is long: only its first replies are shown here.").font(.footnote).foregroundStyle(.secondary)
+                        if let link = thread.post.permalink { Link("See the rest in the browser", destination: link).font(.footnote) }
+                    }
                     ForEach(ReplyRow.flatten(thread.replies)) { row in
                         PostCard(post: row.post).padding(.leading, CGFloat(min(row.depth - 1, 4)) * 14)
                     }

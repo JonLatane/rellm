@@ -35,6 +35,11 @@ struct PageSearchField: View {
     }
 }
 
+private struct DraftKey: Equatable {
+    var date: Date
+    var on: Bool
+}
+
 /// A date and time cutoff the reader switches on and picks: "Posts Before" (only posts from before it) and "Events After"
 /// (what is still going on after it). Editing the picker settles for half a second before it is applied, so the wheel doesn't
 /// refetch on every tick (as the web app's).
@@ -60,7 +65,8 @@ struct CutoffRow: View {
         }
         .onAppear { draft = date ?? initial }
         .onChange(of: date) { _, new in if let new, new != draft { draft = new } }
-        .task(id: draft) {
+        // (Keyed by the switch too: turning the filter off cancels an edit that is still settling.)
+        .task(id: DraftKey(date: draft, on: date != nil)) {
             guard let current = date, current != draft else { return }
             try? await Task.sleep(for: .milliseconds(500))
             // (Switched off while the wheel was settling: don't switch it back on.)

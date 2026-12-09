@@ -14,7 +14,8 @@ private struct SwipeBackEnabler: UIViewControllerRepresentable {
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
             var responder: UIResponder? = gestureRecognizer.view
             while let current = responder {
-                if let navigation = current as? UINavigationController { return navigation.viewControllers.count > 1 }
+                // (Not while a push or pop is still animating: the page being pushed is already on the stack.)
+                if let navigation = current as? UINavigationController { return navigation.viewControllers.count > 1 && navigation.transitionCoordinator == nil }
                 responder = current.next
             }
             return false
