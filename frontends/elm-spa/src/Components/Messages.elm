@@ -16,6 +16,7 @@ module Components.Messages exposing
     , messageKey
     , messageMillis
     , parseGroupRouteId
+    , threadNextCursor
     )
 
 {-| Shared building blocks for `Components.Pages.MessagesPage` -- the
@@ -35,7 +36,7 @@ signed-in account that actually has the relevant permission, one
 
 import Dict exposing (Dict)
 import Grpc
-import Proto.Rellm exposing (Author, GetMessagesRequest, GetMessagesResponse, Message, MessageRead, defaultGetMessagesRequest, defaultMarkMessagesReadRequest)
+import Proto.Rellm exposing (Author, GetMessagesRequest, GetMessagesResponse, Message, MessageRead, defaultGetMessagesRequest, defaultGetMessagesResponse, defaultMarkMessagesReadRequest)
 import Proto.Rellm.MessageListingType exposing (MessageListingType(..))
 import Proto.Rellm.Permission exposing (Permission(..))
 import Proto.Rellm.Rellm as Rellm
@@ -153,7 +154,7 @@ fetchMessageListing accountsPanelModel maybeAccountServer listingType searchText
 
 
 {-| Fetches every message in `groupId` (most-recent-first, per
-`get_messaging_group_messages`) -- what expanding a `MessagingGroup`
+`get_messaging_group_messages`; all of the pages -- see `fetchMessagePages`) -- what expanding a `MessagingGroup`
 conversation (or two-pane `selectedGroup`) in `Components.Pages.MessagesPage`
 fetches. `listingType` should be the same `PERSONALMESSAGES`/`ALLSYSTEMMESSAGES`
 (never the `*_TEXT_SEARCH` variant -- a group's own full thread isn't itself
@@ -172,7 +173,7 @@ fetchMessagingGroup :
     -> String
     -> Task Grpc.Error ( Maybe AccountsPanel.Msg, GetMessagesResponse )
 fetchMessagingGroup accountsPanelModel maybeAccountServer listingType groupId =
-    fetchMessages accountsPanelModel maybeAccountServer { defaultGetMessagesRequest | listingType = listingType, messageGroupId = Just groupId }
+    fetchMessagePages accountsPanelModel maybeAccountServer { defaultGetMessagesRequest | listingType = listingType, messageGroupId = Just groupId }
 
 
 {-| Fetches every message whose email "from" header exactly matches `fromEmail`
@@ -191,7 +192,7 @@ fetchFromEmail :
     -> String
     -> Task Grpc.Error ( Maybe AccountsPanel.Msg, GetMessagesResponse )
 fetchFromEmail accountsPanelModel maybeAccountServer listingType fromEmail =
-    fetchMessages accountsPanelModel maybeAccountServer { defaultGetMessagesRequest | listingType = listingType, fromEmail = Just fromEmail }
+    fetchMessagePages accountsPanelModel maybeAccountServer { defaultGetMessagesRequest | listingType = listingType, fromEmail = Just fromEmail }
 
 
 {-| Fetches the single message `messageId` (assuming the caller has access to
@@ -209,6 +210,82 @@ fetchMessage :
     -> Task Grpc.Error ( Maybe AccountsPanel.Msg, GetMessagesResponse )
 fetchMessage accountsPanelModel maybeAccountServer listingType messageId =
     fetchMessages accountsPanelModel maybeAccountServer { defaultGetMessagesRequest | listingType = listingType, messageId = Just messageId }
+
+
+{-| Reads a whole thread: `request`'s first page, then each next one for as long as the server says another follows
+(`has_next_page`) and gives the cursor to continue from (`next_page_cursor`, sent back as `page_cursor`), returned as one
+response with every page's messages in order (newest first, as each page is). A server that predates the cursor sends
+none, so its (one) page is all there is to read. A later page failing keeps the pages already read -- still saying more
+follow -- except a rejected access token, which goes on to the account wrapper (it refreshes the token and reads the whole
+thread again). The cursor is exact, even through more than a page of messages sharing a moment (`GetMessages`'s own doc).
+-}
+fetchMessagePages :
+    AccountsPanel.Model
+    -> AccountsPanel.MaybeAccountServer
+    -> GetMessagesRequest
+    -> Task Grpc.Error ( Maybe AccountsPanel.Msg, GetMessagesResponse )
+fetchMessagePages accountsPanelModel maybeAccountServer request =
+    performWithAccountServer
+        accountsPanelModel
+        maybeAccountServer
+        (\server token ->
+            let
+                fetchPage : Int -> Maybe String -> List Message -> Task Grpc.Error GetMessagesResponse
+                fetchPage pageNumber cursor earlier =
+                    Grpc.new Rellm.getMessages { request | pageCursor = cursor }
+                        |> Grpc.setHost (RellmServers.rellmServerUrl server)
+                        |> withAccessToken (Just token)
+                        |> Grpc.toTask
+                        |> Task.andThen
+                            (\response ->
+                                let
+                                    messages : List Message
+                                    messages =
+                                        earlier ++ response.messages
+                                in
+                                case threadNextCursor pageNumber response of
+                                    Just next ->
+                                        fetchPage (pageNumber + 1) (Just next) messages
+                                            |> Task.onError
+                                                (\err ->
+                                                    if RellmAccounts.isInvalidAccessTokenError err then
+                                                        Task.fail err
+
+                                                    else
+                                                        Task.succeed
+                                                            { defaultGetMessagesResponse
+                                                                | messages = messages
+                                                                , hasNextPage = Just True
+                                                                , nextPageCursor = Just next
+                                                            }
+                                                )
+
+                                    Nothing ->
+                                        Task.succeed { response | messages = messages }
+                            )
+            in
+            fetchPage 0 Nothing []
+        )
+
+
+{-| The cursor `fetchMessagePages` goes on with after `response` (page number `pageNumber`, from 0), or `Nothing` when
+the thread is read: the server says no page follows or gave no cursor to continue from (one that predates it), or
+`maxThreadPages` pages have been read.
+-}
+threadNextCursor : Int -> GetMessagesResponse -> Maybe String
+threadNextCursor pageNumber response =
+    if response.hasNextPage == Just True && pageNumber + 1 < maxThreadPages then
+        response.nextPageCursor
+
+    else
+        Nothing
+
+
+{-| The most pages `fetchMessagePages` reads: 50 pages of 200 -- 10,000 messages in one thread, far more than any holds.
+-}
+maxThreadPages : Int
+maxThreadPages =
+    50
 
 
 fetchMessages :
