@@ -2,6 +2,8 @@
 ## Server CI
 The `server_ci_cd.yml` workflow a multi-phase CI/CD process:
 
+It is skipped when a push/PR changes only `frontends/ios/**` and/or `.github/workflows/ios.yml` (the native app has its own `ios.yml`); `docs/branding/**` is not ignored, since the e2e videos use it. Nothing requires this workflow as a status check, so a skipped run blocks no merge (if a required check is ever added, switch to a path-filter job instead of `paths-ignore`).
+
 1. Built the Elm web UI and Rust server binaries concurrently in different jobs and cache their outputs.
    * Also, start tests here. But do not block step 2.
    * The `e2e_videos` matrix (parallel jobs, grouped by scenario: Pure CI, Jonline.io Simulation, Rellm.org Simulation) (main, the `claude/awesome-maxwell-5wc7z5`, `claude/charming-keller-fh3cu9` and `claude/messaging-panel-streaming-uxwhor` branches only) records 14 videos of the end-to-end run (Pure CI, Jonline.io Simulation and Rellm.org Simulation at phone/desktop (+wide) size, each in light and dark mode; see `e2e/README.md`), and keeps a video table with embedded previews up to date in the PR description (`e2e_video_report`). Nothing deploys on them; only the GitHub release (step 7) waits for them, attaches the videos and links them. The Jonline.io and Rellm.org legs are best-effort (`continue-on-error`).
