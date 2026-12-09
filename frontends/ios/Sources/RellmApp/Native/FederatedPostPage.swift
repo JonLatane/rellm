@@ -112,6 +112,7 @@ struct FederatedPostPage: View {
                 }
                 .padding(12)
             }
+            .reportsScroll()
             .refreshable { await model.load(force: true) }
         }
     }

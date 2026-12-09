@@ -16,6 +16,7 @@ struct MediaKindPage: View {
         ScrollView {
             MediaListContent(model: model).padding(.top, 8)
         }
+        .reportsScroll()
         .contentMargins(.bottom, barInset, for: .scrollContent)
         .contentMargins(.bottom, barInset, for: .scrollIndicators)
         .refreshable { await model.reload() }
@@ -70,6 +71,7 @@ struct MediaTabPage: View {
         return ScrollView {
             MediaListContent(model: model)
         }
+        .reportsScroll()
         .id(section)
         .contentMargins(.bottom, barInset, for: .scrollContent)
         .contentMargins(.bottom, barInset, for: .scrollIndicators)

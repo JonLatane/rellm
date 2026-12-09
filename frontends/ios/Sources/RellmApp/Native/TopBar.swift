@@ -11,36 +11,76 @@ enum TopBarMetrics {
     static let buttonSize: CGFloat = 40
     /// The current tab's icon at the left.
     static let logoSize: CGFloat = 32
-    /// The coordinate space of the app's layout (the pages and the popovers over them) that `TopBarBottomKey` is measured in.
-    static let space = "appLayout"
-    /// The buttons are centered in the row; this is how far its bottom edge is below them.
-    static let rowSlack: CGFloat = (height - buttonSize) / 2
 }
 
-/// Where the top bar's row ends (nil until a bar has appeared).
-struct TopBarBottomKey: PreferenceKey {
-    static var defaultValue: CGFloat? { nil }
-    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) { value = value ?? nextValue() }
+private struct StatusInsetKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
+
+extension EnvironmentValues {
+    /// The height of the status bar / camera island area at the top of the screen. The pages run under it (so what scrolls
+    /// shows through the top bar's glass there too), which means the bars have to leave that room themselves.
+    var statusInset: CGFloat {
+        get { self[StatusInsetKey.self] }
+        set { self[StatusInsetKey.self] = newValue }
+    }
 }
 
-/// The glass behind the top bar: the server's primary color as Liquid Glass, running from the very top of the screen --
-/// the status bar and the camera island are part of it -- down past the buttons, and dissolving into the page rather
-/// than ending in a line (as the iOS Messages app's does).
+private struct ReportScrolledKey: EnvironmentKey { static let defaultValue: (Bool) -> Void = { _ in } }
+
+extension EnvironmentValues {
+    /// Where a page says whether it has been scrolled away from its top, for the bar over it (`reportsScroll()`).
+    var reportScrolled: (Bool) -> Void {
+        get { self[ReportScrolledKey.self] }
+        set { self[ReportScrolledKey.self] = newValue }
+    }
+}
+
+extension View {
+    /// For a page's `ScrollView` (or `List`): tells the top bar over it when the content has moved under it, so the bar can
+    /// let it show through. (iOS 18's scroll geometry; before that the bar just stays as it is.)
+    @ViewBuilder
+    func reportsScroll() -> some View { modifier(ScrollReporter()) }
+}
+
+private struct ScrollReporter: ViewModifier {
+    @Environment(\.reportScrolled) private var report
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, macOS 15.0, *) {
+            content.onScrollGeometryChange(for: Bool.self) { geometry in
+                // At rest the offset is minus the top inset (the bar's height); a few points past that counts as scrolled.
+                geometry.contentOffset.y + geometry.contentInsets.top > 6
+            } action: { _, scrolled in
+                report(scrolled)
+            }
+        } else {
+            content
+        }
+    }
+}
+
+/// What is behind the top bar: the server's primary color over a blur of whatever scrolls under it, running from the very top
+/// of the screen -- the status bar and the camera island are part of the same single layer, so there is no seam between them
+/// and the bar -- down past the buttons, and dissolving into the page rather than ending in a line (as the iOS Messages app's
+/// does). Once the page has been scrolled the color eases back so the content shows through more.
 struct TopBarBackdrop: View {
+    var scrolled = false
     @Environment(\.appTheme) private var theme
 
     var body: some View {
-        Rectangle()
-            .fill(.clear)
-            .tintedGlass(theme.bar, in: Rectangle())
-            // Solid down to the buttons' row, then a soft fade into the page.
-            .mask(
-                VStack(spacing: 0) {
-                    Color.black
-                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: TopBarMetrics.fade)
-                })
-            .ignoresSafeArea(edges: .top)
-            .allowsHitTesting(false)
+        ZStack {
+            Rectangle().fill(.ultraThinMaterial)
+            Rectangle().fill(theme.bar.opacity(scrolled ? 0.58 : 0.94))
+        }
+        // Solid down to the buttons' row, then a soft fade into the page.
+        .mask(
+            VStack(spacing: 0) {
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: TopBarMetrics.fade)
+            })
+        .ignoresSafeArea(edges: .top)
+        .animation(Motion.smooth(duration: 0.3), value: scrolled)
+        .allowsHitTesting(false)
     }
 }
 
@@ -52,10 +92,13 @@ struct NativeTopBar: View {
     /// The tab this is the first page of: its icon (the server's logo for Home, the tab's emoji or uploaded image, else its
     /// symbol) sits at the left, before the title.
     var item: AppTabItem?
+    /// The page under the bar has been scrolled (the bar lets it show through more).
+    var scrolled = false
     @EnvironmentObject private var session: NativeSession
     @EnvironmentObject private var sidebar: SidebarState
     @Environment(\.appTheme) private var theme
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.statusInset) private var statusInset
 
     var body: some View {
         HStack(spacing: 2) {
@@ -71,7 +114,7 @@ struct NativeTopBar: View {
                     .accessibilityHidden(true)
             }
             Text(title)
-                .font(.title3.weight(.bold))
+                .font(.title3.weight(.medium))
                 .foregroundStyle(theme.onBar)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
@@ -93,13 +136,10 @@ struct NativeTopBar: View {
         }
         .padding(.horizontal, 10)
         .frame(height: TopBarMetrics.height)
-        // Where the row ends in the app's layout, so a popover can open right under the buttons whatever the device's top is.
-        .background(
-            GeometryReader { row in
-                Color.clear.preference(key: TopBarBottomKey.self, value: row.frame(in: .named(TopBarMetrics.space)).maxY)
-            })
+        // The row sits below the status bar / camera island, which the bar's backdrop covers too.
+        .padding(.top, statusInset)
         .padding(.bottom, TopBarMetrics.fade)
-        .background(TopBarBackdrop())
+        .background(TopBarBackdrop(scrolled: scrolled))
         .tint(theme.onBar)
     }
 
@@ -220,8 +260,9 @@ struct StarredBarButton: View {
     }
 }
 
-/// The popover that drops from the top bar (Messages or Starred), over the app, with a button to open the same thing as a
-/// full page.
+/// The popover that drops from the top bar (Messages or Starred), over the app, on Liquid Glass -- see-through, blurred, its
+/// edges bending what is behind -- with a button to open the same thing as a full page. It has no close button: touching
+/// outside it closes it (`MainTabs`), as with the Accounts card.
 struct TopPanelCard: View {
     let kind: TopPanelKind
     let maxHeight: CGFloat
@@ -229,7 +270,8 @@ struct TopPanelCard: View {
     let maximize: () -> Void
     /// Opens a page shown inside the popover (a conversation) as a full page.
     let maximizeRoute: (AppRoute) -> Void
-    @Environment(\.appTheme) private var theme
+
+    private static let corner: CGFloat = 26
 
     var body: some View {
         NavigationStack {
@@ -239,28 +281,37 @@ struct TopPanelCard: View {
                 case .starred: StarredPage()
                 }
             }
-            .navigationDestination(for: AppRoute.self) { RouteDestination(route: $0) }
+            // Nothing opaque inside: the glass is the card's background.
+            .scrollContentBackground(.hidden)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button(action: close) { Image(systemName: "xmark") }.accessibilityLabel("Close")
-                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(action: maximize) { Image(systemName: "arrow.up.left.and.arrow.down.right") }
                         .accessibilityLabel(kind == .messages ? "Open Messages as a page" : "Open Starred as a page")
                 }
             }
+            .navigationDestination(for: AppRoute.self) { RouteDestination(route: $0) }
         }
-        .toolbarBackground(theme.bar, for: .navigationBar)
-        .toolbarBackground(.visible, for: .navigationBar)
-        .toolbarColorScheme(theme.theme.primary.isDark ? .dark : .light, for: .navigationBar)
-        .background(theme.background)
+        .toolbarBackground(.hidden, for: .navigationBar)
         .environment(\.barInset, 12)
         .environment(\.clearsKeyboard, false)
+        .environment(\.inGlassPanel, true)
+        .environment(\.statusInset, 0)
         .environment(\.panelActions, PanelActions(maximize: maximizeRoute))
         .frame(maxWidth: 460)
         .frame(height: maxHeight)
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(theme.bar.opacity(0.5), lineWidth: 1))
+        .glassCard(cornerRadius: Self.corner)
+        .clipShape(RoundedRectangle(cornerRadius: Self.corner, style: .continuous))
         .shadow(color: .black.opacity(0.25), radius: 18, y: 8)
+        .accessibilityAction(.escape) { close() }
+    }
+}
+
+private struct InGlassPanelKey: EnvironmentKey { static let defaultValue = false }
+
+extension EnvironmentValues {
+    /// Inside the Messages / Starred popover: pages leave out their own opaque backgrounds, the card's glass shows instead.
+    var inGlassPanel: Bool {
+        get { self[InGlassPanelKey.self] }
+        set { self[InGlassPanelKey.self] = newValue }
     }
 }

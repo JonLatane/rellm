@@ -70,6 +70,7 @@ struct FulfillmentThreadPage: View {
 }
 
 private struct FulfillmentThreadContent: View {
+    @Environment(\.inGlassPanel) private var inGlassPanel
     @ObservedObject var inbox: InboxModel
     let account: RellmAccount
     let threadId: String
@@ -128,7 +129,8 @@ private struct FulfillmentThreadContent: View {
                 ContentUnavailableView("This subscription is gone", systemImage: "tray")
             }
         }
-        .background(theme.background)
+        // (In the popover the glass shows through; the reply box is a blur of it.)
+        .background(inGlassPanel ? Color.clear : theme.background)
         .barTitle(thread?.title ?? "Subscription")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
@@ -198,7 +200,7 @@ private struct FulfillmentThreadContent: View {
             .padding(10)
         }
         .clearingBarAndKeyboard()
-        .background(theme.background)
+        .background(inGlassPanel ? AnyShapeStyle(Material.ultraThinMaterial) : AnyShapeStyle(theme.background))
     }
 
     /// Opening a chat reads it (the buyer's marker, or the admin's own), and a hosting order still awaiting an admin

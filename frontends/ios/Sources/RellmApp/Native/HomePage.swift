@@ -49,6 +49,7 @@ struct HomePage: View {
             }
             .padding(.top, 8)
         }
+        .reportsScroll()
         .contentMargins(.bottom, barInset, for: .scrollContent)
         .contentMargins(.bottom, barInset, for: .scrollIndicators)
         .refreshable {

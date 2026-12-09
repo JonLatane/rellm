@@ -369,6 +369,7 @@ private struct ThreadRow: View {
 
 /// A conversation: its messages, newest at the bottom, and a box to reply.
 struct MessageThreadPage: View {
+    @Environment(\.inGlassPanel) private var inGlassPanel
     let account: RellmAccount
     let thread: MessageThread
     @EnvironmentObject private var session: NativeSession
@@ -414,7 +415,8 @@ struct MessageThreadPage: View {
                 if let error { ErrorLine(message: error).padding(.horizontal, 12).padding(.bottom, 8) }
             }
             .clearingBarAndKeyboard()
-            .background(theme.background)
+            // (On the popover's glass the reply box is a blur of it instead of a solid page color.)
+            .background(inGlassPanel ? AnyShapeStyle(Material.ultraThinMaterial) : AnyShapeStyle(theme.background))
         }
         .barTitle(thread.others(excluding: account.userId).map(\.name).joined(separator: ", "))
         .navigationBarTitleDisplayMode(.inline)

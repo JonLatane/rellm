@@ -59,18 +59,18 @@ private struct MainTabs: View {
     @StateObject private var keyboard = KeyboardObserver()
 
     @State private var selection = "home"
-    /// Where the top bar's buttons end, for the popovers to open right under them.
-    @State private var topBarBottom: CGFloat?
     /// Tabs that have been shown: their pages exist (and keep their state) from then on.
     @State private var visited: Set<String> = ["home"]
 
     var body: some View {
-        // The container respects the safe area, so *it* knows the home indicator's height; what is drawn inside
-        // it doesn't (full-bleed: the pages scroll under the status bar and under the bar).
+        // The container respects the safe area, so *it* knows the home indicator's and the status bar's heights; what is drawn
+        // inside it doesn't (full-bleed: the pages scroll under the status bar, under the top bar and under the floating bar).
+        // The top bars leave room for the status bar themselves (`statusInset`) and paint over it, so what scrolls under it
+        // shows through there as it does under the rest of the bar.
         GeometryReader { container in
-            content(safeBottom: container.safeAreaInsets.bottom)
-                // The pages run under the floating bar; the top keeps the status bar and the navigation bar.
-                .ignoresSafeArea(edges: .bottom)
+            content(safeTop: container.safeAreaInsets.top, safeBottom: container.safeAreaInsets.bottom)
+                .environment(\.statusInset, container.safeAreaInsets.top)
+                .ignoresSafeArea(edges: [.top, .bottom])
         }
         .tint(palette.tint.color)
         .environment(\.tabNavigator, navigator)
@@ -126,7 +126,7 @@ private struct MainTabs: View {
 
     /// Narrow windows (a phone upright) get the floating bar at the bottom; wide ones (a Mac window, an iPad, a phone
     /// on its side) a collapsible sidebar on the left with the tabs at the top and the Accounts button at the bottom.
-    private func content(safeBottom: CGFloat) -> some View {
+    private func content(safeTop: CGFloat, safeBottom: CGFloat) -> some View {
         GeometryReader { proxy in
             let wide = proxy.size.width >= NavBarMetrics.sidebarMinWidth
             let sidebarShown = wide && sidebar.isExpanded
@@ -144,7 +144,7 @@ private struct MainTabs: View {
                         collapse: { withAnimation(.smooth) { sidebar.isExpanded = false } }
                     )
                     .padding(.horizontal, 8)
-                    .padding(.top, 4)
+                    .padding(.top, 4 + safeTop)
                     .padding(.bottom, max(safeBottom, 8))
                     .disabled(session.eventPreview != nil)
                     .accessibilityHidden(session.eventPreview != nil)
@@ -162,7 +162,7 @@ private struct MainTabs: View {
                         // bottom left beside the sidebar's Accounts button. The panel itself handles swiping it away.
                         HStack {
                             if !wide { Spacer(minLength: 0) }
-                            AccountsPanel(maxHeight: max(0, proxy.size.height - (wide ? safeBottom + 8 : NavBarMetrics.top(safeBottom: safeBottom)) - proxy.safeAreaInsets.top - 80)) {
+                            AccountsPanel(maxHeight: max(0, proxy.size.height - (wide ? safeBottom + 8 : NavBarMetrics.top(safeBottom: safeBottom)) - safeTop - 80)) {
                                 withAnimation(.smooth) { session.accountsOpen = false }
                             }
                             if wide { Spacer(minLength: 0) }
@@ -172,15 +172,16 @@ private struct MainTabs: View {
                         .frame(maxHeight: .infinity, alignment: .bottom)
                         .transition(.scale(scale: 0.85, anchor: wide ? .bottomLeading : .bottomTrailing).combined(with: .opacity))
                     }
-                    // The Messages / Starred popover: drops from the top bar's buttons, over the app.
+                    // The Messages / Starred popover: drops from the top bar like the Create menu does, over the app, on glass.
+                    // Touching anywhere outside it closes it (so it has no close button of its own).
                     if let panel = session.panel {
-                        Color.black.opacity(0.22)
+                        Color.black.opacity(0.25)
                             .ignoresSafeArea()
-                            .onTapGesture { withAnimation(.smooth) { session.panel = nil } }
+                            .onTapGesture { withAnimation(Motion.smooth) { session.panel = nil } }
                             .transition(.opacity)
                             .accessibilityHidden(true)
-                        // Right under the buttons (their row's bottom edge, less its slack), else where that is by construction.
-                        let top = (topBarBottom ?? proxy.safeAreaInsets.top + TopBarMetrics.height) - TopBarMetrics.rowSlack + 4
+                        // Just below the top bar (the status bar's room, then its row).
+                        let top = safeTop + TopBarMetrics.height + 2
                         let bottom = (wide ? safeBottom + 12 : NavBarMetrics.top(safeBottom: safeBottom) + 12) + (playback.current != nil ? 64 : 0)
                         // Never taller than the room above the keyboard: its reply box (which doesn't make room itself, see
                         // `clearsKeyboard`) would otherwise sit behind it in a short window. Without a keyboard the card keeps a
@@ -188,7 +189,7 @@ private struct MainTabs: View {
                         let room = proxy.size.height - top - bottom - keyboard.height
                         TopPanelCard(
                             kind: panel, maxHeight: keyboard.height > 0 ? max(100, room) : max(220, room),
-                            close: { withAnimation(.smooth) { session.panel = nil } },
+                            close: { withAnimation(Motion.smooth) { session.panel = nil } },
                             maximize: {
                                 session.pendingRoute = panel == .messages ? .messages : .starred
                                 withAnimation(Motion.smooth) { session.panel = nil }
@@ -202,7 +203,7 @@ private struct MainTabs: View {
                             \.openRoute,
                             { route in
                                 session.pendingRoute = route
-                                withAnimation(.smooth) { session.panel = nil }
+                                withAnimation(Motion.smooth) { session.panel = nil }
                             }
                         )
                         .environment(
@@ -210,7 +211,7 @@ private struct MainTabs: View {
                             OpenURLAction { url in
                                 if let route = session.route(for: url) {
                                     session.pendingRoute = route
-                                    withAnimation(.smooth) { session.panel = nil }
+                                    withAnimation(Motion.smooth) { session.panel = nil }
                                     return .handled
                                 }
                                 return .systemAction
@@ -220,7 +221,7 @@ private struct MainTabs: View {
                         .padding(.horizontal, 12)
                         // Beside the buttons, which are at the right: the card hangs from them.
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                        .transition(.scale(scale: 0.92, anchor: .topTrailing).combined(with: .opacity))
+                        .transition(.scale(scale: 0.88, anchor: panel == .messages ? UnitPoint(x: 0.74, y: 0) : UnitPoint(x: 0.88, y: 0)).combined(with: .opacity))
                     }
                     // Under the Accounts card it would sit on the card's last rows; it comes back when the card closes.
                     if playback.current != nil && !session.accountsOpen {
@@ -237,8 +238,6 @@ private struct MainTabs: View {
                         .padding(.bottom, NavBarMetrics.bottomPadding(safeBottom: safeBottom))
                     }
                 }
-                .coordinateSpace(.named(TopBarMetrics.space))
-                .onPreferenceChange(TopBarBottomKey.self) { topBarBottom = $0 }
                 .frame(width: pageSize.width, height: pageSize.height)
             }
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
@@ -316,6 +315,8 @@ private struct TabPage: View {
     @EnvironmentObject private var sidebar: SidebarState
     @Environment(\.tabIsSelected) private var tabIsSelected
     @StateObject private var router = TabRouter()
+    /// The tab's first page has been scrolled under its top bar.
+    @State private var scrolled = false
     let item: AppTabItem
     /// How much of the page's bottom the bar (or just the home indicator) covers.
     let barInset: CGFloat
@@ -333,7 +334,8 @@ private struct TabPage: View {
                 // The first page of a tab has its own bar -- tinted Liquid Glass from the top of the screen -- instead of the
                 // system navigation bar; pages pushed over it use the system bar, with a back button.
                 .toolbar(.hidden, for: .navigationBar)
-                .safeAreaInset(edge: .top, spacing: 0) { NativeTopBar(title: item.id == "home" ? model.shortName : item.title, item: item) }
+                .environment(\.reportScrolled, { scrolled = $0 })
+                .safeAreaInset(edge: .top, spacing: 0) { NativeTopBar(title: item.id == "home" ? model.shortName : item.title, item: item, scrolled: scrolled) }
         }
         .toolbarBackground(theme.bar, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)

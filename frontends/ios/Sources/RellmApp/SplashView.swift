@@ -14,22 +14,20 @@ struct SplashView: View {
         ZStack {
             palette.primary.color.ignoresSafeArea()
             VStack(spacing: 24) {
+                // The logo fills its whole area (an app-icon-style logo already is a rounded square; iOS's corner radius
+                // keeps a full-bleed one from showing sharp corners) -- no card or outline around it.
                 logoImage
                     .resizable()
                     .scaledToFit()
-                    .frame(width: 128, height: 128)
-                    // An app-icon-style logo (square, full bleed) gets iOS's rounded corners, like its home-screen
-                    // icon, rather than sharp ones inside the rounded card; a transparent logo is unaffected.
-                    .clipShape(.rect(cornerRadius: 128 * 0.2237, style: .continuous))
-                    .padding(28)
-                    .glassCard(cornerRadius: 44)
+                    .frame(width: 168, height: 168)
+                    .clipShape(.rect(cornerRadius: 168 * 0.2237, style: .continuous))
+                    .shadow(color: .black.opacity(0.22), radius: 18, y: 8)
                     .accessibilityHidden(true)
                 Text(name)
-                    .font(.title.weight(.semibold))
+                    .font(.title.weight(.medium))
                     .multilineTextAlignment(.center)
                     .foregroundStyle(palette.onPrimary.color)
-                ProgressView()
-                    .tint(palette.onPrimary.color)
+                SplashSpinner(color: palette.onPrimary.color)
             }
             .padding(32)
             .scaleEffect(appeared ? 1 : 0.92)
@@ -44,5 +42,22 @@ struct SplashView: View {
     private var logoImage: Image {
         if let logo { return Image(uiImage: logo) }
         return Image("BrandLogo")
+    }
+}
+
+/// A spinner drawn in `color` itself: the system `ProgressView` keeps its own gray, which is dim on a colored background.
+private struct SplashSpinner: View {
+    let color: Color
+    @State private var turning = false
+
+    var body: some View {
+        Circle()
+            .trim(from: 0.08, to: 0.8)
+            .stroke(color, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+            .frame(width: 26, height: 26)
+            .rotationEffect(.degrees(turning ? 360 : 0))
+            .animation(.linear(duration: 0.9).repeatForever(autoreverses: false), value: turning)
+            .onAppear { turning = true }
+            .accessibilityHidden(true)
     }
 }

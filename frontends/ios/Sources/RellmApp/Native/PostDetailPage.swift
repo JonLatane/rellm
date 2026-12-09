@@ -170,6 +170,7 @@ private struct PostDetailContent: View {
             }
             .padding(12)
         }
+        .reportsScroll()
         .refreshable { await model.load(force: true) }
         .sheet(item: $editing) { edited in
             EditPostSheet(post: edited, error: model.actionError) { await model.save($0) }

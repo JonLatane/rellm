@@ -33,6 +33,15 @@ final class ColorTests: XCTestCase {
         XCTAssertEqual(BrandPalette(branding: branding, dark: true).onPrimary, .black)
     }
 
+    func testTextOnPrimaryFollowsColorMetaNotWCAGContrast() {
+        // A mid gray: WCAG contrast slightly prefers black, but ColorMeta (the web app's rule: luma <= 0.5 takes white) says white.
+        var branding = ServerBranding()
+        branding.primaryColor = 0x7A7A7A
+        XCTAssertEqual(RGBColor(argb: 0x7A7A7A).readableForeground, .black)
+        XCTAssertEqual(ColorMeta(argb: 0x7A7A7A).textColor, "#ffffff")
+        XCTAssertEqual(BrandPalette(branding: branding, dark: false).onPrimary, .white)
+    }
+
     func testDefaultServerColorsGiveReadableTintInBothAppearances() {
         let branding = ServerBranding()  // #424242 primary, white navigation
         let light = BrandPalette(branding: branding, dark: false)

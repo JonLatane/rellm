@@ -285,6 +285,7 @@ private struct MarketContent: View {
             }
             .padding(12)
         }
+        .reportsScroll()
         .contentMargins(.bottom, barInset, for: .scrollContent)
         .contentMargins(.bottom, barInset, for: .scrollIndicators)
         .refreshable { await model.reload() }
