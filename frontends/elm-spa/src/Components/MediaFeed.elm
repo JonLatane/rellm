@@ -831,7 +831,7 @@ httpErrorText err =
 -- COUNTABILIBAR
 
 
-{-| The `Shared.Countabilibar` kind this feed's items count as: videos, or audio tracks. Images aren't counted.
+{-| The `Shared.Countabilibar` kind this feed's items count as: videos, audio tracks, or images.
 -}
 countKind : Kind -> Maybe Countabilibar.Kind
 countKind kind =
@@ -843,7 +843,7 @@ countKind kind =
             Just Countabilibar.TracksKind
 
         Images ->
-            Nothing
+            Just Countabilibar.ImagesKind
 
 
 {-| Everything the feed is showing -- the author and id of each item, by host -- the same set `view` lists

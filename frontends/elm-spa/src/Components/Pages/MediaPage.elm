@@ -386,7 +386,7 @@ countabilibarEffect shared model =
                             MediaFeed.clearMsg shared feed
                     )
     in
-    [ forFeed VideoTab model.video, forFeed AudioTab model.audio ]
+    [ forFeed VideoTab model.video, forFeed AudioTab model.audio, forFeed ImagesTab model.images ]
         |> List.filterMap identity
         |> List.map Effect.fromShared
         |> Effect.batch

@@ -126,6 +126,8 @@ type alias ServerCounts =
     , eventCount : Int
     , videoCount : Int
     , trackCount : Int
+    , userCount : Int
+    , imageCount : Int
 
     -- Most-counted user first.
     , authorCounts : List AuthorCounts
@@ -142,10 +144,14 @@ type alias AuthorCounts =
     , eventCount : Int
     , videoCount : Int
     , trackCount : Int
+    , userCount : Int
+    , imageCount : Int
     , postIds : Set String
     , eventIds : Set String
     , videoIds : Set String
     , trackIds : Set String
+    , userIds : Set String
+    , imageIds : Set String
     }
 
 
@@ -158,6 +164,10 @@ type Kind
     | EventsKind
     | VideosKind
     | TracksKind
+      -- People: what `Components.Pages.UsersPage` lists. Each user is counted as their own "author", so the bar
+      -- shows server entries only (never expandable to the users -- they *are* the count).
+    | UsersKind
+    | ImagesKind
 
 
 type Msg
@@ -169,6 +179,8 @@ type Msg
     | CountEvents String (List ( Author, String ))
     | CountVideos String (List ( Author, String ))
     | CountTracks String (List ( Author, String ))
+    | CountUsers String (List ( Author, String ))
+    | CountImages String (List ( Author, String ))
     | Reset
     | RemoveHost String
     | RemoveAuthor String Author
@@ -176,6 +188,8 @@ type Msg
     | RemoveEvent String Author String
     | RemoveVideo String Author String
     | RemoveTrack String Author String
+    | RemoveUser String Author String
+    | RemoveImage String Author String
     | HideHost String
     | ShowHost String
     | ToggleHostVisibility String
@@ -444,6 +458,12 @@ countMsg kind host pairs =
         TracksKind ->
             CountTracks host pairs
 
+        UsersKind ->
+            CountUsers host pairs
+
+        ImagesKind ->
+            CountImages host pairs
+
 
 removeMsg : Kind -> String -> Author -> String -> Msg
 removeMsg kind host author id =
@@ -459,6 +479,12 @@ removeMsg kind host author id =
 
         TracksKind ->
             RemoveTrack host author id
+
+        UsersKind ->
+            RemoveUser host author id
+
+        ImagesKind ->
+            RemoveImage host author id
 
 
 idsOf : Kind -> AuthorCounts -> Set String
@@ -476,6 +502,12 @@ idsOf kind counts =
         TracksKind ->
             counts.trackIds
 
+        UsersKind ->
+            counts.userIds
+
+        ImagesKind ->
+            counts.imageIds
+
 
 
 -- COUNTING
@@ -488,16 +520,20 @@ emptyAuthorCounts author =
     , eventCount = 0
     , videoCount = 0
     , trackCount = 0
+    , userCount = 0
+    , imageCount = 0
     , postIds = Set.empty
     , eventIds = Set.empty
     , videoIds = Set.empty
     , trackIds = Set.empty
+    , userIds = Set.empty
+    , imageIds = Set.empty
     }
 
 
 emptyServerCounts : String -> ServerCounts
 emptyServerCounts host =
-    { host = host, postCount = 0, eventCount = 0, videoCount = 0, trackCount = 0, authorCounts = [] }
+    { host = host, postCount = 0, eventCount = 0, videoCount = 0, trackCount = 0, userCount = 0, imageCount = 0, authorCounts = [] }
 
 
 recountAuthor : AuthorCounts -> AuthorCounts
@@ -507,12 +543,14 @@ recountAuthor counts =
         , eventCount = Set.size counts.eventIds
         , videoCount = Set.size counts.videoIds
         , trackCount = Set.size counts.trackIds
+        , userCount = Set.size counts.userIds
+        , imageCount = Set.size counts.imageIds
     }
 
 
 totalOfAuthor : AuthorCounts -> Int
 totalOfAuthor counts =
-    counts.postCount + counts.eventCount + counts.videoCount + counts.trackCount
+    counts.postCount + counts.eventCount + counts.videoCount + counts.trackCount + counts.userCount + counts.imageCount
 
 
 {-| Drops users with nothing left, recounts everything and sorts users highest-first (ties by user id, so
@@ -534,12 +572,14 @@ recountServer server =
         , eventCount = List.sum (List.map .eventCount authors)
         , videoCount = List.sum (List.map .videoCount authors)
         , trackCount = List.sum (List.map .trackCount authors)
+        , userCount = List.sum (List.map .userCount authors)
+        , imageCount = List.sum (List.map .imageCount authors)
     }
 
 
 totalOfServer : ServerCounts -> Int
 totalOfServer server =
-    server.postCount + server.eventCount + server.videoCount + server.trackCount
+    server.postCount + server.eventCount + server.videoCount + server.trackCount + server.userCount + server.imageCount
 
 
 serverFor : String -> Model -> ServerCounts
@@ -647,6 +687,12 @@ insertId kind id counts =
         TracksKind ->
             { counts | trackIds = Set.insert id counts.trackIds }
 
+        UsersKind ->
+            { counts | userIds = Set.insert id counts.userIds }
+
+        ImagesKind ->
+            { counts | imageIds = Set.insert id counts.imageIds }
+
 
 deleteId : Kind -> String -> AuthorCounts -> AuthorCounts
 deleteId kind id counts =
@@ -662,6 +708,12 @@ deleteId kind id counts =
 
         TracksKind ->
             { counts | trackIds = Set.remove id counts.trackIds }
+
+        UsersKind ->
+            { counts | userIds = Set.remove id counts.userIds }
+
+        ImagesKind ->
+            { counts | imageIds = Set.remove id counts.imageIds }
 
 
 {-| Everything but the animation plumbing -- the data half of `update`.
@@ -686,6 +738,12 @@ applyData msg model =
 
         CountTracks host pairs ->
             addIds TracksKind host pairs model
+
+        CountUsers host pairs ->
+            addIds UsersKind host pairs model
+
+        CountImages host pairs ->
+            addIds ImagesKind host pairs model
 
         Reset ->
             reset model
@@ -719,6 +777,12 @@ applyData msg model =
 
         RemoveTrack host author id ->
             removeIds TracksKind host [ ( author, id ) ] model
+
+        RemoveUser host author id ->
+            removeIds UsersKind host [ ( author, id ) ] model
+
+        RemoveImage host author id ->
+            removeIds ImagesKind host [ ( author, id ) ] model
 
         HideHost host ->
             if List.any (\server -> server.host == host) model.hiddenHosts then
@@ -850,6 +914,8 @@ type alias EntryData =
     , events : Int
     , videos : Int
     , tracks : Int
+    , users : Int
+    , images : Int
     , visible : Bool
     }
 
@@ -873,6 +939,23 @@ unchecked server has to stay a server entry to be checked again), so the bar lis
 -}
 singleHost : Model -> Maybe String
 singleHost model =
+    if countsUsers model then
+        Nothing
+
+    else
+        singleHostOfCounted model
+
+
+{-| Whether what's counted is people (`UsersKind`): then the bar only ever has server entries, which aren't
+expandable -- the users are what is being counted.
+-}
+countsUsers : Model -> Bool
+countsUsers model =
+    List.any (\server -> server.userCount > 0) (model.serverCounts ++ model.hiddenHosts)
+
+
+singleHostOfCounted : Model -> Maybe String
+singleHostOfCounted model =
     case allHosts model of
         [ host ] ->
             if List.any (\server -> server.host == host) model.hiddenHosts then
@@ -899,7 +982,7 @@ serverEntry : Model -> String -> EntryData
 serverEntry model host =
     case List.filter (\server -> server.host == host) model.hiddenHosts |> List.head of
         Just cached ->
-            { key = "s:" ++ host, kind = ServerEntry host, posts = cached.postCount, events = cached.eventCount, videos = cached.videoCount, tracks = cached.trackCount, visible = False }
+            { key = "s:" ++ host, kind = ServerEntry host, posts = cached.postCount, events = cached.eventCount, videos = cached.videoCount, tracks = cached.trackCount, users = cached.userCount, images = cached.imageCount, visible = False }
 
         Nothing ->
             let
@@ -907,7 +990,7 @@ serverEntry model host =
                 server =
                     serverFor host model
             in
-            { key = "s:" ++ host, kind = ServerEntry host, posts = server.postCount, events = server.eventCount, videos = server.videoCount, tracks = server.trackCount, visible = True }
+            { key = "s:" ++ host, kind = ServerEntry host, posts = server.postCount, events = server.eventCount, videos = server.videoCount, tracks = server.trackCount, users = server.userCount, images = server.imageCount, visible = True }
 
 
 authorEntries : Model -> String -> List EntryData
@@ -921,6 +1004,8 @@ authorEntries model host =
             , events = counts.eventCount
             , videos = counts.videoCount
             , tracks = counts.trackCount
+            , users = counts.userCount
+            , images = counts.imageCount
             , visible = visible
             }
     in
@@ -1210,12 +1295,17 @@ entryView accountsPanelModel model entry =
         body =
             case data.kind of
                 ServerEntry host ->
-                    button
-                        [ classes [ "countabilibar-body", "countabilibar-server-body" ]
-                        , onClick (TogglePanel host)
-                        , title ("Users on " ++ host)
-                        ]
-                        [ serverLabel accountsPanelModel host, countsView data ]
+                    if data.users > 0 then
+                        div [ class "countabilibar-body" ]
+                            [ serverLabel accountsPanelModel host, countsView data ]
+
+                    else
+                        button
+                            [ classes [ "countabilibar-body", "countabilibar-server-body" ]
+                            , onClick (TogglePanel host)
+                            , title ("Users on " ++ host)
+                            ]
+                            [ serverLabel accountsPanelModel host, countsView data ]
 
                 AuthorEntry host author ->
                     div [ class "countabilibar-body" ]
@@ -1424,7 +1514,7 @@ countsView data =
     in
     span [ class "countabilibar-counts" ]
         [ text
-            (case part data.posts "post" ++ part data.events "event" ++ part data.videos "video" ++ part data.tracks "track" of
+            (case part data.posts "post" ++ part data.events "event" ++ part data.videos "video" ++ part data.tracks "track" ++ part data.users "user" ++ part data.images "image" of
                 [] ->
                     "0"
 

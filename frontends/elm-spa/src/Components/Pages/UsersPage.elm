@@ -56,7 +56,7 @@ import Html.Keyed
 import Http
 import Json.Decode as Decode
 import Process
-import Proto.Rellm exposing (GetUsersResponse, User)
+import Proto.Rellm exposing (Author, GetUsersResponse, User, defaultAuthor)
 import Proto.Rellm.UserListingType exposing (UserListingType(..))
 import Set
 import Shared
@@ -65,6 +65,7 @@ import Shared.AccountsPanel.BlueskyAccounts as BlueskyAccounts exposing (Bluesky
 import Shared.AccountsPanel.RellmAccounts as RellmAccounts exposing (RellmAccount)
 import Shared.AccountsPanel.RellmServers as RellmServers exposing (RellmServer)
 import Shared.Breadcrumbs as Breadcrumbs
+import Shared.Countabilibar as Countabilibar
 import Shared.Federation.Bluesky as Bluesky
 import Shared.Federation.Mastodon as Mastodon
 import Task
@@ -410,7 +411,7 @@ update shared msg model =
                 ( newModel, effect ) =
                     updateInner shared msg model
             in
-            ( newModel, Effect.batch [ effect, setBreadcrumbsRoot shared newModel ] )
+            ( newModel, Effect.batch [ effect, setBreadcrumbsRoot shared newModel, countabilibarEffect shared newModel ] )
 
 
 {-| The effect to run *instead of* handling `msg`, when `msg` is the reply to a fetch made as an account
@@ -436,6 +437,69 @@ staleReplyEffect msg model =
 
         _ ->
             Nothing
+
+
+{-| Keeps `Shared.Countabilibar` in step with the people listed (see `Countabilibar.syncMsg`): one count per
+server, never expandable to its users -- they are what's counted. Only the unfiltered listing (`Pages.People`)
+reports; a server whose fetch is still loading is left alone. Unchecking a server hides its people (`usersListView`).
+-}
+countabilibarEffect : Shared.Model -> Model -> Effect Msg
+countabilibarEffect shared model =
+    let
+        unfiltered : Bool
+        unfiltered =
+            model.target == Nothing && model.federatedTarget == Nothing
+
+        pending : Set.Set String
+        pending =
+            model.usersByServer
+                |> Dict.toList
+                |> List.filter (\( _, feed ) -> feed.status == Loading)
+                |> List.map Tuple.first
+                |> Set.fromList
+
+        shown : Dict String (List ( Author, String ))
+        shown =
+            if unfiltered then
+                model.usersByServer
+                    |> Dict.toList
+                    |> List.filterMap
+                        (\( host, feed ) ->
+                            case feed.status of
+                                Loaded listedUsers ->
+                                    Just ( host, List.map (\listed -> ( countedAuthor listed, listedUserKey host listed )) listedUsers )
+
+                                _ ->
+                                    Nothing
+                        )
+                    |> Dict.fromList
+
+            else
+                Dict.empty
+    in
+    Countabilibar.syncMsg Countabilibar.UsersKind pending shown shared.countabilibar
+        |> Maybe.map (Shared.CountabilibarSync >> Effect.fromShared)
+        |> Maybe.withDefault Effect.none
+
+
+{-| A listed person as the "author" the Countabilibar counts them under (one user per author, so counts are
+of people).
+-}
+countedAuthor : ListedUser -> Author
+countedAuthor listed =
+    let
+        ( id, name ) =
+            case listed of
+                RellmListedUser user ->
+                    ( user.id, user.username )
+
+                MastodonListedUser { instanceHost, account } ->
+                    ( "mastodon:" ++ instanceHost ++ ":" ++ account.id, account.username )
+
+                BlueskyListedUser profile ->
+                    ( "bluesky:" ++ profile.handle, profile.handle )
+    in
+    { defaultAuthor | userId = id, username = Just name }
 
 
 usersResultTokenRefresh : UsersResult -> Maybe AccountsPanel.Msg
@@ -1124,6 +1188,7 @@ usersListView shared model =
             sortedAnimations =
                 model.userAnimations
                     |> Dict.toList
+                    |> List.filter (\( _, anim ) -> not (Countabilibar.isHostHidden (Countabilibar.hidden shared.countabilibar) anim.host))
                     |> List.sortBy (\( _, anim ) -> String.toLower (listedUserSortName anim.listedUser))
         in
         if List.isEmpty sortedAnimations then
