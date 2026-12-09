@@ -70,6 +70,11 @@ struct SourceStyled<Content: View>: View {
 
         var body: some View {
             content(SourceStyle.resolve(source, mainHost: session.mainHost, mainBranding: app.branding, brandings: brandings, dark: scheme == .dark))
+                // A server whose content is on screen is asked for its branding (the store keeps what it has, dedupes the
+                // requests of every card from one server, and doesn't re-ask within 15 minutes).
+                .task(id: source) {
+                    if source.kind == .rellm, source.host != session.mainHost { await brandings.refresh([source.host]) }
+                }
         }
     }
 }
@@ -84,8 +89,9 @@ struct SourceCardBackground: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .background(base, in: RoundedRectangle(cornerRadius: radius))
+            // `.background` layers go behind what was already applied: the wash first, so it sits in front of the opaque base.
             .background(style.wash, in: RoundedRectangle(cornerRadius: radius))
+            .background(base, in: RoundedRectangle(cornerRadius: radius))
             .overlay(RoundedRectangle(cornerRadius: radius).strokeBorder(style.border, lineWidth: lineWidth))
             .environment(\.appTheme, style.theme)
     }

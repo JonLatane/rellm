@@ -57,7 +57,7 @@ struct AccountsMenuIcon: View {
             .animation(Motion.smooth, value: entries.isEmpty)
             // The button wears other servers' colors even while the Accounts panel is closed, so it asks for them itself
             // (the store keeps what it has and doesn't re-ask within 15 minutes).
-            .task(id: remoteHosts) { await brandings.refresh(remoteHosts) }
+            .task(id: remoteHosts.sorted()) { await brandings.refresh(remoteHosts) }
         }
 
         private func row(_ entries: [MenuAvatar]) -> some View {

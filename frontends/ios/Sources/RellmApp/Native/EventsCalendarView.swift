@@ -342,9 +342,10 @@ private struct TimeGridSection: View {
                         .frame(width: max(1, lane - 2), height: height)
                         .offset(x: CGFloat(item.lane) * lane + 1, y: CGFloat(item.startMinute / 60) * hourHeight)
                 }
-                if today {
-                    // Its own timeline, so the line moves with the clock without rebuilding the day's blocks.
-                    TimelineView(.everyMinute) { context in
+                // Its own timeline, so the line moves with the clock (and into the next day's column at midnight) without
+                // rebuilding the day's blocks.
+                TimelineView(.everyMinute) { context in
+                    if model.calendar.calendar.isDate(grid.date, inSameDayAs: context.date) {
                         let minutes = Self.minutes(of: context.date, in: model.calendar.calendar)
                         Rectangle().fill(Color.red).frame(height: 1.5).offset(y: CGFloat(minutes / 60) * hourHeight)
                             .accessibilityHidden(true)

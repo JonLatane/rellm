@@ -45,13 +45,15 @@ extension EventCalendar {
                 continue
             }
             let from = event.startsAt <= start ? 0 : wallMinutes(event.startsAt)
-            // The end: the real elapsed time when the event starts today (so a clock change inside it doesn't shorten it), the
-            // wall clock when it started on an earlier day.
+            // The end, on the wall-clock axis the hours are labeled by. Where the clocks jumped inside the event, the wall
+            // clock alone gets it wrong one way or the other (the repeated hour of a fall-back runs *backwards*, a spring-forward
+            // hour doesn't exist but the elapsed time doesn't count it), so take whichever is later of the wall-clock end and
+            // the start plus the real elapsed time: never shorter than it lasts, and on the labeled hour it ends on.
             let to: Double
             if eventEnd >= end {
                 to = 1_440
             } else if event.startsAt >= start {
-                to = from + eventEnd.timeIntervalSince(event.startsAt) / 60
+                to = max(wallMinutes(eventEnd), from + eventEnd.timeIntervalSince(event.startsAt) / 60)
             } else {
                 to = wallMinutes(eventEnd)
             }

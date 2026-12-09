@@ -58,8 +58,9 @@ struct HomePage: View {
         }
         .task(id: config.pinnedPostIds) { await models.pinned.load(ids: config.pinnedPostIds, session: session) }
         // The server says how wide its calendar starts (the cached copy first, then the live one).
+        // (Only while Home is the Events: applying it reloads, and a hidden page shouldn't fetch.)
         .onChange(of: app.branding.calendarSpan) { _, span in
-            if let span { models.events.applyServerDefaults(layout: models.events.layout, span: span) }
+            if config.target == .events, let span { models.events.applyServerDefaults(layout: models.events.layout, span: span) }
         }
         .onChange(of: session.contentRevision) { _, _ in
             models.posts.reload()
@@ -131,8 +132,9 @@ struct HomeCountabilibar: View {
         var all: [(source: FeedSource, message: String)] = usesPosts ? posts.failures : []
         // The strip and the full Events page can both fail on the same server: list it once.
         var hosts: [String] = []
-        if usesStrip { hosts += strip.failedHosts }
-        if usesEvents { hosts += events.failedHosts.filter { !hosts.contains($0) } }
+        // A calendar lists its own failures under itself; the bar speaks for the other layouts.
+        if usesStrip && strip.layout != .calendar { hosts += strip.failedHosts }
+        if usesEvents && events.layout != .calendar { hosts += events.failedHosts.filter { !hosts.contains($0) } }
         all += hosts.map { (source: FeedSource(kind: .rellm, host: $0), message: "Couldn't load events") }
         return all
     }

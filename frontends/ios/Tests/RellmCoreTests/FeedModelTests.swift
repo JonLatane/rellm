@@ -435,6 +435,17 @@ final class TimeGridTests: XCTestCase {
         XCTAssertEqual(item.endMinute - item.startMinute, 50, accuracy: 0.001)
     }
 
+    func testAnEventAcrossASpringForwardEndsOnItsLabeledHour() throws {
+        // New York jumped 2:00 -> 3:00 on 2026-03-08: 1:30 EST to 3:30 EDT lasts an hour but ends at the grid's 3:30.
+        let zone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        let cal = EventCalendar(timeZone: zone, firstWeekday: 1, locale: Locale(identifier: "en_US"))
+        let item = cal.timeGridDay(
+            date("2026-03-08T00:00:00-05:00"),
+            events: [event("s", "2026-03-08T01:30:00-05:00", "2026-03-08T03:30:00-04:00")]).timed[0]
+        XCTAssertEqual(item.startMinute, 90, accuracy: 0.001)
+        XCTAssertEqual(item.endMinute, 210, accuracy: 0.001)
+    }
+
     func testAShortOrInstantEventStaysTallEnoughToSeeAndNeverRunsOffTheDay() {
         let calendar = calendar()
         let short = calendar.timeGridDay(date("2026-06-10T00:00:00Z"), events: [event("s", "2026-06-10T09:00:00Z", "2026-06-10T09:05:00Z")]).timed[0]
