@@ -558,17 +558,30 @@ sendUpdate accountsPanelModel msg model =
                 sendUpdate accountsPanelModel (GotCurrentMediaResult result) model
 
             else
-                ( model
-                , Cmd.none
-                , ( case result of
-                        Ok ( maybeAccountsPanelMsg, _ ) ->
-                            maybeAccountsPanelMsg
+                case result of
+                    Ok ( maybeAccountsPanelMsg, response ) ->
+                        -- The grid is left to the newer search, but a just-uploaded item this reply happens to hold still
+                        -- joins the selection (`pendingUploadSelection`, see `GotUploadResult`) -- the newer search may
+                        -- well not list it.
+                        let
+                            selectedModel : Model
+                            selectedModel =
+                                case model.pendingUploadSelection of
+                                    Just uploadedId ->
+                                        case List.filter (\media -> media.id == uploadedId) response.media |> List.head of
+                                            Just media ->
+                                                addSelectedMedia (toMediaReference media) { model | pendingUploadSelection = Nothing }
 
-                        Err _ ->
-                            Nothing
-                  , Nothing
-                  )
-                )
+                                            Nothing ->
+                                                model
+
+                                    Nothing ->
+                                        model
+                        in
+                        ( selectedModel, Cmd.none, ( maybeAccountsPanelMsg, Nothing ) )
+
+                    Err _ ->
+                        ( model, Cmd.none, ( Nothing, Nothing ) )
 
         GotCurrentMediaResult (Ok ( maybeAccountsPanelMsg, response )) ->
             -- `GotUploadResult`/`GotDeleteResult` both re-run `fetchTask`
@@ -765,9 +778,21 @@ sendUpdate accountsPanelModel msg model =
             -- (see `GotMediaResult`'s doc) instead of the whole grid
             -- unmounting to "Loading…" and back around it.
             let
+                -- The confirmed delete takes the tile out of the grid right away (its removing-fade
+                -- starts through `syncMediaAnimations`), so it can't linger -- selectable -- if the
+                -- refetch below is dropped as stale or a replacement search fails.
+                withoutDeleted : Model
+                withoutDeleted =
+                    case model.status of
+                        Fetched list ->
+                            syncMediaAnimations { model | status = Fetched (List.filter (\m -> m.id /= media.id) list) }
+
+                        _ ->
+                            model
+
                 clearedModel : Model
                 clearedModel =
-                    { model | deletingIds = Set.remove media.id model.deletingIds }
+                    { withoutDeleted | deletingIds = Set.remove media.id model.deletingIds }
             in
             case resolve accountsPanelModel model.targetHost of
                 Ok resolved ->
