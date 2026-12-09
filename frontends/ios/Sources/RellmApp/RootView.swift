@@ -55,6 +55,8 @@ private struct MainTabs: View {
     @StateObject private var playback = PlaybackCenter()
     /// The wide layout's sidebar (open or collapsed).
     @StateObject private var sidebar = SidebarState()
+    /// The keyboard shortens the popovers, which sit over everything.
+    @StateObject private var keyboard = KeyboardObserver()
 
     @State private var selection = "home"
     /// Tabs that have been shown: their pages exist (and keep their state) from then on.
@@ -94,6 +96,14 @@ private struct MainTabs: View {
         .onChange(of: selection) { _, new in
             visited.insert(new)
             session.accountsOpen = false
+            session.panel = nil
+        }
+        // The Accounts card and the Messages/Starred popovers never share the screen.
+        .onChange(of: session.accountsOpen) { _, open in
+            if open { withAnimation(.smooth) { session.panel = nil } }
+        }
+        .onChange(of: session.panel) { _, panel in
+            if panel != nil { withAnimation(.smooth) { session.accountsOpen = false } }
         }
         .sheet(item: $session.composer) { request in
             ComposerView(request: request)
@@ -112,7 +122,7 @@ private struct MainTabs: View {
     }
 
     /// Narrow windows (a phone upright) get the floating bar at the bottom; wide ones (a Mac window, an iPad, a phone
-    /// on its side) a collapsible sidebar on the left with the tabs at the top and the Profiles button at the bottom.
+    /// on its side) a collapsible sidebar on the left with the tabs at the top and the Accounts button at the bottom.
     private func content(safeBottom: CGFloat) -> some View {
         GeometryReader { proxy in
             let wide = proxy.size.width >= NavBarMetrics.sidebarMinWidth
@@ -144,7 +154,7 @@ private struct MainTabs: View {
                             .transition(.opacity)
                             .accessibilityHidden(true)
                         // A card above the Accounts button, never the full screen: bottom right over the bar, or (wide)
-                        // bottom left beside the sidebar's Profiles button. The panel itself handles swiping it away.
+                        // bottom left beside the sidebar's Accounts button. The panel itself handles swiping it away.
                         HStack {
                             if !wide { Spacer(minLength: 0) }
                             AccountsPanel(maxHeight: max(0, proxy.size.height - (wide ? safeBottom + 8 : NavBarMetrics.top(safeBottom: safeBottom)) - proxy.safeAreaInsets.top - 80)) {
@@ -156,6 +166,50 @@ private struct MainTabs: View {
                         .padding(.bottom, lift)
                         .frame(maxHeight: .infinity, alignment: .bottom)
                         .transition(.scale(scale: 0.85, anchor: wide ? .bottomLeading : .bottomTrailing).combined(with: .opacity))
+                    }
+                    // The Messages / Starred popover: drops from the top bar's buttons, over the app.
+                    if let panel = session.panel {
+                        Color.black.opacity(0.22)
+                            .ignoresSafeArea()
+                            .onTapGesture { withAnimation(.smooth) { session.panel = nil } }
+                            .transition(.opacity)
+                            .accessibilityHidden(true)
+                        let top = proxy.safeAreaInsets.top + TopBarMetrics.height + 4
+                        let bottom = (wide ? safeBottom + 12 : NavBarMetrics.top(safeBottom: safeBottom) + 12) + (playback.current != nil ? 64 : 0)
+                        // Never taller than the room above the keyboard: its reply box (which doesn't make room itself, see
+                        // `clearsKeyboard`) would otherwise sit behind it in a short window. Without a keyboard the card keeps a
+                        // usable minimum.
+                        let room = proxy.size.height - top - bottom - keyboard.height
+                        TopPanelCard(
+                            kind: panel, maxHeight: keyboard.height > 0 ? max(100, room) : max(220, room),
+                            close: { withAnimation(.smooth) { session.panel = nil } },
+                            maximize: {
+                                session.pendingRoute = panel == .messages ? .messages : .starred
+                                withAnimation(.smooth) { session.panel = nil }
+                            }
+                        )
+                        .environment(
+                            \.openRoute,
+                            { route in
+                                session.pendingRoute = route
+                                withAnimation(.smooth) { session.panel = nil }
+                            }
+                        )
+                        .environment(
+                            \.openURL,
+                            OpenURLAction { url in
+                                if let route = session.route(for: url) {
+                                    session.pendingRoute = route
+                                    withAnimation(.smooth) { session.panel = nil }
+                                    return .handled
+                                }
+                                return .systemAction
+                            }
+                        )
+                        .padding(.top, top)
+                        .padding(.horizontal, 12)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        .transition(.scale(scale: 0.92, anchor: .topTrailing).combined(with: .opacity))
                     }
                     // Under the Accounts card it would sit on the card's last rows; it comes back when the card closes.
                     if playback.current != nil && !session.accountsOpen {
@@ -195,7 +249,7 @@ private struct MainTabs: View {
                 }
                 .frame(width: size.width, height: size.height)
                 .offset(x: CGFloat(index - selected) * size.width)
-                .allowsHitTesting(index == selected && !session.accountsOpen)
+                .allowsHitTesting(index == selected && !session.accountsOpen && session.panel == nil)
                 .accessibilityHidden(index != selected)
             }
         }
@@ -211,28 +265,6 @@ private final class TabRouter: ObservableObject {
     @Published var path: [AppRoute] = []
 }
 
-/// The envelope in the bar, with what is waiting for the reader (unread messages and tags to approve).
-private struct MessagesBarIcon: View {
-    @ObservedObject var inbox: InboxModel
-
-    var body: some View {
-        Image(systemName: "envelope")
-            .overlay(alignment: .topTrailing) {
-                if inbox.badge > 0 {
-                    Text(inbox.badge > 99 ? "99+" : "\(inbox.badge)")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 4)
-                        .frame(minWidth: 14, minHeight: 14)
-                        .background(Color.red, in: Capsule())
-                        .offset(x: 8, y: -8)
-                        .accessibilityHidden(true)
-                }
-            }
-            .accessibilityValue(inbox.badge > 0 ? "\(inbox.badge) waiting" : "")
-    }
-}
-
 /// One tab: a navigation stack in the server's colors, with the page the tab is for (and profiles pushed over it).
 private struct TabPage: View {
     @EnvironmentObject private var model: AppModel
@@ -240,6 +272,7 @@ private struct TabPage: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appTheme) private var theme
     @EnvironmentObject private var sidebar: SidebarState
+    @Environment(\.tabIsSelected) private var tabIsSelected
     @StateObject private var router = TabRouter()
     let item: AppTabItem
     /// How much of the page's bottom the bar (or just the home indicator) covers.
@@ -252,47 +285,25 @@ private struct TabPage: View {
             page
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(theme.background.ignoresSafeArea())
-                .navigationTitle(item.id == "home" ? model.displayName : item.title)
+                .navigationTitle(item.id == "home" ? model.shortName : item.title)
                 .navigationBarTitleDisplayMode(.inline)
                 .navigationDestination(for: AppRoute.self) { RouteDestination(route: $0) }
-                .toolbar {
-                    // With the sidebar closed, its button lives here, and so does the Profiles button.
-                    ToolbarItem(placement: .topBarLeading) {
-                        if sidebar.isAvailable && !sidebar.isExpanded {
-                            Button { withAnimation(.smooth) { sidebar.isExpanded = true } } label: { Image(systemName: "sidebar.left") }
-                                .keyboardShortcut("s", modifiers: [.command, .control])
-                                .accessibilityLabel("Show Sidebar")
-                        }
-                    }
-                    ToolbarItemGroup(placement: .topBarTrailing) {
-                        if sidebar.isAvailable && !sidebar.isExpanded {
-                            Button { withAnimation(.smooth) { session.accountsOpen.toggle() } } label: {
-                                Image(systemName: session.book.isEmpty ? "person.crop.circle" : "person.crop.circle.fill")
-                            }
-                            .accessibilityLabel(session.book.isEmpty ? "Login" : "Profiles")
-                        }
-                        if !session.rellmAccounts.isEmpty {
-                            Button { router.path.append(.messages) } label: { MessagesBarIcon(inbox: session.inbox) }
-                                .accessibilityLabel("Messages")
-                        }
-                        Button { router.path.append(.starred) } label: { Image(systemName: "star") }
-                            .accessibilityLabel("Starred")
-                        Menu {
-                            Button { session.composer = .post(host: nil, replyTo: nil) } label: { Label("New Post", systemImage: "square.and.pencil") }
-                            Button { session.composer = .event(host: nil) } label: { Label("New Event", systemImage: "calendar.badge.plus") }
-                            Button { session.composer = .message(host: nil, to: []) } label: { Label("New Message", systemImage: "envelope") }
-                        } label: {
-                            Image(systemName: "plus")
-                        }
-                        .accessibilityLabel("Create")
-                    }
-                }
+                // The first page of a tab has its own bar -- tinted Liquid Glass from the top of the screen -- instead of the
+                // system navigation bar; pages pushed over it use the system bar, with a back button.
+                .toolbar(.hidden, for: .navigationBar)
+                .safeAreaInset(edge: .top, spacing: 0) { NativeTopBar(title: item.id == "home" ? model.shortName : item.title) }
         }
         .toolbarBackground(theme.bar, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbarColorScheme(theme.theme.primary.isDark ? .dark : .light, for: .navigationBar)
         .environment(\.barInset, barInset + (playerShown ? 64 : 0))
         .environment(\.openRoute, { router.path.append($0) })
+        // What a popover's "maximize" (or a tap inside one) asked for: the selected tab shows it.
+        .onChange(of: session.pendingRoute) { _, route in
+            guard let route, tabIsSelected else { return }
+            session.pendingRoute = nil
+            if router.path.last != route { router.path.append(route) }
+        }
         .environment(
             \.openURL,
             OpenURLAction { url in

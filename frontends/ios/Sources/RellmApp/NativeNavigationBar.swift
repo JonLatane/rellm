@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Sizes of the bottom bar, and where that puts the content above it.
 enum NavBarMetrics {
-    /// Height of the tab strip and of the Login/Profiles button beside it.
+    /// Height of the tab strip and of the Login/Accounts button beside it.
     static let rowHeight: CGFloat = 56
     static let gap: CGFloat = 8
     static let horizontalPadding: CGFloat = 12
@@ -20,7 +20,7 @@ enum NavBarMetrics {
 }
 
 /// The Liquid Glass bar at the bottom: the server's tabs in a scrolling strip (it scrolls when there are more tabs
-/// than fit), and beside it a fixed Login/Profiles button that opens the Accounts panel.
+/// than fit), and beside it a fixed Login/Accounts button that opens the Accounts panel.
 struct NativeNavigationBar: View {
     let items: [AppTabItem]
     @Binding var selection: String
@@ -127,7 +127,7 @@ struct TabIconImage: View {
     }
 }
 
-/// Opens and closes the Accounts panel. Reads "Login" until someone is signed in, then "Profiles".
+/// Opens and closes the Accounts panel. Reads "Login" until someone is signed in, then "Accounts".
 private struct AccountsButton: View {
     let open: Bool
     let signedIn: Bool
@@ -142,7 +142,7 @@ private struct AccountsButton: View {
                 Image(systemName: signedIn ? "person.crop.circle.fill" : "person.crop.circle")
                     .font(.system(size: 22))
                     .frame(height: 26)
-                Text(signedIn ? "Profiles" : "Login")
+                Text(signedIn ? "Accounts" : "Login")
                     .font(.caption2)
                     .lineLimit(1)
             }
@@ -155,7 +155,7 @@ private struct AccountsButton: View {
         }
         .buttonStyle(.plain)
         .glassSurface(in: Capsule(), interactive: true)
-        .accessibilityLabel(signedIn ? "Profiles" : "Login")
+        .accessibilityLabel(signedIn ? "Accounts" : "Login")
         .accessibilityAddTraits(open ? .isSelected : [])
     }
 }
@@ -179,7 +179,7 @@ final class SidebarState: ObservableObject {
     func toggle() { isExpanded.toggle() }
 }
 
-/// The wide layout's navigation: the server's tabs from the top, the Login/Profiles button at the bottom, in a
+/// The wide layout's navigation: the server's tabs from the top, the Login/Accounts button at the bottom, in a
 /// floating Liquid Glass column that can be collapsed (the button at its top; ⌃⌘S).
 struct NativeSidebar: View {
     let items: [AppTabItem]
@@ -262,7 +262,7 @@ struct NativeSidebar: View {
                 Image(systemName: signedIn ? "person.crop.circle.fill" : "person.crop.circle")
                     .font(.system(size: 20))
                     .frame(width: 24, height: 24)
-                Text(signedIn ? "Profiles" : "Login")
+                Text(signedIn ? "Accounts" : "Login")
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 12)
@@ -274,7 +274,7 @@ struct NativeSidebar: View {
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(signedIn ? "Profiles" : "Login")
+        .accessibilityLabel(signedIn ? "Accounts" : "Login")
         .accessibilityAddTraits(accountsOpen ? .isSelected : [])
     }
 }

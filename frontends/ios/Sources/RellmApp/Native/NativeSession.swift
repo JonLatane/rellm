@@ -30,6 +30,10 @@ final class NativeSession: ObservableObject {
     private var pendingFederation: FederationDefaults?
     /// The Accounts panel (the floating sheet over the page) is open.
     @Published var accountsOpen = false
+    /// Which of the popovers that drop from the top bar (Messages, Starred) is open, if one is.
+    @Published var panel: TopPanelKind?
+    /// A page for the selected tab to push (what a popover's "maximize" or a tap inside it asks for).
+    @Published var pendingRoute: AppRoute?
     /// What the composer sheet is open for, if it is.
     @Published var composer: ComposerRequest?
     /// Bumped when the reader creates or deletes something, so the feeds on screen load again.
@@ -38,6 +42,8 @@ final class NativeSession: ObservableObject {
     @Published private(set) var starred = StarredPosts()
     /// The reader's messages and tag approvals (the badge on the bar; the Messages page).
     let inbox: InboxModel
+    /// What the other servers look like (the Accounts panel's chips).
+    let serverBrandings = ServerBrandingStore()
     /// Buying through the App Store, and giving what was bought to its server.
     private(set) lazy var purchases = AppStorePurchases(session: self, defaults: defaults)
     /// Bumped when a purchase completes outside the Market page (a renewal, an Ask to Buy approval), so it loads again.

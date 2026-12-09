@@ -95,11 +95,16 @@ struct HTMLContentParser: Sendable {
         return tokens
     }
 
+    static let maxTagLength = 4096
+
     /// The `>` that ends a tag, honoring quoted attribute values.
-    private static func tagEnd(_ chars: [Character], from: Int) -> Int? {
+    static func tagEnd(_ chars: [Character], from: Int) -> Int? {
         var quote: Character?
         var j = from
-        while j < chars.count {
+        // No real tag is this long: a `<` with no `>` close by is text, and not worth scanning the rest of a long post for
+        // (a run of them would otherwise rescan it once each).
+        let limit = min(chars.count, from + maxTagLength)
+        while j < limit {
             let c = chars[j]
             if let q = quote {
                 if c == q { quote = nil }
@@ -324,6 +329,10 @@ struct HTMLContentParser: Sendable {
             case "hr":
                 flushInlines()
                 blocks.append(.rule)
+            case "table":
+                flushInlines()
+                guard !selfClosing else { return }
+                if let table = readTable(&reader) { blocks.append(table) }
             case "strong", "b", "em", "i", "del", "s", "strike", "code", "u":
                 guard !selfClosing else { return }
                 let added: RichStyle
@@ -362,6 +371,97 @@ struct HTMLContentParser: Sendable {
             default:
                 break  // unknown tags: keep their content
             }
+        }
+
+        /// A `<table>`: its rows and cells, however the optional `thead`/`tbody`/`tfoot` and omitted `</td>`/`</tr>` tags
+        /// are written. A cell's content is flattened to inline text (nested tables read as their text).
+        mutating func readTable(_ reader: inout TokenReader) -> RichBlock? {
+            var rows: [[RichTableCell]] = []
+            var row: [RichTableCell]?
+            func endRow() {
+                // Rows past the cap are dropped, and cells past the column cap: a grid is as wide as its widest row.
+                if let finished = row, !finished.isEmpty, rows.count < RichTableLimits.maxRows {
+                    rows.append(Array(finished.prefix(RichTableLimits.maxColumns)))
+                }
+                row = nil
+            }
+            while let token = reader.next() {
+                switch token {
+                case .close("table"):
+                    endRow()
+                    return rows.isEmpty ? nil : .table(rows: rows)
+                case .close("tr"):
+                    endRow()
+                case .open("tr", _, _):
+                    endRow()
+                    row = []
+                case .open(let name, let attributes, let selfClosing) where name == "td" || name == "th":
+                    // The cell runs to the next cell/row/table boundary at its own nesting level.
+                    var inner: [Token] = []
+                    var nested = 0
+                    if !selfClosing {
+                        while let next = reader.peek() {
+                            if case .open("table", _, let closing) = next, !closing { nested += 1 }
+                            if case .close("table") = next {
+                                if nested == 0 { break }
+                                nested -= 1
+                            }
+                            if nested == 0 {
+                                if case .open(let tag, _, _) = next, ["td", "th", "tr"].contains(tag) { break }
+                                if case .close(let tag) = next, ["td", "th", "tr"].contains(tag) {
+                                    _ = reader.next()
+                                    break
+                                }
+                            }
+                            inner.append(next)
+                            _ = reader.next()
+                        }
+                    }
+                    var cell = Builder(parser: parser)
+                    var cellReader = TokenReader(inner)
+                    cellReader.depth = reader.depth + 1
+                    cell.consume(&cellReader, until: nil)
+                    let alignment: RichTableCell.Alignment
+                    switch (attributes["align"] ?? "").lowercased() {
+                    case "center": alignment = .center
+                    case "right", "end": alignment = .trailing
+                    default: alignment = .leading
+                    }
+                    if row == nil { row = [] }
+                    if (row?.count ?? 0) < RichTableLimits.maxColumns {
+                        row?.append(RichTableCell(content: Self.flatten(cell.finish()), isHeader: name == "th", alignment: alignment))
+                    }
+                default:
+                    continue  // thead, tbody, caption, colgroup... and stray text between cells
+                }
+            }
+            endRow()
+            return rows.isEmpty ? nil : .table(rows: rows)
+        }
+
+        /// Blocks as one run of inlines (a table cell holds inline content only): paragraphs are separated by line breaks.
+        static func flatten(_ blocks: [RichBlock]) -> [RichInline] {
+            var result: [RichInline] = []
+            for block in blocks {
+                let piece: [RichInline]
+                switch block {
+                case .paragraph(let inlines): piece = inlines
+                case .heading(_, let inlines):
+                    piece = inlines.map { inline in
+                        if case .text(let text, let style) = inline { return .text(text, style.union(.bold)) }
+                        return inline
+                    }
+                case .image(let url, let alt): piece = [.image(url: url, alt: alt)]
+                case .rule: piece = []
+                default:
+                    let text = block.plainText
+                    piece = text.isEmpty ? [] : [.text(text, [])]
+                }
+                guard !piece.isEmpty else { continue }
+                if !result.isEmpty { result.append(.lineBreak) }
+                result.append(contentsOf: piece)
+            }
+            return result
         }
 
         mutating func takeInlines() -> [RichInline] {

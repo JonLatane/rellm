@@ -11,8 +11,13 @@ name and icon. Its pages parallel the web app's (the Elm SPA in `frontends/elm-s
   server's colors run through the web app's contrast rules ([Theme](#theme)).
 * **The server's federation is imported at launch.** The other Rellm servers, Mastodon instances and Bluesky feed in the
   server configuration are added once (one you remove stays removed; each can be switched off in the panel).
-* **The Accounts panel is a card** above the Accounts button (bottom right), swiped down or right to close. For each Rellm
-  account it shows media storage, subscriptions and AI models, and it manages the servers being read.
+* **The Accounts panel is a card** above the Accounts button (bottom right), swiped down or right to close. As in the web
+  app it has a horizontally scrolling strip of square-ish **server chips** on top -- each in its server's primary color
+  with its logo and name, a switch, a link and a remove button in its navigation color; reorder with the arrows or by
+  dragging one onto another (the app's own server stays first) -- then the **account rows** in their servers' colors
+  (also reorderable; a Rellm account opens to media storage, subscriptions and AI models), then the "Add Account/Server"
+  form (Rellm / Mastodon / Bluesky tabs; Rellm: Server first, "Add Server" for one the app doesn't know, then Username,
+  Password, Log In / Create Account). Servers you aren't signed in to aren't labelled.
 * **One feed from several networks.** Posts come from every Rellm server you've added, and from the Mastodon and Bluesky
   accounts you've connected, merged into one list (Recent / Popular / Following) with the **Countabilibar** over it: a
   chip per source (and person) with its post count and a checkbox to hide it.
@@ -51,15 +56,15 @@ buttons and selection use the accent. `BrandPalette` (splash, tab-bar tint) pred
 
 `NativeNavigationBar`: a floating Liquid Glass bar at the bottom: Home (the server's logo), then the server's tabs -- by
 default Events, Posts, People, About -- with its titles and emoji or uploaded icons, in a strip that scrolls sideways when
-there are more tabs than fit; and, fixed beside it, a **Login/Profiles** button (it reads "Profiles" once any account is
+there are more tabs than fit; and, fixed beside it, a **Login/Accounts** button (it reads "Accounts" once any account is
 connected) that opens the Accounts panel. The bar sits close to the bottom edge (`NavBarMetrics.bottomPadding`, following
 the screen's corner as the system's tab bar does). Pages are created when their tab is first shown and then kept, so
 switching tabs never loses your place; switching slides them left or right.
 
 In a **wide window** (700 pt or more: a Mac window, an iPad, a phone on its side; `NavBarMetrics.sidebarMinWidth`) the
 bar becomes a floating glass **sidebar** on the left (`NativeSidebar`): the tabs from the top (⌘1...⌘9), the
-Login/Profiles button at the bottom, and a button at its top (⌃⌘S) that collapses it completely. Collapsed, a sidebar
-button (and Profiles) appear in each page's navigation bar to bring it back; the choice is remembered. The Accounts card
+Login/Accounts button at the bottom, and a button at its top (⌃⌘S) that collapses it completely. Collapsed, a sidebar
+button (and Accounts) appear in the top bar to bring it back; the choice is remembered. The Accounts card
 then opens at the bottom left, beside the button, and the mini player sits along the bottom of the page.
 
 What each of the server's tabs shows:
@@ -77,8 +82,16 @@ What each of the server's tabs shows:
 | Market | products and the reader's subscriptions; buying goes through the App Store (StoreKit 2; see [Market purchases](#market-purchases)); hosting is set up on the web |
 | anything else (Elm has no group pages either) | says so and offers "Open in browser" (Safari, never an in-app web view) |
 
-Beyond the tabs, the bar at the top has **Messages** (envelope, with an unread/pending-tag badge), **Starred** (star) and
-a **+** menu (new post, event or message). Tapping a post or event opens its page (replies, edit/delete, moderation,
+Beyond the tabs, the **top bar** -- the server's primary color as seamless Liquid Glass, from the top of the screen
+(under the status bar and camera island) down past the buttons, fading into the page (`TopBarBackdrop`) -- shows the
+server's short name and, in the primary color's contrasting text color, **Messages** (envelope, with four counts in its
+corners: unread messages, tags to approve, unread notes on your subscriptions and, for admins, on any subscription),
+**Starred** (star, with how many you've starred) and a **+** menu (new post, event or message). Messages and Starred drop
+down from their buttons as **popovers** over the app (`TopPanelCard`), each with a button that opens the same thing as a
+full page. The Messages page has Messages, Tags and -- when you have subscriptions / are an admin with orders --
+**Subscriptions** and **Fulfillment** tabs (a subscription's chat with the host admins; admins add notes and move hosting
+orders along, as on the web). The reply box stays above the bottom bar, the mini player and the keyboard. Markdown renders
+HTML tables, GFM pipe tables and inline `<a>`/`<b>`/`<i>`/`<code>`/`<br>`/`<img>` like the web app. Tapping a post or event opens its page (replies, edit/delete, moderation,
 tags, star, RSVP and occasions); a profile for a Rellm user shows follow state, counts (followers, following, friends,
 follow requests), contacts, "Message" and, for yourself, **Edit Profile** (picture, name, username, bio, visibility,
 email/phone with verification and sign-in switches, password, signed-in devices, delete account). On the About tab an
@@ -305,7 +318,7 @@ team ..."); repeat 2-4 (revoke the expired one first). It only signs the archive
 The native app reads and browses; it does **not yet**:
 
 * Edit the server's **custom CSS** (web only, by design), or the other web-only admin tools: sync sources/destinations, AI
-  providers, subdomain settings, "Generate Media", the Subscriptions/Fulfillment tabs of Messages, admin editing of
+  providers, subdomain settings, "Generate Media", admin editing of
   *another* user's account, and Mastodon/Bluesky post stars (the Starred page lists Rellm posts and events).
 * Hosting products on the Market are bought on the web; products without an App Store product ID aren't sold in the app.
 * Sign in to Rellm with an SMS/email code (password only) or handle two-factor challenges.

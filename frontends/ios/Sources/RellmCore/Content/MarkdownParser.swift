@@ -2,8 +2,11 @@ import Foundation
 
 /// A CommonMark/GFM-flavored Markdown parser for post content -- the subset people actually write in a social network
 /// (headings, emphasis, links, images, lists, quotes, code, rules), matching the web app, which renders with `marked` in
-/// `gfm` + `breaks` mode: a single newline is a line break. Raw HTML is never interpreted (it is shown as text), and
-/// only http(s)/mailto links survive, so nothing a stranger writes can do more than show text, links and images.
+/// `gfm` + `breaks` mode: a single newline is a line break. Like the web app, which lets `marked` pass HTML through
+/// and sanitizes it, a small safe subset of raw HTML is read -- block HTML such as `<table>`, and inline `<a href>`,
+/// `<b>`/`<strong>`, `<i>`/`<em>`, `<code>`, `<br>`, `<img>` -- through `HTMLContentParser`, which drops scripts, styles
+/// and unknown tags (keeping their text). Only http(s)/mailto links survive, so nothing a stranger writes can do more
+/// than show text, links and images.
 struct MarkdownParser: Sendable {
     /// Where relative links and images (`/media/<id>`) resolve to: the server the content is from.
     var base: URL?
@@ -28,6 +31,7 @@ struct MarkdownParser: Sendable {
         var result: [RichBlock] = []
         var index = 0
         var paragraph: [String] = []
+        let closes = HTMLCloseMap(lines)  // read lazily, once, only if an HTML table/list starts
 
         func flushParagraph() {
             guard !paragraph.isEmpty else { return }
@@ -53,6 +57,18 @@ struct MarkdownParser: Sendable {
                 }
                 index += 1  // the closing fence (or past the end: an unclosed fence runs to the end)
                 result.append(.code(language: fence.language, text: code.joined(separator: "\n")))
+                continue
+            }
+            // Block-level HTML (a `<table>`, `<div>`...), read as HTML.
+            if paragraph.isEmpty, let (html, next) = htmlBlock(lines, from: index, closes: closes) {
+                result.append(contentsOf: html)
+                index = next
+                continue
+            }
+            // A GFM pipe table: a header row, then a `---|:---:` delimiter row.
+            if paragraph.isEmpty, let (table, next) = pipeTable(lines, from: index) {
+                result.append(table)
+                index = next
                 continue
             }
             // Indented code (not inside a paragraph).
@@ -115,6 +131,141 @@ struct MarkdownParser: Sendable {
             index += 1
         }
         flushParagraph()
+        return result
+    }
+
+    // MARK: HTML blocks and tables
+
+    /// Tags whose line starts a block of HTML (CommonMark's "type 6" set, minus the ones Markdown covers better).
+    private static let htmlBlockTags: Set<String> = [
+        "table", "div", "p", "center", "section", "article", "details", "summary", "figure", "figcaption", "aside",
+        "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre", "ul", "ol", "dl", "hr", "header", "footer", "nav", "main",
+    ]
+    /// Of those, the ones that may contain blank lines (everything else ends at the first blank line, as in CommonMark).
+    private static let htmlSpansBlankLines: Set<String> = ["table", "div", "center", "section", "article", "details", "figure", "ul", "ol", "dl", "blockquote", "pre"]
+
+    /// Elements whose content is all markup, so a blank line followed by plain text means the element was left open.
+    private static let htmlOnlyMarkupContinues: Set<String> = ["table", "ul", "ol", "dl"]
+
+    private static func nextNonBlankStartsTag(_ lines: [String], after index: Int) -> Bool {
+        var i = index + 1
+        while i < lines.count {
+            let trimmed = lines[i].trimmingCharacters(in: .whitespaces)
+            if !trimmed.isEmpty { return trimmed.hasPrefix("<") }
+            i += 1
+        }
+        return false
+    }
+
+    /// The HTML block starting at `start`, parsed to blocks, and the index after it -- nil if the line isn't one.
+    private func htmlBlock(_ lines: [String], from start: Int, closes: HTMLCloseMap) -> ([RichBlock], Int)? {
+        let first = lines[start]
+        guard Self.indentWidth(first) <= 3 else { return nil }
+        let trimmed = first.drop { $0 == " " }
+        guard trimmed.first == "<", trimmed.count > 1 else { return nil }
+        let name = String(trimmed.dropFirst().prefix { $0.isLetter || $0.isNumber }).lowercased()
+        guard Self.htmlBlockTags.contains(name) else { return nil }
+        // The tag must be a tag: `<p` followed by whitespace, `>` or `/` (not `<pre-x`, `<paragraph`).
+        let after = trimmed.dropFirst(1 + name.count).first
+        guard after == nil || after == " " || after == ">" || after == "/" || after == "\t" else { return nil }
+
+        var collected: [String] = []
+        var index = start
+        let spansBlanks = Self.htmlSpansBlankLines.contains(name)
+        // Only a table/list with no closing tag anywhere after it is "left open" (a blank line inside a cell or list item that
+        // does close is just a blank line).
+        let hasLaterClose = !Self.htmlOnlyMarkupContinues.contains(name) || closes.isClosed(name: name, openedOnLine: start)
+        // How many `<name>` are open so far, kept as lines are added (re-reading everything collected at each line would make a
+        // long block quadratic).
+        var tracker = HTMLDepthTracker(name: name)
+        while index < lines.count {
+            let line = lines[index]
+            if line.trimmingCharacters(in: .whitespaces).isEmpty {
+                if !spansBlanks || tracker.isBalanced { break }
+                // A table or list that was never closed ends where its markup does: prose after a blank line is not part of it.
+                if !hasLaterClose, !Self.nextNonBlankStartsTag(lines, after: index) { break }
+                // Keep going through blank lines only while the element is still open.
+                collected.append(line)
+                index += 1
+                continue
+            }
+            collected.append(line)
+            if spansBlanks { tracker.add(line) }
+            index += 1
+            if spansBlanks, tracker.isBalanced { break }
+        }
+        let html = collected.joined(separator: "\n")
+        return (HTMLContentParser(emoji: emoji, base: base).parse(html), index)
+    }
+
+    /// `| a | b |` / `|---|:-:|` / rows... (GFM). The header row's cells and the delimiter row's must be the same number.
+    private func pipeTable(_ lines: [String], from start: Int) -> (RichBlock, Int)? {
+        guard start + 1 < lines.count, Self.indentWidth(lines[start]) <= 3, lines[start].contains("|") else { return nil }
+        let header = Self.splitRow(lines[start])
+        guard let alignments = Self.delimiterRow(lines[start + 1]), alignments.count == header.count, !header.isEmpty,
+              header.count <= RichTableLimits.maxColumns else { return nil }
+        var rows: [[RichTableCell]] = [
+            header.enumerated().map { RichTableCell(content: inlines($1), isHeader: true, alignment: alignments[$0]) }
+        ]
+        var index = start + 2
+        while index < lines.count {
+            let line = lines[index]
+            if line.trimmingCharacters(in: .whitespaces).isEmpty || Self.startsBlock(line) { break }
+            // Rows past the cap stay as the plain text they were written as.
+            if rows.count >= RichTableLimits.maxRows { break }
+            var cells = Self.splitRow(line)
+            if cells.count > header.count { cells = Array(cells.prefix(header.count)) }
+            while cells.count < header.count { cells.append("") }
+            rows.append(cells.enumerated().map { RichTableCell(content: inlines($1), alignment: alignments[$0]) })
+            index += 1
+        }
+        return (.table(rows: rows), index)
+    }
+
+    /// A table row's cells: split on unescaped `|` outside code spans, edge pipes dropped, each trimmed.
+    static func splitRow(_ line: String) -> [String] {
+        var cells: [String] = []
+        var current = ""
+        var inCode = false
+        var chars = Array(line.trimmingCharacters(in: .whitespaces))
+        if chars.first == "|" { chars.removeFirst() }
+        var i = 0
+        var closedWithPipe = false
+        while i < chars.count {
+            let c = chars[i]
+            closedWithPipe = false
+            if c == "\\", i + 1 < chars.count, chars[i + 1] == "|" {
+                current.append("|")
+                i += 2
+                continue
+            }
+            if c == "`" { inCode.toggle() }
+            if c == "|", !inCode {
+                cells.append(current.trimmingCharacters(in: .whitespaces))
+                current = ""
+                closedWithPipe = true
+            } else {
+                current.append(c)
+            }
+            i += 1
+        }
+        if !closedWithPipe { cells.append(current.trimmingCharacters(in: .whitespaces)) }
+        return cells
+    }
+
+    /// The alignments a delimiter row (`---`, `:--`, `:-:`, `--:`) gives its columns, nil if the line isn't one.
+    static func delimiterRow(_ line: String) -> [RichTableCell.Alignment]? {
+        guard line.contains("-"), line.contains("|") || line.trimmingCharacters(in: .whitespaces).hasPrefix(":") else { return nil }
+        let cells = splitRow(line)
+        guard !cells.isEmpty else { return nil }
+        var result: [RichTableCell.Alignment] = []
+        for cell in cells {
+            let left = cell.hasPrefix(":")
+            let right = cell.hasSuffix(":")
+            let dashes = cell.dropFirst(left ? 1 : 0).dropLast(right ? 1 : 0)
+            guard !dashes.isEmpty, dashes.allSatisfy({ $0 == "-" }) else { return nil }
+            result.append(left && right ? .center : right ? .trailing : .leading)
+        }
         return result
     }
 
@@ -304,6 +455,18 @@ struct MarkdownParser: Sendable {
     /// line breaks, with bare URLs, mentions and emoji found in the remaining text.
     struct InlineParser {
         let markdown: MarkdownParser
+        /// What inline HTML may cost one text: nesting depth, and the characters its closing-tag searches may scan in all (a
+        /// run of unclosed tags would otherwise rescan the rest of the text once each). Past either, a tag stays as typed.
+        private final class HTMLWork {
+            var depth = 0
+            var scanned = 0
+            static let maxDepth = 16
+            static let maxScanned = 200_000
+        }
+        private let work = HTMLWork()
+        /// `<https://...>` autolinks: how far past a `<` to look for the `>` (a longer one is text, and a run of `<` would
+        /// otherwise rescan far ahead once each).
+        private static let maxAutolinkLength = 1024
 
         func parse(_ chars: [Character], style: RichStyle, insideLink: Bool = false) -> [RichInline] {
             var output: [RichInline] = []
@@ -392,7 +555,13 @@ struct MarkdownParser: Sendable {
                         i += 1
                     }
                 case "<":
-                    if !insideLink, let close = chars[i...].firstIndex(of: ">"), close > i + 1 {
+                    if let (html, next) = htmlInline(chars, at: i, style: style, insideLink: insideLink) {
+                        flush()
+                        output.append(contentsOf: html)
+                        i = next
+                        continue
+                    }
+                    if !insideLink, let close = chars[i..<min(chars.count, i + Self.maxAutolinkLength)].firstIndex(of: ">"), close > i + 1 {
                         let inner = String(chars[(i + 1)..<close])
                         if !inner.contains(" "), (inner.hasPrefix("http://") || inner.hasPrefix("https://") || inner.hasPrefix("mailto:")),
                             let safe = LinkSafety.safeURL(inner)
@@ -422,6 +591,111 @@ struct MarkdownParser: Sendable {
             }
             flush()
             return output
+        }
+
+        /// Inline HTML at `start`: `<a href>..</a>`, `<b>`/`<strong>`, `<i>`/`<em>`, `<u>`, `<s>`/`<del>`, `<code>`, `<br>`,
+        /// `<img>`; a stray closing tag of those is dropped. Anything else (`<span>`, `<script>`, a literal `<`) is nil, so
+        /// the text stays as typed.
+        private func htmlInline(_ chars: [Character], at start: Int, style: RichStyle, insideLink: Bool) -> ([RichInline], Int)? {
+            guard start + 1 < chars.count, chars[start + 1].isLetter || chars[start + 1] == "/",
+                let end = HTMLContentParser.tagEnd(chars, from: start + 1)
+            else { return nil }
+            guard let token = HTMLContentParser.tokenize(String(chars[start...end])).first else { return nil }
+            let styles: [String: RichStyle] = [
+                "b": .bold, "strong": .bold, "i": .italic, "em": .italic, "u": [], "s": .strikethrough, "del": .strikethrough,
+                "strike": .strikethrough, "code": .code,
+            ]
+            switch token {
+            case .close(let name):
+                return styles[name] != nil || name == "a" ? ([], end + 1) : nil
+            case .open(let name, let attributes, let selfClosing):
+                if name == "br" { return ([.lineBreak], end + 1) }
+                if name == "img" {
+                    guard let src = attributes["src"], let safe = LinkSafety.safeURL(src, relativeTo: markdown.base) else { return ([], end + 1) }
+                    return ([.image(url: safe, alt: attributes["alt"] ?? "")], end + 1)
+                }
+                guard !selfClosing, name == "a" || styles[name] != nil else { return nil }
+                guard work.depth < HTMLWork.maxDepth, work.scanned < HTMLWork.maxScanned else { return nil }
+                work.depth += 1
+                defer { work.depth -= 1 }
+                var budget = HTMLWork.maxScanned - work.scanned
+                let close = Self.findClosingTag(name, in: chars, from: end + 1, budget: &budget)
+                work.scanned = HTMLWork.maxScanned - max(budget, 0)
+                // Search ran out of budget before finding the end: the tag stays as typed rather than taking the rest of the text.
+                if close == nil, budget <= 0 { return nil }
+                let inner = Array(chars[(end + 1)..<(close?.start ?? chars.count)])
+                let next = close?.end ?? chars.count
+                if name == "a" {
+                    guard !insideLink else { return (parse(inner, style: style, insideLink: true), next) }
+                    guard let safe = LinkSafety.safeURL(attributes["href"] ?? "", relativeTo: markdown.base) else {
+                        return (parse(inner, style: style), next)
+                    }
+                    let children = parse(inner, style: style, insideLink: true)
+                    return (children.isEmpty ? [] : [.link(children, url: safe)], next)
+                }
+                return (parse(inner, style: style.union(styles[name] ?? []), insideLink: insideLink), next)
+            case .text:
+                return nil
+            }
+        }
+
+        private static let commentOpen = Array("<!--")
+
+        /// The index after the `-->` ending a comment whose text starts at `from` (nil if it doesn't end within `limit`
+        /// characters), and how far the search got.
+        private static func commentEnd(_ chars: [Character], from: Int, limit: Int) -> (end: Int?, scannedTo: Int) {
+            let stop = min(chars.count - 2, from + min(20_000, max(limit, 0)))
+            var j = from
+            while j < stop {
+                if chars[j] == "-", chars[j + 1] == "-", chars[j + 2] == ">" { return (j + 3, j + 3) }
+                j += 1
+            }
+            return (nil, max(stop, from))
+        }
+
+        /// The `</name>` closing the element whose content starts at `from`, honoring nested elements of the same name. Every
+        /// character visited -- including the ones a failed tag scan looked at -- is charged to `budget`; when it runs out the
+        /// search gives up (nil), so malformed markup can't make the work grow with the square of the text.
+        static func findClosingTag(_ name: String, in chars: [Character], from: Int, budget: inout Int) -> (start: Int, end: Int)? {
+            var depth = 1
+            var i = from
+            while i < chars.count, budget > 0 {
+                if chars[i] == "<", chars[i...].starts(with: Self.commentOpen) {
+                    // A comment is stepped over whole: a `</b>` inside it isn't a close. Unterminated, its `<` is just text. The
+                    // stretch looked at is charged to the budget either way, and is never more than what is left of it.
+                    let (close, scannedTo) = Self.commentEnd(chars, from: i + 4, limit: budget)
+                    budget -= max(scannedTo - i, 1)
+                    i = close ?? i + 1
+                    continue
+                }
+                if chars[i] == "<", i + 1 < chars.count {
+                    let end = HTMLContentParser.tagEnd(chars, from: i + 1)
+                    budget -= (end ?? min(chars.count, i + 1 + HTMLContentParser.maxTagLength)) - i
+                    if let end, let token = HTMLContentParser.tokenize(String(chars[i...end])).first {
+                        // Only a tag the tokenizer recognizes at `i` is stepped over: a literal `<` (`1 < 2`) before a real
+                        // closing tag is text, and the `>` that ends that tag is still ahead.
+                        switch token {
+                        case .open(let tag, _, let selfClosing):
+                            if tag == name && !selfClosing { depth += 1 }
+                            i = end + 1
+                            budget -= 1
+                            continue
+                        case .close(let tag):
+                            if tag == name {
+                                depth -= 1
+                                if depth == 0 { return (i, end + 1) }
+                            }
+                            i = end + 1
+                            continue
+                        case .text:
+                            break
+                        }
+                    }
+                }
+                budget -= 1
+                i += 1
+            }
+            return nil
         }
 
         /// `*x*`, `**x**`, `***x***`, `_x_`, `__x__`, `~~x~~` at `start`: the inner characters, the index after the closing
@@ -529,5 +803,161 @@ struct MarkdownParser: Sendable {
             guard k < chars.count, chars[k] == ")" else { return nil }
             return Link(text: text, url: destination, end: k + 1)
         }
+    }
+}
+
+
+/// Reads HTML a line at a time with the real tokenizer. A tag or comment still unfinished at the end of a line (judged with the
+/// quote and comment rules the tokenizer uses: a `>` inside a quoted attribute doesn't end a tag, a `<!--` inside one doesn't
+/// start a comment) is held back and read together with the next line, so the work stays linear in the text.
+struct HTMLLineTokenizer {
+    private var pending = ""
+    /// The line a held-back tag or comment began on.
+    private var pendingLine = 0
+
+    /// The tokens `line` (number `index`) completes, each with the line its `<` was on -- a tag held over from earlier lines
+    /// is credited to the line it began on.
+    mutating func tokens(for line: String, index: Int) -> [(token: HTMLContentParser.Token, line: Int)] {
+        let hadPending = !pending.isEmpty
+        let heldLine = pendingLine
+        let heldIsTag = hadPending && !pending.hasPrefix("<!--")
+        let text = hadPending ? pending + "\n" + line : line
+        pending = ""
+        let chars = Array(text)
+        var complete = text
+        if let cut = Self.unfinishedStart(chars), chars.count - cut <= HTMLContentParser.maxTagLength * 4 {
+            pending = String(chars[cut...])
+            // `text` is the held lines then this one, so the unfinished construct's line is counted from where they began.
+            pendingLine = (hadPending ? heldLine : index) + chars[..<cut].filter { $0 == "\n" }.count
+            complete = String(chars[..<cut])
+        }
+        // A held-over tag is the first thing in the text (credited to the line it began on); a held-over comment makes no token.
+        return HTMLContentParser.tokenize(complete).enumerated().map { offset, token in
+            (token, offset == 0 && heldIsTag ? heldLine : index)
+        }
+    }
+
+    /// Nothing is half-read.
+    var isIdle: Bool { pending.isEmpty }
+
+    /// Where a tag or comment that doesn't end within `chars` begins, if there is one.
+    static func unfinishedStart(_ chars: [Character]) -> Int? {
+        var i = 0
+        let n = chars.count
+        while i < n {
+            guard chars[i] == "<" else {
+                i += 1
+                continue
+            }
+            if i + 3 < n, chars[i + 1] == "!", chars[i + 2] == "-", chars[i + 3] == "-" {
+                var j = i + 4
+                var closed = false
+                while j + 2 < n {
+                    if chars[j] == "-", chars[j + 1] == "-", chars[j + 2] == ">" {
+                        closed = true
+                        break
+                    }
+                    j += 1
+                }
+                // `<!-->`-style edge cases aside, an unterminated comment is unfinished.
+                if !closed { return i }
+                i = j + 3
+                continue
+            }
+            guard i + 1 < n, chars[i + 1].isLetter || chars[i + 1] == "/" || chars[i + 1] == "!" || chars[i + 1] == "?" else {
+                i += 1  // a literal `<`
+                continue
+            }
+            var j = i + 1
+            var quote: Character?
+            var ended = false
+            while j < n {
+                let c = chars[j]
+                if let q = quote {
+                    if c == q { quote = nil }
+                } else if c == "\"" || c == "'" {
+                    quote = c
+                } else if c == ">" {
+                    ended = true
+                    break
+                }
+                j += 1
+            }
+            if !ended { return i }
+            i = j + 1
+        }
+        return nil
+    }
+}
+
+/// How many `<name>` elements are open, as lines of an HTML block are added one at a time.
+struct HTMLDepthTracker {
+    let name: String
+    private(set) var depth = 0
+    private var reader = HTMLLineTokenizer()
+    private var lineNumber = 0
+
+    init(name: String) { self.name = name }
+
+    /// Every opened element is closed and nothing is half-read.
+    var isBalanced: Bool { depth <= 0 && reader.isIdle }
+
+    mutating func add(_ line: String) {
+        for (token, _) in reader.tokens(for: line, index: lineNumber) {
+            switch token {
+            case .open(let tag, _, let selfClosing) where tag == name && !selfClosing: depth += 1
+            case .close(let tag) where tag == name: depth -= 1
+            default: break
+            }
+        }
+        lineNumber += 1
+    }
+}
+
+/// Which `<table>`/`<ul>`/`<ol>`/`<dl>` opened on a line is closed somewhere later in the text -- worked out for the whole text in
+/// one pass (opens and closes of each name matched like brackets), the first time it is asked, so a document of many tables costs
+/// one read, not one per table, and a long block is judged by what it really does rather than by how far a lookahead reached.
+final class HTMLCloseMap {
+    private let lines: [String]
+    private var matched: Matches?
+
+    private struct Matches {
+        /// For each name and line: the opener that is first among that name's tags beginning on the line.
+        var firstOpener: [String: [Int: Int]] = [:]
+        var closedOpeners: Set<Int> = []
+    }
+
+    init(_ lines: [String]) { self.lines = lines }
+
+    /// Whether the first `<name>` that begins on `line` is closed later.
+    func isClosed(name: String, openedOnLine line: Int) -> Bool {
+        if matched == nil { matched = Self.matchAll(lines) }
+        guard let opener = matched?.firstOpener[name]?[line] else { return false }
+        return matched?.closedOpeners.contains(opener) ?? false
+    }
+
+    private static let tracked: Set<String> = ["table", "ul", "ol", "dl"]
+
+    private static func matchAll(_ lines: [String]) -> Matches {
+        var reader = HTMLLineTokenizer()
+        var result = Matches()
+        var open: [String: [Int]] = [:]
+        var nextId = 0
+        for (index, line) in lines.enumerated() {
+            for (token, startLine) in reader.tokens(for: line, index: index) {
+                switch token {
+                case .open(let tag, _, let selfClosing) where tracked.contains(tag) && !selfClosing:
+                    let id = nextId
+                    nextId += 1
+                    open[tag, default: []].append(id)
+                    // The first opener of this name that began on its line is the one a block starting there is.
+                    if result.firstOpener[tag]?[startLine] == nil { result.firstOpener[tag, default: [:]][startLine] = id }
+                case .close(let tag) where tracked.contains(tag):
+                    if let opener = open[tag]?.popLast() { result.closedOpeners.insert(opener) }
+                default: break
+                }
+            }
+        }
+        return result
     }
 }

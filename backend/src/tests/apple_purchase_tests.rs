@@ -1223,3 +1223,103 @@ fn reversing_the_refund_of_a_one_time_purchase_restores_it() {
         Ok(())
     });
 }
+
+// --- the termination job, reinstated old charges, and subdomain labels in flight --------------------------------------
+
+#[test]
+fn the_termination_job_does_not_take_back_what_a_refund_reversal_just_restored() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "apple_term_race");
+        let period_end = in_days(30);
+        let (_product, attempt, subscription) = subscribe(conn, &buyer, "9800", period_end);
+        let mut refunded = transaction_payload("9800", "9800", "org.rellm.test.storage", &attempt.app_account_token, Some(period_end));
+        refunded["revocationDate"] = json!(millis(SystemTime::now()));
+        deliver(conn, &notification("REFUND", "", Some(&refunded)))?;
+        backdate_end(conn, &subscription.id);
+        // The job lists the subscription as due...
+        let listed = row(conn, &subscription.id);
+        assert!(listed.canceled_at.is_some() && listed.service_terminated_at.is_none());
+        // ...but the refund is reversed before it gets to it.
+        let original = transaction_payload("9800", "9800", "org.rellm.test.storage", &attempt.app_account_token, Some(period_end));
+        deliver(conn, &notification("REFUND_REVERSED", "", Some(&original)))?;
+        let ended = apple_purchases::terminate_apple_subscription(
+            &listed,
+            "9800",
+            PurchaseType::MediaStorage,
+            SystemTime::now(),
+            conn,
+        )?;
+        assert!(!ended, "a restored subscription is no longer due");
+        let after = row(conn, &subscription.id);
+        assert!(after.service_terminated_at.is_none() && after.canceled_at.is_none());
+        Ok(())
+    });
+}
+
+#[test]
+fn reversing_the_refund_of_a_first_charge_after_its_period_ended_still_records_the_charge() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "apple_old_reinstated");
+        let product = a_product(conn, Some("org.rellm.test.storage"), PurchasePeriod::Monthly);
+        let attempt = start(conn, &buyer, &product);
+        let ended_at = SystemTime::now() - Duration::from_secs(3 * 24 * 3600);
+        let charge = transaction_payload("9810", "9810", "org.rellm.test.storage", &attempt.app_account_token, Some(ended_at));
+        let mut refunded = charge.clone();
+        refunded["revocationDate"] = json!(millis(SystemTime::now() - Duration::from_secs(10 * 24 * 3600)));
+        deliver(conn, &notification("REFUND", "", Some(&refunded)))?;
+        deliver(conn, &notification("REFUND_REVERSED", "", Some(&charge)))?;
+
+        let purchases: i64 = market_purchases::table
+            .filter(market_purchases::buyer_id.eq(buyer.id))
+            .filter(market_purchases::apple_transaction_id.eq("9810"))
+            .count()
+            .get_result(conn).unwrap();
+        assert_eq!(purchases, 1, "the charge is in the billing history");
+        let subscription = market_subscriptions::table
+            .filter(market_subscriptions::buyer_id.eq(buyer.id))
+            .first::<models::MarketSubscription>(conn).unwrap();
+        assert!(subscription.service_terminated_at.is_some(), "its period is over: nothing is entitled");
+        assert_eq!(models::get_market_product(product.id, conn)?.sold_count, 0, "and it holds no slot");
+        // Delivered again, it changes nothing.
+        deliver(conn, &notification("REFUND_REVERSED", "", Some(&charge)))?;
+        let purchases: i64 = market_purchases::table.filter(market_purchases::buyer_id.eq(buyer.id)).count().get_result(conn).unwrap();
+        assert_eq!(purchases, 1);
+        Ok(())
+    });
+}
+
+#[test]
+fn a_label_someone_is_paying_for_through_the_app_store_is_held_for_them() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "AppleLabelHold");
+        let rival = create_user(conn, "applelabelhold");
+        let product = diesel::insert_into(market_products::table)
+            .values(&models::NewMarketProduct {
+                product_type: PurchaseType::Subdomain.to_string_purchase_type(),
+                period: PurchasePeriod::Monthly.to_string_purchase_period(),
+                amount: 300,
+                currency: 840,
+                details: serde_json::to_value(SubdomainSubscriptionDetails::default()).unwrap(),
+                available_count: 0,
+            })
+            .get_result::<models::MarketProduct>(conn).unwrap();
+        diesel::update(market_products::table.filter(market_products::id.eq(product.id)))
+            .set(market_products::apple_product_id.eq(Some("org.rellm.test.subdomain")))
+            .execute(conn).unwrap();
+
+        // Before anyone starts, the label is free for either of them.
+        crate::logic::subdomains::check_label_for(&rival, conn)?;
+        start(conn, &buyer, &product);
+        // The buyer's own checks still pass (their own attempt is not a competitor), the rival's don't.
+        crate::logic::subdomains::check_label_for(&buyer, conn)?;
+        let refused = crate::logic::subdomains::check_label_for(&rival, conn).unwrap_err();
+        assert_eq!(refused.message(), "subdomain_taken");
+        Ok(())
+    });
+}

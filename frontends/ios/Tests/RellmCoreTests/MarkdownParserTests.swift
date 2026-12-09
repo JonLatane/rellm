@@ -115,9 +115,12 @@ final class MarkdownParserTests: XCTestCase {
         XCTAssertEqual(parse("in 2024.\n2020. was a year").count, 1)
     }
 
-    func testRawHtmlIsShownAsTextNotInterpreted() {
+    func testOnlyASafeSubsetOfRawHtmlIsInterpreted() {
+        // Scripts are never run (nor made into anything but text); formatting is read, attributes like `onerror` dropped,
+        // and an image whose source isn't a web address or a path on the server is dropped.
         XCTAssertEqual(parse("<script>alert(1)</script>").first?.plainText, "<script>alert(1)</script>")
-        XCTAssertEqual(parse("<b>hi</b> <img src=x onerror=y>").first?.plainText, "<b>hi</b> <img src=x onerror=y>")
+        XCTAssertEqual(parse("<b>hi</b> <img src=x onerror=y>"), [.paragraph([.text("hi", .bold), .text(" ", [])])])
+        XCTAssertEqual(parse("<img src=\"https://x.example/a.png\" alt=\"A\" onerror=\"y\">"), [.paragraph([.image(url: "https://x.example/a.png", alt: "A")])])
     }
 
     func testEscapes() {
@@ -163,6 +166,234 @@ final class MarkdownParserTests: XCTestCase {
         _ = parse(String(repeating: "- ", count: 200) + "x")
         _ = parse(String(repeating: "`", count: 3001))
         XCTAssertLessThan(Date().timeIntervalSince(started), 10)
+    }
+
+    func testSparseTablesStayWithinTheCellBudget() {
+        // A header far wider than the cap is not a table at all.
+        let wide = "|" + String(repeating: "a|", count: 5000) + "\n|" + String(repeating: "-|", count: 5000) + "\n|x|"
+        for block in parse(wide) { if case .table = block { XCTFail("an oversized pipe table must not render as a table") } }
+        // Rows past the cap are left out of the grid, and the grid is never wider than the cap.
+        let rows = (0..<1000).map { "|\($0)|" }.joined(separator: "\n")
+        guard case .table(let grid)? = parse("|h|\n|-|\n" + rows).first else { return XCTFail("expected a table") }
+        XCTAssertLessThanOrEqual(grid.count, RichTableLimits.maxRows)
+        // HTML: many cells in one row and many rows are both cut.
+        let html = "<table>" + (0..<1000).map { _ in "<tr>" + String(repeating: "<td>c", count: 1000) }.joined() + "</table>"
+        guard case .table(let cut)? = parse(html).first else { return XCTFail("expected a table") }
+        XCTAssertLessThanOrEqual(cut.count, RichTableLimits.maxRows)
+        XCTAssertLessThanOrEqual(cut.map(\.count).max() ?? 0, RichTableLimits.maxColumns)
+    }
+
+    func testAnUnclosedTableDoesNotSwallowTheProseAfterIt() {
+        let blocks = parse("<table>\n<tr><td>a</td><td>b</td></tr>\n\nStill talking about merch.\n\nMore words.")
+        XCTAssertEqual(blocks.count, 3)
+        guard case .table = blocks[0] else { return XCTFail("expected a table first") }
+        XCTAssertEqual(blocks[1].plainText, "Still talking about merch.")
+        // A blank line *inside* a table (rows follow) still continues it.
+        guard case .table(let rows)? = parse("<table>\n<tr><td>a</td></tr>\n\n<tr><td>b</td></tr>\n</table>").first else { return XCTFail("expected a table") }
+        XCTAssertEqual(rows.count, 2)
+    }
+
+    func testABlankLineInsideAClosedTableCellKeepsTheTableTogether() {
+        let blocks = parse("<table>\n<tr><td>first paragraph\n\nsecond paragraph</td></tr>\n</table>\n\nafter")
+        XCTAssertEqual(blocks.count, 2)
+        guard case .table(let rows) = blocks[0] else { return XCTFail("expected a table, got \(blocks[0])") }
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertTrue(RichInline.plainText(rows[0][0].content).contains("second paragraph"))
+    }
+
+    func testALiteralLessThanInsideStyledTextDoesNotSwallowTheClose() {
+        guard case .paragraph(let inlines)? = parse("<b>1 < 2</b> outside").first else { return XCTFail("expected a paragraph") }
+        let outside = inlines.compactMap { inline -> RichStyle? in
+            if case .text(let text, let style) = inline, text.contains("outside") { return style }
+            return nil
+        }
+        XCTAssertEqual(outside.count, 1)
+        XCTAssertFalse(outside[0].contains(.bold), "the text after </b> must not be bold")
+    }
+
+    func testUnclosedTablesRecoverEvenWhenALaterTableCloses() {
+        // The first table is never closed (its blank line is followed by prose); the second one is closed on its own.
+        let blocks = parse("<table>\n<tr><td>a</td></tr>\n\nprose between\n\n<table>\n<tr><td>b</td></tr>\n</table>")
+        XCTAssertTrue(blocks.contains { $0.plainText == "prose between" }, "got \(blocks)")
+    }
+
+    func testManyUnclosedBlocksSeparatedByProseStayFast() {
+        let text = (0..<3_000).map { _ in "<table>\n<tr><td>x</td></tr>\n\nprose" }.joined(separator: "\n\n")
+        let started = Date()
+        XCTAssertFalse(parse(text).isEmpty)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 10)
+    }
+
+    func testQuotedAnglesInsideATagDoNotConfuseBlockBoundaries() {
+        // A `>` inside a quoted attribute on a multi-line opening tag doesn't end the tag.
+        guard case .table(let rows)? = parse("<table title=\"a > b\"\n  class=\"x\">\n<tr><td>a</td></tr>\n</table>").first else {
+            return XCTFail("expected a table")
+        }
+        XCTAssertEqual(rows.count, 1)
+        // A `<!--` inside a quoted attribute isn't a comment: the closed table ends and the Markdown after it is Markdown.
+        let blocks = parse("<table title=\"<!--\">\n<tr><td>a</td></tr>\n</table>\n\n**bold after**")
+        XCTAssertEqual(blocks.count, 2)
+        if case .paragraph(let inlines)? = blocks.last {
+            XCTAssertTrue(inlines.contains { if case .text(_, let style) = $0 { return style.contains(.bold) } else { return false } })
+        } else {
+            XCTFail("expected a paragraph last, got \(blocks)")
+        }
+    }
+
+    func testAMultilineOpeningTagStillKeepsABlankLineInsideItsCell() {
+        // The `>` that ends the tag is on line 2; the table began on line 1, and its cell has a blank line in it.
+        let blocks = parse("<table\n class=\"x\">\n<tr><td>first\n\nsecond</td></tr>\n</table>\n\nafter")
+        guard case .table(let rows)? = blocks.first else { return XCTFail("expected a table, got \(blocks)") }
+        XCTAssertTrue(RichInline.plainText(rows[0][0].content).contains("second"))
+        XCTAssertEqual(blocks.count, 2)
+    }
+
+    func testAnUnclosedOuterTableIsNotRescuedByAClosedInnerOneOnTheSameLine() {
+        let blocks = parse("<table><tr><td><table><tr><td>inner</td></tr></table>\n\nprose after the outer table")
+        XCTAssertTrue(blocks.contains { $0.plainText == "prose after the outer table" }, "got \(blocks)")
+    }
+
+    func testALongUnclosedTableStillGivesUpItsProse() {
+        let rows = (0..<600).map { "<tr><td>row \($0)</td></tr>" }.joined(separator: "\n")
+        let blocks = parse("<table>\n\(rows)\n\nprose after a very long unclosed table")
+        XCTAssertTrue(blocks.contains { $0.plainText == "prose after a very long unclosed table" }, "prose was swallowed")
+    }
+
+    func testUnfinishedCommentsInsideInlineTagsStayWithinTheBudget() {
+        let started = Date()
+        _ = parse("<b>" + String(repeating: "<!-- x ", count: 8_000) + "</b>")
+        XCTAssertLessThan(Date().timeIntervalSince(started), 5)
+    }
+
+    func testATableWhoseOpeningTagSpansLinesIsStillATable() {
+        guard case .table(let rows)? = parse("<table\n  class=\"merch\">\n<tr><td>a</td><td>b</td></tr>\n</table>").first else {
+            return XCTFail("expected a table")
+        }
+        XCTAssertEqual(rows.first?.count, 2)
+    }
+
+    func testACommentWithAFakeCloseDoesNotChangeWhereBlocksEnd() {
+        // Unclosed, and the only `</table>` is inside a comment: the prose after the blank line is still recovered.
+        let blocks = parse("<table>\n<tr><td>a</td></tr>\n<!-- </table> -->\n\nprose after")
+        XCTAssertTrue(blocks.contains { $0.plainText == "prose after" }, "got \(blocks)")
+        // A comment spanning lines with a fake close inside a *closed* table keeps the table together.
+        let closed = parse("<table>\n<tr><td>a\n\n<!--\n</table>\n-->\nmore</td></tr>\n</table>\n\nafter")
+        guard case .table = closed.first else { return XCTFail("expected a table, got \(closed)") }
+        XCTAssertEqual(closed.count, 2)
+    }
+
+    func testAFakeCloseInsideACommentDoesNotEndBold() {
+        guard case .paragraph(let inlines)? = parse("<b>bold <!-- </b> --> still bold</b> plain").first else { return XCTFail("expected a paragraph") }
+        let stillBold = inlines.contains { inline in
+            if case .text(let text, let style) = inline, text.contains("still bold") { return style.contains(.bold) }
+            return false
+        }
+        XCTAssertTrue(stillBold)
+    }
+
+    func testALongTableCellSpanningTheLookaheadWindowKeepsItsText() {
+        let filler = (0..<500).map { "<tr><td>row \($0)</td></tr>" }.joined(separator: "\n")
+        let blocks = parse("<table>\n<tr><td>first\n\nsecond paragraph of the cell</td></tr>\n\(filler)\n</table>")
+        guard case .table(let rows)? = blocks.first else { return XCTFail("expected a table") }
+        XCTAssertEqual(blocks.count, 1)
+        XCTAssertTrue(RichInline.plainText(rows[0][0].content).contains("second paragraph"))
+    }
+
+    func testMalformedMarkupDoesNotScanQuadratically() {
+        // Neither of these may take more than a moment: `<` with no `>` anywhere, and open tags with no close.
+        for (label, text) in [
+            ("bare <", String(repeating: "<", count: 30_000)),
+            ("open quotes", String(repeating: "<a href=\"", count: 5_000)),
+            ("unclosed pairs", String(repeating: "<b><i>", count: 10_000)),
+        ] {
+            let started = Date()
+            _ = parse(text)
+            let took = Date().timeIntervalSince(started)
+            XCTAssertLessThan(took, 5, label)
+        }
+    }
+
+    func testInlineHTMLNestingAndUnclosedTagsStayBounded() {
+        // Hundreds of nested bold tags: parsed to a bounded depth, the rest left as typed -- and no crash.
+        let deep = String(repeating: "<b>", count: 500) + "x" + String(repeating: "</b>", count: 500)
+        XCTAssertFalse(parse(deep).isEmpty)
+        // A long run of tags that never close must not rescan the text quadratically (this would take minutes).
+        let unclosed = String(repeating: "<i>word ", count: 20_000)
+        XCTAssertFalse(parse(unclosed).isEmpty)
+    }
+
+    func testInlineImagesKeepTheirURLsInParagraphs() {
+        let blocks = parse("see <img src=\"https://example.com/a.png\" alt=\"A\"> here")
+        guard case .paragraph(let inlines)? = blocks.first else { return XCTFail("expected a paragraph") }
+        XCTAssertTrue(inlines.contains { if case .image(let url, let alt) = $0 { return url == "https://example.com/a.png" && alt == "A" } else { return false } })
+    }
+
+    func testHTMLTableRenders() {
+        let html = """
+            Intro
+
+            <table>
+              <thead><tr><th>Item</th><th align="right">Price</th></tr></thead>
+              <tbody>
+                <tr><td><a href="https://shop.example/tee">Tee</a></td><td>$20</td></tr>
+
+                <tr><td>Hat</td><td><b>$15</b></td></tr>
+              </tbody>
+            </table>
+            After
+            """
+        let blocks = parse(html)
+        XCTAssertEqual(blocks.count, 3)
+        XCTAssertEqual(blocks[0].plainText, "Intro")
+        XCTAssertEqual(blocks[2].plainText, "After")
+        guard case .table(let rows) = blocks[1] else { return XCTFail("expected a table, got \(blocks[1])") }
+        XCTAssertEqual(rows.count, 3)
+        XCTAssertEqual(rows[0].map(\.isHeader), [true, true])
+        XCTAssertEqual(rows[0][1].alignment, .trailing)
+        XCTAssertEqual(rows[1][0].content, [.link([.text("Tee", [])], url: "https://shop.example/tee")])
+        XCTAssertEqual(rows[2][1].content, [.text("$15", .bold)])
+        XCTAssertEqual(blocks[1].plainText, "Item\tPrice\nTee\t$20\nHat\t$15")
+    }
+
+    func testHTMLTableToleratesOmittedCloseTagsAndNestedTables() {
+        guard case .table(let rows)? = parse("<table><tr><td>a<td>b<tr><td>c<td><table><tr><td>deep</td></tr></table></table>").first else {
+            return XCTFail("expected a table")
+        }
+        XCTAssertEqual(rows.map { $0.map { RichInline.plainText($0.content) } }, [["a", "b"], ["c", "deep"]])
+    }
+
+    func testHTMLTableNeverRunsScriptsOrUnsafeLinks() {
+        let blocks = parse("<table><tr><td><script>alert(1)</script><a href=\"javascript:alert(2)\">click</a></td></tr></table>")
+        guard case .table(let rows)? = blocks.first else { return XCTFail("expected a table") }
+        XCTAssertEqual(rows[0][0].content, [.text("click", [])])
+    }
+
+    func testPipeTables() {
+        let blocks = parse("| Name | Qty |\n|:--|--:|\n| **Tee** | 2 |\n| Hat |\n\nafter")
+        guard case .table(let rows) = blocks[0] else { return XCTFail("expected a table") }
+        XCTAssertEqual(rows.count, 3)
+        XCTAssertEqual(rows[0].map(\.alignment), [.leading, .trailing])
+        XCTAssertEqual(rows[1][0].content, [.text("Tee", .bold)])
+        XCTAssertEqual(rows[2].map { RichInline.plainText($0.content) }, ["Hat", ""])
+        XCTAssertEqual(blocks[1].plainText, "after")
+        // A lone pipe row, or a rule under text, isn't a table.
+        XCTAssertEqual(parse("a | b\n---").first, .heading(level: 2, [.text("a | b", [])]))
+        XCTAssertEqual(parse("a | b").first?.plainText, "a | b")
+    }
+
+    func testInlineHTMLLinksAndFormatting() {
+        XCTAssertEqual(parse("see <a href=\"https://x.example/a\">the <b>shop</b></a> now"), [.paragraph([
+            .text("see ", []), .link([.text("the ", []), .text("shop", .bold)], url: "https://x.example/a"), .text(" now", []),
+        ])])
+        XCTAssertEqual(parse("a<br>b <i>it</i> <code>x</code>"), [.paragraph([
+            .text("a", []), .lineBreak, .text("b ", []), .text("it", .italic), .text(" ", []), .text("x", .code),
+        ])])
+        // Relative links resolve against the server; unsafe ones keep only their text; autolinks still work.
+        XCTAssertEqual(parse("<a href=\"/post/1\">p</a>"), [.paragraph([.link([.text("p", [])], url: "https://rellm.org/post/1")])])
+        XCTAssertEqual(parse("<a href=\"javascript:x\">p</a>"), [.paragraph([.text("p", [])])])
+        XCTAssertEqual(parse("<https://x.example>").first?.plainText, "https://x.example")
+        // Unknown tags and plain comparisons stay as typed.
+        XCTAssertEqual(parse("1 < 2 and <span>x</span>").first?.plainText, "1 < 2 and <span>x</span>")
     }
 
     func testEmptyInput() {

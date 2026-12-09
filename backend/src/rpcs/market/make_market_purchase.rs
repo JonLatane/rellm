@@ -1,3 +1,4 @@
+use diesel::prelude::*;
 use tonic::{Code, Status};
 
 use crate::db_connection::PgPooledConnection;
@@ -209,7 +210,25 @@ fn start_apple_purchase(
     // Only a hosting product has any use for them: for anything else they are dropped, so varying them can't mint extra attempts.
     let is_hosting = product.product_type.to_owned().to_proto_purchase_type() == Some(PurchaseType::RellmHosting);
     let hosting_details = request.rellm_hosting_details.as_ref().filter(|_| is_hosting).map(rellm_hosting_details_to_json);
-    let intent = models::insert_apple_intent(current_user.id, product.id, &apple_product_id, hosting_details, conn)?;
+    let is_subdomain = product.product_type.to_owned().to_proto_purchase_type() == Some(PurchaseType::Subdomain);
+    let intent = if is_subdomain {
+        // The label check that ran before checkout and the attempt it lets through must be one step per label: two buyers whose
+        // usernames make the same label would otherwise both pass the check, both reach StoreKit and both be charged, and each one's
+        // open attempt would then block the other's settlement. Starts for one label run one at a time, so the second sees the
+        // first's hold and is refused `subdomain_taken` before any payment. (A same-buyer retry re-checks harmlessly: a buyer's own
+        // attempts never hold the label against them.)
+        let label = crate::logic::subdomains::label_for_username(&current_user.username);
+        conn.transaction::<_, crate::logic::subdomains::TxError, _>(|conn| {
+            diesel::sql_query("SELECT pg_advisory_xact_lock(hashtext($1))")
+                .bind::<diesel::sql_types::Text, _>(format!("subdomain-label:{label}"))
+                .execute(conn)?;
+            crate::logic::subdomains::validate_label_available(current_user, conn)?;
+            Ok(models::insert_apple_intent(current_user.id, product.id, &apple_product_id, hosting_details, conn)?)
+        })
+        .map_err(|e| e.0)?
+    } else {
+        models::insert_apple_intent(current_user.id, product.id, &apple_product_id, hosting_details, conn)?
+    };
     Ok(MakeMarketPurchaseResponse {
         checkout_url: String::new(),
         resumed_subscription: None,

@@ -210,6 +210,25 @@ pub fn terminate_subscriptions_of_type(
     let terminable =
         models::get_terminable_market_subscriptions(&purchase_type.to_string_purchase_type(), conn)?;
     for subscription in terminable {
+        // An Apple-billed subscription can be restored (a refund reversed) at any moment: it is ended under the same lock
+        // those changes take, after re-checking that it is still due.
+        if let Some(original_transaction_id) = subscription.apple_original_transaction_id.as_deref() {
+            if let Err(e) = crate::logic::apple_purchases::terminate_apple_subscription(
+                &subscription,
+                original_transaction_id,
+                purchase_type,
+                SystemTime::now(),
+                conn,
+            ) {
+                log::error!(
+                    "Failed to terminate entitlement for apple market subscription {} (buyer {}): {:?} -- leaving service_terminated_at unset for retry",
+                    subscription.id,
+                    subscription.buyer_id,
+                    crate::logic::log_redaction::safe_error(&e)
+                );
+            }
+            continue;
+        }
         if let Err(e) = terminate_entitlement(purchase_type, subscription.buyer_id, &subscription.details, conn) {
             log::error!(
                 "Failed to terminate entitlement for market subscription {} (buyer {}): {:?} -- \

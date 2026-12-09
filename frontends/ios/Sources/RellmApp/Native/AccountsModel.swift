@@ -116,6 +116,32 @@ final class AccountsModel: ObservableObject {
         await session.reload()
     }
 
+    // MARK: Order
+
+    /// One place left or right in the server strip (the app's own server stays first).
+    func moveServer(_ key: String, by delta: Int) async {
+        let main = session.mainHost
+        await session.accounts.update { $0.moveServer(key, by: delta, main: main) }
+        await session.reload()
+    }
+
+    /// A server dropped onto another one's place.
+    func moveServer(_ key: String, onto target: String) async {
+        let main = session.mainHost
+        await session.accounts.update { $0.moveServer(key, onto: target, main: main) }
+        await session.reload()
+    }
+
+    func moveAccount(_ key: String, by delta: Int) async {
+        await session.accounts.update { $0.moveAccount(key, by: delta) }
+        await session.reload()
+    }
+
+    func moveAccount(_ key: String, onto target: String) async {
+        await session.accounts.update { $0.moveAccount(key, onto: target) }
+        await session.reload()
+    }
+
     // MARK: Mastodon
 
     func connectMastodon(instance: String) async -> Bool {

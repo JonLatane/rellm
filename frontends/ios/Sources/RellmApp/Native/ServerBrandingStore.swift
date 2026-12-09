@@ -1,0 +1,57 @@
+import SwiftUI
+
+/// What each Rellm server looks like -- name, logo, primary and navigation colors -- for the Accounts panel's server chips
+/// and account rows. The app's own server's branding is `AppModel`'s; the others are read from their `GetServerConfiguration`
+/// (public, no account needed) and kept on disk like it, so the chips are colored before the network answers.
+@MainActor
+final class ServerBrandingStore: ObservableObject {
+    @Published private(set) var brandings: [String: ServerBranding] = [:]
+    /// Servers that didn't answer the last time they were asked.
+    @Published private(set) var unreachable: Set<String> = []
+    private let cache: BrandingCache
+    private let client = RellmServerClient()
+    private var fetchedAt: [String: Date] = [:]
+    private var inFlight: Set<String> = []
+    private static let staleAfter: TimeInterval = 15 * 60
+
+    init() {
+        cache = BrandingCache(
+            directory: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("Rellm", isDirectory: true))
+    }
+
+    /// What is known of `host` now (disk first), `nil` before anything is.
+    func branding(for host: String) -> ServerBranding? {
+        if let known = brandings[host] { return known }
+        guard let endpoint = ServerEndpoint(host) else { return nil }
+        return cache.load(for: endpoint)
+    }
+
+    /// Asks the servers that haven't been asked lately (`force`: all of them, now -- a "Reconnect").
+    func refresh(_ hosts: [String], force: Bool = false) async {
+        await withTaskGroup(of: Void.self) { group in
+            for host in hosts {
+                if let at = fetchedAt[host], !force, Date().timeIntervalSince(at) < Self.staleAfter { continue }
+                guard inFlight.insert(host).inserted, let endpoint = ServerEndpoint(host) else { continue }
+                group.addTask { [client, cache] in
+                    let branding = try? await client.fetchBranding(for: endpoint)
+                    if let branding { cache.save(branding, for: endpoint) }
+                    await self.finish(host, branding)
+                }
+            }
+        }
+    }
+
+    private func finish(_ host: String, _ branding: ServerBranding?) {
+        inFlight.remove(host)
+        fetchedAt[host] = Date()
+        if let branding {
+            brandings[host] = branding
+            unreachable.remove(host)
+        } else {
+            unreachable.insert(host)
+            // What the disk had still shows.
+            if brandings[host] == nil, let endpoint = ServerEndpoint(host), let cached = cache.load(for: endpoint) { brandings[host] = cached }
+        }
+    }
+}

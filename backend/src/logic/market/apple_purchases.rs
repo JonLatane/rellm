@@ -218,6 +218,19 @@ pub fn process_transaction(
     now: SystemTime,
     conn: &mut PgPooledConnection,
 ) -> Result<i64, Status> {
+    process_transaction_as(transaction, expected_buyer, now, false, conn)
+}
+
+/// `process_transaction`; with `historical` a first transaction whose period has already ended is still *recorded* (billing
+/// history, an already-ended subscription, no entitlement) instead of refused -- for a refund Apple reversed after the period
+/// ran out, where the charge stands but there is nothing left to grant.
+fn process_transaction_as(
+    transaction: &AppleTransaction,
+    expected_buyer: Option<i64>,
+    now: SystemTime,
+    historical: bool,
+    conn: &mut PgPooledConnection,
+) -> Result<i64, Status> {
     locked(&transaction.original_transaction_id, conn, |conn| {
         if transaction.revoked_at.is_some() {
             return apply_refund(transaction, expected_buyer, now, conn).map_err(TxError::from);
@@ -239,7 +252,7 @@ pub fn process_transaction(
                 check_buyer(expected_buyer, subscription.buyer_id)?;
                 Ok(record_renewal(transaction, &subscription, now, conn)?)
             }
-            None => Ok(record_first_purchase(transaction, expected_buyer, now, conn)?),
+            None => Ok(record_first_purchase(transaction, expected_buyer, now, historical, conn)?),
         }
     })
 }
@@ -291,6 +304,7 @@ fn record_first_purchase(
     transaction: &AppleTransaction,
     expected_buyer: Option<i64>,
     now: SystemTime,
+    historical: bool,
     conn: &mut PgPooledConnection,
 ) -> Result<i64, Status> {
     let token = transaction
@@ -308,11 +322,13 @@ fn record_first_purchase(
         None
     } else {
         let expires_at = transaction.expires_at.ok_or_else(|| Status::new(Code::InvalidArgument, "apple_transaction_invalid"))?;
-        if expires_at <= now {
+        if expires_at <= now && !historical {
             return Err(Status::new(Code::FailedPrecondition, "apple_transaction_expired"));
         }
         Some(expires_at)
     };
+    // A reinstated charge whose period is over: recorded for the books, but there is nothing to grant.
+    let already_over = historical && renews_at.is_some_and(|end| end <= now);
 
     // What the buyer entered / what the product grants, as the Stripe webhook builds them.
     let (purchase_details, subscription_details) = match purchase_type {
@@ -332,6 +348,11 @@ fn record_first_purchase(
             });
             (details.clone(), details)
         }
+        PurchaseType::Subdomain if already_over => (
+            // No label is claimed for a period that is over.
+            crate::logic::subdomains::subdomain_purchase_details_json_for_label(""),
+            crate::logic::subdomains::new_subscription_details_json(),
+        ),
         PurchaseType::Subdomain => {
             // The label was free when the attempt started; two buyers can race, and Apple has already charged. There is no
             // refund to issue from here (Apple refunds on the buyer's request), so the transaction is refused and left for
@@ -377,6 +398,20 @@ fn record_first_purchase(
             log::error!("Failed to link apple purchase intent: {:?}", crate::logic::log_redaction::safe_error(&e));
             Status::new(Code::Internal, "db_error")
         })?;
+    if already_over {
+        // Ended already, as of the moment its paid period did: no slot was taken and nothing is entitled.
+        diesel::update(market_subscriptions::table.filter(market_subscriptions::id.eq(subscription.id)))
+            .set((
+                market_subscriptions::canceled_at.eq(renews_at),
+                market_subscriptions::service_terminated_at.eq(now),
+            ))
+            .execute(conn)
+            .map_err(|e| {
+                log::error!("Failed to end a historical apple subscription: {:?}", crate::logic::log_redaction::safe_error(&e));
+                Status::new(Code::Internal, "db_error")
+            })?;
+        return Ok(subscription.id);
+    }
     models::increment_market_product_sold_count(product.id, conn);
     // The buyer turned auto-renew off before this was redeemed: it starts out canceled (still paid up to the end of its period).
     if intent.auto_renew_off {
@@ -735,6 +770,32 @@ pub fn end_lapsed_apple_subscription(
     })
 }
 
+/// Claws back the entitlement of an Apple-billed subscription the termination job found due -- under the same lock redemptions
+/// and notifications take, re-reading the row first, so a refund reversal (or renewal) that committed after the job listed it
+/// isn't undone. Returns whether the entitlement was ended.
+pub fn terminate_apple_subscription(
+    subscription: &models::MarketSubscription,
+    original_transaction_id: &str,
+    purchase_type: PurchaseType,
+    now: SystemTime,
+    conn: &mut PgPooledConnection,
+) -> Result<bool, Status> {
+    locked(original_transaction_id, conn, |conn| {
+        let fresh = models::get_market_subscription(subscription.id, conn)?;
+        let due = fresh.canceled_at.is_some_and(|at| at <= now)
+            && fresh.service_terminated_at.is_none()
+            && fresh.renews_at.is_none_or(|end| end <= now);
+        if !due {
+            return Ok(false);
+        }
+        crate::logic::terminate_entitlement(purchase_type, fresh.buyer_id, &fresh.details, conn)?;
+        diesel::update(market_subscriptions::table.filter(market_subscriptions::id.eq(fresh.id)))
+            .set(market_subscriptions::service_terminated_at.eq(now))
+            .execute(conn)?;
+        Ok(true)
+    })
+}
+
 /// What a due Apple-billed subscription should do in the renewal job: nothing yet (Apple renews it itself, and tells the server),
 /// or end it because the renewal never reached the server.
 pub fn apple_subscription_lapsed(subscription: &models::MarketSubscription, now: SystemTime) -> bool {
@@ -797,7 +858,7 @@ pub fn handle_notification(
             // recorded now, as a notice of the charge itself would have (a no-op when it is already known).
             match models::get_market_purchase_by_apple_transaction_id(&transaction.transaction_id, conn)? {
                 Some(_) => Ok(()),
-                None => process_transaction(&transaction, None, now, conn).map(|_| ()),
+                None => process_transaction_as(&transaction, None, now, true, conn).map(|_| ()),
             }
         }),
         ("REFUND" | "REVOKE", _) => {

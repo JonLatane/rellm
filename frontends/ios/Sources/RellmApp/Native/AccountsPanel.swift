@@ -13,7 +13,8 @@ struct AccountsPanel: View {
 
     var body: some View {
         let model = holder.model(session: session, name: app.displayName)
-        AccountsPanelContent(model: model, details: holder.details(session: session), maxHeight: maxHeight, close: close)
+        AccountsPanelContent(
+            model: model, details: holder.details(session: session), brandings: session.serverBrandings, maxHeight: maxHeight, close: close)
     }
 
     @MainActor
@@ -39,13 +40,25 @@ private struct AccountsPanelContent: View {
     @ObservedObject var model: AccountsModel
     @ObservedObject var details: AccountDetailsModel
     @EnvironmentObject private var session: NativeSession
+    @EnvironmentObject private var app: AppModel
+    @ObservedObject private var brandings: ServerBrandingStore
     @Environment(\.appTheme) private var theme
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.tabNavigator) private var navigator
     let maxHeight: CGFloat
     let close: () -> Void
-    @State private var adding = false
+    @State private var form = AddFormState()
     @State private var myMediaFor: RellmAccount?
     @State private var drag: CGSize = .zero
+    @State private var expandedAccount: String?
+
+    init(model: AccountsModel, details: AccountDetailsModel, brandings: ServerBrandingStore, maxHeight: CGFloat, close: @escaping () -> Void) {
+        self.model = model
+        self.details = details
+        _brandings = ObservedObject(wrappedValue: brandings)
+        self.maxHeight = maxHeight
+        self.close = close
+    }
 
     /// How far a swipe has to go (points) before letting go dismisses the panel.
     private static let dismissDistance: CGFloat = 70
@@ -54,21 +67,18 @@ private struct AccountsPanelContent: View {
         VStack(spacing: 0) {
             header
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 14) {
                     if session.storageProblem {
                         Label("This device's secure storage isn't working, so accounts may be signed out when the app closes.", systemImage: "lock.trianglebadge.exclamationmark")
                             .font(.footnote).foregroundStyle(.orange)
                     }
-                    rellmSection
-                    mastodonSection
-                    blueskySection
-                    serversSection
-                    DisclosureGroup(isExpanded: $adding) {
-                        AddAccountForm(model: model, servers: session.rellmServers, onDone: { withAnimation { adding = false } })
-                            .padding(.top, 8)
-                    } label: {
-                        Label("Add an account", systemImage: "plus.circle").font(.subheadline.weight(.semibold))
+                    serverStrip
+                    if !session.book.isEmpty {
+                        Divider()
+                        accountList
                     }
+                    Divider()
+                    AddAccountOrServer(model: model, state: $form, servers: session.rellmServers, lookFor: lookForHost)
                     if let message = model.message, !message.isEmpty {
                         Label(message, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.red)
                     }
@@ -94,7 +104,8 @@ private struct AccountsPanelContent: View {
                 }
                 .onEnded { value in finish(value, horizontalOnly: true) }
         )
-        .onAppear { if session.book.isEmpty { adding = true } }
+        .onAppear { if session.book.isEmpty { form.open = true } }
+        .task(id: session.rellmServers) { await brandings.refresh(session.rellmServers.filter { $0 != session.mainHost }) }
         .sheet(item: $myMediaFor) { account in
             NavigationStack {
                 MyMediaView(accountId: account.id)
@@ -140,166 +151,434 @@ private struct AccountsPanelContent: View {
         }
     }
 
-    // MARK: Sections
+    // MARK: Looks
 
-    @ViewBuilder
-    private var rellmSection: some View {
+    /// A server's name, logo and colors, as its own web app wears them (its primary and navigation colors, with the text
+    /// colors that contrast with each).
+    private func lookForHost(_ host: String) -> ServerLook {
+        let branding = host == session.mainHost ? app.branding : (brandings.branding(for: host) ?? .fallback)
+        return ServerLook(
+            branding: branding, host: host, dark: scheme == .dark,
+            logoURL: ServerEndpoint(host).flatMap { endpoint in
+                let id = scheme == .dark ? (branding.logo.squareMediaIdDark ?? branding.logo.squareMediaId) : branding.logo.squareMediaId
+                return id.flatMap { endpoint.mediaURL(id: $0, size: "small") }
+            })
+    }
+
+    private func look(for chip: ServerChipKind) -> ServerLook {
+        switch chip {
+        case .rellm(let host): return lookForHost(host)
+        case .mastodon(let host): return ServerLook.network(name: host, host: host, color: 0x6364FF, dark: scheme == .dark)
+        case .bluesky:
+            let host = session.book.browsedBluesky ?? BlueskyAPI.publicHost
+            return ServerLook.network(name: host == BlueskyAPI.publicHost ? "bsky.app" : host, host: host, color: 0x0285FF, dark: scheme == .dark)
+        }
+    }
+
+    // MARK: Servers
+
+    private var serverStrip: some View {
+        let chips = session.book.serverChips(main: session.mainHost)
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(alignment: .top, spacing: 8) {
+                ForEach(Array(chips.enumerated()), id: \.element.key) { index, chip in
+                    serverChip(chip, index: index, count: chips.count)
+                }
+            }
+            .padding(.vertical, 2)
+        }
+        .scrollClipDisabled()
+    }
+
+    private func serverChip(_ chip: ServerChipKind, index: Int, count: Int) -> some View {
         let book = session.book
-        VStack(alignment: .leading, spacing: 10) {
-            SectionTitle("Rellm")
-            ForEach(session.rellmServers, id: \.self) { host in
-                VStack(alignment: .leading, spacing: 8) {
-                    let accounts = book.rellmAccounts(on: host)
-                    if accounts.isEmpty {
-                        HStack {
-                            Text(host).font(.subheadline.weight(.semibold))
-                            Spacer()
-                            Text("Not signed in").font(.footnote).foregroundStyle(.secondary)
-                        }
-                    }
-                    ForEach(accounts) { account in
-                        RellmAccountCard(
-                            account: account, details: details, model: model,
-                            openMyMedia: session.mediaAccounts.contains(where: { $0.id == account.id }) ? { myMediaFor = account } : nil,
-                            openMarket: navigator.canOpen(.market) ? { close(); navigator.open(.market) } : nil)
-                    }
+        let source: FeedSource
+        var remove: (() -> Void)?
+        var external: URL?
+        switch chip {
+        case .rellm(let host):
+            source = FeedSource(kind: .rellm, host: host)
+            if host != session.mainHost {
+                external = URL(string: "https://\(host)")
+                if book.rellmAccounts(on: host).isEmpty { remove = { Task { await model.remove(server: host) } } }
+            }
+        case .mastodon(let host):
+            source = FeedSource(kind: .mastodon, host: host)
+            external = URL(string: "https://\(host)")
+            remove = { Task { await model.stopBrowsingMastodon(host) } }
+        case .bluesky:
+            source = .bluesky
+            remove = { Task { await model.stopBrowsingBluesky() } }
+        }
+        let host: String? = { if case .rellm(let host) = chip { return host } else { return nil } }()
+        let disconnected = host.map { brandings.unreachable.contains($0) && $0 != session.mainHost } ?? false
+        return ServerChipView(
+            look: look(for: chip), key: chip.key,
+            enabled: !book.isPaused(source), setEnabled: { on in Task { await model.setPaused(!on, source) } },
+            canMoveLeft: AccountBook.canMove(index: index, by: -1, count: count, firstFixed: true),
+            canMoveRight: AccountBook.canMove(index: index, by: 1, count: count, firstFixed: true),
+            move: { delta in Task { await model.moveServer(chip.key, by: delta) } },
+            drop: { dragged in Task { await model.moveServer(dragged, onto: chip.key) } },
+            fixed: index == 0,
+            external: external, remove: remove, disconnected: disconnected,
+            reconnect: host.map { host in { Task { await brandings.refresh([host], force: true) } } },
+            select: {
+                // A server's chip fills the form's Server field, as in the web app.
+                switch chip {
+                case .rellm(let host): form.select(network: .rellm, host: host)
+                case .mastodon(let host): form.select(network: .mastodon, host: host)
+                case .bluesky: form.select(network: .bluesky, host: "")
                 }
+            })
+    }
+
+    // MARK: Accounts
+
+    private var accountList: some View {
+        let rows = session.book.accountRows
+        return VStack(spacing: 8) {
+            ForEach(Array(rows.enumerated()), id: \.element.key) { index, row in
+                accountChip(row, index: index, count: rows.count)
             }
         }
     }
 
     @ViewBuilder
-    private var mastodonSection: some View {
-        let accounts = session.book.mastodon
-        if !accounts.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                SectionTitle("Mastodon")
-                ForEach(accounts) { account in
-                    AccountRow(
-                        title: account.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? account.username, subtitle: account.handle,
-                        avatar: account.avatarURL.flatMap { URL(string: $0) },
-                        problem: account.needsReauth ? "Connect again from Add an account." : nil,
-                        isEnabled: account.enabled,
-                        setEnabled: { value in Task { await model.setEnabled(value, id: account.id) } },
-                        removeTitle: "Disconnect", remove: { Task { await model.disconnect(account) } })
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var blueskySection: some View {
-        let accounts = session.book.bluesky
-        if !accounts.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                SectionTitle("Bluesky")
-                ForEach(accounts) { account in
-                    AccountRow(
-                        title: account.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? account.handle, subtitle: "@\(account.handle)",
-                        avatar: account.avatarURL.flatMap { URL(string: $0) },
-                        problem: account.needsReauth ? "Connect again from Add an account." : nil,
-                        isEnabled: account.enabled,
-                        setEnabled: { value in Task { await model.setEnabled(value, id: account.id) } },
-                        removeTitle: "Disconnect", remove: { Task { await model.removeLocal(id: account.id) } })
-                }
-            }
-        }
-    }
-
-    /// The servers whose public content the app reads: other Rellm servers, Mastodon instances and the Bluesky feed --
-    /// the ones the server recommends and the ones the reader added -- each switched on or off here.
-    @ViewBuilder
-    private var serversSection: some View {
+    private func accountChip(_ row: AccountRowKind, index: Int, count: Int) -> some View {
         let book = session.book
-        let others = session.rellmServers.filter { $0 != session.mainHost }
-        VStack(alignment: .leading, spacing: 8) {
-            SectionTitle("Servers")
-            ForEach(others, id: \.self) { host in
-                serverRow(
-                    title: host, subtitle: "Rellm", source: FeedSource(kind: .rellm, host: host),
-                    remove: book.rellmAccounts(on: host).isEmpty ? { Task { await model.remove(server: host) } } : nil)
-            }
-            ForEach(book.browsedMastodon, id: \.self) { host in
-                serverRow(
-                    title: host, subtitle: "Mastodon", source: FeedSource(kind: .mastodon, host: host),
-                    remove: { Task { await model.stopBrowsingMastodon(host) } })
-            }
-            if let appView = book.browsedBluesky {
-                serverRow(
-                    title: appView == BlueskyAPI.publicHost ? "bsky.app" : appView, subtitle: "Bluesky", source: .bluesky,
-                    remove: { Task { await model.stopBrowsingBluesky() } })
-            }
-            if others.isEmpty && book.browsedMastodon.isEmpty && book.browsedBluesky == nil {
-                Text("Add a server below to read its posts without an account.").font(.footnote).foregroundStyle(.secondary)
-            }
-            AddServerRow(model: model)
-        }
-    }
-
-    private func serverRow(title: String, subtitle: String, source: FeedSource, remove: (() -> Void)?) -> some View {
-        let paused = session.book.isPaused(source)
-        return HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                Text(subtitle).font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
-            Toggle("Show", isOn: Binding(get: { !paused }, set: { on in Task { await model.setPaused(!on, source) } })).labelsHidden()
-            if let remove {
-                Menu {
-                    Button("Remove", role: .destructive, action: remove)
-                } label: {
-                    Image(systemName: "ellipsis.circle").font(.title3)
+        let up = AccountBook.canMove(index: index, by: -1, count: count, firstFixed: false)
+        let down = AccountBook.canMove(index: index, by: 1, count: count, firstFixed: false)
+        switch row {
+        case .rellm(let id):
+            if let account = book.rellm.first(where: { $0.id == id }) {
+                let serverLook = lookForHost(account.host)
+                AccountChipView(
+                    look: serverLook, key: id, title: account.shownName,
+                    badge: "\(account.host) | \(serverLook.name)",
+                    avatar: account.avatarMediaId.flatMap { ServerEndpoint(account.host)?.mediaURL(id: $0, size: "small") },
+                    problem: account.needsPassword ? "Signed out. Sign in again below." : nil,
+                    enabled: account.enabled, setEnabled: { on in Task { await model.setEnabled(on, id: id) } },
+                    canMoveUp: up, canMoveDown: down,
+                    move: { delta in Task { await model.moveAccount(id, by: delta) } },
+                    drop: { dragged in Task { await model.moveAccount(dragged, onto: id) } },
+                    removeTitle: "Sign out", remove: { Task { await model.signOut(account) } },
+                    expandable: account.enabled && !account.needsPassword,
+                    expanded: expandedAccount == id,
+                    toggleExpanded: { withAnimation(.smooth) { expandedAccount = expandedAccount == id ? nil : id } }
+                ) {
+                    RellmAccountDetails(
+                        account: account, details: details,
+                        openMyMedia: session.mediaAccounts.contains(where: { $0.id == account.id }) ? { myMediaFor = account } : nil,
+                        openMarket: navigator.canOpen(.market) ? { close(); navigator.open(.market) } : nil)
                 }
-                .accessibilityLabel("More")
+            }
+        case .mastodon(let id):
+            if let account = book.mastodon.first(where: { $0.id == id }) {
+                AccountChipView(
+                    look: ServerLook.network(name: account.instanceHost, host: account.instanceHost, color: 0x6364FF, dark: scheme == .dark), key: id,
+                    title: account.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? account.username,
+                    badge: account.handle, avatar: account.avatarURL.flatMap { URL(string: $0) },
+                    problem: account.needsReauth ? "Connect again below." : nil,
+                    enabled: account.enabled, setEnabled: { on in Task { await model.setEnabled(on, id: id) } },
+                    canMoveUp: up, canMoveDown: down,
+                    move: { delta in Task { await model.moveAccount(id, by: delta) } },
+                    drop: { dragged in Task { await model.moveAccount(dragged, onto: id) } },
+                    removeTitle: "Disconnect", remove: { Task { await model.disconnect(account) } },
+                    expandable: false, expanded: false, toggleExpanded: {}
+                ) { EmptyView() }
+            }
+        case .bluesky(let id):
+            if let account = book.bluesky.first(where: { $0.id == id }) {
+                AccountChipView(
+                    look: ServerLook.network(name: "Bluesky", host: "bsky.app", color: 0x0285FF, dark: scheme == .dark), key: id,
+                    title: account.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? account.handle,
+                    badge: "@\(account.handle)", avatar: account.avatarURL.flatMap { URL(string: $0) },
+                    problem: account.needsReauth ? "Connect again below." : nil,
+                    enabled: account.enabled, setEnabled: { on in Task { await model.setEnabled(on, id: id) } },
+                    canMoveUp: up, canMoveDown: down,
+                    move: { delta in Task { await model.moveAccount(id, by: delta) } },
+                    drop: { dragged in Task { await model.moveAccount(dragged, onto: id) } },
+                    removeTitle: "Disconnect", remove: { Task { await model.removeLocal(id: id) } },
+                    expandable: false, expanded: false, toggleExpanded: {}
+                ) { EmptyView() }
             }
         }
     }
 }
 
-/// One Rellm account, with its storage, subscriptions and AI models under it.
-private struct RellmAccountCard: View {
-    let account: RellmAccount
-    @ObservedObject var details: AccountDetailsModel
-    @ObservedObject var model: AccountsModel
-    let openMyMedia: (() -> Void)?
-    let openMarket: (() -> Void)?
-    @State private var expanded = false
-    @Environment(\.appTheme) private var theme
+// MARK: - Looks
+
+/// A server as its chips and account rows wear it: the primary and navigation colors with the text color that contrasts with
+/// each (`primaryTextColor` / `navTextColor` in `ColorMeta` terms), its name and its logo.
+struct ServerLook: Equatable {
+    var name: String
+    var host: String
+    var logoURL: URL?
+    var primary: Color
+    var onPrimary: Color
+    var nav: Color
+    var onNav: Color
+
+    init(branding: ServerBranding, host: String, dark: Bool, logoURL: URL?) {
+        let theme = AppTheme(branding: branding, dark: dark)
+        name = branding.shortDisplayName(fallback: host)
+        self.host = host
+        self.logoURL = logoURL
+        primary = theme.bar
+        onPrimary = theme.onBar
+        nav = Color(hex: theme.theme.navColor)
+        onNav = Color(hex: theme.theme.navTextColor)
+    }
+
+    /// Mastodon and Bluesky have a brand color of their own and no navigation color.
+    static func network(name: String, host: String, color: UInt32, dark: Bool) -> ServerLook {
+        var branding = ServerBranding()
+        branding.name = name
+        branding.shortName = name
+        branding.primaryColor = color
+        branding.navigationColor = 0xFFFFFF
+        return ServerLook(branding: branding, host: host, dark: dark, logoURL: nil)
+    }
+}
+
+// MARK: - Server chips
+
+/// A square-ish chip for one server, as in the web app: on top, in its primary color, its logo and name with a reorder arrow
+/// to each side and the host under them; below, in its navigation color, the switch that turns it on or off, a link to its
+/// site and a button to remove it. Tapping the top fills the form's Server field. Long-press and drag it onto another to
+/// reorder (the first, the app's own server, stays put).
+private struct ServerChipView: View {
+    let look: ServerLook
+    let key: String
+    let enabled: Bool
+    let setEnabled: (Bool) -> Void
+    let canMoveLeft: Bool
+    let canMoveRight: Bool
+    let move: (Int) -> Void
+    let drop: (String) -> Void
+    let fixed: Bool
+    let external: URL?
+    let remove: (() -> Void)?
+    let disconnected: Bool
+    let reconnect: (() -> Void)?
+    let select: () -> Void
+
+    static let width: CGFloat = 138
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                AccountRow(
-                    title: account.shownName, subtitle: "@\(account.username) · \(account.host)",
-                    avatar: account.avatarMediaId.flatMap { ServerEndpoint(account.host)?.mediaURL(id: $0, size: "small") },
-                    problem: account.needsPassword ? "Signed out. Sign in again from Add an account." : nil,
-                    isEnabled: account.enabled,
-                    setEnabled: { value in Task { await model.setEnabled(value, id: account.id) } },
-                    removeTitle: "Sign out", remove: { Task { await model.signOut(account) } })
-            }
-            if account.enabled && !account.needsPassword {
-                Button {
-                    withAnimation(.smooth) { expanded.toggle() }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "chevron.right").font(.caption.weight(.bold)).rotationEffect(.degrees(expanded ? 90 : 0))
-                        Text(expanded ? "Hide details" : "Storage, subscriptions & AI").font(.footnote.weight(.semibold))
+        VStack(spacing: 0) {
+            VStack(spacing: 4) {
+                HStack(spacing: 2) {
+                    arrow("chevron.left", visible: canMoveLeft, label: "Move left") { move(-1) }
+                    VStack(spacing: 4) {
+                        ServerLogo(look: look, size: 34)
+                        Text(look.name).font(.subheadline.weight(.bold)).lineLimit(1).minimumScaleFactor(0.7)
                     }
-                    .foregroundStyle(theme.accent)
+                    .frame(maxWidth: .infinity)
+                    arrow("chevron.right", visible: canMoveRight, label: "Move right") { move(1) }
+                }
+                Text(look.host).font(.caption2).lineLimit(1).minimumScaleFactor(0.7).opacity(0.85)
+                if disconnected { Text("Disconnected").font(.caption2.weight(.bold)).padding(.horizontal, 6).padding(.vertical, 1).background(.red, in: Capsule()).foregroundStyle(.white) }
+            }
+            .foregroundStyle(look.onPrimary)
+            .padding(8)
+            .frame(maxWidth: .infinity)
+            .background(look.primary)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: select)
+            HStack(spacing: 8) {
+                Toggle("Show \(look.name)", isOn: Binding(get: { enabled }, set: setEnabled)).labelsHidden().scaleEffect(0.8).fixedSize()
+                Spacer(minLength: 0)
+                if disconnected, let reconnect {
+                    Button(action: reconnect) { Image(systemName: "arrow.clockwise") }.accessibilityLabel("Reconnect")
+                } else if let external {
+                    Link(destination: external) { Image(systemName: "arrow.up.right.square") }.accessibilityLabel("Open \(look.host)")
+                }
+                if let remove {
+                    Button(action: remove) { Image(systemName: "xmark") }.accessibilityLabel("Remove \(look.name)")
+                }
+            }
+            .font(.footnote.weight(.bold))
+            .foregroundStyle(look.onNav)
+            .padding(.horizontal, 8).padding(.vertical, 6)
+            .background(look.nav)
+        }
+        .frame(width: Self.width)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.secondary.opacity(0.35), lineWidth: 0.5))
+        .opacity(enabled ? 1 : 0.55)
+        .modifier(ReorderDrag(key: key, fixed: fixed, drop: drop))
+        .accessibilityElement(children: .contain)
+    }
+
+    private func arrow(_ symbol: String, visible: Bool, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.caption.weight(.bold)).frame(width: 18, height: 30)
+        }
+        .buttonStyle(.plain)
+        // Always laid out (just faded when it can't be used), so a chip's width doesn't change with its place.
+        .opacity(visible ? 1 : 0)
+        .allowsHitTesting(visible)
+        .accessibilityLabel(label)
+        .accessibilityHidden(!visible)
+    }
+}
+
+/// A server's logo (or its first letter until it loads, or when it has none).
+private struct ServerLogo: View {
+    let look: ServerLook
+    let size: CGFloat
+
+    var body: some View {
+        Group {
+            if let url = look.logoURL {
+                AsyncImage(url: url) { phase in
+                    if case .success(let image) = phase { image.resizable().scaledToFit() } else { letter }
+                }
+            } else {
+                letter
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .accessibilityHidden(true)
+    }
+
+    private var letter: some View {
+        ZStack {
+            look.onPrimary.opacity(0.18)
+            Text(String(look.name.first.map { String($0).uppercased() } ?? "?")).font(.system(size: size * 0.5, weight: .bold)).foregroundStyle(look.onPrimary)
+        }
+    }
+}
+
+/// Lift-and-drop reordering: the dragged item's key travels as text, the item dropped on takes its place.
+private struct ReorderDrag: ViewModifier {
+    let key: String
+    let fixed: Bool
+    let drop: (String) -> Void
+    @State private var targeted = false
+
+    func body(content: Content) -> some View {
+        content
+            .overlay { if targeted { RoundedRectangle(cornerRadius: 10).stroke(Color.accentColor, lineWidth: 2) } }
+            .modifier(MaybeDraggable(key: key, enabled: !fixed))
+            .dropDestination(for: String.self) { items, _ in
+                guard let dragged = items.first, dragged != key else { return false }
+                drop(dragged)
+                return true
+            } isTargeted: { targeted = $0 }
+    }
+}
+
+private struct MaybeDraggable: ViewModifier {
+    let key: String
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        if enabled { content.draggable(key) } else { content }
+    }
+}
+
+// MARK: - Account chips
+
+/// One account, as in the web app: a row in its server's primary color with the account's name and, in the server's
+/// navigation color, which server it is on; the switch that turns it on or off, up/down arrows to reorder it and a menu to
+/// sign out. A Rellm account opens to show its storage, subscriptions and AI models.
+private struct AccountChipView<Details: View>: View {
+    let look: ServerLook
+    let key: String
+    let title: String
+    let badge: String
+    let avatar: URL?
+    let problem: String?
+    let enabled: Bool
+    let setEnabled: (Bool) -> Void
+    let canMoveUp: Bool
+    let canMoveDown: Bool
+    let move: (Int) -> Void
+    let drop: (String) -> Void
+    let removeTitle: String
+    let remove: () -> Void
+    let expandable: Bool
+    let expanded: Bool
+    let toggleExpanded: () -> Void
+    @ViewBuilder var details: () -> Details
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                VStack(spacing: 0) {
+                    arrow("chevron.up", visible: canMoveUp, label: "Move up") { move(-1) }
+                    arrow("chevron.down", visible: canMoveDown, label: "Move down") { move(1) }
+                }
+                Toggle("Use \(title)", isOn: Binding(get: { enabled }, set: setEnabled)).labelsHidden().scaleEffect(0.85).fixedSize()
+                Button(action: toggleExpanded) {
+                    HStack(spacing: 8) {
+                        AvatarView(url: avatar, name: title, size: 34)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(title).font(.subheadline.weight(.bold)).lineLimit(1)
+                            if let problem {
+                                Text(problem).font(.caption2).lineLimit(2)
+                            } else {
+                                Text(badge)
+                                    .font(.caption2.weight(.semibold)).lineLimit(1)
+                                    .padding(.horizontal, 6).padding(.vertical, 1)
+                                    .background(look.nav, in: Capsule())
+                                    .foregroundStyle(look.onNav)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                        if expandable {
+                            Image(systemName: "chevron.right").font(.caption.weight(.bold)).rotationEffect(.degrees(expanded ? 90 : 0))
+                        }
+                    }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                if expanded { detailsView }
+                .disabled(!expandable)
+                Menu {
+                    Button(removeTitle, role: .destructive, action: remove)
+                } label: {
+                    Image(systemName: "xmark").font(.footnote.weight(.bold)).frame(width: 28, height: 28)
+                }
+                .accessibilityLabel("\(removeTitle) \(title)")
+            }
+            .foregroundStyle(look.onPrimary)
+            .padding(8)
+            if expanded && expandable {
+                details()
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .foregroundStyle(Color.primary)
+                    .background(Color(.systemBackground).opacity(0.92))
+                    .transition(.opacity)
             }
         }
-        .padding(12)
-        .background(Color(.secondarySystemBackground).opacity(0.6), in: RoundedRectangle(cornerRadius: 14))
-        .task(id: expanded) { if expanded { await details.load(account) } }
+        .background(look.primary.opacity(enabled ? 1 : 0.55))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .modifier(ReorderDrag(key: key, fixed: false, drop: drop))
+        .accessibilityElement(children: .contain)
     }
 
-    @ViewBuilder
-    private var detailsView: some View {
+    private func arrow(_ symbol: String, visible: Bool, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: symbol).font(.caption2.weight(.bold)).frame(width: 24, height: 18) }
+            .buttonStyle(.plain)
+            .opacity(visible ? 1 : 0)
+            .allowsHitTesting(visible)
+            .accessibilityLabel(label)
+            .accessibilityHidden(!visible)
+    }
+}
+
+/// A Rellm account's storage, subscriptions and AI models, loaded when its row opens.
+private struct RellmAccountDetails: View {
+    let account: RellmAccount
+    @ObservedObject var details: AccountDetailsModel
+    let openMyMedia: (() -> Void)?
+    let openMarket: (() -> Void)?
+
+    var body: some View {
         let loaded = details.details[account.id]
         VStack(alignment: .leading, spacing: 10) {
             StorageMeter(details: loaded, loading: details.loading.contains(account.id))
@@ -335,172 +614,252 @@ private struct RellmAccountCard: View {
                 }
             }
         }
-        .transition(.opacity)
+        .task { await details.load(account) }
     }
 }
 
-/// "Add a server": a Rellm server or a Mastodon instance to read without an account.
-private struct AddServerRow: View {
-    @ObservedObject var model: AccountsModel
-    @State private var text = ""
-    @State private var kind: Kind = .rellm
+// MARK: - Add an account or a server
 
-    enum Kind: String, CaseIterable, Identifiable {
-        case rellm = "Rellm", mastodon = "Mastodon"
-        var id: String { rawValue }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                TextField("Add a server (e.g. rellm.org)", text: $text)
-                    .textContentType(.URL).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    .textFieldStyle(.roundedBorder)
-                    .submitLabel(.done)
-                    .onSubmit(add)
-                Picker("Network", selection: $kind) { ForEach(Kind.allCases) { Text($0.rawValue).tag($0) } }
-                    .pickerStyle(.menu)
-                Button("Add", action: add).buttonStyle(.bordered).disabled(text.isEmpty || model.isBusy)
-            }
-        }
-    }
-
-    private func add() {
-        let value = text
-        guard !value.isEmpty else { return }
-        Task {
-            let ok = kind == .rellm ? await model.addServer(value) : await model.browseMastodon(value)
-            if ok { text = "" }
-        }
-    }
-}
-
-private struct SectionTitle: View {
-    let text: String
-    init(_ text: String) { self.text = text }
-    var body: some View { Text(text.uppercased()).font(.caption.weight(.bold)).foregroundStyle(.secondary) }
-}
-
-private struct AccountRow: View {
-    let title: String
-    let subtitle: String
-    let avatar: URL?
-    let problem: String?
-    let isEnabled: Bool
-    let setEnabled: (Bool) -> Void
-    let removeTitle: String
-    let remove: () -> Void
-    @Environment(\.appTheme) private var theme
-
-    var body: some View {
-        HStack(spacing: 10) {
-            AvatarView(url: avatar, name: title, size: 36)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                Text(problem ?? subtitle).font(.caption).foregroundStyle(problem == nil ? Color.secondary : Color.orange).lineLimit(2)
-            }
-            Spacer(minLength: 0)
-            Toggle("Use", isOn: Binding(get: { isEnabled }, set: setEnabled)).labelsHidden()
-            Menu {
-                Button(removeTitle, role: .destructive, action: remove)
-            } label: {
-                Image(systemName: "ellipsis.circle").font(.title3)
-            }
-            .accessibilityLabel("More")
-        }
-        .accessibilityElement(children: .contain)
-    }
-}
-
-/// The three ways to add an account.
-private struct AddAccountForm: View {
-    @ObservedObject var model: AccountsModel
-    let servers: [String]
-    let onDone: () -> Void
-
+/// The "Add Account/Server" form's fields, kept by the panel so a tapped server chip can fill them.
+struct AddFormState: Equatable {
     enum Network: String, CaseIterable, Identifiable {
         case rellm = "Rellm", mastodon = "Mastodon", bluesky = "Bluesky"
         var id: String { rawValue }
     }
 
-    @State private var network: Network = .rellm
-    @State private var host = ""
-    @State private var username = ""
-    @State private var password = ""
-    @State private var instance = ""
-    @State private var handle = ""
-    @State private var appPassword = ""
-    @Environment(\.appTheme) private var theme
+    var open = false
+    var network: Network = .rellm
+    var server = ""
+    var username = ""
+    var password = ""
+    var instance = ""
+    var handle = ""
+    var appPassword = ""
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Picker("Network", selection: $network) { ForEach(Network.allCases) { Text($0.rawValue).tag($0) } }
-                .pickerStyle(.segmented)
+    mutating func select(network: Network, host: String) {
+        withAnimation(.smooth) {
+            open = true
+            self.network = network
             switch network {
-            case .rellm: rellm
-            case .mastodon: mastodon
-            case .bluesky: bluesky
+            case .rellm: server = host
+            case .mastodon: instance = host
+            case .bluesky: break
             }
         }
-        .onAppear { if host.isEmpty { host = servers.first ?? "" } }
     }
+}
+
+/// The form the web app's panel has under its accounts: a button that opens it, then Rellm / Mastodon / Bluesky tabs with a
+/// back arrow. Rellm: the Server field first (with a clear button); a server the app doesn't know yet offers "Add Server",
+/// one it knows opens the Username and Password fields and the Log In / Create Account buttons -- tinted with that server's
+/// own colors.
+private struct AddAccountOrServer: View {
+    @ObservedObject var model: AccountsModel
+    @Binding var state: AddFormState
+    let servers: [String]
+    let lookFor: (String) -> ServerLook
+    @EnvironmentObject private var session: NativeSession
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            header
+            if state.open {
+                Group {
+                    switch state.network {
+                    case .rellm: rellm
+                    case .mastodon: mastodon
+                    case .bluesky: bluesky
+                    }
+                }
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .animation(.smooth, value: state.open)
+        .animation(.smooth, value: state.network)
+    }
+
+    /// The server whose colors tint the form: the one typed in the Server field when it is a known server, else the app's own.
+    private var themeHost: String {
+        let typed = normalized(state.server)
+        return servers.contains(typed) ? typed : session.mainHost
+    }
+
+    private var look: ServerLook { lookFor(themeHost) }
+
+    private func normalized(_ text: String) -> String { ServerEndpoint(text)?.host ?? text.trimmingCharacters(in: .whitespaces).lowercased() }
+
+    private var knownServer: Bool { servers.contains(normalized(state.server)) }
+
+    // MARK: Header
+
+    @ViewBuilder
+    private var header: some View {
+        if !state.open {
+            Button { withAnimation(.smooth) { state.open = true } } label: {
+                Text("Add Account/Server…").font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 10)
+            }
+            .buttonStyle(ThemedButtonStyle(look: look))
+        } else {
+            HStack(spacing: 6) {
+                if !session.book.isEmpty {
+                    Button { withAnimation(.smooth) { state.open = false } } label: { Text("←").font(.subheadline.weight(.bold)).frame(width: 36, height: 34) }
+                        .buttonStyle(ThemedButtonStyle(look: look, filled: false))
+                        .disabled(model.isBusy)
+                        .accessibilityLabel("Back")
+                }
+                ForEach(AddFormState.Network.allCases) { network in
+                    Button { state.network = network } label: {
+                        Text(network.rawValue).font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 8)
+                    }
+                    .buttonStyle(ThemedButtonStyle(look: look, filled: state.network == network))
+                    .accessibilityAddTraits(state.network == network ? .isSelected : [])
+                }
+            }
+        }
+    }
+
+    // MARK: Rellm
 
     private var rellm: some View {
         VStack(alignment: .leading, spacing: 10) {
-            TextField("Server (e.g. rellm.org)", text: $host)
-                .textContentType(.URL).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                .textFieldStyle(.roundedBorder)
-            if servers.count > 1 {
-                Menu("Choose a server") { ForEach(servers, id: \.self) { server in Button(server) { host = server } } }.font(.footnote)
-            }
-            TextField("Username", text: $username)
-                .textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled()
-                .textFieldStyle(.roundedBorder)
-            SecureField("Password", text: $password).textContentType(.password).textFieldStyle(.roundedBorder)
-            HStack {
-                Button("Sign In") {
-                    Task { if await model.signIn(host: host, username: username, password: password) { password = ""; onDone() } }
+            ClearableField(title: "Server", text: $state.server, keyboard: .URL, content: .URL, disabled: model.isBusy)
+                .onSubmit { Task { await addServer() } }
+            // A server the app doesn't know yet: add it first (the web app's "Add Server").
+            if !knownServer && !state.server.trimmingCharacters(in: .whitespaces).isEmpty {
+                Button { Task { await addServer() } } label: {
+                    Text(model.isBusy ? "Checking…" : "Add Server").font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 9)
                 }
-                .buttonStyle(.borderedProminent)
-                Button("Create Account") {
-                    Task { if await model.createAccount(host: host, username: username, password: password) { password = ""; onDone() } }
-                }
-                .buttonStyle(.bordered)
+                .buttonStyle(ThemedButtonStyle(look: look, nav: true))
+                .disabled(model.isBusy)
+                .transition(.opacity)
             }
-            .disabled(host.isEmpty || username.isEmpty || password.isEmpty || model.isBusy)
+            if knownServer {
+                TextField("Username", text: $state.username)
+                    .textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .textFieldStyle(.roundedBorder)
+                SecureField("Password", text: $state.password).textContentType(.password).textFieldStyle(.roundedBorder)
+                HStack(spacing: 8) {
+                    Button { Task { await signIn(create: false) } } label: {
+                        Text("Log In").font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 9)
+                    }
+                    .buttonStyle(ThemedButtonStyle(look: look))
+                    Button { Task { await signIn(create: true) } } label: {
+                        Text("Create Account").font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 9)
+                    }
+                    .buttonStyle(ThemedButtonStyle(look: look, filled: false))
+                }
+                .disabled(state.username.isEmpty || state.password.isEmpty || model.isBusy)
+                .transition(.opacity)
+            }
         }
     }
+
+    private func addServer() async {
+        if await model.addServer(state.server) { state.server = normalized(state.server) }
+    }
+
+    private func signIn(create: Bool) async {
+        let host = normalized(state.server)
+        let ok = create
+            ? await model.createAccount(host: host, username: state.username, password: state.password)
+            : await model.signIn(host: host, username: state.username, password: state.password)
+        if ok {
+            state.password = ""
+            state.username = ""
+            withAnimation(.smooth) { state.open = false }
+        }
+    }
+
+    // MARK: Mastodon
 
     private var mastodon: some View {
         VStack(alignment: .leading, spacing: 10) {
-            TextField("Server (e.g. mastodon.social)", text: $instance)
-                .textContentType(.URL).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                .textFieldStyle(.roundedBorder)
-            Text("You'll approve the app on your server's own page; the app never sees your password.")
+            ClearableField(title: "Server (e.g. mastodon.social)", text: $state.instance, keyboard: .URL, content: .URL, disabled: model.isBusy)
+            Text("Connect signs you in on your server's own page; the app never sees your password. Add Server only reads its public posts.")
                 .font(.footnote).foregroundStyle(.secondary)
-            Button("Connect") {
-                Task { if await model.connectMastodon(instance: instance) { instance = ""; onDone() } }
+            HStack(spacing: 8) {
+                Button { Task { if await model.browseMastodon(state.instance) { state.instance = "" } } } label: {
+                    Text("Add Server").font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 9)
+                }
+                .buttonStyle(ThemedButtonStyle(look: look, nav: true))
+                Button {
+                    Task { if await model.connectMastodon(instance: state.instance) { state.instance = ""; withAnimation(.smooth) { state.open = false } } }
+                } label: {
+                    Text("Connect").font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 9)
+                }
+                .buttonStyle(ThemedButtonStyle(look: look))
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(instance.isEmpty || model.isBusy)
+            .disabled(state.instance.trimmingCharacters(in: .whitespaces).isEmpty || model.isBusy)
         }
     }
 
+    // MARK: Bluesky
+
     private var bluesky: some View {
         VStack(alignment: .leading, spacing: 10) {
-            TextField("Handle (e.g. you.bsky.social)", text: $handle)
-                .textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled()
-                .textFieldStyle(.roundedBorder)
-            SecureField("App Password", text: $appPassword).textFieldStyle(.roundedBorder)
+            ClearableField(title: "Handle (e.g. you.bsky.social)", text: $state.handle, keyboard: .default, content: .username, disabled: model.isBusy)
+            SecureField("App Password", text: $state.appPassword).textFieldStyle(.roundedBorder)
             Text("Use an App Password, not your account password.").font(.footnote).foregroundStyle(.secondary)
             if let url = URL(string: "https://bsky.app/settings/app-passwords") {
                 Link("Create an App Password", destination: url).font(.footnote)
             }
-            Button("Connect") {
-                Task { if await model.connectBluesky(handle: handle, appPassword: appPassword) { handle = ""; appPassword = ""; onDone() } }
+            Button {
+                Task {
+                    if await model.connectBluesky(handle: state.handle, appPassword: state.appPassword) {
+                        state.handle = ""
+                        state.appPassword = ""
+                        withAnimation(.smooth) { state.open = false }
+                    }
+                }
+            } label: {
+                Text("Connect").font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 9)
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(handle.isEmpty || appPassword.isEmpty || model.isBusy)
+            .buttonStyle(ThemedButtonStyle(look: look))
+            .disabled(state.handle.isEmpty || state.appPassword.isEmpty || model.isBusy)
         }
+    }
+}
+
+/// A text field with a clear button (the web app's `fieldClearButton`).
+private struct ClearableField: View {
+    let title: String
+    @Binding var text: String
+    let keyboard: UIKeyboardType
+    let content: UITextContentType
+    let disabled: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            TextField(title, text: $text)
+                .textContentType(content).keyboardType(keyboard).textInputAutocapitalization(.never).autocorrectionDisabled()
+                .submitLabel(.go)
+            if !text.isEmpty {
+                Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Clear")
+            }
+        }
+        .padding(8)
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 8))
+        .disabled(disabled)
+    }
+}
+
+/// The form's buttons, in a server's colors: primary with its contrasting text (or, `nav`, the navigation color), or an
+/// outline of the primary color when not `filled`.
+private struct ThemedButtonStyle: ButtonStyle {
+    let look: ServerLook
+    var filled = true
+    var nav = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        let fill = nav ? look.nav : look.primary
+        let text = nav ? look.onNav : look.onPrimary
+        configuration.label
+            .foregroundStyle(filled ? text : fill)
+            .background(filled ? fill : Color.clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(fill, lineWidth: filled ? 0 : 1.5))
+            .opacity(isEnabled ? (configuration.isPressed ? 0.8 : 1) : 0.45)
     }
 }

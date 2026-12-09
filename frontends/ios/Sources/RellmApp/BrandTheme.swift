@@ -56,6 +56,23 @@ extension View {
     }
 }
 
+extension View {
+    /// `self` as a piece of Liquid Glass tinted with `tint` (iOS 26+); before that a frosted material under a strong wash of
+    /// the tint, so a bar in the server's primary color looks the same family either way.
+    @ViewBuilder
+    func tintedGlass<S: Shape>(_ tint: Color, in shape: S) -> some View {
+        #if compiler(>=6.2)
+            if #available(iOS 26.0, *) {
+                self.glassEffect(Glass.regular.tint(tint), in: shape)
+            } else {
+                self.background(.ultraThinMaterial, in: shape).background(tint.opacity(0.88), in: shape)
+            }
+        #else
+            self.background(.ultraThinMaterial, in: shape).background(tint.opacity(0.88), in: shape)
+        #endif
+    }
+}
+
 /// Glass surfaces inside it are drawn as one piece of glass that blends where they come close (iOS 26+); a plain
 /// container before that.
 struct GlassGroup<Content: View>: View {
