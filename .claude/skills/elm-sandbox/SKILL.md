@@ -34,7 +34,7 @@ Chromium and Playwright are pre-installed (`require('playwright')` works from an
 
 ```
 .claude/skills/elm-sandbox/check.sh build                 # -> frontends/elm-spa/public/dist/elm.js (gitignored)
-node .claude/skills/elm-sandbox/serve.cjs 1234 &           # static server (loopback only) + SPA fallback; optional 2nd arg = another public/ dir
+node e2e/serve_spa.cjs 1234 &           # static server (loopback only) + SPA fallback; optional 2nd arg = another public/ dir
 node .claude/skills/elm-sandbox/ui-check-starred.cjs       # worked example, see below
 ```
 
@@ -58,7 +58,7 @@ A check that has only ever passed proves little. Build the pre-change commit and
 git worktree add --detach /tmp/wt <old-commit>
 cd /tmp/wt/frontends/elm-spa && ln -s /path/to/rellm/frontends/elm-spa/node_modules node_modules   # reuse the pinned Elm
 PATH=$PWD/node_modules/.bin:$PATH npx elm-spa build
-node /path/to/rellm/.claude/skills/elm-sandbox/serve.cjs 1235 /tmp/wt/frontends/elm-spa/public &
+node /path/to/rellm/e2e/serve_spa.cjs 1235 /tmp/wt/frontends/elm-spa/public &
 APP=http://localhost:1235 node /path/to/rellm/.claude/skills/elm-sandbox/ui-check-starred.cjs   # should FAIL on the old code
 git worktree remove --force /tmp/wt
 ```

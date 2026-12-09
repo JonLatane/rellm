@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Drives the built Elm app (see serve.cjs) against STUBBED Bluesky responses and reports what the
+// Drives the built Elm app (see e2e/serve_spa.cjs) against STUBBED Bluesky responses and reports what the
 // Starred nav button's badges / panel do. A worked example of "test federation UI without accounts":
 // every non-localhost request is intercepted, and a fake Bluesky account is seeded into localStorage.
 //

@@ -5,7 +5,7 @@ description: Add a new top-level script (or other root-level file) that the Elm 
 
 A Rellm server serves the Elm SPA at its **root** (`/`, e.g. rellm.org, oakcity.social). `public/index.html` loads its assets by absolute path, so a script tag for `/x.js` requests `/x.js` from the Rust server -- and **nothing serves that path unless `backend/src/web/elm_web.rs` has a route for it**. Without one the request falls through to the SPA catch-all, gets the app's HTML back, the browser refuses it as a script (MIME type `text/html`), and whatever the page expects from it is undefined. For a script the app needs at startup (a port subscribing to `window.attachX`) that is a **blank page on every root-served site** -- this took down rellm.org, oakcity.social and their backends after the inbox-stream PR (#254).
 
-Everything that makes it pass locally hides this: `elm-spa server` and the sandbox's static server (`elm-sandbox/serve.cjs`) serve every file in `public/`, and the e2e suite runs the SPA on port 1234, not through the Rust server. Only the Rust server misses it.
+Everything that makes it pass locally hides this: `elm-spa server` and the sandbox's static server (`e2e/serve_spa.cjs`) serve every file in `public/`, and the e2e suite runs the SPA on port 1234, not through the Rust server. Only the Rust server misses it.
 
 ## Steps
 
