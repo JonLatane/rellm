@@ -661,6 +661,7 @@ updateInner shared msg model =
             applySearchChange shared { model | searchText = "", searchGeneration = model.searchGeneration + 1 }
 
         ShowMoreUsers ->
+            -- (the button stays, aria-disabled, once everything is shown: a click on it then changes nothing)
             ( { model | shown = model.shown + shownStep }, Effect.none )
 
 
@@ -1225,20 +1226,48 @@ usersListView shared model =
                 [ Html.Keyed.node "div"
                     [ class "users-list flip-animated-column" ]
                     (List.map (userAnimationView shared model) (List.take model.shown sortedAnimations))
-                , if List.length sortedAnimations > model.shown then
+                , if List.length sortedAnimations > shownStep then
+                    let
+                        remaining : Int
+                        remaining =
+                            List.length sortedAnimations - model.shown
+                    in
                     div []
-                        [ -- Fires while it is within view, and again whenever its token changes while it still is -- so a
-                          -- window that doesn't fill the screen keeps growing until it does.
-                          Html.node "scroll-sentinel"
-                            [ attribute "data-token" (String.fromInt model.shown ++ "-" ++ String.fromInt (List.length sortedAnimations))
-                            , on "sentinelvisible" (Decode.succeed ShowMoreUsers)
-                            ]
-                            []
+                        [ if remaining > 0 then
+                            -- Fires while it is within view, and again whenever its token changes while it still is -- so a
+                            -- window that doesn't fill the screen keeps growing until it does.
+                            Html.node "scroll-sentinel"
+                                [ attribute "data-token" (String.fromInt model.shown ++ "-" ++ String.fromInt (List.length sortedAnimations))
+                                , on "sentinelvisible" (Decode.succeed ShowMoreUsers)
+                                ]
+                                []
+
+                          else
+                            text ""
 
                         -- The way on for a browser that can't run the sentinel (no `IntersectionObserver`/custom elements), and
-                        -- for the keyboard.
-                        , button [ class "users-show-more", type_ "button", onClick ShowMoreUsers ]
-                            [ text ("Show more (" ++ String.fromInt (List.length sortedAnimations - model.shown) ++ " left)") ]
+                        -- for the keyboard. It stays (aria-disabled, so it keeps focus) once everything is shown, rather than
+                        -- vanishing under a keyboard reader who just pressed it.
+                        , button
+                            [ class "users-show-more"
+                            , type_ "button"
+                            , attribute "aria-disabled"
+                                (if remaining > 0 then
+                                    "false"
+
+                                 else
+                                    "true"
+                                )
+                            , onClick ShowMoreUsers
+                            ]
+                            [ text
+                                (if remaining > 0 then
+                                    "Show more (" ++ String.fromInt remaining ++ " left)"
+
+                                 else
+                                    "All " ++ String.fromInt (List.length sortedAnimations) ++ " shown"
+                                )
+                            ]
                         ]
 
                   else

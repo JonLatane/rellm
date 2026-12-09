@@ -20,8 +20,9 @@ use crate::schema::{message_recipients, messages, messaging_groups, users};
 
 const PAGE_SIZE: i64 = 200;
 
-/// 9999-12-31T23:59:59Z in microseconds since the epoch: the latest instant a `page_cursor` may name.
-const MAX_CURSOR_MICROS: u64 = 253_402_300_799_000_000;
+/// 10000-01-01T00:00:00Z in microseconds since the epoch: a `page_cursor` must name an instant before it (any stored
+/// message is, fractional microseconds of the last second of year 9999 included).
+const CURSOR_MICROS_LIMIT: u64 = 253_402_300_800_000_000;
 
 /// Where a listing's next page starts: strictly older than this point. Messages are ordered by
 /// `(created_at, id)` newest first, so a page boundary can fall *inside* a run of messages sharing a
@@ -44,7 +45,7 @@ fn cutoff(request: &GetMessagesRequest) -> Result<Option<Cutoff>, Status> {
         let id: i64 = id.parse().map_err(|_| invalid())?;
         // Only instants the database can hold (and Diesel can encode) are cursors: anything past year 9999 is not one, and
         // would otherwise fail later as an internal error.
-        if micros > MAX_CURSOR_MICROS || id < 0 {
+        if micros >= CURSOR_MICROS_LIMIT || id < 0 {
             return Err(invalid());
         }
         let created_at = UNIX_EPOCH

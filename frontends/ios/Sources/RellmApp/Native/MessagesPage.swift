@@ -412,9 +412,9 @@ struct MessageThreadPage: View {
                     if let lastId { withAnimation { proxy.scrollTo(lastId, anchor: .bottom) } }
                 }
                 // The history usually ends in the very message the inbox preview already showed, so the newest id doesn't change when
-                // it lands above it: land on the newest message once it has loaded.
-                .onChange(of: model.loading) { _, loading in
-                    if !loading, let lastId = model.messages.last?.id { proxy.scrollTo(lastId, anchor: .bottom) }
+                // it lands above it: land on the newest message once it first loads (not on a later refresh that may have failed).
+                .onChange(of: model.loadedHistory) { _, loaded in
+                    if loaded, let lastId = model.messages.last?.id { proxy.scrollTo(lastId, anchor: .bottom) }
                 }
             }
             // The reply box sits above the bottom bar and the mini player (the page runs under them), and above the keyboard.
@@ -479,7 +479,8 @@ struct MessageThreadPage: View {
         private let groupId: String
         private var started = false
         /// Whether `messages` is the conversation's loaded history rather than only the inbox's preview of it.
-        private var loadedHistory = false
+        @Published private(set) var loadedHistory = false
+        private var loadGeneration = 0
 
         init(session: NativeSession, account: RellmAccount, thread: MessageThread) {
             self.session = session
@@ -492,21 +493,29 @@ struct MessageThreadPage: View {
             if started && !force { return }
             started = true
             guard let data = session.dataSource(host: account.host, account: account.id) else { return }
+            // Loads can overlap (the first one, and the refresh after a reply): only the latest one to start may apply its answer,
+            // so a slower, older answer can't put its stale view of the conversation over a newer one.
+            loadGeneration += 1
+            let generation = loadGeneration
             loading = true
-            defer { loading = false }
-            if let loaded = try? await data.messageHistory(groupId: groupId), !loaded.messages.isEmpty {
-                if loadedHistory {
+            defer { if generation == loadGeneration { loading = false } }
+            let result = try? await data.messageHistory(groupId: groupId)
+            guard generation == loadGeneration else { return }
+            if let loaded = result, !loaded.messages.isEmpty {
+                let fresh = Set(loaded.messages.map(\.id))
+                let heldOlder = messages.filter { !fresh.contains($0.id) }
+                if loadedHistory, heldOlder.count < messages.count {
                     // A refresh (after a reply, say) brings the newest messages: keep the older ones already loaded above them, and
-                    // where the history continues from them, rather than starting over from the newest 2,000.
-                    let fresh = Set(loaded.messages.map(\.id))
-                    let heldOlder = messages.filter { !fresh.contains($0.id) }
+                    // where the history continues from them, rather than starting over from the newest 2,000. (Only when the two
+                    // overlap -- with no overlap, more than a refresh's worth arrived in between and what is held no longer joins
+                    // up with what was fetched, so the fetched history stands alone.)
                     messages = heldOlder + loaded.messages
                     if heldOlder.isEmpty { older = loaded.older }
                 } else {
                     messages = loaded.messages
                     older = loaded.older
-                    loadedHistory = true
                 }
+                loadedHistory = true
             }
             await markRead()
         }
