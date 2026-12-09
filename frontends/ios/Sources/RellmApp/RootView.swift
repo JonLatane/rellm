@@ -191,11 +191,11 @@ private struct MainTabs: View {
                             close: { withAnimation(.smooth) { session.panel = nil } },
                             maximize: {
                                 session.pendingRoute = panel == .messages ? .messages : .starred
-                                withAnimation(.smooth) { session.panel = nil }
+                                withAnimation(Motion.smooth) { session.panel = nil }
                             },
                             maximizeRoute: { route in
                                 session.pendingRoute = route
-                                withAnimation(.smooth) { session.panel = nil }
+                                withAnimation(Motion.smooth) { session.panel = nil }
                             }
                         )
                         .environment(
@@ -345,12 +345,14 @@ private struct TabPage: View {
             guard let route, tabIsSelected else { return }
             session.pendingRoute = nil
             // A conversation opens inside the Messages page it was maximized from, so back leads there.
+            // (Maximizing what is already open adds nothing.)
+            guard router.path.last != route else { return }
             switch route {
             case .messageThread, .fulfillmentThread:
                 if router.path.last != .messages { router.path.append(.messages) }
             default: break
             }
-            if router.path.last != route { router.path.append(route) }
+            router.path.append(route)
         }
         .environment(
             \.openURL,

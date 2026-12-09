@@ -134,7 +134,9 @@ struct MediaListContent: View {
                 if !text.isEmpty { try? await Task.sleep(for: .milliseconds(311)) }
                 guard !Task.isCancelled else { return }
                 model.search = text
-                await model.reload()
+                // (Not awaited here: the next keystroke cancels this task, and a cancelled request would leave the list failed
+                // for text the model already counts as loaded. The model drops a superseded reload by itself.)
+                Task { await model.reload() }
             }
     }
 

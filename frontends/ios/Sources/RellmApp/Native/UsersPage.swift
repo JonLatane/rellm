@@ -72,7 +72,9 @@ private struct UsersList: View {
         .task(id: model.search) {
             guard model.search != model.loadedSearch else { return }
             if !model.search.trimmingCharacters(in: .whitespaces).isEmpty { try? await Task.sleep(for: .milliseconds(311)) }
-            if !Task.isCancelled { await model.reload() }
+            // (Not awaited here: a keystroke cancels this task, and a cancelled request would leave the list empty or failed
+            // for text the model already counts as loaded. The model drops a superseded reload by itself.)
+            if !Task.isCancelled { Task { await model.reload() } }
         }
         .onChange(of: model.host) { _, _ in Task { await model.reload() } }
         // A server switched off in the Accounts panel isn't searched any more: back to the app's own.

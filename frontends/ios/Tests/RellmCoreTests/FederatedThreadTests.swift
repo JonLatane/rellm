@@ -37,6 +37,18 @@ final class FederatedThreadTests: XCTestCase {
         XCTAssertEqual(thread.replyTotal, 2)
     }
 
+    func testALongMastodonThreadIsTruncatedByDepthAndByCount() throws {
+        let adapter = MastodonAdapter(instance: "m.example")
+        // One endless chain: only the first `maxReplyDepth` levels are built.
+        let chain = try (2...(MastodonAdapter.maxReplyDepth + 200)).map { try json(status("\($0)", parent: "\($0 - 1)")) }
+        let deep = try XCTUnwrap(adapter.thread(status: json(status("1")), ancestors: [], descendants: chain))
+        XCTAssertEqual(deep.replyTotal, MastodonAdapter.maxReplyDepth)
+        // One very wide level: only `maxReplyNodes` replies are kept.
+        let wide = try (0..<(MastodonAdapter.maxReplyNodes + 100)).map { try json(status("w\($0)", parent: "1")) }
+        let broad = try XCTUnwrap(adapter.thread(status: json(status("1")), ancestors: [], descendants: wide))
+        XCTAssertEqual(broad.replyTotal, MastodonAdapter.maxReplyNodes)
+    }
+
     private func node(_ rkey: String, parent: String? = nil, replies: [String] = []) -> String {
         """
         {"$type":"app.bsky.feed.defs#threadViewPost",

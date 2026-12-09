@@ -198,7 +198,7 @@ struct EventDetailPage: View {
             .contentMargins(.bottom, barInset, for: .scrollIndicators)
             .barTitle("Event")
             .navigationBarTitleDisplayMode(.inline)
-            .task { await model.load() }
+            .task(id: "\(host)/\(eventId)") { await model.load() }
             .onChange(of: session.contentRevision) { _, _ in Task { await model.load(force: true) } }
     }
 

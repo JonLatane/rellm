@@ -97,6 +97,26 @@ final class FeedLoaderTests: XCTestCase {
         XCTAssertEqual(transport.requests[3].url?.path, "/xrpc/app.bsky.feed.getAuthorFeed")
     }
 
+    func testMastodonCutoffAlsoDropsPostsTheServerIgnoredTheCursorFor() async throws {
+        let body = #"[{"id":"9","created_at":"2026-03-01T00:00:00Z","account":{"id":"1","username":"a"},"content":"<p>new</p>"},"#
+            + #"{"id":"8","created_at":"2026-01-01T00:00:00Z","account":{"id":"1","username":"a"},"content":"<p>old</p>"}]"#
+        let transport = FakeTransport { _ in (Data(body.utf8), 200, [:]) }
+        let accounts = AccountService(store: InMemorySecretStore(), mastodon: MastodonAPI(transport: transport))
+        let cutoff = ISO8601DateFormatter().date(from: "2026-02-01T00:00:00Z")!
+        let page = try await loader(accounts).page(source: FeedSource(kind: .mastodon, host: "m.example"), mode: .recent, cursor: nil, before: cutoff)
+        XCTAssertEqual(page.posts.map(\.sourceId), ["8"])
+    }
+
+    func testBlueskyFollowingWithACutoffReadsTheTimelineNotASearch() async throws {
+        let transport = FakeTransport { _ in (Data(#"{"feed":[],"cursor":null}"#.utf8), 200, [:]) }
+        let accounts = AccountService(store: InMemorySecretStore(), bluesky: BlueskyAPI(transport: transport))
+        await accounts.update { $0.bluesky = [BlueskyAccount(did: "did:plc:a", handle: "a.test", pdsHost: "p.example.com", accessJwt: "jwt", refreshJwt: "r")] }
+        _ = try await loader(accounts).page(source: .bluesky, mode: .following, cursor: nil, before: Date())
+        XCTAssertEqual(transport.requests[0].url?.path, "/xrpc/app.bsky.feed.getTimeline")
+        _ = try await loader(accounts).page(source: .bluesky, mode: .recent, cursor: nil, before: Date())
+        XCTAssertEqual(transport.requests[1].url?.path, "/xrpc/app.bsky.feed.searchPosts")
+    }
+
     func testASearchBeatsTheSortAndACutoffBeatsPopular() {
         XCTAssertEqual(FeedMode.popular.effective(search: "cats", before: nil), .recent)
         XCTAssertEqual(FeedMode.following.effective(search: " cats ", before: nil), .recent, "Following falls back to everyone while searching")

@@ -89,7 +89,8 @@ struct FederatedPostPage: View {
 
         private func loaded(_ thread: FeedThread) -> some View {
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
+                // Lazy, with the reply tree flattened into indented rows: a long conversation builds only the cards on screen.
+                LazyVStack(alignment: .leading, spacing: 12) {
                     ForEach(thread.ancestors) { PostCard(post: $0) }
                     PostCard(post: thread.post, opens: false)
                     if let link = thread.post.permalink {
@@ -101,7 +102,9 @@ struct FederatedPostPage: View {
                         .font(.subheadline)
                     }
                     Text(thread.replyTotal == 1 ? "1 reply" : "\(thread.replyTotal) replies").font(.headline)
-                    ForEach(thread.replies) { ReplyBranch(reply: $0, depth: 1) }
+                    ForEach(ReplyRow.flatten(thread.replies)) { row in
+                        PostCard(post: row.post).padding(.leading, CGFloat(min(row.depth - 1, 4)) * 14)
+                    }
                 }
                 .padding(12)
             }
@@ -110,16 +113,13 @@ struct FederatedPostPage: View {
     }
 }
 
-/// A reply and, indented under it, its own replies.
-private struct ReplyBranch: View {
-    let reply: FeedReply
+/// One reply of the tree in reading order (each reply, then its own replies), with how deep it is.
+private struct ReplyRow: Identifiable {
+    let post: FeedPost
     let depth: Int
+    var id: String { post.id }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            PostCard(post: reply.post)
-            ForEach(reply.replies) { ReplyBranch(reply: $0, depth: depth + 1) }
-                .padding(.leading, depth < 5 ? 14 : 0)
-        }
+    static func flatten(_ replies: [FeedReply], depth: Int = 1) -> [ReplyRow] {
+        replies.flatMap { [ReplyRow(post: $0.post, depth: depth)] + flatten($0.replies, depth: depth + 1) }
     }
 }

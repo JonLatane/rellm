@@ -44,6 +44,10 @@ struct MastodonAdapter: Sendable {
             permalink: link.flatMap { LinkSafety.safeURL($0) }.flatMap { URL(string: $0) })
     }
 
+    /// How deep and how many replies a thread page builds from a remote context.
+    static let maxReplyDepth = 30
+    static let maxReplyNodes = 400
+
     /// The conversation around `status`: the posts above it and the posts below it as a tree (each status under the one its
     /// `in_reply_to_id` names; one whose parent isn't in the context is left out rather than guessed at).
     func thread(status: JSON, ancestors: [JSON], descendants: [JSON]) -> FeedThread? {
@@ -52,13 +56,22 @@ struct MastodonAdapter: Sendable {
         for item in descendants {
             if let parent = item["in_reply_to_id"]?.text { children[parent, default: []].append(item) }
         }
-        func replies(to id: String, seen: Set<String>) -> [FeedReply] {
-            (children[id] ?? []).compactMap { item in
-                guard let childId = item["id"]?.text, !seen.contains(childId), let child = post(item) else { return nil }
-                return FeedReply(post: child, replies: replies(to: childId, seen: seen.union([childId])))
+        // A remote server's context can be arbitrarily deep and wide: build at most `maxReplyDepth` levels and
+        // `maxReplyNodes` replies (breadth-first, so the shallow part of the conversation survives a cut), each status once.
+        var seen: Set<String> = [mainId]
+        var budget = Self.maxReplyNodes
+        func replies(to id: String, depth: Int) -> [FeedReply] {
+            guard depth < Self.maxReplyDepth else { return [] }
+            var kept: [(id: String, post: FeedPost)] = []
+            for item in children[id] ?? [] {
+                guard budget > 0, let childId = item["id"]?.text, !seen.contains(childId), let child = post(item) else { continue }
+                seen.insert(childId)
+                budget -= 1
+                kept.append((childId, child))
             }
+            return kept.map { FeedReply(post: $0.post, replies: replies(to: $0.id, depth: depth + 1)) }
         }
-        return FeedThread(ancestors: ancestors.compactMap { post($0) }, post: main, replies: replies(to: mainId, seen: [mainId]))
+        return FeedThread(ancestors: ancestors.compactMap { post($0) }, post: main, replies: replies(to: mainId, depth: 0))
     }
 
     static func emoji(_ json: JSON?) -> [String: String] {

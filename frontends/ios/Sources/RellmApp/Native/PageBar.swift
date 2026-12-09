@@ -4,16 +4,40 @@ import SwiftUI
 import UIKit
 
 // Hiding the system navigation bar (pages draw `PushedTopBar` instead) also switches off the swipe from the left edge that
-// goes back; this puts it back whenever there is somewhere to go back to.
-extension UINavigationController: @retroactive UIGestureRecognizerDelegate {
-    override open func viewDidLoad() {
-        super.viewDidLoad()
-        interactivePopGestureRecognizer?.delegate = self
+// goes back. A pushed page puts an invisible `SwipeBackEnabler` in its background, which gives the controller's own gesture
+// a delegate (this app's, not an override on UIKit's class) that lets it begin whenever there is somewhere to go back to.
+private struct SwipeBackEnabler: UIViewControllerRepresentable {
+    /// One for the whole app: a gesture recognizer doesn't keep its delegate alive, and a page that has gone must not leave
+    /// the controller's gesture without one (it would begin on a root page, which freezes the app).
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        static let shared = Coordinator()
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            var responder: UIResponder? = gestureRecognizer.view
+            while let current = responder {
+                if let navigation = current as? UINavigationController { return navigation.viewControllers.count > 1 }
+                responder = current.next
+            }
+            return false
+        }
     }
 
-    public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        viewControllers.count > 1
+    final class Controller: UIViewController {
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            navigationController?.interactivePopGestureRecognizer?.delegate = Coordinator.shared
+        }
     }
+
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+    func updateUIViewController(_ controller: Controller, context: Context) {}
+}
+
+extension View {
+    fileprivate func swipeBackEnabled() -> some View { background(SwipeBackEnabler().frame(width: 0, height: 0)) }
+}
+#else
+extension View {
+    fileprivate func swipeBackEnabled() -> some View { self }
 }
 #endif
 
@@ -76,6 +100,7 @@ private struct PageBarModifier: ViewModifier {
                 .onPreferenceChange(PageBarTitleKey.self) { title = $0 }
                 .onPreferenceChange(PageBarActionsKey.self) { actions = $0?.view }
                 .toolbar(.hidden, for: .navigationBar)
+                .swipeBackEnabled()
                 .safeAreaInset(edge: .top, spacing: 0) { PushedTopBar(title: title ?? "", actions: actions) }
         }
     }

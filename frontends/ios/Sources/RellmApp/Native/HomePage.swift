@@ -73,13 +73,11 @@ struct HomePage: View {
         // Home turning into the Events (the server changed its target): load it for the span it now starts as.
         .onChange(of: config.target) { _, target in
             if target == .events { Task { await models.events.reload() } }
+            forwardSearch(searchText, to: models, config: config)
         }
         // The one search box drives every list Home shows (each waits for the typing to settle on its own).
-        .onChange(of: searchText) { _, text in
-            models.posts.setSearch(text)
-            models.strip.setSearch(text)
-            models.events.setSearch(text)
-        }
+        // (Only the lists on screen: a hidden one would send its searches to every server for nothing.)
+        .onChange(of: searchText) { _, text in forwardSearch(text, to: models, config: config) }
         .onChange(of: session.contentRevision) { _, _ in
             models.posts.reload()
             Task { if config.showsEventsStrip { await models.strip.reload() } }
@@ -93,6 +91,17 @@ struct HomePage: View {
                 await models.pinned.load(ids: config.pinnedPostIds, session: session)
             }
         }
+    }
+
+    /// Hands the search to the lists Home shows now: the posts (the feed or Posts target), the strip (when shown) and the full
+    /// Events (the Events target).
+    private func forwardSearch(_ text: String, to models: Holder.Models, config: HomeConfig) {
+        switch config.target {
+        case .events: models.events.setSearch(text)
+        case .feed, .posts: models.posts.setSearch(text)
+        case .post: break
+        }
+        if config.showsEventsStrip { models.strip.setSearch(text) }
     }
 
     @MainActor

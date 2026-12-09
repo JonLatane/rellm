@@ -411,7 +411,7 @@ private struct ServerChipView: View {
             .contentShape(Rectangle())
             .onTapGesture(perform: select)
             HStack(spacing: 8) {
-                Toggle("Show \(look.name)", isOn: Binding(get: { enabled }, set: setEnabled)).labelsHidden().tint(look.nav).scaleEffect(0.8).fixedSize()
+                Toggle("Show \(look.name)", isOn: Binding(get: { enabled }, set: setEnabled)).labelsHidden().tint(switchTint).scaleEffect(0.8).fixedSize()
                 Spacer(minLength: 0)
                 if disconnected, let reconnect {
                     Button(action: reconnect) { Image(systemName: "arrow.clockwise") }.accessibilityLabel("Reconnect")
@@ -434,6 +434,10 @@ private struct ServerChipView: View {
         .modifier(ReorderDrag(key: key, fixed: fixed, drop: drop))
         .accessibilityElement(children: .contain)
     }
+
+    /// The switch sits on the chip's nav-colored footer, so a nav-colored track would vanish into it (the white nav of a
+    /// Mastodon or Bluesky chip especially): it takes the chip's primary color, or the system green when that is no different.
+    private var switchTint: Color { look.primary == look.nav ? .green : look.primary }
 
     private func arrow(_ symbol: String, visible: Bool, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {

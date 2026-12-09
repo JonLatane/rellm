@@ -328,6 +328,7 @@ final class EventsModel: ObservableObject {
         let range = layout.showsMonth ? calendar.range(of: month, span: span) : (from.addingTimeInterval(-86_400))..<(from.addingTimeInterval(86_400 * Double(EventLayout.upcomingDays)))
         loadedRange = range
         let search = activeSearch
+        let cutoff = endsAfter
         let sources = self.sources.filter { bar.shouldFetch($0) }
         // A hidden server isn't fetched, but what it already sent stays (so its count in the Countabilibar doesn't vanish
         // and turning it back on is instant); only what is being refetched is dropped.
@@ -341,7 +342,8 @@ final class EventsModel: ObservableObject {
                 group.addTask {
                     guard let data = await session.dataSource(host: source.host) else { return (source, nil) }
                     var request = RellmDataSource.EventsRequest()
-                    request.endsAfter = range.lowerBound
+                    // The calendar's visible range is intersected with the reader's "Events After" cutoff.
+                    request.endsAfter = max(range.lowerBound, cutoff ?? range.lowerBound)
                     request.startsBefore = range.upperBound
                     request.excludedAuthorUserIds = bar.excludedAuthorIds(for: source)
                     request.searchText = search

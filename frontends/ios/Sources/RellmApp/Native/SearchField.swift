@@ -63,7 +63,8 @@ struct CutoffRow: View {
         .task(id: draft) {
             guard let current = date, current != draft else { return }
             try? await Task.sleep(for: .milliseconds(500))
-            if !Task.isCancelled { set(draft) }
+            // (Switched off while the wheel was settling: don't switch it back on.)
+            if !Task.isCancelled, date != nil { set(draft) }
         }
         .animation(Motion.smooth, value: date != nil)
     }

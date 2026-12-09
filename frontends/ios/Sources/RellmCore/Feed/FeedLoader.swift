@@ -175,7 +175,10 @@ struct FeedLoader: Sendable {
         } else {
             result = try await api.timeline(timeline, instance: source.host, token: nil, cursor: start)
         }
-        return Page(posts: result.statuses.compactMap { adapter.post($0) }, next: result.next)
+        // An instance whose IDs aren't snowflakes (Pleroma, GoToSocial) may ignore the synthetic cursor: check the dates too.
+        var posts = result.statuses.compactMap { adapter.post($0) }
+        if let before { posts = posts.filter { $0.sortDate < before } }
+        return Page(posts: posts, next: result.next)
     }
 
     private func blueskyPage(_ mode: FeedMode, _ cursor: String?, _ filter: FeedAuthorFilter?, _ search: String?, _ before: Date?) async throws -> Page {
@@ -184,8 +187,9 @@ struct FeedLoader: Sendable {
         let account = book.enabledBluesky.first
         let api = accounts.blueskyAPI
         // A search -- or a cutoff, which Bluesky only knows as a search's `until` (a common word stands in for "everything",
-        // as the web app does: `*` can't be combined with `until`) -- reads the whole network. A person's own posts have no search.
-        if filter == nil, search != nil || before != nil {
+        // as the web app does: `*` can't be combined with `until`) -- reads the whole network. A person's own posts have no search,
+        // and neither does "Following", whose timeline can't be bounded: that one is read page by page and cut by date below.
+        if filter == nil, search != nil || (before != nil && mode != .following) {
             let query = search ?? "a"
             let latest = search == nil
             let found: BlueskyAPI.FeedPage
@@ -207,17 +211,31 @@ struct FeedLoader: Sendable {
             case .recent, .following: feed = account != nil ? .timeline : .whatsHot
             }
         }
-        let result: BlueskyAPI.FeedPage
-        if let account {
-            result = try await accounts.performBluesky(accountId: account.id) { account in
-                try await api.feed(feed, host: account.pdsHost, accessJwt: account.accessJwt, cursor: cursor)
+        func fetch(_ cursor: String?) async throws -> BlueskyAPI.FeedPage {
+            if let account {
+                return try await accounts.performBluesky(accountId: account.id) { account in
+                    try await api.feed(feed, host: account.pdsHost, accessJwt: account.accessJwt, cursor: cursor)
+                }
             }
-        } else {
             // Anonymous reads go to the recommended AppView when the admin named one (else Bluesky's own).
-            result = try await api.feed(feed, host: nil, accessJwt: nil, cursor: cursor, appView: book.browsedBluesky)
+            return try await api.feed(feed, host: nil, accessJwt: nil, cursor: cursor, appView: book.browsedBluesky)
         }
-        return Page(posts: result.items.compactMap { adapter.post($0) }, next: result.cursor)
+        var result = try await fetch(cursor)
+        var posts = result.items.compactMap { adapter.post($0) }
+        guard let before else { return Page(posts: posts, next: result.cursor) }
+        // "Posts Before": keep what is older than the cutoff, reading on (a few pages at most) while none of a page is.
+        posts = posts.filter { $0.sortDate < before }
+        var pagesRead = 1
+        while posts.isEmpty, let next = result.cursor, pagesRead < Self.maxCutoffPages {
+            result = try await fetch(next)
+            posts = result.items.compactMap { adapter.post($0) }.filter { $0.sortDate < before }
+            pagesRead += 1
+        }
+        return Page(posts: posts, next: result.cursor)
     }
+
+    /// How many timeline pages a cutoff read may skip through to reach posts older than it.
+    static let maxCutoffPages = 5
 }
 
 /// A short, PII-free message for a failed source's chip.
