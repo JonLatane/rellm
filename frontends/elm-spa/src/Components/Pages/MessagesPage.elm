@@ -955,10 +955,14 @@ update accountsPanelModel msg model =
                     else
                         -- A refresh that failed for a reason that may pass (the network, a timeout, a busy server): the thread
                         -- already read stays on screen, and stays stale, so the next change to it (or opening it again) reads it again.
+                        -- (The sidebar's inline rows only exist while loaded, so an inbox change meanwhile may have dropped them:
+                        -- bring them back with the thread.)
                         ( { model
                             | expandedGroups = Dict.insert key { eg | status = ExpandLoaded } model.expandedGroups
                             , staleGroups = Set.insert key model.staleGroups
                           }
+                            |> syncSidebarAnimations
+                            |> syncDetailThreadAnimations
                         , Cmd.none
                         , Nothing
                         )
@@ -2734,12 +2738,15 @@ dropAnimationsOf eg model =
     }
 
 
-{-| A failure that will not pass by trying again: the account is not (or no longer) allowed to read the thread, or it is gone. -}
+{-| A failure that will not pass by trying again: the account is not (or no longer) allowed to read the thread, or it is gone. The
+server answers `NotFound` only for a row that really is absent (any other database failure is `Internal`). `Unauthenticated` is
+not one: an access token that ran out mid-read says nothing about the session, and the token is refreshed and the read retried.
+-}
 isDefinitiveDenial : Grpc.Error -> Bool
 isDefinitiveDenial err =
     case err of
         Grpc.BadStatus { status } ->
-            status == Grpc.PermissionDenied || status == Grpc.NotFound || status == Grpc.Unauthenticated
+            status == Grpc.PermissionDenied || status == Grpc.NotFound
 
         _ ->
             False

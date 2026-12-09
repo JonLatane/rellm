@@ -213,7 +213,7 @@ fn get_by_message_id(
             Option<models::Author>,
             models::MessagingGroup,
         )>(conn)
-        .map_err(|_| Status::new(Code::NotFound, "message_not_found"))?;
+        .map_err(|e| lookup_error(e, "message_not_found"))?;
 
     // Non-admin access is limited to messages the user sent or was a To/Cc/Bcc recipient of -
     // matching `get_personal_messages`' own access filter (see its doc comment).
@@ -259,7 +259,7 @@ fn get_messaging_group_messages(
     let group = messaging_groups::table
         .find(group_db_id)
         .first::<models::MessagingGroup>(conn)
-        .map_err(|_| Status::new(Code::NotFound, "messaging_group_not_found"))?;
+        .map_err(|e| lookup_error(e, "messaging_group_not_found"))?;
 
     // Unlike `get_by_message_id`, Bcc'd recipients don't get a pass here - browsing an entire
     // group's history is exactly the access `MessagingGroup.sorted_user_ids` (deliberately
@@ -490,4 +490,13 @@ fn get_system_messages(
         .collect();
 
     Ok(result)
+}
+
+/// What a failed single-row lookup means to the client: only a row that is really absent is `NotFound` -- a client treats that as
+/// final (the thread is gone or not theirs) -- while any other database failure is `Internal`, which a client may simply retry.
+fn lookup_error(error: diesel::result::Error, not_found: &'static str) -> Status {
+    match error {
+        diesel::result::Error::NotFound => Status::new(Code::NotFound, not_found),
+        _ => Status::new(Code::Internal, "error_loading_messages"),
+    }
 }
