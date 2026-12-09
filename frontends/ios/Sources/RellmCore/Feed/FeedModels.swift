@@ -120,3 +120,19 @@ struct FeedUser: Identifiable, Equatable, Sendable {
     /// Is the viewer following them, if known.
     var following: Bool?
 }
+
+/// A reply under a Mastodon or Bluesky post, with the replies under it.
+struct FeedReply: Identifiable, Equatable, Sendable {
+    var post: FeedPost
+    var replies: [FeedReply]
+    var id: String { post.id }
+    var replyTotal: Int { replies.reduce(replies.count) { $0 + $1.replyTotal } }
+}
+
+/// A post of Mastodon or Bluesky with its conversation: what it replies to (oldest first) and the replies under it.
+struct FeedThread: Equatable, Sendable {
+    var ancestors: [FeedPost]
+    var post: FeedPost
+    var replies: [FeedReply]
+    var replyTotal: Int { replies.reduce(replies.count) { $0 + $1.replyTotal } }
+}

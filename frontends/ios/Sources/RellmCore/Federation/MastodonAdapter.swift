@@ -44,6 +44,23 @@ struct MastodonAdapter: Sendable {
             permalink: link.flatMap { LinkSafety.safeURL($0) }.flatMap { URL(string: $0) })
     }
 
+    /// The conversation around `status`: the posts above it and the posts below it as a tree (each status under the one its
+    /// `in_reply_to_id` names; one whose parent isn't in the context is left out rather than guessed at).
+    func thread(status: JSON, ancestors: [JSON], descendants: [JSON]) -> FeedThread? {
+        guard let main = post(status), let mainId = status["id"]?.text else { return nil }
+        var children: [String: [JSON]] = [:]
+        for item in descendants {
+            if let parent = item["in_reply_to_id"]?.text { children[parent, default: []].append(item) }
+        }
+        func replies(to id: String, seen: Set<String>) -> [FeedReply] {
+            (children[id] ?? []).compactMap { item in
+                guard let childId = item["id"]?.text, !seen.contains(childId), let child = post(item) else { return nil }
+                return FeedReply(post: child, replies: replies(to: childId, seen: seen.union([childId])))
+            }
+        }
+        return FeedThread(ancestors: ancestors.compactMap { post($0) }, post: main, replies: replies(to: mainId, seen: [mainId]))
+    }
+
     static func emoji(_ json: JSON?) -> [String: String] {
         var result: [String: String] = [:]
         for item in json?.array ?? [] {

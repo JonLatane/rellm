@@ -436,6 +436,13 @@ struct HomeConfig: Codable, Equatable, Sendable {
         }
     }
 
+    /// Whether Home has a search box: it searches what Home lists (a single post has nothing to search, unless the events strip
+    /// is over it).
+    var searchable: Bool {
+        if case .post = target { return showsEventsStrip }
+        return true
+    }
+
     /// `CustomHomePage`: `tab = 1`, `post_id = 2`, `pinned_post_ids = 3`, `show_events_strip = 4`,
     /// `default_events_strip_to_row = 5`, `default_events_strip_calendar_display_mode = 6`.
     static func decode(_ bytes: [UInt8]) throws -> HomeConfig {

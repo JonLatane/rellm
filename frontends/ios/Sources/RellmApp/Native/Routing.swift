@@ -15,13 +15,23 @@ struct RouteDestination: View {
     let route: AppRoute
 
     var body: some View {
+        page
+            // A person's followers (and the rest of that list) keep the system bar: their search field lives in it.
+            .pageBar(!route.isUserList)
+    }
+
+    @ViewBuilder
+    private var page: some View {
         switch route {
         case .profile(let ref): ProfilePage(ref: ref)
         case .post(let host, let id): PostDetailPage(host: host, postId: id)
         case .event(let host, let id): EventDetailPage(host: host, eventId: id)
+        case .federatedPost(let source, let id): FederatedPostPage(source: source, postId: id)
         case .userList(let host, let userId, let kind): UserListPage(host: host, userId: userId, kind: kind)
         case .messages: MessagesPage()
         case .starred: StarredPage()
+        case .messageThread(let accountId, let threadId): MessageThreadRoute(accountId: accountId, threadId: threadId)
+        case .fulfillmentThread(let accountId, let threadId, let admin): FulfillmentThreadRoute(accountId: accountId, threadId: threadId, admin: admin)
         case .editProfile(let accountId): EditProfilePage(accountId: accountId)
         case .serverSettings(let host): ServerSettingsPage(host: host)
         }
@@ -66,6 +76,49 @@ extension Rellm_Moderation {
         case .approved: return "Approved"
         case .rejected: return "Rejected"
         default: return "Unknown"
+        }
+    }
+}
+
+/// A conversation opened by its IDs (a popover's "maximize" from inside a thread): looked up in the inbox, which the page
+/// observes, so it appears when the inbox has loaded.
+private struct MessageThreadRoute: View {
+    let accountId: String
+    let threadId: String
+    @EnvironmentObject private var session: NativeSession
+
+    var body: some View { Content(inbox: session.inbox, accountId: accountId, threadId: threadId) }
+
+    private struct Content: View {
+        @ObservedObject var inbox: InboxModel
+        let accountId: String
+        let threadId: String
+        @EnvironmentObject private var session: NativeSession
+
+        var body: some View {
+            if let account = session.rellmAccounts.first(where: { $0.id == accountId }),
+                let thread = inbox.snapshots[accountId]?.threads.first(where: { $0.id == threadId })
+            {
+                MessageThreadPage(account: account, thread: thread)
+            } else {
+                ContentUnavailableView("Conversation not found", systemImage: "envelope")
+                    .task { await inbox.refresh() }
+            }
+        }
+    }
+}
+
+private struct FulfillmentThreadRoute: View {
+    let accountId: String
+    let threadId: String
+    let admin: Bool
+    @EnvironmentObject private var session: NativeSession
+
+    var body: some View {
+        if let account = session.rellmAccounts.first(where: { $0.id == accountId }) {
+            FulfillmentThreadPage(account: account, threadId: threadId, admin: admin)
+        } else {
+            ContentUnavailableView("Subscription not found", systemImage: "shippingbox")
         }
     }
 }

@@ -80,8 +80,9 @@ final class AccountsModel: ObservableObject {
     }
 
     /// Switches a server (Rellm, a browsed Mastodon instance, the Bluesky feed) off or on without removing it.
+    /// Switches a server on or off; off also switches off its accounts.
     func setPaused(_ paused: Bool, _ source: FeedSource) async {
-        await session.accounts.update { $0.setPaused(paused, source) }
+        await session.accounts.update { $0.setServerShown(!paused, source) }
         await session.reload()
     }
 

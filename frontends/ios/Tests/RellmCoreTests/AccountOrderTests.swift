@@ -103,4 +103,64 @@ final class AccountOrderTests: XCTestCase {
         XCTAssertEqual(AvatarInitial.letter(for: "   "), "?")
         XCTAssertEqual(AvatarInitial.letter(for: ""), "?")
     }
+
+    // MARK: Account and server switches
+
+    private func switchBook() -> AccountBook {
+        var book = AccountBook()
+        book.rellm = [
+            RellmAccount(host: "a.example", userId: "1", username: "one", displayName: nil, avatarMediaId: nil, refreshToken: "t"),
+            RellmAccount(host: "a.example", userId: "2", username: "two", displayName: nil, avatarMediaId: nil, refreshToken: "t"),
+            RellmAccount(host: "b.example", userId: "3", username: "three", displayName: nil, avatarMediaId: nil, refreshToken: "t"),
+        ]
+        book.mastodon = [MastodonAccount(instanceHost: "m.example", username: "tooter", accessToken: "t", clientId: "c")]
+        book.bluesky = [BlueskyAccount(did: "did:1", handle: "sky.example", pdsHost: "p.example", accessJwt: "a", refreshJwt: "r")]
+        return book
+    }
+
+    func testSwitchingAServerOffSwitchesItsAccountsOffAndNoOthers() {
+        var book = switchBook()
+        book.setServerShown(false, FeedSource(kind: .rellm, host: "a.example"))
+        XCTAssertEqual(book.rellm.map(\.enabled), [false, false, true])
+        XCTAssertTrue(book.isPaused(FeedSource(kind: .rellm, host: "a.example")))
+        XCTAssertTrue(book.mastodon[0].enabled && book.bluesky[0].enabled)
+
+        book.setServerShown(false, FeedSource(kind: .mastodon, host: "m.example"))
+        XCTAssertFalse(book.mastodon[0].enabled)
+        book.setServerShown(false, .bluesky)
+        XCTAssertFalse(book.bluesky[0].enabled)
+    }
+
+    func testSwitchingAServerBackOnLeavesItsAccountsAlone() {
+        var book = switchBook()
+        let a = FeedSource(kind: .rellm, host: "a.example")
+        book.setServerShown(false, a)
+        book.setServerShown(true, a)
+        XCTAssertFalse(book.isPaused(a))
+        XCTAssertEqual(book.rellm.map(\.enabled), [false, false, true])
+    }
+
+    func testSwitchingAnAccountOnSwitchesItsServerOn() {
+        var book = switchBook()
+        let a = FeedSource(kind: .rellm, host: "a.example")
+        book.setServerShown(false, a)
+        book.setEnabled(true, accountId: "rellm:a.example:2")
+        XCTAssertFalse(book.isPaused(a))
+        XCTAssertEqual(book.rellm.map(\.enabled), [false, true, true])
+
+        let m = FeedSource(kind: .mastodon, host: "m.example")
+        book.setServerShown(false, m)
+        book.setEnabled(true, accountId: book.mastodon[0].id)
+        XCTAssertFalse(book.isPaused(m))
+        book.setServerShown(false, .bluesky)
+        book.setEnabled(true, accountId: book.bluesky[0].id)
+        XCTAssertFalse(book.isPaused(.bluesky))
+    }
+
+    func testSwitchingAnAccountOffLeavesItsServerOn() {
+        var book = switchBook()
+        book.setEnabled(false, accountId: "rellm:a.example:1")
+        XCTAssertFalse(book.isPaused(FeedSource(kind: .rellm, host: "a.example")))
+        XCTAssertEqual(book.rellm.map(\.enabled), [false, true, true])
+    }
 }

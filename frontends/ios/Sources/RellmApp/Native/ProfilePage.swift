@@ -43,7 +43,7 @@ struct ProfilePage: View {
         ProfileBody(model: model)
             .contentMargins(.bottom, barInset, for: .scrollContent)
             .contentMargins(.bottom, barInset, for: .scrollIndicators)
-            .navigationTitle(title)
+            .barTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .task { await model.load() }
     }

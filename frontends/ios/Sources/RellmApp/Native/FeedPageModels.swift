@@ -13,9 +13,16 @@ final class PostsModel: ObservableObject {
     @Published private(set) var chips: [Countabilibar.SourceCount] = []
     @Published private(set) var isLoading = false
     @Published private(set) var hasLoaded = false
+    /// What is in the search field. The feed follows it 311 ms after typing stops (`activeSearch`).
+    @Published private(set) var searchText = ""
+    /// "Posts Before": only posts from before this moment.
+    @Published private(set) var before: Date?
 
     private let session: NativeSession
     private let filter: FeedAuthorFilter?
+    /// What the feed on screen was asked with.
+    private var activeSearch = ""
+    private var searchTask: Task<Void, Never>?
     private var generation = 0
     private var task: Task<Void, Never>?
     private var started = false
@@ -26,6 +33,12 @@ final class PostsModel: ObservableObject {
         self.filter = filter
         self.pager = FeedPager(sources: [], order: mode.order)
     }
+
+    /// What the feed really asks for under the search and the cutoff (`FeedMode.effective`).
+    private var effectiveMode: FeedMode { mode.effective(search: activeSearch, before: before) }
+    var isSearching: Bool { !activeSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    /// The sort picker is moot while a search or a cutoff decides the order.
+    var sortApplies: Bool { !isSearching && before == nil }
 
     var visible: [FeedPost] { window.visible(shown) }
     var sources: [FeedSource] { pager.feeds.map(\.source) }
@@ -55,13 +68,43 @@ final class PostsModel: ObservableObject {
         if mode == .following && !followingAvailable { mode = .recent }
         generation += 1
         task?.cancel()
-        let sources = FeedLoader.sources(book: session.book, mainHost: session.mainHost, mode: mode, filter: filter)
-        pager = FeedPager(sources: sources, order: mode.order)
+        let sources = FeedLoader.sources(book: session.book, mainHost: session.mainHost, mode: effectiveMode, filter: filter)
+        pager = FeedPager(sources: sources, order: mode.order(search: activeSearch, before: before))
         pager.ignored = bar.hiddenSources
         window.reset()
         hasLoaded = false
         recompute()
         startPump(initial: true)
+    }
+
+    /// The search field changed: the feed follows 311 ms after typing stops (and a field that is cleared acts at once).
+    func setSearch(_ text: String) {
+        guard text != searchText else { return }
+        searchText = text
+        searchTask?.cancel()
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            applySearch()
+            return
+        }
+        searchTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(311))
+            guard !Task.isCancelled else { return }
+            self?.applySearch()
+        }
+    }
+
+    private func applySearch() {
+        let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed != activeSearch else { return }
+        activeSearch = trimmed
+        reload()
+    }
+
+    /// "Posts Before": the date and time to show posts from before, or nil for the newest.
+    func setBefore(_ date: Date?) {
+        guard date != before else { return }
+        before = date
+        reload()
     }
 
     func setMode(_ newMode: FeedMode) {
@@ -106,7 +149,9 @@ final class PostsModel: ObservableObject {
     private func loadFirstPages(_ gen: Int) async {
         let active = sources.filter { !pager.ignored.contains($0) }
         let loader = session.loader
-        let mode = self.mode
+        let mode = self.effectiveMode
+        let search = activeSearch
+        let before = self.before
         let filter = self.filter
         let excluded = Dictionary(uniqueKeysWithValues: active.map { ($0, bar.excludedAuthorIds(for: $0)) })
         for source in active { pager.begin(source) }
@@ -115,7 +160,7 @@ final class PostsModel: ObservableObject {
                 let ids = excluded[source] ?? []
                 group.addTask {
                     do {
-                        return (source, .success(try await loader.page(source: source, mode: mode, cursor: nil, excludedAuthorIds: ids, filter: filter)))
+                        return (source, .success(try await loader.page(source: source, mode: mode, cursor: nil, excludedAuthorIds: ids, filter: filter, search: search, before: before)))
                     } catch {
                         return (source, .failure(error))
                     }
@@ -137,7 +182,8 @@ final class PostsModel: ObservableObject {
         do {
             result = .success(
                 try await session.loader.page(
-                    source: source, mode: mode, cursor: cursor, excludedAuthorIds: bar.excludedAuthorIds(for: source), filter: filter))
+                    source: source, mode: effectiveMode, cursor: cursor, excludedAuthorIds: bar.excludedAuthorIds(for: source), filter: filter,
+                    search: activeSearch, before: before))
         } catch {
             result = .failure(error)
         }
@@ -210,6 +256,12 @@ final class EventsModel: ObservableObject {
     @Published private(set) var chips: [Countabilibar.SourceCount] = []
     @Published private(set) var isLoading = false
     @Published private(set) var failedHosts: [String] = []
+    /// What is in the search field; the events follow it 311 ms after typing stops (`activeSearch`).
+    @Published private(set) var searchText = ""
+    /// "Events After": show what is still going on after this moment (instead of now).
+    @Published private(set) var endsAfter: Date?
+    private var activeSearch = ""
+    private var searchTask: Task<Void, Never>?
 
     let calendar: EventCalendar
     private let session: NativeSession
@@ -242,9 +294,12 @@ final class EventsModel: ObservableObject {
     /// The days of a week or a day span (`weeks` is the month).
     var spanDays: [CalendarDay] { calendar.days(of: month, span: span, events: events, now: Date()) }
     /// What is coming (soonest first), for the list, grid and row.
-    var upcoming: [FeedEvent] { calendar.upcoming(events, now: Date()) }
+    var upcoming: [FeedEvent] { calendar.upcoming(events, now: referenceDate) }
     /// The same grouped by day, for the list.
-    var agenda: [(day: Date, events: [FeedEvent])] { calendar.agenda(upcoming, from: Date()) }
+    var agenda: [(day: Date, events: [FeedEvent])] { calendar.agenda(upcoming, from: referenceDate) }
+    /// What "upcoming" is measured from: now, or the "Events After" date.
+    private var referenceDate: Date { endsAfter ?? Date() }
+    var isSearching: Bool { !activeSearch.isEmpty }
     var sources: [FeedSource] {
         if let filter { return filter.rellmHost.map { [FeedSource(kind: .rellm, host: $0)] } ?? [] }
         // Servers the reader switched off (the recommended ones that aren't pinned) don't show events.
@@ -269,8 +324,10 @@ final class EventsModel: ObservableObject {
         isLoading = true
         failedHosts = []
         // The calendar shows the month's grid; every other layout shows what's coming.
-        let range = layout.showsMonth ? calendar.range(of: month, span: span) : (Date().addingTimeInterval(-86_400))..<(Date().addingTimeInterval(86_400 * Double(EventLayout.upcomingDays)))
+        let from = referenceDate
+        let range = layout.showsMonth ? calendar.range(of: month, span: span) : (from.addingTimeInterval(-86_400))..<(from.addingTimeInterval(86_400 * Double(EventLayout.upcomingDays)))
         loadedRange = range
+        let search = activeSearch
         let sources = self.sources.filter { bar.shouldFetch($0) }
         // A hidden server isn't fetched, but what it already sent stays (so its count in the Countabilibar doesn't vanish
         // and turning it back on is instant); only what is being refetched is dropped.
@@ -287,6 +344,7 @@ final class EventsModel: ObservableObject {
                     request.endsAfter = range.lowerBound
                     request.startsBefore = range.upperBound
                     request.excludedAuthorUserIds = bar.excludedAuthorIds(for: source)
+                    request.searchText = search
                     if let filter, filter.rellmHost == source.host { request.authorUserId = filter.rellmUserId }
                     return (source, try? await data.events(request))
                 }
@@ -304,6 +362,40 @@ final class EventsModel: ObservableObject {
     private func record(_ source: FeedSource, _ result: [FeedEvent]?, generation gen: Int) {
         guard gen == generation else { return }
         if let result { loaded[source] = result } else { failedHosts.append(source.host) }
+    }
+
+    /// The search field changed: the events follow 311 ms after typing stops (a cleared field acts at once).
+    func setSearch(_ text: String) {
+        guard text != searchText else { return }
+        searchText = text
+        searchTask?.cancel()
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            applySearch()
+            return
+        }
+        searchTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(311))
+            guard !Task.isCancelled else { return }
+            self?.applySearch()
+        }
+    }
+
+    private func applySearch() {
+        let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed != activeSearch else { return }
+        activeSearch = trimmed
+        Task { await reload() }
+    }
+
+    /// "Events After": what is still going on after `date`; nil goes back to now. The calendar moves to that date's month.
+    func setEndsAfter(_ date: Date?) {
+        guard date != endsAfter else { return }
+        endsAfter = date
+        if let date {
+            month = calendar.anchor(for: date, span: span)
+            selectedDay = nil
+        }
+        Task { await reload() }
     }
 
     func shift(by months: Int) {
@@ -399,6 +491,8 @@ final class UsersModel: ObservableObject {
     private var activeSearch = ""
     private var activeListing: Rellm_UserListingType = .everyone
     private var activeHost: String
+    /// What the loaded list was searched for (so a view knows whether the field has moved on).
+    var loadedSearch: String { activeSearch }
 
     init(session: NativeSession) {
         self.session = session

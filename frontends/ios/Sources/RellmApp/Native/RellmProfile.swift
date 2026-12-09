@@ -538,13 +538,12 @@ private struct EditProfileForm: View {
                 form
             }
         }
-        .navigationTitle("Edit Profile")
+        .barTitle("Edit Profile")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Save") { Task { if await model.save() { dismiss() } } }
-                    .disabled(!model.hasChanges || model.saving)
-            }
+        .barActions {
+            Button("Save") { Task { if await model.save() { dismiss() } } }
+                .fontWeight(.semibold)
+                .disabled(!model.hasChanges || model.saving)
         }
         .task { await model.load() }
     }
@@ -590,7 +589,7 @@ private struct EditProfileForm: View {
             if let error = model.error { Section { ErrorLine(message: error) } }
             Section("Security") {
                 Button { changingPassword = true } label: { Label("Change Password", systemImage: "key") }
-                NavigationLink { SessionsPage(account: model.account) } label: { Label("Signed-In Devices", systemImage: "iphone.and.arrow.forward") }
+                NavigationLink { SessionsPage(account: model.account).pageBar() } label: { Label("Signed-In Devices", systemImage: "iphone.and.arrow.forward") }
             }
             Section {
                 Button(role: .destructive) { confirmingDelete = true } label: { Label("Delete Account", systemImage: "trash") }
@@ -836,7 +835,7 @@ struct SessionsPage: View {
             }
             if model.loading && model.items.isEmpty { ProgressView().frame(maxWidth: .infinity) }
         }
-        .navigationTitle("Signed-In Devices")
+        .barTitle("Signed-In Devices")
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.load() }
         .refreshable { await model.load() }

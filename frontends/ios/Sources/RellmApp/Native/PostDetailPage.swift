@@ -108,9 +108,9 @@ struct PostDetailPage: View {
         PostDetailContent(model: model)
             .contentMargins(.bottom, barInset, for: .scrollContent)
             .contentMargins(.bottom, barInset, for: .scrollIndicators)
-            .navigationTitle("Post")
+            .barTitle("Post")
             .navigationBarTitleDisplayMode(.inline)
-            .task { await model.load() }
+            .task(id: "\(host)/\(postId)") { await model.load() }
             .onChange(of: session.contentRevision) { _, _ in Task { await model.load(force: true) } }
     }
 
@@ -118,7 +118,7 @@ struct PostDetailPage: View {
     final class Holder: ObservableObject {
         private var created: PostDetailModel?
         func model(session: NativeSession, host: String, postId: String) -> PostDetailModel {
-            if let created { return created }
+            if let created, created.host == host, created.postId == postId { return created }
             let model = PostDetailModel(session: session, host: host, postId: postId)
             created = model
             return model

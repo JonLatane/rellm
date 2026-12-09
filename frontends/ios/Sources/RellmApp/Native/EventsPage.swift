@@ -11,12 +11,18 @@ struct EventsContent: View {
     var strip = false
     /// Whether this page shows its own Countabilibar (Home has one of its own over everything it shows).
     var showsBar = true
+    /// Whether the events have a search box of their own (a strip never does; Home's is over everything it shows).
+    var showsSearch = true
     @Environment(\.appTheme) private var theme
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 12) {
             if showControls {
+                if showsSearch && !strip {
+                    PageSearchField(text: Binding(get: { model.searchText }, set: { model.setSearch($0) }), prompt: "Search events")
+                }
                 layoutPicker
+                CutoffRow(title: "Events After", date: model.endsAfter) { model.setEndsAfter($0) }
                 if showsBar {
                     CountabilibarView(
                         chips: model.chips, hasHidden: model.bar.hasHidden,
@@ -49,7 +55,7 @@ struct EventsContent: View {
         if model.isLoading && days.isEmpty {
             ProgressView().frame(maxWidth: .infinity).padding()
         } else if days.isEmpty {
-            ContentUnavailableView("No upcoming events", systemImage: "calendar")
+            ContentUnavailableView(model.isSearching ? "No matching events" : "No upcoming events", systemImage: model.isSearching ? "magnifyingglass" : "calendar")
         } else {
             ForEach(days, id: \.day) { entry in
                 VStack(alignment: .leading, spacing: 8) {
@@ -68,7 +74,7 @@ struct EventsContent: View {
         if model.isLoading && events.isEmpty {
             ProgressView().frame(maxWidth: .infinity).padding()
         } else if events.isEmpty {
-            ContentUnavailableView("No upcoming events", systemImage: "calendar")
+            ContentUnavailableView(model.isSearching ? "No matching events" : "No upcoming events", systemImage: model.isSearching ? "magnifyingglass" : "calendar")
         } else {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 10, alignment: .top)], spacing: 10) {
                 ForEach(events) { EventTile(event: $0, calendar: model.calendar) }

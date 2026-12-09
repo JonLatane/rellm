@@ -8,6 +8,8 @@ struct HomePage: View {
     @EnvironmentObject private var app: AppModel
     @StateObject private var holder = Holder()
     @AppStorage("home.pinnedPostsCollapsed") private var pinnedCollapsed = false
+    /// One search box over everything Home shows (the events strip and the posts), as the web app's.
+    @State private var searchText = ""
     @Environment(\.barInset) private var barInset
     @Environment(\.appTheme) private var theme
 
@@ -19,6 +21,10 @@ struct HomePage: View {
                 // One Countabilibar for everything Home shows (the events strip and the posts), under the top bar, as the web app's.
                 HomeCountabilibar(posts: models.posts, strip: models.strip, events: models.events, config: config)
                     .padding(.horizontal, 12)
+                if config.searchable {
+                    PageSearchField(text: $searchText, prompt: config.target == .events ? "Search events" : "Search posts and events")
+                        .padding(.horizontal, 12)
+                }
                 if !config.pinnedPostIds.isEmpty {
                     PinnedPostsSection(ids: config.pinnedPostIds, model: models.pinned, collapsed: $pinnedCollapsed)
                 }
@@ -33,10 +39,10 @@ struct HomePage: View {
                 case .feed, .posts:
                     VStack(alignment: .leading, spacing: 8) {
                         if config.target == .feed { SectionHeader(title: "Posts", maximizes: .posts) }
-                        PostsFeedContent(model: models.posts, showsBar: false)
+                        PostsFeedContent(model: models.posts, showsBar: false, showsSearch: false)
                     }
                 case .events:
-                    EventsContent(model: models.events, showsBar: false)
+                    EventsContent(model: models.events, showsBar: false, showsSearch: false)
                 case .post(let id):
                     SinglePostContent(postId: id).padding(.horizontal, 12)
                 }
@@ -67,6 +73,12 @@ struct HomePage: View {
         // Home turning into the Events (the server changed its target): load it for the span it now starts as.
         .onChange(of: config.target) { _, target in
             if target == .events { Task { await models.events.reload() } }
+        }
+        // The one search box drives every list Home shows (each waits for the typing to settle on its own).
+        .onChange(of: searchText) { _, text in
+            models.posts.setSearch(text)
+            models.strip.setSearch(text)
+            models.events.setSearch(text)
         }
         .onChange(of: session.contentRevision) { _, _ in
             models.posts.reload()

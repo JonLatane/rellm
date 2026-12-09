@@ -39,14 +39,26 @@ enum AppRoute: Hashable, Sendable {
     /// A post of a Rellm server (a thread, with its replies).
     case post(host: String, id: String)
     case event(host: String, id: String)
+    /// A post of Mastodon (`id` is the status ID on the instance `source.host`) or Bluesky (`id` is the post's `at://` URI):
+    /// each network has its own page and way of loading, as in the web app.
+    case federatedPost(source: FeedSource, id: String)
     /// A person's followers, who they follow, their friends, or (the reader's own) requests to follow.
     case userList(host: String, userId: String, kind: UserListKind)
     case messages
     case starred
+    /// One conversation in the Messages page, of one of the reader's Rellm accounts.
+    case messageThread(accountId: String, threadId: String)
+    /// One subscription's chat (the buyer's, or -- `admin` -- the fulfillment queue's).
+    case fulfillmentThread(accountId: String, threadId: String, admin: Bool)
     /// The signed-in account's own profile, to edit.
     case editProfile(accountId: String)
     /// A server's settings (what an admin changes).
     case serverSettings(host: String)
+
+    var isUserList: Bool {
+        if case .userList = self { return true }
+        return false
+    }
 
     /// Where a link points inside the app, if it does: a profile mention (`rellm-profile:`), or a link to a post or an
     /// event on one of `knownHosts` (the servers the reader has -- a link to any other host is never fetched by the app).

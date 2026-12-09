@@ -34,6 +34,10 @@ private struct UsersList: View {
 
     var body: some View {
         List {
+            PageSearchField(text: $model.search, prompt: "Search people")
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 4, trailing: 12))
             if servers.count > 1 {
                 Picker("Server", selection: $model.host) {
                     ForEach(servers, id: \.self) { Text($0).tag($0) }
@@ -64,8 +68,12 @@ private struct UsersList: View {
             }
         }
         .listStyle(.plain)
-        .searchable(text: $model.search, prompt: "Search people")
-        .onSubmit(of: .search) { Task { await model.reload() } }
+        // The list follows the field 311 ms after typing stops (a cleared field at once), as the web app's.
+        .task(id: model.search) {
+            guard model.search != model.loadedSearch else { return }
+            if !model.search.trimmingCharacters(in: .whitespaces).isEmpty { try? await Task.sleep(for: .milliseconds(311)) }
+            if !Task.isCancelled { await model.reload() }
+        }
         .onChange(of: model.host) { _, _ in Task { await model.reload() } }
         // A server switched off in the Accounts panel isn't searched any more: back to the app's own.
         .onChange(of: servers, initial: true) { _, now in

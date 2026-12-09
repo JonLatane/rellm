@@ -250,7 +250,10 @@ final class HomeConfigTests: XCTestCase {
         let post = try XCTUnwrap(try home(PB.homePage(postId: "p1")))
         XCTAssertEqual(post.target, .post("p1"))
         XCTAssertFalse(post.showsEventsStrip)
+        XCTAssertFalse(post.searchable, "a single post has nothing to search")
         XCTAssertTrue(try XCTUnwrap(home(PB.homePage(postId: "p1", strip: true))).showsEventsStrip)
+        XCTAssertTrue(try XCTUnwrap(home(PB.homePage(postId: "p1", strip: true))).searchable, "the strip over it can be searched")
+        XCTAssertTrue(try XCTUnwrap(home(PB.homePage(tab: 11))).searchable)
     }
 
     func testPinnedPostsAndStripLook() throws {
