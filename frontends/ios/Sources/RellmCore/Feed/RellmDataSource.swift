@@ -153,9 +153,9 @@ struct RellmDataSource: Sendable {
                 return EventsResult(events: events, isComplete: response.events.count < Self.eventsPageSize)
             }
             if !response.hasNextPage_p { return EventsResult(events: events, isComplete: true) }
-            // Pages come in start order and the server does not apply `starts_before`: once a page reaches past it, later pages
-            // hold only events the caller would discard.
-            if let before = options.startsBefore, let last = pageEvents.map(\.startsAt).max(), last > before {
+            // Listing pages come in start order and the server does not apply `starts_before`: once a page reaches past it,
+            // later pages hold only events the caller would discard. (A search is in relevance order, so it reads on.)
+            if request.searchText.isEmpty, let before = options.startsBefore, let last = pageEvents.map(\.startsAt).max(), last > before {
                 return EventsResult(events: events, isComplete: true)
             }
         }

@@ -2463,13 +2463,24 @@ seedFromSnapshot snapshot model =
 storeEffect : Msg -> Model -> Effect Msg
 storeEffect msg model =
     case msg of
-        GotServerEvents _ _ _ (Ok _) ->
-            snapshotOf model
-                |> Maybe.map (\snapshot -> Effect.fromShared (Shared.EventsCacheMsg (EventsCache.Store model.path snapshot)))
-                |> Maybe.withDefault Effect.none
+        -- A feed cut short by a failing later page (`Events.fetchEvents` says so with `has_next_page`) isn't kept as if it
+        -- were whole: coming back to the page fetches it again.
+        GotServerEvents _ _ _ (Ok ( _, response )) ->
+            if response.hasNextPage == Just True then
+                Effect.none
+
+            else
+                storeSnapshotEffect model
 
         _ ->
             Effect.none
+
+
+storeSnapshotEffect : Model -> Effect Msg
+storeSnapshotEffect model =
+    snapshotOf model
+        |> Maybe.map (\snapshot -> Effect.fromShared (Shared.EventsCacheMsg (EventsCache.Store model.path snapshot)))
+        |> Maybe.withDefault Effect.none
 
 
 {-| Mirrors `Components.Pages.PostsPage.setBreadcrumbsRoot` exactly, keyed

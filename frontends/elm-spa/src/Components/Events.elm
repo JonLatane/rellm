@@ -54,7 +54,7 @@ import Proto.Rellm.EventListingType exposing (EventListingType(..))
 import Proto.Rellm.Rellm as Rellm
 import Proto.Rellm.SyncSource.Configuration as SyncSourceConfiguration
 import Shared.AccountsPanel as AccountsPanel exposing (performWithOptionalAccountServer)
-import Shared.AccountsPanel.RellmAccounts exposing (RellmAccount)
+import Shared.AccountsPanel.RellmAccounts as RellmAccounts exposing (RellmAccount)
 import Shared.AccountsPanel.RellmServers as RellmServers exposing (RellmServer, withAccessToken)
 import Shared.Conversions exposing (posixToTimestamp, timestampToPosix)
 import Shared.Time as SharedTime
@@ -367,9 +367,18 @@ fetchEvents accountsPanelModel maybeAccountServer authorUserId excludedAuthorUse
                                         earlier ++ response.events
                                 in
                                 if response.hasNextPage == Just True && page + 1 < maxListingPages then
-                                    -- A later page failing keeps the pages already read (still saying more follow).
+                                    -- A later page failing keeps the pages already read (still saying more follow) --
+                                    -- except a rejected access token, which goes on to the account wrapper (it refreshes
+                                    -- the token and runs the whole listing again).
                                     fetchPage (page + 1) events
-                                        |> Task.onError (\_ -> Task.succeed { defaultGetEventsResponse | events = events, hasNextPage = Just True })
+                                        |> Task.onError
+                                            (\err ->
+                                                if RellmAccounts.isInvalidAccessTokenError err then
+                                                    Task.fail err
+
+                                                else
+                                                    Task.succeed { defaultGetEventsResponse | events = events, hasNextPage = Just True }
+                                            )
 
                                 else
                                     Task.succeed { response | events = events }
