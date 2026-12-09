@@ -126,6 +126,8 @@ type alias ServerCounts =
     , eventCount : Int
     , videoCount : Int
     , trackCount : Int
+    , userCount : Int
+    , imageCount : Int
 
     -- Most-counted user first.
     , authorCounts : List AuthorCounts
@@ -142,10 +144,14 @@ type alias AuthorCounts =
     , eventCount : Int
     , videoCount : Int
     , trackCount : Int
+    , userCount : Int
+    , imageCount : Int
     , postIds : Set String
     , eventIds : Set String
     , videoIds : Set String
     , trackIds : Set String
+    , userIds : Set String
+    , imageIds : Set String
     }
 
 
@@ -158,6 +164,10 @@ type Kind
     | EventsKind
     | VideosKind
     | TracksKind
+      -- People: what `Components.Pages.UsersPage` lists. Each user is counted as their own "author", so the bar
+      -- shows server entries only (never expandable to the users -- they *are* the count).
+    | UsersKind
+    | ImagesKind
 
 
 type Msg
@@ -169,13 +179,17 @@ type Msg
     | CountEvents String (List ( Author, String ))
     | CountVideos String (List ( Author, String ))
     | CountTracks String (List ( Author, String ))
+    | CountUsers String (List ( Author, String ))
+    | CountImages String (List ( Author, String ))
     | Reset
     | RemoveHost String
+      -- Many removals of one kind on one server at once (what `syncMsg` sends, so a big result set shrinking
+      -- costs one recount, not one per item).
+    | RemoveMany Kind String (List ( Author, String ))
     | RemoveAuthor String Author
     | RemovePost String Author String
     | RemoveEvent String Author String
     | RemoveVideo String Author String
-    | RemoveTrack String Author String
     | HideHost String
     | ShowHost String
     | ToggleHostVisibility String
@@ -419,7 +433,12 @@ syncMsg kind pendingHosts shown model =
              else
                 [ countMsg kind host additions ]
             )
-                ++ List.map (\( author, id ) -> removeMsg kind host author id) removals
+                ++ (if List.isEmpty removals then
+                        []
+
+                    else
+                        [ RemoveMany kind host removals ]
+                   )
     in
     case List.concatMap forHost hosts of
         [] ->
@@ -444,21 +463,11 @@ countMsg kind host pairs =
         TracksKind ->
             CountTracks host pairs
 
+        UsersKind ->
+            CountUsers host pairs
 
-removeMsg : Kind -> String -> Author -> String -> Msg
-removeMsg kind host author id =
-    case kind of
-        PostsKind ->
-            RemovePost host author id
-
-        EventsKind ->
-            RemoveEvent host author id
-
-        VideosKind ->
-            RemoveVideo host author id
-
-        TracksKind ->
-            RemoveTrack host author id
+        ImagesKind ->
+            CountImages host pairs
 
 
 idsOf : Kind -> AuthorCounts -> Set String
@@ -476,6 +485,12 @@ idsOf kind counts =
         TracksKind ->
             counts.trackIds
 
+        UsersKind ->
+            counts.userIds
+
+        ImagesKind ->
+            counts.imageIds
+
 
 
 -- COUNTING
@@ -488,16 +503,20 @@ emptyAuthorCounts author =
     , eventCount = 0
     , videoCount = 0
     , trackCount = 0
+    , userCount = 0
+    , imageCount = 0
     , postIds = Set.empty
     , eventIds = Set.empty
     , videoIds = Set.empty
     , trackIds = Set.empty
+    , userIds = Set.empty
+    , imageIds = Set.empty
     }
 
 
 emptyServerCounts : String -> ServerCounts
 emptyServerCounts host =
-    { host = host, postCount = 0, eventCount = 0, videoCount = 0, trackCount = 0, authorCounts = [] }
+    { host = host, postCount = 0, eventCount = 0, videoCount = 0, trackCount = 0, userCount = 0, imageCount = 0, authorCounts = [] }
 
 
 recountAuthor : AuthorCounts -> AuthorCounts
@@ -507,12 +526,14 @@ recountAuthor counts =
         , eventCount = Set.size counts.eventIds
         , videoCount = Set.size counts.videoIds
         , trackCount = Set.size counts.trackIds
+        , userCount = Set.size counts.userIds
+        , imageCount = Set.size counts.imageIds
     }
 
 
 totalOfAuthor : AuthorCounts -> Int
 totalOfAuthor counts =
-    counts.postCount + counts.eventCount + counts.videoCount + counts.trackCount
+    counts.postCount + counts.eventCount + counts.videoCount + counts.trackCount + counts.userCount + counts.imageCount
 
 
 {-| Drops users with nothing left, recounts everything and sorts users highest-first (ties by user id, so
@@ -534,12 +555,14 @@ recountServer server =
         , eventCount = List.sum (List.map .eventCount authors)
         , videoCount = List.sum (List.map .videoCount authors)
         , trackCount = List.sum (List.map .trackCount authors)
+        , userCount = List.sum (List.map .userCount authors)
+        , imageCount = List.sum (List.map .imageCount authors)
     }
 
 
 totalOfServer : ServerCounts -> Int
 totalOfServer server =
-    server.postCount + server.eventCount + server.videoCount + server.trackCount
+    server.postCount + server.eventCount + server.videoCount + server.trackCount + server.userCount + server.imageCount
 
 
 serverFor : String -> Model -> ServerCounts
@@ -647,6 +670,12 @@ insertId kind id counts =
         TracksKind ->
             { counts | trackIds = Set.insert id counts.trackIds }
 
+        UsersKind ->
+            { counts | userIds = Set.insert id counts.userIds }
+
+        ImagesKind ->
+            { counts | imageIds = Set.insert id counts.imageIds }
+
 
 deleteId : Kind -> String -> AuthorCounts -> AuthorCounts
 deleteId kind id counts =
@@ -662,6 +691,12 @@ deleteId kind id counts =
 
         TracksKind ->
             { counts | trackIds = Set.remove id counts.trackIds }
+
+        UsersKind ->
+            { counts | userIds = Set.remove id counts.userIds }
+
+        ImagesKind ->
+            { counts | imageIds = Set.remove id counts.imageIds }
 
 
 {-| Everything but the animation plumbing -- the data half of `update`.
@@ -687,6 +722,12 @@ applyData msg model =
         CountTracks host pairs ->
             addIds TracksKind host pairs model
 
+        CountUsers host pairs ->
+            addIds UsersKind host pairs model
+
+        CountImages host pairs ->
+            addIds ImagesKind host pairs model
+
         Reset ->
             reset model
 
@@ -696,6 +737,9 @@ applyData msg model =
                 , hiddenHosts = List.filter (\server -> server.host /= host) model.hiddenHosts
                 , hiddenAuthors = List.filter (\( authorHost, _ ) -> authorHost /= host) model.hiddenAuthors
             }
+
+        RemoveMany kind host pairs ->
+            removeIds kind host pairs model
 
         RemoveAuthor host author ->
             let
@@ -716,9 +760,6 @@ applyData msg model =
 
         RemoveVideo host author id ->
             removeIds VideosKind host [ ( author, id ) ] model
-
-        RemoveTrack host author id ->
-            removeIds TracksKind host [ ( author, id ) ] model
 
         HideHost host ->
             if List.any (\server -> server.host == host) model.hiddenHosts then
@@ -850,6 +891,8 @@ type alias EntryData =
     , events : Int
     , videos : Int
     , tracks : Int
+    , users : Int
+    , images : Int
     , visible : Bool
     }
 
@@ -873,6 +916,23 @@ unchecked server has to stay a server entry to be checked again), so the bar lis
 -}
 singleHost : Model -> Maybe String
 singleHost model =
+    if countsUsers model then
+        Nothing
+
+    else
+        singleHostOfCounted model
+
+
+{-| Whether what's counted is people (`UsersKind`): then the bar only ever has server entries, which aren't
+expandable -- the users are what is being counted.
+-}
+countsUsers : Model -> Bool
+countsUsers model =
+    List.any (\server -> server.userCount > 0) (model.serverCounts ++ model.hiddenHosts)
+
+
+singleHostOfCounted : Model -> Maybe String
+singleHostOfCounted model =
     case allHosts model of
         [ host ] ->
             if List.any (\server -> server.host == host) model.hiddenHosts then
@@ -899,7 +959,7 @@ serverEntry : Model -> String -> EntryData
 serverEntry model host =
     case List.filter (\server -> server.host == host) model.hiddenHosts |> List.head of
         Just cached ->
-            { key = "s:" ++ host, kind = ServerEntry host, posts = cached.postCount, events = cached.eventCount, videos = cached.videoCount, tracks = cached.trackCount, visible = False }
+            { key = "s:" ++ host, kind = ServerEntry host, posts = cached.postCount, events = cached.eventCount, videos = cached.videoCount, tracks = cached.trackCount, users = cached.userCount, images = cached.imageCount, visible = False }
 
         Nothing ->
             let
@@ -907,7 +967,7 @@ serverEntry model host =
                 server =
                     serverFor host model
             in
-            { key = "s:" ++ host, kind = ServerEntry host, posts = server.postCount, events = server.eventCount, videos = server.videoCount, tracks = server.trackCount, visible = True }
+            { key = "s:" ++ host, kind = ServerEntry host, posts = server.postCount, events = server.eventCount, videos = server.videoCount, tracks = server.trackCount, users = server.userCount, images = server.imageCount, visible = True }
 
 
 authorEntries : Model -> String -> List EntryData
@@ -921,6 +981,8 @@ authorEntries model host =
             , events = counts.eventCount
             , videos = counts.videoCount
             , tracks = counts.trackCount
+            , users = counts.userCount
+            , images = counts.imageCount
             , visible = visible
             }
     in
@@ -958,11 +1020,18 @@ viewOrder model =
             sortEntries (Dict.values model.entries)
 
 
+{-| Everything an entry counts, whatever the kind -- what entries rank by.
+-}
+entryTotal : EntryData -> Int
+entryTotal data =
+    data.posts + data.events + data.videos + data.tracks + data.users + data.images
+
+
 {-| Highest-first, ties by key (so the order is total and stable).
 -}
 sortEntries : List Entry -> List Entry
 sortEntries =
-    List.sortBy (\entry -> ( negate (entry.data.posts + entry.data.events), entry.data.key ))
+    List.sortBy (\entry -> ( negate (entryTotal entry.data), entry.data.key ))
 
 
 {-| Reconciles `entries` with the counts: new ones fade in, gone ones fade out. A leaving entry keeps its
@@ -1210,12 +1279,17 @@ entryView accountsPanelModel model entry =
         body =
             case data.kind of
                 ServerEntry host ->
-                    button
-                        [ classes [ "countabilibar-body", "countabilibar-server-body" ]
-                        , onClick (TogglePanel host)
-                        , title ("Users on " ++ host)
-                        ]
-                        [ serverLabel accountsPanelModel host, countsView data ]
+                    if data.users > 0 then
+                        div [ class "countabilibar-body" ]
+                            [ serverLabel accountsPanelModel host, countsView data ]
+
+                    else
+                        button
+                            [ classes [ "countabilibar-body", "countabilibar-server-body" ]
+                            , onClick (TogglePanel host)
+                            , title ("Users on " ++ host)
+                            ]
+                            [ serverLabel accountsPanelModel host, countsView data ]
 
                 AuthorEntry host author ->
                     div [ class "countabilibar-body" ]
@@ -1424,7 +1498,7 @@ countsView data =
     in
     span [ class "countabilibar-counts" ]
         [ text
-            (case part data.posts "post" ++ part data.events "event" ++ part data.videos "video" ++ part data.tracks "track" of
+            (case part data.posts "post" ++ part data.events "event" ++ part data.videos "video" ++ part data.tracks "track" ++ part data.users "user" ++ part data.images "image" of
                 [] ->
                     "0"
 
@@ -1455,7 +1529,7 @@ panel accountsPanelModel model =
                     ]
                 , div [ class "countabilibar-panel-list" ]
                     (authorEntries model host
-                        |> List.sortBy (\data -> ( negate (data.posts + data.events), data.key ))
+                        |> List.sortBy (\data -> ( negate (entryTotal data), data.key ))
                         |> List.map (panelRow accountsPanelModel (List.any (\server -> server.host == host) model.hiddenHosts))
                     )
                 ]
@@ -1515,12 +1589,12 @@ serverInfoButton server =
 popoverUsers : String -> Model -> List ( String, Bool, Int )
 popoverUsers host model =
     authorEntries model host
-        |> List.sortBy (\data -> ( negate (data.posts + data.events), data.key ))
+        |> List.sortBy (\data -> ( negate (entryTotal data), data.key ))
         |> List.filterMap
             (\data ->
                 case data.kind of
                     AuthorEntry _ author ->
-                        Just ( author.userId, data.visible, data.posts + data.events )
+                        Just ( author.userId, data.visible, entryTotal data )
 
                     ServerEntry _ ->
                         Nothing
