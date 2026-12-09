@@ -17,6 +17,19 @@ final class ServerBrandingTests: XCTestCase {
         XCTAssertTrue(branding.tabs.tabs.isEmpty)
     }
 
+    func testReadsTheEventsCalendarsDefaultView() throws {
+        func span(_ mode: UInt64?) throws -> CalendarSpan? {
+            let settings = mode.map { PB.uint(8, $0) } ?? PB.uint(9, 1)
+            return try ServerBranding.decode(serverConfiguration: PB.bytes(23, settings)).calendarSpan
+        }
+        XCTAssertEqual(try span(1), .month)
+        XCTAssertEqual(try span(3), .day)
+        // WEEK is the proto's zero value, so a server that chose it sends no field at all.
+        XCTAssertEqual(try span(nil), .week)
+        // A server that sent no event settings hasn't said.
+        XCTAssertNil(try ServerBranding.decode(serverConfiguration: []).calendarSpan)
+    }
+
     func testUnsetColorsFallBackToTheServersDefaults() throws {
         let branding = try ServerBranding.decode(serverConfiguration: PB.serverConfiguration())
         XCTAssertNil(branding.primaryColor)

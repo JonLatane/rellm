@@ -5,16 +5,20 @@ import SwiftUI
 struct PostsFeedContent: View {
     @ObservedObject var model: PostsModel
     var showControls = true
+    /// Whether the feed shows its own Countabilibar (Home has one of its own over everything it shows).
+    var showsBar = true
     @Environment(\.appTheme) private var theme
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 12) {
             if showControls {
                 FeedModePicker(mode: model.mode, followingAvailable: model.followingAvailable) { model.setMode($0) }
-                CountabilibarView(
-                    chips: model.chips, hasHidden: model.bar.hasHidden,
-                    toggleSource: { model.toggle(source: $0) }, toggleAuthor: { model.toggle(author: $0) },
-                    showAll: { model.showAll() }, failures: model.failures)
+                if showsBar {
+                    CountabilibarView(
+                        chips: model.chips, hasHidden: model.bar.hasHidden,
+                        toggleSource: { model.toggle(source: $0) }, toggleAuthor: { model.toggle(author: $0) },
+                        showAll: { model.showAll() }, failures: model.failures)
+                }
             }
             ForEach(model.visible) { post in
                 PostCard(post: post)

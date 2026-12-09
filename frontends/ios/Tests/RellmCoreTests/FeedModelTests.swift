@@ -363,3 +363,105 @@ final class FeedPagerIgnoredTests: XCTestCase {
         XCTAssertEqual(pager.sourceToLoadNext(), mastodon)
     }
 }
+
+
+final class TimeGridTests: XCTestCase {
+    private let utc = TimeZone(identifier: "UTC")!
+    private func calendar() -> EventCalendar { EventCalendar(timeZone: utc, firstWeekday: 1, locale: Locale(identifier: "en_US")) }
+    private func date(_ text: String) -> Date {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f.date(from: text)!
+    }
+    private func event(_ id: String, _ start: String, _ end: String) -> FeedEvent {
+        FeedEvent(
+            id: id, eventId: id, occasionId: "o", source: rellmA, author: author("u", "u", rellmA), title: id, content: [],
+            startsAt: date(start), endsAt: date(end), timeZoneId: nil)
+    }
+
+    func testATimedEventIsPlacedByItsHours() {
+        let day = calendar().timeGridDay(date("2026-06-10T00:00:00Z"), events: [event("a", "2026-06-10T09:30:00Z", "2026-06-10T11:00:00Z")])
+        XCTAssertEqual(day.timed.count, 1)
+        XCTAssertEqual(day.timed[0].startMinute, 570)
+        XCTAssertEqual(day.timed[0].endMinute, 660)
+        XCTAssertEqual(day.timed[0].lanes, 1)
+        XCTAssertTrue(day.allDay.isEmpty)
+    }
+
+    func testAWholeDayEventGoesToTheAllDayStrip() {
+        let day = calendar().timeGridDay(date("2026-06-10T00:00:00Z"), events: [event("a", "2026-06-10T00:00:00Z", "2026-06-11T00:00:00Z")])
+        XCTAssertEqual(day.allDay.map(\.id), ["a"])
+        XCTAssertTrue(day.timed.isEmpty)
+    }
+
+    func testAnEventPastMidnightFillsTheRestOfOneColumnAndStartsTheNext() {
+        let overnight = event("n", "2026-06-10T22:00:00Z", "2026-06-11T02:00:00Z")
+        let first = calendar().timeGridDay(date("2026-06-10T00:00:00Z"), events: [overnight])
+        let second = calendar().timeGridDay(date("2026-06-11T00:00:00Z"), events: [overnight])
+        XCTAssertEqual(first.timed.first?.startMinute, 1_320)
+        XCTAssertEqual(first.timed.first?.endMinute, 1_440)
+        XCTAssertEqual(second.timed.first?.startMinute, 0)
+        XCTAssertEqual(second.timed.first?.endMinute, 120)
+        // And not on a day it doesn't touch.
+        XCTAssertTrue(calendar().timeGridDay(date("2026-06-12T00:00:00Z"), events: [overnight]).timed.isEmpty)
+        // One that ends exactly at midnight stays out of the next day.
+        let toMidnight = event("m", "2026-06-10T20:00:00Z", "2026-06-11T00:00:00Z")
+        XCTAssertTrue(calendar().timeGridDay(date("2026-06-11T00:00:00Z"), events: [toMidnight]).timed.isEmpty)
+    }
+
+    func testOverlappingEventsShareLanesAndOthersKeepTheWholeWidth() {
+        let events = [
+            event("a", "2026-06-10T09:00:00Z", "2026-06-10T11:00:00Z"),
+            event("b", "2026-06-10T10:00:00Z", "2026-06-10T12:00:00Z"),
+            event("c", "2026-06-10T10:30:00Z", "2026-06-10T10:45:00Z"),
+            event("d", "2026-06-10T13:00:00Z", "2026-06-10T14:00:00Z"),
+        ]
+        let items = Dictionary(uniqueKeysWithValues: calendar().timeGridDay(date("2026-06-10T00:00:00Z"), events: events).timed.map { ($0.id, $0) })
+        XCTAssertEqual(items["a"]?.lane, 0)
+        XCTAssertEqual(items["b"]?.lane, 1)
+        XCTAssertEqual(items["c"]?.lane, 2)
+        XCTAssertEqual([items["a"], items["b"], items["c"]].compactMap { $0?.lanes }, [3, 3, 3])
+        XCTAssertEqual(items["d"]?.lane, 0)
+        XCTAssertEqual(items["d"]?.lanes, 1)
+    }
+
+    func testAShortOrInstantEventStaysTallEnoughToSeeAndNeverRunsOffTheDay() {
+        let calendar = calendar()
+        let short = calendar.timeGridDay(date("2026-06-10T00:00:00Z"), events: [event("s", "2026-06-10T09:00:00Z", "2026-06-10T09:05:00Z")]).timed[0]
+        XCTAssertEqual(short.endMinute - short.startMinute, EventCalendar.minimumBlockMinutes)
+        let late = calendar.timeGridDay(date("2026-06-10T00:00:00Z"), events: [event("l", "2026-06-10T23:50:00Z", "2026-06-10T23:55:00Z")]).timed[0]
+        XCTAssertEqual(late.endMinute, 1_440)
+        XCTAssertEqual(late.endMinute - late.startMinute, EventCalendar.minimumBlockMinutes)
+        // Touching events don't overlap: back to back stay in one lane.
+        let back = calendar.timeGridDay(
+            date("2026-06-10T00:00:00Z"),
+            events: [event("x", "2026-06-10T09:00:00Z", "2026-06-10T10:00:00Z"), event("y", "2026-06-10T10:00:00Z", "2026-06-10T11:00:00Z")])
+        XCTAssertEqual(back.timed.map(\.lanes), [1, 1])
+    }
+
+    func testThePreviewPagesThroughTheTappedEventAndItsNeighborsInTimeOrder() {
+        let events = (0..<20).map { event("e\($0)", "2026-06-\(String(format: "%02d", $0 + 1))T10:00:00Z", "2026-06-\(String(format: "%02d", $0 + 1))T11:00:00Z") }
+        let window = calendar().previewWindow(of: events.reversed(), around: "e10", radius: 5)
+        XCTAssertEqual(window.map(\.id), (5...15).map { "e\($0)" })
+        // Near an end the window is simply shorter.
+        XCTAssertEqual(calendar().previewWindow(of: events, around: "e1", radius: 5).map(\.id), (0...6).map { "e\($0)" })
+        XCTAssertTrue(calendar().previewWindow(of: events, around: "nope").isEmpty)
+    }
+
+    func testHomesBarMergesTheChipsOfItsPostsAndItsEvents() {
+        func chip(_ source: FeedSource, _ count: Int, hidden: Bool = false, authors: [(String, Int)]) -> Countabilibar.SourceCount {
+            Countabilibar.SourceCount(
+                source: source, count: count, isHidden: hidden,
+                authors: authors.map { Countabilibar.AuthorCount(author: author($0.0, $0.0, source), count: $0.1, isHidden: false) })
+        }
+        let merged = Countabilibar.SourceCount.merged([
+            [chip(rellmA, 3, authors: [("ann", 2), ("bob", 1)])],
+            [chip(rellmA, 2, hidden: true, authors: [("bob", 2)]), chip(rellmB, 1, authors: [("cy", 1)])],
+        ])
+        XCTAssertEqual(merged.map(\.source), [rellmA, rellmB])
+        XCTAssertEqual(merged[0].count, 5)
+        XCTAssertTrue(merged[0].isHidden)
+        XCTAssertEqual(merged[0].authors.map { "\($0.author.id)\($0.count)" }, ["bob3", "ann2"])
+        XCTAssertEqual(Countabilibar.SourceCount.merged([]).count, 0)
+    }
+}

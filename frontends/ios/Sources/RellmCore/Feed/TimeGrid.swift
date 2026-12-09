@@ -1,0 +1,137 @@
+import Foundation
+
+/// One event laid out in a day's column of the week and day views, as FullCalendar's `timeGrid` does: where it starts and ends
+/// (minutes from the top of the day) and which of the side-by-side lanes it takes when it overlaps others.
+struct TimeGridItem: Identifiable, Equatable, Sendable {
+    var event: FeedEvent
+    /// Minutes since the day began on the wall clock, 0...1440. An event that began on an earlier day starts at 0.
+    var startMinute: Double
+    /// Where the block ends. Never less than `EventCalendar.minimumBlockMinutes` after `startMinute` (an instant, or a
+    /// five-minute event, would be too thin to read or touch) and never past the end of the day.
+    var endMinute: Double
+    /// The lane (0-based) among `lanes` overlapping events, left to right.
+    var lane: Int
+    var lanes: Int
+    var id: String { event.id }
+}
+
+/// What one day's column of the week or day view holds: the events that fill whole days (shown in the strip above the hours)
+/// and the timed ones, positioned.
+struct TimeGridDay: Equatable, Sendable {
+    var date: Date
+    var allDay: [FeedEvent]
+    var timed: [TimeGridItem]
+}
+
+extension EventCalendar {
+    /// The shortest a block is drawn (and counted as overlapping for), as FullCalendar's default slot of 30 minutes.
+    static let minimumBlockMinutes = 30.0
+
+    /// Lays `events` out in the column for `day`: those that touch the day, split into all-day and timed, the timed ones
+    /// clipped to the day (an event that runs past midnight fills the rest of this column and the start of the next) and
+    /// divided into side-by-side lanes wherever they overlap.
+    func timeGridDay(_ day: Date, events: [FeedEvent]) -> TimeGridDay {
+        let start = calendar.startOfDay(for: day)
+        let end = calendar.startOfDay(for: calendar.date(byAdding: .day, value: 1, to: start) ?? start.addingTimeInterval(86_400))
+        var allDay: [FeedEvent] = []
+        var items: [TimeGridItem] = []
+        for event in events.sorted(by: { ($0.startsAt, $0.id) < ($1.startsAt, $1.id) }) {
+            let eventEnd = max(event.endsAt, event.startsAt)
+            // Touches the day: an event ending exactly at its start (an instant) counts on the day it is on.
+            let touches = event.startsAt < end && (eventEnd > start || (eventEnd == event.startsAt && event.startsAt >= start))
+            guard touches else { continue }
+            if isAllDay(event) {
+                allDay.append(event)
+                continue
+            }
+            let from = event.startsAt <= start ? 0 : wallMinutes(event.startsAt)
+            let to = eventEnd >= end ? 1_440 : wallMinutes(eventEnd)
+            let shown = min(1_440, max(to, from + Self.minimumBlockMinutes))
+            // Near midnight the minimum would run off the bottom: pull the start up instead.
+            let top = min(from, 1_440 - Self.minimumBlockMinutes)
+            items.append(TimeGridItem(event: event, startMinute: top, endMinute: max(shown, top + Self.minimumBlockMinutes), lane: 0, lanes: 1))
+        }
+        return TimeGridDay(date: start, allDay: allDay, timed: Self.assignLanes(items))
+    }
+
+    /// Minutes since midnight on the wall clock (so a day whose clocks changed still reads 9:00 as 540).
+    private func wallMinutes(_ date: Date) -> Double {
+        let parts = calendar.dateComponents([.hour, .minute, .second], from: date)
+        return Double((parts.hour ?? 0) * 60 + (parts.minute ?? 0)) + Double(parts.second ?? 0) / 60
+    }
+
+    /// Gives every item of a cluster of overlapping events a lane, so none covers another: each takes the first lane that is
+    /// free by its start, and the whole cluster shares as many lanes as it needed.
+    private static func assignLanes(_ input: [TimeGridItem]) -> [TimeGridItem] {
+        let sorted = input.sorted {
+            ($0.startMinute, $1.endMinute - $1.startMinute, $0.id) < ($1.startMinute, $0.endMinute - $0.startMinute, $1.id)
+        }
+        var result: [TimeGridItem] = []
+        var cluster: [Int] = []
+        var laneEnds: [Double] = []
+        var clusterEnd = -Double.infinity
+        func close() {
+            for index in cluster { result[index].lanes = max(1, laneEnds.count) }
+            cluster = []
+            laneEnds = []
+        }
+        for var item in sorted {
+            if item.startMinute >= clusterEnd { close() }
+            let lane = laneEnds.firstIndex { $0 <= item.startMinute } ?? laneEnds.count
+            if lane == laneEnds.count { laneEnds.append(item.endMinute) } else { laneEnds[lane] = item.endMinute }
+            item.lane = lane
+            clusterEnd = cluster.isEmpty ? item.endMinute : max(clusterEnd, item.endMinute)
+            cluster.append(result.count)
+            result.append(item)
+        }
+        close()
+        return result
+    }
+
+    // MARK: The preview's neighbors
+
+    /// What the calendar's preview overlay pages through: `events` in time order, cut to `radius` on either side of the one
+    /// tapped (`id`). Empty if that event isn't among them.
+    func previewWindow(of events: [FeedEvent], around id: String, radius: Int = 5) -> [FeedEvent] {
+        let sorted = events.sorted { ($0.startsAt, $0.endsAt, $0.id) < ($1.startsAt, $1.endsAt, $1.id) }
+        guard let index = sorted.firstIndex(where: { $0.id == id }) else { return [] }
+        return Array(sorted[max(0, index - radius)...min(sorted.count - 1, index + radius)])
+    }
+}
+
+extension Countabilibar.SourceCount {
+    /// One chip per source from several pages' chips (Home's posts feed and events strip share one Countabilibar, as the web
+    /// app's Home does): counts add up, a source or author counts as hidden if any page has it hidden, and the order is
+    /// the bar's own -- most first, ties by name.
+    static func merged(_ lists: [[Countabilibar.SourceCount]]) -> [Countabilibar.SourceCount] {
+        var bySource: [FeedSource: Countabilibar.SourceCount] = [:]
+        var firstSeen: [FeedSource] = []
+        for list in lists {
+            for chip in list {
+                guard var known = bySource[chip.source] else {
+                    bySource[chip.source] = chip
+                    firstSeen.append(chip.source)
+                    continue
+                }
+                known.count += chip.count
+                known.isHidden = known.isHidden || chip.isHidden
+                for author in chip.authors {
+                    if let index = known.authors.firstIndex(where: { $0.id == author.id }) {
+                        known.authors[index].count += author.count
+                        known.authors[index].isHidden = known.authors[index].isHidden || author.isHidden
+                    } else {
+                        known.authors.append(author)
+                    }
+                }
+                known.authors.sort {
+                    $0.count != $1.count ? $0.count > $1.count : $0.author.name.localizedCaseInsensitiveCompare($1.author.name) == .orderedAscending
+                }
+                bySource[chip.source] = known
+            }
+        }
+        return firstSeen.compactMap { bySource[$0] }.sorted {
+            if $0.count != $1.count { return $0.count > $1.count }
+            return $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
+        }
+    }
+}

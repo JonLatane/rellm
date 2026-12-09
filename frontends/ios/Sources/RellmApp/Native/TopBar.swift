@@ -70,13 +70,13 @@ struct NativeTopBar: View {
             Spacer(minLength: 8)
             if sidebar.isAvailable && !sidebar.isExpanded {
                 Button { withAnimation(.smooth) { session.accountsOpen.toggle() } } label: {
-                    AccountsMenuIcon(signedIn: !session.book.isEmpty, symbolSize: 19, avatarSize: 22, singleSize: 30, maxShown: 3)
+                    AccountsMenuIcon(signedIn: session.isLoggedIn, symbolSize: 19, avatarSize: 22, singleSize: 30, maxShown: 3)
                         .foregroundStyle(theme.onBar)
                         .frame(minWidth: TopBarMetrics.buttonSize, minHeight: TopBarMetrics.buttonSize)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(session.book.isEmpty ? "Login" : "Accounts")
+                .accessibilityLabel(session.isLoggedIn ? "Accounts" : "Login")
             }
             if !session.rellmAccounts.isEmpty {
                 MessagesBarButton(inbox: session.inbox, open: session.panel == .messages) { toggle(.messages) }

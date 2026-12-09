@@ -16,6 +16,9 @@ struct HomePage: View {
         let models = holder.models(session: session, config: config)
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                // One Countabilibar for everything Home shows (the events strip and the posts), under the top bar, as the web app's.
+                HomeCountabilibar(posts: models.posts, strip: models.strip, events: models.events, config: config)
+                    .padding(.horizontal, 12)
                 if !config.pinnedPostIds.isEmpty {
                     PinnedPostsSection(ids: config.pinnedPostIds, model: models.pinned, collapsed: $pinnedCollapsed)
                 }
@@ -30,10 +33,10 @@ struct HomePage: View {
                 case .feed, .posts:
                     VStack(alignment: .leading, spacing: 8) {
                         if config.target == .feed { SectionHeader(title: "Posts", maximizes: .posts) }
-                        PostsFeedContent(model: models.posts)
+                        PostsFeedContent(model: models.posts, showsBar: false)
                     }
                 case .events:
-                    EventsContent(model: models.events)
+                    EventsContent(model: models.events, showsBar: false)
                 case .post(let id):
                     SinglePostContent(postId: id).padding(.horizontal, 12)
                 }
@@ -90,6 +93,63 @@ struct HomePage: View {
             created = made
             return made
         }
+    }
+}
+
+/// The Countabilibar at the top of Home: the sources and authors of everything Home shows -- the events strip and the posts feed
+/// (or, when the server makes Home its Events or Posts, just that) -- counted together; unchecking one hides it from all of them.
+struct HomeCountabilibar: View {
+    @ObservedObject var posts: PostsModel
+    @ObservedObject var strip: EventsModel
+    @ObservedObject var events: EventsModel
+    let config: HomeConfig
+
+    private var usesPosts: Bool { config.target == .feed || config.target == .posts }
+    private var usesEvents: Bool { config.target == .events }
+
+    private var usesStrip: Bool { config.showsEventsStrip }
+
+    /// The chips of every page Home shows, merged.
+    private var chips: [Countabilibar.SourceCount] {
+        var lists: [[Countabilibar.SourceCount]] = []
+        if usesPosts { lists.append(posts.chips) }
+        if usesStrip { lists.append(strip.chips) }
+        if usesEvents { lists.append(events.chips) }
+        return Countabilibar.SourceCount.merged(lists)
+    }
+
+    private var hasHidden: Bool {
+        (usesPosts && posts.bar.hasHidden) || (usesStrip && strip.bar.hasHidden) || (usesEvents && events.bar.hasHidden)
+    }
+
+    private var failures: [(source: FeedSource, message: String)] {
+        var all: [(source: FeedSource, message: String)] = usesPosts ? posts.failures : []
+        if usesStrip { all += strip.failedHosts.map { (source: FeedSource(kind: .rellm, host: $0), message: "Couldn't load events") } }
+        return all
+    }
+
+    var body: some View {
+        CountabilibarView(
+            chips: chips, hasHidden: hasHidden,
+            toggleSource: { source in
+                // Hidden anywhere reads as hidden, so one tap shows it everywhere (or hides it everywhere).
+                let hide = !(chips.first { $0.source == source }?.isHidden ?? false)
+                if usesPosts { posts.setHidden(hide, source: source) }
+                if usesStrip { strip.setHidden(hide, source: source) }
+                if usesEvents { events.setHidden(hide, source: source) }
+            },
+            toggleAuthor: { author in
+                let current = chips.first { $0.source == author.source }?.authors.first { $0.author.id == author.id }?.isHidden ?? false
+                if usesPosts { posts.setHidden(!current, author: author) }
+                if usesStrip { strip.setHidden(!current, author: author) }
+                if usesEvents { events.setHidden(!current, author: author) }
+            },
+            showAll: {
+                if usesPosts { posts.showAll() }
+                if usesStrip { Task { await strip.showAllAndReload() } }
+                if usesEvents { Task { await events.showAllAndReload() } }
+            },
+            failures: failures)
     }
 }
 

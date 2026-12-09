@@ -170,6 +170,16 @@ final class PostsModel: ObservableObject {
         startPump(initial: false)
     }
 
+    /// Makes `source` hidden or shown (a no-op if it already is): what a shared bar (Home's) uses, so two pages never end up
+    /// with the opposite state of one chip.
+    func setHidden(_ hidden: Bool, source: FeedSource) {
+        if bar.isHidden(source) != hidden { toggle(source: source) }
+    }
+
+    func setHidden(_ hidden: Bool, author: FeedAuthor) {
+        if bar.isHidden(author) != hidden { toggle(author: author) }
+    }
+
     func toggle(author: FeedAuthor) {
         bar.toggle(author)
         if author.source.kind == .rellm {
@@ -302,6 +312,14 @@ final class EventsModel: ObservableObject {
         Task { await reload() }
     }
 
+    /// The calendar's day view for `date` (what tapping a day's number, or a week's column header, does).
+    func showDay(_ date: Date) {
+        span = .day
+        month = calendar.anchor(for: date, span: .day)
+        selectedDay = nil
+        Task { await reload() }
+    }
+
     func goToToday() {
         month = calendar.anchor(for: Date(), span: span)
         selectedDay = calendar.calendar.startOfDay(for: Date())
@@ -340,6 +358,14 @@ final class EventsModel: ObservableObject {
     func toggle(author: FeedAuthor) {
         bar.toggle(author)
         Task { await reload() }
+    }
+
+    func setHidden(_ hidden: Bool, source: FeedSource) {
+        if bar.isHidden(source) != hidden { toggle(source: source) }
+    }
+
+    func setHidden(_ hidden: Bool, author: FeedAuthor) {
+        if bar.isHidden(author) != hidden { toggle(author: author) }
     }
 
     func recompute() {

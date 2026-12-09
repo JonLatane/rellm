@@ -32,6 +32,8 @@ final class NativeSession: ObservableObject {
     @Published var accountsOpen = false
     /// Which of the popovers that drop from the top bar (Messages, Starred) is open, if one is.
     @Published var panel: TopPanelKind?
+    /// The Events calendar's preview overlay (a tapped event and its neighbors), over the whole app; nil when closed.
+    @Published var eventPreview: EventPreview?
     /// A page for the selected tab to push (what a popover's "maximize" or a tap inside it asks for).
     @Published var pendingRoute: AppRoute?
     /// What the composer sheet is open for, if it is.
@@ -250,6 +252,10 @@ final class NativeSession: ObservableObject {
     }
 
     var mainHost: String { endpoint.host }
+
+    /// Whether any account is signed in *and in use*: what the Accounts button's label follows ("Accounts", else "Login"), as the
+    /// web app's does -- accounts that are all switched off, or whose sessions ended, read as nobody being logged in.
+    var isLoggedIn: Bool { !book.menuAccounts.isEmpty }
 
     /// Someone is signed in to a Rellm server.
     var isSignedIn: Bool { book.rellm.contains { $0.enabled && !$0.needsPassword } }

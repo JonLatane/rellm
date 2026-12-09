@@ -1,0 +1,383 @@
+import SwiftUI
+
+/// The Events calendar, as the web app's FullCalendar one: a month of days with each event a colored chip in its day, a week of
+/// day columns with every event a block placed (and sized) by the hours it covers, or a single day the same way -- never a
+/// list of cards. Events are in their server's primary color. Tapping an event opens the preview overlay (the event's card with
+/// its neighbors to the left and right, `EventPreviewOverlay`); tapping a day's number or a week's column header opens that day.
+struct EventsCalendarView: View {
+    @ObservedObject var model: EventsModel
+    var strip = false
+    @EnvironmentObject private var session: NativeSession
+
+    var body: some View {
+        Content(model: model, strip: strip, brandings: session.serverBrandings)
+    }
+
+    private struct Content: View {
+        @ObservedObject var model: EventsModel
+        let strip: Bool
+        @ObservedObject var brandings: ServerBrandingStore
+        @EnvironmentObject private var session: NativeSession
+        @EnvironmentObject private var app: AppModel
+        @Environment(\.appTheme) private var theme
+        @Environment(\.colorScheme) private var scheme
+
+        var body: some View {
+            let palette = makePalette()
+            VStack(spacing: 8) {
+                toolbar
+                switch model.span {
+                case .month: MonthGrid(model: model, strip: strip, palette: palette, open: open)
+                case .week: TimeGridSection(model: model, strip: strip, days: model.spanDays, palette: palette, open: open, showDay: { model.showDay($0) })
+                case .day: TimeGridSection(model: model, strip: strip, days: model.spanDays, palette: palette, open: open, showDay: nil)
+                }
+                if model.isLoading { ProgressView() }
+                if !model.failedHosts.isEmpty {
+                    Label("Couldn't load events from \(model.failedHosts.joined(separator: ", "))", systemImage: "exclamationmark.circle")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .animation(.smooth(duration: 0.3), value: model.span)
+        }
+
+        // MARK: Toolbar
+
+        private var toolbar: some View {
+            VStack(spacing: 6) {
+                HStack {
+                    Button { model.shift(by: -1) } label: { Image(systemName: "chevron.left").frame(width: 36, height: 32) }
+                        .accessibilityLabel("Previous \(spanName)")
+                    Spacer()
+                    Text(title).font(.headline).lineLimit(1).minimumScaleFactor(0.7)
+                    Spacer()
+                    Button { model.shift(by: 1) } label: { Image(systemName: "chevron.right").frame(width: 36, height: 32) }
+                        .accessibilityLabel("Next \(spanName)")
+                }
+                HStack(spacing: 10) {
+                    Button("Today") { model.goToToday() }.font(.subheadline).buttonStyle(.bordered).controlSize(.small)
+                    Picker(
+                        "View",
+                        selection: Binding(get: { model.span }, set: { model.setSpan($0) })
+                    ) {
+                        Text("Month").tag(CalendarSpan.month)
+                        Text("Week").tag(CalendarSpan.week)
+                        Text("Day").tag(CalendarSpan.day)
+                    }
+                    .pickerStyle(.segmented)
+                }
+            }
+        }
+
+        private var spanName: String {
+            switch model.span {
+            case .month: return "month"
+            case .week: return "week"
+            case .day: return "day"
+            }
+        }
+
+        private var title: String {
+            let cal = model.calendar
+            func style() -> Date.FormatStyle {
+                Date.FormatStyle(date: .omitted, time: .omitted, locale: cal.calendar.locale ?? .current, calendar: cal.calendar, timeZone: cal.calendar.timeZone)
+            }
+            switch model.span {
+            case .month: return model.month.formatted(style().month(.wide).year())
+            case .week:
+                let end = cal.calendar.date(byAdding: .day, value: 6, to: model.month) ?? model.month
+                return "\(model.month.formatted(style().month(.abbreviated).day())) – \(end.formatted(style().month(.abbreviated).day().year()))"
+            case .day: return model.month.formatted(style().weekday(.wide).month(.wide).day().year())
+            }
+        }
+
+        // MARK: Colors and taps
+
+        /// Each event is drawn in its server's colors (primary, with its contrasting text), as the web app's `border-color-primary` chips.
+        private func makePalette() -> EventPalette {
+            var colors: [FeedSource: (fill: Color, text: Color)] = [:]
+            for source in Set(model.events.map(\.source)) {
+                if source.kind == .rellm {
+                    let branding = source.host == session.mainHost ? app.branding : (brandings.branding(for: source.host) ?? .fallback)
+                    let look = AppTheme(branding: branding, dark: scheme == .dark)
+                    colors[source] = (look.bar, look.onBar)
+                } else {
+                    colors[source] = (Color.gray, Color.white)
+                }
+            }
+            return EventPalette(colors: colors, fallback: (theme.bar, theme.onBar))
+        }
+
+        private func open(_ event: FeedEvent) {
+            let window = model.calendar.previewWindow(of: model.events, around: event.id)
+            guard !window.isEmpty else { return }
+            withAnimation(.smooth) {
+                session.eventPreview = EventPreview(events: window, selectedId: event.id, calendar: model.calendar)
+            }
+        }
+    }
+}
+
+struct EventPalette {
+    let colors: [FeedSource: (fill: Color, text: Color)]
+    let fallback: (fill: Color, text: Color)
+    func callAsFunction(_ source: FeedSource) -> (fill: Color, text: Color) { colors[source] ?? fallback }
+}
+
+// MARK: - Month
+
+/// The month: a header of weekday names over weeks of day cells, each cell its day's number (tap: that day) and as many of its
+/// events as fit, as chips, then "+N" (tap: that day).
+private struct MonthGrid: View {
+    @ObservedObject var model: EventsModel
+    let strip: Bool
+    let palette: EventPalette
+    let open: (FeedEvent) -> Void
+    @Environment(\.appTheme) private var theme
+
+    private var chipLimit: Int { strip ? 2 : 3 }
+    private var cellHeight: CGFloat { strip ? 74 : 96 }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                ForEach(Array(model.calendar.weekdaySymbols(short: false).enumerated()), id: \.offset) { _, symbol in
+                    Text(String(symbol.prefix(3))).font(.caption.weight(.semibold)).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+                }
+            }
+            .padding(.bottom, 4)
+            ForEach(Array(model.weeks.enumerated()), id: \.offset) { _, week in
+                HStack(spacing: 0) {
+                    ForEach(week) { day in cell(day) }
+                }
+            }
+        }
+    }
+
+    private func cell(_ day: CalendarDay) -> some View {
+        VStack(spacing: 2) {
+            Button { model.showDay(day.date) } label: {
+                Text("\(model.calendar.calendar.component(.day, from: day.date))")
+                    .font(.caption.weight(day.isToday ? .bold : .regular))
+                    .foregroundStyle(day.isToday ? theme.onBar : (day.inMonth ? Color.primary : Color.secondary.opacity(0.6)))
+                    .frame(minWidth: 22, minHeight: 22)
+                    .background { if day.isToday { Circle().fill(theme.accent) } }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(day.date, format: .dateTime.weekday(.wide).month().day()))
+            .accessibilityHint("Shows this day")
+            ForEach(day.events.prefix(chipLimit)) { event in chip(event) }
+            if day.events.count > chipLimit {
+                Button { model.showDay(day.date) } label: {
+                    Text("+\(day.events.count - chipLimit) more").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 1)
+        .frame(maxWidth: .infinity, minHeight: cellHeight, maxHeight: cellHeight, alignment: .top)
+        .background(day.isToday ? theme.accent.opacity(0.08) : Color.clear)
+        .overlay(Rectangle().strokeBorder(Color.secondary.opacity(0.25), lineWidth: 0.5))
+        .opacity(day.inMonth ? 1 : 0.65)
+    }
+
+    private func chip(_ event: FeedEvent) -> some View {
+        let colors = palette(event.source)
+        return Button { open(event) } label: {
+            Text(event.title)
+                .font(.system(size: 9.5, weight: .semibold))
+                .lineLimit(1)
+                .padding(.horizontal, 3)
+                .padding(.vertical, 1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(colors.fill, in: RoundedRectangle(cornerRadius: 3, style: .continuous))
+                .foregroundStyle(colors.text)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(event.title)
+        .accessibilityHint("Opens the event")
+    }
+}
+
+// MARK: - Week and day
+
+/// The hours of one or seven days, as FullCalendar's `timeGrid`: a column per day under a header (the weekday and date; in the
+/// week, tap: that day), a strip above the hours for all-day events, then the day's 24 hours -- scrolled to the first event --
+/// with each timed event a block as tall as it lasts, overlapping events side by side, and a line for now in today's column.
+private struct TimeGridSection: View {
+    @ObservedObject var model: EventsModel
+    let strip: Bool
+    let days: [CalendarDay]
+    let palette: EventPalette
+    let open: (FeedEvent) -> Void
+    let showDay: ((Date) -> Void)?
+    @Environment(\.appTheme) private var theme
+
+    private let gutter: CGFloat = 40
+    private let hourHeight: CGFloat = 48
+    private var viewportHeight: CGFloat { strip ? 300 : 460 }
+
+    var body: some View {
+        let grids = days.map { model.calendar.timeGridDay($0.date, events: $0.events) }
+        let now = Date()
+        VStack(spacing: 0) {
+            header(grids, now: now)
+            if grids.contains(where: { !$0.allDay.isEmpty }) { allDayStrip(grids) }
+            hours(grids, now: now)
+        }
+        .overlay(Rectangle().strokeBorder(Color.secondary.opacity(0.25), lineWidth: 0.5))
+    }
+
+    // MARK: Header and all-day
+
+    private func header(_ grids: [TimeGridDay], now: Date) -> some View {
+        HStack(spacing: 0) {
+            Color.clear.frame(width: gutter)
+            ForEach(grids, id: \.date) { grid in
+                let today = model.calendar.calendar.isDate(grid.date, inSameDayAs: now)
+                Button { showDay?(grid.date) } label: {
+                    VStack(spacing: 1) {
+                        Text(grid.date, format: .dateTime.weekday(.abbreviated)).font(.caption2).foregroundStyle(.secondary)
+                        Text(grid.date, format: .dateTime.day())
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(today ? theme.onBar : Color.primary)
+                            .frame(minWidth: 26, minHeight: 26)
+                            .background { if today { Circle().fill(theme.accent) } }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 4)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(showDay == nil)
+                .accessibilityLabel(Text(grid.date, format: .dateTime.weekday(.wide).month().day()))
+                .accessibilityHint(showDay == nil ? "" : "Shows this day")
+            }
+        }
+        .background(Color(.secondarySystemBackground).opacity(0.6))
+    }
+
+    private func allDayStrip(_ grids: [TimeGridDay]) -> some View {
+        HStack(alignment: .top, spacing: 0) {
+            Text("all-day").font(.system(size: 9)).foregroundStyle(.secondary).frame(width: gutter).padding(.top, 3)
+            ForEach(grids, id: \.date) { grid in
+                VStack(spacing: 2) {
+                    ForEach(grid.allDay) { event in
+                        let colors = palette(event.source)
+                        Button { open(event) } label: {
+                            Text(event.title)
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .lineLimit(1)
+                                .padding(.horizontal, 3).padding(.vertical, 1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(colors.fill, in: RoundedRectangle(cornerRadius: 3, style: .continuous))
+                                .foregroundStyle(colors.text)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 1)
+            }
+        }
+        .padding(.vertical, 2)
+        .overlay(alignment: .top) { Rectangle().fill(Color.secondary.opacity(0.25)).frame(height: 0.5) }
+    }
+
+    // MARK: Hours
+
+    private func hours(_ grids: [TimeGridDay], now: Date) -> some View {
+        let first = grids.flatMap(\.timed).map(\.startMinute).min()
+        let todayVisible = grids.contains { model.calendar.calendar.isDate($0.date, inSameDayAs: now) }
+        let startHour: Int = {
+            if let first { return max(0, Int(first / 60) - 1) }
+            if todayVisible { return max(0, model.calendar.calendar.component(.hour, from: now) - 1) }
+            return 8
+        }()
+        return ScrollViewReader { reader in
+            ScrollView(.vertical, showsIndicators: true) {
+                ZStack(alignment: .topLeading) {
+                    VStack(spacing: 0) {
+                        ForEach(0..<24, id: \.self) { hour in
+                            HStack(alignment: .top, spacing: 0) {
+                                Text(label(forHour: hour))
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: gutter - 4, alignment: .trailing)
+                                    .padding(.trailing, 4)
+                                    .offset(y: -5)
+                                Rectangle().fill(Color.secondary.opacity(0.25)).frame(height: 0.5)
+                            }
+                            .frame(height: hourHeight, alignment: .top)
+                            .id(hour)
+                        }
+                    }
+                    HStack(spacing: 0) {
+                        Color.clear.frame(width: gutter)
+                        ForEach(grids, id: \.date) { grid in column(grid, now: now) }
+                    }
+                }
+                .frame(height: hourHeight * 24)
+            }
+            .frame(height: viewportHeight)
+            .onAppear { reader.scrollTo(startHour, anchor: .top) }
+            .onChange(of: days.map(\.date)) { _, _ in reader.scrollTo(startHour, anchor: .top) }
+        }
+    }
+
+    private func column(_ grid: TimeGridDay, now: Date) -> some View {
+        let today = model.calendar.calendar.isDate(grid.date, inSameDayAs: now)
+        return GeometryReader { geo in
+            ZStack(alignment: .topLeading) {
+                ForEach(grid.timed) { item in
+                    let lane = geo.size.width / CGFloat(item.lanes)
+                    let height = max(16, CGFloat((item.endMinute - item.startMinute) / 60) * hourHeight - 1)
+                    block(item, height: height)
+                        .frame(width: max(8, lane - 2), height: height)
+                        .offset(x: CGFloat(item.lane) * lane + 1, y: CGFloat(item.startMinute / 60) * hourHeight)
+                }
+                if today {
+                    let minutes = Self.minutes(of: now, in: model.calendar.calendar)
+                    Rectangle().fill(Color.red).frame(height: 1.5).offset(y: CGFloat(minutes / 60) * hourHeight)
+                        .accessibilityHidden(true)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: hourHeight * 24)
+        .overlay(alignment: .leading) { Rectangle().fill(Color.secondary.opacity(0.25)).frame(width: 0.5) }
+    }
+
+    private func block(_ item: TimeGridItem, height: CGFloat) -> some View {
+        let colors = palette(item.event.source)
+        return Button { open(item.event) } label: {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(item.event.title).font(.system(size: 10, weight: .bold)).lineLimit(height > 36 ? 2 : 1)
+                if height >= 34 {
+                    Text(model.calendar.timeRange(item.event)).font(.system(size: 9)).lineLimit(1).opacity(0.9)
+                }
+            }
+            .padding(.horizontal, 3).padding(.vertical, 1)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(colors.fill, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(Color.white.opacity(0.35), lineWidth: 0.5))
+            .foregroundStyle(colors.text)
+            .contentShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(item.event.title), \(model.calendar.timeRange(item.event))")
+        .accessibilityHint("Opens the event")
+    }
+
+    private func label(forHour hour: Int) -> String {
+        guard hour > 0 else { return "" }
+        let cal = model.calendar.calendar
+        let date = cal.date(bySettingHour: hour, minute: 0, second: 0, of: Date()) ?? Date()
+        return date.formatted(Date.FormatStyle(date: .omitted, time: .omitted, locale: cal.locale ?? .current, calendar: cal, timeZone: cal.timeZone).hour())
+    }
+
+    private static func minutes(of date: Date, in calendar: Calendar) -> Double {
+        let parts = calendar.dateComponents([.hour, .minute], from: date)
+        return Double((parts.hour ?? 0) * 60 + (parts.minute ?? 0))
+    }
+}

@@ -97,6 +97,7 @@ private struct MainTabs: View {
             visited.insert(new)
             session.accountsOpen = false
             session.panel = nil
+            session.eventPreview = nil
         }
         // The Accounts card and the Messages/Starred popovers never share the screen.
         .onChange(of: session.accountsOpen) { _, open in
@@ -136,7 +137,7 @@ private struct MainTabs: View {
                 if sidebarShown {
                     NativeSidebar(
                         items: model.tabItems, selection: $selection, palette: palette, dark: dark,
-                        accountsOpen: session.accountsOpen, signedIn: !session.book.isEmpty,
+                        accountsOpen: session.accountsOpen, signedIn: session.isLoggedIn,
                         toggleAccounts: { withAnimation(.smooth) { session.accountsOpen.toggle() } },
                         collapse: { withAnimation(.smooth) { sidebar.isExpanded = false } }
                     )
@@ -220,17 +221,45 @@ private struct MainTabs: View {
                     if !wide {
                         NativeNavigationBar(
                             items: model.tabItems, selection: $selection, palette: palette, dark: dark,
-                            accountsOpen: session.accountsOpen, signedIn: !session.book.isEmpty,
+                            accountsOpen: session.accountsOpen, signedIn: session.isLoggedIn,
                             toggleAccounts: { withAnimation(.smooth) { session.accountsOpen.toggle() } }
                         )
                         .padding(.bottom, NavBarMetrics.bottomPadding(safeBottom: safeBottom))
                     }
                 }
                 .frame(width: pageSize.width, height: pageSize.height)
+                .overlay { eventPreviewOverlay }
             }
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
             .animation(reduceMotion ? nil : .smooth, value: sidebarShown)
             .onChange(of: wide, initial: true) { _, isWide in sidebar.isAvailable = isWide }
+        }
+    }
+
+    /// The Events calendar's preview of a tapped event, with its neighbors to either side, over everything (the tab bar too).
+    @ViewBuilder
+    private var eventPreviewOverlay: some View {
+        if let preview = session.eventPreview {
+            EventPreviewOverlay(preview: preview, close: { withAnimation(.smooth) { session.eventPreview = nil } })
+                .environment(
+                    \.openRoute,
+                    { route in
+                        session.pendingRoute = route
+                        withAnimation(.smooth) { session.eventPreview = nil }
+                    }
+                )
+                .environment(
+                    \.openURL,
+                    OpenURLAction { url in
+                        if let route = session.route(for: url) {
+                            session.pendingRoute = route
+                            withAnimation(.smooth) { session.eventPreview = nil }
+                            return .handled
+                        }
+                        return .systemAction
+                    }
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.96)))
         }
     }
 
@@ -249,7 +278,7 @@ private struct MainTabs: View {
                 }
                 .frame(width: size.width, height: size.height)
                 .offset(x: CGFloat(index - selected) * size.width)
-                .allowsHitTesting(index == selected && !session.accountsOpen && session.panel == nil)
+                .allowsHitTesting(index == selected && !session.accountsOpen && session.panel == nil && session.eventPreview == nil)
                 .accessibilityHidden(index != selected)
             }
         }
