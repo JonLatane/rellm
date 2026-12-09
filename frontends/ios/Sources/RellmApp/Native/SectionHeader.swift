@@ -67,10 +67,11 @@ struct SectionHeader<Trailing: View>: View {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
                         .font(.subheadline.weight(.semibold))
                         .frame(width: 34, height: 34)
-                        .background(theme.wash, in: Circle())
+                        // The server's primary color with its own contrasting text color (`primaryTextColor`) for the glyph.
+                        .background(theme.bar, in: Circle())
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(theme.accent)
+                .foregroundStyle(theme.onBar)
                 .accessibilityLabel("Open \(page.defaultTitle)")
             }
         }

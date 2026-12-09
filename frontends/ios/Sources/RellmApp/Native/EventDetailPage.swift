@@ -256,6 +256,7 @@ private struct EventDetailContent: View {
             }
             .padding(12)
         }
+        .reportsScroll()
         .refreshable { await model.load(force: true) }
         .sheet(item: $editingPost) { edited in
             EditPostSheet(post: edited, title: "Edit Event", error: model.actionError) { await model.savePost($0) }

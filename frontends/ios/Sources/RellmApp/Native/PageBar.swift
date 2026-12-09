@@ -91,6 +91,7 @@ private struct PageBarModifier: ViewModifier {
     @Environment(\.panelActions) private var panel
     @State private var title: String?
     @State private var actions: AnyView?
+    @State private var scrolled = false
 
     @ViewBuilder
     func body(content: Content) -> some View {
@@ -102,7 +103,8 @@ private struct PageBarModifier: ViewModifier {
                 .onPreferenceChange(PageBarActionsKey.self) { actions = $0?.view }
                 .toolbar(.hidden, for: .navigationBar)
                 .swipeBackEnabled()
-                .safeAreaInset(edge: .top, spacing: 0) { PushedTopBar(title: title ?? "", actions: actions) }
+                .environment(\.reportScrolled, { scrolled = $0 })
+                .safeAreaInset(edge: .top, spacing: 0) { PushedTopBar(title: title ?? "", actions: actions, scrolled: scrolled) }
         }
     }
 }
@@ -112,8 +114,10 @@ private struct PageBarModifier: ViewModifier {
 struct PushedTopBar: View {
     let title: String
     let actions: AnyView?
+    var scrolled = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appTheme) private var theme
+    @Environment(\.statusInset) private var statusInset
 
     var body: some View {
         HStack(spacing: 2) {
@@ -121,7 +125,7 @@ struct PushedTopBar: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Back")
             Text(title)
-                .font(.title3.weight(.bold))
+                .font(.title3.weight(.medium))
                 .foregroundStyle(theme.onBar)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
@@ -133,12 +137,9 @@ struct PushedTopBar: View {
         }
         .padding(.horizontal, 10)
         .frame(height: TopBarMetrics.height)
-        .background(
-            GeometryReader { row in
-                Color.clear.preference(key: TopBarBottomKey.self, value: row.frame(in: .named(TopBarMetrics.space)).maxY)
-            })
+        .padding(.top, statusInset)
         .padding(.bottom, TopBarMetrics.fade)
-        .background(TopBarBackdrop())
+        .background(TopBarBackdrop(scrolled: scrolled))
         .tint(theme.onBar)
     }
 }

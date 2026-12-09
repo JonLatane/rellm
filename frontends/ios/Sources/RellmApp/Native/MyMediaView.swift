@@ -199,6 +199,7 @@ struct MyMediaView: View {
             }
             .padding(.top, 4)
         }
+        .reportsScroll()
         .contentMargins(.bottom, barInset, for: .scrollContent)
         .contentMargins(.bottom, barInset, for: .scrollIndicators)
         .refreshable {

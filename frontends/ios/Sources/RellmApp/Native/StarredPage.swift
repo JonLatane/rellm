@@ -79,6 +79,7 @@ struct StarredPage: View {
             }
             .padding(12)
         }
+        .reportsScroll()
         .contentMargins(.bottom, barInset, for: .scrollContent)
         .contentMargins(.bottom, barInset, for: .scrollIndicators)
         .barTitle("Starred")

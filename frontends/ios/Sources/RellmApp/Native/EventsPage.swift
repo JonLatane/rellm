@@ -236,6 +236,7 @@ struct EventsPage: View {
         ScrollView {
             EventsContent(model: model).padding(.top, 8)
         }
+        .reportsScroll()
         .contentMargins(.bottom, barInset, for: .scrollContent)
         .contentMargins(.bottom, barInset, for: .scrollIndicators)
         .refreshable { await model.reload() }

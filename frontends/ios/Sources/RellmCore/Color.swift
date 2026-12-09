@@ -69,8 +69,8 @@ struct BrandPalette: Equatable, Sendable {
     /// Backdrop of the splash screen and of the strip under the status bar -- the server's primary color, which is
     /// what its web app's navbar is painted with.
     var primary: RGBColor
-    /// Text/icons drawn over `primary` (the splash screen's name and spinner): always black or white, whichever
-    /// contrasts better with `primary` -- never the server's navigation color, which can be any hue.
+    /// Text/icons drawn over `primary` (the splash screen's name and spinner): always black or white, as `ColorMeta`
+    /// (the web app's rule) picks for `primary` -- never the server's navigation color, which can be any hue.
     var onPrimary: RGBColor
     /// The selected-tab tint of the native tab bar, which sits on a translucent glass material over the page
     /// (white in light mode, near-black in dark mode), not over `primary`: the server color that is readable
@@ -84,7 +84,10 @@ struct BrandPalette: Equatable, Sendable {
         let primary = branding.primary
         let navigation = branding.navigation
         self.primary = primary
-        self.onPrimary = primary.readableForeground
+        // The server's own rule (ColorMeta, as the web app's navbar text): a light color (luma > 0.5) takes black, else white.
+        // Unless that leaves it hard to read (a vivid green takes white at under 3:1): then whichever of black/white reads better.
+        let preferred: RGBColor = ColorMeta(hex: primary.hex).textColor == "#000000" ? .black : .white
+        self.onPrimary = primary.contrast(with: preferred) >= Self.minimumContrast ? preferred : primary.readableForeground
 
         let surface: RGBColor = dark ? .darkBackground : .white
         let candidates = [primary, navigation]

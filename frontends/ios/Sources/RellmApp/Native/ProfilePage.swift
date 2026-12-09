@@ -122,6 +122,7 @@ struct ProfileLoaded: View {
             }
             .padding(.top, 8)
         }
+        .reportsScroll()
         .refreshable {
             if section == .posts { await models.posts.refresh() } else { await models.events.reload() }
         }
