@@ -388,6 +388,17 @@ struct MessageThreadPage: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
                         if model.loading && model.messages.isEmpty { ProgressView().frame(maxWidth: .infinity) }
+                        // The history is read in pages and may be longer than the first ones: say so and offer the rest.
+                        if model.hasOlder {
+                            Button {
+                                Task { await model.loadOlder() }
+                            } label: {
+                                if model.loadingOlder { ProgressView() } else { Text("Load older messages") }
+                            }
+                            .buttonStyle(.bordered)
+                            .disabled(model.loadingOlder)
+                            .frame(maxWidth: .infinity)
+                        }
                         ForEach(model.messages) { message in
                             MessageBubble(message: message, mine: message.sender?.id == account.userId).id(message.id)
                         }
@@ -395,8 +406,9 @@ struct MessageThreadPage: View {
                     .padding(12)
                 }
                 .reportsScroll()
-                .onChange(of: model.messages.count) { _, _ in
-                    if let last = model.messages.last { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } }
+                // Follows the newest message -- not the count, which older messages loaded above would change too.
+                .onChange(of: model.messages.last?.id) { _, lastId in
+                    if let lastId { withAnimation { proxy.scrollTo(lastId, anchor: .bottom) } }
                 }
             }
             // The reply box sits above the bottom bar and the mini player (the page runs under them), and above the keyboard.
@@ -452,6 +464,10 @@ struct MessageThreadPage: View {
     final class ThreadModel: ObservableObject {
         @Published private(set) var messages: [MessageItem]
         @Published private(set) var loading = false
+        @Published private(set) var loadingOlder = false
+        /// Where the conversation's older messages continue (nil: what is shown reaches its start, or the history isn't loaded yet).
+        @Published private(set) var older: RellmDataSource.MessageHistoryCursor?
+        var hasOlder: Bool { older != nil }
         private let session: NativeSession
         private let account: RellmAccount
         private let groupId: String
@@ -470,7 +486,24 @@ struct MessageThreadPage: View {
             guard let data = session.dataSource(host: account.host, account: account.id) else { return }
             loading = true
             defer { loading = false }
-            if let loaded = try? await data.messages(groupId: groupId), !loaded.isEmpty { messages = loaded }
+            if let loaded = try? await data.messageHistory(groupId: groupId), !loaded.messages.isEmpty {
+                messages = loaded.messages
+                older = loaded.older
+            }
+            await markRead()
+        }
+
+        /// The next stretch of older messages, put above what is shown.
+        func loadOlder() async {
+            guard let cursor = older, !loadingOlder,
+                let data = session.dataSource(host: account.host, account: account.id)
+            else { return }
+            loadingOlder = true
+            defer { loadingOlder = false }
+            guard let loaded = try? await data.messageHistory(groupId: groupId, from: cursor) else { return }
+            let known = Set(messages.map(\.id))
+            messages = (messages + loaded.messages.filter { !known.contains($0.id) }).sorted { $0.createdAt < $1.createdAt }
+            older = loaded.older
             await markRead()
         }
 

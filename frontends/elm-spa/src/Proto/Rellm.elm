@@ -989,7 +989,7 @@ type alias PushSubscription =
 {-| The field numbers for the fields of `GetMessagesResponse`. This is mostly useful for internals, like documentation generation.
 
 -}
-fieldNumbersGetMessagesResponse : { messages : Int, hasNextPage : Int }
+fieldNumbersGetMessagesResponse : { messages : Int, hasNextPage : Int, nextPageCursor : Int }
 fieldNumbersGetMessagesResponse =
     Proto.Rellm.Internals_.fieldNumbersProto__Rellm__GetMessagesResponse
 
@@ -1039,7 +1039,14 @@ type alias GetMessagesResponse =
 
 -}
 fieldNumbersGetMessagesRequest :
-    { listingType : Int, messageId : Int, messageGroupId : Int, searchText : Int, sentBefore : Int, fromEmail : Int }
+    { listingType : Int
+    , messageId : Int
+    , messageGroupId : Int
+    , searchText : Int
+    , sentBefore : Int
+    , pageCursor : Int
+    , fromEmail : Int
+    }
 fieldNumbersGetMessagesRequest =
     Proto.Rellm.Internals_.fieldNumbersProto__Rellm__GetMessagesRequest
 

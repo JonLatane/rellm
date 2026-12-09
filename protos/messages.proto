@@ -131,6 +131,11 @@ message GetMessagesRequest {
   // Request to only return posts that were published or created before the given timestamp.
   optional google.protobuf.Timestamp sent_before = 8;
 
+  // Continues a listing where a previous response's `next_page_cursor` left off. Opaque: pass it back unchanged with the
+  // rest of the request the same. Takes precedence over `sent_before`, which can only restart at a whole second and so
+  // can't step through more than a page of messages that share one.
+  optional string page_cursor = 10;
+
   // Returns messages (assuming the user has access to each) whose email "from" header exactly
   // matches the given value - i.e. `Message.from` as returned by a previous response. Meant for
   // expanding the "sender" grouping a client falls back to when `Message.messaging_group` isn't
@@ -147,10 +152,14 @@ message GetMessagesResponse {
   // May be shortened to a server-defined limit, dependent on service version,
   // configuration, load, etc.
   repeated Message messages = 1;
-  // Whether older messages than these remain: request the same listing again with `sent_before` set to the oldest
-  // returned message's `created_at`. Always `false` for a single `message_id`. Unset by a server that predates it (then a
-  // full page of 200 is the only sign).
+  // Whether older messages than these remain: request the same listing again with `page_cursor` set to
+  // `next_page_cursor` (or, from a server that sends none, `sent_before` set to the oldest returned message's
+  // `created_at`). Always `false` for a single `message_id`. Unset by a server that predates it (then a full page of
+  // 200 is the only sign).
   optional bool has_next_page = 2;
+  // Set when `has_next_page` is true: the `page_cursor` that requests the next (older) page exactly. A client that
+  // doesn't get one (a server that predates it) falls back to `sent_before` with the oldest `created_at`.
+  optional string next_page_cursor = 3;
 }
 
 

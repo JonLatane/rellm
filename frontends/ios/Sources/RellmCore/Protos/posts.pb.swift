@@ -355,7 +355,7 @@ nonisolated struct Rellm_GetPostsResponse: Sendable {
   /// The posts returned by the request.
   var posts: [Rellm_Post] = []
 
-  /// Whether another page of posts follows: requesting the same listing with `page + 1` returns more. Always `false` for a
+  /// Whether another page of posts follows: requesting the same listing with the next `page` number returns more. Always `false` for a
   /// single `post_id` and for a post's replies (`reply_depth`), which are not paged. Unset by a server that predates it
   /// (then a page of exactly 200 posts is the only sign there may be more).
   var hasNextPage_p: Bool {
@@ -748,7 +748,7 @@ nonisolated struct Rellm_GetTagsResponse: Sendable {
 
   var tags: [Rellm_Tag] = []
 
-  /// Whether another page follows (`page + 1`). Unset by a server that predates it (then a full page of 50 is the only sign).
+  /// Whether another page follows (the next `page` number). Unset by a server that predates it (then a full page of 50 is the only sign).
   var hasNextPage_p: Bool {
     get {_hasNextPage_p ?? false}
     set {_hasNextPage_p = newValue}

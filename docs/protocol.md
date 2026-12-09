@@ -2679,6 +2679,7 @@ Text search requests return messages in order of relevance to the search text.
 | message_group_id | [string](#string) | optional | Returns messages that are part of the given messaging group (assuming the user has access to it). |
 | search_text | [string](#string) | optional | Full-text search query, matched against the sender&#39;s username/real name and the message&#39;s subject and body. Required (and only used) when `listing_type` is `TEXT_SEARCH`. |
 | sent_before | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | Request to only return posts that were published or created before the given timestamp. |
+| page_cursor | [string](#string) | optional | Continues a listing where a previous response&#39;s `next_page_cursor` left off. Opaque: pass it back unchanged with the rest of the request the same. Takes precedence over `sent_before`, which can only restart at a whole second and so can&#39;t step through more than a page of messages that share one. |
 | from_email | [string](#string) | optional | Returns messages (assuming the user has access to each) whose email &#34;from&#34; header exactly matches the given value - i.e. `Message.from` as returned by a previous response. Meant for expanding the &#34;sender&#34; grouping a client falls back to when `Message.messaging_group` isn&#39;t set (see that field&#39;s own doc comment): unlike `message_group_id`, there&#39;s no server-side group backing this, so it&#39;s just a straight filter, not an access-controlled entity lookup. Since `from` is unauthenticated/spoofable (see this file&#39;s own top-level doc comment), so is this filter - it matches whatever string the sender&#39;s email client sent, nothing more. |
 
 
@@ -2695,7 +2696,8 @@ Response to a [`GetMessagesRequest`](#rellm-GetMessagesRequest), containing the 
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
 | messages | [Message](#rellm-Message) | repeated | The messages that match the request. May be empty if no messages match. May be shortened to a server-defined limit, dependent on service version, configuration, load, etc. |
-| has_next_page | [bool](#bool) | optional | Whether older messages than these remain: request the same listing again with `sent_before` set to the oldest returned message&#39;s `created_at`. Always `false` for a single `message_id`. Unset by a server that predates it (then a full page of 200 is the only sign). |
+| has_next_page | [bool](#bool) | optional | Whether older messages than these remain: request the same listing again with `page_cursor` set to `next_page_cursor` (or, from a server that sends none, `sent_before` set to the oldest returned message&#39;s `created_at`). Always `false` for a single `message_id`. Unset by a server that predates it (then a full page of 200 is the only sign). |
+| next_page_cursor | [string](#string) | optional | Set when `has_next_page` is true: the `page_cursor` that requests the next (older) page exactly. A client that doesn&#39;t get one (a server that predates it) falls back to `sent_before` with the oldest `created_at`. |
 
 
 

@@ -5499,6 +5499,12 @@ directory</a> is (<code>{name}</code> denotes a
           <td>Request to only return posts that were published or created before the given timestamp.</td>
         </tr>
         <tr>
+          <td>page_cursor</td>
+          <td><a href="#string">string</a></td>
+          <td>optional</td>
+          <td>Continues a listing where a previous response's <code>next_page_cursor</code> left off. Opaque: pass it back unchanged with the rest of the request the same. Takes precedence over <code>sent_before</code>, which can only restart at a whole second and so can't step through more than a page of messages that share one.</td>
+        </tr>
+        <tr>
           <td>from_email</td>
           <td><a href="#string">string</a></td>
           <td>optional</td>
@@ -5529,7 +5535,13 @@ directory</a> is (<code>{name}</code> denotes a
           <td>has_next_page</td>
           <td><a href="#bool">bool</a></td>
           <td>optional</td>
-          <td>Whether older messages than these remain: request the same listing again with <code>sent_before</code> set to the oldest returned message's <code>created_at</code>. Always <code>false</code> for a single <code>message_id</code>. Unset by a server that predates it (then a full page of 200 is the only sign).</td>
+          <td>Whether older messages than these remain: request the same listing again with <code>page_cursor</code> set to <code>next_page_cursor</code> (or, from a server that sends none, <code>sent_before</code> set to the oldest returned message's <code>created_at</code>). Always <code>false</code> for a single <code>message_id</code>. Unset by a server that predates it (then a full page of 200 is the only sign).</td>
+        </tr>
+        <tr>
+          <td>next_page_cursor</td>
+          <td><a href="#string">string</a></td>
+          <td>optional</td>
+          <td>Set when <code>has_next_page</code> is true: the <code>page_cursor</code> that requests the next (older) page exactly. A client that doesn't get one (a server that predates it) falls back to <code>sent_before</code> with the oldest <code>created_at</code>.</td>
         </tr>
       </tbody>
     </table>

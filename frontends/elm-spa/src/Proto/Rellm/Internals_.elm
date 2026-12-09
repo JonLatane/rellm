@@ -2330,9 +2330,9 @@ type alias Proto__Rellm__PushSubscription =
 {-| The field numbers for the fields of `Proto__Rellm__GetMessagesResponse`. This is mostly useful for internals, like documentation generation.
 
 -}
-fieldNumbersProto__Rellm__GetMessagesResponse : { messages : Int, hasNextPage : Int }
+fieldNumbersProto__Rellm__GetMessagesResponse : { messages : Int, hasNextPage : Int, nextPageCursor : Int }
 fieldNumbersProto__Rellm__GetMessagesResponse =
-    { messages = 1, hasNextPage = 2 }
+    { messages = 1, hasNextPage = 2, nextPageCursor = 3 }
 
 
 {-| Default for Proto__Rellm__GetMessagesResponse. Should only be used for 'required' decoders as an initial value.
@@ -2340,7 +2340,7 @@ fieldNumbersProto__Rellm__GetMessagesResponse =
 -}
 defaultProto__Rellm__GetMessagesResponse : Proto__Rellm__GetMessagesResponse
 defaultProto__Rellm__GetMessagesResponse =
-    { messages = [], hasNextPage = Nothing }
+    { messages = [], hasNextPage = Nothing, nextPageCursor = Nothing }
 
 
 {-| Declares how to decode a `Proto__Rellm__GetMessagesResponse` from Bytes. To actually perform the conversion from Bytes, you need to use Protobuf.Decode.decode from eriktim/elm-protocol-buffers.
@@ -2352,6 +2352,10 @@ decodeProto__Rellm__GetMessagesResponse =
         defaultProto__Rellm__GetMessagesResponse
         [ Protobuf.Decode.repeated 1 decodeProto__Rellm__Message .messages (\a r -> { r | messages = a })
         , Protobuf.Decode.optional 2 (Protobuf.Decode.map Just Protobuf.Decode.bool) (\a r -> { r | hasNextPage = a })
+        , Protobuf.Decode.optional
+            3
+            (Protobuf.Decode.map Just Protobuf.Decode.string)
+            (\a r -> { r | nextPageCursor = a })
         ]
 
 
@@ -2363,6 +2367,7 @@ encodeProto__Rellm__GetMessagesResponse value =
     Protobuf.Encode.message
         [ ( 1, (Protobuf.Encode.list encodeProto__Rellm__Message) value.messages )
         , ( 2, (Maybe.map Protobuf.Encode.bool >> Maybe.withDefault Protobuf.Encode.none) value.hasNextPage )
+        , ( 3, (Maybe.map Protobuf.Encode.string >> Maybe.withDefault Protobuf.Encode.none) value.nextPageCursor )
         ]
 
 
@@ -2370,16 +2375,30 @@ encodeProto__Rellm__GetMessagesResponse value =
 
 -}
 type alias Proto__Rellm__GetMessagesResponse =
-    { messages : List Proto__Rellm__Message, hasNextPage : Maybe Bool }
+    { messages : List Proto__Rellm__Message, hasNextPage : Maybe Bool, nextPageCursor : Maybe String }
 
 
 {-| The field numbers for the fields of `Proto__Rellm__GetMessagesRequest`. This is mostly useful for internals, like documentation generation.
 
 -}
 fieldNumbersProto__Rellm__GetMessagesRequest :
-    { listingType : Int, messageId : Int, messageGroupId : Int, searchText : Int, sentBefore : Int, fromEmail : Int }
+    { listingType : Int
+    , messageId : Int
+    , messageGroupId : Int
+    , searchText : Int
+    , sentBefore : Int
+    , pageCursor : Int
+    , fromEmail : Int
+    }
 fieldNumbersProto__Rellm__GetMessagesRequest =
-    { listingType = 1, messageId = 2, messageGroupId = 3, searchText = 7, sentBefore = 8, fromEmail = 9 }
+    { listingType = 1
+    , messageId = 2
+    , messageGroupId = 3
+    , searchText = 7
+    , sentBefore = 8
+    , pageCursor = 10
+    , fromEmail = 9
+    }
 
 
 {-| Default for Proto__Rellm__GetMessagesRequest. Should only be used for 'required' decoders as an initial value.
@@ -2392,6 +2411,7 @@ defaultProto__Rellm__GetMessagesRequest =
     , messageGroupId = Nothing
     , searchText = Nothing
     , sentBefore = Nothing
+    , pageCursor = Nothing
     , fromEmail = Nothing
     }
 
@@ -2417,6 +2437,7 @@ decodeProto__Rellm__GetMessagesRequest =
             8
             (Protobuf.Decode.map Just Proto.Google.Protobuf.Internals_.decodeProto__Google__Protobuf__Timestamp)
             (\a r -> { r | sentBefore = a })
+        , Protobuf.Decode.optional 10 (Protobuf.Decode.map Just Protobuf.Decode.string) (\a r -> { r | pageCursor = a })
         , Protobuf.Decode.optional 9 (Protobuf.Decode.map Just Protobuf.Decode.string) (\a r -> { r | fromEmail = a })
         ]
 
@@ -2437,6 +2458,7 @@ encodeProto__Rellm__GetMessagesRequest value =
             )
                 value.sentBefore
           )
+        , ( 10, (Maybe.map Protobuf.Encode.string >> Maybe.withDefault Protobuf.Encode.none) value.pageCursor )
         , ( 9, (Maybe.map Protobuf.Encode.string >> Maybe.withDefault Protobuf.Encode.none) value.fromEmail )
         ]
 
@@ -2450,6 +2472,7 @@ type alias Proto__Rellm__GetMessagesRequest =
     , messageGroupId : Maybe String
     , searchText : Maybe String
     , sentBefore : Maybe Proto.Google.Protobuf.Internals_.Proto__Google__Protobuf__Timestamp
+    , pageCursor : Maybe String
     , fromEmail : Maybe String
     }
 

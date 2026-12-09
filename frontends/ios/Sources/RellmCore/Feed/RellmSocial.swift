@@ -124,32 +124,62 @@ extension RellmDataSource {
             viewerId: await activeAccount()?.userId ?? "", isAdmin: isAdmin)
     }
 
-    /// One conversation's messages (the inbox holds the latest of each).
-    func messages(groupId: String) async throws -> [MessageItem] {
+    /// A conversation's messages (oldest first) and where its older ones continue.
+    struct MessageHistory: Sendable {
+        var messages: [MessageItem]
+        /// Where to ask for what is older than `messages` (`messageHistory(groupId:from:)`); `nil` when `messages` reach the start of
+        /// the conversation.
+        var older: MessageHistoryCursor?
+    }
+
+    /// Where an older page of a conversation starts.
+    struct MessageHistoryCursor: Sendable, Equatable {
+        /// The server's own continuation (`next_page_cursor`): exact, even through more messages than a page that share a second.
+        var pageCursor: String?
+        /// For a server that sends none: `sent_before`, the *end* of the oldest message's second (timestamps travel as whole seconds
+        /// and the cutoff is exclusive, so its own second is asked again and older messages sharing it aren't skipped).
+        var before: Date?
+    }
+
+    /// One conversation's messages (the inbox holds the latest of each), the newest `maxMessagePages` pages from `start` (the very
+    /// newest by default), with `older` saying where the rest continues -- the caller offers it instead of the history silently
+    /// ending at the cap.
+    func messageHistory(groupId: String, from start: MessageHistoryCursor? = nil) async throws -> MessageHistory {
         let adapter = await adapter()
         var messages: [MessageItem] = []
         var seen = Set<String>()
-        var before: Date?
-        // The server answers the newest 200 at a time: while it says older ones remain (`has_next_page`), ask again from the
-        // oldest so far (`sent_before`). One that predates the field doesn't say, and is not asked again. Timestamps travel as
-        // whole seconds and `sent_before` is exclusive, so the cutoff is the *end* of the oldest message's second (its own second
-        // is asked again, so older messages sharing it aren't skipped) and a page that brings nothing new ends the loop.
+        var cursor = start
+        // The server answers the newest 200 at a time: while it says older ones remain (`has_next_page`), ask again with the cursor
+        // it gave (an older server, which gives none, is asked from the oldest message so far). One that predates `has_next_page`
+        // doesn't say, and is not asked again.
         for _ in 0..<Self.maxMessagePages {
             var request = Rellm_GetMessagesRequest()
             request.listingType = .personalMessages
             request.messageGroupID = groupId
-            if let before { request.sentBefore = .init(date: before) }
+            if let pageCursor = cursor?.pageCursor {
+                request.pageCursor = pageCursor
+            } else if let before = cursor?.before {
+                request.sentBefore = .init(date: before)
+            }
             let response: Rellm_GetMessagesResponse = try await call("GetMessages", request)
             let page = response.messages.map(adapter.message)
             let fresh = page.filter { seen.insert($0.id).inserted }
             messages += fresh
-            guard response.hasHasNextPage_p, response.hasNextPage_p, !fresh.isEmpty, let oldest = page.map(\.createdAt).min() else { break }
-            before = Date(timeIntervalSince1970: oldest.timeIntervalSince1970.rounded(.down) + 1)
+            guard response.hasHasNextPage_p, response.hasNextPage_p else { cursor = nil; break }
+            if response.hasNextPageCursor {
+                cursor = MessageHistoryCursor(pageCursor: response.nextPageCursor)
+            } else if !fresh.isEmpty, let oldest = page.map(\.createdAt).min() {
+                // Without the server's cursor a page that brings nothing new can't advance: stop rather than ask again.
+                cursor = MessageHistoryCursor(before: Date(timeIntervalSince1970: oldest.timeIntervalSince1970.rounded(.down) + 1))
+            } else {
+                cursor = nil
+                break
+            }
         }
-        return messages.sorted { $0.createdAt < $1.createdAt }
+        return MessageHistory(messages: messages.sorted { $0.createdAt < $1.createdAt }, older: cursor)
     }
 
-    /// The most pages of a conversation `messages(groupId:)` reads (2,000 messages).
+    /// The most pages of a conversation one `messageHistory(groupId:from:)` call reads (2,000 messages).
     static let maxMessagePages = 10
 
     func searchMessages(_ text: String) async throws -> [MessageThread] {

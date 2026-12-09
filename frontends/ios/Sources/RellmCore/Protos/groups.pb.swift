@@ -273,7 +273,7 @@ nonisolated struct Rellm_GetGroupsResponse: Sendable {
   /// The groups that matched the request.
   var groups: [Rellm_Group] = []
 
-  /// Whether another page of groups follows (`page + 1`). Unset by a server that predates it.
+  /// Whether another page of groups follows (the next `page` number). Unset by a server that predates it.
   var hasNextPage_p: Bool {
     get {_hasNextPage_p ?? false}
     set {_hasNextPage_p = newValue}
@@ -382,7 +382,7 @@ nonisolated struct Rellm_GetMembersResponse: Sendable {
   /// The members that matched the request.
   var members: [Rellm_Member] = []
 
-  /// Whether another page of members follows (`page + 1`). Unset by a server that predates it.
+  /// Whether another page of members follows (the next `page` number). Unset by a server that predates it.
   var hasNextPage_p: Bool {
     get {_hasNextPage_p ?? false}
     set {_hasNextPage_p = newValue}

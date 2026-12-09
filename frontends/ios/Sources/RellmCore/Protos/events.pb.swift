@@ -376,7 +376,7 @@ nonisolated struct Rellm_GetEventsResponse: Sendable {
 
   var events: [Rellm_Event] = []
 
-  /// Whether more occasions follow this page: requesting the same listing with `page + 1` returns them. Always `false`
+  /// Whether more occasions follow this page: requesting the same listing with the next `page` number returns them. Always `false`
   /// for single `post_id`/`occasion_post_ids` lookups. Unset by a server that predates it (then a page of exactly 1000
   /// occasions is the only sign there may be more).
   var hasNextPage_p: Bool {

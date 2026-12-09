@@ -1,4 +1,4 @@
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use diesel::{
     dsl::sql,
@@ -20,8 +20,61 @@ use crate::schema::{message_recipients, messages, messaging_groups, users};
 
 const PAGE_SIZE: i64 = 200;
 
-fn sent_before(request: &GetMessagesRequest) -> Option<SystemTime> {
-    request.sent_before.as_ref().map(|ts| ts.to_db())
+/// Where a listing's next page starts: strictly older than this point. Messages are ordered by
+/// `(created_at, id)` newest first, so a page boundary can fall *inside* a run of messages sharing a
+/// `created_at` (one transaction inserts many with the same `now()`; `sent_before` travels as whole
+/// seconds): `id` is the tie-break that makes the boundary exact.
+#[derive(Clone, Copy)]
+struct Cutoff {
+    created_at: SystemTime,
+    /// `None` for a plain `sent_before`, which has no message to break ties with.
+    id: Option<i64>,
+}
+
+/// The request's cutoff: `page_cursor` (what a previous response's `next_page_cursor` said) wins over
+/// `sent_before`. A cursor is `<microseconds since the epoch>.<message id>`; clients treat it as opaque.
+fn cutoff(request: &GetMessagesRequest) -> Result<Option<Cutoff>, Status> {
+    if let Some(cursor) = request.page_cursor.as_deref() {
+        let invalid = || Status::new(Code::InvalidArgument, "invalid_page_cursor");
+        let (micros, id) = cursor.split_once('.').ok_or_else(invalid)?;
+        let micros: u64 = micros.parse().map_err(|_| invalid())?;
+        let id: i64 = id.parse().map_err(|_| invalid())?;
+        return Ok(Some(Cutoff {
+            created_at: UNIX_EPOCH + Duration::from_micros(micros),
+            id: Some(id),
+        }));
+    }
+    Ok(request.sent_before.as_ref().map(|ts| Cutoff {
+        created_at: ts.to_db(),
+        id: None,
+    }))
+}
+
+/// The cursor that continues a listing after `last`, the oldest message it returned.
+fn next_page_cursor(last: &models::Message) -> Option<String> {
+    let micros = last.created_at.duration_since(UNIX_EPOCH).ok()?.as_micros();
+    Some(format!("{micros}.{}", last.id))
+}
+
+/// Narrows a boxed `messages` query to what lies strictly past `cutoff`, in `(created_at, id)` order.
+macro_rules! apply_cutoff {
+    ($query:expr, $cutoff:expr) => {
+        match $cutoff {
+            Some(Cutoff {
+                created_at,
+                id: Some(id),
+            }) => $query.filter(
+                messages::created_at.lt(created_at).or(messages::created_at
+                    .eq(created_at)
+                    .and(messages::id.lt(id))),
+            ),
+            Some(Cutoff {
+                created_at,
+                id: None,
+            }) => $query.filter(messages::created_at.lt(created_at)),
+            None => $query,
+        }
+    };
 }
 
 // `request.search_text`, trimmed and required non-empty - mirrors `get_users::required_search_text`/
@@ -63,7 +116,7 @@ pub fn get_messages(
         "authentication_required",
     ))?;
 
-    let cutoff = sent_before(&request);
+    let cutoff = cutoff(&request)?;
     // Every listing fetches `PAGE_SIZE + 1` messages: the extra (oldest) one only says there are older ones, and is
     // dropped below. A single message is not a listing.
     let is_listing = request.message_id.is_none();
@@ -106,10 +159,16 @@ pub fn get_messages(
 
     let has_next_page = is_listing && result.len() > PAGE_SIZE as usize;
     result.truncate(PAGE_SIZE as usize);
+    let next_page_cursor = if has_next_page {
+        result.last().and_then(|message| next_page_cursor(&message.0))
+    } else {
+        None
+    };
 
     Ok(GetMessagesResponse {
         messages: convert_messages(&result, user.id, conn),
         has_next_page: Some(has_next_page),
+        next_page_cursor,
     })
 }
 
@@ -173,7 +232,7 @@ fn get_messaging_group_messages(
     user: &models::User,
     message_group_id: &str,
     is_system_listing: bool,
-    cutoff: Option<SystemTime>,
+    cutoff: Option<Cutoff>,
     conn: &mut PgPooledConnection,
 ) -> Result<Vec<MarshalableMessage>, Status> {
     let group_db_id = message_group_id
@@ -195,13 +254,11 @@ fn get_messaging_group_messages(
         .left_join(users::table.on(messages::from_user_id.eq(users::id.nullable())))
         .filter(messages::messaging_group_id.eq(group_db_id))
         .select((models::MESSAGE_COLUMNS, models::AUTHOR_COLUMNS.nullable()))
-        .order(messages::created_at.desc())
+        .order((messages::created_at.desc(), messages::id.desc()))
         .limit(PAGE_SIZE + 1)
         .into_boxed();
 
-    if let Some(cutoff) = cutoff {
-        query = query.filter(messages::created_at.lt(cutoff));
-    }
+    query = apply_cutoff!(query, cutoff);
 
     let viewing_user_id = if is_system_listing {
         None
@@ -234,7 +291,7 @@ fn get_by_from_email(
     user: &models::User,
     from_email: &str,
     is_system_listing: bool,
-    cutoff: Option<SystemTime>,
+    cutoff: Option<Cutoff>,
     conn: &mut PgPooledConnection,
 ) -> Result<Vec<MarshalableMessage>, Status> {
     let mut query = messages::table
@@ -255,7 +312,7 @@ fn get_by_from_email(
             models::AUTHOR_COLUMNS.nullable(),
             messaging_groups::all_columns,
         ))
-        .order(messages::created_at.desc())
+        .order((messages::created_at.desc(), messages::id.desc()))
         .limit(PAGE_SIZE + 1)
         .into_boxed();
 
@@ -268,9 +325,7 @@ fn get_by_from_email(
         );
     }
 
-    if let Some(cutoff) = cutoff {
-        query = query.filter(messages::created_at.lt(cutoff));
-    }
+    query = apply_cutoff!(query, cutoff);
 
     let viewing_user_id = if is_system_listing {
         None
@@ -301,7 +356,7 @@ fn get_by_from_email(
 fn get_personal_messages(
     user: &models::User,
     search_text: Option<&str>,
-    cutoff: Option<SystemTime>,
+    cutoff: Option<Cutoff>,
     conn: &mut PgPooledConnection,
 ) -> Result<Vec<MarshalableMessage>, Status> {
     let mut query = messages::table
@@ -325,13 +380,11 @@ fn get_personal_messages(
             models::AUTHOR_COLUMNS.nullable(),
             messaging_groups::all_columns,
         ))
-        .order(messages::created_at.desc())
+        .order((messages::created_at.desc(), messages::id.desc()))
         .limit(PAGE_SIZE + 1)
         .into_boxed();
 
-    if let Some(cutoff) = cutoff {
-        query = query.filter(messages::created_at.lt(cutoff));
-    }
+    query = apply_cutoff!(query, cutoff);
 
     if let Some(search_text) = search_text {
         // "simple" (not "english") to match messages_build_search_text/users_build_search_text's
@@ -372,7 +425,7 @@ fn get_personal_messages(
 // `get_messages` before dispatching here).
 fn get_system_messages(
     search_text: Option<&str>,
-    cutoff: Option<SystemTime>,
+    cutoff: Option<Cutoff>,
     conn: &mut PgPooledConnection,
 ) -> Result<Vec<MarshalableMessage>, Status> {
     let mut query = messages::table
@@ -385,13 +438,11 @@ fn get_system_messages(
             models::AUTHOR_COLUMNS.nullable(),
             messaging_groups::all_columns,
         ))
-        .order(messages::created_at.desc())
+        .order((messages::created_at.desc(), messages::id.desc()))
         .limit(PAGE_SIZE + 1)
         .into_boxed();
 
-    if let Some(cutoff) = cutoff {
-        query = query.filter(messages::created_at.lt(cutoff));
-    }
+    query = apply_cutoff!(query, cutoff);
 
     if let Some(search_text) = search_text {
         let message_query = to_tsquery_with_search_config(

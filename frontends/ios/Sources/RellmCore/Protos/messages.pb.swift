@@ -388,6 +388,18 @@ nonisolated struct Rellm_GetMessagesRequest: Sendable {
   /// Clears the value of `sentBefore`. Subsequent reads from it will return its default value.
   mutating func clearSentBefore() {self._sentBefore = nil}
 
+  /// Continues a listing where a previous response's `next_page_cursor` left off. Opaque: pass it back unchanged with the
+  /// rest of the request the same. Takes precedence over `sent_before`, which can only restart at a whole second and so
+  /// can't step through more than a page of messages that share one.
+  var pageCursor: String {
+    get {_pageCursor ?? String()}
+    set {_pageCursor = newValue}
+  }
+  /// Returns true if `pageCursor` has been explicitly set.
+  var hasPageCursor: Bool {self._pageCursor != nil}
+  /// Clears the value of `pageCursor`. Subsequent reads from it will return its default value.
+  mutating func clearPageCursor() {self._pageCursor = nil}
+
   /// Returns messages (assuming the user has access to each) whose email "from" header exactly
   /// matches the given value - i.e. `Message.from` as returned by a previous response. Meant for
   /// expanding the "sender" grouping a client falls back to when `Message.messaging_group` isn't
@@ -412,6 +424,7 @@ nonisolated struct Rellm_GetMessagesRequest: Sendable {
   fileprivate var _messageGroupID: String? = nil
   fileprivate var _searchText: String? = nil
   fileprivate var _sentBefore: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+  fileprivate var _pageCursor: String? = nil
   fileprivate var _fromEmail: String? = nil
 }
 
@@ -426,9 +439,10 @@ nonisolated struct Rellm_GetMessagesResponse: Sendable {
   /// configuration, load, etc.
   var messages: [Rellm_Message] = []
 
-  /// Whether older messages than these remain: request the same listing again with `sent_before` set to the oldest
-  /// returned message's `created_at`. Always `false` for a single `message_id`. Unset by a server that predates it (then a
-  /// full page of 200 is the only sign).
+  /// Whether older messages than these remain: request the same listing again with `page_cursor` set to
+  /// `next_page_cursor` (or, from a server that sends none, `sent_before` set to the oldest returned message's
+  /// `created_at`). Always `false` for a single `message_id`. Unset by a server that predates it (then a full page of
+  /// 200 is the only sign).
   var hasNextPage_p: Bool {
     get {_hasNextPage_p ?? false}
     set {_hasNextPage_p = newValue}
@@ -438,11 +452,23 @@ nonisolated struct Rellm_GetMessagesResponse: Sendable {
   /// Clears the value of `hasNextPage_p`. Subsequent reads from it will return its default value.
   mutating func clearHasNextPage_p() {self._hasNextPage_p = nil}
 
+  /// Set when `has_next_page` is true: the `page_cursor` that requests the next (older) page exactly. A client that
+  /// doesn't get one (a server that predates it) falls back to `sent_before` with the oldest `created_at`.
+  var nextPageCursor: String {
+    get {_nextPageCursor ?? String()}
+    set {_nextPageCursor = newValue}
+  }
+  /// Returns true if `nextPageCursor` has been explicitly set.
+  var hasNextPageCursor: Bool {self._nextPageCursor != nil}
+  /// Clears the value of `nextPageCursor`. Subsequent reads from it will return its default value.
+  mutating func clearNextPageCursor() {self._nextPageCursor = nil}
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
 
   fileprivate var _hasNextPage_p: Bool? = nil
+  fileprivate var _nextPageCursor: String? = nil
 }
 
 /// A browser's Web Push subscription (see https://developer.mozilla.org/en-US/docs/Web/API/Push_API),
@@ -898,7 +924,7 @@ nonisolated extension Rellm_MessagingGroup: SwiftProtobuf.Message, SwiftProtobuf
 
 nonisolated extension Rellm_GetMessagesRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".GetMessagesRequest"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}listing_type\0\u{3}message_id\0\u{3}message_group_id\0\u{4}\u{4}search_text\0\u{3}sent_before\0\u{3}from_email\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}listing_type\0\u{3}message_id\0\u{3}message_group_id\0\u{4}\u{4}search_text\0\u{3}sent_before\0\u{3}from_email\0\u{3}page_cursor\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -912,6 +938,7 @@ nonisolated extension Rellm_GetMessagesRequest: SwiftProtobuf.Message, SwiftProt
       case 7: try { try decoder.decodeSingularStringField(value: &self._searchText) }()
       case 8: try { try decoder.decodeSingularMessageField(value: &self._sentBefore) }()
       case 9: try { try decoder.decodeSingularStringField(value: &self._fromEmail) }()
+      case 10: try { try decoder.decodeSingularStringField(value: &self._pageCursor) }()
       default: break
       }
     }
@@ -940,6 +967,9 @@ nonisolated extension Rellm_GetMessagesRequest: SwiftProtobuf.Message, SwiftProt
     try { if let v = self._fromEmail {
       try visitor.visitSingularStringField(value: v, fieldNumber: 9)
     } }()
+    try { if let v = self._pageCursor {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 10)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -949,6 +979,7 @@ nonisolated extension Rellm_GetMessagesRequest: SwiftProtobuf.Message, SwiftProt
     if lhs._messageGroupID != rhs._messageGroupID {return false}
     if lhs._searchText != rhs._searchText {return false}
     if lhs._sentBefore != rhs._sentBefore {return false}
+    if lhs._pageCursor != rhs._pageCursor {return false}
     if lhs._fromEmail != rhs._fromEmail {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
@@ -957,7 +988,7 @@ nonisolated extension Rellm_GetMessagesRequest: SwiftProtobuf.Message, SwiftProt
 
 nonisolated extension Rellm_GetMessagesResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".GetMessagesResponse"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}messages\0\u{3}has_next_page\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}messages\0\u{3}has_next_page\0\u{3}next_page_cursor\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -967,6 +998,7 @@ nonisolated extension Rellm_GetMessagesResponse: SwiftProtobuf.Message, SwiftPro
       switch fieldNumber {
       case 1: try { try decoder.decodeRepeatedMessageField(value: &self.messages) }()
       case 2: try { try decoder.decodeSingularBoolField(value: &self._hasNextPage_p) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self._nextPageCursor) }()
       default: break
       }
     }
@@ -983,12 +1015,16 @@ nonisolated extension Rellm_GetMessagesResponse: SwiftProtobuf.Message, SwiftPro
     try { if let v = self._hasNextPage_p {
       try visitor.visitSingularBoolField(value: v, fieldNumber: 2)
     } }()
+    try { if let v = self._nextPageCursor {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 3)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
   static func ==(lhs: Rellm_GetMessagesResponse, rhs: Rellm_GetMessagesResponse) -> Bool {
     if lhs.messages != rhs.messages {return false}
     if lhs._hasNextPage_p != rhs._hasNextPage_p {return false}
+    if lhs._nextPageCursor != rhs._nextPageCursor {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

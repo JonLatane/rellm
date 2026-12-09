@@ -50,8 +50,8 @@ import Dict exposing (Dict)
 import Effect exposing (Effect)
 import Grpc
 import Html exposing (Html, a, button, div, h2, input, p, text)
-import Html.Attributes exposing (class, href, placeholder, style, title, type_, value)
-import Html.Events exposing (onClick, onInput, preventDefaultOn)
+import Html.Attributes exposing (attribute, class, href, placeholder, style, title, type_, value)
+import Html.Events exposing (on, onClick, onInput, preventDefaultOn)
 import Html.Keyed
 import Http
 import Json.Decode as Decode
@@ -123,7 +123,17 @@ type alias Model =
     , path : String
     , searchText : String
     , searchGeneration : Int
+
+    -- How many of the (name-sorted) people are rendered: a listing can hold thousands (`Users.fetchUserPages` follows
+    -- `has_next_page` for up to 10,000), far too many cards for the DOM at once, so the list grows by `shownStep` as the
+    -- `<scroll-sentinel>` after it comes into view. Starts over at `shownStep` with every new search.
+    , shown : Int
     }
+
+
+shownStep : Int
+shownStep =
+    100
 
 
 type Msg
@@ -136,6 +146,7 @@ type Msg
     | SearchTextChanged String
     | SearchDebounceElapsed Int
     | ClearSearchClicked
+    | ShowMoreUsers
 
 
 type SourceUsers
@@ -369,6 +380,7 @@ init shared target federatedTarget navKey path query =
                 , path = path
                 , searchText = Dict.get "search_text" query |> Maybe.withDefault ""
                 , searchGeneration = 0
+                , shown = shownStep
                 }
     in
     -- Closes any open panel (Accounts, Starred, etc.) unconditionally on
@@ -648,6 +660,9 @@ updateInner shared msg model =
         ClearSearchClicked ->
             applySearchChange shared { model | searchText = "", searchGeneration = model.searchGeneration + 1 }
 
+        ShowMoreUsers ->
+            ( { model | shown = model.shown + shownStep }, Effect.none )
+
 
 {-| Every `UserSource` this listing should ever fetch from -- a single-element list for either kind
 of target (`federatedTarget`'s own account, or `target`'s own host), or, for the unfiltered `Pages.People`
@@ -903,7 +918,7 @@ applySearchChange : Shared.Model -> Model -> ( Model, Effect Msg )
 applySearchChange shared model =
     let
         ( refetchedModel, refetchEffect ) =
-            refetchSources shared model (candidateSources shared model)
+            refetchSources shared { model | shown = shownStep } (candidateSources shared model)
     in
     ( refetchedModel, Effect.batch [ refetchEffect, pushSearchUrl refetchedModel ] )
 
@@ -1206,9 +1221,22 @@ usersListView shared model =
             p [ class "posts-empty" ] [ text "No people yet." ]
 
         else
-            Html.Keyed.node "div"
-                [ class "users-list flip-animated-column" ]
-                (List.map (userAnimationView shared model) sortedAnimations)
+            div []
+                [ Html.Keyed.node "div"
+                    [ class "users-list flip-animated-column" ]
+                    (List.map (userAnimationView shared model) (List.take model.shown sortedAnimations))
+                , if List.length sortedAnimations > model.shown then
+                    -- Fires while it is within view, and again whenever its token changes while it still is -- so a
+                    -- window that doesn't fill the screen keeps growing until it does.
+                    Html.node "scroll-sentinel"
+                        [ attribute "data-token" (String.fromInt model.shown ++ "-" ++ String.fromInt (List.length sortedAnimations))
+                        , on "sentinelvisible" (Decode.succeed ShowMoreUsers)
+                        ]
+                        []
+
+                  else
+                    text ""
+                ]
 
 
 {-| Wraps `userCardView` in a fading/scaling/collapsing animated `<div>` (see

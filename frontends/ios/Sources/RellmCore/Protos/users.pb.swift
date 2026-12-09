@@ -943,7 +943,7 @@ nonisolated struct Rellm_GetUsersResponse: Sendable {
   /// The users matching the request.
   var users: [Rellm_User] = []
 
-  /// Whether another page of users follows (`page + 1`). Unset by a server that predates it (then a full page of 1000 is
+  /// Whether another page of users follows (the next `page` number). Unset by a server that predates it (then a full page of 1000 is
   /// the only sign there may be more).
   var hasNextPage_p: Bool {
     get {_hasNextPage_p ?? false}
