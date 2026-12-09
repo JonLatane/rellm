@@ -129,36 +129,33 @@ struct FeedModePicker: View {
     }
 }
 
-/// The same three feeds as a compact dropdown, for a header row that has no room for a segmented control (Home's Posts, as the
-/// Elm app's select). Following is offered under the same rule as `FeedModePicker`.
+/// The three feeds as a dropdown that reads as a section's heading ("Recent Posts", "Recently Popular Posts", "Following
+/// Posts"), for a header row with no room for a segmented control -- Home's Posts, as the Elm app's sort select, which stands in
+/// for the heading. Following is offered under the same rule as `FeedModePicker`.
 struct FeedModeMenu: View {
     let mode: FeedMode
     let followingAvailable: Bool
     var select: (FeedMode) -> Void
-    @Environment(\.appTheme) private var theme
 
     var body: some View {
         Menu {
             Picker("Feed", selection: Binding(get: { mode }, set: { select($0) })) {
                 ForEach(FeedMode.allCases.filter { $0 != .following || followingAvailable || mode == .following }) { entry in
-                    Text(entry.title).tag(entry)
+                    Text(entry.postsTitle).tag(entry)
                 }
             }
         } label: {
-            HStack(spacing: 4) {
-                Text(mode.title).font(.subheadline.weight(.semibold))
-                Image(systemName: "chevron.down").font(.caption2.weight(.bold))
+            HStack(spacing: 6) {
+                Text(mode.postsTitle).font(.title3.weight(.bold)).lineLimit(1).minimumScaleFactor(0.8)
+                Image(systemName: "chevron.down").font(.footnote.weight(.bold))
             }
-            .padding(.horizontal, 12)
-            .frame(height: 34)
-            .background(Capsule().fill(Color.secondary.opacity(0.14)))
-            .overlay(Capsule().strokeBorder(theme.navAccent.opacity(0.25), lineWidth: 1))
-            .contentShape(Capsule())
+            .frame(minHeight: 34)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .foregroundStyle(.primary)
         .accessibilityLabel("Sort posts")
-        .accessibilityValue(mode.title)
+        .accessibilityValue(mode.postsTitle)
         .blocksTabSwipe()
     }
 }

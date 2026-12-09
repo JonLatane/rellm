@@ -35,6 +35,8 @@ struct SectionHeader<Trailing: View>: View {
     var collapsed: Binding<Bool>?
     /// A control at the very left, before the title (the Events filter).
     var leading: AnyView?
+    /// Replaces the title text (Home's Posts, whose heading is the sort dropdown).
+    var heading: AnyView?
     @ViewBuilder var trailing: () -> Trailing
     @Environment(\.tabNavigator) private var navigator
     @Environment(\.appTheme) private var theme
@@ -58,6 +60,8 @@ struct SectionHeader<Trailing: View>: View {
                 .accessibilityLabel(title)
                 .accessibilityValue(collapsed.wrappedValue ? "Collapsed" : "Expanded")
                 .accessibilityHint("Shows or hides the section")
+            } else if let heading {
+                heading
             } else {
                 Text(title).font(.title3.weight(.bold))
             }
@@ -84,6 +88,6 @@ struct SectionHeader<Trailing: View>: View {
 
 extension SectionHeader where Trailing == EmptyView {
     init(title: String, maximizes: PredefinedPage? = nil, collapsed: Binding<Bool>? = nil) {
-        self.init(title: title, maximizes: maximizes, collapsed: collapsed, leading: nil) { EmptyView() }
+        self.init(title: title, maximizes: maximizes, collapsed: collapsed, leading: nil, heading: nil) { EmptyView() }
     }
 }

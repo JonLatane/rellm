@@ -16,6 +16,13 @@ final class FeedLoaderTests: XCTestCase {
         return book
     }
 
+    /// Home's Posts heading is the sort, worded as the Elm app's select.
+    func testFeedModesHaveTheElmAppsPostsHeadings() {
+        XCTAssertEqual(FeedMode.recent.postsTitle, "Recent Posts")
+        XCTAssertEqual(FeedMode.popular.postsTitle, "Recently Popular Posts")
+        XCTAssertEqual(FeedMode.following.postsTitle, "Following Posts")
+    }
+
     func testSourcesCombineEveryNetworkTheReaderUses() {
         let sources = FeedLoader.sources(book: book(), mainHost: "rellm.org", mode: .recent)
         XCTAssertEqual(sources.map(\.id), ["rellm:rellm.org", "rellm:other.example", "mastodon:m.example", "bluesky:bsky.app"])

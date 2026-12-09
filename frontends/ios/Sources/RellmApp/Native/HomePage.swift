@@ -44,13 +44,17 @@ struct HomePage: View {
                 case .feed, .posts:
                     VStack(alignment: .leading, spacing: 8) {
                         if config.target == .feed {
-                            // One row: the sort as a dropdown, the subscribe button and "maximize". (The cutoff lives on the Posts tab.)
-                            SectionHeader(title: "Posts", maximizes: .posts) {
-                                FeedModeMenu(
-                                    mode: models.posts.mode, followingAvailable: models.posts.followingAvailable
-                                ) { models.posts.setMode($0) }
-                                .disabled(!models.posts.sortApplies)
-                                .opacity(models.posts.sortApplies ? 1 : 0.45)
+                            // One row, as the Elm app's: the sort dropdown stands in for the heading, then the subscribe button and
+                            // "maximize". (The "Posts Before" cutoff lives on the Posts tab.)
+                            SectionHeader(
+                                title: "Posts", maximizes: .posts, leading: nil,
+                                heading: AnyView(
+                                    FeedModeMenu(mode: models.posts.mode, followingAvailable: models.posts.followingAvailable) {
+                                        models.posts.setMode($0)
+                                    }
+                                    .disabled(!models.posts.sortApplies)
+                                    .opacity(models.posts.sortApplies ? 1 : 0.45))
+                            ) {
                                 if let target = models.posts.exportTarget { PostsExportButton(target: target) }
                             }
                         }
