@@ -215,6 +215,7 @@ struct MessagesContent: View {
                         }
                         .padding(.horizontal, 16)
                     }
+                    .blocksTabSwipe()
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
                 }

@@ -100,10 +100,18 @@ final class CountabilibarTests: XCTestCase {
         ]
         let bar = Countabilibar()
         let chips = bar.counts(for: posts, sources: [rellmA, rellmB, mastodon])
-        XCTAssertEqual(chips.map(\.id), [rellmA.id, mastodon.id, rellmB.id])
-        XCTAssertEqual(chips.map(\.count), [3, 1, 0], "a source with no posts still gets a chip")
+        XCTAssertEqual(chips.map(\.id), [rellmA.id, mastodon.id])
+        XCTAssertEqual(chips.map(\.count), [3, 1], "a source with no posts has no chip")
         XCTAssertEqual(chips[0].authors.map(\.count), [2, 1])
         XCTAssertEqual(chips[0].authors.map(\.author.name), ["ann", "bob"])
+    }
+
+    func testAnUncheckedSourceKeepsItsChipEvenAtZero() {
+        var bar = Countabilibar()
+        bar.toggle(rellmB)
+        let chips = bar.counts(for: [post("1", rellmA, at: 1, by: "ann")], sources: [rellmA, rellmB])
+        XCTAssertEqual(chips.map(\.id), [rellmA.id, rellmB.id])
+        XCTAssertEqual(chips.last?.isHidden, true)
     }
 
     func testHidingASourceOrAuthorFiltersPostsAndKeepsTheChipToUncheck() {

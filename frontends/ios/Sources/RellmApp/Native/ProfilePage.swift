@@ -111,6 +111,7 @@ struct ProfileLoaded: View {
                 if summary.isRellm {
                     Picker("Show", selection: $section) { ForEach(FeedSection.allCases) { Text($0.rawValue).tag($0) } }
                         .pickerStyle(.segmented)
+                        .blocksTabSwipe()
                         .padding(.horizontal, 12)
                 }
                 switch section {

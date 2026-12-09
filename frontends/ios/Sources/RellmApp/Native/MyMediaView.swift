@@ -190,6 +190,7 @@ struct MyMediaView: View {
                     Text("Images").tag(MediaKind?.some(.image))
                 }
                 .pickerStyle(.segmented)
+                .blocksTabSwipe()
                 .padding(.horizontal, 12)
                 // Keyed by account: switching accounts swaps the model, and the new list has to load on its own.
                 MediaListContent(model: model) { item in
@@ -336,6 +337,7 @@ struct MyMediaView: View {
             }
             .padding(.horizontal, 12)
         }
+        .blocksTabSwipe()
     }
 
     @MainActor

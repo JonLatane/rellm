@@ -64,6 +64,7 @@ struct EventsCalendarView: View {
                         Text("Day").tag(CalendarSpan.day)
                     }
                     .pickerStyle(.segmented)
+                    .blocksTabSwipe()
                 }
             }
         }

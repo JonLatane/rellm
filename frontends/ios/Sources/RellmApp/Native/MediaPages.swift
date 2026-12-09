@@ -55,6 +55,7 @@ struct MediaTabPage: View {
                 ForEach(sections) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented)
+            .blocksTabSwipe()
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             switch section {

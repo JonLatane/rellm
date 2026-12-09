@@ -25,6 +25,7 @@ struct CountabilibarView: View {
                     }
                     .padding(.horizontal, 2)
                 }
+                .blocksTabSwipe()
                 if let open = chips.first(where: { $0.id == expanded }) {
                     authors(open)
                 }
@@ -111,5 +112,6 @@ struct FeedModePicker: View {
             }
         }
         .pickerStyle(.segmented)
+        .blocksTabSwipe()
     }
 }

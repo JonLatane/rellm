@@ -61,6 +61,8 @@ private struct MainTabs: View {
     @State private var selection = "home"
     /// Tabs that have been shown: their pages exist (and keep their state) from then on.
     @State private var visited: Set<String> = ["home"]
+    /// Tabs with a page pushed over their first one (a post, a profile): swiping sideways there is the back gesture's, not the tabs'.
+    @State private var pushedTabs: Set<String> = []
 
     var body: some View {
         // The container respects the safe area, so *it* knows the home indicator's and the status bar's heights; what is drawn
@@ -182,7 +184,8 @@ private struct MainTabs: View {
                             .accessibilityHidden(true)
                         // Just below the top bar (the status bar's room, then its row).
                         let top = safeTop + TopBarMetrics.height + 2
-                        let bottom = (wide ? safeBottom + 12 : NavBarMetrics.top(safeBottom: safeBottom) + 12) + (playback.current != nil ? 64 : 0)
+                        // Room is left below it and to its left (`PanelMargins`) -- touching there closes it.
+                        let bottom = (wide ? safeBottom + 12 : NavBarMetrics.top(safeBottom: safeBottom) + 12) + (playback.current != nil ? 64 : 0) + PanelMargins.bottom
                         // Never taller than the room above the keyboard: its reply box (which doesn't make room itself, see
                         // `clearsKeyboard`) would otherwise sit behind it in a short window. Without a keyboard the card keeps a
                         // usable minimum.
@@ -218,7 +221,8 @@ private struct MainTabs: View {
                             }
                         )
                         .padding(.top, top)
-                        .padding(.horizontal, 12)
+                        .padding(.leading, PanelMargins.leading)
+                        .padding(.trailing, 12)
                         // Beside the buttons, which are at the right: the card hangs from them.
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                         .transition(.scale(scale: 0.88, anchor: panel == .messages ? UnitPoint(x: 0.74, y: 0) : UnitPoint(x: 0.88, y: 0)).combined(with: .opacity))
@@ -282,8 +286,10 @@ private struct MainTabs: View {
             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                 Group {
                     if visited.contains(item.id) || item.id == selection {
-                        TabPage(item: item, barInset: barInset, playerShown: playback.current != nil)
-                            .environment(\.tabIsSelected, item.id == selection)
+                        TabPage(item: item, barInset: barInset, playerShown: playback.current != nil, onPushedChange: { pushed in
+                            if pushed { pushedTabs.insert(item.id) } else { pushedTabs.remove(item.id) }
+                        })
+                        .environment(\.tabIsSelected, item.id == selection)
                     } else {
                         Color.clear
                     }
@@ -297,7 +303,46 @@ private struct MainTabs: View {
         .frame(width: size.width, height: size.height)
         .clipped()
         .animation(reduceMotion ? nil : Animation.smooth(duration: 0.35), value: selection)
+        // A sideways swipe moves to the next / previous tab. (Alongside the pages' own gestures: those that scroll or drag
+        // sideways say so with `blocksTabSwipe()`.)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 30).onEnded { drag in
+                let blocked = TabSwipeGuard.blocked
+                TabSwipeGuard.blocked = false
+                guard !blocked, session.panel == nil, !session.accountsOpen, session.eventPreview == nil,
+                    !pushedTabs.contains(selection)
+                else { return }
+                let across = drag.translation.width
+                let down = drag.translation.height
+                // Clearly sideways and decisive; and not from the very edge, where the back gesture starts.
+                guard abs(across) > 60, abs(across) > abs(down) * 2.5, drag.startLocation.x > 24 else { return }
+                let target = selected + (across < 0 ? 1 : -1)
+                guard items.indices.contains(target) else { return }
+                withAnimation(.smooth) { selection = items[target].id }
+            })
     }
+}
+
+/// Set by whatever is being dragged sideways inside a page (a horizontal scroller, a segmented control), so the same drag
+/// doesn't also move to another tab.
+@MainActor
+enum TabSwipeGuard { static var blocked = false }
+
+extension View {
+    /// For content that scrolls or drags sideways: a drag that starts on it is not a tab swipe.
+    func blocksTabSwipe() -> some View {
+        simultaneousGesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { _ in TabSwipeGuard.blocked = true }
+                // After the tab swipe's own `onEnded` has looked.
+                .onEnded { _ in DispatchQueue.main.async { TabSwipeGuard.blocked = false } })
+    }
+}
+
+/// The room the Messages / Starred popover leaves free below and to the left of it, so there is somewhere to touch to close it.
+private enum PanelMargins {
+    static let leading: CGFloat = 44
+    static let bottom: CGFloat = 56
 }
 
 /// Where a mention, a tapped name, post or event leads: pushed onto the tab's own stack.
@@ -322,6 +367,8 @@ private struct TabPage: View {
     let barInset: CGFloat
     /// The mini player sits over the bar, so the page's content ends a little higher.
     var playerShown = false
+    /// Whether a page is pushed over the tab's first one (told whenever that changes).
+    var onPushedChange: (Bool) -> Void = { _ in }
 
     var body: some View {
         NavigationStack(path: $router.path) {
@@ -342,6 +389,7 @@ private struct TabPage: View {
         .toolbarColorScheme(theme.theme.primary.isDark ? .dark : .light, for: .navigationBar)
         .environment(\.barInset, barInset + (playerShown ? 64 : 0))
         .environment(\.openRoute, { router.path.append($0) })
+        .onChange(of: router.path.isEmpty) { _, empty in onPushedChange(!empty) }
         // What a popover's "maximize" (or a tap inside one) asked for: the selected tab shows it.
         .onChange(of: session.pendingRoute) { _, route in
             guard let route, tabIsSelected else { return }

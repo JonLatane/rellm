@@ -157,6 +157,7 @@ struct RichBlocksView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(text).font(.system(.callout, design: .monospaced)).padding(10)
             }
+            .blocksTabSwipe()
             .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
         case .rule:
             Divider()
@@ -245,6 +246,7 @@ struct RichTableView: View {
             .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.35), lineWidth: 0.5))
             .clipShape(RoundedRectangle(cornerRadius: 6))
         }
+        .blocksTabSwipe()
     }
 
     private func cell(_ cell: RichTableCell?, striped: Bool) -> some View {
