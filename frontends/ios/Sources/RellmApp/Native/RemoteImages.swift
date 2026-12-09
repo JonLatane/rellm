@@ -71,7 +71,6 @@ struct AvatarView: View {
     let url: URL?
     let name: String
     var size: CGFloat = 40
-    @Environment(\.appTheme) private var theme
 
     var body: some View {
         Group {
@@ -91,12 +90,14 @@ struct AvatarView: View {
         .accessibilityHidden(true)
     }
 
+    /// The web app's placeholder (`.placeholder` avatars): a translucent gray disc with the name's first letter in bold, in the
+    /// surrounding foreground (the page's text color, or the bar's contrasting one on a server-colored bar) -- the same for every user and account, whatever the server's colors.
     private var placeholder: some View {
         ZStack {
-            theme.wash
-            Text(String(name.trimmingCharacters(in: .whitespaces).first.map { String($0).uppercased() } ?? "?"))
-                .font(.system(size: size * 0.45, weight: .semibold))
-                .foregroundStyle(theme.accent)
+            Color(white: 0.5).opacity(0.35)
+            Text(AvatarInitial.letter(for: name))
+                .font(.system(size: size * 0.5, weight: .bold))
+                .minimumScaleFactor(0.5)
         }
     }
 }

@@ -41,13 +41,18 @@ private struct UsersList: View {
                 .listRowBackground(Color.clear)
             }
             ForEach(model.users) { user in
-                if let url = user.author.profile?.url {
-                    Link(destination: url) { UserRow(user: user) }
-                        .buttonStyle(.plain)
-                        .task { await model.loadMoreIfNeeded(after: user) }
-                } else {
-                    UserRow(user: user)
+                Group {
+                    if let url = user.author.profile?.url {
+                        Link(destination: url) { UserRow(user: user) }
+                            .buttonStyle(.plain)
+                            .task { await model.loadMoreIfNeeded(after: user) }
+                    } else {
+                        UserRow(user: user)
+                    }
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
             }
             if model.isLoading {
                 ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear)
@@ -73,9 +78,14 @@ private struct UsersList: View {
 
 struct UserRow: View {
     let user: FeedUser
-    @Environment(\.appTheme) private var theme
 
     var body: some View {
+        // A person's card is in the colors of their server (`Components.Users`: `border-color-primary-anchor-50` +
+        // `background-color-primary-5` under the server's own class).
+        SourceStyled(source: user.author.source) { style in card(style) }
+    }
+
+    private func card(_ style: SourceStyle) -> some View {
         HStack(alignment: .top, spacing: 12) {
             AvatarView(url: user.author.avatarURL, name: user.author.name, size: 48)
             VStack(alignment: .leading, spacing: 3) {
@@ -87,11 +97,13 @@ struct UserRow: View {
             }
             Spacer(minLength: 0)
             if user.following == true {
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.accent).accessibilityLabel("Following")
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(style.anchor).accessibilityLabel("Following")
             }
         }
-        .padding(.vertical, 4)
-        .contentShape(Rectangle())
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .sourceCard(style, radius: 14)
+        .contentShape(RoundedRectangle(cornerRadius: 14))
         .accessibilityElement(children: .combine)
     }
 }

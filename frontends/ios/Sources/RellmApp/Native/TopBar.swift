@@ -9,6 +9,8 @@ enum TopBarMetrics {
     /// Glass below the row that fades into the page, so the bar has no hard edge.
     static let fade: CGFloat = 14
     static let buttonSize: CGFloat = 40
+    /// The current tab's icon at the left.
+    static let logoSize: CGFloat = 32
 }
 
 /// The glass behind the top bar: the server's primary color as Liquid Glass, running from the very top of the screen --
@@ -37,28 +39,45 @@ struct TopBarBackdrop: View {
 /// the sidebar is closed -- the sidebar and Accounts buttons.
 struct NativeTopBar: View {
     let title: String
+    /// The tab this is the first page of: its icon (the server's logo for Home, the tab's emoji or uploaded image, else its
+    /// symbol) sits at the left, before the title.
+    var item: AppTabItem?
     @EnvironmentObject private var session: NativeSession
     @EnvironmentObject private var sidebar: SidebarState
     @Environment(\.appTheme) private var theme
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         HStack(spacing: 2) {
             if sidebar.isAvailable && !sidebar.isExpanded {
-                barButton("sidebar.left", label: "Show Sidebar") { withAnimation(.smooth) { sidebar.isExpanded = true } }
+                barButton("sidebar.left", label: "Show Sidebar") { withAnimation(Motion.smooth) { sidebar.isExpanded = true } }
                     .keyboardShortcut("s", modifiers: [.command, .control])
+            }
+            if let item {
+                TabIconImage(item: item, dark: scheme == .dark, size: TopBarMetrics.logoSize * 0.8)
+                    .foregroundStyle(theme.onBar)
+                    .frame(width: TopBarMetrics.logoSize, height: TopBarMetrics.logoSize)
+                    .padding(.leading, 8)
+                    .accessibilityHidden(true)
             }
             Text(title)
                 .font(.title3.weight(.bold))
                 .foregroundStyle(theme.onBar)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
-                .padding(.leading, 10)
+                .padding(.leading, item == nil ? 10 : 8)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
             if sidebar.isAvailable && !sidebar.isExpanded {
-                barButton(session.book.isEmpty ? "person.crop.circle" : "person.crop.circle.fill", label: session.book.isEmpty ? "Login" : "Accounts") {
-                    withAnimation(.smooth) { session.accountsOpen.toggle() }
+                Button { withAnimation(Motion.smooth) { session.accountsOpen.toggle() } } label: {
+                    AccountsMenuIcon(signedIn: session.isLoggedIn, symbolSize: 19, avatarSize: 22, singleSize: 30, maxShown: 3)
+                        .foregroundStyle(theme.onBar)
+                        .frame(minWidth: TopBarMetrics.buttonSize, minHeight: TopBarMetrics.buttonSize)
+                        // Wider than a circle: the avatars (and the "+N") run side by side.
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel(session.isLoggedIn ? "Accounts" : "Login")
             }
             if !session.rellmAccounts.isEmpty {
                 MessagesBarButton(inbox: session.inbox, open: session.panel == .messages) { toggle(.messages) }
@@ -81,7 +100,7 @@ struct NativeTopBar: View {
     }
 
     private func toggle(_ kind: TopPanelKind) {
-        withAnimation(.smooth) { session.panel = session.panel == kind ? nil : kind }
+        withAnimation(Motion.smooth) { session.panel = session.panel == kind ? nil : kind }
     }
 
     private func barButton(_ systemName: String, label: String, action: @escaping () -> Void) -> some View {

@@ -21,6 +21,8 @@ struct ServerBranding: Codable, Equatable, Sendable {
     var tabs = NavigationTabs()
     /// The servers the admin recommends: federated Rellm servers, Mastodon instances and Bluesky AppViews.
     var federation = FederationDefaults()
+    /// How wide the Events calendar starts out (`EventSettings.default_calendar_display_mode`); nil until a server has said.
+    var calendarSpan: CalendarSpan?
 
     /// Used until a server has ever answered: Rellm's own defaults (`DEFAULT_PRIMARY_COLOR`/`DEFAULT_NAV_COLOR` in
     /// the backend's `logic/custom_css.rs`) and the default tab set.
@@ -207,11 +209,22 @@ extension ServerBranding {
                 if let info = field.value.message { branding.federation = (try? FederationDefaults.decode(federationInfo: info)) ?? FederationDefaults() }
             case 19:
                 if let tabs = field.value.message { branding.tabs = try NavigationTabs.decode(tabSet: tabs) }
+            case 23:
+                // `EventSettings.default_calendar_display_mode = 8` (absent: WEEK, the proto's zero value).
+                if let settings = field.value.message { branding.calendarSpan = (try? Self.decodeCalendarSpan(settings)) ?? .week }
             default:
                 break
             }
         }
         return branding
+    }
+
+    private static func decodeCalendarSpan(_ bytes: [UInt8]) throws -> CalendarSpan {
+        var reader = ProtoReader(bytes)
+        while let field = try reader.next() {
+            if field.number == 8 { return field.value.uint.flatMap { Int(exactly: $0) }.flatMap { CalendarSpan(rawValue: $0) } ?? .week }
+        }
+        return .week
     }
 
     private mutating func merge(serverInfo bytes: [UInt8]) throws {

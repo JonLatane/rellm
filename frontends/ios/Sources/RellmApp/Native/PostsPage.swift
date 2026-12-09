@@ -5,23 +5,31 @@ import SwiftUI
 struct PostsFeedContent: View {
     @ObservedObject var model: PostsModel
     var showControls = true
+    /// Whether the feed shows its own Countabilibar (Home has one of its own over everything it shows).
+    var showsBar = true
     @Environment(\.appTheme) private var theme
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 12) {
             if showControls {
                 FeedModePicker(mode: model.mode, followingAvailable: model.followingAvailable) { model.setMode($0) }
-                CountabilibarView(
-                    chips: model.chips, hasHidden: model.bar.hasHidden,
-                    toggleSource: { model.toggle(source: $0) }, toggleAuthor: { model.toggle(author: $0) },
-                    showAll: { model.showAll() }, failures: model.failures)
+                if showsBar {
+                    CountabilibarView(
+                        chips: model.chips, hasHidden: model.bar.hasHidden,
+                        toggleSource: { model.toggle(source: $0) }, toggleAuthor: { model.toggle(author: $0) },
+                        showAll: { model.showAll() }, failures: model.failures)
+                }
             }
             ForEach(model.visible) { post in
                 PostCard(post: post)
                     .onAppear { model.onAppear(of: post) }
+                    .transition(.opacity)
             }
             footer
         }
+        // As the web app's feed: when sources land and the merged order changes (a faster server's posts slotting in among a
+        // slower one's), or the sort is switched, posts slide to their new places and new ones fade in.
+        .animatedReorder(model.visible.map(\.id))
         .padding(.horizontal, 12)
         .task { model.startIfNeeded() }
     }

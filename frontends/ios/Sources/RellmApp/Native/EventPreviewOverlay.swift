@@ -1,0 +1,103 @@
+import SwiftUI
+
+/// What the Events calendar's overlay shows: the event that was tapped and its neighbors in time order (`EventCalendar.previewWindow`).
+struct EventPreview {
+    var events: [FeedEvent]
+    var selectedId: String
+    var calendar: EventCalendar
+}
+
+/// The overlay a tap on a calendar event opens, as the web app's `calendarPreviewModalView`: the event's card in the middle of a
+/// row of its neighbors' cards -- the events before it to the left, after it to the right -- with previous / next buttons and a
+/// slider along the top to move through them, and a close button. Tapping outside closes it.
+struct EventPreviewOverlay: View {
+    let preview: EventPreview
+    let close: () -> Void
+    /// The card in the middle of the row.
+    @State private var viewed: String?
+    @Environment(\.appTheme) private var theme
+
+    init(preview: EventPreview, close: @escaping () -> Void) {
+        self.preview = preview
+        self.close = close
+        _viewed = State(initialValue: preview.selectedId)
+    }
+
+    private var events: [FeedEvent] { preview.events }
+    private var index: Int { events.firstIndex { $0.id == viewed } ?? events.firstIndex { $0.id == preview.selectedId } ?? 0 }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let cardWidth = min(proxy.size.width - 56, 380)
+            let cardHeight = min(proxy.size.height * 0.62, 560)
+            ZStack {
+                Color.black.opacity(0.4)
+                    .ignoresSafeArea()
+                    .onTapGesture(perform: close)
+                    .accessibilityHidden(true)
+                VStack(spacing: 10) {
+                    navigation.padding(.horizontal, 16)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(alignment: .top, spacing: 12) {
+                            ForEach(events) { event in
+                                // A card taller than the overlay scrolls inside it.
+                                ScrollView(.vertical, showsIndicators: false) {
+                                    EventCard(event: event, calendar: preview.calendar)
+                                }
+                                .scrollBounceBehavior(.basedOnSize)
+                                .frame(width: cardWidth, height: cardHeight)
+                                .id(event.id)
+                                .opacity(event.id == events[index].id ? 1 : 0.7)
+                            }
+                        }
+                        .scrollTargetLayout()
+                    }
+                    .scrollTargetBehavior(.viewAligned)
+                    .scrollPosition(id: $viewed, anchor: .center)
+                    .contentMargins(.horizontal, max(0, (proxy.size.width - cardWidth) / 2), for: .scrollContent)
+                    .frame(height: cardHeight)
+                    .animation(Motion.smooth, value: viewed)
+                }
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .accessibilityAddTraits(.isModal)
+        .accessibilityAction(.escape, close)
+    }
+
+    /// Previous, the slider through the neighbors, next, and close.
+    private var navigation: some View {
+        HStack(spacing: 8) {
+            Button { step(-1) } label: { Image(systemName: "chevron.left").frame(width: 32, height: 32) }
+                .disabled(index == 0)
+                .accessibilityLabel("Previous event")
+            Slider(
+                value: Binding(get: { Double(index) }, set: { seek(Int($0.rounded())) }),
+                in: 0...Double(max(1, events.count - 1)), step: 1
+            )
+            .disabled(events.count < 2)
+            .accessibilityLabel("Event")
+            .accessibilityValue("\(index + 1) of \(events.count)")
+            Button { step(1) } label: { Image(systemName: "chevron.right").frame(width: 32, height: 32) }
+                .disabled(index >= events.count - 1)
+                .accessibilityLabel("Next event")
+            Button(action: close) { Image(systemName: "xmark").frame(width: 32, height: 32) }
+                .accessibilityLabel("Close")
+        }
+        .font(.body.weight(.semibold))
+        .tint(theme.accent)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .background(.regularMaterial, in: Capsule())
+        .frame(maxWidth: 420)
+    }
+
+    private func step(_ delta: Int) { seek(index + delta) }
+
+    private func seek(_ target: Int) {
+        guard !events.isEmpty else { return }
+        let id = events[min(max(0, target), events.count - 1)].id
+        withAnimation(Motion.smooth) { viewed = id }
+    }
+}

@@ -34,23 +34,29 @@ struct CountabilibarView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .animation(.smooth(duration: 0.3), value: chips.map(\.id))
+            .animation(Motion.smooth(duration: 0.3), value: chips.map(\.id))
         }
     }
 
+    /// A chip is its server's logo and name in that server's colors (`serverLabel`: `rellmServerNameAndLogo`, or the
+    /// instance with "⇄ Mastodon"/"⇄ Bluesky" under it for the other networks).
     private func sourceChip(_ chip: Countabilibar.SourceCount) -> some View {
+        SourceStyled(source: chip.source) { style in sourceChip(chip, style) }
+    }
+
+    private func sourceChip(_ chip: Countabilibar.SourceCount, _ style: SourceStyle) -> some View {
         HStack(spacing: 6) {
             Button { toggleSource(chip.source) } label: {
                 Image(systemName: chip.isHidden ? "square" : "checkmark.square.fill")
-                    .foregroundStyle(chip.isHidden ? Color.secondary : theme.accent)
+                    .foregroundStyle(chip.isHidden ? Color.secondary : style.anchor)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(chip.isHidden ? "Show \(chip.title)" : "Hide \(chip.title)")
             Button {
-                withAnimation(.smooth) { expanded = expanded == chip.id ? nil : chip.id }
+                withAnimation(Motion.smooth) { expanded = expanded == chip.id ? nil : chip.id }
             } label: {
                 HStack(spacing: 4) {
-                    Text(chip.title).lineLimit(1)
+                    SourceLabel(style: style, logoSize: 22)
                     Text("\(chip.count)").monospacedDigit().foregroundStyle(.secondary)
                     if chip.hiddenAuthorCount > 0 {
                         Text("−\(chip.hiddenAuthorCount)").font(.caption2).foregroundStyle(.orange)
@@ -63,7 +69,8 @@ struct CountabilibarView: View {
         .font(.subheadline)
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(theme.wash.opacity(chip.isHidden ? 0.3 : 1), in: Capsule())
+        .background(Color(hex: style.theme.theme.primaryColor).opacity(chip.isHidden ? 0.06 : 0.16), in: Capsule())
+        .overlay(Capsule().strokeBorder(style.border, lineWidth: 1.5))
         .opacity(chip.isHidden ? 0.6 : 1)
     }
 

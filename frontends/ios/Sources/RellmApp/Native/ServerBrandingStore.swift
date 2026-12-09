@@ -27,19 +27,22 @@ final class ServerBrandingStore: ObservableObject {
         return cache.load(for: endpoint)
     }
 
-    /// Asks the servers that haven't been asked lately (`force`: all of them, now -- a "Reconnect").
+    /// Asks the servers that haven't been asked lately (`force`: all of them, now -- a "Reconnect"). Each request belongs to the
+    /// store, not to whoever asked: a view that goes away (its task is cancelled) neither stops the request nor makes the
+    /// server look unreachable, and the next asker finds it in flight.
     func refresh(_ hosts: [String], force: Bool = false) async {
-        await withTaskGroup(of: Void.self) { group in
-            for host in hosts {
-                if let at = fetchedAt[host], !force, Date().timeIntervalSince(at) < Self.staleAfter { continue }
-                guard inFlight.insert(host).inserted, let endpoint = ServerEndpoint(host) else { continue }
-                group.addTask { [client, cache] in
+        var started: [Task<Void, Never>] = []
+        for host in hosts {
+            if let at = fetchedAt[host], !force, Date().timeIntervalSince(at) < Self.staleAfter { continue }
+            guard inFlight.insert(host).inserted, let endpoint = ServerEndpoint(host) else { continue }
+            started.append(
+                Task { [client, cache] in
                     let branding = try? await client.fetchBranding(for: endpoint)
                     if let branding { cache.save(branding, for: endpoint) }
-                    await self.finish(host, branding)
-                }
-            }
+                    self.finish(host, branding)
+                })
         }
+        for task in started { await task.value }
     }
 
     private func finish(_ host: String, _ branding: ServerBranding?) {

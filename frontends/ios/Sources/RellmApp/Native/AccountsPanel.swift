@@ -2,7 +2,8 @@ import SwiftUI
 
 /// The Accounts panel: every account the app uses (Rellm servers, Mastodon, Bluesky) with what each needs -- for a Rellm
 /// account, its media storage, subscriptions and AI models -- the servers being read, and a form to add another account.
-/// A card above the Accounts button (bottom right), not the whole screen: swipe it down or to the right to dismiss it.
+/// A card above the Accounts button (bottom right), not the whole screen: swipe its top (the grab bar and title) down to dismiss
+/// it. Nothing else dismisses it by swiping -- sideways drags belong to the server chips (scrolling, reordering) and the form.
 struct AccountsPanel: View {
     @EnvironmentObject private var session: NativeSession
     @EnvironmentObject private var app: AppModel
@@ -49,7 +50,8 @@ private struct AccountsPanelContent: View {
     let close: () -> Void
     @State private var form = AddFormState()
     @State private var myMediaFor: RellmAccount?
-    @State private var drag: CGSize = .zero
+    /// How far the card has been pulled down by its header.
+    @State private var dragY: CGFloat = 0
     @State private var expandedAccount: String?
 
     init(model: AccountsModel, details: AccountDetailsModel, brandings: ServerBrandingStore, maxHeight: CGFloat, close: @escaping () -> Void) {
@@ -60,7 +62,7 @@ private struct AccountsPanelContent: View {
         self.close = close
     }
 
-    /// How far a swipe has to go (points) before letting go dismisses the panel.
+    /// How far a downward swipe has to go (points) before letting go dismisses the panel.
     private static let dismissDistance: CGFloat = 70
 
     var body: some View {
@@ -71,20 +73,30 @@ private struct AccountsPanelContent: View {
                     if session.storageProblem {
                         Label("This device's secure storage isn't working, so accounts may be signed out when the app closes.", systemImage: "lock.trianglebadge.exclamationmark")
                             .font(.footnote).foregroundStyle(.orange)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
                     }
                     serverStrip
                     if !session.book.isEmpty {
-                        Divider()
-                        accountList
+                        VStack(alignment: .leading, spacing: 14) {
+                            Divider()
+                            accountList
+                        }
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                     }
                     Divider()
                     AddAccountOrServer(model: model, state: $form, servers: session.rellmServers, lookFor: lookForHost)
                     if let message = model.message, !message.isEmpty {
                         Label(message, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.red)
+                            .transition(.opacity.combined(with: .move(edge: .bottom)))
                     }
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 16)
+                // Whatever appears or goes (the storage warning, the account list, a message) eases in and out, and the card
+                // grows or shrinks with it.
+                .animation(Motion.smooth, value: session.storageProblem)
+                .animation(Motion.smooth, value: session.book.isEmpty)
+                .animation(Motion.smooth, value: model.message)
             }
             .scrollBounceBehavior(.basedOnSize)
         }
@@ -92,18 +104,14 @@ private struct AccountsPanelContent: View {
         .frame(maxHeight: maxHeight)
         .fixedSize(horizontal: false, vertical: true)
         .glassCard(cornerRadius: 26)
-        .overlay { if model.isBusy { ProgressView().padding().background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12)) } }
-        .offset(x: max(0, drag.width), y: max(0, drag.height))
-        .opacity(1 - min(0.5, Double(max(drag.width, drag.height, 0)) / 400))
-        // A swipe to the right anywhere on the card also dismisses it; it can't be mistaken for scrolling (that is vertical).
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 24)
-                .onChanged { value in
-                    guard abs(value.translation.width) > abs(value.translation.height) * 1.5, value.translation.width > 0 else { return }
-                    drag = CGSize(width: value.translation.width, height: 0)
-                }
-                .onEnded { value in finish(value, horizontalOnly: true) }
-        )
+        .overlay {
+            if model.isBusy {
+                ProgressView().padding().background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12)).transition(.opacity)
+            }
+        }
+        .animation(Motion.smooth, value: model.isBusy)
+        .offset(y: dragY)
+        .opacity(1 - min(0.5, Double(dragY) / 400))
         .onAppear { if session.book.isEmpty { form.open = true } }
         .task(id: session.rellmServers) { await brandings.refresh(session.rellmServers.filter { $0 != session.mainHost }) }
         .sheet(item: $myMediaFor) { account in
@@ -118,7 +126,8 @@ private struct AccountsPanelContent: View {
         .accessibilityAction(.escape) { close() }
     }
 
-    /// A grab bar and the title. Dragging it in any direction (down or right) moves the card and, far enough, closes it.
+    /// A grab bar and the title. Dragging it *down* pulls the card down and, far enough (or flicked), closes it; sideways and
+    /// upward drags do nothing, and nothing below the header reacts to swipes at all.
     private var header: some View {
         VStack(spacing: 6) {
             Capsule().fill(.secondary.opacity(0.5)).frame(width: 40, height: 5).padding(.top, 8)
@@ -133,21 +142,34 @@ private struct AccountsPanelContent: View {
         }
         .contentShape(Rectangle())
         .gesture(
-            DragGesture(minimumDistance: 6)
-                .onChanged { drag = CGSize(width: $0.translation.width, height: $0.translation.height) }
-                .onEnded { finish($0, horizontalOnly: false) }
+            DragGesture(minimumDistance: 8)
+                .onChanged { value in
+                    // Only a mostly vertical drag counts; the card follows it down and never goes above where it sits.
+                    // A pull that turns sideways or back up lets the card settle back where it sits.
+                    dragY = Self.isDownward(value.translation) ? value.translation.height : 0
+                }
+                .onEnded { value in finish(value) }
         )
     }
 
-    private func finish(_ value: DragGesture.Value, horizontalOnly: Bool) {
-        let far = value.translation.width > Self.dismissDistance || (!horizontalOnly && value.translation.height > Self.dismissDistance)
+    /// A drag that goes down, and more down than sideways.
+    static func isDownward(_ translation: CGSize) -> Bool {
+        translation.height > 0 && translation.height >= abs(translation.width)
+    }
+
+    private func finish(_ value: DragGesture.Value) {
+        guard Self.isDownward(value.translation) else {
+            withAnimation(Motion.smooth) { dragY = 0 }
+            return
+        }
+        let far = value.translation.height > Self.dismissDistance
         // A quick flick counts too.
-        let flick = value.predictedEndTranslation.width > 220 || (!horizontalOnly && value.predictedEndTranslation.height > 260)
+        let flick = value.predictedEndTranslation.height > 260
         if far || flick {
             close()
-            drag = .zero
+            dragY = 0
         } else {
-            withAnimation(.smooth) { drag = .zero }
+            withAnimation(Motion.smooth) { dragY = 0 }
         }
     }
 
@@ -182,9 +204,10 @@ private struct AccountsPanelContent: View {
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: 8) {
                 ForEach(Array(chips.enumerated()), id: \.element.key) { index, chip in
-                    serverChip(chip, index: index, count: chips.count)
+                    serverChip(chip, index: index, count: chips.count).transition(.reorderItem)
                 }
             }
+            .animatedReorder(chips.map(\.key))
             .padding(.vertical, 2)
         }
         .scrollClipDisabled()
@@ -238,9 +261,10 @@ private struct AccountsPanelContent: View {
         let rows = session.book.accountRows
         return VStack(spacing: 8) {
             ForEach(Array(rows.enumerated()), id: \.element.key) { index, row in
-                accountChip(row, index: index, count: rows.count)
+                accountChip(row, index: index, count: rows.count).transition(.reorderItem)
             }
         }
+        .animatedReorder(rows.map(\.key))
     }
 
     @ViewBuilder
@@ -264,7 +288,7 @@ private struct AccountsPanelContent: View {
                     removeTitle: "Sign out", remove: { Task { await model.signOut(account) } },
                     expandable: account.enabled && !account.needsPassword,
                     expanded: expandedAccount == id,
-                    toggleExpanded: { withAnimation(.smooth) { expandedAccount = expandedAccount == id ? nil : id } }
+                    toggleExpanded: { withAnimation(Motion.smooth) { expandedAccount = expandedAccount == id ? nil : id } }
                 ) {
                     RellmAccountDetails(
                         account: account, details: details,
@@ -447,7 +471,7 @@ private struct ServerLogo: View {
     private var letter: some View {
         ZStack {
             look.onPrimary.opacity(0.18)
-            Text(String(look.name.first.map { String($0).uppercased() } ?? "?")).font(.system(size: size * 0.5, weight: .bold)).foregroundStyle(look.onPrimary)
+            Text(AvatarInitial.letter(for: look.name)).font(.system(size: size * 0.5, weight: .bold)).foregroundStyle(look.onPrimary)
         }
     }
 }
@@ -637,7 +661,7 @@ struct AddFormState: Equatable {
     var appPassword = ""
 
     mutating func select(network: Network, host: String) {
-        withAnimation(.smooth) {
+        withAnimation(Motion.smooth) {
             open = true
             self.network = network
             switch network {
@@ -664,8 +688,10 @@ private struct AddAccountOrServer: View {
         VStack(alignment: .leading, spacing: 10) {
             header
             if state.open {
-                Group {
-                    switch state.network {
+                // The three forms sit side by side, in the tabs' order, and slide as the tabs are switched: Rellm to Bluesky
+                // or Mastodon moves toward the left, back again toward the right. The height follows the shown form's.
+                SlidingPager(pages: AddFormState.Network.allCases, selection: state.network) { network in
+                    switch network {
                     case .rellm: rellm
                     case .mastodon: mastodon
                     case .bluesky: bluesky
@@ -674,8 +700,8 @@ private struct AddAccountOrServer: View {
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .animation(.smooth, value: state.open)
-        .animation(.smooth, value: state.network)
+        .animation(Motion.smooth, value: state.open)
+        .animation(Motion.smooth, value: state.network)
     }
 
     /// The server whose colors tint the form: the one typed in the Server field when it is a known server, else the app's own.
@@ -695,20 +721,20 @@ private struct AddAccountOrServer: View {
     @ViewBuilder
     private var header: some View {
         if !state.open {
-            Button { withAnimation(.smooth) { state.open = true } } label: {
+            Button { withAnimation(Motion.smooth) { state.open = true } } label: {
                 Text("Add Account/Server…").font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 10)
             }
             .buttonStyle(ThemedButtonStyle(look: look))
         } else {
             HStack(spacing: 6) {
                 if !session.book.isEmpty {
-                    Button { withAnimation(.smooth) { state.open = false } } label: { Text("←").font(.subheadline.weight(.bold)).frame(width: 36, height: 34) }
+                    Button { withAnimation(Motion.smooth) { state.open = false } } label: { Text("←").font(.subheadline.weight(.bold)).frame(width: 36, height: 34) }
                         .buttonStyle(ThemedButtonStyle(look: look, filled: false))
                         .disabled(model.isBusy)
                         .accessibilityLabel("Back")
                 }
                 ForEach(AddFormState.Network.allCases) { network in
-                    Button { state.network = network } label: {
+                    Button { withAnimation(Motion.smooth) { state.network = network } } label: {
                         Text(network.rawValue).font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 8)
                     }
                     .buttonStyle(ThemedButtonStyle(look: look, filled: state.network == network))
@@ -725,34 +751,42 @@ private struct AddAccountOrServer: View {
             ClearableField(title: "Server", text: $state.server, keyboard: .URL, content: .URL, disabled: model.isBusy)
                 .onSubmit { Task { await addServer() } }
             // A server the app doesn't know yet: add it first (the web app's "Add Server").
-            if !knownServer && !state.server.trimmingCharacters(in: .whitespaces).isEmpty {
+            if showsAddServer {
                 Button { Task { await addServer() } } label: {
                     Text(model.isBusy ? "Checking…" : "Add Server").font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 9)
                 }
                 .buttonStyle(ThemedButtonStyle(look: look, nav: true))
                 .disabled(model.isBusy)
-                .transition(.opacity)
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
             if knownServer {
-                TextField("Username", text: $state.username)
-                    .textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    .textFieldStyle(.roundedBorder)
-                SecureField("Password", text: $state.password).textContentType(.password).textFieldStyle(.roundedBorder)
-                HStack(spacing: 8) {
-                    Button { Task { await signIn(create: false) } } label: {
-                        Text("Log In").font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 9)
+                // Username, Password and the buttons appear (and go) together, the form growing (shrinking) around them.
+                VStack(alignment: .leading, spacing: 10) {
+                    TextField("Username", text: $state.username)
+                        .textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .textFieldStyle(.roundedBorder)
+                    SecureField("Password", text: $state.password).textContentType(.password).textFieldStyle(.roundedBorder)
+                    HStack(spacing: 8) {
+                        Button { Task { await signIn(create: false) } } label: {
+                            Text("Log In").font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 9)
+                        }
+                        .buttonStyle(ThemedButtonStyle(look: look))
+                        Button { Task { await signIn(create: true) } } label: {
+                            Text("Create Account").font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 9)
+                        }
+                        .buttonStyle(ThemedButtonStyle(look: look, filled: false))
                     }
-                    .buttonStyle(ThemedButtonStyle(look: look))
-                    Button { Task { await signIn(create: true) } } label: {
-                        Text("Create Account").font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 9)
-                    }
-                    .buttonStyle(ThemedButtonStyle(look: look, filled: false))
+                    .disabled(state.username.isEmpty || state.password.isEmpty || model.isBusy)
                 }
-                .disabled(state.username.isEmpty || state.password.isEmpty || model.isBusy)
-                .transition(.opacity)
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
+        .animation(Motion.smooth, value: knownServer)
+        .animation(Motion.smooth, value: showsAddServer)
     }
+
+    /// The "Add Server" button is offered for a server the app doesn't know yet.
+    private var showsAddServer: Bool { !knownServer && !state.server.trimmingCharacters(in: .whitespaces).isEmpty }
 
     private func addServer() async {
         if await model.addServer(state.server) { state.server = normalized(state.server) }
@@ -766,7 +800,7 @@ private struct AddAccountOrServer: View {
         if ok {
             state.password = ""
             state.username = ""
-            withAnimation(.smooth) { state.open = false }
+            withAnimation(Motion.smooth) { state.open = false }
         }
     }
 
@@ -783,7 +817,7 @@ private struct AddAccountOrServer: View {
                 }
                 .buttonStyle(ThemedButtonStyle(look: look, nav: true))
                 Button {
-                    Task { if await model.connectMastodon(instance: state.instance) { state.instance = ""; withAnimation(.smooth) { state.open = false } } }
+                    Task { if await model.connectMastodon(instance: state.instance) { state.instance = ""; withAnimation(Motion.smooth) { state.open = false } } }
                 } label: {
                     Text("Connect").font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 9)
                 }
@@ -808,7 +842,7 @@ private struct AddAccountOrServer: View {
                     if await model.connectBluesky(handle: state.handle, appPassword: state.appPassword) {
                         state.handle = ""
                         state.appPassword = ""
-                        withAnimation(.smooth) { state.open = false }
+                        withAnimation(Motion.smooth) { state.open = false }
                     }
                 }
             } label: {

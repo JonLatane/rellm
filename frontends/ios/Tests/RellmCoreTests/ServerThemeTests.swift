@@ -115,4 +115,10 @@ final class ServerThemeTests: XCTestCase {
         XCTAssertEqual(navAccent.accentBgColor, red.darkColor)
         XCTAssertEqual(ServerTheme(primary: gray, nav: red, darkMode: true).accentBgColor, red.lightColor)
     }
+
+    func testCardAlphasAreTheElmStylesheetsHexSuffixes() {
+        // `border-color-primary-anchor-50` is anchor + "80"; `background-color-primary-5` is primary + "05".
+        XCTAssertEqual(ServerTheme.cardBorderAlpha, 128.0 / 255, accuracy: 1e-9)
+        XCTAssertEqual(ServerTheme.cardWashAlpha, 5.0 / 255, accuracy: 1e-9)
+    }
 }

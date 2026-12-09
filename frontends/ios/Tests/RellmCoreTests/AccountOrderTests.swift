@@ -70,4 +70,37 @@ final class AccountOrderTests: XCTestCase {
         XCTAssertEqual(old.serverOrder, [])
         XCTAssertEqual(old.serverChips(main: "a.example").map(\.key), ["rellm:a.example", "rellm:x.example"])
     }
+
+    func testTheAccountsButtonShowsOnlySignedInEnabledAccountsInThePanelsOrder() {
+        func rellm(_ user: String, enabled: Bool = true, needsPassword: Bool = false) -> RellmAccount {
+            RellmAccount(
+                host: "a.example", userId: user, username: user, displayName: nil, avatarMediaId: nil, refreshToken: "r",
+                enabled: enabled, needsPassword: needsPassword)
+        }
+        var book = AccountBook()
+        book.rellm = [rellm("one"), rellm("off", enabled: false), rellm("expired", needsPassword: true), rellm("two")]
+        book.mastodon = [
+            MastodonAccount(instanceHost: "m.example", username: "tooter", accessToken: "t", clientId: "c"),
+            MastodonAccount(instanceHost: "m.example", username: "away", accessToken: "t", clientId: "c", enabled: false),
+        ]
+        book.bluesky = [
+            BlueskyAccount(did: "did:1", handle: "sky.example", pdsHost: "p.example", accessJwt: "a", refreshJwt: "r", needsReauth: true),
+            BlueskyAccount(did: "did:2", handle: "sky2.example", pdsHost: "p.example", accessJwt: "a", refreshJwt: "r"),
+        ]
+        XCTAssertEqual(
+            book.menuAccounts.map(\.key),
+            ["rellm:a.example:one", "rellm:a.example:two", "mastodon:m.example:tooter", "bluesky:did:2"])
+        // Reordering in the panel reorders the button's avatars the same way.
+        XCTAssertTrue(book.moveAccount("bluesky:did:2", onto: "rellm:a.example:one"))
+        XCTAssertEqual(book.menuAccounts.first?.key, "bluesky:did:2")
+        XCTAssertTrue(AccountBook().menuAccounts.isEmpty)
+    }
+
+    func testAnAvatarWithoutAPictureShowsTheFirstLetterOfTheName() {
+        XCTAssertEqual(AvatarInitial.letter(for: "jon"), "J")
+        XCTAssertEqual(AvatarInitial.letter(for: "  élan "), "É")
+        XCTAssertEqual(AvatarInitial.letter(for: "🎸 band"), "🎸")
+        XCTAssertEqual(AvatarInitial.letter(for: "   "), "?")
+        XCTAssertEqual(AvatarInitial.letter(for: ""), "?")
+    }
 }
