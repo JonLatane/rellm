@@ -30,6 +30,25 @@ final class ServerBrandingTests: XCTestCase {
         XCTAssertNil(try ServerBranding.decode(serverConfiguration: []).calendarSpan)
     }
 
+    func testReadsTheEventsFilterDefaultAndLookbackAndThePostsDefaultSort() throws {
+        // Unset: nothing said.
+        let none = try ServerBranding.decode(serverConfiguration: [])
+        XCTAssertNil(none.showStartedOrLongEventsByDefault)
+        XCTAssertNil(none.calendarLookbackDays)
+        XCTAssertNil(none.defaultPostsSort)
+        // Event settings with neither field: the flag's proto3 default is false (the filter starts on).
+        let plain = try ServerBranding.decode(serverConfiguration: PB.bytes(23, PB.uint(8, 1)))
+        XCTAssertEqual(plain.showStartedOrLongEventsByDefault, false)
+        XCTAssertNil(plain.calendarLookbackDays)
+        let set = try ServerBranding.decode(serverConfiguration: PB.bytes(23, PB.uint(7, 30) + PB.uint(9, 1)))
+        XCTAssertEqual(set.showStartedOrLongEventsByDefault, true)
+        XCTAssertEqual(set.calendarLookbackDays, 30)
+        XCTAssertEqual(try ServerBranding.decode(serverConfiguration: PB.bytes(22, PB.uint(7, 2))).defaultPostsSort, .following)
+        XCTAssertEqual(try ServerBranding.decode(serverConfiguration: PB.bytes(22, PB.uint(7, 1))).defaultPostsSort, .popular)
+        // RECENT is the zero value: a block with no `default_sort` still says "recent".
+        XCTAssertEqual(try ServerBranding.decode(serverConfiguration: PB.bytes(22, PB.uint(1, 1))).defaultPostsSort, .recent)
+    }
+
     func testUnsetColorsFallBackToTheServersDefaults() throws {
         let branding = try ServerBranding.decode(serverConfiguration: PB.serverConfiguration())
         XCTAssertNil(branding.primaryColor)

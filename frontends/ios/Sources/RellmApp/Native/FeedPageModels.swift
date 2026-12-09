@@ -26,6 +26,7 @@ final class PostsModel: ObservableObject {
     private var generation = 0
     private var task: Task<Void, Never>?
     private var started = false
+    private var modeChosen = false
 
     init(session: NativeSession, mode: FeedMode = .recent, filter: FeedAuthorFilter? = nil) {
         self.session = session
@@ -109,9 +110,23 @@ final class PostsModel: ObservableObject {
 
     func setMode(_ newMode: FeedMode) {
         guard newMode != mode, newMode != .following || followingAvailable else { return }
+        modeChosen = true
         mode = newMode
         reload()
     }
+
+    /// How the server says its feed starts (`PostSettings.default_sort`), until the reader has picked a sort of their own.
+    /// "Following" needs someone signed in to follow from, so without one the feed starts Recent.
+    func applyServerDefault(_ serverMode: FeedMode) {
+        guard !modeChosen else { return }
+        let wanted = serverMode == .following && !followingAvailable ? FeedMode.recent : serverMode
+        guard wanted != mode else { return }
+        mode = wanted
+        if started { reload() }
+    }
+
+    /// The feed the export button offers: the main server's, or one user's.
+    var exportTarget: FeedExportTarget? { FeedExportTarget.of(filter: filter, mainHost: session.mainHost) }
 
     /// The reader scrolled near the end of `post`'s row: show more, and fetch more if that runs low.
     func onAppear(of post: FeedPost) {
@@ -260,6 +275,13 @@ final class EventsModel: ObservableObject {
     @Published private(set) var searchText = ""
     /// "Events After": show what is still going on after this moment (instead of now).
     @Published private(set) var endsAfter: Date?
+    /// The filter ("▽" on the web): leaves out the events that have already started (in the calendar: the ones that last more
+    /// than a day). It starts as the server says (`EventSettings.show_started_or_long_events_by_default`) until the reader
+    /// picks one; it never applies to an "Events After" date, where there is no "already started".
+    @Published private(set) var hidesStartedOrLong: Bool
+    /// Whether anything loaded is something the filter could hide: when not, there is nothing to offer a button for.
+    @Published private(set) var canFilter = false
+    private var filterChosen = false
     private var activeSearch = ""
     private var searchTask: Task<Void, Never>?
 
@@ -277,8 +299,9 @@ final class EventsModel: ObservableObject {
 
     init(
         session: NativeSession, filter: FeedAuthorFilter? = nil, embedded: Bool = false, layout: EventLayout? = nil,
-        span: CalendarSpan? = nil, calendar: EventCalendar = EventCalendar(), now: Date = Date()
+        span: CalendarSpan? = nil, hidesStartedOrLong: Bool = true, calendar: EventCalendar = EventCalendar(), now: Date = Date()
     ) {
+        self.hidesStartedOrLong = hidesStartedOrLong
         self.session = session
         self.embedded = embedded
         self.layout = layout ?? EventLayout.initial(embedded: embedded)
@@ -428,6 +451,31 @@ final class EventsModel: ObservableObject {
         Task { await reload(keepingLoaded: true) }
     }
 
+    /// The feed the export button offers: the main server's, or one user's.
+    var exportTarget: FeedExportTarget? { FeedExportTarget.of(filter: filter, mainHost: session.mainHost) }
+
+    /// What the filter button says it does (the web app's tooltip).
+    var filterLabel: String {
+        if layout.showsMonth {
+            return hidesStartedOrLong ? "Showing events that are under 24 hours" : "Hide events that are 24+ hours"
+        }
+        return hidesStartedOrLong ? "Showing only events that haven't started" : "Hide events that have already started"
+    }
+
+    /// The reader switched the filter.
+    func toggleFilter() {
+        filterChosen = true
+        hidesStartedOrLong.toggle()
+        recompute()
+    }
+
+    /// The server's choice for the filter, until the reader has made theirs.
+    func applyFilterDefault(_ hides: Bool) {
+        guard !filterChosen, hides != hidesStartedOrLong else { return }
+        hidesStartedOrLong = hides
+        recompute()
+    }
+
     /// The calendar's day view for `date` (what tapping a day's number, or a week's column header, does).
     func showDay(_ date: Date) {
         span = .day
@@ -491,14 +539,20 @@ final class EventsModel: ObservableObject {
             guard let range else { return true }
             return event.endsAt > range.lowerBound && event.startsAt < range.upperBound
         }
+        // The filter has no meaning against an "Events After" date.
+        let now = Date()
+        let inCalendar = layout.showsMonth
+        let filterable = endsAfter == nil
+        canFilter = filterable && all.contains { $0.isHiddenByFilter(calendar: inCalendar, now: now) }
+        let kept = filterable && hidesStartedOrLong ? all.filter { !$0.isHiddenByFilter(calendar: inCalendar, now: now) } : all
         bar.register(all, sources: sources)
-        events = bar.filtered(all)
+        events = bar.filtered(kept)
         // The counts are of what the page shows: with a week drawn among the weeks loaded either side, just that week.
         if layout.showsMonth && span == .week {
             let week = calendar.range(of: month, span: .week)
-            chips = bar.counts(for: all.filter { $0.endsAt > week.lowerBound && $0.startsAt < week.upperBound }, sources: sources)
+            chips = bar.counts(for: kept.filter { $0.endsAt > week.lowerBound && $0.startsAt < week.upperBound }, sources: sources)
         } else {
-            chips = bar.counts(for: all, sources: sources)
+            chips = bar.counts(for: kept, sources: sources)
         }
     }
 }

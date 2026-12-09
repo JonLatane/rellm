@@ -23,6 +23,30 @@ struct ServerBranding: Codable, Equatable, Sendable {
     var federation = FederationDefaults()
     /// How wide the Events calendar starts out (`EventSettings.default_calendar_display_mode`); nil until a server has said.
     var calendarSpan: CalendarSpan?
+    /// `EventSettings.show_started_or_long_events_by_default`: the Events filter (hide events that have started, or -- in the
+    /// calendar -- long ones) starts *off* when true, *on* when false (a server that has said nothing: on).
+    var showStartedOrLongEventsByDefault: Bool?
+    /// `EventSettings.calendar_lookback_days`: how far back the "Upcoming Events" listing looks (nil: the web app's 14).
+    var calendarLookbackDays: Int?
+    /// `PostSettings.default_sort`: the feed the Posts page starts on (nil: Recent).
+    var defaultPostsSort: DefaultPostsSort?
+
+    /// Whether the Events filter starts on: unless the server chose to show everything (a server that has said nothing: on).
+    var hidesStartedOrLongEventsByDefault: Bool { !(showStartedOrLongEventsByDefault ?? false) }
+
+    /// How the Posts feed starts out (`PostSettings.default_sort`; a server that has said nothing: Recent).
+    var defaultFeedMode: FeedMode {
+        switch defaultPostsSort {
+        case .popular: return .popular
+        case .following: return .following
+        case .recent, nil: return .recent
+        }
+    }
+
+    /// `DefaultPostsSort` (`server_configuration.proto`).
+    enum DefaultPostsSort: Int, Codable, Equatable, Sendable {
+        case recent = 0, popular = 1, following = 2
+    }
 
     /// Used until a server has ever answered: Rellm's own defaults (`DEFAULT_PRIMARY_COLOR`/`DEFAULT_NAV_COLOR` in
     /// the backend's `logic/custom_css.rs`) and the default tab set.
@@ -209,14 +233,43 @@ extension ServerBranding {
                 if let info = field.value.message { branding.federation = (try? FederationDefaults.decode(federationInfo: info)) ?? FederationDefaults() }
             case 19:
                 if let tabs = field.value.message { branding.tabs = try NavigationTabs.decode(tabSet: tabs) }
+            case 22:
+                // `PostSettings.default_sort = 7` (absent: RECENT, the proto's zero value). Costs only itself if malformed.
+                if let settings = field.value.message { branding.defaultPostsSort = (try? Self.decodeDefaultPostsSort(settings)) ?? .recent }
             case 23:
-                // `EventSettings.default_calendar_display_mode = 8` (absent: WEEK, the proto's zero value).
-                if let settings = field.value.message { branding.calendarSpan = (try? Self.decodeCalendarSpan(settings)) ?? .week }
+                // `EventSettings.calendar_lookback_days = 7`, `.default_calendar_display_mode = 8` (absent: WEEK, the proto's zero
+                // value), `.show_started_or_long_events_by_default = 9`.
+                if let settings = field.value.message {
+                    branding.calendarSpan = (try? Self.decodeCalendarSpan(settings)) ?? .week
+                    branding.mergeEventSettings(settings)
+                }
             default:
                 break
             }
         }
         return branding
+    }
+
+    private static func decodeDefaultPostsSort(_ bytes: [UInt8]) throws -> DefaultPostsSort {
+        var reader = ProtoReader(bytes)
+        while let field = try reader.next() {
+            if field.number == 7 { return field.value.uint.flatMap { Int(exactly: $0) }.flatMap { DefaultPostsSort(rawValue: $0) } ?? .recent }
+        }
+        return .recent
+    }
+
+    /// The event settings other than the calendar's view. (A malformed block keeps what was read before it.)
+    private mutating func mergeEventSettings(_ bytes: [UInt8]) {
+        // The proto3 zero values -- a server that chose "show them" (`true`) sends the flag; one that chose "hide" sends nothing.
+        showStartedOrLongEventsByDefault = false
+        var reader = ProtoReader(bytes)
+        while let field = try? reader.next() {
+            switch field.number {
+            case 7: calendarLookbackDays = field.value.uint.flatMap { Int(exactly: $0) }
+            case 9: showStartedOrLongEventsByDefault = (field.value.uint ?? 0) != 0
+            default: break
+            }
+        }
     }
 
     private static func decodeCalendarSpan(_ bytes: [UInt8]) throws -> CalendarSpan {

@@ -111,6 +111,21 @@ struct FeedEvent: Identifiable, Equatable, Sendable {
     var occasionCount: Int = 1
 }
 
+extension FeedEvent {
+    /// How long an event can last before the calendar's filter calls it "long" (as the web app's `longEventThresholdHours`).
+    static let longEventDuration: TimeInterval = 24 * 3600
+
+    /// Lasts more than a day: what makes a calendar's day-by-day grid hard to read.
+    var isLong: Bool { endsAt.timeIntervalSince(startsAt) > Self.longEventDuration }
+    func hasStarted(by now: Date) -> Bool { startsAt <= now }
+    func hasEnded(by now: Date) -> Bool { endsAt <= now }
+
+    /// What the Events filter ("▽" on the web) hides: in the calendar the long events, otherwise the ones already under way.
+    func isHiddenByFilter(calendar: Bool, now: Date) -> Bool {
+        calendar ? isLong : (hasStarted(by: now) && !hasEnded(by: now))
+    }
+}
+
 /// What a user list shows.
 struct FeedUser: Identifiable, Equatable, Sendable {
     var id: String
