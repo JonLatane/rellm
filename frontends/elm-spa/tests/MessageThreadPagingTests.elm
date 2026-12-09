@@ -4,13 +4,56 @@ module MessageThreadPagingTests exposing (suite)
 -}
 
 import Components.Messages as Messages
+import Bytes.Encode
+import Dict
 import Expect
+import Grpc
 import Proto.Rellm exposing (GetMessagesResponse, defaultGetMessagesResponse)
 import Test exposing (Test, describe, test)
 
 
 suite : Test
 suite =
+    describe "Messages thread reading"
+        [ threadNextCursorTests
+        , definitiveDenialTests
+        ]
+
+
+badStatus : Grpc.GrpcStatus -> String -> Grpc.Error
+badStatus status message =
+    Grpc.BadStatus
+        { metadata = { url = "https://rellm.example/rellm.Rellm/GetMessages", statusCode = 200, statusText = "OK", headers = Dict.empty }
+        , response = Bytes.Encode.encode (Bytes.Encode.sequence [])
+        , errMessage = message
+        , status = status
+        }
+
+
+definitiveDenialTests : Test
+definitiveDenialTests =
+    describe "Messages.isDefinitiveDenial"
+        [ test "a thread that is gone or not the account's is final" <|
+            \_ ->
+                [ badStatus Grpc.NotFound "messaging_group_not_found", badStatus Grpc.PermissionDenied "" ]
+                    |> List.map Messages.isDefinitiveDenial
+                    |> Expect.equal [ True, True ]
+        , test "a refused refresh token (signed out) is final" <|
+            \_ -> Messages.isDefinitiveDenial (badStatus Grpc.Unauthenticated "not_authorized") |> Expect.equal True
+        , test "an access token that ran out, a server hiccup and a dead network are retried" <|
+            \_ ->
+                [ badStatus Grpc.Unauthenticated "invalid_auth_token"
+                , badStatus Grpc.Internal "error_loading_messages"
+                , Grpc.Timeout
+                , Grpc.NetworkError
+                ]
+                    |> List.map Messages.isDefinitiveDenial
+                    |> Expect.equal [ False, False, False, False ]
+        ]
+
+
+threadNextCursorTests : Test
+threadNextCursorTests =
     describe "Messages.threadNextCursor"
         [ test "goes on with the server's cursor while it says another page follows" <|
             \_ ->

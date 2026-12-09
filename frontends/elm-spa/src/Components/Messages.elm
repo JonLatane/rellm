@@ -11,6 +11,7 @@ module Components.Messages exposing
     , fetchMessagingGroup
     , groupRouteId
     , hasEligibleAccount
+    , isDefinitiveDenial
     , isUnread
     , markMessagesRead
     , messageKey
@@ -589,3 +590,19 @@ groupRouteId mainFrontendHost groupHost groupId =
 
     else
         groupId ++ "@" ++ groupHost
+
+
+{-| A failure that will not pass by trying again: the account is not (or no longer) allowed to read the thread, it is gone, or the
+session itself is over. The server answers `NotFound` only for a row that really is absent (any other database failure is
+`Internal`), and `Unauthenticated` with `not_authorized` is `AccessToken` refusing the refresh token -- the session was signed out. A
+plain `invalid_auth_token` is not one: an access token that ran out mid-read says nothing about the session, and is refreshed and
+the read retried.
+-}
+isDefinitiveDenial : Grpc.Error -> Bool
+isDefinitiveDenial err =
+    case err of
+        Grpc.BadStatus { status, errMessage } ->
+            status == Grpc.PermissionDenied || status == Grpc.NotFound || (status == Grpc.Unauthenticated && errMessage == "not_authorized")
+
+        _ ->
+            False
