@@ -297,6 +297,7 @@ struct AboutPage: View {
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .reportsScroll()
         .contentMargins(.bottom, barInset, for: .scrollContent)
         .task { isAdmin = await session.viewer(host: session.mainHost)?.isAdmin ?? false }
     }
@@ -311,6 +312,7 @@ struct PostTabPage: View {
         ScrollView {
             SinglePostContent(postId: postId).padding(12)
         }
+        .reportsScroll()
         .contentMargins(.bottom, barInset, for: .scrollContent)
     }
 }

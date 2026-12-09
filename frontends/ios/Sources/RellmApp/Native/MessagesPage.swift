@@ -236,6 +236,7 @@ struct MessagesContent: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .reportsScroll()
             .refreshable { await inbox.refresh() }
         }
     }
@@ -392,6 +393,7 @@ struct MessageThreadPage: View {
                     }
                     .padding(12)
                 }
+                .reportsScroll()
                 .onChange(of: model.messages.count) { _, _ in
                     if let last = model.messages.last { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } }
                 }

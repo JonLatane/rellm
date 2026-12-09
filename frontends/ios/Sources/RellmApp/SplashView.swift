@@ -49,14 +49,16 @@ struct SplashView: View {
 private struct SplashSpinner: View {
     let color: Color
     @State private var turning = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Circle()
             .trim(from: 0.08, to: 0.8)
             .stroke(color, style: StrokeStyle(lineWidth: 3, lineCap: .round))
             .frame(width: 26, height: 26)
-            .rotationEffect(.degrees(turning ? 360 : 0))
-            .animation(.linear(duration: 0.9).repeatForever(autoreverses: false), value: turning)
+            // With Reduce Motion on, the ring just sits there (still reading as "loading" next to the splash).
+            .rotationEffect(.degrees(turning && !reduceMotion ? 360 : 0))
+            .animation(reduceMotion ? nil : .linear(duration: 0.9).repeatForever(autoreverses: false), value: turning)
             .onAppear { turning = true }
             .accessibilityHidden(true)
     }

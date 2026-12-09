@@ -42,6 +42,16 @@ final class ColorTests: XCTestCase {
         XCTAssertEqual(BrandPalette(branding: branding, dark: false).onPrimary, .white)
     }
 
+    func testTextOnPrimaryFallsBackWhenColorMetaChoiceIsUnreadable() {
+        // A vivid green: ColorMeta says white (luma <= 0.5), but white is under 3:1 on it and black is far better.
+        var branding = ServerBranding()
+        branding.primaryColor = 0x00B200
+        let green = RGBColor(argb: 0x00B200)
+        XCTAssertEqual(ColorMeta(argb: 0x00B200).textColor, "#ffffff")
+        XCTAssertLessThan(green.contrast(with: .white), BrandPalette.minimumContrast)
+        XCTAssertEqual(BrandPalette(branding: branding, dark: false).onPrimary, .black)
+    }
+
     func testDefaultServerColorsGiveReadableTintInBothAppearances() {
         let branding = ServerBranding()  // #424242 primary, white navigation
         let light = BrandPalette(branding: branding, dark: false)

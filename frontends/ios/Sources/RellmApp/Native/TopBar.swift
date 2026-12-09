@@ -70,7 +70,7 @@ struct TopBarBackdrop: View {
     var body: some View {
         ZStack {
             Rectangle().fill(.ultraThinMaterial)
-            Rectangle().fill(theme.bar.opacity(scrolled ? 0.58 : 0.94))
+            Rectangle().fill(theme.bar.opacity(scrolled ? 0.72 : 0.94))
         }
         // Solid down to the buttons' row, then a soft fade into the page.
         .mask(
@@ -179,13 +179,16 @@ struct BarGlyph: View {
     let systemName: String
     var highlighted = false
     @Environment(\.appTheme) private var theme
+    @Environment(\.inGlassPanel) private var inGlassPanel
 
     var body: some View {
+        // In the popover the glyph sits on the card's glass, not on the server color, so it takes the system's own contrast.
+        let ink = inGlassPanel ? Color.primary : theme.onBar
         Image(systemName: systemName)
             .font(.system(size: 19, weight: .semibold))
-            .foregroundStyle(theme.onBar)
+            .foregroundStyle(ink)
             .frame(width: TopBarMetrics.buttonSize, height: TopBarMetrics.buttonSize)
-            .background(highlighted ? theme.onBar.opacity(0.18) : Color.clear, in: Circle())
+            .background(highlighted ? ink.opacity(0.18) : Color.clear, in: Circle())
             .contentShape(Circle())
     }
 }
@@ -291,6 +294,7 @@ struct TopPanelCard: View {
             }
             .navigationDestination(for: AppRoute.self) { RouteDestination(route: $0) }
         }
+        .glassNavigationContainer()
         .toolbarBackground(.hidden, for: .navigationBar)
         .environment(\.barInset, 12)
         .environment(\.clearsKeyboard, false)
@@ -303,6 +307,21 @@ struct TopPanelCard: View {
         .clipShape(RoundedRectangle(cornerRadius: Self.corner, style: .continuous))
         .shadow(color: .black.opacity(0.25), radius: 18, y: 8)
         .accessibilityAction(.escape) { close() }
+        // Escape on a hardware keyboard closes it too (the close button this replaced was its only focusable way out).
+        .background(Button("Close", action: close).keyboardShortcut(.escape, modifiers: []).opacity(0).accessibilityHidden(true))
+    }
+}
+
+extension View {
+    /// Inside the popover the navigation container's own (opaque) page background is cleared, so a pushed page shows the
+    /// card's glass too. (iOS 18+; before that a pushed thread keeps the system background.)
+    @ViewBuilder
+    func glassNavigationContainer() -> some View {
+        if #available(iOS 18.0, macOS 15.0, *) {
+            containerBackground(.clear, for: .navigation)
+        } else {
+            self
+        }
     }
 }
 

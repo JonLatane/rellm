@@ -85,7 +85,9 @@ struct BrandPalette: Equatable, Sendable {
         let navigation = branding.navigation
         self.primary = primary
         // The server's own rule (ColorMeta, as the web app's navbar text): a light color (luma > 0.5) takes black, else white.
-        self.onPrimary = ColorMeta(hex: primary.hex).textColor == "#000000" ? .black : .white
+        // Unless that leaves it hard to read (a vivid green takes white at under 3:1): then whichever of black/white reads better.
+        let preferred: RGBColor = ColorMeta(hex: primary.hex).textColor == "#000000" ? .black : .white
+        self.onPrimary = primary.contrast(with: preferred) >= Self.minimumContrast ? preferred : primary.readableForeground
 
         let surface: RGBColor = dark ? .darkBackground : .white
         let candidates = [primary, navigation]

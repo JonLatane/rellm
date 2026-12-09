@@ -68,6 +68,7 @@ private struct UsersList: View {
             }
         }
         .listStyle(.plain)
+        .reportsScroll()
         // The list follows the field 311 ms after typing stops (a cleared field at once), as the web app's.
         .task(id: model.search) {
             guard model.search != model.loadedSearch else { return }

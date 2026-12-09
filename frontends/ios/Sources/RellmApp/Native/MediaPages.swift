@@ -46,6 +46,7 @@ struct MediaTabPage: View {
     @StateObject private var holder = Holder()
     @State private var section: MediaSection = .video
     @Environment(\.barInset) private var barInset
+    @Environment(\.reportScrolled) private var reportScrolled
 
     var body: some View {
         let sections = session.rellmAccounts.isEmpty ? Array(MediaSection.allCases.dropLast()) : MediaSection.allCases
@@ -64,6 +65,8 @@ struct MediaTabPage: View {
         .onChange(of: session.rellmAccounts.isEmpty) { _, empty in
             if empty && section == .mine { section = .video }
         }
+        // A new section's list starts at its top: the bar must not keep the last one's scrolled look.
+        .onChange(of: section) { _, _ in reportScrolled(false) }
     }
 
     private func listPage(_ section: MediaSection) -> some View {

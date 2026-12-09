@@ -118,6 +118,7 @@ private struct FulfillmentThreadContent: View {
                         }
                         .padding(12)
                     }
+                    .reportsScroll()
                     .onChange(of: thread.notes.count) { _, _ in
                         if let last = thread.notes.last { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } }
                         // A note that lands while the chat is open is read as it arrives, so the badge doesn't keep counting it.
