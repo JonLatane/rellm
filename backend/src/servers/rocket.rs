@@ -123,6 +123,19 @@ pub fn start_rocket_secure_on(
             let launched = rocket.launch().await;
             reload.abort();
             stop.abort();
+            // Rocket reports `ErrorKind::Shutdown` when the server *did* stop but some connection task still held a
+            // reference to it afterwards ("outstanding background I/O" -- a TLS client that hadn't hung up when the
+            // grace period ended is enough). The listener is down and its port free, so that is a finished shutdown,
+            // not a failed launch: treating it as one gave up on the secure listener (nothing left serving) whenever
+            // a renewal landed while a connection was open. (A `Shutdown` that carries an I/O error means the server
+            // itself failed: that stays on the error path below.)
+            let launched = match launched {
+                Err(e) if matches!(e.kind(), rocket::error::ErrorKind::Shutdown(_, None)) => {
+                    warn!("Secure Rocket server on port {} shut down with outstanding connections.", port);
+                    Ok(())
+                }
+                other => other.map(|_| ()),
+            };
             if let Err(e) = launched {
                 warn!("Unable to start secure Rocket server on port {}", port);
                 report_error(e);
