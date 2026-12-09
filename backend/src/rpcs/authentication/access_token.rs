@@ -111,6 +111,16 @@ fn keep_device_name_current(
     })
 }
 
+/// A database failure while looking the session up: logged without the payload, and `Internal` (retryable), never
+/// `not_authorized`, which tells a client its session is over.
+fn lookup_failed(error: &diesel::result::Error) -> Status {
+    log::error!(
+        "Failed to look up refresh token: {:?}",
+        crate::logic::log_redaction::safe_error(error)
+    );
+    Status::new(Code::Internal, "internal_error")
+}
+
 fn access_token_in_transaction(
     refresh_token: &str,
     device_name: Option<&str>,
@@ -126,9 +136,15 @@ fn access_token_in_transaction(
         .filter(user_refresh_tokens::token.eq(refresh_token))
         .first::<(i64, i64, Option<SystemTime>)>(conn);
 
-    let Ok((refresh_token_id, user_id, refresh_token_expires_at)) = token_user_expiry else {
-        log::warn!("Refresh token not found.");
-        return Err(not_authorized());
+    // Only a refresh token that really is absent ends the session (`not_authorized`: a client asks for a password).
+    // Any other database failure is `Internal`, which a client just retries.
+    let (refresh_token_id, user_id, refresh_token_expires_at) = match token_user_expiry {
+        Ok(found) => found,
+        Err(diesel::result::Error::NotFound) => {
+            log::warn!("Refresh token not found.");
+            return Err(not_authorized());
+        }
+        Err(e) => return Err(lookup_failed(&e)),
     };
 
     // `ResetPassword` signs a user out everywhere by deleting their refresh tokens, and updates the
@@ -146,12 +162,18 @@ fn access_token_in_transaction(
         .find(refresh_token_id)
         .select(user_refresh_tokens::id)
         .first::<i64>(conn);
-    if user_locked.is_err() || still_there.is_err() {
-        log::warn!(
-            "Refresh token was removed while being used. refresh_token_id={}",
-            refresh_token_id
-        );
-        return Err(not_authorized());
+    for lookup in [&user_locked, &still_there] {
+        match lookup {
+            Ok(_) => {}
+            Err(diesel::result::Error::NotFound) => {
+                log::warn!(
+                    "Refresh token was removed while being used. refresh_token_id={}",
+                    refresh_token_id
+                );
+                return Err(not_authorized());
+            }
+            Err(e) => return Err(lookup_failed(e)),
+        }
     }
 
     let action = refresh_action(refresh_token_expires_at, SystemTime::now());
