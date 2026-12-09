@@ -97,6 +97,97 @@ final class FeedLoaderTests: XCTestCase {
         XCTAssertEqual(transport.requests[3].url?.path, "/xrpc/app.bsky.feed.getAuthorFeed")
     }
 
+    func testMastodonCutoffAlsoDropsPostsTheServerIgnoredTheCursorFor() async throws {
+        let body = #"[{"id":"9","created_at":"2026-03-01T00:00:00Z","account":{"id":"1","username":"a"},"content":"<p>new</p>"},"#
+            + #"{"id":"8","created_at":"2026-01-01T00:00:00Z","account":{"id":"1","username":"a"},"content":"<p>old</p>"}]"#
+        let transport = FakeTransport { _ in (Data(body.utf8), 200, [:]) }
+        let accounts = AccountService(store: InMemorySecretStore(), mastodon: MastodonAPI(transport: transport))
+        let cutoff = ISO8601DateFormatter().date(from: "2026-02-01T00:00:00Z")!
+        let page = try await loader(accounts).page(source: FeedSource(kind: .mastodon, host: "m.example"), mode: .recent, cursor: nil, before: cutoff)
+        XCTAssertEqual(page.posts.map(\.sourceId), ["8"])
+    }
+
+    func testBlueskyFollowingWithACutoffReadsTheTimelineNotASearch() async throws {
+        let transport = FakeTransport { _ in (Data(#"{"feed":[],"cursor":null}"#.utf8), 200, [:]) }
+        let accounts = AccountService(store: InMemorySecretStore(), bluesky: BlueskyAPI(transport: transport))
+        await accounts.update { $0.bluesky = [BlueskyAccount(did: "did:plc:a", handle: "a.test", pdsHost: "p.example.com", accessJwt: "jwt", refreshJwt: "r")] }
+        _ = try await loader(accounts).page(source: .bluesky, mode: .following, cursor: nil, before: Date())
+        XCTAssertEqual(transport.requests[0].url?.path, "/xrpc/app.bsky.feed.getTimeline")
+        _ = try await loader(accounts).page(source: .bluesky, mode: .recent, cursor: nil, before: Date())
+        XCTAssertEqual(transport.requests[1].url?.path, "/xrpc/app.bsky.feed.searchPosts")
+    }
+
+    func testABlueskyCutoffScanThatFindsNothingYetKeepsItsCursor() async throws {
+        let transport = FakeTransport { _ in (Data(#"{"feed":[],"cursor":"more"}"#.utf8), 200, [:]) }
+        let accounts = AccountService(store: InMemorySecretStore(), bluesky: BlueskyAPI(transport: transport))
+        await accounts.update { $0.bluesky = [BlueskyAccount(did: "did:plc:a", handle: "a.test", pdsHost: "p.example.com", accessJwt: "jwt", refreshJwt: "r")] }
+        let page = try await loader(accounts).page(source: .bluesky, mode: .following, cursor: nil, before: Date())
+        XCTAssertEqual(transport.requests.count, FeedLoader.maxCutoffPages, "one batch reads a bounded number of pages")
+        XCTAssertEqual(page.next, "more", "older posts further down stay reachable")
+    }
+
+    func testASearchBeatsTheSortAndACutoffBeatsPopular() {
+        XCTAssertEqual(FeedMode.popular.effective(search: "cats", before: nil), .recent)
+        XCTAssertEqual(FeedMode.following.effective(search: " cats ", before: nil), .recent, "Following falls back to everyone while searching")
+        XCTAssertEqual(FeedMode.following.effective(search: "  ", before: Date()), .following, "blank text isn't a search; a cutoff keeps Following")
+        XCTAssertEqual(FeedMode.popular.effective(search: nil, before: Date()), .recent)
+        XCTAssertEqual(FeedMode.popular.effective(search: "", before: nil), .popular)
+        XCTAssertEqual(FeedMode.popular.order(search: nil), .rank)
+        XCTAssertEqual(FeedMode.recent.order(search: "cats"), .rank, "a search is ordered by the sources' own relevance")
+        XCTAssertEqual(FeedMode.popular.order(search: nil, before: Date()), .recency, "a cutoff is newest first")
+    }
+
+    func testMastodonSnowflakeCutoff() {
+        // 2020-01-01T00:00:00Z is 1577836800000 ms.
+        XCTAssertEqual(FeedLoader.mastodonMaxId(before: Date(timeIntervalSince1970: 1_577_836_800)), String(UInt64(1_577_836_800_000) << 16))
+        XCTAssertEqual(FeedLoader.mastodonMaxId(before: Date(timeIntervalSince1970: -5)), "0")
+    }
+
+    func testMastodonHasNothingToSearchAndAStartsAtACutoff() async throws {
+        let transport = FakeTransport { _ in (Data(#"[]"#.utf8), 200, [:]) }
+        let accounts = AccountService(store: InMemorySecretStore(), mastodon: MastodonAPI(transport: transport))
+        let source = FeedSource(kind: .mastodon, host: "m.example")
+        let searched = try await loader(accounts).page(source: source, mode: .recent, cursor: nil, search: "cats")
+        XCTAssertTrue(searched.posts.isEmpty)
+        XCTAssertNil(searched.next)
+        XCTAssertTrue(transport.requests.isEmpty, "an anonymous timeline can't be searched, so nothing is asked")
+
+        let cutoff = Date(timeIntervalSince1970: 1_577_836_800)
+        _ = try await loader(accounts).page(source: source, mode: .recent, cursor: nil, before: cutoff)
+        XCTAssertTrue(transport.requests[0].url!.query!.contains("max_id=\(FeedLoader.mastodonMaxId(before: cutoff))"))
+        // A later page continues from its own cursor, not the cutoff.
+        _ = try await loader(accounts).page(source: source, mode: .recent, cursor: "123", before: cutoff)
+        XCTAssertTrue(transport.requests[1].url!.query!.contains("max_id=123"))
+    }
+
+    func testBlueskySearchesTheWholeNetworkForATextOrACutoff() async throws {
+        let transport = FakeTransport { _ in (Data(#"{"posts":[],"cursor":"c9"}"#.utf8), 200, [:]) }
+        let accounts = AccountService(store: InMemorySecretStore(), bluesky: BlueskyAPI(transport: transport))
+        let found = try await loader(accounts).page(source: .bluesky, mode: .recent, cursor: nil, search: "cats")
+        XCTAssertEqual(transport.requests[0].url?.host, "api.bsky.app", "the public AppView's search front door")
+        XCTAssertEqual(transport.requests[0].url?.path, "/xrpc/app.bsky.feed.searchPosts")
+        XCTAssertTrue(transport.requests[0].url!.query!.contains("q=cats"))
+        XCTAssertTrue(transport.requests[0].url!.query!.contains("sort=top"))
+        XCTAssertEqual(found.next, "c9")
+
+        let cutoff = Date(timeIntervalSince1970: 1_577_836_800)
+        _ = try await loader(accounts).page(source: .bluesky, mode: .recent, cursor: nil, before: cutoff)
+        let query = transport.requests[1].url!.query!
+        XCTAssertTrue(query.contains("q=a"))
+        XCTAssertTrue(query.contains("sort=latest"))
+        XCTAssertTrue(query.contains("until=2020-01-01T00:00:00Z"))
+
+        await accounts.update { $0.bluesky = [BlueskyAccount(did: "did:plc:a", handle: "a.test", pdsHost: "p.example.com", accessJwt: "jwt", refreshJwt: "r")] }
+        _ = try await loader(accounts).page(source: .bluesky, mode: .recent, cursor: "x", search: "dogs")
+        XCTAssertEqual(transport.requests[2].url?.host, "p.example.com")
+        XCTAssertEqual(transport.requests[2].value(forHTTPHeaderField: "Authorization"), "Bearer jwt")
+
+        // A person's own posts have no search: their author feed is read as before.
+        let ownerFeed = FeedAuthorFilter(blueskyActor: "bob.test")
+        _ = try await loader(accounts).page(source: .bluesky, mode: .recent, cursor: nil, filter: ownerFeed, search: "dogs")
+        XCTAssertEqual(transport.requests[3].url?.path, "/xrpc/app.bsky.feed.getAuthorFeed")
+    }
+
     func testFailureMessagesNeverCarryDetails() {
         XCTAssertEqual(FeedFailure.message(for: URLError(.notConnectedToInternet)), "Offline")
         XCTAssertEqual(FeedFailure.message(for: MastodonError.unauthorized), "Sign in again")

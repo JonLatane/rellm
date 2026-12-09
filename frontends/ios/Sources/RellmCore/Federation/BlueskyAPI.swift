@@ -168,6 +168,33 @@ struct BlueskyAPI: Sendable {
         return FeedPage(items: json["feed"]?.array ?? [], cursor: json["cursor"]?.text)
     }
 
+    /// `app.bsky.feed.searchPosts`: posts matching `query` across the whole network (`latest`: newest first, else the most
+    /// relevant), only those before `until` when given. Bluesky answers it for an account through its PDS and, anonymously,
+    /// at `api.bsky.app` (the public AppView's other front door -- `public.api.bsky.app` refuses search).
+    func searchPosts(query: String, latest: Bool, until: Date?, host: String?, accessJwt: String?, cursor: String? = nil, limit: Int = 20, appView: String? = nil) async throws -> FeedPage {
+        var items = [("q", query), ("sort", latest ? "latest" : "top"), ("limit", String(limit))]
+        if let until { items.append(("until", Self.timestamp(until))) }
+        if let cursor { items.append(("cursor", cursor)) }
+        let anonymous = appView.flatMap { Self.isSafePDSHost($0) ? $0 : nil } ?? Self.publicHost
+        let anonymousHost = anonymous == Self.publicHost ? "api.bsky.app" : anonymous
+        let json = try await get(host: accessJwt == nil ? anonymousHost : (host ?? Self.defaultPDS), method: "app.bsky.feed.searchPosts", query: items, bearer: accessJwt)
+        return FeedPage(items: json["posts"]?.array ?? [], cursor: json["cursor"]?.text)
+    }
+
+    static func timestamp(_ date: Date) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.string(from: date)
+    }
+
+    /// `app.bsky.feed.getPostThread`: the post at `uri` with the posts it replies to (`parent`, upward) and its replies
+    /// (`replies`, downward, nested).
+    func postThread(uri: String, host: String?, accessJwt: String?, appView: String? = nil) async throws -> JSON {
+        let anonymousHost = appView.flatMap { Self.isSafePDSHost($0) ? $0 : nil } ?? Self.publicHost
+        let query = [("uri", uri), ("depth", "6"), ("parentHeight", "20")]
+        return try await get(host: accessJwt == nil ? anonymousHost : (host ?? Self.defaultPDS), method: "app.bsky.feed.getPostThread", query: query, bearer: accessJwt)
+    }
+
     /// `app.bsky.actor.getProfile`.
     func profile(actor: String, host: String?, accessJwt: String?) async throws -> JSON {
         try await get(host: accessJwt == nil ? Self.publicHost : (host ?? Self.defaultPDS), method: "app.bsky.actor.getProfile", query: [("actor", actor)], bearer: accessJwt)

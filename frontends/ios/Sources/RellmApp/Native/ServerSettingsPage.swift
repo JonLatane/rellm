@@ -115,7 +115,7 @@ private struct ServerSettingsHome: View {
                 list
             }
         }
-        .navigationTitle("Server Settings")
+        .barTitle("Server Settings")
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.load() }
     }
@@ -160,7 +160,7 @@ private struct ServerSettingsHome: View {
 
     private func link<Destination: View>(_ title: String, _ systemImage: String, @ViewBuilder destination: @escaping () -> Destination) -> some View {
         NavigationLink {
-            destination().onAppear { model.clearMessages() }
+            destination().onAppear { model.clearMessages() }.pageBar()
         } label: {
             Label(title, systemImage: systemImage)
         }
@@ -261,7 +261,7 @@ private struct AboutSettingsForm: View {
                 if await model.save({ edit.apply(to: &$0) }) { saved = edit }
             }
         }
-        .navigationTitle("About")
+        .barTitle("About")
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -353,7 +353,7 @@ private struct FeatureSettingsForm: View {
                 if await model.save({ edit.apply(to: &$0, kind: kind) }) { saved = edit }
             }
         }
-        .navigationTitle(kind.label)
+        .barTitle(kind.label)
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -447,7 +447,7 @@ private struct SearchSettingsForm: View {
                 if ok { saved = "\(enabled)|\(modelId)" }
             }
         }
-        .navigationTitle("Search")
+        .barTitle("Search")
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -461,13 +461,13 @@ private struct PermissionsSettingsForm: View {
         List {
             Section {
                 ForEach(PermissionSet.allCases) { set in
-                    NavigationLink(set.label) { PermissionListForm(model: model, set: set) }
+                    NavigationLink(set.label) { PermissionListForm(model: model, set: set).pageBar() }
                 }
             } footer: {
                 Text("What each kind of visitor can do before an admin changes it for one person.")
             }
         }
-        .navigationTitle("Permissions")
+        .barTitle("Permissions")
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -504,7 +504,7 @@ private struct PermissionListForm: View {
                 if await model.save({ set.set(list, in: &$0) }) { saved = chosen }
             }
         }
-        .navigationTitle(set.label)
+        .barTitle(set.label)
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -545,7 +545,7 @@ private struct ThemeSettingsForm: View {
             logoSection
             navigationSections
         }
-        .navigationTitle("Theme")
+        .barTitle("Theme")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $logoSlot) { slot in
             MediaAttachSheet(account: model.account, selected: $picked, allowsMultiple: false)
@@ -777,7 +777,7 @@ private struct NavigationTabSheet: View {
                     TextField("Path (e.g. /events)", text: $tab.path).textInputAutocapitalization(.never).autocorrectionDisabled()
                 }
             }
-            .navigationTitle("Tab")
+            .barTitle("Tab")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -926,7 +926,7 @@ private struct SignInSettingsForm: View {
             ], extra: [("Receive mail", \.stalwartReceivingEnabled)], read: { $0.stalwartConfig }, write: { $0.stalwartConfig = $1 })
             }
         }
-        .navigationTitle("Sign-in and contact")
+        .barTitle("Sign-in and contact")
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -1055,7 +1055,7 @@ private struct MarketSettingsForm: View {
             ], extra: [("Accept sandbox (TestFlight) purchases", \.appleAllowSandbox)],
             read: { $0.marketSettings.appleConfig }, write: { $0.marketSettings.appleConfig = $1 })
         }
-        .navigationTitle("Market")
+        .barTitle("Market")
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -1103,7 +1103,7 @@ private struct FederationSettingsForm: View {
                 }
             }
         }
-        .navigationTitle("Federation")
+        .barTitle("Federation")
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -1184,7 +1184,7 @@ private struct CdnSettingsForm: View {
                 if await model.save({ edit.apply(to: &$0) }) { saved = edit }
             }
         }
-        .navigationTitle("CDN")
+        .barTitle("CDN")
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -1215,7 +1215,7 @@ private struct ClusterSettingsForm: View {
                 if await model.save({ edit.apply(to: &$0) }) { saved = edit }
             }
         }
-        .navigationTitle("Cluster")
+        .barTitle("Cluster")
         .navigationBarTitleDisplayMode(.inline)
     }
 }

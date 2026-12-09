@@ -11,6 +11,16 @@ enum TopBarMetrics {
     static let buttonSize: CGFloat = 40
     /// The current tab's icon at the left.
     static let logoSize: CGFloat = 32
+    /// The coordinate space of the app's layout (the pages and the popovers over them) that `TopBarBottomKey` is measured in.
+    static let space = "appLayout"
+    /// The buttons are centered in the row; this is how far its bottom edge is below them.
+    static let rowSlack: CGFloat = (height - buttonSize) / 2
+}
+
+/// Where the top bar's row ends (nil until a bar has appeared).
+struct TopBarBottomKey: PreferenceKey {
+    static var defaultValue: CGFloat? { nil }
+    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) { value = value ?? nextValue() }
 }
 
 /// The glass behind the top bar: the server's primary color as Liquid Glass, running from the very top of the screen --
@@ -79,34 +89,48 @@ struct NativeTopBar: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(session.isLoggedIn ? "Accounts" : "Login")
             }
-            if !session.rellmAccounts.isEmpty {
-                MessagesBarButton(inbox: session.inbox, open: session.panel == .messages) { toggle(.messages) }
-            }
-            StarredBarButton(count: session.starred.entries.count, open: session.panel == .starred) { toggle(.starred) }
-            Menu {
-                Button { session.composer = .post(host: nil, replyTo: nil) } label: { Label("New Post", systemImage: "square.and.pencil") }
-                Button { session.composer = .event(host: nil) } label: { Label("New Event", systemImage: "calendar.badge.plus") }
-                Button { session.composer = .message(host: nil, to: []) } label: { Label("New Message", systemImage: "envelope") }
-            } label: {
-                BarGlyph(systemName: "plus")
-            }
-            .accessibilityLabel("Create")
+            TopBarActionButtons()
         }
         .padding(.horizontal, 10)
         .frame(height: TopBarMetrics.height)
+        // Where the row ends in the app's layout, so a popover can open right under the buttons whatever the device's top is.
+        .background(
+            GeometryReader { row in
+                Color.clear.preference(key: TopBarBottomKey.self, value: row.frame(in: .named(TopBarMetrics.space)).maxY)
+            })
         .padding(.bottom, TopBarMetrics.fade)
         .background(TopBarBackdrop())
         .tint(theme.onBar)
-    }
-
-    private func toggle(_ kind: TopPanelKind) {
-        withAnimation(Motion.smooth) { session.panel = session.panel == kind ? nil : kind }
     }
 
     private func barButton(_ systemName: String, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) { BarGlyph(systemName: systemName) }
             .buttonStyle(.plain)
             .accessibilityLabel(label)
+    }
+}
+
+/// The Messages, Starred and Create buttons (with what is waiting behind each), at the right of every top bar.
+struct TopBarActionButtons: View {
+    @EnvironmentObject private var session: NativeSession
+
+    var body: some View {
+        if !session.rellmAccounts.isEmpty {
+            MessagesBarButton(inbox: session.inbox, open: session.panel == .messages) { toggle(.messages) }
+        }
+        StarredBarButton(count: session.starred.entries.count, open: session.panel == .starred) { toggle(.starred) }
+        Menu {
+            Button { session.composer = .post(host: nil, replyTo: nil) } label: { Label("New Post", systemImage: "square.and.pencil") }
+            Button { session.composer = .event(host: nil) } label: { Label("New Event", systemImage: "calendar.badge.plus") }
+            Button { session.composer = .message(host: nil, to: []) } label: { Label("New Message", systemImage: "envelope") }
+        } label: {
+            BarGlyph(systemName: "plus")
+        }
+        .accessibilityLabel("Create")
+    }
+
+    private func toggle(_ kind: TopPanelKind) {
+        withAnimation(Motion.smooth) { session.panel = session.panel == kind ? nil : kind }
     }
 }
 
@@ -203,6 +227,8 @@ struct TopPanelCard: View {
     let maxHeight: CGFloat
     let close: () -> Void
     let maximize: () -> Void
+    /// Opens a page shown inside the popover (a conversation) as a full page.
+    let maximizeRoute: (AppRoute) -> Void
     @Environment(\.appTheme) private var theme
 
     var body: some View {
@@ -213,6 +239,7 @@ struct TopPanelCard: View {
                 case .starred: StarredPage()
                 }
             }
+            .navigationDestination(for: AppRoute.self) { RouteDestination(route: $0) }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button(action: close) { Image(systemName: "xmark") }.accessibilityLabel("Close")
@@ -229,6 +256,7 @@ struct TopPanelCard: View {
         .background(theme.background)
         .environment(\.barInset, 12)
         .environment(\.clearsKeyboard, false)
+        .environment(\.panelActions, PanelActions(maximize: maximizeRoute))
         .frame(maxWidth: 460)
         .frame(height: maxHeight)
         .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))

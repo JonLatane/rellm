@@ -276,14 +276,19 @@ extension RellmDataSource {
 
     // MARK: Posts
 
-    /// One post and its replies, `depth` levels down.
+    /// One post and its replies, `depth` levels down. `GetPosts` answers a `post_id` with a `reply_depth` with the post's
+    /// *replies* (not the post), so the post and its replies are two requests, as in the web app.
     func thread(postId: String, depth: Int = 4) async throws -> PostThread? {
-        var request = Rellm_GetPostsRequest()
-        request.postID = postId
-        request.replyDepth = UInt32(depth)
-        let response: Rellm_GetPostsResponse = try await call("GetPosts", request)
-        let adapter = await adapter()
-        return response.posts.first.map { Self.thread($0, adapter: adapter) }
+        var postRequest = Rellm_GetPostsRequest()
+        postRequest.postID = postId
+        var repliesRequest = postRequest
+        repliesRequest.replyDepth = UInt32(max(1, depth))
+        async let postResponse: Rellm_GetPostsResponse = call("GetPosts", postRequest)
+        async let repliesResponse: Rellm_GetPostsResponse = call("GetPosts", repliesRequest)
+        let (found, replies) = try await (postResponse, repliesResponse)
+        guard var post = found.posts.first(where: { $0.id == postId }) else { return nil }
+        post.replies = replies.posts
+        return Self.thread(post, adapter: await adapter())
     }
 
     static func thread(_ post: Rellm_Post, adapter: RellmAdapter) -> PostThread {

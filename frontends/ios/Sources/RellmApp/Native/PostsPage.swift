@@ -7,12 +7,21 @@ struct PostsFeedContent: View {
     var showControls = true
     /// Whether the feed shows its own Countabilibar (Home has one of its own over everything it shows).
     var showsBar = true
+    /// Whether the feed has a search box of its own (Home has one over everything it shows).
+    var showsSearch = true
     @Environment(\.appTheme) private var theme
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 12) {
             if showControls {
+                if showsSearch {
+                    PageSearchField(text: Binding(get: { model.searchText }, set: { model.setSearch($0) }), prompt: "Search posts")
+                }
+                // A search or a cutoff decides the order itself, so the sort is only offered without them.
                 FeedModePicker(mode: model.mode, followingAvailable: model.followingAvailable) { model.setMode($0) }
+                    .disabled(!model.sortApplies)
+                    .opacity(model.sortApplies ? 1 : 0.45)
+                CutoffRow(title: "Posts Before", date: model.before) { model.setBefore($0) }
                 if showsBar {
                     CountabilibarView(
                         chips: model.chips, hasHidden: model.bar.hasHidden,
@@ -40,9 +49,10 @@ struct PostsFeedContent: View {
             ProgressView().frame(maxWidth: .infinity).padding()
         } else if model.visible.isEmpty {
             ContentUnavailableView(
-                model.mode == .following ? "Nothing from people you follow yet" : "No posts",
-                systemImage: "text.bubble",
-                description: Text(model.sources.isEmpty ? "Sign in or add an account to see posts." : "Pull down to refresh."))
+                model.isSearching ? "No matches" : (model.mode == .following ? "Nothing from people you follow yet" : "No posts"),
+                systemImage: model.isSearching ? "magnifyingglass" : "text.bubble",
+                description: Text(
+                    model.isSearching ? "Try another search." : (model.sources.isEmpty ? "Sign in or add an account to see posts." : "Pull down to refresh.")))
         } else if !model.hasMore {
             Text("You're all caught up").font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding()
         }

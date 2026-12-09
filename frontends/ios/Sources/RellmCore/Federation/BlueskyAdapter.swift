@@ -35,6 +35,27 @@ struct BlueskyAdapter: Sendable {
         return post
     }
 
+    /// `getPostThread`'s `thread`: the post, the chain of posts above it (oldest first) and its replies, nested. A deleted,
+    /// blocked or hidden post (anything without a `post`) is left out.
+    func thread(_ response: JSON) -> FeedThread? {
+        guard let node = response["thread"], node["post"] != nil, let main = post(node) else { return nil }
+        var ancestors: [FeedPost] = []
+        var parent = node["parent"]
+        // The chain is as long as the server made it; this is only a guard against a malformed, looping one.
+        while let current = parent, current["post"] != nil, ancestors.count < 100 {
+            if let found = post(current) { ancestors.insert(found, at: 0) }
+            parent = current["parent"]
+        }
+        func replies(_ node: JSON, depth: Int) -> [FeedReply] {
+            guard depth < 50 else { return [] }
+            return (node["replies"]?.array ?? []).compactMap { item in
+                guard item["post"] != nil, let reply = post(item) else { return nil }
+                return FeedReply(post: reply, replies: replies(item, depth: depth + 1))
+            }
+        }
+        return FeedThread(ancestors: ancestors, post: main, replies: replies(node, depth: 0))
+    }
+
     // MARK: Text with facets
 
     /// Applies Bluesky's rich-text facets -- link, mention and hashtag annotations over **UTF-8 byte ranges** of the

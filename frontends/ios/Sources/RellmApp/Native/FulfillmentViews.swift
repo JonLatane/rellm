@@ -129,7 +129,7 @@ private struct FulfillmentThreadContent: View {
             }
         }
         .background(theme.background)
-        .navigationTitle(thread?.title ?? "Subscription")
+        .barTitle(thread?.title ?? "Subscription")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             visible = true
@@ -147,6 +147,7 @@ private struct FulfillmentThreadContent: View {
             appActive = phase == .active
             if phase == .active { Task { await readWhileOpen() } }
         }
+        .panelMaximize(.fulfillmentThread(accountId: account.id, threadId: threadId, admin: admin))
         .task(id: threadId) { await open() }
     }
 

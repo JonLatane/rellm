@@ -176,14 +176,13 @@ struct MessagesPage: View {
             .environment(\.loadsRemoteImages, false)
             .contentMargins(.bottom, barInset, for: .scrollContent)
             .contentMargins(.bottom, barInset, for: .scrollIndicators)
-            .navigationTitle("Messages")
+            .barTitle("Messages")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { session.composer = .message(host: nil, to: []) } label: { Image(systemName: "square.and.pencil") }
-                        .accessibilityLabel("New message")
-                        .disabled(session.rellmAccounts.isEmpty)
-                }
+            .barActions(session.rellmAccounts.isEmpty) {
+                Button { session.composer = .message(host: nil, to: []) } label: { BarGlyph(systemName: "square.and.pencil") }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("New message")
+                    .disabled(session.rellmAccounts.isEmpty)
             }
             .task { await inbox.refresh() }
     }
@@ -276,9 +275,7 @@ struct MessagesContent: View {
             Text(empty).foregroundStyle(.secondary)
         } else {
             ForEach(threads) { thread in
-                NavigationLink {
-                    FulfillmentThreadPage(account: account, threadId: thread.id, admin: admin)
-                } label: {
+                NavigationLink(value: AppRoute.fulfillmentThread(accountId: account.id, threadId: thread.id, admin: admin)) {
                     FulfillmentRow(thread: thread, readerId: account.userId, admin: admin)
                 }
             }
@@ -291,9 +288,7 @@ struct MessagesContent: View {
             Text("No messages yet").foregroundStyle(.secondary)
         } else {
             ForEach(snapshot.threads) { thread in
-                NavigationLink {
-                    MessageThreadPage(account: account, thread: thread)
-                } label: {
+                NavigationLink(value: AppRoute.messageThread(accountId: account.id, threadId: thread.id)) {
                     ThreadRow(thread: thread, viewerId: account.userId)
                 }
             }
@@ -421,14 +416,14 @@ struct MessageThreadPage: View {
             .clearingBarAndKeyboard()
             .background(theme.background)
         }
-        .navigationTitle(thread.others(excluding: account.userId).map(\.name).joined(separator: ", "))
+        .barTitle(thread.others(excluding: account.userId).map(\.name).joined(separator: ", "))
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { Task { await model.markLastUnread() } } label: { Image(systemName: "envelope.badge") }
-                    .accessibilityLabel("Mark as unread")
-            }
+        .barActions {
+            Button { Task { await model.markLastUnread() } } label: { BarGlyph(systemName: "envelope.badge") }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Mark as unread")
         }
+        .panelMaximize(.messageThread(accountId: account.id, threadId: thread.id))
         .task { await model.load() }
     }
 

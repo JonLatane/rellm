@@ -138,6 +138,33 @@ struct AccountBook: Codable, Equatable, Sendable {
         if paused { pausedSources.append(source.id) }
     }
 
+    /// The server (feed source) an account belongs to: its Rellm host, its Mastodon instance, or Bluesky.
+    func source(ofAccount id: String) -> FeedSource? {
+        if let a = rellm.first(where: { $0.id == id }) { return FeedSource(kind: .rellm, host: a.host) }
+        if let a = mastodon.first(where: { $0.id == id }) { return FeedSource(kind: .mastodon, host: a.instanceHost) }
+        if bluesky.contains(where: { $0.id == id }) { return .bluesky }
+        return nil
+    }
+
+    /// Switches an account on or off. Switching one on also switches its server on (an account on a hidden server
+    /// would be enabled but invisible).
+    mutating func setEnabled(_ enabled: Bool, accountId: String) {
+        if let i = rellm.firstIndex(where: { $0.id == accountId }) { rellm[i].enabled = enabled }
+        if let i = mastodon.firstIndex(where: { $0.id == accountId }) { mastodon[i].enabled = enabled }
+        if let i = bluesky.firstIndex(where: { $0.id == accountId }) { bluesky[i].enabled = enabled }
+        if enabled, let source = source(ofAccount: accountId) { setPaused(false, source) }
+    }
+
+    /// Switches a server on or off. Switching one off also switches off every account on it; switching it on leaves
+    /// the accounts as the reader had them.
+    mutating func setServerShown(_ shown: Bool, _ source: FeedSource) {
+        setPaused(!shown, source)
+        guard !shown else { return }
+        for i in rellm.indices where source.kind == .rellm && rellm[i].host == source.host { rellm[i].enabled = false }
+        for i in mastodon.indices where source.kind == .mastodon && mastodon[i].instanceHost == source.host { mastodon[i].enabled = false }
+        if source.kind == .bluesky { for i in bluesky.indices { bluesky[i].enabled = false } }
+    }
+
     /// Takes up the server's recommendations that haven't been yet. A recommended server is added; one that is only
     /// `configured` (not `pinned`) starts switched off. Returns whether anything changed.
     @discardableResult

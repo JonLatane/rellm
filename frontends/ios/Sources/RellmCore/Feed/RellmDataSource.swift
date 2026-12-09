@@ -99,6 +99,8 @@ struct RellmDataSource: Sendable {
         var endsBefore: Date?
         var authorUserId: String?
         var excludedAuthorUserIds: [String] = []
+        /// A text search over events (the listing becomes `EVENT_TEXT_SEARCH`).
+        var searchText: String?
     }
 
     func events(_ options: EventsRequest) async throws -> [FeedEvent] {
@@ -112,6 +114,10 @@ struct RellmDataSource: Sendable {
         request.timeFilter = filter
         if let author = options.authorUserId { request.authorUserID = author }
         request.excludedAuthorUserIds = options.excludedAuthorUserIds
+        if let text = options.searchText?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+            request.searchText = text
+            if options.listing == .allAccessibleEvents { request.listingType = .eventTextSearch }
+        }
         let response: Rellm_GetEventsResponse = try await call("GetEvents", request)
         let adapter = await adapter()
         return response.events.flatMap(adapter.events)

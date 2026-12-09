@@ -108,6 +108,22 @@ struct MastodonAPI: Sendable {
         try await send(instance: instance, path: "/api/v1/accounts/lookup", token: token, query: [("acct", acct)])
     }
 
+    /// One status by its ID on `instance` (a public one needs no token; with the account's, its own private ones load too).
+    func status(id: String, instance: String, token: String?) async throws -> JSON {
+        try await send(instance: instance, path: "/api/v1/statuses/\(Self.pathSegment(id))", token: token)
+    }
+
+    /// A status's conversation: the statuses above it (`ancestors`, oldest first) and below it (`descendants`, in thread
+    /// order, each naming its parent in `in_reply_to_id`).
+    func context(id: String, instance: String, token: String?) async throws -> (ancestors: [JSON], descendants: [JSON]) {
+        let json = try await send(instance: instance, path: "/api/v1/statuses/\(Self.pathSegment(id))/context", token: token)
+        return (json["ancestors"]?.array ?? [], json["descendants"]?.array ?? [])
+    }
+
+    private static func pathSegment(_ id: String) -> String {
+        id.addingPercentEncoding(withAllowedCharacters: CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))) ?? id
+    }
+
     enum Timeline: Equatable, Sendable {
         case home
         /// This instance's own public posts.

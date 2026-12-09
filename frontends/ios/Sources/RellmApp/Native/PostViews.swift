@@ -5,14 +5,19 @@ import SwiftUI
 struct PostCard: View {
     let post: FeedPost
     var depth = 0
-    /// Tapping the card opens the post's page (a Rellm post; the post's own page turns this off).
+    /// Tapping the card opens the post's page (any network's post; the post's own page turns this off).
     var opens = true
     @Environment(\.appTheme) private var theme
     @Environment(\.openRoute) private var openRoute
     @State private var revealed = false
 
     private var route: AppRoute? {
-        opens && depth == 0 && post.source.kind == .rellm ? .post(host: post.source.host, id: post.sourceId) : nil
+        guard opens && depth == 0 else { return nil }
+        switch post.source.kind {
+        case .rellm: return .post(host: post.source.host, id: post.sourceId)
+        // Each network has its own page and way of loading its posts (`FederatedPostLoader`).
+        case .mastodon, .bluesky: return .federatedPost(source: post.source, id: post.sourceId)
+        }
     }
 
     var body: some View {

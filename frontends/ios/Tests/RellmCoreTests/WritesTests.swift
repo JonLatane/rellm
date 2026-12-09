@@ -74,36 +74,69 @@ final class WritesTests: XCTestCase {
 
     func testAThreadHoldsItsRepliesOldestFirst() async throws {
         let (fake, data) = harness()
-        fake.on("GetPosts") { _ in
-            var late = Rellm_Post()
-            late.id = "r2"
-            late.createdAt = SwiftProtobuf.Google_Protobuf_Timestamp(date: Date(timeIntervalSince1970: 300))
-            var early = Rellm_Post()
-            early.id = "r1"
-            early.createdAt = SwiftProtobuf.Google_Protobuf_Timestamp(date: Date(timeIntervalSince1970: 100))
-            early.replies = [{
-                var nested = Rellm_Post()
-                nested.id = "r1a"
-                return nested
-            }()]
-            var root = Rellm_Post()
-            root.id = "p1"
-            root.author.userID = "u1"
-            root.content = "hello"
-            root.replies = [late, early]
+        // As the server answers: a `post_id` alone is the post; with a `reply_depth` it is the post's *replies* (never the post).
+        fake.on("GetPosts") { call in
+            let request = (try? Rellm_GetPostsRequest(serializedBytes: call.body)) ?? Rellm_GetPostsRequest()
             var response = Rellm_GetPostsResponse()
-            response.posts = [root]
+            if request.replyDepth > 0 {
+                var late = Rellm_Post()
+                late.id = "r2"
+                late.createdAt = SwiftProtobuf.Google_Protobuf_Timestamp(date: Date(timeIntervalSince1970: 300))
+                var early = Rellm_Post()
+                early.id = "r1"
+                early.createdAt = SwiftProtobuf.Google_Protobuf_Timestamp(date: Date(timeIntervalSince1970: 100))
+                early.replies = [{
+                    var nested = Rellm_Post()
+                    nested.id = "r1a"
+                    return nested
+                }()]
+                response.posts = [late, early]
+            } else {
+                var root = Rellm_Post()
+                root.id = "p1"
+                root.author.userID = "u1"
+                root.content = "hello"
+                response.posts = [root]
+            }
             return response
         }
         let loaded = try await data.thread(postId: "p1")
         let thread = try XCTUnwrap(loaded)
+        XCTAssertEqual(thread.editable.id, "p1", "the page shows the post that was asked for, not its newest reply")
         XCTAssertEqual(thread.replies.map(\.editable.id), ["r1", "r2"])
         XCTAssertEqual(thread.replies[0].replies.map(\.editable.id), ["r1a"])
         XCTAssertEqual(thread.replyTotal, 3)
         XCTAssertEqual(thread.editable.authorId, "u1")
-        let request = try Rellm_GetPostsRequest(serializedBytes: fake.calls("GetPosts")[0].body)
-        XCTAssertEqual(request.postID, "p1")
-        XCTAssertEqual(request.replyDepth, 4)
+        let requests = try fake.calls("GetPosts").map { try Rellm_GetPostsRequest(serializedBytes: $0.body) }
+        XCTAssertEqual(requests.count, 2)
+        XCTAssertTrue(requests.allSatisfy { $0.postID == "p1" })
+        XCTAssertEqual(requests.map(\.replyDepth).sorted(), [0, 4])
+    }
+
+    func testEventSearchSwitchesTheListingAndKeepsTheTimeFilter() async throws {
+        let (fake, data) = harness()
+        fake.on("GetEvents") { _ in Rellm_GetEventsResponse() }
+        var options = RellmDataSource.EventsRequest()
+        options.endsAfter = Date(timeIntervalSince1970: 1000)
+        _ = try await data.events(options)
+        options.searchText = "  yoga "
+        _ = try await data.events(options)
+        options.searchText = "   "
+        _ = try await data.events(options)
+        let requests = try fake.calls("GetEvents").map { try Rellm_GetEventsRequest(serializedBytes: $0.body) }
+        XCTAssertEqual(requests[0].listingType, .allAccessibleEvents)
+        XCTAssertFalse(requests[0].hasSearchText)
+        XCTAssertEqual(requests[1].listingType, .eventTextSearch)
+        XCTAssertEqual(requests[1].searchText, "yoga")
+        XCTAssertEqual(requests[1].timeFilter.endsAfter.seconds, 1000, "'Events After' still applies to a search")
+        XCTAssertEqual(requests[2].listingType, .allAccessibleEvents, "blank text isn't a search")
+    }
+
+    func testAThreadOfAMissingPostIsNil() async throws {
+        let (fake, data) = harness()
+        fake.on("GetPosts") { _ in Rellm_GetPostsResponse() }
+        let loaded = try await data.thread(postId: "gone")
+        XCTAssertNil(loaded)
     }
 
     func testCreatingAndEditingAPostSendsItsFields() async throws {

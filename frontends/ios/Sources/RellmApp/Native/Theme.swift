@@ -64,3 +64,40 @@ extension EnvironmentValues {
         set { self[BottomInsetKey.self] = newValue }
     }
 }
+
+/// What a pushed page inside the Messages / Starred popover can do about the popover: open itself as a full page.
+struct PanelActions {
+    /// Opens `route` (the page being shown) on the tab behind the popover and closes the popover.
+    var maximize: (AppRoute) -> Void
+}
+
+private struct PanelActionsKey: EnvironmentKey { static let defaultValue: PanelActions? = nil }
+
+extension EnvironmentValues {
+    /// Set only inside a top-bar popover.
+    var panelActions: PanelActions? {
+        get { self[PanelActionsKey.self] }
+        set { self[PanelActionsKey.self] = newValue }
+    }
+}
+
+extension View {
+    /// Inside a top-bar popover, adds the button that opens this page (`route`) as a full page.
+    func panelMaximize(_ route: AppRoute) -> some View { modifier(PanelMaximize(route: route)) }
+}
+
+private struct PanelMaximize: ViewModifier {
+    let route: AppRoute
+    @Environment(\.panelActions) private var actions
+
+    func body(content: Content) -> some View {
+        content.toolbar {
+            if let actions {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { actions.maximize(route) } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
+                        .accessibilityLabel("Open as a page")
+                }
+            }
+        }
+    }
+}

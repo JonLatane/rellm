@@ -44,6 +44,52 @@ struct MastodonAdapter: Sendable {
             permalink: link.flatMap { LinkSafety.safeURL($0) }.flatMap { URL(string: $0) })
     }
 
+    /// How deep and how many replies a thread page builds from a remote context.
+    static let maxReplyDepth = 30
+    static let maxReplyNodes = 400
+
+    /// The conversation around `status`: the posts above it and the posts below it as a tree (each status under the one its
+    /// `in_reply_to_id` names; one whose parent isn't in the context is left out rather than guessed at).
+    func thread(status: JSON, ancestors: [JSON], descendants: [JSON]) -> FeedThread? {
+        guard let main = post(status), let mainId = status["id"]?.text else { return nil }
+        var children: [String: [JSON]] = [:]
+        for item in descendants {
+            if let parent = item["in_reply_to_id"]?.text { children[parent, default: []].append(item) }
+        }
+        // A remote server's context can be arbitrarily deep and wide: keep at most `maxReplyDepth` levels and `maxReplyNodes`
+        // replies, chosen level by level (so the shallow part of every branch survives a cut, not just the first branch's
+        // depths), each status once. Only then is the tree built, at most `maxReplyDepth` calls deep.
+        var seen: Set<String> = [mainId]
+        var budget = Self.maxReplyNodes
+        var kept: [String: [(id: String, post: FeedPost)]] = [:]
+        var frontier = [mainId]
+        var depth = 0
+        var truncated = false
+        while !frontier.isEmpty {
+            if depth >= Self.maxReplyDepth {
+                truncated = truncated || frontier.contains { children[$0]?.isEmpty == false }
+                break
+            }
+            var next: [String] = []
+            for parent in frontier {
+                for item in children[parent] ?? [] {
+                    guard let childId = item["id"]?.text, !seen.contains(childId), let child = post(item) else { continue }
+                    guard budget > 0 else { truncated = true; continue }
+                    seen.insert(childId)
+                    budget -= 1
+                    kept[parent, default: []].append((childId, child))
+                    next.append(childId)
+                }
+            }
+            frontier = next
+            depth += 1
+        }
+        func build(_ id: String) -> [FeedReply] {
+            (kept[id] ?? []).map { FeedReply(post: $0.post, replies: build($0.id)) }
+        }
+        return FeedThread(ancestors: ancestors.compactMap { post($0) }, post: main, replies: build(mainId), repliesTruncated: truncated)
+    }
+
     static func emoji(_ json: JSON?) -> [String: String] {
         var result: [String: String] = [:]
         for item in json?.array ?? [] {

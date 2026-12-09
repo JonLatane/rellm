@@ -196,9 +196,9 @@ struct EventDetailPage: View {
         EventDetailContent(model: model)
             .contentMargins(.bottom, barInset, for: .scrollContent)
             .contentMargins(.bottom, barInset, for: .scrollIndicators)
-            .navigationTitle("Event")
+            .barTitle("Event")
             .navigationBarTitleDisplayMode(.inline)
-            .task { await model.load() }
+            .task(id: "\(host)/\(eventId)") { await model.load() }
             .onChange(of: session.contentRevision) { _, _ in Task { await model.load(force: true) } }
     }
 
@@ -206,7 +206,7 @@ struct EventDetailPage: View {
     final class Holder: ObservableObject {
         private var created: EventDetailModel?
         func model(session: NativeSession, host: String, eventId: String) -> EventDetailModel {
-            if let created { return created }
+            if let created, created.host == host, created.eventId == eventId { return created }
             let model = EventDetailModel(session: session, host: host, eventId: eventId)
             created = model
             return model

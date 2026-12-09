@@ -81,7 +81,7 @@ struct StarredPage: View {
         }
         .contentMargins(.bottom, barInset, for: .scrollContent)
         .contentMargins(.bottom, barInset, for: .scrollIndicators)
-        .navigationTitle("Starred")
+        .barTitle("Starred")
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.load() }
         .refreshable { await model.load(refreshAll: true) }

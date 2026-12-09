@@ -59,6 +59,8 @@ private struct MainTabs: View {
     @StateObject private var keyboard = KeyboardObserver()
 
     @State private var selection = "home"
+    /// Where the top bar's buttons end, for the popovers to open right under them.
+    @State private var topBarBottom: CGFloat?
     /// Tabs that have been shown: their pages exist (and keep their state) from then on.
     @State private var visited: Set<String> = ["home"]
 
@@ -177,7 +179,8 @@ private struct MainTabs: View {
                             .onTapGesture { withAnimation(.smooth) { session.panel = nil } }
                             .transition(.opacity)
                             .accessibilityHidden(true)
-                        let top = proxy.safeAreaInsets.top + TopBarMetrics.height + 4
+                        // Right under the buttons (their row's bottom edge, less its slack), else where that is by construction.
+                        let top = (topBarBottom ?? proxy.safeAreaInsets.top + TopBarMetrics.height) - TopBarMetrics.rowSlack + 4
                         let bottom = (wide ? safeBottom + 12 : NavBarMetrics.top(safeBottom: safeBottom) + 12) + (playback.current != nil ? 64 : 0)
                         // Never taller than the room above the keyboard: its reply box (which doesn't make room itself, see
                         // `clearsKeyboard`) would otherwise sit behind it in a short window. Without a keyboard the card keeps a
@@ -188,7 +191,11 @@ private struct MainTabs: View {
                             close: { withAnimation(.smooth) { session.panel = nil } },
                             maximize: {
                                 session.pendingRoute = panel == .messages ? .messages : .starred
-                                withAnimation(.smooth) { session.panel = nil }
+                                withAnimation(Motion.smooth) { session.panel = nil }
+                            },
+                            maximizeRoute: { route in
+                                session.pendingRoute = route
+                                withAnimation(Motion.smooth) { session.panel = nil }
                             }
                         )
                         .environment(
@@ -211,7 +218,8 @@ private struct MainTabs: View {
                         )
                         .padding(.top, top)
                         .padding(.horizontal, 12)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        // Beside the buttons, which are at the right: the card hangs from them.
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                         .transition(.scale(scale: 0.92, anchor: .topTrailing).combined(with: .opacity))
                     }
                     // Under the Accounts card it would sit on the card's last rows; it comes back when the card closes.
@@ -229,6 +237,8 @@ private struct MainTabs: View {
                         .padding(.bottom, NavBarMetrics.bottomPadding(safeBottom: safeBottom))
                     }
                 }
+                .coordinateSpace(.named(TopBarMetrics.space))
+                .onPreferenceChange(TopBarBottomKey.self) { topBarBottom = $0 }
                 .frame(width: pageSize.width, height: pageSize.height)
             }
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
@@ -334,7 +344,15 @@ private struct TabPage: View {
         .onChange(of: session.pendingRoute) { _, route in
             guard let route, tabIsSelected else { return }
             session.pendingRoute = nil
-            if router.path.last != route { router.path.append(route) }
+            // A conversation opens inside the Messages page it was maximized from, so back leads there.
+            // (Maximizing what is already open adds nothing.)
+            guard router.path.last != route else { return }
+            switch route {
+            case .messageThread, .fulfillmentThread:
+                if router.path.last != .messages { router.path.append(.messages) }
+            default: break
+            }
+            router.path.append(route)
         }
         .environment(
             \.openURL,

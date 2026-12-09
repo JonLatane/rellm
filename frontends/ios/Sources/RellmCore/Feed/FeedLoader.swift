@@ -12,6 +12,20 @@ enum FeedMode: String, CaseIterable, Sendable, Identifiable {
         }
     }
     var order: FeedOrder { self == .popular ? .rank : .recency }
+
+    /// What a feed really asks for. A text search wins over the sort (everyone's posts, the best matches first) and so does a
+    /// "Posts Before" cutoff over Popular (newest first, before the date); "Following" keeps its meaning with a cutoff but
+    /// falls back to everyone's posts while searching -- as the web app's.
+    func effective(search: String?, before: Date?) -> FeedMode {
+        if search?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false { return .recent }
+        if before != nil && self == .popular { return .recent }
+        return self
+    }
+
+    /// How a feed under `search` is ordered: a search's results are ranked by the sources (best match first).
+    func order(search: String?, before: Date? = nil) -> FeedOrder {
+        search?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? .rank : effective(search: nil, before: before).order
+    }
 }
 
 /// Narrows a feed to one person (a profile page), by the id each network knows them by.
@@ -84,17 +98,31 @@ struct FeedLoader: Sendable {
         var next: String?
     }
 
+    /// One page of `source`. `search` is a text search (Rellm servers and Bluesky search; a Mastodon timeline can't be searched
+    /// anonymously, so it has nothing to add) and `before` shows only what was posted before then (Rellm: natively; Mastodon:
+    /// a snowflake `max_id`; Bluesky: a search with `until`). `mode` is what the reader chose -- the caller passes `.recent`
+    /// while a search or a cutoff is in force (`FeedMode.effective`).
     func page(
-        source: FeedSource, mode: FeedMode, cursor: String?, excludedAuthorIds: [String] = [], filter: FeedAuthorFilter? = nil, search: String? = nil
+        source: FeedSource, mode: FeedMode, cursor: String?, excludedAuthorIds: [String] = [], filter: FeedAuthorFilter? = nil,
+        search: String? = nil, before: Date? = nil
     ) async throws -> Page {
+        let text = search?.trimmingCharacters(in: .whitespacesAndNewlines)
         switch source.kind {
-        case .rellm: return try await rellmPage(source, mode, cursor, excludedAuthorIds, filter, search)
-        case .mastodon: return try await mastodonPage(source, mode, cursor, filter)
-        case .bluesky: return try await blueskyPage(mode, cursor, filter)
+        case .rellm: return try await rellmPage(source, mode, cursor, excludedAuthorIds, filter, text?.isEmpty == false ? text : nil, before)
+        case .mastodon:
+            if text?.isEmpty == false { return Page(posts: [], next: nil) }
+            return try await mastodonPage(source, mode, cursor, filter, before)
+        case .bluesky: return try await blueskyPage(mode, cursor, filter, text?.isEmpty == false ? text : nil, before)
         }
     }
 
-    private func rellmPage(_ source: FeedSource, _ mode: FeedMode, _ cursor: String?, _ excluded: [String], _ filter: FeedAuthorFilter?, _ search: String?) async throws -> Page {
+    /// Mastodon IDs are snowflakes (milliseconds since the epoch, shifted left 16 bits): the first ID of a moment, for
+    /// `max_id`, which asks for what came before it.
+    static func mastodonMaxId(before date: Date) -> String {
+        String(UInt64(max(0, date.timeIntervalSince1970 * 1000)) << 16)
+    }
+
+    private func rellmPage(_ source: FeedSource, _ mode: FeedMode, _ cursor: String?, _ excluded: [String], _ filter: FeedAuthorFilter?, _ search: String?, _ before: Date?) async throws -> Page {
         guard let endpoint = ServerEndpoint(source.host) else { throw RPCError(code: RPCError.notFound, message: "invalid_server") }
         var request = RellmDataSource.PostsRequest()
         switch mode {
@@ -111,6 +139,8 @@ struct FeedLoader: Sendable {
             pin = parts.count > 1 ? Double(parts[1]).map { Date(timeIntervalSince1970: $0) } : nil
             pin = pin ?? Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))  // whole seconds: the cursor keeps them
             request.publishedOrCreatedBefore = pin
+        } else if let before {
+            request.publishedOrCreatedBefore = before
         }
         request.page = page
         request.excludedAuthorUserIds = excluded
@@ -121,7 +151,7 @@ struct FeedLoader: Sendable {
         return Page(posts: result.posts, next: result.hasMore ? next : nil)
     }
 
-    private func mastodonPage(_ source: FeedSource, _ mode: FeedMode, _ cursor: String?, _ filter: FeedAuthorFilter?) async throws -> Page {
+    private func mastodonPage(_ source: FeedSource, _ mode: FeedMode, _ cursor: String?, _ filter: FeedAuthorFilter?, _ before: Date?) async throws -> Page {
         let book = await accounts.book
         let adapter = MastodonAdapter(instance: source.host)
         let account = book.enabledMastodon.first { $0.instanceHost == source.host }
@@ -135,21 +165,43 @@ struct FeedLoader: Sendable {
             }
         }
         let api = accounts.mastodonAPI
+        // "Before" starts the first page at the cutoff (trends are ranked, not dated: they have no such thing).
+        let start = cursor ?? (timeline == .trending ? nil : before.map(Self.mastodonMaxId(before:)))
         let result: MastodonAPI.Page
         if let account {
             result = try await accounts.performMastodon(accountId: account.id) { account in
-                try await api.timeline(timeline, instance: source.host, token: account.accessToken, cursor: cursor)
+                try await api.timeline(timeline, instance: source.host, token: account.accessToken, cursor: start)
             }
         } else {
-            result = try await api.timeline(timeline, instance: source.host, token: nil, cursor: cursor)
+            result = try await api.timeline(timeline, instance: source.host, token: nil, cursor: start)
         }
-        return Page(posts: result.statuses.compactMap { adapter.post($0) }, next: result.next)
+        // An instance whose IDs aren't snowflakes (Pleroma, GoToSocial) may ignore the synthetic cursor: check the dates too.
+        var posts = result.statuses.compactMap { adapter.post($0) }
+        if let before { posts = posts.filter { $0.sortDate < before } }
+        return Page(posts: posts, next: result.next)
     }
 
-    private func blueskyPage(_ mode: FeedMode, _ cursor: String?, _ filter: FeedAuthorFilter?) async throws -> Page {
+    private func blueskyPage(_ mode: FeedMode, _ cursor: String?, _ filter: FeedAuthorFilter?, _ search: String?, _ before: Date?) async throws -> Page {
         let book = await accounts.book
         let adapter = BlueskyAdapter()
         let account = book.enabledBluesky.first
+        let api = accounts.blueskyAPI
+        // A search -- or a cutoff, which Bluesky only knows as a search's `until` (a common word stands in for "everything",
+        // as the web app does: `*` can't be combined with `until`) -- reads the whole network. A person's own posts have no search,
+        // and neither does "Following", whose timeline can't be bounded: that one is read page by page and cut by date below.
+        if filter == nil, search != nil || (before != nil && mode != .following) {
+            let query = search ?? "a"
+            let latest = search == nil
+            let found: BlueskyAPI.FeedPage
+            if let account {
+                found = try await accounts.performBluesky(accountId: account.id) { account in
+                    try await api.searchPosts(query: query, latest: latest, until: before, host: account.pdsHost, accessJwt: account.accessJwt, cursor: cursor)
+                }
+            } else {
+                found = try await api.searchPosts(query: query, latest: latest, until: before, host: nil, accessJwt: nil, cursor: cursor, appView: book.browsedBluesky)
+            }
+            return Page(posts: found.items.compactMap { adapter.post($0) }, next: found.cursor)
+        }
         let feed: BlueskyAPI.Feed
         if let actor = filter?.blueskyActor {
             feed = .author(actor: actor)
@@ -159,18 +211,33 @@ struct FeedLoader: Sendable {
             case .recent, .following: feed = account != nil ? .timeline : .whatsHot
             }
         }
-        let api = accounts.blueskyAPI
-        let result: BlueskyAPI.FeedPage
-        if let account {
-            result = try await accounts.performBluesky(accountId: account.id) { account in
-                try await api.feed(feed, host: account.pdsHost, accessJwt: account.accessJwt, cursor: cursor)
+        func fetch(_ cursor: String?) async throws -> BlueskyAPI.FeedPage {
+            if let account {
+                return try await accounts.performBluesky(accountId: account.id) { account in
+                    try await api.feed(feed, host: account.pdsHost, accessJwt: account.accessJwt, cursor: cursor)
+                }
             }
-        } else {
             // Anonymous reads go to the recommended AppView when the admin named one (else Bluesky's own).
-            result = try await api.feed(feed, host: nil, accessJwt: nil, cursor: cursor, appView: book.browsedBluesky)
+            return try await api.feed(feed, host: nil, accessJwt: nil, cursor: cursor, appView: book.browsedBluesky)
         }
-        return Page(posts: result.items.compactMap { adapter.post($0) }, next: result.cursor)
+        var result = try await fetch(cursor)
+        var posts = result.items.compactMap { adapter.post($0) }
+        guard let before else { return Page(posts: posts, next: result.cursor) }
+        // "Posts Before": keep what is older than the cutoff, reading on (a few pages at most) while none of a page is.
+        posts = posts.filter { $0.sortDate < before }
+        var pagesRead = 1
+        while posts.isEmpty, let next = result.cursor, pagesRead < Self.maxCutoffPages {
+            result = try await fetch(next)
+            posts = result.items.compactMap { adapter.post($0) }.filter { $0.sortDate < before }
+            pagesRead += 1
+        }
+        // Still nothing older than the cutoff after this batch: the cursor stays, so the next batch carries on from here (the feed
+        // reads on until it has something to show or the timeline ends, as it does for any sparse source) and nothing older is lost.
+        return Page(posts: posts, next: result.cursor)
     }
+
+    /// How many timeline pages a cutoff read may skip through to reach posts older than it.
+    static let maxCutoffPages = 5
 }
 
 /// A short, PII-free message for a failed source's chip.

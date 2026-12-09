@@ -126,25 +126,18 @@ struct MediaListContent: View {
     }
 
     private var searchField: some View {
-        HStack {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Search \(model.fixedKind.map { $0 == .image ? "images" : $0.rawValue } ?? "media")", text: $searchText)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.search)
-                .onSubmit { search() }
-            if !searchText.isEmpty {
-                Button { searchText = ""; search() } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
-                    .accessibilityLabel("Clear search")
+        PageSearchField(text: $searchText, prompt: "Search \(model.fixedKind.map { $0 == .image ? "images" : $0.rawValue } ?? "media")")
+            // The list follows the field 311 ms after typing stops (a cleared field at once), as the web app's.
+            .task(id: searchText) {
+                let text = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard text != model.search else { return }
+                if !text.isEmpty { try? await Task.sleep(for: .milliseconds(311)) }
+                guard !Task.isCancelled else { return }
+                model.search = text
+                // (Not awaited here: the next keystroke cancels this task, and a cancelled request would leave the list failed
+                // for text the model already counts as loaded. The model drops a superseded reload by itself.)
+                Task { await model.reload() }
             }
-        }
-        .padding(10)
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
-    }
-
-    private func search() {
-        model.search = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        Task { await model.reload() }
     }
 
     @ViewBuilder

@@ -201,11 +201,7 @@ actor AccountService {
     // MARK: Other accounts and servers
 
     func setEnabled(_ enabled: Bool, accountId: String) {
-        update { book in
-            if let i = book.rellm.firstIndex(where: { $0.id == accountId }) { book.rellm[i].enabled = enabled }
-            if let i = book.mastodon.firstIndex(where: { $0.id == accountId }) { book.mastodon[i].enabled = enabled }
-            if let i = book.bluesky.firstIndex(where: { $0.id == accountId }) { book.bluesky[i].enabled = enabled }
-        }
+        update { $0.setEnabled(enabled, accountId: accountId) }
     }
 
     func remove(accountId: String) {
