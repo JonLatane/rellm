@@ -240,6 +240,19 @@ final class MarkdownParserTests: XCTestCase {
         }
     }
 
+    func testAMultilineOpeningTagStillKeepsABlankLineInsideItsCell() {
+        // The `>` that ends the tag is on line 2; the table began on line 1, and its cell has a blank line in it.
+        let blocks = parse("<table\n class=\"x\">\n<tr><td>first\n\nsecond</td></tr>\n</table>\n\nafter")
+        guard case .table(let rows)? = blocks.first else { return XCTFail("expected a table, got \(blocks)") }
+        XCTAssertTrue(RichInline.plainText(rows[0][0].content).contains("second"))
+        XCTAssertEqual(blocks.count, 2)
+    }
+
+    func testAnUnclosedOuterTableIsNotRescuedByAClosedInnerOneOnTheSameLine() {
+        let blocks = parse("<table><tr><td><table><tr><td>inner</td></tr></table>\n\nprose after the outer table")
+        XCTAssertTrue(blocks.contains { $0.plainText == "prose after the outer table" }, "got \(blocks)")
+    }
+
     func testALongUnclosedTableStillGivesUpItsProse() {
         let rows = (0..<600).map { "<tr><td>row \($0)</td></tr>" }.joined(separator: "\n")
         let blocks = parse("<table>\n\(rows)\n\nprose after a very long unclosed table")

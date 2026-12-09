@@ -812,18 +812,29 @@ struct MarkdownParser: Sendable {
 /// start a comment) is held back and read together with the next line, so the work stays linear in the text.
 struct HTMLLineTokenizer {
     private var pending = ""
+    /// The line a held-back tag or comment began on.
+    private var pendingLine = 0
 
-    mutating func tokens(for line: String) -> [HTMLContentParser.Token] {
-        let text = pending.isEmpty ? line : pending + "\n" + line
+    /// The tokens `line` (number `index`) completes, each with the line its `<` was on -- a tag held over from earlier lines
+    /// is credited to the line it began on.
+    mutating func tokens(for line: String, index: Int) -> [(token: HTMLContentParser.Token, line: Int)] {
+        let hadPending = !pending.isEmpty
+        let heldLine = pendingLine
+        let heldIsTag = hadPending && !pending.hasPrefix("<!--")
+        let text = hadPending ? pending + "\n" + line : line
         pending = ""
         let chars = Array(text)
-        guard let cut = Self.unfinishedStart(chars) else { return HTMLContentParser.tokenize(text) }
-        // Something this long without an end is text, not a tag or comment worth waiting for.
-        if chars.count - cut <= HTMLContentParser.maxTagLength * 4 {
+        var complete = text
+        if let cut = Self.unfinishedStart(chars), chars.count - cut <= HTMLContentParser.maxTagLength * 4 {
             pending = String(chars[cut...])
-            return HTMLContentParser.tokenize(String(chars[..<cut]))
+            // `text` is the held lines then this one, so the unfinished construct's line is counted from where they began.
+            pendingLine = (hadPending ? heldLine : index) + chars[..<cut].filter { $0 == "\n" }.count
+            complete = String(chars[..<cut])
         }
-        return HTMLContentParser.tokenize(text)
+        // A held-over tag is the first thing in the text (credited to the line it began on); a held-over comment makes no token.
+        return HTMLContentParser.tokenize(complete).enumerated().map { offset, token in
+            (token, offset == 0 && heldIsTag ? heldLine : index)
+        }
     }
 
     /// Nothing is half-read.
@@ -884,6 +895,7 @@ struct HTMLDepthTracker {
     let name: String
     private(set) var depth = 0
     private var reader = HTMLLineTokenizer()
+    private var lineNumber = 0
 
     init(name: String) { self.name = name }
 
@@ -891,13 +903,14 @@ struct HTMLDepthTracker {
     var isBalanced: Bool { depth <= 0 && reader.isIdle }
 
     mutating func add(_ line: String) {
-        for token in reader.tokens(for: line) {
+        for (token, _) in reader.tokens(for: line, index: lineNumber) {
             switch token {
             case .open(let tag, _, let selfClosing) where tag == name && !selfClosing: depth += 1
             case .close(let tag) where tag == name: depth -= 1
             default: break
             }
         }
+        lineNumber += 1
     }
 }
 
@@ -906,32 +919,45 @@ struct HTMLDepthTracker {
 /// one read, not one per table, and a long block is judged by what it really does rather than by how far a lookahead reached.
 final class HTMLCloseMap {
     private let lines: [String]
-    private var closedOpens: [String: Set<Int>]?
+    private var matched: Matches?
+
+    private struct Matches {
+        /// For each name and line: the opener that is first among that name's tags beginning on the line.
+        var firstOpener: [String: [Int: Int]] = [:]
+        var closedOpeners: Set<Int> = []
+    }
 
     init(_ lines: [String]) { self.lines = lines }
 
+    /// Whether the first `<name>` that begins on `line` is closed later.
     func isClosed(name: String, openedOnLine line: Int) -> Bool {
-        if closedOpens == nil { closedOpens = Self.matchAll(lines) }
-        return closedOpens?[name]?.contains(line) ?? false
+        if matched == nil { matched = Self.matchAll(lines) }
+        guard let opener = matched?.firstOpener[name]?[line] else { return false }
+        return matched?.closedOpeners.contains(opener) ?? false
     }
 
     private static let tracked: Set<String> = ["table", "ul", "ol", "dl"]
 
-    private static func matchAll(_ lines: [String]) -> [String: Set<Int>] {
+    private static func matchAll(_ lines: [String]) -> Matches {
         var reader = HTMLLineTokenizer()
+        var result = Matches()
         var open: [String: [Int]] = [:]
-        var closed: [String: Set<Int>] = [:]
+        var nextId = 0
         for (index, line) in lines.enumerated() {
-            for token in reader.tokens(for: line) {
+            for (token, startLine) in reader.tokens(for: line, index: index) {
                 switch token {
                 case .open(let tag, _, let selfClosing) where tracked.contains(tag) && !selfClosing:
-                    open[tag, default: []].append(index)
+                    let id = nextId
+                    nextId += 1
+                    open[tag, default: []].append(id)
+                    // The first opener of this name that began on its line is the one a block starting there is.
+                    if result.firstOpener[tag]?[startLine] == nil { result.firstOpener[tag, default: [:]][startLine] = id }
                 case .close(let tag) where tracked.contains(tag):
-                    if let opener = open[tag]?.popLast() { closed[tag, default: []].insert(opener) }
+                    if let opener = open[tag]?.popLast() { result.closedOpeners.insert(opener) }
                 default: break
                 }
             }
         }
-        return closed
+        return result
     }
 }
