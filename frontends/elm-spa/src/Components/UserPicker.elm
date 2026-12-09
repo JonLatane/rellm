@@ -5,6 +5,7 @@ module Components.UserPicker exposing
     , empty
     , focusSearchInput
     , init
+    , isCurrentReply
     , selectedUsers
     , subscriptions
     , update
@@ -85,8 +86,10 @@ type alias UserAnimation =
 type Msg
       -- The `host` the search was made on: a reply that lands after the picker moved to another server
       -- (`Shared.CreateNewPanel` swaps in a fresh picker when the posting server changes) is dropped, or its
-      -- users would be offered -- and picked -- as if they were that server's.
-    = GotUsers String (Result Grpc.Error ( Maybe AccountsPanel.Msg, GetUsersResponse ))
+      -- users would be offered -- and picked -- as if they were that server's. And the `searchGeneration` it was made for:
+      -- a reply to a search the box has since moved on from (typed on, cleared, a user picked) is dropped, so a broad
+      -- search that pages through many results can't land after a narrower one and replace it.
+    = GotUsers String Int (Result Grpc.Error ( Maybe AccountsPanel.Msg, GetUsersResponse ))
     | Animate Animation.Msg
     | RemoveUser String
     | ToggleSelected User
@@ -219,23 +222,28 @@ convention `Shared.MarkdownPanel.update`'s own return type uses.
 update : AccountsPanel.Model -> Msg -> Model -> ( Model, Cmd Msg, ( Maybe AccountsPanel.Msg, Bool ) )
 update accountsPanelModel msg model =
     case msg of
-        GotUsers host result ->
+        GotUsers host generation result ->
+            let
+                -- A reply from another server, or to an earlier search, is discarded -- but its token refresh is still
+                -- forwarded: a refresh can rotate the account's refresh token, so losing the new one could force a re-login.
+                current : Bool
+                current =
+                    isCurrentReply model.host model.searchGeneration host generation
+            in
             case result of
                 Ok ( maybeAccountsPanelMsg, response ) ->
-                    -- A reply from another server is discarded, but its token refresh is still forwarded: a refresh
-                    -- can rotate the account's refresh token, so losing the new one could force a re-login.
-                    if host /= model.host then
-                        ( model, Cmd.none, ( maybeAccountsPanelMsg, False ) )
-
-                    else
+                    if current then
                         ( { model | usersFeed = Loaded response.users } |> syncAnimations, Cmd.none, ( maybeAccountsPanelMsg, False ) )
 
+                    else
+                        ( model, Cmd.none, ( maybeAccountsPanelMsg, False ) )
+
                 Err _ ->
-                    if host /= model.host then
-                        ( model, Cmd.none, ( Nothing, False ) )
+                    if current then
+                        ( { model | usersFeed = Failed } |> syncAnimations, Cmd.none, ( Nothing, False ) )
 
                     else
-                        ( { model | usersFeed = Failed } |> syncAnimations, Cmd.none, ( Nothing, False ) )
+                        ( model, Cmd.none, ( Nothing, False ) )
 
         Animate animMsg ->
             let
@@ -301,7 +309,7 @@ update accountsPanelModel msg model =
 
         SearchDebounceElapsed generation ->
             if generation == model.searchGeneration then
-                ( { model | usersFeed = Loading }, fetchCmd accountsPanelModel model.host model.searchText, ( Nothing, False ) )
+                ( { model | usersFeed = Loading }, fetchCmd accountsPanelModel model.host generation model.searchText, ( Nothing, False ) )
 
             else
                 ( model, Cmd.none, ( Nothing, False ) )
@@ -313,15 +321,26 @@ update accountsPanelModel msg model =
             )
 
 
-fetchCmd : AccountsPanel.Model -> String -> String -> Cmd Msg
-fetchCmd accountsPanelModel host searchText =
+{-| Whether a `GotUsers` reply made on `host` for the search of `generation` is still the one the picker (on
+`pickerHost`, at `pickerGeneration`) wants: not
+if the picker has moved to another server, nor if the search box has since changed, been cleared or had a user
+picked (each bumps `searchGeneration`) -- so a broad search that pages through many results can't land after a
+narrower one and replace it.
+-}
+isCurrentReply : String -> Int -> String -> Int -> Bool
+isCurrentReply pickerHost pickerGeneration host generation =
+    host == pickerHost && generation == pickerGeneration
+
+
+fetchCmd : AccountsPanel.Model -> String -> Int -> String -> Cmd Msg
+fetchCmd accountsPanelModel host generation searchText =
     Users.fetchUserListing
         accountsPanelModel
         ( RellmAccounts.enabledRellmAccountForServer accountsPanelModel.accounts host |> Maybe.map .userId, host )
         Nothing
         EVERYONE
         searchText
-        |> Task.attempt (GotUsers host)
+        |> Task.attempt (GotUsers host generation)
 
 
 syncAnimations : Model -> Model
