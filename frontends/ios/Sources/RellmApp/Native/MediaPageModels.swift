@@ -89,22 +89,36 @@ final class MediaModel: ObservableObject {
         let pages = pending.map { ($0, state.page(for: $0)) }
         let session = self.session
         let accountId = owner?.accountId
-        await withTaskGroup(of: (FeedSource, RellmDataSource.MediaPage?).self) { group in
+        // A request cancelled because the caller went away (the gallery closed or asked again) is not a server failure: its source
+        // keeps its page cursor and failure state, so the next load simply retries it.
+        var interrupted = false
+        await withTaskGroup(of: (FeedSource, RellmDataSource.MediaPage?, Bool).self) { group in
             for (source, page) in pages {
                 group.addTask {
                     var next = request
                     next.page = page
-                    guard let data = await session.dataSource(host: source.host, account: accountId) else { return (source, nil) }
-                    return (source, try? await data.media(next))
+                    guard let data = await session.dataSource(host: source.host, account: accountId) else { return (source, nil, false) }
+                    do {
+                        return (source, try await data.media(next), false)
+                    } catch {
+                        let cancelled = Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled
+                        return (source, nil, cancelled)
+                    }
                 }
             }
-            for await (source, result) in group {
+            for await (source, result, cancelled) in group {
                 guard gen == generation else { continue }
+                if cancelled { interrupted = true; continue }
                 if let result { state.record(result.items, hasMore: result.hasMore, for: source) } else { state.fail(source) }
             }
         }
         guard gen == generation else { return }
         isLoading = false
+        if interrupted {
+            // Keep what did arrive; the interrupted sources stay pending for the next call.
+            publish()
+            return
+        }
         hasLoaded = true
         publish()
         await session.reload()
