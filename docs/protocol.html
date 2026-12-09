@@ -4300,7 +4300,7 @@ directory</a> is (<code>{name}</code> denotes a
           <td>has_next_page</td>
           <td><a href="#bool">bool</a></td>
           <td>optional</td>
-          <td>Whether another page of users follows (<code>page &#x26;#43; 1</code>). Unset by a server that predates it (then a full page of 1000 is the only sign there may be more).</td>
+          <td>Whether another page of users follows (the next <code>page</code> number). Unset by a server that predates it (then a full page of 1000 is the only sign there may be more).</td>
         </tr>
       </tbody>
     </table>
@@ -6194,7 +6194,7 @@ directory</a> is (<code>{name}</code> denotes a
           <td>has_next_page</td>
           <td><a href="#bool">bool</a></td>
           <td>optional</td>
-          <td>Whether another page of posts follows: requesting the same listing with <code>page &#x26;#43; 1</code> returns more. Always <code>false</code> for a single <code>post_id</code> and for a post's replies (<code>reply_depth</code>), which are not paged. Unset by a server that predates it (then a page of exactly 200 posts is the only sign there may be more).</td>
+          <td>Whether another page of posts follows: requesting the same listing with the next <code>page</code> number returns more. Always <code>false</code> for a single <code>post_id</code> and for a post's replies (<code>reply_depth</code>), which are not paged. Unset by a server that predates it (then a page of exactly 200 posts is the only sign there may be more).</td>
         </tr>
       </tbody>
     </table>
@@ -6248,7 +6248,7 @@ directory</a> is (<code>{name}</code> denotes a
           <td>has_next_page</td>
           <td><a href="#bool">bool</a></td>
           <td>optional</td>
-          <td>Whether another page follows (<code>page &#x26;#43; 1</code>). Unset by a server that predates it (then a full page of 50 is the only sign).</td>
+          <td>Whether another page follows (the next <code>page</code> number). Unset by a server that predates it (then a full page of 50 is the only sign).</td>
         </tr>
       </tbody>
     </table>
@@ -7063,7 +7063,7 @@ directory</a> is (<code>{name}</code> denotes a
           <td>has_next_page</td>
           <td><a href="#bool">bool</a></td>
           <td>optional</td>
-          <td>Whether more occasions follow this page: requesting the same listing with <code>page &#x26;#43; 1</code> returns them. Always <code>false</code> for single <code>post_id</code>/<code>occasion_post_ids</code> lookups. Unset by a server that predates it (then a page of exactly 1000 occasions is the only sign there may be more).</td>
+          <td>Whether more occasions follow this page: requesting the same listing with the next <code>page</code> number returns them. Always <code>false</code> for single <code>post_id</code>/<code>occasion_post_ids</code> lookups. Unset by a server that predates it (then a page of exactly 1000 occasions is the only sign there may be more).</td>
         </tr>
       </tbody>
     </table>
@@ -7702,7 +7702,7 @@ directory</a> is (<code>{name}</code> denotes a
           <td>has_next_page</td>
           <td><a href="#bool">bool</a></td>
           <td>optional</td>
-          <td>Whether another page of groups follows (<code>page &#x26;#43; 1</code>). Unset by a server that predates it.</td>
+          <td>Whether another page of groups follows (the next <code>page</code> number). Unset by a server that predates it.</td>
         </tr>
       </tbody>
     </table>
@@ -7768,7 +7768,7 @@ directory</a> is (<code>{name}</code> denotes a
           <td>has_next_page</td>
           <td><a href="#bool">bool</a></td>
           <td>optional</td>
-          <td>Whether another page of members follows (<code>page &#x26;#43; 1</code>). Unset by a server that predates it.</td>
+          <td>Whether another page of members follows (the next <code>page</code> number). Unset by a server that predates it.</td>
         </tr>
       </tbody>
     </table>

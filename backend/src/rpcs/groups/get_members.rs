@@ -126,7 +126,7 @@ fn get_all_members(
         //         .eq_any(visibilities)
         //         .or(users::id.nullable().eq(user.map(|u| u.id))),
         // )
-        .order(memberships::created_at.desc())
+        .order((memberships::created_at.desc(), memberships::id.desc()))
         .limit(PAGE_SIZE + 1)
         .offset(i64::from(page.max(0)) * PAGE_SIZE)
         .load::<(
@@ -219,7 +219,7 @@ fn get_members_by_username(
         //         .eq_any(visibilities)
         //         .or(users::id.nullable().eq(user.map(|u| u.id))),
         // )
-        .order(memberships::created_at.desc())
+        .order((memberships::created_at.desc(), memberships::id.desc()))
         .limit(PAGE_SIZE + 1)
         .offset(i64::from(page.max(0)) * PAGE_SIZE)
         .load::<(

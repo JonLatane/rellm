@@ -2176,7 +2176,7 @@ Response to a [`GetUsersRequest`](#rellm-GetUsersRequest).
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
 | users | [User](#rellm-User) | repeated | The users matching the request. |
-| has_next_page | [bool](#bool) | optional | Whether another page of users follows (`page &#43; 1`). Unset by a server that predates it (then a full page of 1000 is the only sign there may be more). |
+| has_next_page | [bool](#bool) | optional | Whether another page of users follows (the next `page` number). Unset by a server that predates it (then a full page of 1000 is the only sign there may be more). |
 
 
 
@@ -3037,7 +3037,7 @@ Used for getting posts.
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
 | posts | [Post](#rellm-Post) | repeated | The posts returned by the request. |
-| has_next_page | [bool](#bool) | optional | Whether another page of posts follows: requesting the same listing with `page &#43; 1` returns more. Always `false` for a single `post_id` and for a post&#39;s replies (`reply_depth`), which are not paged. Unset by a server that predates it (then a page of exactly 200 posts is the only sign there may be more). |
+| has_next_page | [bool](#bool) | optional | Whether another page of posts follows: requesting the same listing with the next `page` number returns more. Always `false` for a single `post_id` and for a post&#39;s replies (`reply_depth`), which are not paged. Unset by a server that predates it (then a page of exactly 200 posts is the only sign there may be more). |
 
 
 
@@ -3069,7 +3069,7 @@ The current user&#39;s tags, newest first.
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
 | tags | [Tag](#rellm-Tag) | repeated |  |
-| has_next_page | [bool](#bool) | optional | Whether another page follows (`page &#43; 1`). Unset by a server that predates it (then a full page of 50 is the only sign). |
+| has_next_page | [bool](#bool) | optional | Whether another page follows (the next `page` number). Unset by a server that predates it (then a full page of 50 is the only sign). |
 
 
 
@@ -3422,7 +3422,7 @@ A client typically &#34;compacts&#34; all responses into its own internal Events
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
 | events | [Event](#rellm-Event) | repeated |  |
-| has_next_page | [bool](#bool) | optional | Whether more occasions follow this page: requesting the same listing with `page &#43; 1` returns them. Always `false` for single `post_id`/`occasion_post_ids` lookups. Unset by a server that predates it (then a page of exactly 1000 occasions is the only sign there may be more). |
+| has_next_page | [bool](#bool) | optional | Whether more occasions follow this page: requesting the same listing with the next `page` number returns them. Always `false` for single `post_id`/`occasion_post_ids` lookups. Unset by a server that predates it (then a page of exactly 1000 occasions is the only sign there may be more). |
 
 
 
@@ -3707,7 +3707,7 @@ Response to a GetGroupsRequest.
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
 | groups | [Group](#rellm-Group) | repeated | The groups that matched the request. |
-| has_next_page | [bool](#bool) | optional | Whether another page of groups follows (`page &#43; 1`). Unset by a server that predates it. |
+| has_next_page | [bool](#bool) | optional | Whether another page of groups follows (the next `page` number). Unset by a server that predates it. |
 
 
 
@@ -3741,7 +3741,7 @@ Response to a GetMembersRequest.
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
 | members | [Member](#rellm-Member) | repeated | The members that matched the request. |
-| has_next_page | [bool](#bool) | optional | Whether another page of members follows (`page &#43; 1`). Unset by a server that predates it. |
+| has_next_page | [bool](#bool) | optional | Whether another page of members follows (the next `page` number). Unset by a server that predates it. |
 
 
 

@@ -452,7 +452,7 @@ macro_rules! query_visible_events {
             )
             .filter(posts::user_id.is_not_null())
             .filter(occasions::ends_at.gt(ends_after))
-            .order(occasions::starts_at)
+            .order((occasions::starts_at, occasions::post_id))
             .distinct()
             .limit($occasion_limit)
     }};
@@ -577,7 +577,9 @@ fn get_search_events(
     // narrows that list down to just `id`, the order has to be overridden to match (a plain `id`
     // order is fine here regardless -- this query only collects ids, `binding` below is what's
     // actually ordered by rank).
-    let mut matching_occasion_ids = query_visible_events!(user, request.time_filter)
+    // Every match is a candidate, up to `SEARCH_CANDIDATE_LIMIT` (not the listing's one page) -- the ranking below is what
+    // picks which of them a page shows.
+    let mut matching_occasion_ids = query_visible_events!(user, request.time_filter, SEARCH_CANDIDATE_LIMIT)
         .select(occasions::post_id)
         .order(occasions::post_id)
         .filter(occasions::search_text.matches(search_query))
@@ -626,7 +628,7 @@ fn get_search_events(
             match embeddings::semantic_ranking_global(conn, embeddings::EmbeddingKind::Event, search_text) {
                 Some(nearest) if !nearest.is_empty() => {
                     let nearest_event_ids: Vec<i64> = nearest.iter().map(|(id, _)| *id).collect();
-                    let mut visible = query_visible_events!(user, request.time_filter)
+                    let mut visible = query_visible_events!(user, request.time_filter, SEARCH_CANDIDATE_LIMIT)
                         .select((occasions::post_id, occasions::event_id))
                         .order(occasions::post_id.desc())
                         .filter(exclude_authors!(occasions::user_id, excluded))

@@ -49,7 +49,7 @@ import Gen.Route
 import Grpc
 import Html exposing (Html, a, div, span, text)
 import Html.Attributes exposing (attribute, class, href, rel, target, title)
-import Proto.Rellm exposing (Event, GetEventsRequest, GetEventsResponse, Location, Occasion, Post, SyncDestination, defaultEvent, defaultGetEventsRequest, defaultOccasion, defaultPost, defaultTimeFilter)
+import Proto.Rellm exposing (Event, GetEventsRequest, GetEventsResponse, Location, Occasion, Post, SyncDestination, defaultEvent, defaultGetEventsRequest, defaultGetEventsResponse, defaultOccasion, defaultPost, defaultTimeFilter)
 import Proto.Rellm.EventListingType exposing (EventListingType(..))
 import Proto.Rellm.Rellm as Rellm
 import Proto.Rellm.SyncSource.Configuration as SyncSourceConfiguration
@@ -367,7 +367,9 @@ fetchEvents accountsPanelModel maybeAccountServer authorUserId excludedAuthorUse
                                         earlier ++ response.events
                                 in
                                 if response.hasNextPage == Just True && page + 1 < maxListingPages then
+                                    -- A later page failing keeps the pages already read (still saying more follow).
                                     fetchPage (page + 1) events
+                                        |> Task.onError (\_ -> Task.succeed { defaultGetEventsResponse | events = events, hasNextPage = Just True })
 
                                 else
                                     Task.succeed { response | events = events }

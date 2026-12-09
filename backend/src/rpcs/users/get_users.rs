@@ -186,7 +186,7 @@ fn semantic_user_page_ids(
         let mut scope: Vec<i64> = embeddings::search_timing::timed(embeddings::search_timing::Stage::Candidates, || {
             users::table
                 .filter(visible())
-                .order(users::created_at.desc())
+                .order((users::created_at.desc(), users::id.desc()))
                 .select(users::id)
                 .limit(embeddings::SEMANTIC_SCAN_LIMIT)
                 .load(conn)
@@ -251,7 +251,7 @@ fn get_all_users(
                 .eq_any(visibilities)
                 .or(users::id.nullable().eq(user.map(|u| u.id))),
         )
-        .order(users::created_at.desc())
+        .order((users::created_at.desc(), users::id.desc()))
         // One more than a page: seeing it is how the response knows there is a next page.
         .limit(PAGE_SIZE + 1)
         .into_boxed();
@@ -356,7 +356,7 @@ fn get_follow_requests(
         .filter(target_follows_target_user_id.eq(user.id).and(
             target_follows_target_user_moderation.eq(Moderation::Pending.to_string_moderation()),
         ))
-        .order(users::created_at.desc())
+        .order((users::created_at.desc(), users::id.desc()))
         // One more than a page: the extra row only says there is a next page.
         .limit(PAGE_SIZE + 1)
         .offset(i64::from(request.page.unwrap_or(0).max(0)) * PAGE_SIZE)
@@ -593,7 +593,7 @@ fn get_by_username(
         )
         // .filter(users::username.ilike(format!("{}%", request.username.unwrap())))
         .filter(users::username.eq(request.username.unwrap()))
-        .order(users::created_at.desc())
+        .order((users::created_at.desc(), users::id.desc()))
         .limit(PAGE_SIZE)
         .offset((request.page.unwrap_or(0) * 100).into())
         .load::<(
@@ -667,7 +667,7 @@ fn get_by_user_id(
                 .or(users::id.nullable().eq(user.map(|u| u.id))),
         )
         .filter(users::id.eq(user_id))
-        .order(users::created_at.desc())
+        .order((users::created_at.desc(), users::id.desc()))
         .limit(PAGE_SIZE)
         .offset((request.page.unwrap_or(0) * 100).into())
         .load::<(
@@ -756,7 +756,7 @@ fn get_following(
                 .eq_any(visibilities)
                 .or(users::id.nullable().eq(user.map(|u| u.id))),
         )
-        .order(users::created_at.desc())
+        .order((users::created_at.desc(), users::id.desc()))
         // One more than a page: the extra row only says there is a next page.
         .limit(PAGE_SIZE + 1)
         .offset(i64::from(request.page.unwrap_or(0).max(0)) * PAGE_SIZE)
@@ -860,7 +860,7 @@ fn get_followers(
                 .eq_any(visibilities)
                 .or(users::id.nullable().eq(user.map(|u| u.id))),
         )
-        .order(users::created_at.desc())
+        .order((users::created_at.desc(), users::id.desc()))
         // One more than a page: the extra row only says there is a next page.
         .limit(PAGE_SIZE + 1)
         .offset(i64::from(request.page.unwrap_or(0).max(0)) * PAGE_SIZE)
@@ -977,7 +977,7 @@ fn get_friends(
                 .eq_any(visibilities)
                 .or(users::id.nullable().eq(user.map(|u| u.id))),
         )
-        .order(users::created_at.desc())
+        .order((users::created_at.desc(), users::id.desc()))
         // One more than a page: the extra row only says there is a next page.
         .limit(PAGE_SIZE + 1)
         .offset(i64::from(request.page.unwrap_or(0).max(0)) * PAGE_SIZE)

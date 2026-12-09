@@ -62,7 +62,7 @@ import Grpc
 import Html exposing (Html, a, div, img, text)
 import Html.Attributes exposing (alt, attribute, href, src)
 import Proto.Google.Protobuf
-import Proto.Rellm exposing (Author, ContactMethod, DeleteRefreshTokenRequest, FederatedAccount, Follow, GetUsersResponse, GetAccountSessionsRequest, GetAccountSessionsResponse, RefreshTokenMetadata, UpdateRefreshTokenRequest, User, UserRefreshTokensResponse, VerifyContactMethodRequest, defaultGetUsersRequest, unwrapMediaReference)
+import Proto.Rellm exposing (Author, ContactMethod, DeleteRefreshTokenRequest, FederatedAccount, Follow, GetUsersResponse, GetAccountSessionsRequest, GetAccountSessionsResponse, RefreshTokenMetadata, UpdateRefreshTokenRequest, User, UserRefreshTokensResponse, VerifyContactMethodRequest, defaultGetUsersRequest, defaultGetUsersResponse, unwrapMediaReference)
 import Proto.Rellm.Moderation exposing (Moderation(..))
 import Proto.Rellm.Permission exposing (Permission(..))
 import Proto.Rellm.Rellm as Rellm
@@ -172,7 +172,9 @@ fetchUserPages accountsPanelModel maybeAccountServer request =
                                         earlier ++ response.users
                                 in
                                 if response.hasNextPage == Just True && page + 1 < maxListingPages then
+                                    -- A later page failing keeps the pages already read (still saying more follow).
                                     fetchPage (page + 1) users
+                                        |> Task.onError (\_ -> Task.succeed { defaultGetUsersResponse | users = users, hasNextPage = Just True })
 
                                 else
                                     Task.succeed { response | users = users }

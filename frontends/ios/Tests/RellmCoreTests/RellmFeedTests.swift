@@ -435,7 +435,9 @@ final class RellmDataSourceTests: XCTestCase {
         XCTAssertEqual(messages.map(\.id), ["old", "new2", "new1"])
         let requests = try fake.calls("GetMessages").map { try Rellm_GetMessagesRequest(serializedBytes: $0.body) }
         XCTAssertEqual(requests.map(\.hasSentBefore), [false, true])
-        XCTAssertEqual(requests[1].sentBefore.date, Date(timeIntervalSince1970: 1999))
+        // The oldest answer is at 1999 s; timestamps are whole seconds and `sent_before` is exclusive, so asking from the end of that
+        // second keeps older messages that share it.
+        XCTAssertEqual(requests[1].sentBefore.date, Date(timeIntervalSince1970: 2000))
     }
 }
 

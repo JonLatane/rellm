@@ -138,13 +138,26 @@ struct RellmDataSource: Sendable {
         for page in 0..<Self.maxEventPages {
             var request = eventsRequest(options)
             request.page = UInt32(page)
-            let response: Rellm_GetEventsResponse = try await call("GetEvents", request)
-            events += response.events.flatMap(adapter.events)
+            let response: Rellm_GetEventsResponse
+            do {
+                response = try await call("GetEvents", request)
+            } catch {
+                // A later page failing keeps what the earlier ones brought (flagged incomplete); the first failing is an error.
+                if page == 0 || error is CancellationError || Task.isCancelled { throw error }
+                return EventsResult(events: events, isComplete: false)
+            }
+            let pageEvents = response.events.flatMap(adapter.events)
+            events += pageEvents
             guard response.hasHasNextPage_p else {
                 // An older server ignores `page` (it would answer page 0 again), so it is not paged: a full answer may be cut short.
                 return EventsResult(events: events, isComplete: response.events.count < Self.eventsPageSize)
             }
             if !response.hasNextPage_p { return EventsResult(events: events, isComplete: true) }
+            // Pages come in start order and the server does not apply `starts_before`: once a page reaches past it, later pages
+            // hold only events the caller would discard.
+            if let before = options.startsBefore, let last = pageEvents.map(\.startsAt).max(), last > before {
+                return EventsResult(events: events, isComplete: true)
+            }
         }
         return EventsResult(events: events, isComplete: false)
     }

@@ -128,9 +128,12 @@ extension RellmDataSource {
     func messages(groupId: String) async throws -> [MessageItem] {
         let adapter = await adapter()
         var messages: [MessageItem] = []
+        var seen = Set<String>()
         var before: Date?
         // The server answers the newest 200 at a time: while it says older ones remain (`has_next_page`), ask again from the
-        // oldest so far (`sent_before`). One that predates the field doesn't say, and is not asked again.
+        // oldest so far (`sent_before`). One that predates the field doesn't say, and is not asked again. Timestamps travel as
+        // whole seconds and `sent_before` is exclusive, so the cutoff is the *end* of the oldest message's second (its own second
+        // is asked again, so older messages sharing it aren't skipped) and a page that brings nothing new ends the loop.
         for _ in 0..<Self.maxMessagePages {
             var request = Rellm_GetMessagesRequest()
             request.listingType = .personalMessages
@@ -138,9 +141,10 @@ extension RellmDataSource {
             if let before { request.sentBefore = .init(date: before) }
             let response: Rellm_GetMessagesResponse = try await call("GetMessages", request)
             let page = response.messages.map(adapter.message)
-            messages += page
-            guard response.hasHasNextPage_p, response.hasNextPage_p, let oldest = page.map(\.createdAt).min(), oldest != before else { break }
-            before = oldest
+            let fresh = page.filter { seen.insert($0.id).inserted }
+            messages += fresh
+            guard response.hasHasNextPage_p, response.hasNextPage_p, !fresh.isEmpty, let oldest = page.map(\.createdAt).min() else { break }
+            before = Date(timeIntervalSince1970: oldest.timeIntervalSince1970.rounded(.down) + 1)
         }
         return messages.sorted { $0.createdAt < $1.createdAt }
     }
