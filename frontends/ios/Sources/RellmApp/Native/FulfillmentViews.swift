@@ -87,6 +87,13 @@ private struct FulfillmentThreadContent: View {
     /// The chat is on screen right now (as opposed to `opened`, which only records that it was opened once): only then is a
     /// note read, so one that arrives after the reader has left stays unread.
     @State private var visible = false
+    /// Visited tabs stay mounted off to the side, and the app can go to the background, without `onDisappear` firing: so the
+    /// chat counts as shown only while it has appeared, its tab is the selected one, and the app is active.
+    @State private var tabShown = true
+    @State private var appActive = true
+    @Environment(\.tabIsSelected) private var tabIsSelected
+    @Environment(\.scenePhase) private var scenePhase
+    private var isShown: Bool { visible && tabShown && appActive }
 
     var body: some View {
         let thread = inbox.thread(threadId, accountId: account.id, admin: admin)
@@ -131,6 +138,14 @@ private struct FulfillmentThreadContent: View {
         .onDisappear {
             visible = false
             readPending = false
+        }
+        .onChange(of: tabIsSelected, initial: true) { _, selected in
+            tabShown = selected
+            if selected { Task { await readWhileOpen() } }
+        }
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            appActive = phase == .active
+            if phase == .active { Task { await readWhileOpen() } }
         }
         .task(id: threadId) { await open() }
     }
@@ -218,7 +233,7 @@ private struct FulfillmentThreadContent: View {
 
     /// For notes that arrive while the page is open. One that lands while another write holds `busy` is read when that ends.
     private func readWhileOpen() async {
-        guard opened, visible else { return }
+        guard opened, isShown else { return }
         guard !busy else {
             readPending = true
             return
@@ -243,7 +258,7 @@ private struct FulfillmentThreadContent: View {
         guard let data = session.dataSource(host: account.host, account: account.id) else { return }
         for _ in 0..<3 {
             readPending = false
-            guard visible, let current = inbox.thread(threadId, accountId: account.id, admin: admin),
+            guard isShown, let current = inbox.thread(threadId, accountId: account.id, admin: admin),
                 current.unreadCount(readerId: account.userId, asAdmin: admin) > 0
             else { return }
             do {
@@ -277,7 +292,7 @@ private struct FulfillmentThreadContent: View {
             draft = ""
             await inbox.refresh()
             // Whatever the refresh brought in (another admin's or the buyer's note) is read too.
-            if opened, visible { await markRead() }
+            if opened, isShown { await markRead() }
         } catch {
             self.error = WriteFailure.message(for: error)
             // The note was refused because the chat moved on (another admin wrote first): show it as it is now, keeping the

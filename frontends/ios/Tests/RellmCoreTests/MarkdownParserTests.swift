@@ -224,6 +224,34 @@ final class MarkdownParserTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(started), 10)
     }
 
+    func testQuotedAnglesInsideATagDoNotConfuseBlockBoundaries() {
+        // A `>` inside a quoted attribute on a multi-line opening tag doesn't end the tag.
+        guard case .table(let rows)? = parse("<table title=\"a > b\"\n  class=\"x\">\n<tr><td>a</td></tr>\n</table>").first else {
+            return XCTFail("expected a table")
+        }
+        XCTAssertEqual(rows.count, 1)
+        // A `<!--` inside a quoted attribute isn't a comment: the closed table ends and the Markdown after it is Markdown.
+        let blocks = parse("<table title=\"<!--\">\n<tr><td>a</td></tr>\n</table>\n\n**bold after**")
+        XCTAssertEqual(blocks.count, 2)
+        if case .paragraph(let inlines)? = blocks.last {
+            XCTAssertTrue(inlines.contains { if case .text(_, let style) = $0 { return style.contains(.bold) } else { return false } })
+        } else {
+            XCTFail("expected a paragraph last, got \(blocks)")
+        }
+    }
+
+    func testALongUnclosedTableStillGivesUpItsProse() {
+        let rows = (0..<600).map { "<tr><td>row \($0)</td></tr>" }.joined(separator: "\n")
+        let blocks = parse("<table>\n\(rows)\n\nprose after a very long unclosed table")
+        XCTAssertTrue(blocks.contains { $0.plainText == "prose after a very long unclosed table" }, "prose was swallowed")
+    }
+
+    func testUnfinishedCommentsInsideInlineTagsStayWithinTheBudget() {
+        let started = Date()
+        _ = parse("<b>" + String(repeating: "<!-- x ", count: 8_000) + "</b>")
+        XCTAssertLessThan(Date().timeIntervalSince(started), 5)
+    }
+
     func testATableWhoseOpeningTagSpansLinesIsStillATable() {
         guard case .table(let rows)? = parse("<table\n  class=\"merch\">\n<tr><td>a</td><td>b</td></tr>\n</table>").first else {
             return XCTFail("expected a table")
