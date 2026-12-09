@@ -139,9 +139,9 @@ private struct AccountsButton: View {
             toggle()
         } label: {
             VStack(spacing: 2) {
-                Image(systemName: signedIn ? "person.crop.circle.fill" : "person.crop.circle")
-                    .font(.system(size: 22))
-                    .frame(height: 26)
+                // The avatars of the accounts in use (a plain person icon until there are any).
+                AccountsMenuIcon(signedIn: signedIn, symbolSize: 22, avatarSize: 22, singleSize: 30, maxShown: 4)
+                    .frame(height: 30)
                 Text(signedIn ? "Accounts" : "Login")
                     .font(.caption2)
                     .lineLimit(1)
@@ -259,9 +259,8 @@ struct NativeSidebar: View {
     private var accountsRow: some View {
         Button(action: toggleAccounts) {
             HStack(spacing: 12) {
-                Image(systemName: signedIn ? "person.crop.circle.fill" : "person.crop.circle")
-                    .font(.system(size: 20))
-                    .frame(width: 24, height: 24)
+                AccountsMenuIcon(signedIn: signedIn, symbolSize: 20, avatarSize: 22, singleSize: 26, maxShown: 3)
+                    .frame(minWidth: 24, minHeight: 26)
                 Text(signedIn ? "Accounts" : "Login")
                 Spacer(minLength: 0)
             }

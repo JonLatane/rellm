@@ -19,9 +19,13 @@ struct PostsFeedContent: View {
             ForEach(model.visible) { post in
                 PostCard(post: post)
                     .onAppear { model.onAppear(of: post) }
+                    .transition(.opacity)
             }
             footer
         }
+        // As the web app's feed: when sources land and the merged order changes (a faster server's posts slotting in among a
+        // slower one's), or the sort is switched, posts slide to their new places and new ones fade in.
+        .animatedReorder(model.visible.map(\.id))
         .padding(.horizontal, 12)
         .task { model.startIfNeeded() }
     }

@@ -291,7 +291,7 @@ private struct TabPage: View {
                 // The first page of a tab has its own bar -- tinted Liquid Glass from the top of the screen -- instead of the
                 // system navigation bar; pages pushed over it use the system bar, with a back button.
                 .toolbar(.hidden, for: .navigationBar)
-                .safeAreaInset(edge: .top, spacing: 0) { NativeTopBar(title: item.id == "home" ? model.shortName : item.title) }
+                .safeAreaInset(edge: .top, spacing: 0) { NativeTopBar(title: item.id == "home" ? model.shortName : item.title, item: item) }
         }
         .toolbarBackground(theme.bar, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)

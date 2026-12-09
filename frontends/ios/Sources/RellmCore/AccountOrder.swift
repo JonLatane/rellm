@@ -97,6 +97,18 @@ extension AccountBook {
         return ordered
     }
 
+    /// The accounts the Accounts button shows an avatar for, in the panel's order: every one that is signed in and switched
+    /// on (a disabled account, or one whose session ended and needs a new login, contributes nothing, so it has none).
+    var menuAccounts: [AccountRowKind] {
+        accountRows.filter { row in
+            switch row {
+            case .rellm(let id): return rellm.first { $0.id == id }.map { $0.enabled && !$0.needsPassword } ?? false
+            case .mastodon(let id): return mastodon.first { $0.id == id }.map { $0.enabled && !$0.needsReauth } ?? false
+            case .bluesky(let id): return bluesky.first { $0.id == id }.map { $0.enabled && !$0.needsReauth } ?? false
+            }
+        }
+    }
+
     @discardableResult
     mutating func moveAccount(_ key: String, by delta: Int) -> Bool {
         var keys = accountRows.map(\.key)
