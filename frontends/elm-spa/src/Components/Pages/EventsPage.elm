@@ -2472,9 +2472,11 @@ storeEffect msg model =
     case msg of
         GotServerEvents _ _ _ (Ok _) ->
             -- `snapshotOf` leaves out a feed cut short by a failing later page (`ServerFeed.incomplete`).
+            -- With nothing left to keep, an older snapshot of this path must go too, or Back would restore it and skip the
+            -- fetch the page owes.
             snapshotOf model
                 |> Maybe.map (\snapshot -> Effect.fromShared (Shared.EventsCacheMsg (EventsCache.Store model.path snapshot)))
-                |> Maybe.withDefault Effect.none
+                |> Maybe.withDefault (Effect.fromShared (Shared.EventsCacheMsg (EventsCache.Evict model.path)))
 
         _ ->
             Effect.none
