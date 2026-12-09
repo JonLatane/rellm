@@ -90,22 +90,28 @@ private struct AccountsPanelContent: View {
                         }
                         .transition(.opacity.combined(with: .move(edge: .top)))
                     }
-                    Divider()
-                    AddAccountOrServer(model: model, state: $form, servers: session.rellmServers, lookFor: lookForHost)
-                    if let message = model.message, !message.isEmpty {
-                        Label(message, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.red)
-                            .transition(.opacity.combined(with: .move(edge: .bottom)))
-                    }
                 }
                 .padding(.horizontal, 16)
-                .padding(.bottom, 16)
-                // Whatever appears or goes (the storage warning, the account list, a message) eases in and out, and the card
-                // grows or shrinks with it.
+                .padding(.bottom, 8)
+                // Whatever appears or goes (the storage warning, the account list) eases in and out, and the card grows or
+                // shrinks with it.
                 .animation(Motion.smooth, value: session.storageProblem)
                 .animation(Motion.smooth, value: session.book.isEmpty)
-                .animation(Motion.smooth, value: model.message)
             }
             .scrollBounceBehavior(.basedOnSize)
+            // The way to add an account or a server -- the button, and the forms that replace it -- stays at the bottom of the card
+            // whatever is above it: only the servers and accounts scroll.
+            VStack(alignment: .leading, spacing: 10) {
+                Divider()
+                AddAccountOrServer(model: model, state: $form, servers: session.rellmServers, lookFor: lookForHost)
+                if let message = model.message, !message.isEmpty {
+                    Label(message, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.red)
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 16)
+            .animation(Motion.smooth, value: model.message)
         }
         .frame(maxWidth: 400)
         .frame(maxHeight: maxHeight)
@@ -120,7 +126,15 @@ private struct AccountsPanelContent: View {
         .offset(y: dragY)
         .opacity(1 - min(0.5, Double(dragY) / 400))
         // (Each time it opens: a reader with no account goes straight to the form, and other servers' branding is refreshed.)
-        .onChange(of: isOpen, initial: true) { _, open in if open && session.book.isEmpty { form.open = true } }
+        .onChange(of: isOpen, initial: true) { _, open in
+            if open {
+                if session.book.isEmpty { form.open = true }
+            } else {
+                // Closed (the panel stays built): nothing typed in a password field stays behind for whoever opens it next.
+                form.password = ""
+                form.appPassword = ""
+            }
+        }
         .task(id: OpenKey(open: isOpen, servers: session.rellmServers)) {
             guard isOpen else { return }
             await brandings.refresh(session.rellmServers.filter { $0 != session.mainHost })

@@ -27,10 +27,13 @@ final class PostsModel: ObservableObject {
     private var task: Task<Void, Never>?
     private var started = false
     private var modeChosen = false
+    /// What the server says the feed starts as (kept even while "Following" is unavailable, so it applies after signing in).
+    private var serverMode: FeedMode?
 
     init(session: NativeSession, mode: FeedMode = .recent, filter: FeedAuthorFilter? = nil) {
         self.session = session
         self.mode = mode
+        self.serverMode = mode
         self.filter = filter
         self.pager = FeedPager(sources: [], order: mode.order)
     }
@@ -67,6 +70,8 @@ final class PostsModel: ObservableObject {
         started = true
         // "Following" needs an account; if the last one went away, fall back rather than show an empty list for good.
         if mode == .following && !followingAvailable { mode = .recent }
+        // ... and the server's own choice of Following, which waited for an account, starts once there is one (unless the reader chose).
+        if !modeChosen, let serverMode, serverMode == .following, followingAvailable, mode != .following { mode = .following }
         generation += 1
         task?.cancel()
         let sources = FeedLoader.sources(book: session.book, mainHost: session.mainHost, mode: effectiveMode, filter: filter)
@@ -119,6 +124,7 @@ final class PostsModel: ObservableObject {
     /// "Following" needs someone signed in to follow from, so without one the feed starts Recent.
     func applyServerDefault(_ serverMode: FeedMode) {
         guard !modeChosen else { return }
+        self.serverMode = serverMode
         let wanted = serverMode == .following && !followingAvailable ? FeedMode.recent : serverMode
         guard wanted != mode else { return }
         mode = wanted
@@ -354,6 +360,8 @@ final class EventsModel: ObservableObject {
     }
 
     private var started = false
+    /// The range the reload in flight is asking for (what its answers are about).
+    private var fetching: Range<Date>?
 
     func loadIfNeeded() async {
         if !started { await reload() }
@@ -391,6 +399,7 @@ final class EventsModel: ObservableObject {
         // and turning it back on is instant); only what is being refetched is dropped.
         if !keepingLoaded { for source in sources { loaded[source] = nil } }
         loaded = loaded.filter { self.sources.contains($0.key) }
+        fetching = range
         await fetch(range: range, sources: sources) { source, result in
             self.record(source, result, generation: gen, merging: keepingLoaded)
         }
@@ -405,17 +414,19 @@ final class EventsModel: ObservableObject {
         // The pages either side, once the one on screen is in.
         for neighbor in neighbors {
             await fetch(range: neighbor, sources: sources) { source, result in
-                if gen == self.generation, let result { self.merge(result, into: source) }
+                if gen == self.generation, let result { self.merge(result, into: source, covering: neighbor) }
             }
             guard gen == generation else { return }
             recompute()
         }
     }
 
-    /// Adds events to what is loaded for `source`, without repeating any already there.
-    private func merge(_ events: [FeedEvent], into source: FeedSource) {
-        var seen = Set(loaded[source, default: []].map(\.id))
-        loaded[source, default: []] += events.filter { seen.insert($0.id).inserted }
+    /// Puts what a server said about `range` into what is loaded for `source`: what was loaded that touches `range` is replaced
+    /// by it (an event edited or deleted since it was prefetched doesn't linger), the rest -- the other pages -- stays.
+    private func merge(_ events: [FeedEvent], into source: FeedSource, covering range: Range<Date>) {
+        let kept = loaded[source, default: []].filter { !($0.endsAt > range.lowerBound && $0.startsAt < range.upperBound) }
+        var seen = Set(kept.map(\.id))
+        loaded[source] = kept + events.filter { seen.insert($0.id).inserted }
     }
 
     /// The pages before and after the one at `anchor`, each as a range of its own.
@@ -455,23 +466,33 @@ final class EventsModel: ObservableObject {
         }
     }
 
-    /// Loads the pages around `anchor` (a far-away "Today") on top of what is loaded, so the calendar can slide there with
-    /// its events in place. Nothing is dropped, and the range grows to take in both.
+    /// Loads the page at `anchor` (a far-away "Today") on top of what is loaded, so the calendar can slide there with its events
+    /// in place -- just that page, which is what the slide waits for; its neighbors follow on their own. The range grows to take
+    /// both in. Anything that arrives after the calendar was reloaded (another account, a new search) is dropped.
     func preload(around anchor: Date) async {
         guard layout.showsMonth else { return }
+        let gen = generation
         let range = pagesRange(around: anchor)
         let sources = self.sources.filter { bar.shouldFetch($0) }
-        // The destination's own page first (and each neighbor in a request of its own, as `reload` does).
-        let pages = [calendar.range(of: anchor, span: span)] + neighborRanges(around: anchor)
-        for page in pages {
-            await fetch(range: page, sources: sources) { source, result in
-                if let result { merge(result, into: source) }
-            }
-        }
+        let page = calendar.range(of: anchor, span: span)
         if let current = loadedRange {
             loadedRange = min(current.lowerBound, range.lowerBound)..<max(current.upperBound, range.upperBound)
         }
+        await fetch(range: page, sources: sources) { source, result in
+            if gen == generation, let result { merge(result, into: source, covering: page) }
+        }
+        guard gen == generation else { return }
         recompute()
+        let neighbors = neighborRanges(around: anchor)
+        Task {
+            for neighbor in neighbors {
+                await fetch(range: neighbor, sources: sources) { source, result in
+                    if gen == self.generation, let result { self.merge(result, into: source, covering: neighbor) }
+                }
+                guard gen == generation else { return }
+                recompute()
+            }
+        }
     }
 
     /// The calendar is about to slide to `anchor`, `direction` (-1/1) away.
@@ -494,7 +515,7 @@ final class EventsModel: ObservableObject {
     private func record(_ source: FeedSource, _ result: [FeedEvent]?, generation gen: Int, merging: Bool = false) {
         guard gen == generation else { return }
         guard let result else { failedHosts.append(source.host); return }
-        if merging { merge(result, into: source) } else { loaded[source] = result }
+        if merging, let range = fetching { merge(result, into: source, covering: range) } else { loaded[source] = result }
     }
 
     /// The search field changed: the events follow 311 ms after typing stops (a cleared field acts at once).
@@ -555,6 +576,13 @@ final class EventsModel: ObservableObject {
             return hidesStartedOrLong ? "Showing events that are under 24 hours" : "Hide events that are 24+ hours"
         }
         return hidesStartedOrLong ? "Showing only events that haven't started" : "Hide events that have already started"
+    }
+
+    /// A moment has passed: in a list layout an event may since have started, which the filter then leaves out (and with it the
+    /// filter's button and the counts). Calendars and "Events After" lists don't depend on the time.
+    func tick() {
+        guard !layout.showsMonth, endsAfter == nil, hidesStartedOrLong || canFilter else { return }
+        recompute()
     }
 
     /// The reader switched the filter.

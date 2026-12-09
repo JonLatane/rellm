@@ -93,14 +93,10 @@ struct EventsCalendarView: View {
             }
             model.beginJump(to: target, direction: direction)
             Task {
-                // Its events first (but not for long: a slow server shouldn't hold the slide up).
+                // Its events first (but not for long: a slow server shouldn't hold the slide up, nor is it waited for).
                 let load = Task { await model.preload(around: target) }
-                await withTaskGroup(of: Void.self) { group in
-                    group.addTask { await load.value }
-                    group.addTask { try? await Task.sleep(for: .milliseconds(900)) }
-                    await group.next()
-                    group.cancelAll()
-                }
+                await Deadline.race(milliseconds: 900) { await load.value }
+                load.cancel()
                 pager.slide(direction) { model.finishJump(selecting: calendar.calendar.startOfDay(for: Date())) }
             }
         }
@@ -201,6 +197,9 @@ private struct MonthGrid: View {
                         }
                     }
                     .frame(width: pageWidth)
+                    // (The months either side are only there to slide in.)
+                    .allowsHitTesting(index == 1)
+                    .accessibilityHidden(index != 1)
                 }
             }
             .frame(width: pageWidth * 3, alignment: .topLeading)
@@ -220,7 +219,7 @@ private struct MonthGrid: View {
     }
 
     private func panChanged(_ drag: DragGesture.Value) {
-        guard !pager.busy else { return }
+        guard !pager.busy, model.jump == nil else { return }
         if panIsSideways == nil { panIsSideways = abs(drag.translation.width) > abs(drag.translation.height) }
         guard panIsSideways == true else { return }
         pager.pan = min(max(drag.translation.width, -pageWidth), pageWidth)
@@ -229,13 +228,13 @@ private struct MonthGrid: View {
     private func panCancelled() {
         guard panIsSideways != nil else { return }
         panIsSideways = nil
-        if !pager.busy { withAnimation(.smooth(duration: 0.2)) { pager.pan = 0 } }
+        if !pager.busy { withAnimation(Motion.smooth(duration: 0.2)) { pager.pan = 0 } }
     }
 
     /// Lets go on the month it is nearest -- or, flicked, the next one in that direction.
     private func panEnded(_ drag: DragGesture.Value) {
         defer { panIsSideways = nil }
-        guard panIsSideways == true, !pager.busy else { return }
+        guard panIsSideways == true, !pager.busy, model.jump == nil else { return }
         let momentum = drag.predictedEndTranslation.width - drag.translation.width
         var direction = 0
         if abs(pager.pan) > pageWidth * 0.4 || abs(momentum) > pageWidth * 0.6 {
@@ -359,7 +358,7 @@ private struct TimeGridSection: View {
     // MARK: Panning
 
     private func panChanged(_ drag: DragGesture.Value) {
-        guard !pager.busy else { return }
+        guard !pager.busy, model.jump == nil else { return }
         if panIsSideways == nil { panIsSideways = abs(drag.translation.width) > abs(drag.translation.height) }
         guard panIsSideways == true else { return }
         pager.pan = min(max(drag.translation.width, -panLimit), panLimit)
@@ -368,14 +367,14 @@ private struct TimeGridSection: View {
     private func panCancelled() {
         guard panIsSideways != nil else { return }
         panIsSideways = nil
-        if !pager.busy { withAnimation(.smooth(duration: 0.2)) { pager.pan = 0 } }
+        if !pager.busy { withAnimation(Motion.smooth(duration: 0.2)) { pager.pan = 0 } }
     }
 
     /// Lets go on the nearest day -- or, flicked, a week away -- and then (once it has slid there) moves the calendar to it,
     /// with the strip back at rest, so nothing visibly changes.
     private func panEnded(_ drag: DragGesture.Value) {
         defer { panIsSideways = nil }
-        guard panIsSideways == true, !pager.busy else { return }
+        guard panIsSideways == true, !pager.busy, model.jump == nil else { return }
         let travelled = pager.pan
         let momentum = drag.predictedEndTranslation.width - drag.translation.width
         let days: Int
@@ -649,5 +648,28 @@ private extension View {
     /// A column that is only drawn to slide in: out of reach of taps and of VoiceOver until it is one of the days on screen.
     func windowed(_ inWindow: Bool) -> some View {
         allowsHitTesting(inWindow).accessibilityHidden(!inWindow)
+    }
+}
+
+/// Waits for `work` or for `milliseconds`, whichever is first -- without waiting for `work` once the time is up (a task group
+/// would, since the work may not answer to being cancelled).
+@MainActor
+enum Deadline {
+    private final class Once {
+        var done = false
+    }
+
+    static func race(milliseconds: Int, _ work: @escaping @Sendable () async -> Void) async {
+        let once = Once()
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let finish: @MainActor () -> Void = {
+                if !once.done {
+                    once.done = true
+                    continuation.resume()
+                }
+            }
+            Task { await work(); finish() }
+            Task { try? await Task.sleep(for: .milliseconds(milliseconds)); finish() }
+        }
     }
 }

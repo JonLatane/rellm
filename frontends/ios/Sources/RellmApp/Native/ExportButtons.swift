@@ -82,10 +82,10 @@ struct ExportLinkRow: View {
             HStack(spacing: 8) {
                 Button {
                     copyToPasteboard(url.absoluteString)
-                    withAnimation(.smooth) { copied = true }
+                    withAnimation(Motion.smooth) { copied = true }
                     Task {
                         try? await Task.sleep(for: .seconds(5))
-                        withAnimation(.smooth) { copied = false }
+                        withAnimation(Motion.smooth) { copied = false }
                     }
                 } label: {
                     Label(copied ? "\(title) Copied!" : "Copy \(title) Link", systemImage: copied ? "checkmark" : "doc.on.doc")
@@ -199,7 +199,8 @@ struct EventExportButton: View {
                 option("All dates (iCal)", symbol: "calendar", url: url)
             }
             if let url = ExportLinks.googleCalendar(
-                title: title, content: plainContent, eventURL: permalink, start: start, end: end, location: location)
+                title: title, content: plainContent, eventURL: URL(string: "https://\(host)/event/\(occasionId)"), start: start,
+                end: end, location: location)
             {
                 option("Google Calendar", symbol: "arrow.up.forward.square", url: url)
             }
@@ -226,13 +227,13 @@ struct EventToolbarButtons: View {
                     symbol: model.hidesStartedOrLong ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle",
                     label: model.filterLabel, active: model.hidesStartedOrLong
                 ) {
-                    withAnimation(.smooth) { model.toggleFilter() }
+                    withAnimation(Motion.smooth) { model.toggleFilter() }
                 }
                 .help(model.filterLabel)
                 .transition(.scale(scale: 0.4).combined(with: .opacity))
             }
             if let target = model.exportTarget { EventsExportButton(target: target) }
         }
-        .animation(.smooth, value: model.canFilter && model.endsAfter == nil)
+        .animation(Motion.smooth, value: model.canFilter && model.endsAfter == nil)
     }
 }

@@ -43,6 +43,13 @@ struct EventsContent: View {
         }
         .padding(.horizontal, strip ? 0 : 12)
         .task { await model.loadIfNeeded() }
+        // A list that is open as an event starts shouldn't keep it (the filter leaves started events out).
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                model.tick()
+            }
+        }
     }
 
     /// The layout switch. Also used on its own by the Home strip's header.
