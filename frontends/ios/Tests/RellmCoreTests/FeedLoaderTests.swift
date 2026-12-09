@@ -117,6 +117,15 @@ final class FeedLoaderTests: XCTestCase {
         XCTAssertEqual(transport.requests[1].url?.path, "/xrpc/app.bsky.feed.searchPosts")
     }
 
+    func testABlueskyCutoffScanThatFindsNothingYetKeepsItsCursor() async throws {
+        let transport = FakeTransport { _ in (Data(#"{"feed":[],"cursor":"more"}"#.utf8), 200, [:]) }
+        let accounts = AccountService(store: InMemorySecretStore(), bluesky: BlueskyAPI(transport: transport))
+        await accounts.update { $0.bluesky = [BlueskyAccount(did: "did:plc:a", handle: "a.test", pdsHost: "p.example.com", accessJwt: "jwt", refreshJwt: "r")] }
+        let page = try await loader(accounts).page(source: .bluesky, mode: .following, cursor: nil, before: Date())
+        XCTAssertEqual(transport.requests.count, FeedLoader.maxCutoffPages, "one batch reads a bounded number of pages")
+        XCTAssertEqual(page.next, "more", "older posts further down stay reachable")
+    }
+
     func testASearchBeatsTheSortAndACutoffBeatsPopular() {
         XCTAssertEqual(FeedMode.popular.effective(search: "cats", before: nil), .recent)
         XCTAssertEqual(FeedMode.following.effective(search: " cats ", before: nil), .recent, "Following falls back to everyone while searching")

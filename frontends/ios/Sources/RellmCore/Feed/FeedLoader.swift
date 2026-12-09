@@ -231,9 +231,9 @@ struct FeedLoader: Sendable {
             posts = result.items.compactMap { adapter.post($0) }.filter { $0.sortDate < before }
             pagesRead += 1
         }
-        // Still nothing older than the cutoff after the scan: stop reading the timeline (asking again would only repeat the scan
-        // while every other source waits for it), so its posts that are older still are not shown.
-        return Page(posts: posts, next: posts.isEmpty ? nil : result.cursor)
+        // Still nothing older than the cutoff after this batch: the cursor stays, so the next batch carries on from here (the feed
+        // reads on until it has something to show or the timeline ends, as it does for any sparse source) and nothing older is lost.
+        return Page(posts: posts, next: result.cursor)
     }
 
     /// How many timeline pages a cutoff read may skip through to reach posts older than it.
