@@ -119,11 +119,15 @@ struct EventLayoutPicker: View {
 struct EventTile: View {
     let event: FeedEvent
     let calendar: EventCalendar
-    @Environment(\.appTheme) private var theme
     @Environment(\.openURL) private var openURL
     @Environment(\.openRoute) private var openRoute
 
     var body: some View {
+        // Drawn in the colors of the server the event is on, whichever server's app shows it.
+        SourceStyled(source: event.source) { style in tile(style) }
+    }
+
+    private func tile(_ style: SourceStyle) -> some View {
         Button {
             if event.source.kind == .rellm {
                 openRoute(.event(host: event.source.host, id: event.eventId))
@@ -136,7 +140,7 @@ struct EventTile: View {
                     MediaImage(url: url) { phase in
                         switch phase {
                         case .success(let image): image.resizable().scaledToFill()
-                        default: theme.wash
+                        default: style.theme.wash
                         }
                     }
                     .frame(height: 96)
@@ -145,7 +149,7 @@ struct EventTile: View {
                     .accessibilityHidden(true)
                 }
                 Text(event.startsAt, format: .dateTime.weekday(.abbreviated).month(.abbreviated).day())
-                    .font(.caption.weight(.semibold)).foregroundStyle(theme.accent)
+                    .font(.caption.weight(.semibold)).foregroundStyle(style.anchor)
                 Text(event.title).font(.subheadline.weight(.semibold)).lineLimit(2).multilineTextAlignment(.leading)
                 Text(calendar.timeRange(event)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 if let location = event.location, !location.isEmpty {
@@ -159,7 +163,7 @@ struct EventTile: View {
             }
             .padding(10)
             .frame(maxWidth: .infinity, minHeight: 150, alignment: .topLeading)
-            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
+            .sourceCard(style, radius: 14)
             .contentShape(RoundedRectangle(cornerRadius: 14))
         }
         .buttonStyle(.plain)
@@ -171,15 +175,18 @@ struct EventTile: View {
 struct EventCard: View {
     let event: FeedEvent
     let calendar: EventCalendar
-    @Environment(\.appTheme) private var theme
     @Environment(\.openRoute) private var openRoute
 
     var body: some View {
+        SourceStyled(source: event.source) { style in card(style) }
+    }
+
+    private func card(_ style: SourceStyle) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(event.title).font(.headline)
-                    Text(calendar.timeRange(event)).font(.subheadline).foregroundStyle(theme.accent)
+                    Text(calendar.timeRange(event)).font(.subheadline).foregroundStyle(style.anchor)
                     if let location = event.location, !location.isEmpty {
                         Label(location, systemImage: "mappin.and.ellipse").font(.subheadline).foregroundStyle(.secondary)
                     }
@@ -204,7 +211,7 @@ struct EventCard: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
+        .sourceCard(style, radius: 16)
         .contentShape(RoundedRectangle(cornerRadius: 16))
         .onTapGesture { if event.source.kind == .rellm { openRoute(.event(host: event.source.host, id: event.eventId)) } }
         .accessibilityElement(children: .contain)

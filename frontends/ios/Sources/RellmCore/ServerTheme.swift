@@ -168,6 +168,12 @@ struct ServerTheme: Equatable, Sendable {
     /// The raw color when it is saturated enough to read as itself, else the anchor variant.
     var primaryContrastColor: String { primary.saturation > 0.5 ? primary.color : primaryAnchorColor }
 
+    /// How the web app paints a card of this server's: a border in the anchor color at 50% (`border-color-primary-anchor-50`,
+    /// full strength on hover/press) over a wash of the primary at 5/255 (`background-color-primary-5`): the alphas are the
+    /// hex suffixes `80` and `05` of the Elm stylesheet; the colors are `primaryAnchorColor` and `primaryColor`.
+    static let cardBorderAlpha = Double(0x80) / 255
+    static let cardWashAlpha = Double(0x05) / 255
+
     // The navigation color
     var navColor: String { nav.color }
     var navTextColor: String { nav.textColor }

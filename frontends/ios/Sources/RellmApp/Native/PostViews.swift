@@ -16,6 +16,16 @@ struct PostCard: View {
     }
 
     var body: some View {
+        // Each post wears the colors of the server it is *from* (as the web app's `hostnameToCSSClass postServerHost`), whichever
+        // server's app it is read in; a quoted post sits inside its parent's card and keeps that theme.
+        if depth == 0 {
+            SourceStyled(source: post.source) { style in card(style) }
+        } else {
+            card(nil)
+        }
+    }
+
+    private func card(_ style: SourceStyle?) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             if let booster = post.boostedBy {
                 Label {
@@ -45,10 +55,7 @@ struct PostCard: View {
         }
         .padding(depth == 0 ? 14 : 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(depth == 0 ? Color(.secondarySystemBackground) : theme.wash.opacity(0.5), in: RoundedRectangle(cornerRadius: depth == 0 ? 16 : 12))
-        .overlay {
-            if depth > 0 { RoundedRectangle(cornerRadius: 12).strokeBorder(Color.secondary.opacity(0.3)) }
-        }
+        .modifier(PostCardChrome(style: style, quotedTheme: theme))
         .contentShape(RoundedRectangle(cornerRadius: depth == 0 ? 16 : 12))
         .onTapGesture { if let route { openRoute(route) } }
         .accessibilityElement(children: .contain)
@@ -104,10 +111,29 @@ struct PostCard: View {
     }
 }
 
+/// A top-level post's source-colored card, or a quoted post's tinted, anchor-outlined box (`post-card-quote`).
+private struct PostCardChrome: ViewModifier {
+    let style: SourceStyle?
+    let quotedTheme: AppTheme
+
+    func body(content: Content) -> some View {
+        if let style {
+            content.sourceCard(style, radius: 16)
+        } else {
+            content
+                .background(quotedTheme.wash.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12).strokeBorder(
+                        Color(hex: quotedTheme.theme.primaryAnchorColor).opacity(ServerTheme.cardBorderAlpha)))
+        }
+    }
+}
+
 /// Stars a Rellm post: remembered on this device, counted on the server.
 struct StarButton: View {
     let post: FeedPost
     @EnvironmentObject private var session: NativeSession
+    @Environment(\.appTheme) private var theme
     @State private var delta = 0
     @State private var serverCount: Int?
 
@@ -122,7 +148,7 @@ struct StarButton: View {
             }
         } label: {
             Label("\(serverCount ?? max(0, post.likeCount + delta))", systemImage: starred ? "star.fill" : "star")
-                .foregroundStyle(starred ? Color.yellow : Color.secondary)
+                .foregroundStyle(starred ? Color(hex: theme.theme.primaryAnchorColor) : Color.secondary)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(starred ? "Starred, \(serverCount ?? post.likeCount + delta) stars" : "Star, \(serverCount ?? post.likeCount + delta) stars")
@@ -166,6 +192,17 @@ struct AuthorRow: View {
 struct SourceBadge: View {
     let source: FeedSource
     var body: some View {
+        // A Rellm server's logo (in its colors) on its posts; the network's mark for the others.
+        if source.kind == .rellm {
+            SourceStyled(source: source) { style in
+                SourceLabel(style: style, logoSize: 20, showsName: false)
+            }
+        } else {
+            mark
+        }
+    }
+
+    private var mark: some View {
         Image(systemName: symbol)
             .font(.caption)
             .foregroundStyle(.secondary)
