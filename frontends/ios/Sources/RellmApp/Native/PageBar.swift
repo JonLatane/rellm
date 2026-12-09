@@ -9,8 +9,8 @@ import UIKit
 private struct SwipeBackEnabler: UIViewControllerRepresentable {
     /// One for the whole app: a gesture recognizer doesn't keep its delegate alive, and a page that has gone must not leave
     /// the controller's gesture without one (it would begin on a root page, which freezes the app).
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        static let shared = Coordinator()
+    final class SwipeBackDelegate: NSObject, UIGestureRecognizerDelegate {
+        static let shared = SwipeBackDelegate()
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
             var responder: UIResponder? = gestureRecognizer.view
             while let current = responder {
@@ -24,7 +24,7 @@ private struct SwipeBackEnabler: UIViewControllerRepresentable {
     final class Controller: UIViewController {
         override func viewDidAppear(_ animated: Bool) {
             super.viewDidAppear(animated)
-            navigationController?.interactivePopGestureRecognizer?.delegate = Coordinator.shared
+            navigationController?.interactivePopGestureRecognizer?.delegate = SwipeBackDelegate.shared
         }
     }
 
