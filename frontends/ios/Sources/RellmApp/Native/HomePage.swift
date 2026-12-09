@@ -58,9 +58,15 @@ struct HomePage: View {
         }
         .task(id: config.pinnedPostIds) { await models.pinned.load(ids: config.pinnedPostIds, session: session) }
         // The server says how wide its calendar starts (the cached copy first, then the live one).
-        // (Only while Home is the Events: applying it reloads, and a hidden page shouldn't fetch.)
+        // (Recorded even while Home shows something else, but only fetched while it is the Events: a hidden page shouldn't.)
         .onChange(of: app.branding.calendarSpan) { _, span in
-            if config.target == .events, let span { models.events.applyServerDefaults(layout: models.events.layout, span: span) }
+            if let span {
+                models.events.applyServerDefaults(layout: models.events.layout, span: span, reloading: config.target == .events)
+            }
+        }
+        // Home turning into the Events (the server changed its target): load it for the span it now starts as.
+        .onChange(of: config.target) { _, target in
+            if target == .events { Task { await models.events.reload() } }
         }
         .onChange(of: session.contentRevision) { _, _ in
             models.posts.reload()

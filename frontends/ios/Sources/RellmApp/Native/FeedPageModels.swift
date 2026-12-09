@@ -328,7 +328,8 @@ final class EventsModel: ObservableObject {
 
     /// The server changed what its Home strip starts as (its layout or calendar size): follow it. A reader's own choice
     /// since is theirs until the server's changes again.
-    func applyServerDefaults(layout newLayout: EventLayout, span newSpan: CalendarSpan) {
+    /// `reloading: false` only records the default (a model that isn't on screen mustn't fetch); whoever shows it next loads it.
+    func applyServerDefaults(layout newLayout: EventLayout, span newSpan: CalendarSpan, reloading: Bool = true) {
         let changed = newLayout != layout || newSpan != span
         layout = newLayout
         if newSpan != span {
@@ -337,7 +338,7 @@ final class EventsModel: ObservableObject {
             // The grid moved to today: a day picked before it may lie outside it, and the agenda would show that day.
             selectedDay = nil
         }
-        if changed { Task { await reload() } }
+        if changed && reloading { Task { await reload() } }
     }
 
     /// Switches between a month and a week (the strip's calendar), keeping the day on screen.
