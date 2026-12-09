@@ -405,7 +405,17 @@ mod by_message_group_id {
         conn.test_transaction::<_, Status, _>(|conn| {
             let me = create_user(conn, "gmgid_badcursor_me");
             let me = grant_permissions(conn, &me, vec![Permission::ReadPersonalMessages]);
-            for cursor in ["", "nope", "12", "a.b", "1.x"] {
+            for cursor in [
+                "",
+                "nope",
+                "12",
+                "a.b",
+                "1.x",
+                "1.-5",
+                // Past what the database can hold.
+                "18446744073709551615.1",
+                "253402300800000000.1",
+            ] {
                 let result = get_messages(
                     GetMessagesRequest {
                         page_cursor: Some(cursor.to_string()),

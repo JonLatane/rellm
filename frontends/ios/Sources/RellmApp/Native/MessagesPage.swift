@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 /// The reader's messages and tag approvals, for every account they have signed in. Asked for again every half minute
@@ -410,6 +411,11 @@ struct MessageThreadPage: View {
                 .onChange(of: model.messages.last?.id) { _, lastId in
                     if let lastId { withAnimation { proxy.scrollTo(lastId, anchor: .bottom) } }
                 }
+                // The history usually ends in the very message the inbox preview already showed, so the newest id doesn't change when
+                // it lands above it: land on the newest message once it has loaded.
+                .onChange(of: model.loading) { _, loading in
+                    if !loading, let lastId = model.messages.last?.id { proxy.scrollTo(lastId, anchor: .bottom) }
+                }
             }
             // The reply box sits above the bottom bar and the mini player (the page runs under them), and above the keyboard.
             VStack(spacing: 0) {
@@ -472,6 +478,8 @@ struct MessageThreadPage: View {
         private let account: RellmAccount
         private let groupId: String
         private var started = false
+        /// Whether `messages` is the conversation's loaded history rather than only the inbox's preview of it.
+        private var loadedHistory = false
 
         init(session: NativeSession, account: RellmAccount, thread: MessageThread) {
             self.session = session
@@ -487,8 +495,18 @@ struct MessageThreadPage: View {
             loading = true
             defer { loading = false }
             if let loaded = try? await data.messageHistory(groupId: groupId), !loaded.messages.isEmpty {
-                messages = loaded.messages
-                older = loaded.older
+                if loadedHistory {
+                    // A refresh (after a reply, say) brings the newest messages: keep the older ones already loaded above them, and
+                    // where the history continues from them, rather than starting over from the newest 2,000.
+                    let fresh = Set(loaded.messages.map(\.id))
+                    let heldOlder = messages.filter { !fresh.contains($0.id) }
+                    messages = heldOlder + loaded.messages
+                    if heldOlder.isEmpty { older = loaded.older }
+                } else {
+                    messages = loaded.messages
+                    older = loaded.older
+                    loadedHistory = true
+                }
             }
             await markRead()
         }
@@ -501,8 +519,9 @@ struct MessageThreadPage: View {
             loadingOlder = true
             defer { loadingOlder = false }
             guard let loaded = try? await data.messageHistory(groupId: groupId, from: cursor) else { return }
+            // Already in the server's order (oldest first): put what's new above what is shown, no re-sorting on whole seconds.
             let known = Set(messages.map(\.id))
-            messages = (messages + loaded.messages.filter { !known.contains($0.id) }).sorted { $0.createdAt < $1.createdAt }
+            messages = loaded.messages.filter { !known.contains($0.id) } + messages
             older = loaded.older
             await markRead()
         }
@@ -534,10 +553,14 @@ struct MessageThreadPage: View {
     @MainActor
     final class Holder: ObservableObject {
         private var created: ThreadModel?
+        private var forwarding: AnyCancellable?
         func model(session: NativeSession, account: RellmAccount, thread: MessageThread) -> ThreadModel {
             if let created { return created }
             let model = ThreadModel(session: session, account: account, thread: thread)
             created = model
+            // The page observes this holder, not the model: pass the model's changes (loaded history, the "older" button, its
+            // spinner) on, so the page redraws for them even when no inbox update does.
+            forwarding = model.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
             return model
         }
     }

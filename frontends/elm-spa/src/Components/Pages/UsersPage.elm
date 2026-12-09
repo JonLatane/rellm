@@ -1226,13 +1226,20 @@ usersListView shared model =
                     [ class "users-list flip-animated-column" ]
                     (List.map (userAnimationView shared model) (List.take model.shown sortedAnimations))
                 , if List.length sortedAnimations > model.shown then
-                    -- Fires while it is within view, and again whenever its token changes while it still is -- so a
-                    -- window that doesn't fill the screen keeps growing until it does.
-                    Html.node "scroll-sentinel"
-                        [ attribute "data-token" (String.fromInt model.shown ++ "-" ++ String.fromInt (List.length sortedAnimations))
-                        , on "sentinelvisible" (Decode.succeed ShowMoreUsers)
+                    div []
+                        [ -- Fires while it is within view, and again whenever its token changes while it still is -- so a
+                          -- window that doesn't fill the screen keeps growing until it does.
+                          Html.node "scroll-sentinel"
+                            [ attribute "data-token" (String.fromInt model.shown ++ "-" ++ String.fromInt (List.length sortedAnimations))
+                            , on "sentinelvisible" (Decode.succeed ShowMoreUsers)
+                            ]
+                            []
+
+                        -- The way on for a browser that can't run the sentinel (no `IntersectionObserver`/custom elements), and
+                        -- for the keyboard.
+                        , button [ class "users-show-more", type_ "button", onClick ShowMoreUsers ]
+                            [ text ("Show more (" ++ String.fromInt (List.length sortedAnimations - model.shown) ++ " left)") ]
                         ]
-                        []
 
                   else
                     text ""

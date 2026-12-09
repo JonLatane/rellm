@@ -2,7 +2,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use diesel::{
     dsl::sql,
-    sql_types::{Bool, Text},
+    sql_types::{BigInt, Bool, Text, Timestamp},
     *,
 };
 use diesel_full_text_search::{
@@ -19,6 +19,9 @@ use crate::rpcs::validate_permission;
 use crate::schema::{message_recipients, messages, messaging_groups, users};
 
 const PAGE_SIZE: i64 = 200;
+
+/// 9999-12-31T23:59:59Z in microseconds since the epoch: the latest instant a `page_cursor` may name.
+const MAX_CURSOR_MICROS: u64 = 253_402_300_799_000_000;
 
 /// Where a listing's next page starts: strictly older than this point. Messages are ordered by
 /// `(created_at, id)` newest first, so a page boundary can fall *inside* a run of messages sharing a
@@ -39,8 +42,16 @@ fn cutoff(request: &GetMessagesRequest) -> Result<Option<Cutoff>, Status> {
         let (micros, id) = cursor.split_once('.').ok_or_else(invalid)?;
         let micros: u64 = micros.parse().map_err(|_| invalid())?;
         let id: i64 = id.parse().map_err(|_| invalid())?;
+        // Only instants the database can hold (and Diesel can encode) are cursors: anything past year 9999 is not one, and
+        // would otherwise fail later as an internal error.
+        if micros > MAX_CURSOR_MICROS || id < 0 {
+            return Err(invalid());
+        }
+        let created_at = UNIX_EPOCH
+            .checked_add(Duration::from_micros(micros))
+            .ok_or_else(invalid)?;
         return Ok(Some(Cutoff {
-            created_at: UNIX_EPOCH + Duration::from_micros(micros),
+            created_at,
             id: Some(id),
         }));
     }
@@ -64,9 +75,13 @@ macro_rules! apply_cutoff {
                 created_at,
                 id: Some(id),
             }) => $query.filter(
-                messages::created_at.lt(created_at).or(messages::created_at
-                    .eq(created_at)
-                    .and(messages::id.lt(id))),
+                // One row comparison (not an OR of two conditions), so the `(messaging_group_id, created_at, id)` index can
+                // seek straight to the boundary instead of reading past everything already returned.
+                diesel::dsl::sql::<Bool>("(messages.created_at, messages.id) < (")
+                    .bind::<Timestamp, _>(created_at)
+                    .sql(", ")
+                    .bind::<BigInt, _>(id)
+                    .sql(")"),
             ),
             Some(Cutoff {
                 created_at,

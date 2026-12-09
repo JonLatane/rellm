@@ -176,7 +176,9 @@ extension RellmDataSource {
                 break
             }
         }
-        return MessageHistory(messages: messages.sorted { $0.createdAt < $1.createdAt }, older: cursor)
+        // The server's order is exact (`created_at`, then `id`, newest first), and kept across pages: reversing it -- not sorting
+        // on the whole-second timestamps, which tie -- is what puts messages sharing a second in their real order.
+        return MessageHistory(messages: messages.reversed(), older: cursor)
     }
 
     /// The most pages of a conversation one `messageHistory(groupId:from:)` call reads (2,000 messages).

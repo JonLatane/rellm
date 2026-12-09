@@ -453,7 +453,8 @@ final class RellmDataSourceTests: XCTestCase {
             }
         }
         let history = try await data.messageHistory(groupId: "g1")
-        XCTAssertEqual(Set(history.messages.map(\.id)), ["a", "b", "c", "d", "e"])
+        // The server's order (newest first: a, b, c, d, e) reversed -- not re-sorted on the tied whole seconds.
+        XCTAssertEqual(history.messages.map(\.id), ["e", "d", "c", "b", "a"])
         XCTAssertNil(history.older)
         let requests = try fake.calls("GetMessages").map { try Rellm_GetMessagesRequest(serializedBytes: $0.body) }
         XCTAssertEqual(requests.map { $0.hasPageCursor ? $0.pageCursor : "-" }, ["-", "c1", "c2"])
