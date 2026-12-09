@@ -312,7 +312,7 @@ type alias ExpandedGroup =
 
 
 type Msg
-    = GotServerMessages String (Result Grpc.Error ( Maybe AccountsPanel.Msg, Proto.Rellm.GetMessagesResponse ))
+    = GotServerMessages String Int (Result Grpc.Error ( Maybe AccountsPanel.Msg, Proto.Rellm.GetMessagesResponse ))
       -- The streams delivered a change (`Shared.InboxStreams`; `Shared` sends it to the nav panel's instance, and
       -- `Pages.Messages` to the routed page's): re-derives every list from the new `Shared.Inbox.Model`
       -- (`syncFromInbox`) and refetches whichever expanded threads it touched, once things settle.
@@ -675,9 +675,11 @@ update : AccountsPanel.Model -> Msg -> Model -> ( Model, Cmd Msg, Maybe Accounts
 update accountsPanelModel msg model =
     case msg of
         -- A text search's listing. Ignored once the search is cleared (a response that was still in flight) -- the
-        -- listing is the streamed inbox again by then.
-        GotServerMessages host (Ok ( maybeAccountsPanelMsg, response )) ->
-            if isSearchActive model then
+        -- listing is the streamed inbox again by then -- and when the search has since changed (`generation` is the
+        -- `searchGeneration` it was asked for), so a slow broad search can't replace a newer, narrower one. Its token
+        -- refresh is still forwarded.
+        GotServerMessages host generation (Ok ( maybeAccountsPanelMsg, response )) ->
+            if isSearchActive model && generation == model.searchGeneration then
                 ( { model
                     | messagesByServer =
                         Dict.update host (Maybe.map (\feed -> { feed | status = Loaded response.messages })) model.messagesByServer
@@ -690,8 +692,8 @@ update accountsPanelModel msg model =
             else
                 ( model, Cmd.none, maybeAccountsPanelMsg )
 
-        GotServerMessages host (Err _) ->
-            if isSearchActive model then
+        GotServerMessages host generation (Err _) ->
+            if isSearchActive model && generation == model.searchGeneration then
                 ( { model | messagesByServer = Dict.update host (Maybe.map (\feed -> { feed | status = Failed })) model.messagesByServer }
                     |> syncSidebarAnimations
                 , Cmd.none
@@ -1981,7 +1983,7 @@ refetchServers accountsPanelModel model entriesToFetch =
         fetchCmd : { server : RellmServer, account : RellmAccount, listingType : MessageListingType } -> Cmd Msg
         fetchCmd entry =
             Messages.fetchMessageListing accountsPanelModel ( Just entry.account.userId, entry.server.frontendHost ) entry.listingType model.searchText
-                |> Task.attempt (GotServerMessages entry.server.frontendHost)
+                |> Task.attempt (GotServerMessages entry.server.frontendHost model.searchGeneration)
 
         prunedMessagesByServer : Dict String ServerFeed
         prunedMessagesByServer =
