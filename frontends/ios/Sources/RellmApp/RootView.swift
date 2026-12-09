@@ -57,6 +57,9 @@ private struct MainTabs: View {
     @StateObject private var sidebar = SidebarState()
     /// The keyboard shortens the popovers, which sit over everything.
     @StateObject private var keyboard = KeyboardObserver()
+    /// The bottom safe-area inset (home indicator) as last seen without the keyboard up.
+    @State private var restingSafeBottom: CGFloat = 0
+    private static let restingInsetLimit: CGFloat = 60
 
     @State private var selection = "home"
     /// Tabs that have been shown: their pages exist (and keep their state) from then on.
@@ -76,10 +79,19 @@ private struct MainTabs: View {
         // The top bars leave room for the status bar themselves (`statusInset`) and paint over it, so what scrolls under it
         // shows through there as it does under the rest of the bar.
         GeometryReader { container in
-            content(safeTop: container.safeAreaInsets.top, safeBottom: container.safeAreaInsets.bottom)
+            // While the keyboard is up the system reports *it* as the bottom safe area (hundreds of points), which would make
+            // everything laid out from `safeBottom` -- the bar's room, the popovers' heights -- count the keyboard a second time
+            // (the Messages popover collapsed to nothing while typing a reply). So the home indicator's inset is the last one
+            // seen without a keyboard; no real home-indicator inset is anywhere near `restingInsetLimit`.
+            let safeBottom = keyboard.height > 0 ? restingSafeBottom : container.safeAreaInsets.bottom
+            content(safeTop: container.safeAreaInsets.top, safeBottom: safeBottom)
                 .environment(\.statusInset, container.safeAreaInsets.top)
                 .ignoresSafeArea(edges: [.top, .bottom])
+                .onChange(of: container.safeAreaInsets.bottom, initial: true) { _, inset in
+                    if keyboard.height == 0 && inset <= Self.restingInsetLimit { restingSafeBottom = inset }
+                }
         }
+        .ignoresSafeArea(.keyboard, edges: .bottom)
         .tint(palette.tint.color)
         .environment(\.tabNavigator, navigator)
         .environmentObject(playback)
@@ -226,7 +238,10 @@ private struct MainTabs: View {
                         // Just below the top bar (the status bar's room, then its row).
                         let top = safeTop + TopBarMetrics.height + 2
                         // Room is left below it and to its left (`PanelMargins`) -- touching there closes it.
-                        let bottom = (wide ? safeBottom + 12 : NavBarMetrics.top(safeBottom: safeBottom) + 12) + (playback.current != nil ? 64 : 0) + PanelMargins.bottom
+                        // (With the keyboard up the bar and player are under it: the card just stops above the keyboard.)
+                        let bottom = keyboard.height > 0
+                            ? 8
+                            : (wide ? safeBottom + 12 : NavBarMetrics.top(safeBottom: safeBottom) + 12) + (playback.current != nil ? 64 : 0) + PanelMargins.bottom
                         // Never taller than the room above the keyboard: its reply box (which doesn't make room itself, see
                         // `clearsKeyboard`) would otherwise sit behind it in a short window. Without a keyboard the card keeps a
                         // usable minimum.
@@ -261,6 +276,8 @@ private struct MainTabs: View {
                                 return .systemAction
                             }
                         )
+                        // (It grows and shrinks with the keyboard instead of jumping.)
+                        .animation(.smooth(duration: 0.25), value: keyboard.height)
                         .padding(.top, top)
                         .padding(.leading, PanelMargins.leading)
                         .padding(.trailing, 12)
