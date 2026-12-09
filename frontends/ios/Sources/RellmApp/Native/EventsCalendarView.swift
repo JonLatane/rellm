@@ -28,8 +28,9 @@ struct EventsCalendarView: View {
                 toolbar
                 switch model.span {
                 case .month: MonthGrid(model: model, strip: strip, palette: palette, open: open)
-                case .week: TimeGridSection(model: model, strip: strip, days: model.spanDays, palette: palette, open: open, showDay: { model.showDay($0) })
-                case .day: TimeGridSection(model: model, strip: strip, days: model.spanDays, palette: palette, open: open, showDay: nil)
+                // The week is a strip of days under a window of seven, which a swipe pans (a week either side is loaded and drawn).
+                case .week: TimeGridSection(model: model, strip: strip, days: model.panDays, visibleStart: 7, visibleCount: 7, panning: true, palette: palette, open: open, showDay: { model.showDay($0) })
+                case .day: TimeGridSection(model: model, strip: strip, days: model.spanDays, visibleStart: 0, visibleCount: 1, panning: false, palette: palette, open: open, showDay: nil)
                 }
                 if model.isLoading { ProgressView() }
                 if !model.failedHosts.isEmpty {
@@ -208,26 +209,92 @@ private struct MonthGrid: View {
 private struct TimeGridSection: View {
     @ObservedObject var model: EventsModel
     let strip: Bool
+    /// Every day drawn: the visible ones (`visibleCount` from `visibleStart`) and, when `panning`, the days either side of them.
     let days: [CalendarDay]
+    let visibleStart: Int
+    let visibleCount: Int
+    /// A horizontal drag pans the days (the week), following the finger, and settles on a day -- or, flicked, a week on.
+    let panning: Bool
     let palette: EventPalette
     let open: (FeedEvent) -> Void
     let showDay: ((Date) -> Void)?
     @Environment(\.appTheme) private var theme
+    /// How far the strip is dragged from where it rests, and whether the drag in progress is a sideways one (nil: not decided).
+    @State private var pan: CGFloat = 0
+    @State private var panIsSideways: Bool?
+    @State private var width: CGFloat = 0
 
     private let gutter: CGFloat = 40
     private let hourHeight: CGFloat = 48
     private static let bottomRoom: CGFloat = 20
     private var viewportHeight: CGFloat { strip ? 300 : 460 }
+    /// One day's width.
+    private var columnWidth: CGFloat { max((width > 0 ? width : 320) - gutter, 1) / CGFloat(visibleCount) }
+    /// The most a drag can move: a week (what is loaded and drawn beyond the visible days).
+    private var panLimit: CGFloat { columnWidth * CGFloat(visibleStart) }
 
     var body: some View {
         let grids = days.map { model.calendar.timeGridDay($0.date, events: $0.events) }
         let now = Date()
+        // What the all-day strip and the hours' start are about: the days on screen.
+        let visible = Array(grids.dropFirst(visibleStart).prefix(visibleCount))
         VStack(spacing: 0) {
             header(grids, now: now)
-            if grids.contains(where: { !$0.allDay.isEmpty }) { allDayStrip(grids) }
-            hours(grids, now: now)
+            if visible.contains(where: { !$0.allDay.isEmpty }) { allDayStrip(grids) }
+            hours(grids, visible: visible, now: now)
         }
         .overlay(Rectangle().strokeBorder(Color.secondary.opacity(0.25), lineWidth: 0.5))
+        .background(
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear { width = proxy.size.width }
+                    .onChange(of: proxy.size.width) { _, new in width = new }
+            })
+        .scrollDisabled(panIsSideways == true)
+        .modifier(PanWeek(enabled: panning, changed: panChanged, ended: panEnded))
+    }
+
+    /// The days' columns as one strip, wider than the window: shifted by the drag and clipped to the visible days.
+    private func strip<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        content()
+            .frame(width: columnWidth * CGFloat(days.count), alignment: .leading)
+            .offset(x: pan - columnWidth * CGFloat(visibleStart))
+            .frame(width: columnWidth * CGFloat(visibleCount), alignment: .leading)
+            .clipped()
+    }
+
+    // MARK: Panning
+
+    private func panChanged(_ drag: DragGesture.Value) {
+        if panIsSideways == nil { panIsSideways = abs(drag.translation.width) > abs(drag.translation.height) }
+        guard panIsSideways == true else { return }
+        pan = min(max(drag.translation.width, -panLimit), panLimit)
+    }
+
+    /// Lets go on the nearest day -- or, flicked, a week away -- and then (once it has slid there) moves the calendar to it,
+    /// with the strip back at rest, so nothing visibly changes.
+    private func panEnded(_ drag: DragGesture.Value) {
+        defer { panIsSideways = nil }
+        guard panIsSideways == true else { return }
+        let travelled = pan
+        let momentum = drag.predictedEndTranslation.width - drag.translation.width
+        let days: Int
+        if abs(momentum) > columnWidth * 2.5 {
+            days = momentum < 0 ? visibleStart : -visibleStart
+        } else {
+            days = max(-visibleStart, min(visibleStart, Int((-travelled / columnWidth).rounded())))
+        }
+        let settle = -CGFloat(days) * columnWidth
+        withAnimation(.smooth(duration: 0.28), completionCriteria: .logicallyComplete) {
+            pan = settle
+        } completion: {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                if days != 0 { model.moveCalendar(byDays: days) }
+                pan = 0
+            }
+        }
     }
 
     // MARK: Header and all-day
@@ -235,51 +302,59 @@ private struct TimeGridSection: View {
     private func header(_ grids: [TimeGridDay], now: Date) -> some View {
         HStack(spacing: 0) {
             Color.clear.frame(width: gutter)
-            ForEach(grids, id: \.date) { grid in
-                let today = model.calendar.calendar.isDate(grid.date, inSameDayAs: now)
-                Button { showDay?(grid.date) } label: {
-                    VStack(spacing: 1) {
-                        Text(grid.date, format: .dateTime.weekday(.abbreviated)).font(.caption2).foregroundStyle(.secondary)
-                        Text(grid.date, format: .dateTime.day())
-                            .font(.subheadline.weight(.bold))
-                            .foregroundStyle(today ? theme.onBar : Color.primary)
-                            .frame(minWidth: 26, minHeight: 26)
-                            .background { if today { Circle().fill(theme.accent) } }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 4)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(showDay == nil)
-                .accessibilityLabel(Text(grid.date, format: .dateTime.weekday(.wide).month().day()))
-                .accessibilityHint(showDay == nil ? "" : "Shows this day")
+            strip {
+                HStack(spacing: 0) { ForEach(grids, id: \.date) { grid in headerCell(grid, now: now) } }
             }
         }
         .background(Color(.secondarySystemBackground).opacity(0.6))
     }
 
+    private func headerCell(_ grid: TimeGridDay, now: Date) -> some View {
+        let today = model.calendar.calendar.isDate(grid.date, inSameDayAs: now)
+        return Button { showDay?(grid.date) } label: {
+            VStack(spacing: 1) {
+                Text(grid.date, format: .dateTime.weekday(.abbreviated)).font(.caption2).foregroundStyle(.secondary)
+                Text(grid.date, format: .dateTime.day())
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(today ? theme.onBar : Color.primary)
+                    .frame(minWidth: 26, minHeight: 26)
+                    .background { if today { Circle().fill(theme.accent) } }
+            }
+            .frame(width: columnWidth)
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(showDay == nil)
+        .accessibilityLabel(Text(grid.date, format: .dateTime.weekday(.wide).month().day()))
+        .accessibilityHint(showDay == nil ? "" : "Shows this day")
+    }
+
     private func allDayStrip(_ grids: [TimeGridDay]) -> some View {
         HStack(alignment: .top, spacing: 0) {
             Text("all-day").font(.system(size: 9)).foregroundStyle(.secondary).frame(width: gutter).padding(.top, 3)
-            ForEach(grids, id: \.date) { grid in
-                VStack(spacing: 2) {
-                    ForEach(grid.allDay) { event in
-                        let colors = palette(event.source)
-                        Button { open(event) } label: {
-                            Text(event.title)
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .lineLimit(1)
-                                .padding(.horizontal, 3).padding(.vertical, 1)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(colors.fill, in: RoundedRectangle(cornerRadius: 3, style: .continuous))
-                                .foregroundStyle(colors.text)
+            strip {
+                HStack(alignment: .top, spacing: 0) {
+                    ForEach(grids, id: \.date) { grid in
+                        VStack(spacing: 2) {
+                            ForEach(grid.allDay) { event in
+                                let colors = palette(event.source)
+                                Button { open(event) } label: {
+                                    Text(event.title)
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                        .lineLimit(1)
+                                        .padding(.horizontal, 3).padding(.vertical, 1)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .background(colors.fill, in: RoundedRectangle(cornerRadius: 3, style: .continuous))
+                                        .foregroundStyle(colors.text)
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
-                        .buttonStyle(.plain)
+                        .frame(width: columnWidth)
+                        .padding(.horizontal, 1)
                     }
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, 1)
             }
         }
         .padding(.vertical, 2)
@@ -288,9 +363,9 @@ private struct TimeGridSection: View {
 
     // MARK: Hours
 
-    private func hours(_ grids: [TimeGridDay], now: Date) -> some View {
-        let first = grids.flatMap(\.timed).map(\.startMinute).min()
-        let todayVisible = grids.contains { model.calendar.calendar.isDate($0.date, inSameDayAs: now) }
+    private func hours(_ grids: [TimeGridDay], visible: [TimeGridDay], now: Date) -> some View {
+        let first = visible.flatMap(\.timed).map(\.startMinute).min()
+        let todayVisible = visible.contains { model.calendar.calendar.isDate($0.date, inSameDayAs: now) }
         let startHour: Int = {
             if let first { return max(0, Int(first / 60) - 1) }
             if todayVisible { return max(0, model.calendar.calendar.component(.hour, from: now) - 1) }
@@ -316,7 +391,9 @@ private struct TimeGridSection: View {
                     }
                     HStack(spacing: 0) {
                         Color.clear.frame(width: gutter)
-                        ForEach(grids, id: \.date) { grid in column(grid, now: now) }
+                        strip {
+                            HStack(spacing: 0) { ForEach(grids, id: \.date) { grid in column(grid, now: now) } }
+                        }
                     }
                 }
                 // A little room under midnight, for a block that starts just before it.
@@ -324,7 +401,8 @@ private struct TimeGridSection: View {
             }
             .frame(height: viewportHeight)
             .onAppear { reader.scrollTo(startHour, anchor: .top) }
-            .onChange(of: days.map(\.date)) { _, _ in reader.scrollTo(startHour, anchor: .top) }
+            // (A panned week keeps the hours where the reader has them.)
+            .onChange(of: days.map(\.date)) { _, _ in if !panning { reader.scrollTo(startHour, anchor: .top) } }
             // Events that arrive after the range opened (a slow server) bring the grid to the first of them -- once, so a
             // later refresh doesn't pull the reader back from wherever they scrolled.
             .onChange(of: first == nil) { _, none in if !none { reader.scrollTo(startHour, anchor: .top) } }
@@ -354,7 +432,7 @@ private struct TimeGridSection: View {
                 }
             }
         }
-        .frame(maxWidth: .infinity)
+        .frame(width: columnWidth)
         .frame(height: hourHeight * 24 + Self.bottomRoom)
         .overlay(alignment: .leading) { Rectangle().fill(Color.secondary.opacity(0.25)).frame(width: 0.5) }
     }
@@ -390,5 +468,24 @@ private struct TimeGridSection: View {
     private static func minutes(of date: Date, in calendar: Calendar) -> Double {
         let parts = calendar.dateComponents([.hour, .minute], from: date)
         return Double((parts.hour ?? 0) * 60 + (parts.minute ?? 0))
+    }
+}
+
+/// A sideways drag on the week, alongside the vertical scroll of the hours. It also keeps the drag from switching tabs
+/// (`blocksTabSwipe()`): on the week, a swipe moves the days.
+private struct PanWeek: ViewModifier {
+    let enabled: Bool
+    let changed: (DragGesture.Value) -> Void
+    let ended: (DragGesture.Value) -> Void
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .blocksTabSwipe()
+                .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged(changed).onEnded(ended))
+        } else {
+            content
+        }
     }
 }

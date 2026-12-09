@@ -293,6 +293,12 @@ final class EventsModel: ObservableObject {
     var weeks: [[CalendarDay]] { calendar.weeks(of: month, events: events, now: Date()) }
     /// The days of a week or a day span (`weeks` is the month).
     var spanDays: [CalendarDay] { calendar.days(of: month, span: span, events: events, now: Date()) }
+    /// The week's days with the week before and the one after (21 days, the middle seven are the week), for the calendar's
+    /// week to pan across. (`reload` loads that much.)
+    var panDays: [CalendarDay] {
+        let now = Date()
+        return [-1, 0, 1].flatMap { calendar.days(of: calendar.shifted(month, span: .week, by: $0), span: .week, events: events, now: now) }
+    }
     /// What is coming (soonest first), for the list, grid and row.
     var upcoming: [FeedEvent] { calendar.upcoming(events, now: referenceDate) }
     /// The same grouped by day, for the list.
@@ -317,7 +323,8 @@ final class EventsModel: ObservableObject {
         await reload()
     }
 
-    func reload() async {
+    /// `keepingLoaded`: the calendar moved a little (panned), so what is on screen stays while the rest loads.
+    func reload(keepingLoaded: Bool = false) async {
         started = true
         generation += 1
         let gen = generation
@@ -325,14 +332,20 @@ final class EventsModel: ObservableObject {
         failedHosts = []
         // The calendar shows the month's grid; every other layout shows what's coming.
         let from = referenceDate
-        let range = layout.showsMonth ? calendar.range(of: month, span: span) : (from.addingTimeInterval(-86_400))..<(from.addingTimeInterval(86_400 * Double(EventLayout.upcomingDays)))
+        var range = layout.showsMonth ? calendar.range(of: month, span: span) : (from.addingTimeInterval(-86_400))..<(from.addingTimeInterval(86_400 * Double(EventLayout.upcomingDays)))
+        // The week is panned by a swipe, which shows the days either side as it goes: they are loaded too.
+        if layout.showsMonth && span == .week {
+            let before = calendar.range(of: calendar.shifted(month, span: .week, by: -1), span: .week)
+            let after = calendar.range(of: calendar.shifted(month, span: .week, by: 1), span: .week)
+            range = before.lowerBound..<after.upperBound
+        }
         loadedRange = range
         let search = activeSearch
         let cutoff = endsAfter
         let sources = self.sources.filter { bar.shouldFetch($0) }
         // A hidden server isn't fetched, but what it already sent stays (so its count in the Countabilibar doesn't vanish
         // and turning it back on is instant); only what is being refetched is dropped.
-        for source in sources { loaded[source] = nil }
+        if !keepingLoaded { for source in sources { loaded[source] = nil } }
         loaded = loaded.filter { self.sources.contains($0.key) }
         let session = self.session
         let filter = self.filter
@@ -403,7 +416,16 @@ final class EventsModel: ObservableObject {
     func shift(by months: Int) {
         month = calendar.shifted(month, span: span, by: months)
         selectedDay = nil
-        Task { await reload() }
+        Task { await reload(keepingLoaded: span == .week) }
+    }
+
+    /// The week moves by `days` (a swipe settling on a day, or a week on): the events already loaded stay on screen.
+    func moveCalendar(byDays days: Int) {
+        guard days != 0 else { return }
+        month = calendar.calendar.date(byAdding: .day, value: days, to: month) ?? month
+        selectedDay = nil
+        recompute()
+        Task { await reload(keepingLoaded: true) }
     }
 
     /// The calendar's day view for `date` (what tapping a day's number, or a week's column header, does).
@@ -471,7 +493,13 @@ final class EventsModel: ObservableObject {
         }
         bar.register(all, sources: sources)
         events = bar.filtered(all)
-        chips = bar.counts(for: all, sources: sources)
+        // The counts are of what the page shows: with a week drawn among the weeks loaded either side, just that week.
+        if layout.showsMonth && span == .week {
+            let week = calendar.range(of: month, span: .week)
+            chips = bar.counts(for: all.filter { $0.endsAt > week.lowerBound && $0.startsAt < week.upperBound }, sources: sources)
+        } else {
+            chips = bar.counts(for: all, sources: sources)
+        }
     }
 }
 
