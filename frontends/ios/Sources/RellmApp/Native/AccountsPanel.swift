@@ -133,6 +133,8 @@ private struct AccountsPanelContent: View {
                 // Closed (the panel stays built): nothing typed in a password field stays behind for whoever opens it next.
                 form.password = ""
                 form.appPassword = ""
+                // ... and a field still being edited doesn't keep the keyboard up behind the hidden card.
+                resignTextFocusEverywhere()
             }
         }
         .task(id: OpenKey(open: isOpen, servers: session.rellmServers)) {

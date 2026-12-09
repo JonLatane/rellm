@@ -82,13 +82,7 @@ struct SlidingPager<Page: Hashable, Content: View>: View {
         self.content = content
     }
 
-    private static func resignTextFocus() {
-        #if canImport(UIKit)
-        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        #elseif canImport(AppKit)
-        NSApp.keyWindow?.makeFirstResponder(nil)
-        #endif
-    }
+    private static func resignTextFocus() { resignTextFocusEverywhere() }
 
     /// The gap between neighboring pages while they slide.
     private static var gap: CGFloat { 24 }
@@ -135,4 +129,13 @@ struct SlidingPager<Page: Hashable, Content: View>: View {
         .animation(reduceMotion ? nil : Animation.smooth(duration: 0.3), value: shownHeight)
         .animation(reduceMotion ? nil : Animation.smooth(duration: 0.3), value: collapsed)
     }
+}
+
+/// Ends whatever text editing is going on (the keyboard goes away).
+func resignTextFocusEverywhere() {
+    #if canImport(UIKit)
+    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    #elseif canImport(AppKit)
+    NSApp.keyWindow?.makeFirstResponder(nil)
+    #endif
 }

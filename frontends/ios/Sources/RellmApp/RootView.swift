@@ -195,7 +195,7 @@ private struct MainTabs: View {
                     HStack {
                         if !wide { Spacer(minLength: 0) }
                         AccountsPanel(
-                            maxHeight: max(0, proxy.size.height - (wide ? safeBottom + 8 : NavBarMetrics.top(safeBottom: safeBottom)) - safeTop - 80),
+                            maxHeight: max(0, proxy.size.height - (keyboard.height > 0 ? keyboard.height + 8 : (wide ? safeBottom + 8 : NavBarMetrics.top(safeBottom: safeBottom))) - safeTop - 80),
                             isOpen: accountsOpen
                         ) {
                             withAnimation(.smooth) { session.accountsOpen = false }
@@ -203,7 +203,9 @@ private struct MainTabs: View {
                         if wide { Spacer(minLength: 0) }
                     }
                     .padding(.horizontal, wide ? 8 : NavBarMetrics.horizontalPadding)
-                    .padding(.bottom, lift)
+                    // (The keyboard covers the bar; the card -- its fields and buttons are pinned at the bottom -- rides above it.)
+                    .padding(.bottom, keyboard.height > 0 ? keyboard.height + 8 : lift)
+                    .animation(.smooth(duration: 0.25), value: keyboard.height)
                     .frame(maxHeight: .infinity, alignment: .bottom)
                     .scaleEffect(accountsOpen ? 1 : 0.85, anchor: wide ? .bottomLeading : .bottomTrailing)
                     .opacity(accountsOpen ? 1 : 0)

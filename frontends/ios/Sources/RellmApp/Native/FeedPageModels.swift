@@ -423,11 +423,18 @@ final class EventsModel: ObservableObject {
 
     /// Puts what a server said about `range` into what is loaded for `source`: what was loaded that touches `range` is replaced
     /// by it (an event edited or deleted since it was prefetched doesn't linger), the rest -- the other pages -- stays.
+    ///
+    /// A response as long as the server's cap may have been cut short (it returns the first 1000 by start time), so absence
+    /// from it proves nothing -- an overnight event another page's request brought in must not be dropped for it.
     private func merge(_ events: [FeedEvent], into source: FeedSource, covering range: Range<Date>) {
-        let kept = loaded[source, default: []].filter { !($0.endsAt > range.lowerBound && $0.startsAt < range.upperBound) }
+        let capped = events.count >= Self.serverListingLimit
+        let kept = capped ? loaded[source, default: []] : loaded[source, default: []].filter { !($0.endsAt > range.lowerBound && $0.startsAt < range.upperBound) }
         var seen = Set(kept.map(\.id))
         loaded[source] = kept + events.filter { seen.insert($0.id).inserted }
     }
+
+    /// The most occasions one `GetEvents` listing returns (`LISTING_OCCASION_LIMIT` in the backend).
+    private static let serverListingLimit = 1000
 
     /// The pages before and after the one at `anchor`, each as a range of its own.
     private func neighborRanges(around anchor: Date) -> [Range<Date>] {
@@ -483,16 +490,7 @@ final class EventsModel: ObservableObject {
         }
         guard gen == generation else { return }
         recompute()
-        let neighbors = neighborRanges(around: anchor)
-        Task {
-            for neighbor in neighbors {
-                await fetch(range: neighbor, sources: sources) { source, result in
-                    if gen == self.generation, let result { self.merge(result, into: source, covering: neighbor) }
-                }
-                guard gen == generation else { return }
-                recompute()
-            }
-        }
+        // (The neighbors are the reload after the slide's to fetch -- `finishJump` -- so a slide cut short doesn't ask twice.)
     }
 
     /// The calendar is about to slide to `anchor`, `direction` (-1/1) away.
