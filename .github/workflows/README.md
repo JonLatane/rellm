@@ -2,7 +2,7 @@
 ## Server CI
 The `server_ci_cd.yml` workflow a multi-phase CI/CD process:
 
-It is skipped when a push/PR changes only `frontends/ios/**` and/or `.github/workflows/ios.yml` (the native app has its own `ios.yml`); `docs/branding/**` is not ignored, since the e2e videos use it. Nothing requires this workflow as a status check, so a skipped run blocks no merge (if a required check is ever added, switch to a path-filter job instead of `paths-ignore`).
+It is skipped when a push/PR changes only `frontends/ios/**` and/or `.github/workflows/ios.yml` (the native app has its own `ios.yml`), or only Claude Code configuration (`CLAUDE.md` files and everything under `.claude/`). `docs/branding/**` is not ignored, since the e2e videos use it. Nothing CI runs may live under `.claude/` (the e2e job's static server for the SPA is `e2e/serve_spa.cjs` for that reason). Nothing requires this workflow as a status check, so a skipped run blocks no merge (if a required check is ever added, switch to a path-filter job instead of `paths-ignore`).
 
 1. Built the Elm web UI and Rust server binaries concurrently in different jobs and cache their outputs.
    * Also, start tests here. But do not block step 2.

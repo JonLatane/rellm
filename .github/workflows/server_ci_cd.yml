@@ -9,16 +9,19 @@
 # job flags pushes that need it.
 name: Server CI/CD
 
-# A push/PR that touches only the native iOS/macOS app (and its own workflow) doesn't run this workflow --
-# nothing here builds or ships it (ios.yml does). A change that also touches anything else still runs.
-# `docs/branding/**` is deliberately *not* ignored: ios.yml uses it, but e2e/video/flows.cjs does too.
+# A push/PR that touches only the native iOS/macOS app (and its own workflow) or Claude Code configuration
+# (CLAUDE.md files and everything under .claude/) doesn't run this workflow -- nothing here builds or ships them
+# (ios.yml builds the app). A change that also touches anything else still runs.
+# Deliberately *not* ignored: `docs/branding/**` (ios.yml uses it, but e2e/video/flows.cjs does too). Nothing CI runs
+# may live under .claude/ (the e2e job's static server is e2e/serve_spa.cjs for that reason).
+# The same list is on both triggers; keep them in step.
 on:
   push:
     branches: ["main"]
-    paths-ignore: ["frontends/ios/**", ".github/workflows/ios.yml"]
+    paths-ignore: ["frontends/ios/**", ".github/workflows/ios.yml", "**/CLAUDE.md", ".claude/**"]
   pull_request:
     branches: ["main"]
-    paths-ignore: ["frontends/ios/**", ".github/workflows/ios.yml"]
+    paths-ignore: ["frontends/ios/**", ".github/workflows/ios.yml", "**/CLAUDE.md", ".claude/**"]
   workflow_call:
     secrets:
       DOCKERHUB_USERNAME:
