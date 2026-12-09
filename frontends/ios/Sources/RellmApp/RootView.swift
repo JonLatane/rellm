@@ -238,10 +238,11 @@ private struct MainTabs: View {
                         // Just below the top bar (the status bar's room, then its row).
                         let top = safeTop + TopBarMetrics.height + 2
                         // Room is left below it and to its left (`PanelMargins`) -- touching there closes it.
-                        // (With the keyboard up the bar and player are under it: the card just stops above the keyboard.)
-                        let bottom = keyboard.height > 0
-                            ? 8
-                            : (wide ? safeBottom + 12 : NavBarMetrics.top(safeBottom: safeBottom) + 12) + (playback.current != nil ? 64 : 0) + PanelMargins.bottom
+                        // What sits in front of the card at the bottom: the bar and, when something plays, the mini player.
+                        let chrome = (wide ? safeBottom + 12 : NavBarMetrics.top(safeBottom: safeBottom) + 12) + (playback.current != nil ? 64 : 0)
+                        // With the keyboard up it covers that chrome, so the card just stops above the keyboard -- unless the keyboard
+                        // (or its accessory bar) is too short to cover it all, when the card stops above what is left showing.
+                        let bottom = keyboard.height > 0 ? max(8, chrome + 8 - keyboard.height) : chrome + PanelMargins.bottom
                         // Never taller than the room above the keyboard: its reply box (which doesn't make room itself, see
                         // `clearsKeyboard`) would otherwise sit behind it in a short window. Without a keyboard the card keeps a
                         // usable minimum.
@@ -277,7 +278,7 @@ private struct MainTabs: View {
                             }
                         )
                         // (It grows and shrinks with the keyboard instead of jumping.)
-                        .animation(.smooth(duration: 0.25), value: keyboard.height)
+                        .animation(Motion.smooth(duration: 0.25), value: keyboard.height)
                         .padding(.top, top)
                         .padding(.leading, PanelMargins.leading)
                         .padding(.trailing, 12)

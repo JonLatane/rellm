@@ -212,8 +212,9 @@ struct NavigationTab: Codable, Equatable, Sendable, Identifiable {
     /// `nil` for any other emoji, which is drawn as itself.
     var emojiSymbol: String? {
         guard let emoji else { return nil }
-        // (Variation selectors and spaces are no part of which glyph it is.)
-        let glyph = emoji.unicodeScalars.filter { $0.properties.generalCategory != .nonspacingMark && $0.value != 0xFE0F && !$0.properties.isWhitespace }
+        // (Only the emoji/text presentation selectors and spaces are no part of which glyph it is: a combining accent is,
+        // so "i" + U+0301 -- an accented i -- is not the plain "i".)
+        let glyph = emoji.unicodeScalars.filter { $0.value != 0xFE0E && $0.value != 0xFE0F && !$0.properties.isWhitespace }
         let text = String(String.UnicodeScalarView(glyph))
         return ["i", "I", "\u{2139}", "\u{24D8}", "\u{1F6C8}"].contains(text) ? "info.circle" : nil
     }

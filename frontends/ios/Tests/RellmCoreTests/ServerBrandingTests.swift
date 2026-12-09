@@ -299,7 +299,8 @@ final class HomeConfigTests: XCTestCase {
             XCTAssertEqual(tab(glyph).emojiSymbol, "info.circle", "\(glyph.unicodeScalars.map(\.value))")
         }
         // Anything else is drawn as itself (or, with no emoji, by its page's symbol).
-        for other in ["\u{1F4C5}", "info", "ii", "", nil] as [String?] { XCTAssertNil(tab(other).emojiSymbol) }
+        // (Accented letters -- precomposed or with a combining accent -- are not the plain "i".)
+        for other in ["\u{1F4C5}", "info", "ii", "", "\u{ED}", "i\u{301}", nil] as [String?] { XCTAssertNil(tab(other).emojiSymbol) }
         XCTAssertEqual(tab(nil).systemImage, "info.circle")
     }
 }
