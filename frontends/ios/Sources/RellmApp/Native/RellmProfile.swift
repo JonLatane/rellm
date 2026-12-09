@@ -540,7 +540,7 @@ private struct EditProfileForm: View {
         }
         .barTitle("Edit Profile")
         .navigationBarTitleDisplayMode(.inline)
-        .barActions {
+        .barActions([model.hasChanges, model.saving]) {
             Button("Save") { Task { if await model.save() { dismiss() } } }
                 .fontWeight(.semibold)
                 .disabled(!model.hasChanges || model.saving)

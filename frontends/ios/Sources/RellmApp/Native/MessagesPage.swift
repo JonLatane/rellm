@@ -178,7 +178,7 @@ struct MessagesPage: View {
             .contentMargins(.bottom, barInset, for: .scrollIndicators)
             .barTitle("Messages")
             .navigationBarTitleDisplayMode(.inline)
-            .barActions {
+            .barActions(session.rellmAccounts.isEmpty) {
                 Button { session.composer = .message(host: nil, to: []) } label: { BarGlyph(systemName: "square.and.pencil") }
                     .buttonStyle(.plain)
                     .accessibilityLabel("New message")
