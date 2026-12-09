@@ -44,19 +44,7 @@ struct HomePage: View {
                 case .feed, .posts:
                     VStack(alignment: .leading, spacing: 8) {
                         if config.target == .feed {
-                            // One row, as the Elm app's: the sort dropdown stands in for the heading, then the subscribe button and
-                            // "maximize". (The "Posts Before" cutoff lives on the Posts tab.)
-                            SectionHeader(
-                                title: "Posts", maximizes: .posts, leading: nil,
-                                heading: AnyView(
-                                    FeedModeMenu(mode: models.posts.mode, followingAvailable: models.posts.followingAvailable) {
-                                        models.posts.setMode($0)
-                                    }
-                                    .disabled(!models.posts.sortApplies)
-                                    .opacity(models.posts.sortApplies ? 1 : 0.45))
-                            ) {
-                                if let target = models.posts.exportTarget { PostsExportButton(target: target) }
-                            }
+                            HomePostsHeader(model: models.posts)
                         }
                         PostsFeedContent(model: models.posts, showControls: config.target != .feed, showsBar: false, showsSearch: false)
                     }
@@ -99,6 +87,8 @@ struct HomePage: View {
         // Home turning into the Events (the server changed its target): load it for the span it now starts as.
         .onChange(of: config.target) { _, target in
             if target == .events { Task { await models.events.reload() } }
+            // The combined feed has no "Posts Before" row, so a cutoff set while Home was the Posts page must not stay applied.
+            if target == .feed { models.posts.setBefore(nil) }
             forwardSearch(searchText, to: models, config: config)
         }
         // The one search box drives every list Home shows (each waits for the typing to settle on its own).
@@ -156,6 +146,25 @@ struct HomePage: View {
                 pinned: PinnedPostsModel())
             created = made
             return made
+        }
+    }
+}
+
+/// Home's Posts heading, one row as the Elm app's: the sort dropdown stands in for the title, then the subscribe button and
+/// "maximize". It observes the posts model itself (Home's body doesn't), so the heading and the menu follow the feed.
+/// (The "Posts Before" cutoff lives on the Posts tab.)
+struct HomePostsHeader: View {
+    @ObservedObject var model: PostsModel
+
+    var body: some View {
+        SectionHeader(
+            title: "Posts", maximizes: .posts, leading: nil,
+            heading: AnyView(
+                FeedModeMenu(mode: model.mode, followingAvailable: model.followingAvailable) { model.setMode($0) }
+                    .disabled(!model.sortApplies)
+                    .opacity(model.sortApplies ? 1 : 0.45))
+        ) {
+            if let target = model.exportTarget { PostsExportButton(target: target) }
         }
     }
 }

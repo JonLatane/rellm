@@ -938,11 +938,33 @@ update accountsPanelModel msg model =
             in
             ( finalModel, Cmd.batch [ scrollToPendingMessageCmd newModel, markReadCmd, refetchCmd ], maybeAccountsPanelMsg )
 
-        GotCurrentGroupMessages key (Err _) ->
-            ( { model | expandedGroups = Dict.update key (Maybe.map (\eg -> { eg | status = ExpandFailed })) model.expandedGroups }
-            , Cmd.none
-            , Nothing
-            )
+        GotCurrentGroupMessages key (Err err) ->
+            case Dict.get key model.expandedGroups of
+                Just eg ->
+                    if isDefinitiveDenial err then
+                        -- The account can no longer read this thread: what was read before goes too (not even fading out).
+                        ( dropAnimationsOf eg
+                            { model | expandedGroups = Dict.insert key { eg | status = ExpandFailed, messages = Dict.empty } model.expandedGroups }
+                        , Cmd.none
+                        , Nothing
+                        )
+
+                    else if Dict.isEmpty eg.messages then
+                        ( { model | expandedGroups = Dict.insert key { eg | status = ExpandFailed } model.expandedGroups }, Cmd.none, Nothing )
+
+                    else
+                        -- A refresh that failed for a reason that may pass (the network, a timeout, a busy server): the thread
+                        -- already read stays on screen, and stays stale, so the next change to it (or opening it again) reads it again.
+                        ( { model
+                            | expandedGroups = Dict.insert key { eg | status = ExpandLoaded } model.expandedGroups
+                            , staleGroups = Set.insert key model.staleGroups
+                          }
+                        , Cmd.none
+                        , Nothing
+                        )
+
+                Nothing ->
+                    ( model, Cmd.none, Nothing )
 
         GotMarkReadResult (Ok ( maybeAccountsPanelMsg, _ )) ->
             ( model, Cmd.none, maybeAccountsPanelMsg )
@@ -1694,12 +1716,26 @@ fetchExpand accountsPanelModel model conversation =
                     in
                     fetchTask
                         |> Task.attempt (GotGroupMessages key accountUserId)
+
+        -- Another account's messages leave the screen at once, not by fading out (a fade-out would draw them again).
+        cleared : Model
+        cleared =
+            case Dict.get key model.expandedGroups of
+                Just eg ->
+                    if eg.accountId /= accountUserId then
+                        dropAnimationsOf eg model
+
+                    else
+                        model
+
+                Nothing ->
+                    model
     in
-    ( { model
+    ( { cleared
         | expandedGroups =
             Dict.insert key
                 { status = ExpandLoading, messages = existingMessages, conversation = conversation, accountId = accountUserId }
-                model.expandedGroups
+                cleared.expandedGroups
       }
     , cmd
     )
@@ -2642,7 +2678,7 @@ syncDetailThreadAnimations model =
                         Dict.get (Messages.conversationKey ref) model.expandedGroups
                             |> Maybe.andThen
                                 (\eg ->
-                                    if eg.status == ExpandLoaded then
+                                    if isDisplayable eg then
                                         Just (Dict.values eg.messages)
 
                                     else
@@ -2662,6 +2698,51 @@ syncDetailThreadAnimations model =
                 currentMessages
                 model.detailThreadAnimations
     }
+
+
+{-| Whether the two-pane detail may show `eg`'s messages: it has loaded, or it is being read again and an earlier read of the same
+account is still there (`fetchExpand` empties another account's). The detail view and `syncDetailThreadAnimations` both ask this,
+so the rows on screen and the rows being animated are always the same.
+-}
+isDisplayable : ExpandedGroup -> Bool
+isDisplayable eg =
+    eg.status == ExpandLoaded || (eg.status == ExpandLoading && not (Dict.isEmpty eg.messages))
+
+
+{-| Forgets the animation entries of `eg`'s messages, in the sidebar and in the detail pane, without fading them out -- for messages
+that must not be drawn again (the reader is now another account, or lost access).
+-}
+dropAnimationsOf : ExpandedGroup -> Model -> Model
+dropAnimationsOf eg model =
+    let
+        host : String
+        host =
+            Messages.conversationHost eg.conversation
+
+        key : String
+        key =
+            Messages.conversationKey eg.conversation
+
+        messageKeys : List String
+        messageKeys =
+            eg.messages |> Dict.values |> List.map (Messages.messageKey host)
+    in
+    { model
+        | detailThreadAnimations = List.foldl Dict.remove model.detailThreadAnimations messageKeys
+        , sidebarAnimations =
+            List.foldl (\messageKey -> Dict.remove ("message:" ++ key ++ "|" ++ messageKey)) model.sidebarAnimations messageKeys
+    }
+
+
+{-| A failure that will not pass by trying again: the account is not (or no longer) allowed to read the thread, or it is gone. -}
+isDefinitiveDenial : Grpc.Error -> Bool
+isDefinitiveDenial err =
+    case err of
+        Grpc.BadStatus { status } ->
+            status == Grpc.PermissionDenied || status == Grpc.NotFound || status == Grpc.Unauthenticated
+
+        _ ->
+            False
 
 
 animateSidebarDict : Animation.Msg -> Dict String SidebarAnimation -> ( Dict String SidebarAnimation, List (Cmd Msg) )
@@ -3759,7 +3840,7 @@ selectedGroupView time accountsPanelModel model selected =
             case
                 -- (A thread already read stays on screen while it is read again -- a long one takes a while -- instead of
                 -- giving way to "Loading messages…".)
-                if eg.status == ExpandLoading && not (Dict.isEmpty eg.messages) then
+                if isDisplayable eg then
                     ExpandLoaded
 
                 else
