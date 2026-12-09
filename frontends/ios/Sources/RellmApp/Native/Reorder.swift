@@ -67,14 +67,18 @@ private struct PageHeights: PreferenceKey {
 struct SlidingPager<Page: Hashable, Content: View>: View {
     let pages: [Page]
     let selection: Page
+    /// Folded away to nothing -- still built and measured, so unfolding it is only an animation (a form that is built as it
+    /// opens hitches on the first time, and measures itself after it has been laid out once at the wrong size).
+    var collapsed = false
     let content: (Page) -> Content
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var width: CGFloat = 0
     @State private var heights: [AnyHashable: CGFloat] = [:]
 
-    init(pages: [Page], selection: Page, @ViewBuilder content: @escaping (Page) -> Content) {
+    init(pages: [Page], selection: Page, collapsed: Bool = false, @ViewBuilder content: @escaping (Page) -> Content) {
         self.pages = pages
         self.selection = selection
+        self.collapsed = collapsed
         self.content = content
     }
 
@@ -113,20 +117,22 @@ struct SlidingPager<Page: Hashable, Content: View>: View {
                             }
                         )
                         .offset(x: CGFloat(index - selected) * (width + Self.gap))
-                        .opacity(index == selected ? 1 : 0)
-                        .allowsHitTesting(index == selected)
+                        .opacity(index == selected && !collapsed ? 1 : 0)
+                        .allowsHitTesting(index == selected && !collapsed)
                         // Disabled, so the hidden pages' fields can't be reached by a hardware keyboard's Tab or Return.
-                        .disabled(index != selected)
-                        .accessibilityHidden(index != selected)
+                        .disabled(index != selected || collapsed)
+                        .accessibilityHidden(index != selected || collapsed)
                 }
             }
-            .frame(height: shownHeight, alignment: .top)
+            .frame(height: collapsed ? 0 : shownHeight, alignment: .top)
             .clipped()
         }
         .onPreferenceChange(PageHeights.self) { heights = $0 }
         // The page that slid away must not keep the keyboard: whatever was being typed in it stops receiving keystrokes.
         .onChange(of: selection) { _, _ in Self.resignTextFocus() }
+        .onChange(of: collapsed) { _, _ in Self.resignTextFocus() }
         .animation(reduceMotion ? nil : Animation.smooth(duration: 0.35), value: selection)
         .animation(reduceMotion ? nil : Animation.smooth(duration: 0.3), value: shownHeight)
+        .animation(reduceMotion ? nil : Animation.smooth(duration: 0.3), value: collapsed)
     }
 }

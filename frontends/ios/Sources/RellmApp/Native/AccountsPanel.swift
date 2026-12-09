@@ -731,20 +731,21 @@ private struct AddAccountOrServer: View {
     @EnvironmentObject private var session: NativeSession
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 0) {
             header
-            if state.open {
-                // The three forms sit side by side, in the tabs' order, and slide as the tabs are switched: Rellm to Bluesky
-                // or Mastodon moves toward the left, back again toward the right. The height follows the shown form's.
-                SlidingPager(pages: AddFormState.Network.allCases, selection: state.network) { network in
-                    switch network {
-                    case .rellm: rellm
-                    case .mastodon: mastodon
-                    case .bluesky: bluesky
-                    }
+            // The three forms sit side by side, in the tabs' order, and slide as the tabs are switched: Rellm to Bluesky
+            // or Mastodon moves toward the left, back again toward the right. The height follows the shown form's.
+            // Always built (folded to nothing while the button is shown), so opening it is only an animation: built when it
+            // opens, the first time hitched (the text fields' first use) and laid itself out once before measuring.
+            SlidingPager(pages: AddFormState.Network.allCases, selection: state.network, collapsed: !state.open) { network in
+                switch network {
+                case .rellm: rellm
+                case .mastodon: mastodon
+                case .bluesky: bluesky
                 }
-                .transition(.opacity.combined(with: .move(edge: .top)))
             }
+            // (The gap under the header is only there while the forms are.)
+            .padding(.top, state.open ? 10 : 0)
         }
         .animation(Motion.smooth, value: state.open)
         .animation(Motion.smooth, value: state.network)
