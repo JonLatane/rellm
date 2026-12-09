@@ -348,11 +348,40 @@ fetchEvents accountsPanelModel maybeAccountServer authorUserId excludedAuthorUse
         accountsPanelModel
         maybeAccountServer
         (\server maybeToken ->
-            Grpc.new Rellm.getEvents request
-                |> Grpc.setHost (RellmServers.rellmServerUrl server)
-                |> withAccessToken maybeToken
-                |> Grpc.toTask
+            let
+                -- A server answers up to 1000 occasions per page: keep asking while it says there are more
+                -- (`GetEventsResponse.has_next_page`), so a busy calendar isn't silently cut at the first page. A
+                -- server that predates the field doesn't say (`Nothing`) and doesn't know `page` either (it would
+                -- answer page 0 again), so it is not paged.
+                fetchPage : Int -> List Event -> Task Grpc.Error GetEventsResponse
+                fetchPage page earlier =
+                    Grpc.new Rellm.getEvents { request | page = page }
+                        |> Grpc.setHost (RellmServers.rellmServerUrl server)
+                        |> withAccessToken maybeToken
+                        |> Grpc.toTask
+                        |> Task.andThen
+                            (\response ->
+                                let
+                                    events : List Event
+                                    events =
+                                        earlier ++ response.events
+                                in
+                                if response.hasNextPage == Just True && page + 1 < maxListingPages then
+                                    fetchPage (page + 1) events
+
+                                else
+                                    Task.succeed { response | events = events }
+                            )
+            in
+            fetchPage 0 []
         )
+
+
+{-| The most pages `fetchEvents` follows: 10,000 occasions, far more than a calendar shows.
+-}
+maxListingPages : Int
+maxListingPages =
+    10
 
 
 {-| Fetches the `Event`/`Occasion` data for a batch of `Occasion`

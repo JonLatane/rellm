@@ -139,7 +139,54 @@ fetchUserListing accountsPanelModel maybeAccountServer targetUserId listingType 
                     , searchText = Just trimmedSearchText
                 }
     in
-    fetchUsers accountsPanelModel maybeAccountServer request
+    fetchUserPages accountsPanelModel maybeAccountServer request
+
+
+{-| `fetchUsers` for a listing, following `GetUsersResponse.has_next_page` -- a server answers up to 1000 users per
+page -- until the server says there are no more (or `maxListingPages` pages, a runaway guard), so a listing is never
+silently cut at the first page. The result is all the pages' users in one response. A server that predates
+`has_next_page` doesn't say (`Nothing`) and, not knowing `page` either, would answer page 0 again: it is not paged.
+-}
+fetchUserPages :
+    AccountsPanel.Model
+    -> AccountsPanel.MaybeAccountServer
+    -> Proto.Rellm.GetUsersRequest
+    -> Task Grpc.Error ( Maybe AccountsPanel.Msg, GetUsersResponse )
+fetchUserPages accountsPanelModel maybeAccountServer request =
+    performWithOptionalAccountServer
+        accountsPanelModel
+        maybeAccountServer
+        (\server maybeToken ->
+            let
+                fetchPage : Int -> List User -> Task Grpc.Error GetUsersResponse
+                fetchPage page earlier =
+                    Grpc.new Rellm.getUsers { request | page = Just page }
+                        |> Grpc.setHost (RellmServers.rellmServerUrl server)
+                        |> withAccessToken maybeToken
+                        |> Grpc.toTask
+                        |> Task.andThen
+                            (\response ->
+                                let
+                                    users : List User
+                                    users =
+                                        earlier ++ response.users
+                                in
+                                if response.hasNextPage == Just True && page + 1 < maxListingPages then
+                                    fetchPage (page + 1) users
+
+                                else
+                                    Task.succeed { response | users = users }
+                            )
+            in
+            fetchPage 0 []
+        )
+
+
+{-| The most pages `fetchUserPages` follows: 10,000 users, far more than any list the app shows at once.
+-}
+maxListingPages : Int
+maxListingPages =
+    10
 
 
 {-| The `*_TEXT_SEARCH` counterpart of `listingType`, for `fetchUserListing`'s

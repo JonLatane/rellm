@@ -289,6 +289,13 @@ nonisolated struct Rellm_GetEventsRequest: @unchecked Sendable {
   /// Clears the value of `anonymousAttendeeAuthToken`. Subsequent reads from it will return its default value.
   mutating func clearAnonymousAttendeeAuthToken() {_uniqueStorage()._anonymousAttendeeAuthToken = nil}
 
+  /// The page of occasions to return, counting from 0: a listing returns up to 1000 occasions per page, in start order
+  /// (a text search, in rank order). Not used by single `post_id`/`occasion_post_ids` lookups.
+  var page: UInt32 {
+    get {_storage._page}
+    set {_uniqueStorage()._page = newValue}
+  }
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
@@ -369,9 +376,23 @@ nonisolated struct Rellm_GetEventsResponse: Sendable {
 
   var events: [Rellm_Event] = []
 
+  /// Whether more occasions follow this page: requesting the same listing with `page + 1` returns them. Always `false`
+  /// for single `post_id`/`occasion_post_ids` lookups. Unset by a server that predates it (then a page of exactly 1000
+  /// occasions is the only sign there may be more).
+  var hasNextPage_p: Bool {
+    get {_hasNextPage_p ?? false}
+    set {_hasNextPage_p = newValue}
+  }
+  /// Returns true if `hasNextPage_p` has been explicitly set.
+  var hasHasNextPage_p: Bool {self._hasNextPage_p != nil}
+  /// Clears the value of `hasNextPage_p`. Subsequent reads from it will return its default value.
+  mutating func clearHasNextPage_p() {self._hasNextPage_p = nil}
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
+
+  fileprivate var _hasNextPage_p: Bool? = nil
 }
 
 /// An `Event` is a top-level type used to organize calendar events, RSVPs, and messaging/posting
@@ -1088,7 +1109,7 @@ nonisolated extension Rellm_RsvpStatus: SwiftProtobuf._ProtoNameProviding {
 
 nonisolated extension Rellm_GetEventsRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".GetEventsRequest"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{4}\u{2}author_user_id\0\u{3}group_id\0\u{4}\u{2}time_filter\0\u{3}attendee_id\0\u{3}rsvp_statuses\0\u{3}post_id\0\u{4}\u{2}listing_type\0\u{3}search_text\0\u{3}occasion_post_ids\0\u{3}anonymous_attendee_auth_token\0\u{3}excluded_author_user_ids\0\u{b}event_id\0\u{b}occasion_id\0\u{c}\u{1}\u{1}\u{c}\u{4}\u{1}")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{4}\u{2}author_user_id\0\u{3}group_id\0\u{4}\u{2}time_filter\0\u{3}attendee_id\0\u{3}rsvp_statuses\0\u{3}post_id\0\u{4}\u{2}listing_type\0\u{3}search_text\0\u{3}occasion_post_ids\0\u{3}anonymous_attendee_auth_token\0\u{3}excluded_author_user_ids\0\u{1}page\0\u{b}event_id\0\u{b}occasion_id\0\u{c}\u{1}\u{1}\u{c}\u{4}\u{1}")
 
   fileprivate class _StorageClass {
     var _authorUserID: String? = nil
@@ -1102,6 +1123,7 @@ nonisolated extension Rellm_GetEventsRequest: SwiftProtobuf.Message, SwiftProtob
     var _searchText: String? = nil
     var _occasionPostIds: [String] = []
     var _anonymousAttendeeAuthToken: String? = nil
+    var _page: UInt32 = 0
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -1123,6 +1145,7 @@ nonisolated extension Rellm_GetEventsRequest: SwiftProtobuf.Message, SwiftProtob
       _searchText = source._searchText
       _occasionPostIds = source._occasionPostIds
       _anonymousAttendeeAuthToken = source._anonymousAttendeeAuthToken
+      _page = source._page
     }
   }
 
@@ -1152,6 +1175,7 @@ nonisolated extension Rellm_GetEventsRequest: SwiftProtobuf.Message, SwiftProtob
         case 12: try { try decoder.decodeRepeatedStringField(value: &_storage._occasionPostIds) }()
         case 13: try { try decoder.decodeSingularStringField(value: &_storage._anonymousAttendeeAuthToken) }()
         case 14: try { try decoder.decodeRepeatedStringField(value: &_storage._excludedAuthorUserIds) }()
+        case 15: try { try decoder.decodeSingularUInt32Field(value: &_storage._page) }()
         default: break
         }
       }
@@ -1197,6 +1221,9 @@ nonisolated extension Rellm_GetEventsRequest: SwiftProtobuf.Message, SwiftProtob
       if !_storage._excludedAuthorUserIds.isEmpty {
         try visitor.visitRepeatedStringField(value: _storage._excludedAuthorUserIds, fieldNumber: 14)
       }
+      if _storage._page != 0 {
+        try visitor.visitSingularUInt32Field(value: _storage._page, fieldNumber: 15)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -1217,6 +1244,7 @@ nonisolated extension Rellm_GetEventsRequest: SwiftProtobuf.Message, SwiftProtob
         if _storage._searchText != rhs_storage._searchText {return false}
         if _storage._occasionPostIds != rhs_storage._occasionPostIds {return false}
         if _storage._anonymousAttendeeAuthToken != rhs_storage._anonymousAttendeeAuthToken {return false}
+        if _storage._page != rhs_storage._page {return false}
         return true
       }
       if !storagesAreEqual {return false}
@@ -1277,7 +1305,7 @@ nonisolated extension Rellm_TimeFilter: SwiftProtobuf.Message, SwiftProtobuf._Me
 
 nonisolated extension Rellm_GetEventsResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".GetEventsResponse"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}events\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}events\0\u{3}has_next_page\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1286,20 +1314,29 @@ nonisolated extension Rellm_GetEventsResponse: SwiftProtobuf.Message, SwiftProto
       // enabled. https://github.com/apple/swift-protobuf/issues/1034
       switch fieldNumber {
       case 1: try { try decoder.decodeRepeatedMessageField(value: &self.events) }()
+      case 2: try { try decoder.decodeSingularBoolField(value: &self._hasNextPage_p) }()
       default: break
       }
     }
   }
 
   func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
     if !self.events.isEmpty {
       try visitor.visitRepeatedMessageField(value: self.events, fieldNumber: 1)
     }
+    try { if let v = self._hasNextPage_p {
+      try visitor.visitSingularBoolField(value: v, fieldNumber: 2)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
   static func ==(lhs: Rellm_GetEventsResponse, rhs: Rellm_GetEventsResponse) -> Bool {
     if lhs.events != rhs.events {return false}
+    if lhs._hasNextPage_p != rhs._hasNextPage_p {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

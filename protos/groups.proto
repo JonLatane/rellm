@@ -83,8 +83,8 @@ enum GroupListingType {
 message GetGroupsResponse {
   // The groups that matched the request.
   repeated Group groups = 1;
-  // Whether there are more groups to get.
-  bool has_next_page = 2;
+  // Whether another page of groups follows (`page + 1`). Unset by a server that predates it.
+  optional bool has_next_page = 2;
 }
 
 // Used when fetching group members using the [`GetMembers`](#grpc-api-GetMembers) RPC.
@@ -112,6 +112,6 @@ message GetMembersRequest {
 message GetMembersResponse {
   // The members that matched the request.
   repeated Member members = 1;
-  // Whether there are more members to get.
-  bool has_next_page = 2;
+  // Whether another page of members follows (`page + 1`). Unset by a server that predates it.
+  optional bool has_next_page = 2;
 }

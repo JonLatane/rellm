@@ -29,16 +29,20 @@ pub fn get_tags(
             _ => return Err(Status::new(tonic::Code::InvalidArgument, "invalid_moderation")),
         }
     }
-    let rows = query
+    let mut rows = query
         .order((post_tags::created_at.desc(), post_tags::id.desc()))
-        .limit(PAGE_SIZE)
+        .limit(PAGE_SIZE + 1)
         .offset(request.page as i64 * PAGE_SIZE)
         .load::<models::PostTag>(conn)
         .map_err(|e| {
             log::error!("Error loading tags: {:?}", crate::logic::log_redaction::safe_error(&e));
             Status::new(tonic::Code::Internal, "internal_error")
         })?;
+    // The extra row (`PAGE_SIZE + 1`) only says there is a next page.
+    let has_next_page = rows.len() > PAGE_SIZE as usize;
+    rows.truncate(PAGE_SIZE as usize);
     Ok(GetTagsResponse {
         tags: crate::logic::tags_with_posts(&rows, user, conn),
+        has_next_page: Some(has_next_page),
     })
 }

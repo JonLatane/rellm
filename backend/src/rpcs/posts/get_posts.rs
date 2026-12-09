@@ -124,7 +124,11 @@ pub fn get_posts_scoped(
     let cutoff = published_or_created_before(&request);
     let excluded = author_scope(&request, only)?;
     let offset = page_offset(&request);
-    let result = match (
+    // Every paged listing below fetches `PAGE_SIZE + 1` rows: the extra one only says there is a next page (it is dropped
+    // before marshaling). A single post and a post's replies are not paged -- `GetPostsRequest.page` doesn't apply to
+    // them -- so they never have a next page.
+    let paged = request.post_id.is_none();
+    let mut result = match (
         request.listing_type(),
         request.to_owned().post_id,
         request.to_owned().author_user_id,
@@ -188,14 +192,19 @@ pub fn get_posts_scoped(
         (_, None, _) => get_public_and_following_posts(&request, &excluded, user, conn),
     };
 
+    let has_next_page = paged && result.len() > PAGE_SIZE as usize;
+    if paged {
+        result.truncate(PAGE_SIZE as usize);
+    }
+
     let mut posts = convert_posts(&result, conn);
     crate::logic::attach_tags(posts.iter_mut().collect(), user, conn);
-    Ok(GetPostsResponse { posts })
+    Ok(GetPostsResponse { posts, has_next_page: Some(has_next_page) })
 }
 
 macro_rules! query_visible_posts {
     ($user: expr) => {{
-        query_visible_posts_unlimited!($user).limit(PAGE_SIZE)
+        query_visible_posts_unlimited!($user).limit(PAGE_SIZE + 1)
     }};
 }
 
@@ -285,7 +294,7 @@ fn get_public_and_following_posts(
         .filter(posts::user_id.is_not_null())
         .filter(exclude_authors!(excluded))
         .order((posts::sort_published_at.desc(), posts::id.desc()))
-        .limit(PAGE_SIZE)
+        .limit(PAGE_SIZE + 1)
         .offset(page_offset(request))
         .into_boxed();
 
@@ -378,7 +387,7 @@ fn get_recently_popular_posts(
             posts::sort_published_at.desc(),
             posts::id.desc(),
         ))
-        .limit(PAGE_SIZE)
+        .limit(PAGE_SIZE + 1)
         .offset(page_offset(request))
         .into_boxed();
 
@@ -555,7 +564,7 @@ fn get_search_posts(
     let page_ids: Vec<i64> = ranked_ids
         .into_iter()
         .skip(page_offset(request) as usize)
-        .take(PAGE_SIZE as usize)
+        .take(PAGE_SIZE as usize + 1)
         .collect();
     let mut rows: HashMap<i64, (models::Post, Option<models::Author>)> = embeddings::search_timing::timed(embeddings::search_timing::Stage::PageLoad, || {
         posts::table

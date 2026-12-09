@@ -126,13 +126,27 @@ extension RellmDataSource {
 
     /// One conversation's messages (the inbox holds the latest of each).
     func messages(groupId: String) async throws -> [MessageItem] {
-        var request = Rellm_GetMessagesRequest()
-        request.listingType = .personalMessages
-        request.messageGroupID = groupId
-        let response: Rellm_GetMessagesResponse = try await call("GetMessages", request)
         let adapter = await adapter()
-        return response.messages.map(adapter.message).sorted { $0.createdAt < $1.createdAt }
+        var messages: [MessageItem] = []
+        var before: Date?
+        // The server answers the newest 200 at a time: while it says older ones remain (`has_next_page`), ask again from the
+        // oldest so far (`sent_before`). One that predates the field doesn't say, and is not asked again.
+        for _ in 0..<Self.maxMessagePages {
+            var request = Rellm_GetMessagesRequest()
+            request.listingType = .personalMessages
+            request.messageGroupID = groupId
+            if let before { request.sentBefore = .init(date: before) }
+            let response: Rellm_GetMessagesResponse = try await call("GetMessages", request)
+            let page = response.messages.map(adapter.message)
+            messages += page
+            guard response.hasHasNextPage_p, response.hasNextPage_p, let oldest = page.map(\.createdAt).min(), oldest != before else { break }
+            before = oldest
+        }
+        return messages.sorted { $0.createdAt < $1.createdAt }
     }
+
+    /// The most pages of a conversation `messages(groupId:)` reads (2,000 messages).
+    static let maxMessagePages = 10
 
     func searchMessages(_ text: String) async throws -> [MessageThread] {
         var request = Rellm_GetMessagesRequest()

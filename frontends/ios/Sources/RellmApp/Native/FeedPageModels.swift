@@ -424,10 +424,12 @@ final class EventsModel: ObservableObject {
     /// Puts what a server said about `range` into what is loaded for `source`: what was loaded that touches `range` is replaced
     /// by it (an event edited or deleted since it was prefetched doesn't linger), the rest -- the other pages -- stays.
     ///
-    /// A response as long as the server's cap may have been cut short (it returns the first 1000 by start time), so absence
-    /// from it proves nothing -- an overnight event another page's request brought in must not be dropped for it.
-    private func merge(_ events: [FeedEvent], into source: FeedSource, covering range: Range<Date>) {
-        let capped = events.count >= Self.serverListingLimit
+    /// A response that isn't `isComplete` may have been cut short (the server pages by start time, and stops being followed at
+    /// some point; one that predates paging cuts at its limit), so absence from it proves nothing -- an overnight event another
+    /// page's request brought in must not be dropped for it.
+    private func merge(_ result: RellmDataSource.EventsResult, into source: FeedSource, covering range: Range<Date>) {
+        let capped = !result.isComplete
+        let events = result.events
         let returned = Set(events.map(\.id))
         // What the server returned always wins over the cached copy of the same event (an edit since it was prefetched); what it
         // didn't return is dropped only when the answer was complete for `range`.
@@ -438,9 +440,6 @@ final class EventsModel: ObservableObject {
         var seen = Set(kept.map(\.id))
         loaded[source] = kept + events.filter { seen.insert($0.id).inserted }
     }
-
-    /// The most occasions one `GetEvents` listing returns (`LISTING_OCCASION_LIMIT` in the backend).
-    private static let serverListingLimit = 1000
 
     /// The pages before and after the one at `anchor`, each as a range of its own.
     private func neighborRanges(around anchor: Date) -> [Range<Date>] {
@@ -455,13 +454,13 @@ final class EventsModel: ObservableObject {
     }
 
     /// Asks each server for the events in `range`, handing each one's answer over as it arrives.
-    private func fetch(range: Range<Date>, sources: [FeedSource], onResult: (FeedSource, [FeedEvent]?) -> Void) async {
+    private func fetch(range: Range<Date>, sources: [FeedSource], onResult: (FeedSource, RellmDataSource.EventsResult?) -> Void) async {
         let search = activeSearch
         let cutoff = endsAfter
         let session = self.session
         let filter = self.filter
         let bar = self.bar
-        await withTaskGroup(of: (FeedSource, [FeedEvent]?).self) { group in
+        await withTaskGroup(of: (FeedSource, RellmDataSource.EventsResult?).self) { group in
             for source in sources {
                 group.addTask {
                     guard let data = await session.dataSource(host: source.host) else { return (source, nil) }
@@ -472,7 +471,7 @@ final class EventsModel: ObservableObject {
                     request.excludedAuthorUserIds = bar.excludedAuthorIds(for: source)
                     request.searchText = search
                     if let filter, filter.rellmHost == source.host { request.authorUserId = filter.rellmUserId }
-                    return (source, try? await data.events(request))
+                    return (source, try? await data.eventsListing(request))
                 }
             }
             for await (source, result) in group { onResult(source, result) }
@@ -516,10 +515,10 @@ final class EventsModel: ObservableObject {
 
     /// `merging`: the calendar moved a little (its pages were already loaded), so the answer is added to what is there rather than
     /// replacing it -- the neighbor pages keep their events while the new page's come in.
-    private func record(_ source: FeedSource, _ result: [FeedEvent]?, generation gen: Int, merging: Bool = false) {
+    private func record(_ source: FeedSource, _ result: RellmDataSource.EventsResult?, generation gen: Int, merging: Bool = false) {
         guard gen == generation else { return }
         guard let result else { failedHosts.append(source.host); return }
-        if merging, let range = fetching { merge(result, into: source, covering: range) } else { loaded[source] = result }
+        if merging, let range = fetching { merge(result, into: source, covering: range) } else { loaded[source] = result.events }
     }
 
     /// The search field changed: the events follow 311 ms after typing stops (a cleared field acts at once).
@@ -713,10 +712,6 @@ final class UsersModel: ObservableObject {
     }
     private var lastTicket = 0
 
-    /// The most a server sends in one `GetUsers` page. A full page means there may be more even though the server doesn't say so
-    /// (`has_next_page` is not set for the all-users and text-search listings).
-    private static let serverPageSize = 1000
-
     private let session: NativeSession
     private var feeds: [FeedSource: Feed] = [:]
     private var generation = 0
@@ -810,7 +805,7 @@ final class UsersModel: ObservableObject {
                 if let result {
                     let known = Set(feed.users.map(\.id))
                     feed.users += result.users.filter { !known.contains($0.id) }
-                    feed.hasMore = result.hasMore || result.users.count >= Self.serverPageSize
+                    feed.hasMore = result.hasMore
                     feed.page = page + 1
                     feed.failed = false
                 } else {

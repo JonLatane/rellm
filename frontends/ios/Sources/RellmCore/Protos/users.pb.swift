@@ -943,12 +943,22 @@ nonisolated struct Rellm_GetUsersResponse: Sendable {
   /// The users matching the request.
   var users: [Rellm_User] = []
 
-  /// Whether there are more pages of results.
-  var hasNextPage_p: Bool = false
+  /// Whether another page of users follows (`page + 1`). Unset by a server that predates it (then a full page of 1000 is
+  /// the only sign there may be more).
+  var hasNextPage_p: Bool {
+    get {_hasNextPage_p ?? false}
+    set {_hasNextPage_p = newValue}
+  }
+  /// Returns true if `hasNextPage_p` has been explicitly set.
+  var hasHasNextPage_p: Bool {self._hasNextPage_p != nil}
+  /// Clears the value of `hasNextPage_p`. Subsequent reads from it will return its default value.
+  mutating func clearHasNextPage_p() {self._hasNextPage_p = nil}
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
+
+  fileprivate var _hasNextPage_p: Bool? = nil
 }
 
 /// Request for [`VerifyContactMethod`](#grpc-api-VerifyContactMethod).
@@ -1740,25 +1750,29 @@ nonisolated extension Rellm_GetUsersResponse: SwiftProtobuf.Message, SwiftProtob
       // enabled. https://github.com/apple/swift-protobuf/issues/1034
       switch fieldNumber {
       case 1: try { try decoder.decodeRepeatedMessageField(value: &self.users) }()
-      case 2: try { try decoder.decodeSingularBoolField(value: &self.hasNextPage_p) }()
+      case 2: try { try decoder.decodeSingularBoolField(value: &self._hasNextPage_p) }()
       default: break
       }
     }
   }
 
   func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
     if !self.users.isEmpty {
       try visitor.visitRepeatedMessageField(value: self.users, fieldNumber: 1)
     }
-    if self.hasNextPage_p != false {
-      try visitor.visitSingularBoolField(value: self.hasNextPage_p, fieldNumber: 2)
-    }
+    try { if let v = self._hasNextPage_p {
+      try visitor.visitSingularBoolField(value: v, fieldNumber: 2)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
   static func ==(lhs: Rellm_GetUsersResponse, rhs: Rellm_GetUsersResponse) -> Bool {
     if lhs.users != rhs.users {return false}
-    if lhs.hasNextPage_p != rhs.hasNextPage_p {return false}
+    if lhs._hasNextPage_p != rhs._hasNextPage_p {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

@@ -355,9 +355,23 @@ nonisolated struct Rellm_GetPostsResponse: Sendable {
   /// The posts returned by the request.
   var posts: [Rellm_Post] = []
 
+  /// Whether another page of posts follows: requesting the same listing with `page + 1` returns more. Always `false` for a
+  /// single `post_id` and for a post's replies (`reply_depth`), which are not paged. Unset by a server that predates it
+  /// (then a page of exactly 200 posts is the only sign there may be more).
+  var hasNextPage_p: Bool {
+    get {_hasNextPage_p ?? false}
+    set {_hasNextPage_p = newValue}
+  }
+  /// Returns true if `hasNextPage_p` has been explicitly set.
+  var hasHasNextPage_p: Bool {self._hasNextPage_p != nil}
+  /// Clears the value of `hasNextPage_p`. Subsequent reads from it will return its default value.
+  mutating func clearHasNextPage_p() {self._hasNextPage_p = nil}
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
+
+  fileprivate var _hasNextPage_p: Bool? = nil
 }
 
 /// A `Post` is a message that can be posted to the server. Its `visibility`
@@ -734,9 +748,21 @@ nonisolated struct Rellm_GetTagsResponse: Sendable {
 
   var tags: [Rellm_Tag] = []
 
+  /// Whether another page follows (`page + 1`). Unset by a server that predates it (then a full page of 50 is the only sign).
+  var hasNextPage_p: Bool {
+    get {_hasNextPage_p ?? false}
+    set {_hasNextPage_p = newValue}
+  }
+  /// Returns true if `hasNextPage_p` has been explicitly set.
+  var hasHasNextPage_p: Bool {self._hasNextPage_p != nil}
+  /// Clears the value of `hasNextPage_p`. Subsequent reads from it will return its default value.
+  mutating func clearHasNextPage_p() {self._hasNextPage_p = nil}
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
+
+  fileprivate var _hasNextPage_p: Bool? = nil
 }
 
 /// Syncs (cross-posts) a single Post to one SyncDestination.
@@ -996,7 +1022,7 @@ nonisolated extension Rellm_GetPostsRequest: SwiftProtobuf.Message, SwiftProtobu
 
 nonisolated extension Rellm_GetPostsResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".GetPostsResponse"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}posts\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}posts\0\u{3}has_next_page\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1005,20 +1031,29 @@ nonisolated extension Rellm_GetPostsResponse: SwiftProtobuf.Message, SwiftProtob
       // enabled. https://github.com/apple/swift-protobuf/issues/1034
       switch fieldNumber {
       case 1: try { try decoder.decodeRepeatedMessageField(value: &self.posts) }()
+      case 2: try { try decoder.decodeSingularBoolField(value: &self._hasNextPage_p) }()
       default: break
       }
     }
   }
 
   func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
     if !self.posts.isEmpty {
       try visitor.visitRepeatedMessageField(value: self.posts, fieldNumber: 1)
     }
+    try { if let v = self._hasNextPage_p {
+      try visitor.visitSingularBoolField(value: v, fieldNumber: 2)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
   static func ==(lhs: Rellm_GetPostsResponse, rhs: Rellm_GetPostsResponse) -> Bool {
     if lhs.posts != rhs.posts {return false}
+    if lhs._hasNextPage_p != rhs._hasNextPage_p {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -1411,7 +1446,7 @@ nonisolated extension Rellm_GetTagsRequest: SwiftProtobuf.Message, SwiftProtobuf
 
 nonisolated extension Rellm_GetTagsResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".GetTagsResponse"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}tags\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}tags\0\u{3}has_next_page\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1420,20 +1455,29 @@ nonisolated extension Rellm_GetTagsResponse: SwiftProtobuf.Message, SwiftProtobu
       // enabled. https://github.com/apple/swift-protobuf/issues/1034
       switch fieldNumber {
       case 1: try { try decoder.decodeRepeatedMessageField(value: &self.tags) }()
+      case 2: try { try decoder.decodeSingularBoolField(value: &self._hasNextPage_p) }()
       default: break
       }
     }
   }
 
   func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
     if !self.tags.isEmpty {
       try visitor.visitRepeatedMessageField(value: self.tags, fieldNumber: 1)
     }
+    try { if let v = self._hasNextPage_p {
+      try visitor.visitSingularBoolField(value: v, fieldNumber: 2)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
   static func ==(lhs: Rellm_GetTagsResponse, rhs: Rellm_GetTagsResponse) -> Bool {
     if lhs.tags != rhs.tags {return false}
+    if lhs._hasNextPage_p != rhs._hasNextPage_p {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

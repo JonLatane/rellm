@@ -4,8 +4,20 @@ import SwiftProtobuf
 /// Reads posts, events and users from one Rellm server -- as the signed-in account for that server if there is one,
 /// anonymously otherwise (a server's public content needs no account, as in the web app).
 struct RellmDataSource: Sendable {
-    /// How many posts a full page holds (`PAGE_SIZE` in the backend): a shorter page is the last one.
+    /// How many posts a full page holds (`PAGE_SIZE` in the backend). Only a server that predates `has_next_page` makes it matter:
+    /// it can't say whether a page is the last one, so a full page is taken to have a successor.
     static let pageSize = 200
+    /// The same for a page of users (`PAGE_SIZE` in `get_users.rs`) and of occasions (`LISTING_OCCASION_LIMIT` in `get_events.rs`).
+    static let usersPageSize = 1000
+    static let eventsPageSize = 1000
+    /// Pages of events one listing follows at most (10,000 occasions, far more than a calendar shows).
+    static let maxEventPages = 10
+
+    /// Whether another page follows: what the server said (`has_next_page`, present on every server that has it), else -- a
+    /// server that predates the field -- whether the page came back full.
+    static func hasNextPage(reported: Bool?, count: Int, pageSize: Int) -> Bool {
+        reported ?? (count >= pageSize)
+    }
 
     let endpoint: ServerEndpoint
     let rpc: RellmRPC
@@ -81,7 +93,9 @@ struct RellmDataSource: Sendable {
         }
         let response: Rellm_GetPostsResponse = try await call("GetPosts", request)
         let adapter = await adapter()
-        return PostsResult(posts: response.posts.map(adapter.post), hasMore: response.posts.count >= Self.pageSize)
+        let hasMore = Self.hasNextPage(
+            reported: response.hasHasNextPage_p ? response.hasNextPage_p : nil, count: response.posts.count, pageSize: Self.pageSize)
+        return PostsResult(posts: response.posts.map(adapter.post), hasMore: hasMore)
     }
 
     /// One post by ID (a custom tab that shows a post).
@@ -107,7 +121,39 @@ struct RellmDataSource: Sendable {
         var searchText: String?
     }
 
+    /// What an events listing found.
+    struct EventsResult: Sendable {
+        var events: [FeedEvent]
+        /// Whether this is everything the request matched. `false`: the server's paging ran out (`maxEventPages`), or it is a
+        /// server that predates `has_next_page` -- which can't page, and cut its answer at its limit -- so what is *absent* from
+        /// `events` proves nothing.
+        var isComplete: Bool
+    }
+
+    /// Every event of the listing, as one list. The server answers up to 1000 occasions a page: while it says another follows
+    /// (`GetEventsResponse.has_next_page`) the next is asked for.
+    func eventsListing(_ options: EventsRequest) async throws -> EventsResult {
+        let adapter = await adapter()
+        var events: [FeedEvent] = []
+        for page in 0..<Self.maxEventPages {
+            var request = eventsRequest(options)
+            request.page = UInt32(page)
+            let response: Rellm_GetEventsResponse = try await call("GetEvents", request)
+            events += response.events.flatMap(adapter.events)
+            guard response.hasHasNextPage_p else {
+                // An older server ignores `page` (it would answer page 0 again), so it is not paged: a full answer may be cut short.
+                return EventsResult(events: events, isComplete: response.events.count < Self.eventsPageSize)
+            }
+            if !response.hasNextPage_p { return EventsResult(events: events, isComplete: true) }
+        }
+        return EventsResult(events: events, isComplete: false)
+    }
+
     func events(_ options: EventsRequest) async throws -> [FeedEvent] {
+        try await eventsListing(options).events
+    }
+
+    private func eventsRequest(_ options: EventsRequest) -> Rellm_GetEventsRequest {
         var request = Rellm_GetEventsRequest()
         request.listingType = options.listing
         var filter = Rellm_TimeFilter()
@@ -122,9 +168,7 @@ struct RellmDataSource: Sendable {
             request.searchText = text
             if options.listing == .allAccessibleEvents { request.listingType = .eventTextSearch }
         }
-        let response: Rellm_GetEventsResponse = try await call("GetEvents", request)
-        let adapter = await adapter()
-        return response.events.flatMap(adapter.events)
+        return request
     }
 
     // MARK: Users
@@ -146,7 +190,11 @@ struct RellmDataSource: Sendable {
         }
         let response: Rellm_GetUsersResponse = try await call("GetUsers", request)
         let adapter = await adapter()
-        return UsersResult(users: response.users.map(adapter.user), hasMore: response.hasNextPage_p)
+        return UsersResult(users: response.users.map(adapter.user), hasMore: Self.usersHaveNextPage(response))
+    }
+
+    static func usersHaveNextPage(_ response: Rellm_GetUsersResponse) -> Bool {
+        hasNextPage(reported: response.hasHasNextPage_p ? response.hasNextPage_p : nil, count: response.users.count, pageSize: usersPageSize)
     }
 
     /// One user by username (a profile page).

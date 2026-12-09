@@ -147,6 +147,10 @@ message GetMessagesResponse {
   // May be shortened to a server-defined limit, dependent on service version,
   // configuration, load, etc.
   repeated Message messages = 1;
+  // Whether older messages than these remain: request the same listing again with `sent_before` set to the oldest
+  // returned message's `created_at`. Always `false` for a single `message_id`. Unset by a server that predates it (then a
+  // full page of 200 is the only sign).
+  optional bool has_next_page = 2;
 }
 
 

@@ -64,7 +64,10 @@ pub fn get_messages(
     ))?;
 
     let cutoff = sent_before(&request);
-    let result = match (
+    // Every listing fetches `PAGE_SIZE + 1` messages: the extra (oldest) one only says there are older ones, and is
+    // dropped below. A single message is not a listing.
+    let is_listing = request.message_id.is_none();
+    let mut result = match (
         request.to_owned().message_id,
         request.to_owned().message_group_id,
         request.to_owned().from_email,
@@ -101,8 +104,12 @@ pub fn get_messages(
         )?,
     };
 
+    let has_next_page = is_listing && result.len() > PAGE_SIZE as usize;
+    result.truncate(PAGE_SIZE as usize);
+
     Ok(GetMessagesResponse {
         messages: convert_messages(&result, user.id, conn),
+        has_next_page: Some(has_next_page),
     })
 }
 
@@ -189,7 +196,7 @@ fn get_messaging_group_messages(
         .filter(messages::messaging_group_id.eq(group_db_id))
         .select((models::MESSAGE_COLUMNS, models::AUTHOR_COLUMNS.nullable()))
         .order(messages::created_at.desc())
-        .limit(PAGE_SIZE)
+        .limit(PAGE_SIZE + 1)
         .into_boxed();
 
     if let Some(cutoff) = cutoff {
@@ -249,7 +256,7 @@ fn get_by_from_email(
             messaging_groups::all_columns,
         ))
         .order(messages::created_at.desc())
-        .limit(PAGE_SIZE)
+        .limit(PAGE_SIZE + 1)
         .into_boxed();
 
     if !is_system_listing {
@@ -319,7 +326,7 @@ fn get_personal_messages(
             messaging_groups::all_columns,
         ))
         .order(messages::created_at.desc())
-        .limit(PAGE_SIZE)
+        .limit(PAGE_SIZE + 1)
         .into_boxed();
 
     if let Some(cutoff) = cutoff {
@@ -379,7 +386,7 @@ fn get_system_messages(
             messaging_groups::all_columns,
         ))
         .order(messages::created_at.desc())
-        .limit(PAGE_SIZE)
+        .limit(PAGE_SIZE + 1)
         .into_boxed();
 
     if let Some(cutoff) = cutoff {

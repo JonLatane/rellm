@@ -10,6 +10,27 @@ use crate::schema::groups;
 
 const PAGE_SIZE: i64 = 1000;
 
+/// Where `request.page` starts: `PAGE_SIZE` rows per page, matching the `LIMIT` (it used to step by 100 with a 1000-row
+/// limit, so consecutive pages overlapped).
+fn page_offset(page: Option<i32>) -> i64 {
+    i64::from(page.unwrap_or(0).max(0)) * PAGE_SIZE
+}
+
+/// Turns rows fetched with `LIMIT PAGE_SIZE + 1` into a response: the extra row only says there is a next page.
+fn page_response(
+    mut rows: Vec<models::Group>,
+    user: &Option<&models::User>,
+    conn: &mut PgPooledConnection,
+) -> GetGroupsResponse {
+    let has_next_page = rows.len() > PAGE_SIZE as usize;
+    rows.truncate(PAGE_SIZE as usize);
+    let groups = rows.iter().map(|group| group.to_proto(conn, user)).collect();
+    GetGroupsResponse {
+        groups,
+        has_next_page: Some(has_next_page),
+    }
+}
+
 pub fn get_groups(
     request: GetGroupsRequest,
     user: &Option<&models::User>,
@@ -53,21 +74,16 @@ fn get_all_groups(
     .map(|v| v.as_str_name())
     .collect::<Vec<&str>>();
 
+    let offset = page_offset(request.page);
     let groups = groups::table
         .select(groups::all_columns)
         .filter(groups::visibility.eq_any(visibilities))
         .order(groups::created_at.desc())
-        .limit(PAGE_SIZE)
-        .offset((request.page.unwrap_or(0) * 100).into())
+        .limit(PAGE_SIZE + 1)
+        .offset(offset)
         .load::<models::Group>(conn)
-        .unwrap()
-        .iter()
-        .map(|group| group.to_proto(conn, user))
-        .collect();
-    GetGroupsResponse {
-        groups,
-        has_next_page: false,
-    }
+        .unwrap();
+    page_response(groups, user, conn)
 }
 fn get_by_name(
     request: GetGroupsRequest,
@@ -81,22 +97,17 @@ fn get_by_name(
     .iter()
     .map(|v| v.as_str_name())
     .collect::<Vec<&str>>();
+    let offset = page_offset(request.page);
     let groups = groups::table
         .select(groups::all_columns)
         .filter(groups::visibility.eq_any(visibilities))
         .filter(groups::name.ilike(format!("%{}%", request.group_name.unwrap())))
         .order(groups::created_at.desc())
-        .limit(PAGE_SIZE)
-        .offset((request.page.unwrap_or(0) * 100).into())
+        .limit(PAGE_SIZE + 1)
+        .offset(offset)
         .load::<models::Group>(conn)
-        .unwrap()
-        .iter()
-        .map(|group| group.to_proto(conn, user))
-        .collect();
-    GetGroupsResponse {
-        groups,
-        has_next_page: false,
-    }
+        .unwrap();
+    page_response(groups, user, conn)
 }
 fn get_by_shortname(
     request: GetGroupsRequest,
@@ -110,22 +121,17 @@ fn get_by_shortname(
     .iter()
     .map(|v| v.as_str_name())
     .collect::<Vec<&str>>();
+    let offset = page_offset(request.page);
     let groups = groups::table
         .select(groups::all_columns)
         .filter(groups::visibility.eq_any(visibilities))
         .filter(groups::shortname.ilike(request.group_shortname.unwrap().to_string()))
         .order(groups::created_at.desc())
-        .limit(PAGE_SIZE)
-        .offset((request.page.unwrap_or(0) * 100).into())
+        .limit(PAGE_SIZE + 1)
+        .offset(offset)
         .load::<models::Group>(conn)
-        .unwrap()
-        .iter()
-        .map(|group| group.to_proto(conn, user))
-        .collect();
-    GetGroupsResponse {
-        groups,
-        has_next_page: false,
-    }
+        .unwrap();
+    page_response(groups, user, conn)
 }
 
 fn get_by_id(
@@ -140,6 +146,7 @@ fn get_by_id(
     .iter()
     .map(|v| v.as_str_name())
     .collect::<Vec<&str>>();
+    let offset = page_offset(request.page);
     let groups = groups::table
         .select(groups::all_columns)
         .filter(groups::visibility.eq_any(visibilities))
@@ -151,15 +158,9 @@ fn get_by_id(
                 .unwrap()),
         )
         .order(groups::created_at.desc())
-        .limit(PAGE_SIZE)
-        .offset((request.page.unwrap_or(0) * 100).into())
+        .limit(PAGE_SIZE + 1)
+        .offset(offset)
         .load::<models::Group>(conn)
-        .unwrap()
-        .iter()
-        .map(|group| group.to_proto(conn, user))
-        .collect();
-    GetGroupsResponse {
-        groups,
-        has_next_page: false,
-    }
+        .unwrap();
+    page_response(groups, user, conn)
 }

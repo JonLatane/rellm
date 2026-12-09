@@ -398,8 +398,9 @@ enum UserListingType {
 message GetUsersResponse {
   // The users matching the request.
   repeated User users = 1;
-  // Whether there are more pages of results.
-  bool has_next_page = 2;
+  // Whether another page of users follows (`page + 1`). Unset by a server that predates it (then a full page of 1000 is
+  // the only sign there may be more).
+  optional bool has_next_page = 2;
 }
 
 // Request for [`VerifyContactMethod`](#grpc-api-VerifyContactMethod).

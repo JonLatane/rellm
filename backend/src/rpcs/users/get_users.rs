@@ -324,7 +324,7 @@ fn get_all_users(
             )
         })
         .collect();
-    GetUsersResponse { users, has_next_page }
+    GetUsersResponse { users, has_next_page: Some(has_next_page) }
 }
 
 fn get_follow_requests(
@@ -357,8 +357,9 @@ fn get_follow_requests(
             target_follows_target_user_moderation.eq(Moderation::Pending.to_string_moderation()),
         ))
         .order(users::created_at.desc())
-        .limit(PAGE_SIZE)
-        .offset((request.page.unwrap_or(0) * 100).into())
+        // One more than a page: the extra row only says there is a next page.
+        .limit(PAGE_SIZE + 1)
+        .offset(i64::from(request.page.unwrap_or(0).max(0)) * PAGE_SIZE)
         .into_boxed();
 
     if let Some(search_text) = search_text {
@@ -371,14 +372,17 @@ fn get_follow_requests(
         query = query.filter(users::search_text.matches(search_query));
     }
 
-    let users = query
+    let mut rows = query
         .load::<(
             models::User,
             Option<models::Follow>,
             models::Follow,
             Option<models::MediaReference>,
         )>(conn)
-        .unwrap()
+        .unwrap();
+    let has_next_page = rows.len() as i64 > PAGE_SIZE;
+    rows.truncate(PAGE_SIZE as usize);
+    let users = rows
         .iter()
         .map(|(row_user, follow, target_follow, media_reference)| {
             let lookup = media_reference.to_media_lookup();
@@ -393,7 +397,7 @@ fn get_follow_requests(
         .collect();
     GetUsersResponse {
         users,
-        has_next_page: false,
+        has_next_page: Some(has_next_page),
     }
 }
 
@@ -615,7 +619,7 @@ fn get_by_username(
         .collect();
     GetUsersResponse {
         users,
-        has_next_page: false,
+        has_next_page: Some(false),
     }
 }
 
@@ -689,7 +693,7 @@ fn get_by_user_id(
         .collect();
     Ok(GetUsersResponse {
         users,
-        has_next_page: false,
+        has_next_page: Some(false),
     })
 }
 
@@ -753,8 +757,9 @@ fn get_following(
                 .or(users::id.nullable().eq(user.map(|u| u.id))),
         )
         .order(users::created_at.desc())
-        .limit(PAGE_SIZE)
-        .offset((request.page.unwrap_or(0) * 100).into())
+        // One more than a page: the extra row only says there is a next page.
+        .limit(PAGE_SIZE + 1)
+        .offset(i64::from(request.page.unwrap_or(0).max(0)) * PAGE_SIZE)
         .into_boxed();
 
     if let Some(search_text) = search_text {
@@ -767,14 +772,17 @@ fn get_following(
         query = query.filter(users::search_text.matches(search_query));
     }
 
-    let users = query
+    let mut rows = query
         .load::<(
             models::User,
             Option<models::Follow>,
             Option<models::Follow>,
             Option<models::MediaReference>,
         )>(conn)
-        .unwrap()
+        .unwrap();
+    let has_next_page = rows.len() as i64 > PAGE_SIZE;
+    rows.truncate(PAGE_SIZE as usize);
+    let users = rows
         .iter()
         .map(|(row_user, follow, target_follow, media_reference)| {
             let lookup = media_reference.to_media_lookup();
@@ -789,7 +797,7 @@ fn get_following(
         .collect();
     Ok(GetUsersResponse {
         users,
-        has_next_page: false,
+        has_next_page: Some(has_next_page),
     })
 }
 
@@ -853,8 +861,9 @@ fn get_followers(
                 .or(users::id.nullable().eq(user.map(|u| u.id))),
         )
         .order(users::created_at.desc())
-        .limit(PAGE_SIZE)
-        .offset((request.page.unwrap_or(0) * 100).into())
+        // One more than a page: the extra row only says there is a next page.
+        .limit(PAGE_SIZE + 1)
+        .offset(i64::from(request.page.unwrap_or(0).max(0)) * PAGE_SIZE)
         .into_boxed();
 
     if let Some(search_text) = search_text {
@@ -867,14 +876,17 @@ fn get_followers(
         query = query.filter(users::search_text.matches(search_query));
     }
 
-    let users = query
+    let mut rows = query
         .load::<(
             models::User,
             Option<models::Follow>,
             Option<models::Follow>,
             Option<models::MediaReference>,
         )>(conn)
-        .unwrap()
+        .unwrap();
+    let has_next_page = rows.len() as i64 > PAGE_SIZE;
+    rows.truncate(PAGE_SIZE as usize);
+    let users = rows
         .iter()
         .map(|(row_user, follow, target_follow, media_reference)| {
             let lookup = media_reference.to_media_lookup();
@@ -889,7 +901,7 @@ fn get_followers(
         .collect();
     Ok(GetUsersResponse {
         users,
-        has_next_page: false,
+        has_next_page: Some(has_next_page),
     })
 }
 
@@ -966,8 +978,9 @@ fn get_friends(
                 .or(users::id.nullable().eq(user.map(|u| u.id))),
         )
         .order(users::created_at.desc())
-        .limit(PAGE_SIZE)
-        .offset((request.page.unwrap_or(0) * 100).into())
+        // One more than a page: the extra row only says there is a next page.
+        .limit(PAGE_SIZE + 1)
+        .offset(i64::from(request.page.unwrap_or(0).max(0)) * PAGE_SIZE)
         .into_boxed();
 
     if let Some(search_text) = search_text {
@@ -980,14 +993,17 @@ fn get_friends(
         query = query.filter(users::search_text.matches(search_query));
     }
 
-    let users = query
+    let mut rows = query
         .load::<(
             models::User,
             Option<models::Follow>,
             Option<models::Follow>,
             Option<models::MediaReference>,
         )>(conn)
-        .unwrap()
+        .unwrap();
+    let has_next_page = rows.len() as i64 > PAGE_SIZE;
+    rows.truncate(PAGE_SIZE as usize);
+    let users = rows
         .iter()
         .map(|(row_user, follow, target_follow, media_reference)| {
             let lookup = media_reference.to_media_lookup();
@@ -1002,6 +1018,6 @@ fn get_friends(
         .collect();
     Ok(GetUsersResponse {
         users,
-        has_next_page: false,
+        has_next_page: Some(has_next_page),
     })
 }

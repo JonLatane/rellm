@@ -8,6 +8,7 @@ module Components.Pages.PostsPage exposing
     , filterFeedPosts
     , fromShared
     , init
+    , nextPageCursor
     , searchTextChanged
     , showSyncDestinationsChanged
     , subscriptions
@@ -502,7 +503,8 @@ type FeedResult
 
 
 {-| How many posts a real server answers one `GetPosts` page with (`PAGE_SIZE` in
-`backend/src/rpcs/posts/get_posts.rs`): a shorter page is the last one.
+`backend/src/rpcs/posts/get_posts.rs`). Only a server that predates `GetPostsResponse.has_next_page` makes this
+matter: it can't say whether a page is the last one, so a page this long is taken to have a successor.
 -}
 rellmPageSize : Int
 rellmPageSize =
@@ -510,23 +512,37 @@ rellmPageSize =
 
 
 {-| `page` is the page this response answers (see `Posts.fetchPosts`); the cursor for the next one is the
-following page number, unless this page came back short (the end).
+following page number, unless the server says there is none (`has_next_page`) -- or, for a server that doesn't say,
+this page came back short (the end).
 -}
 fromServerResult : Int -> Result Grpc.Error ( Maybe AccountsPanel.Msg, Proto.Rellm.GetPostsResponse ) -> FeedResult
 fromServerResult page result =
     case result of
         Ok ( maybeAccountsPanelMsg, response ) ->
-            FeedLoaded response.posts
-                (if List.length response.posts >= rellmPageSize then
-                    Just (String.fromInt (page + 1))
-
-                 else
-                    Nothing
-                )
-                maybeAccountsPanelMsg
+            FeedLoaded response.posts (nextPageCursor page response) maybeAccountsPanelMsg
 
         Err _ ->
             FeedFailed Nothing
+
+
+{-| The cursor of the page after `page` (see `fromServerResult`): the next page number as a string, or `Nothing` when this
+was the last page. Believes the server's `has_next_page`; only a server that doesn't send it makes a full page the sign of
+a next one.
+-}
+nextPageCursor : Int -> Proto.Rellm.GetPostsResponse -> Maybe String
+nextPageCursor page response =
+    if
+        case response.hasNextPage of
+            Just known ->
+                known
+
+            Nothing ->
+                List.length response.posts >= rellmPageSize
+    then
+        Just (String.fromInt (page + 1))
+
+    else
+        Nothing
 
 
 fromFederatedResult : Result Http.Error ( List Post, Maybe String ) -> FeedResult

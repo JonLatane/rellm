@@ -976,6 +976,17 @@ nonisolated struct Rellm_ServerConfiguration: @unchecked Sendable {
   /// Clears the value of `mailgunConfig`. Subsequent reads from it will return its default value.
   mutating func clearMailgunConfig() {_uniqueStorage()._mailgunConfig = nil}
 
+  /// App Store Connect API credentials, used to set a Market product's App Store price from this server
+  /// (`SyncApplePrice`). See [`AppStoreConnectConfig`](#rellm-AppStoreConnectConfig). Only serialized for admin users.
+  var appStoreConnectConfig: Rellm_AppStoreConnectConfig {
+    get {_storage._appStoreConnectConfig ?? Rellm_AppStoreConnectConfig()}
+    set {_uniqueStorage()._appStoreConnectConfig = newValue}
+  }
+  /// Returns true if `appStoreConnectConfig` has been explicitly set.
+  var hasAppStoreConnectConfig: Bool {_storage._appStoreConnectConfig != nil}
+  /// Clears the value of `appStoreConnectConfig`. Subsequent reads from it will return its default value.
+  mutating func clearAppStoreConnectConfig() {_uniqueStorage()._appStoreConnectConfig = nil}
+
   /// Set *only* on the virtual configuration a server returns to requests addressed to a user's
   /// Rellm Subdomain (`jon.bullcity.social` for `bullcity.social/jon` -- see [`SubdomainSettings`](#rellm-SubdomainSettings)).
   /// Never stored on a real `ServerConfiguration` and ignored by [`ConfigureServer`](#grpc-api-ConfigureServer): it is
@@ -2698,6 +2709,34 @@ nonisolated struct Rellm_AppleConfig: Sendable {
   init() {}
 }
 
+/// Credentials for the App Store Connect API (https://developer.apple.com/documentation/appstoreconnectapi), which lets
+/// this server set a product's App Store price itself (`SyncApplePrice`) instead of the admin entering it by hand in App
+/// Store Connect. Create a *Team Key* under App Store Connect > Users and Access > Integrations > App Store Connect API
+/// (role: App Manager or Admin), then copy its Issuer ID, its Key ID and the downloaded `.p8` private key. Nothing here is
+/// ever used except to call that API, and all three are needed.
+nonisolated struct Rellm_AppStoreConnectConfig: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The team's Issuer ID (a UUID shown above the keys list).
+  var connectIssuerID: String = String()
+
+  /// The key's ID (10 characters, e.g. `2X9R4HXF34`).
+  var connectKeyID: String = String()
+
+  /// The contents of the `.p8` file (a PKCS#8 PEM, `-----BEGIN PRIVATE KEY-----`...). Never serialized once written
+  /// (write-only; a blank value on `ConfigureServer` means "leave what's stored alone").
+  var connectPrivateKey: String = String()
+
+  /// Output only: a private key is stored (ignored by `ConfigureServer`), so a client can show "saved" without the key.
+  var connectPrivateKeySet: Bool = false
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
 /// Postmark (https://postmarkapp.com) Config -- transactional email, sent via Postmark's Email API
 /// (`POST /email`). Setup: create a *Server*, verify a Sender Signature or (better, for DKIM/SPF
 /// alignment) a whole sending Domain, and copy the Server API Token. Optionally also provide the
@@ -2890,7 +2929,7 @@ nonisolated extension Rellm_EmailVerificationAPI: SwiftProtobuf._ProtoNameProvid
 
 nonisolated extension Rellm_ServerConfiguration: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".ServerConfiguration"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}server_info\0\u{3}federation_info\0\u{4}\u{8}anonymous_user_permissions\0\u{3}default_user_permissions\0\u{3}basic_user_permissions\0\u{4}\u{7}custom_tabs\0\u{3}people_settings\0\u{3}group_settings\0\u{3}post_settings\0\u{3}event_settings\0\u{3}media_settings\0\u{3}market_settings\0\u{4}\u{3}search_settings\0\u{4}>external_cdn_config\0\u{3}cluster_resources\0\u{4}\u{9}private_user_strategy\0\u{3}authentication_features\0\u{4}\u{9}web_push_config\0\u{4}\u{9}supported_contact_protocols\0\u{3}preferred_verification_apis\0\u{3}available_verification_apis\0\u{3}twilio_config\0\u{3}bird_config\0\u{3}stripe_config\0\u{3}telnyx_config\0\u{3}stalwart_config\0\u{3}custom_css_configuration\0\u{3}preferred_email_apis\0\u{3}available_email_apis\0\u{3}subdomain_settings\0\u{3}postmark_config\0\u{3}sendgrid_config\0\u{3}mailgun_config\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}server_info\0\u{3}federation_info\0\u{4}\u{8}anonymous_user_permissions\0\u{3}default_user_permissions\0\u{3}basic_user_permissions\0\u{4}\u{7}custom_tabs\0\u{3}people_settings\0\u{3}group_settings\0\u{3}post_settings\0\u{3}event_settings\0\u{3}media_settings\0\u{3}market_settings\0\u{4}\u{3}search_settings\0\u{4}>external_cdn_config\0\u{3}cluster_resources\0\u{4}\u{9}private_user_strategy\0\u{3}authentication_features\0\u{4}\u{9}web_push_config\0\u{4}\u{9}supported_contact_protocols\0\u{3}preferred_verification_apis\0\u{3}available_verification_apis\0\u{3}twilio_config\0\u{3}bird_config\0\u{3}stripe_config\0\u{3}telnyx_config\0\u{3}stalwart_config\0\u{3}custom_css_configuration\0\u{3}preferred_email_apis\0\u{3}available_email_apis\0\u{3}subdomain_settings\0\u{3}postmark_config\0\u{3}sendgrid_config\0\u{3}mailgun_config\0\u{3}app_store_connect_config\0")
 
   fileprivate class _StorageClass {
     var _serverInfo: Rellm_ServerInfo? = nil
@@ -2925,6 +2964,7 @@ nonisolated extension Rellm_ServerConfiguration: SwiftProtobuf.Message, SwiftPro
     var _postmarkConfig: Rellm_PostmarkConfig? = nil
     var _sendgridConfig: Rellm_SendgridConfig? = nil
     var _mailgunConfig: Rellm_MailgunConfig? = nil
+    var _appStoreConnectConfig: Rellm_AppStoreConnectConfig? = nil
     var _subdomainSettings: Rellm_SubdomainSettings? = nil
 
       // This property is used as the initial default value for new instances of the type.
@@ -2968,6 +3008,7 @@ nonisolated extension Rellm_ServerConfiguration: SwiftProtobuf.Message, SwiftPro
       _postmarkConfig = source._postmarkConfig
       _sendgridConfig = source._sendgridConfig
       _mailgunConfig = source._mailgunConfig
+      _appStoreConnectConfig = source._appStoreConnectConfig
       _subdomainSettings = source._subdomainSettings
     }
   }
@@ -3020,6 +3061,7 @@ nonisolated extension Rellm_ServerConfiguration: SwiftProtobuf.Message, SwiftPro
         case 131: try { try decoder.decodeSingularMessageField(value: &_storage._postmarkConfig) }()
         case 132: try { try decoder.decodeSingularMessageField(value: &_storage._sendgridConfig) }()
         case 133: try { try decoder.decodeSingularMessageField(value: &_storage._mailgunConfig) }()
+        case 134: try { try decoder.decodeSingularMessageField(value: &_storage._appStoreConnectConfig) }()
         default: break
         }
       }
@@ -3131,6 +3173,9 @@ nonisolated extension Rellm_ServerConfiguration: SwiftProtobuf.Message, SwiftPro
       try { if let v = _storage._mailgunConfig {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 133)
       } }()
+      try { if let v = _storage._appStoreConnectConfig {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 134)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -3172,6 +3217,7 @@ nonisolated extension Rellm_ServerConfiguration: SwiftProtobuf.Message, SwiftPro
         if _storage._postmarkConfig != rhs_storage._postmarkConfig {return false}
         if _storage._sendgridConfig != rhs_storage._sendgridConfig {return false}
         if _storage._mailgunConfig != rhs_storage._mailgunConfig {return false}
+        if _storage._appStoreConnectConfig != rhs_storage._appStoreConnectConfig {return false}
         if _storage._subdomainSettings != rhs_storage._subdomainSettings {return false}
         return true
       }
@@ -4891,6 +4937,51 @@ nonisolated extension Rellm_AppleConfig: SwiftProtobuf.Message, SwiftProtobuf._M
     if lhs.appleEnabled != rhs.appleEnabled {return false}
     if lhs.appleBundleID != rhs.appleBundleID {return false}
     if lhs.appleAllowSandbox != rhs.appleAllowSandbox {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_AppStoreConnectConfig: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".AppStoreConnectConfig"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}connect_issuer_id\0\u{3}connect_key_id\0\u{3}connect_private_key\0\u{3}connect_private_key_set\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.connectIssuerID) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.connectKeyID) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.connectPrivateKey) }()
+      case 4: try { try decoder.decodeSingularBoolField(value: &self.connectPrivateKeySet) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.connectIssuerID.isEmpty {
+      try visitor.visitSingularStringField(value: self.connectIssuerID, fieldNumber: 1)
+    }
+    if !self.connectKeyID.isEmpty {
+      try visitor.visitSingularStringField(value: self.connectKeyID, fieldNumber: 2)
+    }
+    if !self.connectPrivateKey.isEmpty {
+      try visitor.visitSingularStringField(value: self.connectPrivateKey, fieldNumber: 3)
+    }
+    if self.connectPrivateKeySet != false {
+      try visitor.visitSingularBoolField(value: self.connectPrivateKeySet, fieldNumber: 4)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_AppStoreConnectConfig, rhs: Rellm_AppStoreConnectConfig) -> Bool {
+    if lhs.connectIssuerID != rhs.connectIssuerID {return false}
+    if lhs.connectKeyID != rhs.connectKeyID {return false}
+    if lhs.connectPrivateKey != rhs.connectPrivateKey {return false}
+    if lhs.connectPrivateKeySet != rhs.connectPrivateKeySet {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

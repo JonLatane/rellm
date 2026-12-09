@@ -426,9 +426,23 @@ nonisolated struct Rellm_GetMessagesResponse: Sendable {
   /// configuration, load, etc.
   var messages: [Rellm_Message] = []
 
+  /// Whether older messages than these remain: request the same listing again with `sent_before` set to the oldest
+  /// returned message's `created_at`. Always `false` for a single `message_id`. Unset by a server that predates it (then a
+  /// full page of 200 is the only sign).
+  var hasNextPage_p: Bool {
+    get {_hasNextPage_p ?? false}
+    set {_hasNextPage_p = newValue}
+  }
+  /// Returns true if `hasNextPage_p` has been explicitly set.
+  var hasHasNextPage_p: Bool {self._hasNextPage_p != nil}
+  /// Clears the value of `hasNextPage_p`. Subsequent reads from it will return its default value.
+  mutating func clearHasNextPage_p() {self._hasNextPage_p = nil}
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
+
+  fileprivate var _hasNextPage_p: Bool? = nil
 }
 
 /// A browser's Web Push subscription (see https://developer.mozilla.org/en-US/docs/Web/API/Push_API),
@@ -943,7 +957,7 @@ nonisolated extension Rellm_GetMessagesRequest: SwiftProtobuf.Message, SwiftProt
 
 nonisolated extension Rellm_GetMessagesResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".GetMessagesResponse"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}messages\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}messages\0\u{3}has_next_page\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -952,20 +966,29 @@ nonisolated extension Rellm_GetMessagesResponse: SwiftProtobuf.Message, SwiftPro
       // enabled. https://github.com/apple/swift-protobuf/issues/1034
       switch fieldNumber {
       case 1: try { try decoder.decodeRepeatedMessageField(value: &self.messages) }()
+      case 2: try { try decoder.decodeSingularBoolField(value: &self._hasNextPage_p) }()
       default: break
       }
     }
   }
 
   func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
     if !self.messages.isEmpty {
       try visitor.visitRepeatedMessageField(value: self.messages, fieldNumber: 1)
     }
+    try { if let v = self._hasNextPage_p {
+      try visitor.visitSingularBoolField(value: v, fieldNumber: 2)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
   static func ==(lhs: Rellm_GetMessagesResponse, rhs: Rellm_GetMessagesResponse) -> Bool {
     if lhs.messages != rhs.messages {return false}
+    if lhs._hasNextPage_p != rhs._hasNextPage_p {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

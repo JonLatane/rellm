@@ -54,6 +54,7 @@ mod media_viewer_resolution_tests;
 mod get_posts_tests;
 mod embeddings_tests;
 mod get_users_tests;
+mod has_next_page_tests;
 mod tag_tests;
 mod apple_purchase_tests;
 mod app_store_connect_tests;
