@@ -50,7 +50,7 @@ struct NativeTopBar: View {
     var body: some View {
         HStack(spacing: 2) {
             if sidebar.isAvailable && !sidebar.isExpanded {
-                barButton("sidebar.left", label: "Show Sidebar") { withAnimation(.smooth) { sidebar.isExpanded = true } }
+                barButton("sidebar.left", label: "Show Sidebar") { withAnimation(Motion.smooth) { sidebar.isExpanded = true } }
                     .keyboardShortcut("s", modifiers: [.command, .control])
             }
             if let item {
@@ -69,11 +69,12 @@ struct NativeTopBar: View {
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
             if sidebar.isAvailable && !sidebar.isExpanded {
-                Button { withAnimation(.smooth) { session.accountsOpen.toggle() } } label: {
+                Button { withAnimation(Motion.smooth) { session.accountsOpen.toggle() } } label: {
                     AccountsMenuIcon(signedIn: session.isLoggedIn, symbolSize: 19, avatarSize: 22, singleSize: 30, maxShown: 3)
                         .foregroundStyle(theme.onBar)
                         .frame(minWidth: TopBarMetrics.buttonSize, minHeight: TopBarMetrics.buttonSize)
-                        .contentShape(Circle())
+                        // Wider than a circle: the avatars (and the "+N") run side by side.
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(session.isLoggedIn ? "Accounts" : "Login")
@@ -99,7 +100,7 @@ struct NativeTopBar: View {
     }
 
     private func toggle(_ kind: TopPanelKind) {
-        withAnimation(.smooth) { session.panel = session.panel == kind ? nil : kind }
+        withAnimation(Motion.smooth) { session.panel = session.panel == kind ? nil : kind }
     }
 
     private func barButton(_ systemName: String, label: String, action: @escaping () -> Void) -> some View {

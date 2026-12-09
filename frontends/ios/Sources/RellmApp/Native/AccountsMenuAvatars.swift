@@ -53,8 +53,11 @@ struct AccountsMenuIcon: View {
                     row(entries)
                 }
             }
-            .animation(.smooth, value: entries.map(\.id))
-            .animation(.smooth, value: entries.isEmpty)
+            .animation(Motion.smooth, value: entries.map(\.id))
+            .animation(Motion.smooth, value: entries.isEmpty)
+            // The button wears other servers' colors even while the Accounts panel is closed, so it asks for them itself
+            // (the store keeps what it has and doesn't re-ask within 15 minutes).
+            .task(id: remoteHosts) { await brandings.refresh(remoteHosts) }
         }
 
         private func row(_ entries: [MenuAvatar]) -> some View {
@@ -80,6 +83,20 @@ struct AccountsMenuIcon: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Accounts")
             .accessibilityValue(entries.map(\.name).joined(separator: ", "))
+        }
+
+        /// The servers (other than the app's own) of the accounts shown.
+        private var remoteHosts: [String] {
+            let book = session.book
+            var hosts: [String] = []
+            for row in book.menuAccounts {
+                if case .rellm(let id) = row, let host = book.rellm.first(where: { $0.id == id })?.host,
+                    host != session.mainHost, !hosts.contains(host)
+                {
+                    hosts.append(host)
+                }
+            }
+            return hosts
         }
 
         private var avatars: [MenuAvatar] {

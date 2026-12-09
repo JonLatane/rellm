@@ -91,13 +91,12 @@ struct AvatarView: View {
     }
 
     /// The web app's placeholder (`.placeholder` avatars): a translucent gray disc with the name's first letter in bold, in the
-    /// page's text color -- the same for every user and account, whatever the server's colors.
+    /// surrounding foreground (the page's text color, or the bar's contrasting one on a server-colored bar) -- the same for every user and account, whatever the server's colors.
     private var placeholder: some View {
         ZStack {
             Color(white: 0.5).opacity(0.35)
             Text(AvatarInitial.letter(for: name))
                 .font(.system(size: size * 0.5, weight: .bold))
-                .foregroundStyle(Color.primary)
                 .minimumScaleFactor(0.5)
         }
     }

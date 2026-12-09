@@ -1,4 +1,9 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
 
 // What the web app's FLIP animations (`UI.Flip`, `UI.FlipTracker`) do -- measure where things were, let the data change,
 // then slide each thing from where it was to where it is, fading new ones in and old ones out -- SwiftUI does by itself for
@@ -7,6 +12,22 @@ import SwiftUI
 // does, for the account book; `.animatedReorder` below does it for a list whose order is derived from state that changes
 // some other way), (2) rows keyed by what they are (`id: \.key`), never by their position, and (3) a transition for rows
 // that come and go (`.reorderItem`).
+
+/// The app's motion, which the system's Reduce Motion setting turns off: `Motion.smooth` is `nil` (no animation) then, so
+/// `withAnimation(Motion.smooth) { ... }` and `.animation(Motion.smooth, value:)` just change things in place.
+enum Motion {
+    static var reduced: Bool {
+        #if canImport(UIKit)
+        return UIAccessibility.isReduceMotionEnabled
+        #elseif canImport(AppKit)
+        return NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        #else
+        return false
+        #endif
+    }
+    static var smooth: Animation? { reduced ? nil : .smooth }
+    static func smooth(duration: Double) -> Animation? { reduced ? nil : .smooth(duration: duration) }
+}
 
 extension AnyTransition {
     /// A row (a chip, an account, an avatar) that appears or disappears: it grows and fades in, shrinks and fades out, while
@@ -57,6 +78,14 @@ struct SlidingPager<Page: Hashable, Content: View>: View {
         self.content = content
     }
 
+    private static func resignTextFocus() {
+        #if canImport(UIKit)
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        #elseif canImport(AppKit)
+        NSApp.keyWindow?.makeFirstResponder(nil)
+        #endif
+    }
+
     /// The gap between neighboring pages while they slide.
     private static var gap: CGFloat { 24 }
 
@@ -86,6 +115,8 @@ struct SlidingPager<Page: Hashable, Content: View>: View {
                         .offset(x: CGFloat(index - selected) * (width + Self.gap))
                         .opacity(index == selected ? 1 : 0)
                         .allowsHitTesting(index == selected)
+                        // Disabled, so the hidden pages' fields can't be reached by a hardware keyboard's Tab or Return.
+                        .disabled(index != selected)
                         .accessibilityHidden(index != selected)
                 }
             }
@@ -93,6 +124,8 @@ struct SlidingPager<Page: Hashable, Content: View>: View {
             .clipped()
         }
         .onPreferenceChange(PageHeights.self) { heights = $0 }
+        // The page that slid away must not keep the keyboard: whatever was being typed in it stops receiving keystrokes.
+        .onChange(of: selection) { _, _ in Self.resignTextFocus() }
         .animation(reduceMotion ? nil : Animation.smooth(duration: 0.35), value: selection)
         .animation(reduceMotion ? nil : Animation.smooth(duration: 0.3), value: shownHeight)
     }

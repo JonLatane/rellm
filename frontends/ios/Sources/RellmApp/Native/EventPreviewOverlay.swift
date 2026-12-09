@@ -56,7 +56,7 @@ struct EventPreviewOverlay: View {
                     .scrollPosition(id: $viewed, anchor: .center)
                     .contentMargins(.horizontal, max(0, (proxy.size.width - cardWidth) / 2), for: .scrollContent)
                     .frame(height: cardHeight)
-                    .animation(.smooth, value: viewed)
+                    .animation(Motion.smooth, value: viewed)
                 }
                 .padding(.vertical, 12)
                 .frame(maxWidth: .infinity)
@@ -98,6 +98,6 @@ struct EventPreviewOverlay: View {
     private func seek(_ target: Int) {
         guard !events.isEmpty else { return }
         let id = events[min(max(0, target), events.count - 1)].id
-        withAnimation(.smooth) { viewed = id }
+        withAnimation(Motion.smooth) { viewed = id }
     }
 }

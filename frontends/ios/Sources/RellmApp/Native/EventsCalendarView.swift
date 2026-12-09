@@ -37,7 +37,7 @@ struct EventsCalendarView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
-            .animation(.smooth(duration: 0.3), value: model.span)
+            .animation(Motion.smooth(duration: 0.3), value: model.span)
         }
 
         // MARK: Toolbar
@@ -110,7 +110,7 @@ struct EventsCalendarView: View {
         private func open(_ event: FeedEvent) {
             let window = model.calendar.previewWindow(of: model.events, around: event.id)
             guard !window.isEmpty else { return }
-            withAnimation(.smooth) {
+            withAnimation(Motion.smooth) {
                 session.eventPreview = EventPreview(events: window, selectedId: event.id, calendar: model.calendar)
             }
         }

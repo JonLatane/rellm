@@ -235,7 +235,7 @@ final class NativeSession: ObservableObject {
         let accountsChanged = latest.feedContext != book.feedContext
         // Inside an animation, so what shows the book -- the Accounts panel's chips and rows (reordered with the arrows or by
         // dragging, added, removed, switched on and off) and the avatars on the Accounts button -- slides and fades instead of jumping.
-        if latest != book { withAnimation(.smooth) { book = latest } }
+        if latest != book { withAnimation(Motion.smooth) { book = latest } }
         let problem = await accounts.storageProblem
         if problem != storageProblem { storageProblem = problem }
         // Signing in/out or disabling an account changes whose private media can be shown.

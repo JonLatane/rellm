@@ -94,9 +94,9 @@ private struct AccountsPanelContent: View {
                 .padding(.bottom, 16)
                 // Whatever appears or goes (the storage warning, the account list, a message) eases in and out, and the card
                 // grows or shrinks with it.
-                .animation(.smooth, value: session.storageProblem)
-                .animation(.smooth, value: session.book.isEmpty)
-                .animation(.smooth, value: model.message)
+                .animation(Motion.smooth, value: session.storageProblem)
+                .animation(Motion.smooth, value: session.book.isEmpty)
+                .animation(Motion.smooth, value: model.message)
             }
             .scrollBounceBehavior(.basedOnSize)
         }
@@ -109,7 +109,7 @@ private struct AccountsPanelContent: View {
                 ProgressView().padding().background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12)).transition(.opacity)
             }
         }
-        .animation(.smooth, value: model.isBusy)
+        .animation(Motion.smooth, value: model.isBusy)
         .offset(y: dragY)
         .opacity(1 - min(0.5, Double(dragY) / 400))
         .onAppear { if session.book.isEmpty { form.open = true } }
@@ -145,8 +145,8 @@ private struct AccountsPanelContent: View {
             DragGesture(minimumDistance: 8)
                 .onChanged { value in
                     // Only a mostly vertical drag counts; the card follows it down and never goes above where it sits.
-                    guard Self.isDownward(value.translation) else { return }
-                    dragY = value.translation.height
+                    // A pull that turns sideways or back up lets the card settle back where it sits.
+                    dragY = Self.isDownward(value.translation) ? value.translation.height : 0
                 }
                 .onEnded { value in finish(value) }
         )
@@ -159,7 +159,7 @@ private struct AccountsPanelContent: View {
 
     private func finish(_ value: DragGesture.Value) {
         guard Self.isDownward(value.translation) else {
-            withAnimation(.smooth) { dragY = 0 }
+            withAnimation(Motion.smooth) { dragY = 0 }
             return
         }
         let far = value.translation.height > Self.dismissDistance
@@ -169,7 +169,7 @@ private struct AccountsPanelContent: View {
             close()
             dragY = 0
         } else {
-            withAnimation(.smooth) { dragY = 0 }
+            withAnimation(Motion.smooth) { dragY = 0 }
         }
     }
 
@@ -288,7 +288,7 @@ private struct AccountsPanelContent: View {
                     removeTitle: "Sign out", remove: { Task { await model.signOut(account) } },
                     expandable: account.enabled && !account.needsPassword,
                     expanded: expandedAccount == id,
-                    toggleExpanded: { withAnimation(.smooth) { expandedAccount = expandedAccount == id ? nil : id } }
+                    toggleExpanded: { withAnimation(Motion.smooth) { expandedAccount = expandedAccount == id ? nil : id } }
                 ) {
                     RellmAccountDetails(
                         account: account, details: details,
@@ -661,7 +661,7 @@ struct AddFormState: Equatable {
     var appPassword = ""
 
     mutating func select(network: Network, host: String) {
-        withAnimation(.smooth) {
+        withAnimation(Motion.smooth) {
             open = true
             self.network = network
             switch network {
@@ -700,8 +700,8 @@ private struct AddAccountOrServer: View {
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .animation(.smooth, value: state.open)
-        .animation(.smooth, value: state.network)
+        .animation(Motion.smooth, value: state.open)
+        .animation(Motion.smooth, value: state.network)
     }
 
     /// The server whose colors tint the form: the one typed in the Server field when it is a known server, else the app's own.
@@ -721,20 +721,20 @@ private struct AddAccountOrServer: View {
     @ViewBuilder
     private var header: some View {
         if !state.open {
-            Button { withAnimation(.smooth) { state.open = true } } label: {
+            Button { withAnimation(Motion.smooth) { state.open = true } } label: {
                 Text("Add Account/Server…").font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 10)
             }
             .buttonStyle(ThemedButtonStyle(look: look))
         } else {
             HStack(spacing: 6) {
                 if !session.book.isEmpty {
-                    Button { withAnimation(.smooth) { state.open = false } } label: { Text("←").font(.subheadline.weight(.bold)).frame(width: 36, height: 34) }
+                    Button { withAnimation(Motion.smooth) { state.open = false } } label: { Text("←").font(.subheadline.weight(.bold)).frame(width: 36, height: 34) }
                         .buttonStyle(ThemedButtonStyle(look: look, filled: false))
                         .disabled(model.isBusy)
                         .accessibilityLabel("Back")
                 }
                 ForEach(AddFormState.Network.allCases) { network in
-                    Button { withAnimation(.smooth) { state.network = network } } label: {
+                    Button { withAnimation(Motion.smooth) { state.network = network } } label: {
                         Text(network.rawValue).font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 8)
                     }
                     .buttonStyle(ThemedButtonStyle(look: look, filled: state.network == network))
@@ -781,8 +781,8 @@ private struct AddAccountOrServer: View {
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .animation(.smooth, value: knownServer)
-        .animation(.smooth, value: showsAddServer)
+        .animation(Motion.smooth, value: knownServer)
+        .animation(Motion.smooth, value: showsAddServer)
     }
 
     /// The "Add Server" button is offered for a server the app doesn't know yet.
@@ -800,7 +800,7 @@ private struct AddAccountOrServer: View {
         if ok {
             state.password = ""
             state.username = ""
-            withAnimation(.smooth) { state.open = false }
+            withAnimation(Motion.smooth) { state.open = false }
         }
     }
 
@@ -817,7 +817,7 @@ private struct AddAccountOrServer: View {
                 }
                 .buttonStyle(ThemedButtonStyle(look: look, nav: true))
                 Button {
-                    Task { if await model.connectMastodon(instance: state.instance) { state.instance = ""; withAnimation(.smooth) { state.open = false } } }
+                    Task { if await model.connectMastodon(instance: state.instance) { state.instance = ""; withAnimation(Motion.smooth) { state.open = false } } }
                 } label: {
                     Text("Connect").font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 9)
                 }
@@ -842,7 +842,7 @@ private struct AddAccountOrServer: View {
                     if await model.connectBluesky(handle: state.handle, appPassword: state.appPassword) {
                         state.handle = ""
                         state.appPassword = ""
-                        withAnimation(.smooth) { state.open = false }
+                        withAnimation(Motion.smooth) { state.open = false }
                     }
                 }
             } label: {

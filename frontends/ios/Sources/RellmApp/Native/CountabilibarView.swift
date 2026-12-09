@@ -34,7 +34,7 @@ struct CountabilibarView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .animation(.smooth(duration: 0.3), value: chips.map(\.id))
+            .animation(Motion.smooth(duration: 0.3), value: chips.map(\.id))
         }
     }
 
@@ -53,7 +53,7 @@ struct CountabilibarView: View {
             .buttonStyle(.plain)
             .accessibilityLabel(chip.isHidden ? "Show \(chip.title)" : "Hide \(chip.title)")
             Button {
-                withAnimation(.smooth) { expanded = expanded == chip.id ? nil : chip.id }
+                withAnimation(Motion.smooth) { expanded = expanded == chip.id ? nil : chip.id }
             } label: {
                 HStack(spacing: 4) {
                     SourceLabel(style: style, logoSize: 22)
