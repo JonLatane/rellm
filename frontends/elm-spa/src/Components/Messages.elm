@@ -36,7 +36,7 @@ signed-in account that actually has the relevant permission, one
 
 import Dict exposing (Dict)
 import Grpc
-import Proto.Rellm exposing (Author, GetMessagesRequest, GetMessagesResponse, Message, MessageRead, defaultGetMessagesRequest, defaultGetMessagesResponse, defaultMarkMessagesReadRequest)
+import Proto.Rellm exposing (Author, GetMessagesRequest, GetMessagesResponse, Message, MessageRead, defaultGetMessagesRequest, defaultMarkMessagesReadRequest)
 import Proto.Rellm.MessageListingType exposing (MessageListingType(..))
 import Proto.Rellm.Permission exposing (Permission(..))
 import Proto.Rellm.Rellm as Rellm
@@ -215,9 +215,10 @@ fetchMessage accountsPanelModel maybeAccountServer listingType messageId =
 {-| Reads a whole thread: `request`'s first page, then each next one for as long as the server says another follows
 (`has_next_page`) and gives the cursor to continue from (`next_page_cursor`, sent back as `page_cursor`), returned as one
 response with every page's messages in order (newest first, as each page is). A server that predates the cursor sends
-none, so its (one) page is all there is to read. A later page failing keeps the pages already read -- still saying more
-follow -- except a rejected access token, which goes on to the account wrapper (it refreshes the token and reads the whole
-thread again). The cursor is exact, even through more than a page of messages sharing a moment (`GetMessages`'s own doc).
+none, so its (one) page is all there is to read. A later page failing fails the whole read (never a thread that looks
+complete with its older messages missing): the account wrapper retries a rejected access token with a fresh one, and the
+thread is read again on the next refresh. The cursor is exact, even through more than a page of messages sharing a moment
+(`GetMessages`'s own doc).
 -}
 fetchMessagePages :
     AccountsPanel.Model
@@ -246,19 +247,6 @@ fetchMessagePages accountsPanelModel maybeAccountServer request =
                                 case threadNextCursor pageNumber response of
                                     Just next ->
                                         fetchPage (pageNumber + 1) (Just next) messages
-                                            |> Task.onError
-                                                (\err ->
-                                                    if RellmAccounts.isInvalidAccessTokenError err then
-                                                        Task.fail err
-
-                                                    else
-                                                        Task.succeed
-                                                            { defaultGetMessagesResponse
-                                                                | messages = messages
-                                                                , hasNextPage = Just True
-                                                                , nextPageCursor = Just next
-                                                            }
-                                                )
 
                                     Nothing ->
                                         Task.succeed { response | messages = messages }

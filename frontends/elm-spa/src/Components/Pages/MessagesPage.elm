@@ -333,7 +333,10 @@ type Msg
       -- `Model.fullyExpandedGroups`' own doc on why this is a separate `Set`
       -- from `inlineOpenGroups` rather than, say, a per-group message count.
     | ShowMoreClicked Messages.Conversation
-    | GotGroupMessages String (Result Grpc.Error ( Maybe AccountsPanel.Msg, Proto.Rellm.GetMessagesResponse ))
+    | -- A thread's messages: the account it was asked for as (`Nothing`: nobody signed in) and the answer. Checked against the
+      -- thread's account *now* (`GotCurrentGroupMessages` is the answer that still is that account's).
+      GotGroupMessages String (Maybe String) (Result Grpc.Error ( Maybe AccountsPanel.Msg, Proto.Rellm.GetMessagesResponse ))
+    | GotCurrentGroupMessages String (Result Grpc.Error ( Maybe AccountsPanel.Msg, Proto.Rellm.GetMessagesResponse ))
       -- Fired once per thread, batching every still-`Messages.isUnread`
       -- message in it into one `MarkMessagesRead` call, right when that
       -- thread finishes loading (`GotGroupMessages`'s own `Ok` branch
@@ -802,7 +805,26 @@ update accountsPanelModel msg model =
             , Nothing
             )
 
-        GotGroupMessages key (Ok ( maybeAccountsPanelMsg, response )) ->
+        GotGroupMessages key requestedAs result ->
+            let
+                -- The thread now belongs to another account than the one this was asked for as (a switch while it loaded):
+                -- what it read is that account's to see, not the reader's, so it is dropped (a token refresh still counts).
+                belongsToAnotherAccount : Bool
+                belongsToAnotherAccount =
+                    case Dict.get key model.expandedGroups of
+                        Just eg ->
+                            eg.accountId /= requestedAs
+
+                        Nothing ->
+                            False
+            in
+            if belongsToAnotherAccount then
+                ( model, Cmd.none, Result.toMaybe result |> Maybe.andThen Tuple.first )
+
+            else
+                update accountsPanelModel (GotCurrentGroupMessages key result) model
+
+        GotCurrentGroupMessages key (Ok ( maybeAccountsPanelMsg, response )) ->
             let
                 -- Every message in this thread that's still unread *as
                 -- fetched* -- what actually gets `markMessageRead`'d below.
@@ -916,7 +938,7 @@ update accountsPanelModel msg model =
             in
             ( finalModel, Cmd.batch [ scrollToPendingMessageCmd newModel, markReadCmd, refetchCmd ], maybeAccountsPanelMsg )
 
-        GotGroupMessages key (Err _) ->
+        GotCurrentGroupMessages key (Err _) ->
             ( { model | expandedGroups = Dict.update key (Maybe.map (\eg -> { eg | status = ExpandFailed })) model.expandedGroups }
             , Cmd.none
             , Nothing
@@ -1615,10 +1637,6 @@ fetchExpand accountsPanelModel model conversation =
         host =
             Messages.conversationHost conversation
 
-        existingMessages : Dict String Message
-        existingMessages =
-            Dict.get key model.expandedGroups |> Maybe.map .messages |> Maybe.withDefault Dict.empty
-
         feed : Maybe ServerFeed
         feed =
             Dict.get host model.messagesByServer
@@ -1630,6 +1648,21 @@ fetchExpand accountsPanelModel model conversation =
         accountUserId : Maybe String
         accountUserId =
             feed |> Maybe.andThen .accountId
+
+        -- What is already read stays while the thread is read again -- unless it was read as another account, whose messages
+        -- the reader (now someone else) mustn't see.
+        existingMessages : Dict String Message
+        existingMessages =
+            case Dict.get key model.expandedGroups of
+                Just eg ->
+                    if eg.accountId == accountUserId then
+                        eg.messages
+
+                    else
+                        Dict.empty
+
+                Nothing ->
+                    Dict.empty
 
         cmd : Cmd Msg
         cmd =
@@ -1660,7 +1693,7 @@ fetchExpand accountsPanelModel model conversation =
                                     Messages.fetchMessage accountsPanelModel accountServer listingType messageId
                     in
                     fetchTask
-                        |> Task.attempt (GotGroupMessages key)
+                        |> Task.attempt (GotGroupMessages key accountUserId)
     in
     ( { model
         | expandedGroups =
@@ -3723,7 +3756,15 @@ selectedGroupView time accountsPanelModel model selected =
             p [ class "messages-thread-status" ] [ text "Loading messages…" ]
 
         Just eg ->
-            case eg.status of
+            case
+                -- (A thread already read stays on screen while it is read again -- a long one takes a while -- instead of
+                -- giving way to "Loading messages…".)
+                if eg.status == ExpandLoading && not (Dict.isEmpty eg.messages) then
+                    ExpandLoaded
+
+                else
+                    eg.status
+            of
                 ExpandLoading ->
                     p [ class "messages-thread-status" ] [ text "Loading messages…" ]
 
