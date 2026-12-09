@@ -55,7 +55,10 @@ final class MediaModel: ObservableObject {
     }
 
     func loadIfNeeded() async {
-        if !hasLoaded && !isLoading { await reload() }
+        // A load still winding down (its view went away and came back) is waited for, then the first load is retried if it was
+        // interrupted -- otherwise the returning view would see "loading" with nothing running.
+        while isLoading && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(60)) }
+        if !hasLoaded && !isLoading && !Task.isCancelled { await reload() }
     }
 
     func loadMoreIfNeeded(after item: MediaItem) async {
