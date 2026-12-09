@@ -13,7 +13,7 @@ struct HomePage: View {
 
     var body: some View {
         let config = app.branding.tabs.home ?? HomeConfig()
-        let models = holder.models(session: session, config: config)
+        let models = holder.models(session: session, config: config, span: app.branding.calendarSpan)
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 // One Countabilibar for everything Home shows (the events strip and the posts), under the top bar, as the web app's.
@@ -57,6 +57,10 @@ struct HomePage: View {
             models.strip.applyServerDefaults(layout: new.asRow ? .row : .calendar, span: new.span)
         }
         .task(id: config.pinnedPostIds) { await models.pinned.load(ids: config.pinnedPostIds, session: session) }
+        // The server says how wide its calendar starts (the cached copy first, then the live one).
+        .onChange(of: app.branding.calendarSpan) { _, span in
+            if let span { models.events.applyServerDefaults(layout: models.events.layout, span: span) }
+        }
         .onChange(of: session.contentRevision) { _, _ in
             models.posts.reload()
             Task { if config.showsEventsStrip { await models.strip.reload() } }
@@ -83,12 +87,13 @@ struct HomePage: View {
             let pinned: PinnedPostsModel
         }
         private var created: Models?
-        func models(session: NativeSession, config: HomeConfig) -> Models {
+        func models(session: NativeSession, config: HomeConfig, span: CalendarSpan?) -> Models {
             if let created { return created }
             let made = Models(
                 posts: PostsModel(session: session),
                 strip: EventsModel(session: session, embedded: true, layout: config.stripAsRow ? .row : .calendar, span: config.stripCalendarSpan),
-                events: EventsModel(session: session),
+                // The full Events page starts as wide as the server says its calendar does, as the Events tab.
+                events: EventsModel(session: session, span: span),
                 pinned: PinnedPostsModel())
             created = made
             return made
@@ -124,7 +129,11 @@ struct HomeCountabilibar: View {
 
     private var failures: [(source: FeedSource, message: String)] {
         var all: [(source: FeedSource, message: String)] = usesPosts ? posts.failures : []
-        if usesStrip { all += strip.failedHosts.map { (source: FeedSource(kind: .rellm, host: $0), message: "Couldn't load events") } }
+        // The strip and the full Events page can both fail on the same server: list it once.
+        var hosts: [String] = []
+        if usesStrip { hosts += strip.failedHosts }
+        if usesEvents { hosts += events.failedHosts.filter { !hosts.contains($0) } }
+        all += hosts.map { (source: FeedSource(kind: .rellm, host: $0), message: "Couldn't load events") }
         return all
     }
 

@@ -45,11 +45,20 @@ extension EventCalendar {
                 continue
             }
             let from = event.startsAt <= start ? 0 : wallMinutes(event.startsAt)
-            let to = eventEnd >= end ? 1_440 : wallMinutes(eventEnd)
+            // The end: the real elapsed time when the event starts today (so a clock change inside it doesn't shorten it), the
+            // wall clock when it started on an earlier day.
+            let to: Double
+            if eventEnd >= end {
+                to = 1_440
+            } else if event.startsAt >= start {
+                to = from + eventEnd.timeIntervalSince(event.startsAt) / 60
+            } else {
+                to = wallMinutes(eventEnd)
+            }
+            // A short event is drawn at least `minimumBlockMinutes` tall, but always from where it really starts; one that
+            // starts near midnight is cut at the day's end (the view gives every block a minimum height of its own).
             let shown = min(1_440, max(to, from + Self.minimumBlockMinutes))
-            // Near midnight the minimum would run off the bottom: pull the start up instead.
-            let top = min(from, 1_440 - Self.minimumBlockMinutes)
-            items.append(TimeGridItem(event: event, startMinute: top, endMinute: max(shown, top + Self.minimumBlockMinutes), lane: 0, lanes: 1))
+            items.append(TimeGridItem(event: event, startMinute: from, endMinute: shown, lane: 0, lanes: 1))
         }
         return TimeGridDay(date: start, allDay: allDay, timed: Self.assignLanes(items))
     }

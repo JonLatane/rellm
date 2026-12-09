@@ -215,6 +215,7 @@ private struct TimeGridSection: View {
 
     private let gutter: CGFloat = 40
     private let hourHeight: CGFloat = 48
+    private static let bottomRoom: CGFloat = 20
     private var viewportHeight: CGFloat { strip ? 300 : 460 }
 
     var body: some View {
@@ -317,11 +318,15 @@ private struct TimeGridSection: View {
                         ForEach(grids, id: \.date) { grid in column(grid, now: now) }
                     }
                 }
-                .frame(height: hourHeight * 24)
+                // A little room under midnight, for a block that starts just before it.
+                .frame(height: hourHeight * 24 + Self.bottomRoom)
             }
             .frame(height: viewportHeight)
             .onAppear { reader.scrollTo(startHour, anchor: .top) }
             .onChange(of: days.map(\.date)) { _, _ in reader.scrollTo(startHour, anchor: .top) }
+            // Events that arrive after the range opened (a slow server) bring the grid to the first of them -- once, so a
+            // later refresh doesn't pull the reader back from wherever they scrolled.
+            .onChange(of: first == nil) { _, none in if !none { reader.scrollTo(startHour, anchor: .top) } }
         }
     }
 
@@ -332,19 +337,23 @@ private struct TimeGridSection: View {
                 ForEach(grid.timed) { item in
                     let lane = geo.size.width / CGFloat(item.lanes)
                     let height = max(16, CGFloat((item.endMinute - item.startMinute) / 60) * hourHeight - 1)
+                    // Never wider than its lane, so a crowded day can't spill over into the next one.
                     block(item, height: height)
-                        .frame(width: max(8, lane - 2), height: height)
+                        .frame(width: max(1, lane - 2), height: height)
                         .offset(x: CGFloat(item.lane) * lane + 1, y: CGFloat(item.startMinute / 60) * hourHeight)
                 }
                 if today {
-                    let minutes = Self.minutes(of: now, in: model.calendar.calendar)
-                    Rectangle().fill(Color.red).frame(height: 1.5).offset(y: CGFloat(minutes / 60) * hourHeight)
-                        .accessibilityHidden(true)
+                    // Its own timeline, so the line moves with the clock without rebuilding the day's blocks.
+                    TimelineView(.everyMinute) { context in
+                        let minutes = Self.minutes(of: context.date, in: model.calendar.calendar)
+                        Rectangle().fill(Color.red).frame(height: 1.5).offset(y: CGFloat(minutes / 60) * hourHeight)
+                            .accessibilityHidden(true)
+                    }
                 }
             }
         }
         .frame(maxWidth: .infinity)
-        .frame(height: hourHeight * 24)
+        .frame(height: hourHeight * 24 + Self.bottomRoom)
         .overlay(alignment: .leading) { Rectangle().fill(Color.secondary.opacity(0.25)).frame(width: 0.5) }
     }
 

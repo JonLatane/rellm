@@ -425,13 +425,24 @@ final class TimeGridTests: XCTestCase {
         XCTAssertEqual(items["d"]?.lanes, 1)
     }
 
+    func testAnEventSpanningAClockChangeKeepsItsRealLength() throws {
+        // New York fell back on 2026-11-01: 1:50 EDT to 1:40 EST (the repeated hour) is 50 minutes, not "ends before it starts".
+        let zone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        let cal = EventCalendar(timeZone: zone, firstWeekday: 1, locale: Locale(identifier: "en_US"))
+        let item = cal.timeGridDay(
+            date("2026-11-01T00:00:00-04:00"),
+            events: [event("d", "2026-11-01T01:50:00-04:00", "2026-11-01T01:40:00-05:00")]).timed[0]
+        XCTAssertEqual(item.endMinute - item.startMinute, 50, accuracy: 0.001)
+    }
+
     func testAShortOrInstantEventStaysTallEnoughToSeeAndNeverRunsOffTheDay() {
         let calendar = calendar()
         let short = calendar.timeGridDay(date("2026-06-10T00:00:00Z"), events: [event("s", "2026-06-10T09:00:00Z", "2026-06-10T09:05:00Z")]).timed[0]
         XCTAssertEqual(short.endMinute - short.startMinute, EventCalendar.minimumBlockMinutes)
         let late = calendar.timeGridDay(date("2026-06-10T00:00:00Z"), events: [event("l", "2026-06-10T23:50:00Z", "2026-06-10T23:55:00Z")]).timed[0]
+        // It stays at its real start (23:50), cut at midnight, never moved up to look like it starts earlier.
+        XCTAssertEqual(late.startMinute, 23 * 60 + 50, accuracy: 0.001)
         XCTAssertEqual(late.endMinute, 1_440)
-        XCTAssertEqual(late.endMinute - late.startMinute, EventCalendar.minimumBlockMinutes)
         // Touching events don't overlap: back to back stay in one lane.
         let back = calendar.timeGridDay(
             date("2026-06-10T00:00:00Z"),

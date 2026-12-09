@@ -144,6 +144,8 @@ private struct MainTabs: View {
                     .padding(.horizontal, 8)
                     .padding(.top, 4)
                     .padding(.bottom, max(safeBottom, 8))
+                    .disabled(session.eventPreview != nil)
+                    .accessibilityHidden(session.eventPreview != nil)
                     .transition(.move(edge: .leading).combined(with: .opacity))
                 }
                 ZStack(alignment: wide ? .bottomLeading : .bottom) {
@@ -228,9 +230,10 @@ private struct MainTabs: View {
                     }
                 }
                 .frame(width: pageSize.width, height: pageSize.height)
-                .overlay { eventPreviewOverlay }
             }
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
+            // Over the whole layout, the sidebar too, which sits out (no taps, no VoiceOver) while a preview is open.
+            .overlay { eventPreviewOverlay }
             .animation(reduceMotion ? nil : .smooth, value: sidebarShown)
             .onChange(of: wide, initial: true) { _, isWide in sidebar.isAvailable = isWide }
         }
