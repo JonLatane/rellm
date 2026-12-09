@@ -294,7 +294,10 @@ struct StarredBarButton: View {
 /// edges bending what is behind -- with a button to open the same thing as a full page. It has no close button: touching
 /// outside it closes it (`MainTabs`), as with the Accounts card.
 struct TopPanelCard: View {
+    /// The panel the card is for (it is built, as a shell, even while closed).
     let kind: TopPanelKind
+    /// The page inside it: nil while it is closed (and just as it opens), when only the glass is there.
+    let content: TopPanelKind?
     let maxHeight: CGFloat
     let close: () -> Void
     let maximize: () -> Void
@@ -304,30 +307,37 @@ struct TopPanelCard: View {
     private static let corner: CGFloat = 26
 
     var body: some View {
-        NavigationStack {
-            Group {
-                switch kind {
-                case .messages: MessagesPage()
-                case .starred: StarredPage()
+        ZStack {
+            if let content {
+                NavigationStack {
+                    Group {
+                        switch content {
+                        case .messages: MessagesPage()
+                        case .starred: StarredPage()
+                        }
+                    }
+                    // Nothing opaque inside: the glass is the card's background.
+                    .scrollContentBackground(.hidden)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button(action: maximize) { Image(systemName: "arrow.up.left.and.arrow.down.right") }
+                                .accessibilityLabel(content == .messages ? "Open Messages as a page" : "Open Starred as a page")
+                        }
+                    }
+                    .navigationDestination(for: AppRoute.self) { RouteDestination(route: $0) }
                 }
+                // (A different panel is a different stack, not the first one pushed over.)
+                .id(content)
+                .glassNavigationContainer()
+                .toolbarBackground(.hidden, for: .navigationBar)
+                .environment(\.barInset, 12)
+                .environment(\.clearsKeyboard, false)
+                .environment(\.inGlassPanel, true)
+                .environment(\.statusInset, 0)
+                .environment(\.panelActions, PanelActions(maximize: maximizeRoute))
+                .transition(.opacity.combined(with: .offset(y: -8)))
             }
-            // Nothing opaque inside: the glass is the card's background.
-            .scrollContentBackground(.hidden)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(action: maximize) { Image(systemName: "arrow.up.left.and.arrow.down.right") }
-                        .accessibilityLabel(kind == .messages ? "Open Messages as a page" : "Open Starred as a page")
-                }
-            }
-            .navigationDestination(for: AppRoute.self) { RouteDestination(route: $0) }
         }
-        .glassNavigationContainer()
-        .toolbarBackground(.hidden, for: .navigationBar)
-        .environment(\.barInset, 12)
-        .environment(\.clearsKeyboard, false)
-        .environment(\.inGlassPanel, true)
-        .environment(\.statusInset, 0)
-        .environment(\.panelActions, PanelActions(maximize: maximizeRoute))
         .frame(maxWidth: 460)
         .frame(height: maxHeight)
         .glassCard(cornerRadius: Self.corner)

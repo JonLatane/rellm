@@ -10,12 +10,17 @@ struct AccountsPanel: View {
     @StateObject private var holder = Holder()
     /// The tallest the card gets (the container decides, so it never reaches under the status bar).
     var maxHeight: CGFloat = 560
+    /// The panel is kept built while it is closed, so opening it is only an animation: what it does when it opens (loading
+    /// each account's details, opening the add form for a reader with no account) waits for this to turn true.
+    var isOpen = true
     let close: () -> Void
 
     var body: some View {
         let model = holder.model(session: session, name: app.displayName)
         AccountsPanelContent(
-            model: model, details: holder.details(session: session), brandings: session.serverBrandings, maxHeight: maxHeight, close: close)
+            model: model, details: holder.details(session: session), brandings: session.serverBrandings, maxHeight: maxHeight,
+            isOpen: isOpen, close: close)
+        .environment(\.accountsPanelOpen, isOpen)
     }
 
     @MainActor
@@ -47,6 +52,7 @@ private struct AccountsPanelContent: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.tabNavigator) private var navigator
     let maxHeight: CGFloat
+    let isOpen: Bool
     let close: () -> Void
     @State private var form = AddFormState()
     @State private var myMediaFor: RellmAccount?
@@ -54,11 +60,12 @@ private struct AccountsPanelContent: View {
     @State private var dragY: CGFloat = 0
     @State private var expandedAccount: String?
 
-    init(model: AccountsModel, details: AccountDetailsModel, brandings: ServerBrandingStore, maxHeight: CGFloat, close: @escaping () -> Void) {
+    init(model: AccountsModel, details: AccountDetailsModel, brandings: ServerBrandingStore, maxHeight: CGFloat, isOpen: Bool, close: @escaping () -> Void) {
         self.model = model
         self.details = details
         _brandings = ObservedObject(wrappedValue: brandings)
         self.maxHeight = maxHeight
+        self.isOpen = isOpen
         self.close = close
     }
 
@@ -112,8 +119,12 @@ private struct AccountsPanelContent: View {
         .animation(Motion.smooth, value: model.isBusy)
         .offset(y: dragY)
         .opacity(1 - min(0.5, Double(dragY) / 400))
-        .onAppear { if session.book.isEmpty { form.open = true } }
-        .task(id: session.rellmServers) { await brandings.refresh(session.rellmServers.filter { $0 != session.mainHost }) }
+        // (Each time it opens: a reader with no account goes straight to the form, and other servers' branding is refreshed.)
+        .onChange(of: isOpen, initial: true) { _, open in if open && session.book.isEmpty { form.open = true } }
+        .task(id: OpenKey(open: isOpen, servers: session.rellmServers)) {
+            guard isOpen else { return }
+            await brandings.refresh(session.rellmServers.filter { $0 != session.mainHost })
+        }
         .sheet(item: $myMediaFor) { account in
             NavigationStack {
                 MyMediaView(accountId: account.id)
@@ -605,6 +616,7 @@ private struct RellmAccountDetails: View {
     @ObservedObject var details: AccountDetailsModel
     let openMyMedia: (() -> Void)?
     let openMarket: (() -> Void)?
+    @Environment(\.accountsPanelOpen) private var panelOpen
 
     var body: some View {
         let loaded = details.details[account.id]
@@ -642,7 +654,23 @@ private struct RellmAccountDetails: View {
                 }
             }
         }
-        .task { await details.load(account) }
+        // (Each time the panel opens, not while it is kept built and closed.)
+        .task(id: panelOpen) { if panelOpen { await details.load(account) } }
+    }
+}
+
+private struct OpenKey: Equatable {
+    let open: Bool
+    let servers: [String]
+}
+
+private struct AccountsPanelOpenKey: EnvironmentKey { static let defaultValue = true }
+
+extension EnvironmentValues {
+    /// Whether the Accounts panel is open (it is kept built while closed, so what runs when it appears waits for this).
+    var accountsPanelOpen: Bool {
+        get { self[AccountsPanelOpenKey.self] }
+        set { self[AccountsPanelOpenKey.self] = newValue }
     }
 }
 
