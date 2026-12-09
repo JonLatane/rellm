@@ -10,6 +10,9 @@ enum NavBarMetrics {
     /// At this width and wider (a Mac window, an iPad, a phone on its side) the tabs move to a sidebar on the left.
     static let sidebarMinWidth: CGFloat = 700
     static let sidebarWidth: CGFloat = 248
+    /// How solid the selected tab's highlight is: the server's primary color, nearly opaque, so the tab (drawn in the color that
+    /// contrasts with it) reads the same whatever the page behind the glass looks like.
+    static let selectedOpacity: Double = 0.96
 
     /// Space under the bar. It sits close to the bottom edge, following the screen's corner as the system tab bar does:
     /// only a little of the home indicator's area (`safeBottom`, 34 pt on a phone with one) is left under it.
@@ -97,9 +100,9 @@ private struct TabStrip: View {
             .padding(.horizontal, 10)
             .frame(minWidth: 64, minHeight: NavBarMetrics.rowHeight - 10)
             .background {
-                if selected { Capsule().fill(palette.tint.color.opacity(0.18)) }
+                if selected { Capsule().fill(palette.primary.color.opacity(NavBarMetrics.selectedOpacity)) }
             }
-            .foregroundStyle(selected ? palette.tint.color : Color.primary)
+            .foregroundStyle(selected ? palette.onPrimary.color : Color.primary)
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -239,9 +242,9 @@ struct NativeSidebar: View {
             .padding(.horizontal, 12)
             .frame(minHeight: 40)
             .background {
-                if selected { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(palette.tint.color.opacity(0.18)) }
+                if selected { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(palette.primary.color.opacity(NavBarMetrics.selectedOpacity)) }
             }
-            .foregroundStyle(selected ? palette.tint.color : Color.primary)
+            .foregroundStyle(selected ? palette.onPrimary.color : Color.primary)
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
