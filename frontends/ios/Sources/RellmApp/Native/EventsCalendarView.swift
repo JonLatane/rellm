@@ -31,7 +31,7 @@ struct EventsCalendarView: View {
                 // after: the month by whole months, the week by days (up to a week), the day by days.
                 switch model.span {
                 case .month: MonthGrid(model: model, pager: pager, strip: strip, palette: palette, open: open)
-                case .week: TimeGridSection(model: model, pager: pager, strip: strip, days: model.panDays, visibleStart: 7, visibleCount: 7, palette: palette, open: open, showDay: { model.showDay($0) })
+                case .week: TimeGridSection(model: model, pager: pager, strip: strip, days: model.panDays, visibleStart: 7, visibleCount: 7, palette: palette, open: open, showDay: { if !pager.busy { model.showDay($0) } })
                 case .day: TimeGridSection(model: model, pager: pager, strip: strip, days: model.panDays, visibleStart: 1, visibleCount: 1, palette: palette, open: open, showDay: nil)
                 }
                 if model.isLoading { ProgressView() }
@@ -60,7 +60,7 @@ struct EventsCalendarView: View {
                     Button("Today") { goToToday() }.font(.subheadline).buttonStyle(.bordered).controlSize(.small)
                     Picker(
                         "View",
-                        selection: Binding(get: { model.span }, set: { model.setSpan($0) })
+                        selection: Binding(get: { model.span }, set: { if !pager.busy && model.jump == nil { model.setSpan($0) } })
                     ) {
                         Text("Month").tag(CalendarSpan.month)
                         Text("Week").tag(CalendarSpan.week)
@@ -216,7 +216,7 @@ private struct MonthGrid: View {
             })
         .onChange(of: pageWidth, initial: true) { _, new in pager.step = new }
         .scrollDisabled(panIsSideways == true)
-        .modifier(PanWeek(enabled: true, changed: panChanged, ended: panEnded))
+        .modifier(PanWeek(enabled: true, changed: panChanged, ended: panEnded, cancelled: panCancelled))
     }
 
     private func panChanged(_ drag: DragGesture.Value) {
@@ -224,6 +224,12 @@ private struct MonthGrid: View {
         if panIsSideways == nil { panIsSideways = abs(drag.translation.width) > abs(drag.translation.height) }
         guard panIsSideways == true else { return }
         pager.pan = min(max(drag.translation.width, -pageWidth), pageWidth)
+    }
+
+    private func panCancelled() {
+        guard panIsSideways != nil else { return }
+        panIsSideways = nil
+        if !pager.busy { withAnimation(.smooth(duration: 0.2)) { pager.pan = 0 } }
     }
 
     /// Lets go on the month it is nearest -- or, flicked, the next one in that direction.
@@ -240,7 +246,7 @@ private struct MonthGrid: View {
 
     private func cell(_ day: CalendarDay) -> some View {
         VStack(spacing: 2) {
-            Button { model.showDay(day.date) } label: {
+            Button { if !pager.busy { model.showDay(day.date) } } label: {
                 Text("\(model.calendar.calendar.component(.day, from: day.date))")
                     .font(.caption.weight(day.isToday ? .bold : .regular))
                     .foregroundStyle(day.isToday ? theme.onBar : (day.inMonth ? Color.primary : Color.secondary.opacity(0.6)))
@@ -252,7 +258,7 @@ private struct MonthGrid: View {
             .accessibilityHint("Shows this day")
             ForEach(day.events.prefix(chipLimit)) { event in chip(event) }
             if day.events.count > chipLimit {
-                Button { model.showDay(day.date) } label: {
+                Button { if !pager.busy { model.showDay(day.date) } } label: {
                     Text("+\(day.events.count - chipLimit) more").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
@@ -322,7 +328,8 @@ private struct TimeGridSection: View {
         let visible = Array(grids.dropFirst(visibleStart).prefix(visibleCount))
         VStack(spacing: 0) {
             header(grids, now: now)
-            if visible.contains(where: { !$0.allDay.isEmpty }) { allDayStrip(grids) }
+            // (From every day drawn, so the all-day events of a week being swiped in are there as it arrives.)
+            if grids.contains(where: { !$0.allDay.isEmpty }) { allDayStrip(grids) }
             hours(grids, visible: visible, now: now)
         }
         .overlay(Rectangle().strokeBorder(Color.secondary.opacity(0.25), lineWidth: 0.5))
@@ -334,7 +341,7 @@ private struct TimeGridSection: View {
             })
         .scrollDisabled(panIsSideways == true)
         .onChange(of: panLimit, initial: true) { _, new in pager.step = new }
-        .modifier(PanWeek(enabled: true, changed: panChanged, ended: panEnded))
+        .modifier(PanWeek(enabled: true, changed: panChanged, ended: panEnded, cancelled: panCancelled))
     }
 
     /// The days' columns as one strip, wider than the window: shifted by the drag and clipped to the visible days.
@@ -346,6 +353,9 @@ private struct TimeGridSection: View {
             .clipped()
     }
 
+    /// Whether the day at `index` of the days drawn is one of the days on screen at rest (the others are only there to slide in).
+    private func inWindow(_ index: Int) -> Bool { index >= visibleStart && index < visibleStart + visibleCount }
+
     // MARK: Panning
 
     private func panChanged(_ drag: DragGesture.Value) {
@@ -353,6 +363,12 @@ private struct TimeGridSection: View {
         if panIsSideways == nil { panIsSideways = abs(drag.translation.width) > abs(drag.translation.height) }
         guard panIsSideways == true else { return }
         pager.pan = min(max(drag.translation.width, -panLimit), panLimit)
+    }
+
+    private func panCancelled() {
+        guard panIsSideways != nil else { return }
+        panIsSideways = nil
+        if !pager.busy { withAnimation(.smooth(duration: 0.2)) { pager.pan = 0 } }
     }
 
     /// Lets go on the nearest day -- or, flicked, a week away -- and then (once it has slid there) moves the calendar to it,
@@ -377,7 +393,11 @@ private struct TimeGridSection: View {
         HStack(spacing: 0) {
             Color.clear.frame(width: gutter)
             strip {
-                HStack(spacing: 0) { ForEach(grids, id: \.date) { grid in headerCell(grid, now: now) } }
+                HStack(spacing: 0) {
+                    ForEach(Array(grids.enumerated()), id: \.element.date) { index, grid in
+                        headerCell(grid, now: now).windowed(inWindow(index))
+                    }
+                }
             }
         }
         .background(Color(.secondarySystemBackground).opacity(0.6))
@@ -409,7 +429,7 @@ private struct TimeGridSection: View {
             Text("all-day").font(.system(size: 9)).foregroundStyle(.secondary).frame(width: gutter).padding(.top, 3)
             strip {
                 HStack(alignment: .top, spacing: 0) {
-                    ForEach(grids, id: \.date) { grid in
+                    ForEach(Array(grids.enumerated()), id: \.element.date) { index, grid in
                         VStack(spacing: 2) {
                             ForEach(grid.allDay) { event in
                                 let colors = palette(event.source)
@@ -425,8 +445,9 @@ private struct TimeGridSection: View {
                                 .buttonStyle(.plain)
                             }
                         }
-                        .frame(width: columnWidth)
                         .padding(.horizontal, 1)
+                        .frame(width: columnWidth)
+                        .windowed(inWindow(index))
                     }
                 }
             }
@@ -466,7 +487,11 @@ private struct TimeGridSection: View {
                     HStack(spacing: 0) {
                         Color.clear.frame(width: gutter)
                         strip {
-                            HStack(spacing: 0) { ForEach(grids, id: \.date) { grid in column(grid, now: now) } }
+                            HStack(spacing: 0) {
+                                ForEach(Array(grids.enumerated()), id: \.element.date) { index, grid in
+                                    column(grid, now: now).windowed(inWindow(index))
+                                }
+                            }
                         }
                     }
                 }
@@ -478,7 +503,7 @@ private struct TimeGridSection: View {
             // (A swiped calendar keeps the hours where the reader has them.)
             // Events that arrive after the range opened (a slow server) bring the grid to the first of them -- once, so a
             // later refresh doesn't pull the reader back from wherever they scrolled.
-            .onChange(of: first == nil) { _, none in if !none { reader.scrollTo(startHour, anchor: .top) } }
+            .onChange(of: first == nil) { _, none in if !none && pager.commitCount == 0 { reader.scrollTo(startHour, anchor: .top) } }
         }
     }
 
@@ -550,13 +575,21 @@ private struct PanWeek: ViewModifier {
     let enabled: Bool
     let changed: (DragGesture.Value) -> Void
     let ended: (DragGesture.Value) -> Void
+    /// The system took the drag away (a call, a gesture that won): there is no `ended`, so the view puts itself back.
+    let cancelled: () -> Void
+    @GestureState private var active = false
 
     @ViewBuilder
     func body(content: Content) -> some View {
         if enabled {
             content
                 .blocksTabSwipe()
-                .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged(changed).onEnded(ended))
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 12)
+                        .updating($active) { _, state, _ in state = true }
+                        .onChanged(changed).onEnded(ended))
+                // (After a normal end `ended` has already put things back and this finds nothing to do.)
+                .onChange(of: active) { _, now in if !now { cancelled() } }
         } else {
             content
         }
@@ -573,6 +606,8 @@ final class CalendarPager: ObservableObject {
     var step: CGFloat = 0
     /// A slide is under way: another can't start until it lands.
     private(set) var busy = false
+    /// How many times the calendar has moved by a slide (the hours stay where the reader scrolled them from then on).
+    private(set) var commitCount = 0
 
     /// Slides a page `direction` (1: the next) and then runs `commit` (which moves the calendar there).
     func slide(_ direction: Int, commit: @escaping () -> Void) {
@@ -590,6 +625,7 @@ final class CalendarPager: ObservableObject {
         guard !busy else { return }
         if Motion.reduced || step <= 0 {
             commit()
+            commitCount += 1
             pan = 0
             return
         }
@@ -603,7 +639,15 @@ final class CalendarPager: ObservableObject {
                 commit()
                 pan = 0
             }
+            commitCount += 1
             busy = false
         }
+    }
+}
+
+private extension View {
+    /// A column that is only drawn to slide in: out of reach of taps and of VoiceOver until it is one of the days on screen.
+    func windowed(_ inWindow: Bool) -> some View {
+        allowsHitTesting(inWindow).accessibilityHidden(!inWindow)
     }
 }

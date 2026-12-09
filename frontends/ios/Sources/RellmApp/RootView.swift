@@ -102,6 +102,8 @@ private struct MainTabs: View {
         .onChange(of: model.tabItems.map(\.id)) { _, ids in
             // The server changed its navigation and the selected tab is gone.
             if !ids.contains(selection) { selection = "home" }
+            // A tab that is gone takes its pushed page with it: if it comes back, its page is a fresh root.
+            pushedTabs.formIntersection(ids)
         }
         .onChange(of: selection) { _, new in
             visited.insert(new)
@@ -346,9 +348,11 @@ private struct MainTabs: View {
         // A sideways swipe moves to the next / previous tab. (Alongside the pages' own gestures: those that scroll or drag
         // sideways say so with `blocksTabSwipe()`.)
         .simultaneousGesture(
-            DragGesture(minimumDistance: 30).onEnded { drag in
-                let blocked = TabSwipeGuard.blocked
-                TabSwipeGuard.blocked = false
+            DragGesture(minimumDistance: 30, coordinateSpace: .global).onEnded { drag in
+                // (Blocked only if this very drag -- the same starting point -- began on something that drags sideways itself:
+                // a drag of that kind that was cancelled leaves nothing behind that could block this one.)
+                let blocked = TabSwipeGuard.blockedStart == drag.startLocation
+                TabSwipeGuard.blockedStart = nil
                 guard !blocked, session.panel == nil, !session.accountsOpen, session.eventPreview == nil,
                     !pushedTabs.contains(selection)
                 else { return }
@@ -366,16 +370,14 @@ private struct MainTabs: View {
 /// Set by whatever is being dragged sideways inside a page (a horizontal scroller, a segmented control), so the same drag
 /// doesn't also move to another tab.
 @MainActor
-enum TabSwipeGuard { static var blocked = false }
+enum TabSwipeGuard { static var blockedStart: CGPoint? }
 
 extension View {
     /// For content that scrolls or drags sideways: a drag that starts on it is not a tab swipe.
     func blocksTabSwipe() -> some View {
         simultaneousGesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { _ in TabSwipeGuard.blocked = true }
-                // After the tab swipe's own `onEnded` has looked.
-                .onEnded { _ in DispatchQueue.main.async { TabSwipeGuard.blocked = false } })
+            DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                .onChanged { drag in TabSwipeGuard.blockedStart = drag.startLocation })
     }
 }
 

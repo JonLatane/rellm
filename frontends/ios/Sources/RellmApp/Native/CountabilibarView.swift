@@ -14,18 +14,20 @@ struct CountabilibarView: View {
     @State private var expanded: String?
 
     var body: some View {
-        if !chips.isEmpty {
+        if !chips.isEmpty || !failures.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(chips) { chip in sourceChip(chip) }
-                        if hasHidden {
-                            Button("Show all", action: showAll).font(.caption.weight(.semibold)).buttonStyle(.bordered)
+                if !chips.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(chips) { chip in sourceChip(chip) }
+                            if hasHidden {
+                                Button("Show all", action: showAll).font(.caption.weight(.semibold)).buttonStyle(.bordered)
+                            }
                         }
+                        .padding(.horizontal, 2)
                     }
-                    .padding(.horizontal, 2)
+                    .blocksTabSwipe()
                 }
-                .blocksTabSwipe()
                 if let open = chips.first(where: { $0.id == expanded }) {
                     authors(open)
                 }

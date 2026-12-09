@@ -374,23 +374,53 @@ final class EventsModel: ObservableObject {
         // The calendar shows the month's grid; every other layout shows what's coming.
         let from = referenceDate
         var range = layout.showsMonth ? calendar.range(of: month, span: span) : (from.addingTimeInterval(-86_400))..<(from.addingTimeInterval(86_400 * Double(EventLayout.upcomingDays)))
-        // The calendar is swiped between pages, which show the ones either side as they go: they are loaded too.
+        // The calendar is swiped between pages, which show the ones either side as they go: they are loaded too -- by requests
+        // of their own after the page on screen's, so a busy neighbor (a server caps what one request returns) can never crowd
+        // out what is on screen.
+        let neighbors: [Range<Date>]
         if layout.showsMonth {
-            range = pagesRange(around: month)
+            let all = pagesRange(around: month)
+            neighbors = neighborRanges(around: month)
+            loadedRange = all
+        } else {
+            neighbors = []
+            loadedRange = range
         }
-        loadedRange = range
         let sources = self.sources.filter { bar.shouldFetch($0) }
         // A hidden server isn't fetched, but what it already sent stays (so its count in the Countabilibar doesn't vanish
         // and turning it back on is instant); only what is being refetched is dropped.
         if !keepingLoaded { for source in sources { loaded[source] = nil } }
         loaded = loaded.filter { self.sources.contains($0.key) }
         await fetch(range: range, sources: sources) { source, result in
-            self.record(source, result, generation: gen)
+            self.record(source, result, generation: gen, merging: keepingLoaded)
         }
         guard gen == generation else { return }
+        // (What stayed loaded from before is only what still overlaps the pages now drawn.)
+        if keepingLoaded, let window = loadedRange {
+            for (source, events) in loaded { loaded[source] = events.filter { $0.endsAt > window.lowerBound && $0.startsAt < window.upperBound } }
+        }
         await session.reload()
         recompute()
         isLoading = false
+        // The pages either side, once the one on screen is in.
+        for neighbor in neighbors {
+            await fetch(range: neighbor, sources: sources) { source, result in
+                if gen == self.generation, let result { self.merge(result, into: source) }
+            }
+            guard gen == generation else { return }
+            recompute()
+        }
+    }
+
+    /// Adds events to what is loaded for `source`, without repeating any already there.
+    private func merge(_ events: [FeedEvent], into source: FeedSource) {
+        var seen = Set(loaded[source, default: []].map(\.id))
+        loaded[source, default: []] += events.filter { seen.insert($0.id).inserted }
+    }
+
+    /// The pages before and after the one at `anchor`, each as a range of its own.
+    private func neighborRanges(around anchor: Date) -> [Range<Date>] {
+        [-1, 1].map { calendar.range(of: calendar.shifted(anchor, span: span, by: $0), span: span) }
     }
 
     /// The calendar's three pages around `anchor`, as one range.
@@ -431,10 +461,12 @@ final class EventsModel: ObservableObject {
         guard layout.showsMonth else { return }
         let range = pagesRange(around: anchor)
         let sources = self.sources.filter { bar.shouldFetch($0) }
-        await fetch(range: range, sources: sources) { source, result in
-            guard let result else { return }
-            var seen = Set(loaded[source, default: []].map(\.id))
-            loaded[source, default: []] += result.filter { seen.insert($0.id).inserted }
+        // The destination's own page first (and each neighbor in a request of its own, as `reload` does).
+        let pages = [calendar.range(of: anchor, span: span)] + neighborRanges(around: anchor)
+        for page in pages {
+            await fetch(range: page, sources: sources) { source, result in
+                if let result { merge(result, into: source) }
+            }
         }
         if let current = loadedRange {
             loadedRange = min(current.lowerBound, range.lowerBound)..<max(current.upperBound, range.upperBound)
@@ -457,9 +489,12 @@ final class EventsModel: ObservableObject {
 
     func selectToday() { selectedDay = calendar.calendar.startOfDay(for: Date()) }
 
-    private func record(_ source: FeedSource, _ result: [FeedEvent]?, generation gen: Int) {
+    /// `merging`: the calendar moved a little (its pages were already loaded), so the answer is added to what is there rather than
+    /// replacing it -- the neighbor pages keep their events while the new page's come in.
+    private func record(_ source: FeedSource, _ result: [FeedEvent]?, generation gen: Int, merging: Bool = false) {
         guard gen == generation else { return }
-        if let result { loaded[source] = result } else { failedHosts.append(source.host) }
+        guard let result else { failedHosts.append(source.host); return }
+        if merging { merge(result, into: source) } else { loaded[source] = result }
     }
 
     /// The search field changed: the events follow 311 ms after typing stops (a cleared field acts at once).
