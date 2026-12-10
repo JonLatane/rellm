@@ -485,7 +485,7 @@ struct AudioPlayerSheet: View {
 /// the app goes to the Home Screen or another app mid-play) carry on while the viewer is gone, and the PiP window's "restore"
 /// button bring the viewer back at the same moment, as the web app's miniplayer / viewer pair does.
 @MainActor
-final class VideoCenter: NSObject, ObservableObject, AVPlayerViewControllerDelegate {
+final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerViewControllerDelegate {
     /// The video whose viewer is on screen (the full-screen cover binds to this).
     @Published var presented: MediaItem?
     @Published private(set) var isPictureInPicture = false

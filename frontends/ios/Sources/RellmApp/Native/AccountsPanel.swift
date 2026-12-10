@@ -7,7 +7,6 @@ import SwiftUI
 struct AccountsPanel: View {
     @EnvironmentObject private var session: NativeSession
     @EnvironmentObject private var app: AppModel
-    @EnvironmentObject private var video: VideoCenter
     @StateObject private var holder = Holder()
     /// The tallest the card gets (the container decides, so it never reaches under the status bar).
     var maxHeight: CGFloat = 560
@@ -46,6 +45,7 @@ struct AccountsPanel: View {
 private struct AccountsPanelContent: View {
     @ObservedObject var model: AccountsModel
     @ObservedObject var details: AccountDetailsModel
+    @EnvironmentObject private var video: VideoCenter
     @EnvironmentObject private var session: NativeSession
     @EnvironmentObject private var app: AppModel
     @ObservedObject private var brandings: ServerBrandingStore
@@ -149,19 +149,9 @@ private struct AccountsPanelContent: View {
             await logos.refreshMastodon(session.book.browsedMastodon + session.book.mastodon.map(\.instanceHost))
         }
         .sheet(item: $myMediaFor) { account in
-            NavigationStack {
-                MyMediaView(accountId: account.id)
-                    .environment(\.barInset, 12)
-                    .navigationTitle("My Media")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { myMediaFor = nil } } }
-            }
-            // A video started in here is shown over this sheet (the app's own cover can't be presented from under it).
-            .fullScreenCover(item: video.presentation(inSheet: true)) { _ in
-                VideoViewer(center: video).environment(\.mediaAuthorizer, video.authorizer)
-            }
+            MyMediaSheet(account: account) { myMediaFor = nil }
         }
-        .onChange(of: myMediaFor != nil) { _, up in video.sheetUp = up }
+        .modifier(VideoSheetFlag(sheetUp: myMediaFor != nil))
         .accessibilityAction(.escape) { close() }
     }
 
@@ -971,5 +961,37 @@ private struct ThemedButtonStyle: ButtonStyle {
             .background(filled ? fill : Color.clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(fill, lineWidth: filled ? 0 : 1.5))
             .opacity(isEnabled ? (configuration.isPressed ? 0.8 : 1) : 0.45)
+    }
+}
+
+
+/// One account's My Media, in a sheet. A video started in here is shown by a cover of the sheet's own (the app's cover can't be
+/// presented from under a sheet).
+private struct MyMediaSheet: View {
+    let account: RellmAccount
+    let done: () -> Void
+    @EnvironmentObject private var video: VideoCenter
+
+    var body: some View {
+        NavigationStack {
+            MyMediaView(accountId: account.id)
+                .environment(\.barInset, 12)
+                .navigationTitle("My Media")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", action: done) } }
+        }
+        .fullScreenCover(item: video.presentation(inSheet: true)) { _ in
+            VideoViewer(center: video).environment(\.mediaAuthorizer, video.authorizer)
+        }
+    }
+}
+
+/// Tells the video player a sheet is up, so it presents its viewer there.
+private struct VideoSheetFlag: ViewModifier {
+    let sheetUp: Bool
+    @EnvironmentObject private var video: VideoCenter
+
+    func body(content: Content) -> some View {
+        content.onChange(of: sheetUp) { _, up in video.sheetUp = up }
     }
 }
