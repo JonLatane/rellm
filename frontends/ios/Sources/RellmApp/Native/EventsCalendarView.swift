@@ -318,7 +318,12 @@ private struct TimeGridSection: View {
     private let gutter: CGFloat = 40
     private let hourHeight: CGFloat = 48
     private static let bottomRoom: CGFloat = 20
-    private var viewportHeight: CGFloat { strip ? 300 : 460 }
+    /// How tall the hours' own scroll view is at most: 460 (300 in a Home strip), but never more than a little over half of the room
+    /// the page has -- on a phone on its side it is already a scrolling thing inside a page that is barely taller than it.
+    private func viewportHeight(room: CGFloat) -> CGFloat {
+        let most: CGFloat = strip ? 300 : 460
+        return max(180, min(most, room * 0.55))
+    }
     /// One day's width.
     private var columnWidth: CGFloat { max((width > 0 ? width : 320) - gutter, 1) / CGFloat(visibleCount) }
     /// The most a drag can move: a week (what is loaded and drawn beyond the visible days).
@@ -506,7 +511,7 @@ private struct TimeGridSection: View {
                 // At the top or bottom of the hours, a drag carries on into the page the calendar is in.
                 .background(ScrollChaining())
             }
-            .frame(height: viewportHeight)
+            .containerRelativeFrame(.vertical, alignment: .top) { room, _ in viewportHeight(room: room) }
             .onAppear { reader.scrollTo(startHour, anchor: .top) }
             // (A swiped calendar keeps the hours where the reader has them.)
             // Events that arrive after the range opened (a slow server) bring the grid to the first of them -- once, so a
