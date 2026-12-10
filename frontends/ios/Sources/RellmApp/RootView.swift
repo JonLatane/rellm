@@ -64,6 +64,10 @@ private struct MainTabs: View {
     private static let restingInsetLimit: CGFloat = 60
 
     @State private var selection = "home"
+    /// A sideways swipe between tabs in progress: how far the pages are dragged, and whether the touch is one (`TabDragMode`).
+    @State private var dragOffset: CGFloat = 0
+    @State private var tabDrag: TabDragMode = .idle
+    @GestureState private var touching = false
     /// Tabs that have been shown: their pages exist (and keep their state) from then on.
     @State private var visited: Set<String> = ["home"]
     /// Tabs with a page pushed over their first one (a post, a profile): swiping sideways there is the back gesture's, not the tabs'.
@@ -361,7 +365,7 @@ private struct MainTabs: View {
                     }
                 }
                 .frame(width: size.width, height: size.height)
-                .offset(x: CGFloat(index - selected) * size.width)
+                .offset(x: CGFloat(index - selected) * size.width + dragOffset)
                 .allowsHitTesting(index == selected && !session.accountsOpen && session.panel == nil && session.eventPreview == nil)
                 .accessibilityHidden(index != selected)
             }
@@ -369,27 +373,75 @@ private struct MainTabs: View {
         .frame(width: size.width, height: size.height)
         .clipped()
         .animation(reduceMotion ? nil : Animation.smooth(duration: 0.35), value: selection)
-        // A sideways swipe moves to the next / previous tab. (Alongside the pages' own gestures: those that scroll or drag
-        // sideways say so with `blocksTabSwipe()`.)
+        // A sideways swipe drags the pages with the finger and, on release, settles on the nearest tab (a flick goes one tab
+        // on). (Alongside the pages' own gestures: those that scroll or drag sideways say so with `blocksTabSwipe()`.)
         .simultaneousGesture(
-            DragGesture(minimumDistance: 30, coordinateSpace: .global).onEnded { drag in
-                // (Blocked only if this very drag -- the same starting point -- began on something that drags sideways itself:
-                // a drag of that kind that was cancelled leaves nothing behind that could block this one.)
-                let blocked = TabSwipeGuard.blockedStart == drag.startLocation
-                TabSwipeGuard.blockedStart = nil
-                guard !blocked, session.panel == nil, !session.accountsOpen, session.eventPreview == nil,
-                    !pushedTabs.contains(selection)
-                else { return }
-                let across = drag.translation.width
-                let down = drag.translation.height
-                // Clearly sideways and decisive; and not from the very edge, where the back gesture starts.
-                guard abs(across) > 60, abs(across) > abs(down) * 2.5, drag.startLocation.x > 24 else { return }
-                let target = selected + (across < 0 ? 1 : -1)
-                guard items.indices.contains(target) else { return }
-                withAnimation(.smooth) { selection = items[target].id }
-            })
+            DragGesture(minimumDistance: 12, coordinateSpace: .global)
+                .updating($touching) { _, state, _ in state = true }
+                .onChanged { drag in
+                    if tabDrag == .idle {
+                        // Decided once per touch, by where it began and which way it first moves: a drag that begins on
+                        // something that drags sideways itself, or is mostly vertical (a scroll), or starts at the very
+                        // edge (the back gesture), is not a tab swipe -- and stays not one however it continues.
+                        let blocked = TabSwipeGuard.blockedStart == drag.startLocation
+                        let allowed = !blocked && session.panel == nil && !session.accountsOpen && session.eventPreview == nil
+                            && !pushedTabs.contains(selection) && drag.startLocation.x > 24
+                        let sideways = abs(drag.translation.width) > abs(drag.translation.height) * 1.5
+                        tabDrag = allowed && sideways ? .tracking : .ignored
+                        if tabDrag == .tracking {
+                            // The pages either side may never have been shown: have them ready as they slide in.
+                            for neighbor in [selected - 1, selected + 1] where items.indices.contains(neighbor) {
+                                visited.insert(items[neighbor].id)
+                            }
+                        }
+                    }
+                    guard tabDrag == .tracking else { return }
+                    var x = drag.translation.width
+                    // Past the first or last tab the pages resist.
+                    let atEdge = (x > 0 && selected == 0) || (x < 0 && selected == items.count - 1)
+                    if atEdge { x = rubberBand(x, limit: size.width) }
+                    dragOffset = x
+                }
+                .onEnded { drag in
+                    defer { TabSwipeGuard.blockedStart = nil }
+                    guard tabDrag == .tracking else { tabDrag = .idle; return }
+                    tabDrag = .idle
+                    // Where the pages would come to rest: the nearest tab to where they are, a decisive flick counting for
+                    // more than where the finger happened to be.
+                    let width = max(size.width, 1)
+                    let flick = drag.predictedEndTranslation.width - drag.translation.width
+                    let projected = drag.translation.width + flick * 0.35
+                    var step = Int((-projected / width).rounded())
+                    step = max(-1, min(1, step))
+                    let target = max(0, min(items.count - 1, selected + step))
+                    withAnimation(reduceMotion ? nil : .smooth(duration: 0.32)) {
+                        dragOffset = 0
+                        selection = items[target].id
+                    }
+                }
+        )
+        // A touch the system took away (a call, a scroll that won) puts the pages back.
+        .onChange(of: touching) { _, now in
+            guard !now else { return }
+            // (A touch that ended normally has been settled by `onEnded` by the next turn; one still tracking was taken away.)
+            Task { @MainActor in
+                guard tabDrag == .tracking else { return }
+                tabDrag = .idle
+                withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { dragOffset = 0 }
+            }
+        }
+    }
+
+    /// Drag distance beyond the end of the tabs: it follows the finger, ever more reluctantly.
+    private func rubberBand(_ x: CGFloat, limit: CGFloat) -> CGFloat {
+        let distance = abs(x)
+        let eased = limit * 0.25 * (1 - 1 / (distance / (limit * 0.5) + 1))
+        return x < 0 ? -eased : eased
     }
 }
+
+/// What the current touch on the pages is doing, decided at its first movement.
+private enum TabDragMode { case idle, tracking, ignored }
 
 /// Set by whatever is being dragged sideways inside a page (a horizontal scroller, a segmented control), so the same drag
 /// doesn't also move to another tab.
