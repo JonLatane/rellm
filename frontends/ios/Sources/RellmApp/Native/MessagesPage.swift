@@ -693,8 +693,11 @@ struct MessageThreadPage: View {
         private func markRead(_ requested: Set<String>) async -> Bool {
             guard !requested.isEmpty else { return false }
             return await serialized { [self] in
-                // Dropped if the reader marked one unread while this waited its turn: their choice wins over the timer.
-                let ids = requested.subtracting(heldUnread)
+                // Dropped if the reader marked one unread while this waited its turn -- here or in another view of the same
+                // conversation, whose own write lands first or after: only what is still on screen in a showing thread is read, so
+                // a view that has since closed (a popover that was maximized) never sends a read of its own. (A skip, not a failure.)
+                guard isActive else { return true }
+                let ids = requested.subtracting(heldUnread).filter { onScreen.contains($0) }
                 guard !ids.isEmpty, let data = session.dataSource(host: account.host, account: account.id),
                     (try? await data.markMessages(Array(ids), unread: false)) != nil
                 else { return false }
