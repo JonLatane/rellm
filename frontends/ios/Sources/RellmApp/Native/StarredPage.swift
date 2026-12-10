@@ -209,7 +209,13 @@ final class StarredModel: ObservableObject {
             // A later page failing keeps what is already loaded (and says there is more) rather than failing the whole list;
             // only the first page's failure is a failure -- except an account that needs signing in again, which is said.
             if fromStart, pagesRead > 0, current()?.posts.isEmpty == false, !Self.needsSignIn(error) {
-                update(id) { $0.loading = false }
+                // What came in stays, and the cursor of the last good page stays with it: the failure is noted under the list
+                // as a failed *later* page, so "Retry" (and scrolling to the end) continues from there.
+                update(id) {
+                    $0.loading = false
+                    $0.failed = true
+                    $0.failedFromStart = false
+                }
                 return
             }
             update(id) {

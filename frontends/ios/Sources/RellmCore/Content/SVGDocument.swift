@@ -42,6 +42,7 @@ public enum SVGDocument {
     public static let maxElements = 4000
     public static let maxDepth = 32
     public static let maxPathBytes = 64 * 1024
+    public static let maxTextBytes = 2048
 
     /// The root `<svg>` element of `data`, or nil if it isn't SVG (or is too big or too deep to bother with).
     public static func parse(_ data: Data) -> SVGElement? {
@@ -223,7 +224,13 @@ public enum SVGDocument {
                     if pair.count == 2 { attributes[pair[0]] = pair[1] }
                 }
             }
+            // (A polygon's `points` are geometry as much as a path's `d`.)
             if let path = attributes["d"], path.utf8.count > SVGDocument.maxPathBytes {
+                tooBig = true
+                parser.abortParsing()
+                return
+            }
+            if let points = attributes["points"], points.utf8.count > SVGDocument.maxPathBytes {
                 tooBig = true
                 parser.abortParsing()
                 return
@@ -235,8 +242,11 @@ public enum SVGDocument {
 
         func parser(_ parser: XMLParser, foundCharacters string: String) {
             // (Only `<text>` has text of its own that is drawn; a long run anywhere else is dropped, not kept.)
-            guard !stack.isEmpty, stack[stack.count - 1].text.utf8.count < 2048 else { return }
-            stack[stack.count - 1].text += string
+            // A chunk is cut to what is left of the allowance, so one big callback can't carry a label past it.
+            guard !stack.isEmpty else { return }
+            let room = SVGDocument.maxTextBytes - stack[stack.count - 1].text.utf8.count
+            guard room > 0 else { return }
+            stack[stack.count - 1].text += string.utf8.count <= room ? string : String(decoding: string.utf8.prefix(room), as: UTF8.self)
         }
 
         func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {

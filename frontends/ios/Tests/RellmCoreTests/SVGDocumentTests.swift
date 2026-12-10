@@ -94,4 +94,12 @@ final class SVGDocumentTests: XCTestCase {
         XCTAssertNil(SVGDocument.parse(Data(repeating: 0x20, count: SVGDocument.maxBytes + 1)))
         XCTAssertNotNil(SVGDocument.parse(Data("<svg><g><rect/></g></svg>".utf8)))
     }
+
+    func testPointsAndTextAreBounded() throws {
+        let points = "<svg><polygon points=\"" + String(repeating: "0,0 ", count: SVGDocument.maxPathBytes) + "\"/></svg>"
+        XCTAssertNil(SVGDocument.parse(Data(points.utf8)))
+        let label = String(repeating: "x", count: SVGDocument.maxTextBytes * 3)
+        let root = try XCTUnwrap(SVGDocument.parse(Data("<svg><text>\(label)</text></svg>".utf8)))
+        XCTAssertLessThanOrEqual(root.children[0].text.utf8.count, SVGDocument.maxTextBytes)
+    }
 }
