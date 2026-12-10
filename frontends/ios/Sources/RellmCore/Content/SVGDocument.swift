@@ -36,13 +36,21 @@ public struct SVGElement: Equatable, Sendable {
 }
 
 public enum SVGDocument {
-    /// The root `<svg>` element of `data`, or nil if it isn't SVG.
+    /// What a document may cost before it is refused: size, number of elements, depth and text -- an SVG comes from anyone who
+    /// can write a post, and small output dimensions say nothing about how much work its tree and paths are.
+    public static let maxBytes = 512 * 1024
+    public static let maxElements = 4000
+    public static let maxDepth = 32
+    public static let maxPathBytes = 64 * 1024
+
+    /// The root `<svg>` element of `data`, or nil if it isn't SVG (or is too big or too deep to bother with).
     public static func parse(_ data: Data) -> SVGElement? {
+        guard data.count <= maxBytes else { return nil }
         let delegate = Builder()
         let parser = XMLParser(data: data)
         parser.delegate = delegate
         parser.shouldResolveExternalEntities = false
-        guard parser.parse(), let root = delegate.root, root.name == "svg" else { return nil }
+        guard parser.parse(), !delegate.tooBig, let root = delegate.root, root.name == "svg" else { return nil }
         return root
     }
 
@@ -88,11 +96,13 @@ public enum SVGDocument {
     }
 
     public static func paint(_ string: String?) -> Paint? {
-        guard let text = string?.trimmingCharacters(in: .whitespaces).lowercased(), !text.isEmpty else { return nil }
+        guard let original = string?.trimmingCharacters(in: .whitespaces), !original.isEmpty else { return nil }
+        let text = original.lowercased()
         if text == "none" || text == "transparent" { return Paint.none }
         if text.hasPrefix("url(") {
-            guard let open = text.firstIndex(of: "#"), let close = text.firstIndex(of: ")"), open < close else { return Paint.none }
-            return .reference(String(text[text.index(after: open)..<close]).trimmingCharacters(in: CharacterSet(charactersIn: "'\" ")))
+            // (The id keeps its own spelling: ids are case-sensitive, and `elementsByID()` has them as written.)
+            guard let open = original.firstIndex(of: "#"), let close = original.firstIndex(of: ")"), open < close else { return Paint.none }
+            return .reference(String(original[original.index(after: open)..<close]).trimmingCharacters(in: CharacterSet(charactersIn: "'\" ")))
         }
         return color(text).map { .color($0) }
     }
@@ -107,7 +117,7 @@ public enum SVGDocument {
                 red: Double((value >> 16) & 0xFF) / 255, green: Double((value >> 8) & 0xFF) / 255, blue: Double(value & 0xFF) / 255)
         }
         if text.hasPrefix("rgb") {
-            guard let open = text.firstIndex(of: "("), let close = text.firstIndex(of: ")") else { return nil }
+            guard let open = text.firstIndex(of: "("), let close = text.firstIndex(of: ")"), open < close else { return nil }
             let parts = text[text.index(after: open)..<close].split(whereSeparator: { $0 == "," || $0 == " " || $0 == "/" })
             let values = parts.compactMap { part -> Double? in
                 part.hasSuffix("%") ? Double(part.dropLast()).map { $0 * 2.55 } : Double(part)
@@ -192,12 +202,20 @@ public enum SVGDocument {
 
     private final class Builder: NSObject, XMLParserDelegate {
         var root: SVGElement?
+        var tooBig = false
         private var stack: [SVGElement] = []
+        private var elements = 0
 
         func parser(
             _ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName qName: String?,
             attributes attributeDict: [String: String]
         ) {
+            elements += 1
+            if elements > SVGDocument.maxElements || stack.count >= SVGDocument.maxDepth {
+                tooBig = true
+                parser.abortParsing()
+                return
+            }
             var attributes = attributeDict
             if let style = attributes["style"] {
                 for declaration in style.split(separator: ";") {
@@ -205,13 +223,19 @@ public enum SVGDocument {
                     if pair.count == 2 { attributes[pair[0]] = pair[1] }
                 }
             }
+            if let path = attributes["d"], path.utf8.count > SVGDocument.maxPathBytes {
+                tooBig = true
+                parser.abortParsing()
+                return
+            }
             // (`xlink:href` and `href` are the same thing.)
             if attributes["href"] == nil, let link = attributes["xlink:href"] { attributes["href"] = link }
             stack.append(SVGElement(name: elementName.split(separator: ":").last.map(String.init) ?? elementName, attributes: attributes))
         }
 
         func parser(_ parser: XMLParser, foundCharacters string: String) {
-            guard !stack.isEmpty else { return }
+            // (Only `<text>` has text of its own that is drawn; a long run anywhere else is dropped, not kept.)
+            guard !stack.isEmpty, stack[stack.count - 1].text.utf8.count < 2048 else { return }
             stack[stack.count - 1].text += string
         }
 

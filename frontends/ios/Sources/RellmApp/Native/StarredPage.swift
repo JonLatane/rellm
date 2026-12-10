@@ -81,6 +81,9 @@ final class StarredModel: ObservableObject {
         /// "Retry" has to repeat.
         var failedFromStart = false
         var loaded = false
+        /// Which incarnation of the account's group this is: a read that began for an earlier one (the account was switched off
+        /// and on again meanwhile) must not write into this one.
+        var epoch = UUID()
     }
 
     /// The enabled Mastodon and Bluesky accounts, each as an empty group (keeping what is already loaded for accounts that stay).
@@ -141,6 +144,13 @@ final class StarredModel: ObservableObject {
 
     private func loadPage(of id: String, fromStart: Bool) async {
         guard let group = groups.first(where: { $0.id == id }), !group.loading else { return }
+        let epoch = group.epoch
+        // (A read for a group that has since been replaced changes nothing.)
+        func update(_ id: String, _ change: (inout ServerGroup) -> Void) {
+            guard let index = groups.firstIndex(where: { $0.id == id && $0.epoch == epoch }) else { return }
+            change(&groups[index])
+        }
+        func current() -> ServerGroup? { groups.first { $0.id == id && $0.epoch == epoch } }
         let cursor = fromStart ? nil : group.next
         if !fromStart && (cursor == nil || !group.loaded) { return }
         update(id) {
@@ -183,11 +193,12 @@ final class StarredModel: ObservableObject {
                     group.failed = false
                     group.failedFromStart = false
                 }
+                guard current() != nil else { return }
                 replacing = false
                 pagesRead += 1
                 guard let next = page.next, next != cursor else { break }
                 if fromStart {
-                    if (groups.first { $0.id == id }?.posts.count ?? 0) >= Self.maxServerStars { break }
+                    if (current()?.posts.count ?? 0) >= Self.maxServerStars { break }
                 } else if added > 0 {
                     break
                 }
@@ -197,7 +208,7 @@ final class StarredModel: ObservableObject {
         } catch {
             // A later page failing keeps what is already loaded (and says there is more) rather than failing the whole list;
             // only the first page's failure is a failure -- except an account that needs signing in again, which is said.
-            if fromStart, pagesRead > 0, !Self.needsSignIn(error) {
+            if fromStart, pagesRead > 0, current()?.posts.isEmpty == false, !Self.needsSignIn(error) {
                 update(id) { $0.loading = false }
                 return
             }
@@ -266,7 +277,8 @@ private struct StarredContent: View {
     private var tab: StarredTab {
         let hasDevice = !session.starred.entries.isEmpty
         if hasDevice && model.hasServerRows { return picked }
-        if model.hasServerRows { return .server }
+        // (With nothing starred on the device, the page waits on the server's stars rather than saying "nothing" or staying blank.)
+        if model.hasServerRows || (!hasDevice && model.serverLoading) { return .server }
         return .device
     }
 

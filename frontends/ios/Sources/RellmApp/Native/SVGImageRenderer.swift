@@ -20,7 +20,12 @@ enum SVGImageRenderer {
 
         let size = CGSize(width: width, height: height)
         let format = UIGraphicsImageRendererFormat()
-        format.scale = scale
+        // The bitmap is at most `maxPixels` big whatever the file says (4000 x 4000 points at 3x would be ~550 MiB): the
+        // scale comes down to fit, and a picture too big even at 1x is not drawn.
+        let maxPixels: CGFloat = 4_000_000
+        let fitted = min(scale, (maxPixels / (width * height)).squareRoot())
+        guard fitted >= 0.25 else { return nil }
+        format.scale = fitted
         format.opaque = false
         let renderer = UIGraphicsImageRenderer(size: size, format: format)
         return renderer.image { context in
@@ -270,7 +275,8 @@ enum SVGImageRenderer {
             } else {
                 image = UIImage(data: payload.data)
             }
-            guard let image else { return }
+            // (A small file can still decode into a huge bitmap.)
+            guard let image, image.size.width * image.size.height * image.scale * image.scale <= 16_000_000 else { return }
             let w = SVGDocument.length(element["width"]) ?? image.size.width
             let h = SVGDocument.length(element["height"]) ?? image.size.height
             image.draw(in: CGRect(x: x, y: y, width: w, height: h))

@@ -245,7 +245,7 @@ private struct MainTabs: View {
                             .allowsHitTesting(panelOpen)
                             .accessibilityHidden(true)
                         // Just below the top bar (the status bar's room, then its row).
-                        let top = safeTop + TopBarMetrics.height + 2
+                        let top = safeTop + TopBarMetrics.height + session.topBarExtra + 2
                         // Room is left below it and to its left (`PanelMargins`) -- touching there closes it.
                         // What sits in front of the card at the bottom: the bar and, when something plays, the mini player.
                         let chrome = (wide ? safeBottom + 12 : NavBarMetrics.top(safeBottom: safeBottom) + 12) + (playback.current != nil ? 64 : 0)
@@ -381,6 +381,7 @@ private struct MainTabs: View {
                 isEnabled: {
                     session.panel == nil && !session.accountsOpen && session.eventPreview == nil && !pushedTabs.contains(selection)
                 },
+                reservedBottom: barInset + (playback.current != nil ? 64 : 0),
                 began: {
                     // The pages either side may never have been shown: have them ready as they slide in.
                     for neighbor in [selected - 1, selected + 1] where items.indices.contains(neighbor) {
@@ -466,7 +467,7 @@ private struct TabPage: View {
                 .environment(\.reportScrolled, { scrolled = $0 })
                 .onPreferenceChange(TopBarAccessoryKey.self) { accessory = $0 }
                 .safeAreaInset(edge: .top, spacing: 0) {
-                    NativeTopBar(title: item.id == "home" ? model.shortName : item.title, item: item, scrolled: scrolled, accessory: accessory)
+                    NativeTopBar(title: item.id == "home" ? model.shortName : item.title, item: item, scrolled: scrolled, accessory: accessory, covered: !router.path.isEmpty)
                 }
         }
         .toolbarBackground(theme.bar, for: .navigationBar)

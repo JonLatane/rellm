@@ -337,7 +337,6 @@ struct MyMediaView: View {
             }
             .padding(.horizontal, 12)
         }
-        .blocksTabSwipe()
     }
 
     @MainActor

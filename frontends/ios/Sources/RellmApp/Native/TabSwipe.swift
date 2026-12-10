@@ -9,11 +9,16 @@ import UIKit
 /// * content that handles sideways drags itself (the calendar's pages, a segmented control) says so with `blocksTabSwipe()`,
 ///   which marks the area it covers.
 ///
+/// A swipe also begins only on the pages themselves -- not on the bottom bar or mini player (`reservedBottom`), nor on the
+/// sidebar, which lies outside the pages' area -- and not while something is presented over the app (a sheet, the video viewer).
+///
 /// A SwiftUI gesture put on the scrollers for this (a zero-distance drag) fought the vertical page scroll -- a vertical drag that
 /// began on a horizontal scroller could not scroll the page -- which is why this looks at the views instead of adding gestures.
 struct TabSwipeRecognizer: UIViewRepresentable {
     /// Whether a swipe may start now (no panel open, no page pushed over the tab).
     var isEnabled: () -> Bool
+    /// The room at the bottom of the pages that belongs to the floating bar and the mini player: a drag that starts there is theirs.
+    var reservedBottom: CGFloat = 0
     var began: () -> Void
     var changed: (CGFloat) -> Void
     /// The horizontal translation and velocity when the finger lifted.
@@ -50,6 +55,7 @@ struct TabSwipeRecognizer: UIViewRepresentable {
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
+            coordinator?.anchor = self
             if let window { coordinator?.attach(to: window) } else { coordinator?.detach() }
         }
     }
@@ -59,6 +65,7 @@ struct TabSwipeRecognizer: UIViewRepresentable {
         var parent: TabSwipeRecognizer
         private let pan = UIPanGestureRecognizer()
         private weak var window: UIWindow?
+        weak var anchor: UIView?
 
         init(_ parent: TabSwipeRecognizer) {
             self.parent = parent
@@ -114,6 +121,13 @@ struct TabSwipeRecognizer: UIViewRepresentable {
             guard abs(translation.x) > abs(translation.y) * 1.5 else { return false }
             let start = CGPoint(x: pan.location(in: window).x - translation.x, y: pan.location(in: window).y - translation.y)
             guard start.x > 24 else { return false }
+            // Only what begins on the pages, and only while nothing is presented over them.
+            guard window.rootViewController?.presentedViewController == nil else { return false }
+            if let anchor {
+                var area = anchor.convert(anchor.bounds, to: nil)
+                area.size.height -= parent.reservedBottom
+                guard area.contains(start) else { return false }
+            }
             return !Self.contentTakesDrag(in: window, at: start, movingRight: translation.x > 0)
         }
 

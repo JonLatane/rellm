@@ -107,7 +107,6 @@ struct EventsContent: View {
                 }
                 .scrollTargetLayout()
             }
-            .blocksTabSwipe()
             .scrollTargetBehavior(.viewAligned)
             // The row runs to the screen's edges; its first tile lines up with the content.
             .padding(.horizontal, strip ? -4 : -12)

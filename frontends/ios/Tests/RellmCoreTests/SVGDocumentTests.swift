@@ -69,4 +69,29 @@ final class SVGDocumentTests: XCTestCase {
         XCTAssertEqual(String(decoding: plain.data, as: UTF8.self), "<svg/>")
         XCTAssertNil(SVGDocument.dataURI("https://example.com/a.svg"))
     }
+
+    func testMalformedColorsAreRefusedNotTrapped() {
+        XCTAssertNil(SVGDocument.color("rgb)1,2,3("))
+        XCTAssertNil(SVGDocument.color("rgb(1,2"))
+        XCTAssertNil(SVGDocument.color("rgb(1,2)"))
+        XCTAssertEqual(SVGDocument.color("rgb(0, 128, 255)"), .init(red: 0, green: 128.0 / 255, blue: 1))
+        XCTAssertNil(SVGDocument.paint("url)#a("))
+    }
+
+    func testReferenceIDsKeepTheirCase() throws {
+        XCTAssertEqual(SVGDocument.paint("url(#MyGradient)"), .reference("MyGradient"))
+        let root = try XCTUnwrap(SVGDocument.parse(Data(#"<svg><linearGradient id="MyGradient"/></svg>"#.utf8)))
+        XCTAssertNotNil(root.elementsByID()["MyGradient"])
+    }
+
+    func testTooBigOrTooDeepDocumentsAreRefused() {
+        let many = "<svg>" + String(repeating: "<rect/>", count: SVGDocument.maxElements + 1) + "</svg>"
+        XCTAssertNil(SVGDocument.parse(Data(many.utf8)))
+        let deep = "<svg>" + String(repeating: "<g>", count: SVGDocument.maxDepth + 1) + String(repeating: "</g>", count: SVGDocument.maxDepth + 1) + "</svg>"
+        XCTAssertNil(SVGDocument.parse(Data(deep.utf8)))
+        let bigPath = "<svg><path d=\"" + String(repeating: "M0 0 ", count: SVGDocument.maxPathBytes) + "\"/></svg>"
+        XCTAssertNil(SVGDocument.parse(Data(bigPath.utf8)))
+        XCTAssertNil(SVGDocument.parse(Data(repeating: 0x20, count: SVGDocument.maxBytes + 1)))
+        XCTAssertNotNil(SVGDocument.parse(Data("<svg><g><rect/></g></svg>".utf8)))
+    }
 }

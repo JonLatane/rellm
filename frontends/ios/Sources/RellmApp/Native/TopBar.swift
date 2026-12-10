@@ -200,10 +200,15 @@ struct NativeTopBar: View {
     var scrolled = false
     /// What the page has put under the row (its Countabilibar): part of the bar, so the bar is as tall as the two together.
     var accessory: TopBarAccessory?
+    /// A page is pushed over the tab's first one, which has its own bar: this one is out of sight.
+    var covered = false
     @EnvironmentObject private var session: NativeSession
     @EnvironmentObject private var sidebar: SidebarState
     @Environment(\.appTheme) private var theme
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.tabIsSelected) private var tabIsSelected
+    /// How tall the accessory is now: what the Messages/Starred popovers (which drop from under the bar) have to clear.
+    @State private var accessoryHeight: CGFloat = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -212,12 +217,24 @@ struct NativeTopBar: View {
                 accessory.view
                     .foregroundStyle(theme.onBar)
                     .transition(.opacity)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { accessoryHeight = $0 }
             }
         }
         .animation(Motion.smooth(duration: 0.3), value: accessory?.id)
+        // The selected tab's bar tells the session how much taller than a bare row it is.
+        .onChange(of: tabIsSelected, initial: true) { _, _ in publishAccessoryHeight() }
+        .onChange(of: accessoryHeight) { _, _ in publishAccessoryHeight() }
+        .onChange(of: accessory == nil) { _, _ in publishAccessoryHeight() }
+        .onChange(of: covered) { _, _ in publishAccessoryHeight() }
         .padding(.bottom, TopBarMetrics.fade)
         .background(TopBarBackdrop(scrolled: scrolled))
         .tint(theme.onBar)
+    }
+
+    private func publishAccessoryHeight() {
+        guard tabIsSelected else { return }
+        let height = accessory == nil || covered ? 0 : accessoryHeight
+        if session.topBarExtra != height { session.topBarExtra = height }
     }
 
     private var row: some View {
@@ -381,12 +398,13 @@ struct StarredBarButton: View {
                     CornerCount(value: count, color: theme.onBar, foreground: theme.bar).offset(x: 3, y: 1)
                 }
                 .overlay(alignment: .bottomTrailing) {
-                    Group {
-                        if serverCount > 0 {
-                            CornerCount(value: serverCount, more: server.serverHasMore, color: theme.onBar, foreground: theme.bar)
-                        } else if server.serverLoading {
+                    // The count, with a spinner beside it for as long as any account's stars are still being read (the count
+                    // is only what has come in so far).
+                    HStack(spacing: 1) {
+                        if server.serverLoading {
                             ProgressView().controlSize(.mini).tint(theme.onBar).frame(width: 15, height: 15)
                         }
+                        CornerCount(value: serverCount, more: server.serverHasMore, color: theme.onBar, foreground: theme.bar)
                     }
                     .offset(x: 3, y: -1)
                 }

@@ -181,7 +181,6 @@ struct RichBlocksView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(text).font(.system(.callout, design: .monospaced)).padding(10)
             }
-            .blocksTabSwipe()
             .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
         case .rule:
             Divider()
@@ -266,7 +265,12 @@ struct RemoteImageView: View {
             }
         }
         .task(id: url) {
-            if let image = await RemoteImageCache.shared.image(for: url) { phase = .loaded(image) } else { phase = .failed }
+            // A new address starts over (the view may be reused for another image), and an answer for an address that is no
+            // longer this view's -- a cancelled task -- is dropped.
+            phase = .loading
+            let image = await RemoteImageCache.shared.image(for: url)
+            guard !Task.isCancelled else { return }
+            if let image { phase = .loaded(image) } else { phase = .failed }
         }
     }
 }
@@ -275,15 +279,31 @@ struct RemoteImageView: View {
 @MainActor
 final class RemoteImageCache {
     static let shared = RemoteImageCache()
-    private let cache = NSCache<NSURL, UIImage>()
+    private let cache: NSCache<NSURL, UIImage> = {
+        let cache = NSCache<NSURL, UIImage>()
+        cache.countLimit = 150
+        cache.totalCostLimit = 48 * 1024 * 1024   // bytes of decoded pixels
+        return cache
+    }()
     private var inFlight: [URL: Task<UIImage?, Never>] = [:]
+    /// The most a download may be: a post can point at anything, and a picture in a post is never this big.
+    private static let maxDownload = 8 * 1024 * 1024
 
     func image(for url: URL) async -> UIImage? {
         if let cached = cache.object(forKey: url as NSURL) { return cached }
         if let running = inFlight[url] { return await running.value }
         let task = Task<UIImage?, Never> {
-            guard url.scheme == "https" || url.scheme == "http", let (data, response) = try? await URLSession.shared.data(from: url) else { return nil }
+            guard url.scheme == "https" || url.scheme == "http", let (bytes, response) = try? await URLSession.shared.bytes(from: url) else { return nil }
             if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) { return nil }
+            // Refused by the size it announces, and cut off at the limit if it announces none or lies.
+            if response.expectedContentLength > Int64(Self.maxDownload) { return nil }
+            var data = Data()
+            do {
+                for try await byte in bytes {
+                    data.append(byte)
+                    if data.count > Self.maxDownload { return nil }
+                }
+            } catch { return nil }
             let isSVG = response.mimeType?.contains("svg") == true || SVGDocument.looksLikeSVG(data)
             // (The drawing is the slow part; off the main actor.)
             return await Task.detached(priority: .userInitiated) {
@@ -293,7 +313,9 @@ final class RemoteImageCache {
         inFlight[url] = task
         let image = await task.value
         inFlight[url] = nil
-        if let image { cache.setObject(image, forKey: url as NSURL) }
+        if let image {
+            cache.setObject(image, forKey: url as NSURL, cost: Int(image.size.width * image.size.height * image.scale * image.scale * 4))
+        }
         return image
     }
 }
@@ -320,7 +342,6 @@ struct RichTableView: View {
             .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.35), lineWidth: 0.5))
             .clipShape(RoundedRectangle(cornerRadius: 6))
         }
-        .blocksTabSwipe()
     }
 
     private func cell(_ cell: RichTableCell?, striped: Bool) -> some View {

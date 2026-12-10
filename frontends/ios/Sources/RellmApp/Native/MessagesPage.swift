@@ -364,7 +364,6 @@ private struct TabChipRow: View {
         )
         .animation(.smooth(duration: 0.2), value: hiddenLeft)
         .animation(.smooth(duration: 0.2), value: hiddenRight)
-        .blocksTabSwipe()
     }
 }
 
