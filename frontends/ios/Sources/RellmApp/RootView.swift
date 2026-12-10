@@ -245,7 +245,9 @@ private struct MainTabs: View {
                             .allowsHitTesting(panelOpen)
                             .accessibilityHidden(true)
                         // Just below the top bar (the status bar's room, then its row).
-                        let top = safeTop + TopBarMetrics.height + session.topBarExtra + 2
+                        // (With the keyboard up, the reply being typed matters more than the bar's Countabilibar: the card starts under the bare row
+                        // and so keeps the room above the keyboard.)
+                        let top = safeTop + TopBarMetrics.height + (keyboard.height > 0 ? 0 : session.topBarExtra) + 2
                         // Room is left below it and to its left (`PanelMargins`) -- touching there closes it.
                         // What sits in front of the card at the bottom: the bar and, when something plays, the mini player.
                         let chrome = (wide ? safeBottom + 12 : NavBarMetrics.top(safeBottom: safeBottom) + 12) + (playback.current != nil ? 64 : 0)
