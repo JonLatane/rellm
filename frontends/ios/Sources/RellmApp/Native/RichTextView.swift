@@ -350,8 +350,10 @@ final class RemoteImageCache {
         } onCancel: {
             Task { @MainActor in if once.take() { self.leave(url) } }
         }
-        if once.take() { leave(url) }
-        if inFlight[url] == task {
+        // The result is recorded while this download still owns the address (the last view to leave would otherwise drop the
+        // entry first, and the picture -- or the failure -- would not be remembered), and only then does the view leave.
+        let owned = inFlight[url] == task
+        if owned {
             inFlight[url] = nil
             if let image {
                 failures[url] = nil
@@ -361,6 +363,7 @@ final class RemoteImageCache {
                 failures[url] = Date().addingTimeInterval(Self.retryAfter)
             }
         }
+        if once.take() { leave(url) }
         return image
     }
 
