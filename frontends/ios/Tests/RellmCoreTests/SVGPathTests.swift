@@ -39,4 +39,10 @@ final class SVGPathTests: XCTestCase {
         XCTAssertLessThanOrEqual(ys.max()!, NetworkMark.butterflySize + 0.5)
         XCTAssertGreaterThanOrEqual(commands.count, 15)
     }
+
+    func testNumbersAfterAClosedPathAreRefusedAndRepeatsAreAccepted() {
+        XCTAssertNil(SVGPath.parse("M0 0 L1 1 Z 5 5"))
+        // Numbers left over repeat the command: "L1 1 2 2" is two lines.
+        XCTAssertEqual(SVGPath.parse("M0 0 L1 1 2 2")?.count, 3)
+    }
 }

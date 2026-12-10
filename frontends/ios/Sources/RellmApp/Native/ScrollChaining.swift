@@ -100,7 +100,11 @@ struct ScrollChaining: UIViewRepresentable {
                 // Dragging up (negative) scrolls the content down: at the bottom, that goes to the page; the same at the top.
                 let atBottom = inner.contentOffset.y >= inner.contentSize.height - inner.bounds.height + inner.adjustedContentInset.bottom - 0.5
                 let atTop = inner.contentOffset.y <= -inner.adjustedContentInset.top + 0.5
-                guard (delta < 0 && atBottom) || (delta > 0 && atTop) else { return }
+                guard (delta < 0 && atBottom) || (delta > 0 && atTop) else {
+                    // The finger turned back and the grid scrolls again: letting go now is the grid's, not a hand-off.
+                    moved = false
+                    return
+                }
                 scroll(outer, by: -delta)
                 moved = true
             case .ended, .cancelled:

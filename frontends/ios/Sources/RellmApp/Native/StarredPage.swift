@@ -77,6 +77,9 @@ final class StarredModel: ObservableObject {
         var next: String?
         var loading = false
         var failed = false
+        /// Whether what failed was a read from the start (the first read, or a refresh) rather than a later page, which is what
+        /// "Retry" has to repeat.
+        var failedFromStart = false
         var loaded = false
     }
 
@@ -120,8 +123,8 @@ final class StarredModel: ObservableObject {
 
     /// Tries again what failed: the first read of the account's list, else its next page.
     func retry(_ id: String) async {
-        let loaded = groups.first { $0.id == id }?.loaded ?? false
-        await loadPage(of: id, fromStart: !loaded)
+        guard let group = groups.first(where: { $0.id == id }) else { return }
+        await loadPage(of: id, fromStart: !group.loaded || group.failedFromStart)
     }
 
     private func update(_ id: String, _ change: (inout ServerGroup) -> Void) {
@@ -140,31 +143,47 @@ final class StarredModel: ObservableObject {
         let book = session.book
         let loader = session.loader
         do {
-            let page: FeedLoader.Page
-            switch group.kind {
-            case .mastodon:
-                guard let account = book.mastodon.first(where: { $0.id == id }) else { throw CancellationError() }
-                page = try await loader.favourites(of: account, cursor: cursor)
-            case .bluesky:
-                guard let account = book.bluesky.first(where: { $0.id == id }) else { throw CancellationError() }
-                page = try await loader.likes(of: account, cursor: cursor)
-            }
-            update(id) { group in
-                if fromStart {
-                    group.posts = page.posts
-                } else {
-                    let known = Set(group.posts.map(\.id))
-                    group.posts += page.posts.filter { !known.contains($0.id) }
+            var cursor = cursor
+            var replacing = fromStart
+            // A page that adds nothing to show (all of it already listed, or filtered out) says nothing about whether more
+            // follows, and no row would be left to read on from: so read on a few pages, until something is added.
+            for _ in 0..<6 {
+                let page: FeedLoader.Page
+                switch group.kind {
+                case .mastodon:
+                    guard let account = book.mastodon.first(where: { $0.id == id }) else { throw CancellationError() }
+                    page = try await loader.favourites(of: account, cursor: cursor)
+                case .bluesky:
+                    guard let account = book.bluesky.first(where: { $0.id == id }) else { throw CancellationError() }
+                    page = try await loader.likes(of: account, cursor: cursor)
                 }
-                group.next = page.next
-                group.loaded = true
-                group.loading = false
+                var added = 0
+                update(id) { group in
+                    if replacing {
+                        group.posts = page.posts
+                        added = page.posts.count
+                    } else {
+                        let known = Set(group.posts.map(\.id))
+                        let new = page.posts.filter { !known.contains($0.id) }
+                        group.posts += new
+                        added = new.count
+                    }
+                    group.next = page.next
+                    group.loaded = true
+                    group.failed = false
+                    group.failedFromStart = false
+                }
+                replacing = false
+                guard added == 0, let next = page.next, next != cursor else { break }
+                cursor = next
             }
+            update(id) { $0.loading = false }
         } catch {
             update(id) {
                 $0.loading = false
-                // (A list that was read before keeps showing; only the first read failing is an error of its own.)
+                // (A list that was read before keeps showing; the failure is noted beside it.)
                 $0.failed = true
+                $0.failedFromStart = fromStart
             }
         }
     }
@@ -174,6 +193,8 @@ final class StarredModel: ObservableObject {
     var serverHasMore: Bool { groups.contains { $0.next != nil } }
     /// Whether anything is starred on a server (what makes the Server tab exist, as in the web app).
     var hasServerStars: Bool { groups.contains { !$0.posts.isEmpty } }
+    /// Whether the Server tab has anything to show: stars, or an account that couldn't be read (which says so, with a Retry).
+    var hasServerRows: Bool { groups.contains { !$0.posts.isEmpty || $0.failed } }
 }
 
 enum StarredTab: Hashable { case device, server }
@@ -230,8 +251,8 @@ private struct StarredContent: View {
     /// Which tab shows: with both kinds of star, the reader's pick; with only server-side ones, those; else this device's.
     private var tab: StarredTab {
         let hasDevice = !session.starred.entries.isEmpty
-        if hasDevice && model.hasServerStars { return picked }
-        if model.hasServerStars { return .server }
+        if hasDevice && model.hasServerRows { return picked }
+        if model.hasServerRows { return .server }
         return .device
     }
 
@@ -271,10 +292,10 @@ private struct StarredContent: View {
         let rows = self.rows
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
-                if hasDevice && model.hasServerStars {
+                if hasDevice && model.hasServerRows {
                     tabs
                 }
-                if !hasDevice && !model.hasServerStars && !model.groups.contains(where: { $0.loading }) {
+                if !hasDevice && !model.hasServerRows && !model.groups.contains(where: { $0.loading }) {
                     ContentUnavailableView(
                         "Nothing starred yet", systemImage: "star",
                         description: Text("Tap the star on a post to keep it here. Stars on this device stay on this device; a connected Mastodon or Bluesky account's favourites and likes are listed here too."))

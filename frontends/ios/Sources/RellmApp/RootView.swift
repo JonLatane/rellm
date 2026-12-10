@@ -102,6 +102,8 @@ private struct MainTabs: View {
         .environment(\.tabNavigator, navigator)
         .environmentObject(playback)
         .environmentObject(video)
+        // Anything that starts playing an audio track ends the video (as opening a video ends the audio).
+        .onAppear { playback.willStart = { [weak video] in video?.close() } }
         .environmentObject(sidebar)
         // An account that is its server's active one is played with the shared token, so a change to either set of tokens
         // refreshes both (`pinnedAccountAuthorizers` reads whichever is newer).
@@ -115,7 +117,7 @@ private struct MainTabs: View {
             if let old { session.unpinMediaAccount(old) }
             if let new { session.pinMediaAccount(new) }
         }
-        .fullScreenCover(item: $video.presented) { _ in
+        .fullScreenCover(item: video.presentation(inSheet: false)) { _ in
             VideoViewer(center: video).environment(\.mediaAuthorizer, video.authorizer)
         }
         .sheet(isPresented: $playback.showsFullPlayer) {
@@ -423,11 +425,12 @@ private struct MainTabs: View {
         // A touch the system took away (a call, a scroll that won) puts the pages back.
         .onChange(of: touching) { _, now in
             guard !now else { return }
-            // (A touch that ended normally has been settled by `onEnded` by the next turn; one still tracking was taken away.)
+            // (A touch that ended normally has been settled by `onEnded` by the next turn; one still tracking was taken away.
+            // Whatever it was, the next touch is classed afresh -- an ignored one that was cancelled would otherwise stay "ignored".)
             Task { @MainActor in
-                guard tabDrag == .tracking else { return }
+                let wasTracking = tabDrag == .tracking
                 tabDrag = .idle
-                withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { dragOffset = 0 }
+                if wasTracking { withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { dragOffset = 0 } }
             }
         }
     }

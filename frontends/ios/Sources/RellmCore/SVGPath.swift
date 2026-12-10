@@ -58,10 +58,6 @@ enum SVGPath {
             index += count
             return values
         }
-        func hasNumber() -> Bool {
-            if index < tokens.count, case .number = tokens[index] { return true }
-            return false
-        }
 
         while index < tokens.count {
             if case .letter(let next) = tokens[index] {
@@ -108,7 +104,7 @@ enum SVGPath {
             default:
                 return nil
             }
-            if !hasNumber() && index < tokens.count, case .number = tokens[index] { return nil }
+            // (Numbers left over repeat the command, as SVG says; after a close they reach the `default` above and the path is refused.)
         }
         return commands
     }

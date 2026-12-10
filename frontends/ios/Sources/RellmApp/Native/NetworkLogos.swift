@@ -7,20 +7,26 @@ import SwiftUI
 final class NetworkLogoStore: ObservableObject {
     @Published private(set) var mastodon: [String: URL] = [:]
     private var asked: Set<String> = []
+    private var retryAfter: [String: Date] = [:]
     private let api = MastodonAPI()
 
     func mastodonLogo(for host: String) -> URL? { mastodon[host] }
 
-    /// Asks instances not asked yet (once each per run: a logo hardly changes).
+    /// Asks instances not asked yet (once each per run: a logo hardly changes -- and an instance that answers without one has
+    /// none). One that couldn't be reached is tried again, but not sooner than a minute after, however many cards ask.
     func refreshMastodon(_ hosts: [String]) async {
-        for host in hosts where asked.insert(host).inserted {
+        let now = Date()
+        for host in hosts where !asked.contains(host) && (retryAfter[host] ?? .distantPast) <= now {
+            asked.insert(host)
             let api = self.api
             Task {
-                if let info = try? await api.instanceInfo(instance: host), let url = info.logoURL {
-                    self.mastodon[host] = url
-                } else {
-                    // (A failed ask is tried again next time the instance is on screen.)
+                do {
+                    let info = try await api.instanceInfo(instance: host)
+                    if let url = info.logoURL { self.mastodon[host] = url }
+                    self.retryAfter.removeValue(forKey: host)
+                } catch {
                     self.asked.remove(host)
+                    self.retryAfter[host] = Date().addingTimeInterval(60)
                 }
             }
         }

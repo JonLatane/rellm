@@ -436,6 +436,7 @@ struct MessageThreadPage: View {
     let thread: MessageThread
     @EnvironmentObject private var session: NativeSession
     @Environment(\.appTheme) private var theme
+    @Environment(\.tabIsSelected) private var tabIsSelected
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var holder = Holder()
     @State private var reply = ""
@@ -517,9 +518,11 @@ struct MessageThreadPage: View {
         .panelMaximize(.messageThread(accountId: account.id, threadId: thread.id))
         .task { await model.load() }
         // Nothing is read while the app isn't in front of the reader; messages still on screen start their time again.
-        .onChange(of: scenePhase) { _, phase in model.setActive(phase == .active) }
+        // (Nor while its tab isn't the one showing, or its popover is closed: a thread stays built there -- `tabIsSelected`.)
+        .onChange(of: scenePhase) { _, phase in model.setActive(phase == .active && tabIsSelected) }
+        .onChange(of: tabIsSelected) { _, selected in model.setActive(scenePhase == .active && selected) }
         .onDisappear { model.setActive(false) }
-        .onAppear { model.setActive(scenePhase == .active) }
+        .onAppear { model.setActive(scenePhase == .active && tabIsSelected) }
     }
 
     private func send(_ model: ThreadModel) async {
@@ -624,6 +627,10 @@ struct MessageThreadPage: View {
         /// A message the reader marked unread while it was on screen stays unread until it has left the screen and come back.
         private var heldUnread: Set<String> = []
         private var timers: [String: Task<Void, Never>] = [:]
+        /// How many times marking a message read has failed while it stayed on screen (a brief outage is tried again, a few times).
+        private var failures: [String: Int] = [:]
+        /// Writes to the server run one after another, so a "mark unread" can never be overtaken by a read that was already on its way.
+        private var lastWrite: Task<Void, Never>?
         private var isActive = true
 
         func appeared(_ id: String) {
@@ -634,6 +641,7 @@ struct MessageThreadPage: View {
         func disappeared(_ id: String) {
             onScreen.remove(id)
             heldUnread.remove(id)
+            failures.removeValue(forKey: id)
             timers.removeValue(forKey: id)?.cancel()
         }
 
@@ -660,30 +668,61 @@ struct MessageThreadPage: View {
                 self.timers.removeValue(forKey: id)
                 // Still there, still unread (a refresh or the reader may have changed it meanwhile).
                 guard self.onScreen.contains(id), self.isUnread(id) else { return }
-                await self.markRead([id])
+                if await self.markRead([id]) {
+                    self.failures.removeValue(forKey: id)
+                } else if self.failures[id, default: 0] < 3 {
+                    // A dropped connection shouldn't leave the message unread for good while the reader is still looking at it.
+                    self.failures[id, default: 0] += 1
+                    self.startTimer(id)
+                }
             }
         }
 
-        private func markRead(_ ids: Set<String>) async {
-            guard !ids.isEmpty, let data = session.dataSource(host: account.host, account: account.id) else { return }
-            if (try? await data.markMessages(Array(ids), unread: false)) != nil {
-                session.inbox.mark(ids, unread: false, accountId: account.id)
+        private func serialized(_ work: @escaping @MainActor () async -> Bool) async -> Bool {
+            let previous = lastWrite
+            let result = Task { @MainActor () -> Bool in
+                await previous?.value
+                return await work()
+            }
+            lastWrite = Task { _ = await result.value }
+            return await result.value
+        }
+
+        /// Whether the messages were marked read (false: nothing to do, or the write failed).
+        @discardableResult
+        private func markRead(_ requested: Set<String>) async -> Bool {
+            guard !requested.isEmpty else { return false }
+            return await serialized { [self] in
+                // Dropped if the reader marked one unread while this waited its turn: their choice wins over the timer.
+                let ids = requested.subtracting(heldUnread)
+                guard !ids.isEmpty, let data = session.dataSource(host: account.host, account: account.id),
+                    (try? await data.markMessages(Array(ids), unread: false)) != nil
+                else { return false }
+                // (And over a read that was already in flight when they chose.)
+                let apply = ids.subtracting(heldUnread)
+                guard !apply.isEmpty else { return true }
+                session.inbox.mark(apply, unread: false, accountId: account.id)
                 withAnimation(.smooth) {
                     messages = messages.map { message in
                         var message = message
-                        if ids.contains(message.id) { message.read = true }
+                        if apply.contains(message.id) { message.read = true }
                         return message
                     }
                 }
+                return true
             }
         }
 
         /// "Mark unread": the message shows its dot again and stays unread while it stays on screen.
         func markUnread(_ id: String) async {
             guard let data = session.dataSource(host: account.host, account: account.id) else { return }
-            if (try? await data.markMessages([id], unread: true)) != nil {
-                heldUnread.insert(id)
-                timers.removeValue(forKey: id)?.cancel()
+            // Before the write, so a read timer about to fire (or one waiting its turn) stands down; it only holds while the
+            // message is on screen -- one that isn't gets its time when it next appears.
+            let onScreenNow = onScreen.contains(id)
+            if onScreenNow { heldUnread.insert(id) }
+            timers.removeValue(forKey: id)?.cancel()
+            let done = await serialized { [self] in
+                guard (try? await data.markMessages([id], unread: true)) != nil else { return false }
                 session.inbox.mark([id], unread: true, accountId: account.id)
                 withAnimation(.smooth) {
                     messages = messages.map { message in
@@ -692,7 +731,9 @@ struct MessageThreadPage: View {
                         return message
                     }
                 }
+                return true
             }
+            if !done { heldUnread.remove(id) }
         }
 
         func markLastUnread() async {

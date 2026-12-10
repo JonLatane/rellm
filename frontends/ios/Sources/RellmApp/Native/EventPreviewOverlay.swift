@@ -37,7 +37,8 @@ struct EventPreviewOverlay: View {
             // As tall as the screen allows -- under the status bar, above the home indicator, with the navigation row between --
             // so an event's whole card is there before it needs to scroll.
             let chrome: CGFloat = 52 + 10 + 24
-            let cardHeight = min(max(proxy.size.height - safeTop - safeBottom - chrome, 280), 760)
+            // (On a short screen -- a phone on its side -- what is left is all there is: the card scrolls inside it.)
+            let cardHeight = min(max(proxy.size.height - safeTop - safeBottom - chrome, 120), 760)
             ZStack {
                 Color.black.opacity(0.4)
                     .ignoresSafeArea()

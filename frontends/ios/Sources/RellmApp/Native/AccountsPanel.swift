@@ -7,6 +7,7 @@ import SwiftUI
 struct AccountsPanel: View {
     @EnvironmentObject private var session: NativeSession
     @EnvironmentObject private var app: AppModel
+    @EnvironmentObject private var video: VideoCenter
     @StateObject private var holder = Holder()
     /// The tallest the card gets (the container decides, so it never reaches under the status bar).
     var maxHeight: CGFloat = 560
@@ -123,7 +124,7 @@ private struct AccountsPanelContent: View {
         .opacity(isOpen ? 1 : 0)
         .liquidGlassCard(cornerRadius: 26, isPresented: isOpen)
         .overlay {
-            if model.isBusy {
+            if model.isBusy && isOpen {
                 ProgressView().padding().background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12)).transition(.opacity)
             }
         }
@@ -155,7 +156,12 @@ private struct AccountsPanelContent: View {
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { myMediaFor = nil } } }
             }
+            // A video started in here is shown over this sheet (the app's own cover can't be presented from under it).
+            .fullScreenCover(item: video.presentation(inSheet: true)) { _ in
+                VideoViewer(center: video).environment(\.mediaAuthorizer, video.authorizer)
+            }
         }
+        .onChange(of: myMediaFor != nil) { _, up in video.sheetUp = up }
         .accessibilityAction(.escape) { close() }
     }
 

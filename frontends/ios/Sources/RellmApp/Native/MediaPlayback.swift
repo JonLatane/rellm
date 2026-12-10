@@ -16,6 +16,8 @@ final class PlaybackCenter: ObservableObject {
     @Published private(set) var position: Double = 0
     @Published private(set) var duration: Double = 0
     @Published var showsFullPlayer = false
+    /// Called as a track is about to start (the video player ends itself).
+    var willStart: (() -> Void)?
 
     /// The tokens private media needs, kept current by the root view.
     @Published var authorizer = MediaAuthorizer() {
@@ -66,6 +68,8 @@ final class PlaybackCenter: ObservableObject {
     func play(_ items: [MediaItem], startAt start: Int, accountId: String? = nil, authorizer queueAuthorizer: MediaAuthorizer? = nil) {
         let audio = items.enumerated().filter { $0.element.kind == .audio }
         guard let first = audio.first(where: { $0.offset >= start }) ?? audio.first else { return }
+        // One thing plays at a time: a video (one in Picture in Picture too) ends when a track starts.
+        willStart?()
         queueAccountId = accountId
         if let accountId, accountAuthorizers[accountId] == nil {
             self.queueAuthorizer = queueAuthorizer ?? self.queueAuthorizer
@@ -485,6 +489,9 @@ final class VideoCenter: NSObject, ObservableObject, AVPlayerViewControllerDeleg
     /// The video whose viewer is on screen (the full-screen cover binds to this).
     @Published var presented: MediaItem?
     @Published private(set) var isPictureInPicture = false
+    /// Set while a sheet that can start a video (My Media) is up: a full-screen cover can't be presented from under a sheet, so
+    /// the sheet presents it itself (`presentation(inSheet:)`) for as long as it is.
+    @Published var sheetUp = false
 
     private(set) var item: MediaItem?
     private(set) var authorizer = MediaAuthorizer()
@@ -503,6 +510,13 @@ final class VideoCenter: NSObject, ObservableObject, AVPlayerViewControllerDeleg
         controller.updatesNowPlayingInfoCenter = true
         controller.entersFullScreenWhenPlaybackBegins = false
         controller.videoGravity = .resizeAspect
+    }
+
+    /// The binding a full-screen cover shows the viewer with: the app's root one, or -- while a sheet is up -- the sheet's.
+    func presentation(inSheet: Bool) -> Binding<MediaItem?> {
+        Binding(
+            get: { self.sheetUp == inSheet ? self.presented : nil },
+            set: { if $0 == nil, self.sheetUp == inSheet { self.presented = nil } })
     }
 
     /// Opens `item` in the viewer. The same video that is already open (in PiP, say) just comes back.
@@ -536,8 +550,14 @@ final class VideoCenter: NSObject, ObservableObject, AVPlayerViewControllerDeleg
         if let start = positions.position(for: item.id) {
             made.seek(to: CMTime(seconds: start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         }
+        // (A sample belongs to the video it was taken from: one queued just before another video opens is dropped, not saved as
+        // the new video's place.)
+        let openedId = item.id
         progressObserver = made.addPeriodicTimeObserver(forInterval: CMTime(seconds: 5, preferredTimescale: 600), queue: .main) { [weak self] time in
-            Task { @MainActor in self?.remember(time.seconds) }
+            Task { @MainActor in
+                guard let self, self.player === made, self.item?.id == openedId else { return }
+                self.remember(time.seconds)
+            }
         }
         presented = item
         made.play()
@@ -578,18 +598,28 @@ final class VideoCenter: NSObject, ObservableObject, AVPlayerViewControllerDeleg
 
     func playerViewControllerWillStartPictureInPicture(_ playerViewController: AVPlayerViewController) {
         isPictureInPicture = true
-        // Started with the player's own button while the app is in use: the video shrinks into the PiP window and the viewer
+    }
+
+    func playerViewControllerDidStartPictureInPicture(_ playerViewController: AVPlayerViewController) {
+        // Started with the player's own button while the app is in use: the video has shrunk into the PiP window and the viewer
         // gets out of the way (as the miniplayer takes a video off its page). Started by the system as the app goes to the
-        // background, the viewer stays, so coming back finds the video where it was.
+        // background, the viewer stays, so coming back finds the video where it was. (Only once it has really started: a PiP
+        // that fails leaves the viewer as it was.)
         if UIApplication.shared.applicationState == .active { presented = nil }
+    }
+
+    func playerViewController(_ playerViewController: AVPlayerViewController, failedToStartPictureInPictureWithError error: Error) {
+        isPictureInPicture = false
+        if item != nil { presented = item }
     }
 
     func playerViewControllerDidStopPictureInPicture(_ playerViewController: AVPlayerViewController) {
         isPictureInPicture = false
         if restoringFromPiP { restoringFromPiP = false; return }
-        // The PiP window's close button (or the video ending there) with the viewer not on screen: the video is done. With the
-        // viewer still up -- PiP ended by coming back to the app -- the video carries on in it.
-        if presented == nil { close() }
+        // The PiP window's close button (or the video ending there) with the viewer not on screen -- or with the app still in the
+        // background, where an automatic PiP's viewer is only waiting: the video is done. With the app back in front and the
+        // viewer up, PiP ended by coming back to the app, and the video carries on in the viewer.
+        if presented == nil || UIApplication.shared.applicationState == .background { close() }
     }
 
     func playerViewController(
