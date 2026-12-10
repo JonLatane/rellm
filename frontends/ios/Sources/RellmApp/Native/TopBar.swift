@@ -332,12 +332,15 @@ private struct CornerCount: View {
     let value: Int
     /// There are more than `value` (a count that could only be read up to a limit): "40+".
     var more = false
+    /// Whether a value over 99 reads "99+" (the message counters). The server star count says what it has: "150", or "300+"
+    /// when it could only be read up to a limit.
+    var capsAt99 = true
     let color: Color
     var foreground: Color = .white
 
     var body: some View {
         if value > 0 {
-            Text(value > 99 ? "99+" : "\(value)\(more ? "+" : "")")
+            Text(capsAt99 && value > 99 ? "99+" : "\(value)\(more ? "+" : "")")
                 .font(.system(size: 10, weight: .bold))
                 .foregroundStyle(foreground)
                 .padding(.horizontal, 4)
@@ -404,7 +407,7 @@ struct StarredBarButton: View {
                         if server.serverLoading {
                             ProgressView().controlSize(.mini).tint(theme.onBar).frame(width: 15, height: 15)
                         }
-                        CornerCount(value: serverCount, more: server.serverHasMore, color: theme.onBar, foreground: theme.bar)
+                        CornerCount(value: serverCount, more: server.serverHasMore, capsAt99: false, color: theme.onBar, foreground: theme.bar)
                     }
                     .offset(x: 3, y: -1)
                 }
