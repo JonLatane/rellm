@@ -1125,10 +1125,9 @@ jobs:
         run: echo ${{ steps.vars.outputs.dated_sha_short }} > deploys/docker/continuous_delivery_hash
 
       - name: Push tag v${{ steps.vars.outputs.full_version }}
-        uses: mathieudutour/github-tag-action@v6.2
-        with:
-          custom_tag: "${{ steps.vars.outputs.full_version }}"
-          github_token: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git tag "v${{ steps.vars.outputs.full_version }}" "${GITHUB_SHA}"
+          git push origin "refs/tags/v${{ steps.vars.outputs.full_version }}"
 
       - name: Extract Changelog
         id: changelog
