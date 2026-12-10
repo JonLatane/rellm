@@ -201,27 +201,20 @@ struct MessagesContent: View {
             ContentUnavailableView {
                 Label("Sign in to see your messages", systemImage: "envelope")
             } actions: {
-                Button("Open Accounts") { withAnimation(.smooth) { session.accountsOpen = true } }
+                Button("Open Accounts") { withAnimation(Motion.panel) { session.accountsOpen = true } }
             }
         } else {
             List {
                 Section {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(shownTabs) { candidate in
-                                MessagesTabChip(tab: candidate, selected: tab == candidate, count: count(candidate)) {
-                                    withAnimation(.smooth) { tab = candidate }
-                                }
-                            }
-                        }
-                        .padding(.horizontal, 16)
+                    TabChipRow(tabs: shownTabs, selected: shownTab, count: count) { candidate in
+                        withAnimation(.smooth) { tab = candidate }
                     }
-                    .blocksTabSwipe()
                     .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets())
+                    .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0))
                 }
                 ForEach(accounts.filter(onShownTab)) { account in
-                    Section(accounts.count > 1 ? "\(account.shownName) · \(account.host)" : "") {
+                    // (No header at all with one account: an empty one still leaves a wide gap above the rows.)
+                    Section {
                         if inbox.failed.contains(account.id) && inbox.snapshots[account.id] == nil {
                             Label("Couldn't load. Pull down to try again.", systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.red)
                         } else if let snapshot = inbox.snapshots[account.id] {
@@ -234,9 +227,13 @@ struct MessagesContent: View {
                         } else {
                             ProgressView().frame(maxWidth: .infinity)
                         }
+                    } header: {
+                        if accounts.count > 1 { Text("\(account.shownName) · \(account.host)") }
                     }
                 }
             }
+            .listSectionSpacing(.compact)
+            .environment(\.defaultMinListHeaderHeight, 0)
             .listStyle(.insetGrouped)
             .reportsScroll()
             .refreshable { await inbox.refresh() }
@@ -309,6 +306,68 @@ struct MessagesContent: View {
     }
 }
 
+/// Where the chip row's content is inside its scroll view (for the edge fades).
+private struct ChipRowMetrics: PreferenceKey, Equatable {
+    var width: CGFloat = 0
+    var minX: CGFloat = 0
+    static var defaultValue: ChipRowMetrics { ChipRowMetrics() }
+    static func reduce(value: inout ChipRowMetrics, nextValue: () -> ChipRowMetrics) { value = nextValue() }
+}
+
+/// The tabs as chips in a row that scrolls sideways when they don't all fit. The edge with more behind it fades out -- so a
+/// tab cut off at the right (Fulfillment, for an admin) reads as "scroll for more" -- and the selected chip is scrolled into view.
+private struct TabChipRow: View {
+    let tabs: [MessagesTab]
+    let selected: MessagesTab
+    let count: (MessagesTab) -> Int
+    let select: (MessagesTab) -> Void
+    @State private var viewport: CGFloat = 0
+    @State private var metrics = ChipRowMetrics()
+    private static let space = "messages-chip-row"
+    private static let fade: CGFloat = 36
+
+    var body: some View {
+        let hiddenLeft = metrics.minX < -4
+        let hiddenRight = metrics.width + metrics.minX > viewport + 4
+        ScrollViewReader { reader in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(tabs) { candidate in
+                        MessagesTabChip(tab: candidate, selected: selected == candidate, count: count(candidate)) { select(candidate) }
+                            .id(candidate)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .background(
+                    GeometryReader { proxy in
+                        Color.clear.preference(
+                            key: ChipRowMetrics.self,
+                            value: ChipRowMetrics(width: proxy.size.width, minX: proxy.frame(in: .named(Self.space)).minX))
+                    })
+            }
+            .coordinateSpace(name: Self.space)
+            .onPreferenceChange(ChipRowMetrics.self) { metrics = $0 }
+            .onChange(of: selected) { _, new in withAnimation(.smooth) { reader.scrollTo(new, anchor: .center) } }
+        }
+        .background(
+            GeometryReader { proxy in
+                Color.clear.onChange(of: proxy.size.width, initial: true) { _, width in viewport = width }
+            })
+        .mask(
+            HStack(spacing: 0) {
+                LinearGradient(colors: [hiddenLeft ? .clear : .black, .black], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: Self.fade)
+                Color.black
+                LinearGradient(colors: [.black, hiddenRight ? .clear : .black], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: Self.fade)
+            }
+        )
+        .animation(.smooth(duration: 0.2), value: hiddenLeft)
+        .animation(.smooth(duration: 0.2), value: hiddenRight)
+        .blocksTabSwipe()
+    }
+}
+
 /// One tab of the Messages page: its name and what is waiting in it.
 private struct MessagesTabChip: View {
     let tab: MessagesTab
@@ -329,7 +388,7 @@ private struct MessagesTabChip: View {
                 }
             }
             .font(.subheadline.weight(.semibold))
-            .padding(.horizontal, 12).padding(.vertical, 7)
+            .padding(.horizontal, 11).padding(.vertical, 6)
             .foregroundStyle(selected ? theme.onBar : theme.text)
             .background(selected ? theme.bar : Color.secondary.opacity(0.14), in: RoundedRectangle(cornerRadius: 10))
         }
@@ -349,13 +408,13 @@ private struct ThreadRow: View {
             AvatarView(url: others.first?.avatarURL, name: others.first?.name ?? "?", size: 42)
             VStack(alignment: .leading, spacing: 2) {
                 HStack {
-                    Text(others.map(\.name).joined(separator: ", ")).font(.headline).lineLimit(1)
+                    Text(others.map(\.name).joined(separator: ", ")).font(thread.unreadCount > 0 ? .headline.weight(.bold) : .headline).lineLimit(1)
                     Spacer()
                     if let latest = thread.latest { Text(latest.createdAt, style: .relative).font(.caption).foregroundStyle(.secondary) }
                 }
                 if let subject = thread.subject { Text(subject).font(.subheadline.weight(.semibold)).lineLimit(1) }
                 if let latest = thread.latest {
-                    Text(latest.rawBody).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                    Text(latest.rawBody).font(.subheadline).foregroundStyle(thread.unreadCount > 0 ? Color.primary : Color.secondary).lineLimit(2)
                 }
             }
             if thread.unreadCount > 0 {
@@ -377,6 +436,7 @@ struct MessageThreadPage: View {
     let thread: MessageThread
     @EnvironmentObject private var session: NativeSession
     @Environment(\.appTheme) private var theme
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var holder = Holder()
     @State private var reply = ""
     @State private var sending = false
@@ -401,7 +461,15 @@ struct MessageThreadPage: View {
                             .frame(maxWidth: .infinity)
                         }
                         ForEach(model.messages) { message in
-                            MessageBubble(message: message, mine: message.sender?.id == account.userId).id(message.id)
+                            let mine = message.sender?.id == account.userId
+                            MessageBubble(message: message, mine: mine, unread: !mine && !message.read) {
+                                Task { await model.markUnread(message.id) }
+                            }
+                            .id(message.id)
+                            // A message counts as read once it has been on screen for a few seconds (as in the web app), not
+                            // the moment the conversation opens.
+                            .onAppear { model.appeared(message.id) }
+                            .onDisappear { model.disappeared(message.id) }
                         }
                     }
                     .padding(12)
@@ -448,6 +516,10 @@ struct MessageThreadPage: View {
         }
         .panelMaximize(.messageThread(accountId: account.id, threadId: thread.id))
         .task { await model.load() }
+        // Nothing is read while the app isn't in front of the reader; messages still on screen start their time again.
+        .onChange(of: scenePhase) { _, phase in model.setActive(phase == .active) }
+        .onDisappear { model.setActive(false) }
+        .onAppear { model.setActive(scenePhase == .active) }
     }
 
     private func send(_ model: ThreadModel) async {
@@ -524,8 +596,9 @@ struct MessageThreadPage: View {
                 }
                 loadedHistory = true
                 appliedGeneration = generation
+                // (Messages that loaded under rows already on screen start their time now.)
+                for id in onScreen { startTimer(id) }
             }
-            await markRead()
         }
 
         /// The next stretch of older messages, put above what is shown.
@@ -540,30 +613,91 @@ struct MessageThreadPage: View {
             let known = Set(messages.map(\.id))
             messages = loaded.messages.filter { !known.contains($0.id) } + messages
             older = loaded.older
-            await markRead()
         }
 
-        /// Opening a conversation reads what is in it.
-        private func markRead() async {
-            let unread = Set(messages.filter { !$0.read && $0.sender?.id != account.userId }.map(\.id))
-            guard !unread.isEmpty, let data = session.dataSource(host: account.host, account: account.id) else { return }
-            if (try? await data.markMessages(Array(unread), unread: false)) != nil {
-                session.inbox.mark(unread, unread: false, accountId: account.id)
-                messages = messages.map { message in
-                    var message = message
-                    if unread.contains(message.id) { message.read = true }
-                    return message
+        // MARK: Reading
+
+        /// How long a message has to stay on screen before it is marked read (the web app waits 5 s after opening a thread).
+        static let readDelay: Duration = .seconds(3)
+        /// The messages on screen now (their rows are in the visible part of the list), whether or not they are unread.
+        private var onScreen: Set<String> = []
+        /// A message the reader marked unread while it was on screen stays unread until it has left the screen and come back.
+        private var heldUnread: Set<String> = []
+        private var timers: [String: Task<Void, Never>] = [:]
+        private var isActive = true
+
+        func appeared(_ id: String) {
+            onScreen.insert(id)
+            startTimer(id)
+        }
+
+        func disappeared(_ id: String) {
+            onScreen.remove(id)
+            heldUnread.remove(id)
+            timers.removeValue(forKey: id)?.cancel()
+        }
+
+        func setActive(_ active: Bool) {
+            isActive = active
+            if active {
+                for id in onScreen { startTimer(id) }
+            } else {
+                for task in timers.values { task.cancel() }
+                timers.removeAll()
+            }
+        }
+
+        private func isUnread(_ id: String) -> Bool {
+            guard let message = messages.first(where: { $0.id == id }) else { return false }
+            return !message.read && message.sender?.id != account.userId
+        }
+
+        private func startTimer(_ id: String) {
+            guard isActive, timers[id] == nil, !heldUnread.contains(id), isUnread(id) else { return }
+            timers[id] = Task { [weak self] in
+                try? await Task.sleep(for: Self.readDelay)
+                guard !Task.isCancelled, let self else { return }
+                self.timers.removeValue(forKey: id)
+                // Still there, still unread (a refresh or the reader may have changed it meanwhile).
+                guard self.onScreen.contains(id), self.isUnread(id) else { return }
+                await self.markRead([id])
+            }
+        }
+
+        private func markRead(_ ids: Set<String>) async {
+            guard !ids.isEmpty, let data = session.dataSource(host: account.host, account: account.id) else { return }
+            if (try? await data.markMessages(Array(ids), unread: false)) != nil {
+                session.inbox.mark(ids, unread: false, accountId: account.id)
+                withAnimation(.smooth) {
+                    messages = messages.map { message in
+                        var message = message
+                        if ids.contains(message.id) { message.read = true }
+                        return message
+                    }
+                }
+            }
+        }
+
+        /// "Mark unread": the message shows its dot again and stays unread while it stays on screen.
+        func markUnread(_ id: String) async {
+            guard let data = session.dataSource(host: account.host, account: account.id) else { return }
+            if (try? await data.markMessages([id], unread: true)) != nil {
+                heldUnread.insert(id)
+                timers.removeValue(forKey: id)?.cancel()
+                session.inbox.mark([id], unread: true, accountId: account.id)
+                withAnimation(.smooth) {
+                    messages = messages.map { message in
+                        var message = message
+                        if message.id == id { message.read = false }
+                        return message
+                    }
                 }
             }
         }
 
         func markLastUnread() async {
-            guard let last = messages.last(where: { $0.sender?.id != account.userId }),
-                let data = session.dataSource(host: account.host, account: account.id)
-            else { return }
-            if (try? await data.markMessages([last.id], unread: true)) != nil {
-                session.inbox.mark([last.id], unread: true, accountId: account.id)
-            }
+            guard let last = messages.last(where: { $0.sender?.id != account.userId }) else { return }
+            await markUnread(last.id)
         }
     }
 
@@ -583,27 +717,90 @@ struct MessageThreadPage: View {
     }
 }
 
+/// One message. A message the reader hasn't read carries the accent-colored dot (it goes once the message has been on screen a
+/// few seconds, `ThreadModel.readDelay`); swiping a message to the left -- or a long press, or VoiceOver's action -- marks it
+/// unread again.
 private struct MessageBubble: View {
     let message: MessageItem
     let mine: Bool
+    /// Not read yet, and not the reader's own.
+    let unread: Bool
+    let markUnread: () -> Void
     @Environment(\.appTheme) private var theme
+    /// How far the message has been dragged to the left.
+    @State private var dragX: CGFloat = 0
+    private static let trigger: CGFloat = 72
 
     var body: some View {
+        ZStack(alignment: .trailing) {
+            // What the swipe is for, revealed behind the message.
+            if !mine && !unread && dragX < -8 {
+                Label("Mark unread", systemImage: "envelope.badge")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(dragX <= -Self.trigger ? theme.accent : Color.secondary)
+                    .opacity(min(1, Double(-dragX) / Double(Self.trigger)))
+                    .padding(.trailing, 4)
+                    .transition(.opacity)
+            }
+            bubble
+                .offset(x: dragX)
+                .simultaneousGesture(swipe)
+        }
+        .animation(.smooth(duration: 0.2), value: unread)
+        .contextMenu {
+            if !mine && !unread {
+                Button { markUnread() } label: { Label("Mark as unread", systemImage: "envelope.badge") }
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(unread ? "Unread" : "")
+        .accessibilityAction(named: "Mark as unread") { if !mine && !unread { markUnread() } }
+    }
+
+    private var bubble: some View {
         HStack {
             if mine { Spacer(minLength: 40) }
             VStack(alignment: mine ? .trailing : .leading, spacing: 3) {
-                if !mine, let sender = message.sender { Text(sender.name).font(.caption.weight(.semibold)).foregroundStyle(.secondary) }
+                if !mine, let sender = message.sender {
+                    HStack(spacing: 6) {
+                        if unread {
+                            Circle().fill(theme.accent).frame(width: 8, height: 8)
+                                .transition(.scale.combined(with: .opacity))
+                                .accessibilityHidden(true)
+                        }
+                        Text(sender.name).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    }
+                }
                 VStack(alignment: .leading, spacing: 4) {
                     if let subject = message.subject { Text(subject).font(.subheadline.weight(.semibold)) }
                     RichBlocksView(blocks: message.body).environment(\.loadsRemoteImages, false)
                 }
                 .padding(10)
                 .background(mine ? theme.accent.opacity(0.18) : Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
+                // The unread message's bubble has an outline in the accent color as well, so it reads at a glance.
+                .overlay {
+                    if unread { RoundedRectangle(cornerRadius: 14).strokeBorder(theme.accent.opacity(0.7), lineWidth: 1.5) }
+                }
                 Text(message.createdAt, format: .dateTime.month(.abbreviated).day().hour().minute()).font(.caption2).foregroundStyle(.secondary)
             }
             if !mine { Spacer(minLength: 40) }
         }
-        .accessibilityElement(children: .combine)
+    }
+
+    /// A clearly sideways drag to the left. (Vertical drags are the list's scrolling, which this leaves alone, as it does a
+    /// drag from the screen's left edge, the back gesture's.)
+    private var swipe: some Gesture {
+        DragGesture(minimumDistance: 18, coordinateSpace: .local)
+            .onChanged { drag in
+                guard !mine, !unread, abs(drag.translation.width) > abs(drag.translation.height) * 1.6 else { return }
+                dragX = min(0, max(-Self.trigger * 1.4, drag.translation.width))
+            }
+            .onEnded { drag in
+                let triggered = !mine && !unread && drag.translation.width <= -Self.trigger
+                    && abs(drag.translation.width) > abs(drag.translation.height) * 1.6
+                withAnimation(.snappy(duration: 0.25)) { dragX = 0 }
+                if triggered { markUnread() }
+            }
     }
 }
 

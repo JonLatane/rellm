@@ -142,6 +142,24 @@ final class MastodonAPITests: XCTestCase {
         XCTAssertEqual(trending.next, "22", "trending pages by offset")
     }
 
+    func testFavouritesPageByTheLinkHeader() async throws {
+        let link = #"<https://mastodon.example/api/v1/favourites?limit=20&max_id=4567>; rel="next", <https://mastodon.example/api/v1/favourites?limit=20&min_id=9999>; rel="prev""#
+        let transport = FakeTransport { _ in (Data(#"[{"id":"30"},{"id":"12"}]"#.utf8), 200, ["Link": link]) }
+        let api = MastodonAPI(transport: transport)
+        let page = try await api.favourites(instance: "mastodon.example", token: "tok", cursor: "8000")
+        XCTAssertEqual(page.statuses.count, 2)
+        XCTAssertEqual(page.next, "4567", "favourites page by the favourite's ID from the Link header, not by the last status's")
+        XCTAssertEqual(transport.requests[0].url?.path, "/api/v1/favourites")
+        XCTAssertEqual(transport.requests[0].url?.query, "limit=20&max_id=8000")
+        XCTAssertEqual(transport.requests[0].value(forHTTPHeaderField: "Authorization"), "Bearer tok")
+
+        let last = MastodonAPI(transport: FakeTransport { _ in (Data(#"[{"id":"1"}]"#.utf8), 200, [:]) })
+        let end = try await last.favourites(instance: "mastodon.example", token: "tok")
+        XCTAssertNil(end.next, "no Link header, no next page")
+        XCTAssertNil(MastodonAPI.nextCursor(inLinkHeader: #"<https://x.example/a?min_id=1>; rel="prev""#))
+        XCTAssertNil(MastodonAPI.nextCursor(inLinkHeader: nil))
+    }
+
     func testAnEmptyPageEndsPaging() async throws {
         let api = MastodonAPI(transport: FakeTransport { _ in (Data("[]".utf8), 200, [:]) })
         let page = try await api.timeline(.home, instance: "mastodon.example", token: "t")

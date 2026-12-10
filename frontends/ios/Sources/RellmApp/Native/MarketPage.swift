@@ -340,7 +340,7 @@ private struct MarketContent: View {
                         }
                         Task { await model.buy(product) }
                     },
-                    signIn: { withAnimation(.smooth) { session.accountsOpen = true } },
+                    signIn: { withAnimation(Motion.panel) { session.accountsOpen = true } },
                     openOnWeb: { if let url = ServerEndpoint(model.host)?.url(path: "/market") { checkout = WebLink(url: url) } })
             }
         }

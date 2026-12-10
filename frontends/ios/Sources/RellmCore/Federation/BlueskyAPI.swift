@@ -181,6 +181,14 @@ struct BlueskyAPI: Sendable {
         return FeedPage(items: json["posts"]?.array ?? [], cursor: json["cursor"]?.text)
     }
 
+    /// `app.bsky.feed.getActorLikes`: the posts `actor` has liked, newest like first (the account's own likes need its session).
+    func likes(actor: String, host: String?, accessJwt: String, cursor: String? = nil, limit: Int = 30) async throws -> FeedPage {
+        var query = [("actor", actor), ("limit", String(limit))]
+        if let cursor { query.append(("cursor", cursor)) }
+        let json = try await get(host: host ?? Self.defaultPDS, method: "app.bsky.feed.getActorLikes", query: query, bearer: accessJwt)
+        return FeedPage(items: json["feed"]?.array ?? [], cursor: json["cursor"]?.text)
+    }
+
     static func timestamp(_ date: Date) -> String {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime]

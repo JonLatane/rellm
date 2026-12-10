@@ -13,6 +13,8 @@ struct SourceStyle: Equatable {
     /// "⇄ Mastodon" / "⇄ Bluesky" under the name for the other networks.
     var service: String?
     var logoURL: URL?
+    /// Bluesky's butterfly stands in for a logo image.
+    var butterfly = false
     /// Rellm servers' logos are squares; a Bluesky one is a circle (an avatar).
     var circularLogo: Bool { source.kind == .bluesky }
 
@@ -29,7 +31,8 @@ struct SourceStyle: Equatable {
 
     @MainActor
     static func resolve(
-        _ source: FeedSource, mainHost: String, mainBranding: ServerBranding, brandings: ServerBrandingStore, dark: Bool
+        _ source: FeedSource, mainHost: String, mainBranding: ServerBranding, brandings: ServerBrandingStore,
+        logos: NetworkLogoStore? = nil, dark: Bool
     ) -> SourceStyle {
         switch source.kind {
         case .rellm:
@@ -42,10 +45,13 @@ struct SourceStyle: Equatable {
                 name: branding.shortDisplayName(fallback: source.host), service: nil, logoURL: logo)
         case .mastodon:
             return SourceStyle(
-                source: source, theme: AppTheme(branding: mainBranding, dark: dark), name: source.host, service: "⇄ Mastodon", logoURL: nil)
+                source: source, theme: AppTheme(branding: mainBranding, dark: dark), name: source.host, service: "⇄ Mastodon",
+                logoURL: logos?.mastodonLogo(for: source.host))
         case .bluesky:
-            return SourceStyle(
+            var style = SourceStyle(
                 source: source, theme: AppTheme(branding: mainBranding, dark: dark), name: "Bluesky", service: "⇄ Bluesky", logoURL: nil)
+            style.butterfly = true
+            return style
         }
     }
 }
@@ -57,23 +63,25 @@ struct SourceStyled<Content: View>: View {
     @EnvironmentObject private var session: NativeSession
 
     var body: some View {
-        Inner(source: source, brandings: session.serverBrandings, content: content)
+        Inner(source: source, brandings: session.serverBrandings, logos: session.networkLogos, content: content)
     }
 
     private struct Inner: View {
         let source: FeedSource
         @ObservedObject var brandings: ServerBrandingStore
+        @ObservedObject var logos: NetworkLogoStore
         let content: (SourceStyle) -> Content
         @EnvironmentObject private var session: NativeSession
         @EnvironmentObject private var app: AppModel
         @Environment(\.colorScheme) private var scheme
 
         var body: some View {
-            content(SourceStyle.resolve(source, mainHost: session.mainHost, mainBranding: app.branding, brandings: brandings, dark: scheme == .dark))
+            content(SourceStyle.resolve(source, mainHost: session.mainHost, mainBranding: app.branding, brandings: brandings, logos: logos, dark: scheme == .dark))
                 // A server whose content is on screen is asked for its branding (the store keeps what it has, dedupes the
                 // requests of every card from one server, and doesn't re-ask within 15 minutes).
                 .task(id: source) {
                     if source.kind == .rellm, source.host != session.mainHost { await brandings.refresh([source.host]) }
+                    if source.kind == .mastodon { await logos.refreshMastodon([source.host]) }
                 }
         }
     }
@@ -128,7 +136,13 @@ struct SourceLabel: View {
     }
 
     @ViewBuilder private var logo: some View {
-        if let url = style.logoURL {
+        if style.butterfly {
+            BlueskyButterfly()
+                .fill(Color(red: 0.07, green: 0.52, blue: 1.0))
+                .padding(logoSize * 0.06)
+                .frame(width: logoSize, height: logoSize)
+                .accessibilityHidden(true)
+        } else if let url = style.logoURL {
             MediaImage(url: url) { phase in
                 if case .success(let image) = phase {
                     image.resizable().scaledToFit()

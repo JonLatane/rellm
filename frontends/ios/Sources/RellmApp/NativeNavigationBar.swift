@@ -14,9 +14,9 @@ enum NavBarMetrics {
     /// contrasts with it) reads the same whatever the page behind the glass looks like.
     static let selectedOpacity: Double = 0.96
 
-    /// Space under the bar. It sits close to the bottom edge, following the screen's corner as the system tab bar does:
-    /// only a little of the home indicator's area (`safeBottom`, 34 pt on a phone with one) is left under it.
-    static func bottomPadding(safeBottom: CGFloat) -> CGFloat { max(safeBottom - 22, 6) }
+    /// Space under the bar. It sits near the bottom edge but clear of the screen's rounded corners and of the home indicator's
+    /// gesture area (`safeBottom`, 34 pt on a phone with one): raised from the 12 pt it had, which tapped into both.
+    static func bottomPadding(safeBottom: CGFloat) -> CGFloat { max(safeBottom - 10, 12) }
 
     /// Where the bar's top edge is, from the bottom of the screen.
     static func top(safeBottom: CGFloat) -> CGFloat { bottomPadding(safeBottom: safeBottom) + rowHeight }

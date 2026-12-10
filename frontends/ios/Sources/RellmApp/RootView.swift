@@ -125,10 +125,10 @@ private struct MainTabs: View {
         }
         // The Accounts card and the Messages/Starred popovers never share the screen.
         .onChange(of: session.accountsOpen) { _, open in
-            if open { withAnimation(.smooth) { session.panel = nil } }
+            if open { withAnimation(Motion.panel) { session.panel = nil } }
         }
         .onChange(of: session.panel) { _, panel in
-            if panel != nil { withAnimation(.smooth) { session.accountsOpen = false } }
+            if panel != nil { withAnimation(Motion.panel) { session.accountsOpen = false } }
             syncPanelContent(open: panel)
         }
         .sheet(item: $session.composer) { request in
@@ -183,7 +183,7 @@ private struct MainTabs: View {
                     NativeSidebar(
                         items: model.tabItems, selection: $selection, palette: palette, dark: dark,
                         accountsOpen: session.accountsOpen, signedIn: session.isLoggedIn,
-                        toggleAccounts: { withAnimation(.smooth) { session.accountsOpen.toggle() } },
+                        toggleAccounts: { withAnimation(Motion.panel) { session.accountsOpen.toggle() } },
                         collapse: { withAnimation(.smooth) { sidebar.isExpanded = false } }
                     )
                     .padding(.horizontal, 8)
@@ -199,7 +199,7 @@ private struct MainTabs: View {
                     let accountsOpen = session.accountsOpen
                     Color.black.opacity(accountsOpen ? 0.25 : 0)
                         .ignoresSafeArea()
-                        .onTapGesture { withAnimation(.smooth) { session.accountsOpen = false } }
+                        .onTapGesture { withAnimation(Motion.panel) { session.accountsOpen = false } }
                         .allowsHitTesting(accountsOpen)
                         .accessibilityHidden(true)
                     // A card above the Accounts button, never the full screen: bottom right over the bar, or (wide)
@@ -210,7 +210,7 @@ private struct MainTabs: View {
                             maxHeight: max(0, proxy.size.height - (keyboard.height > 0 ? keyboard.height + 8 : (wide ? safeBottom + 8 : NavBarMetrics.top(safeBottom: safeBottom))) - safeTop - 80),
                             isOpen: accountsOpen
                         ) {
-                            withAnimation(.smooth) { session.accountsOpen = false }
+                            withAnimation(Motion.panel) { session.accountsOpen = false }
                         }
                         if wide { Spacer(minLength: 0) }
                     }
@@ -220,7 +220,6 @@ private struct MainTabs: View {
                     .animation(.smooth(duration: 0.25), value: keyboard.height)
                     .frame(maxHeight: .infinity, alignment: .bottom)
                     .scaleEffect(accountsOpen ? 1 : 0.85, anchor: wide ? .bottomLeading : .bottomTrailing)
-                    .opacity(accountsOpen ? 1 : 0)
                     .allowsHitTesting(accountsOpen)
                     .accessibilityHidden(!accountsOpen)
                     // The Messages / Starred popover: drops from the top bar like the Create menu does, over the app, on glass.
@@ -232,7 +231,7 @@ private struct MainTabs: View {
                         let panel = panelKind
                         Color.black.opacity(panelOpen ? 0.25 : 0)
                             .ignoresSafeArea()
-                            .onTapGesture { withAnimation(Motion.smooth) { session.panel = nil } }
+                            .onTapGesture { withAnimation(Motion.panel) { session.panel = nil } }
                             .allowsHitTesting(panelOpen)
                             .accessibilityHidden(true)
                         // Just below the top bar (the status bar's room, then its row).
@@ -248,22 +247,22 @@ private struct MainTabs: View {
                         // usable minimum.
                         let room = proxy.size.height - top - bottom - keyboard.height
                         TopPanelCard(
-                            kind: panel, content: panelContent, maxHeight: keyboard.height > 0 ? max(100, room) : max(220, room),
-                            close: { withAnimation(Motion.smooth) { session.panel = nil } },
+                            kind: panel, content: panelContent, isOpen: panelOpen, maxHeight: keyboard.height > 0 ? max(100, room) : max(220, room),
+                            close: { withAnimation(Motion.panel) { session.panel = nil } },
                             maximize: {
                                 session.pendingRoute = panel == .messages ? .messages : .starred
-                                withAnimation(Motion.smooth) { session.panel = nil }
+                                withAnimation(Motion.panel) { session.panel = nil }
                             },
                             maximizeRoute: { route in
                                 session.pendingRoute = route
-                                withAnimation(Motion.smooth) { session.panel = nil }
+                                withAnimation(Motion.panel) { session.panel = nil }
                             }
                         )
                         .environment(
                             \.openRoute,
                             { route in
                                 session.pendingRoute = route
-                                withAnimation(Motion.smooth) { session.panel = nil }
+                                withAnimation(Motion.panel) { session.panel = nil }
                             }
                         )
                         .environment(
@@ -271,7 +270,7 @@ private struct MainTabs: View {
                             OpenURLAction { url in
                                 if let route = session.route(for: url) {
                                     session.pendingRoute = route
-                                    withAnimation(Motion.smooth) { session.panel = nil }
+                                    withAnimation(Motion.panel) { session.panel = nil }
                                     return .handled
                                 }
                                 return .systemAction
@@ -285,7 +284,6 @@ private struct MainTabs: View {
                         // Beside the buttons, which are at the right: the card hangs from them.
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                         .scaleEffect(panelOpen ? 1 : 0.88, anchor: panel == .messages ? UnitPoint(x: 0.74, y: 0) : UnitPoint(x: 0.88, y: 0))
-                        .opacity(panelOpen ? 1 : 0)
                         .allowsHitTesting(panelOpen)
                         .accessibilityHidden(!panelOpen)
                     }
@@ -299,7 +297,7 @@ private struct MainTabs: View {
                         NativeNavigationBar(
                             items: model.tabItems, selection: $selection, palette: palette, dark: dark,
                             accountsOpen: session.accountsOpen, signedIn: session.isLoggedIn,
-                            toggleAccounts: { withAnimation(.smooth) { session.accountsOpen.toggle() } }
+                            toggleAccounts: { withAnimation(Motion.panel) { session.accountsOpen.toggle() } }
                         )
                         .padding(.bottom, NavBarMetrics.bottomPadding(safeBottom: safeBottom))
                     }

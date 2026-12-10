@@ -247,6 +247,28 @@ struct FeedLoader: Sendable {
 
     /// How many timeline pages a cutoff read may skip through to reach posts older than it.
     static let maxCutoffPages = 5
+
+    // MARK: Stars kept on a server
+
+    /// One page of what a connected Mastodon account has favourited, newest first.
+    func favourites(of account: MastodonAccount, cursor: String?) async throws -> Page {
+        let api = accounts.mastodonAPI
+        let adapter = MastodonAdapter(instance: account.instanceHost)
+        let result = try await accounts.performMastodon(accountId: account.id) { account in
+            try await api.favourites(instance: account.instanceHost, token: account.accessToken, cursor: cursor)
+        }
+        return Page(posts: result.statuses.compactMap { adapter.post($0) }, next: result.next)
+    }
+
+    /// One page of what a connected Bluesky account has liked, newest first.
+    func likes(of account: BlueskyAccount, cursor: String?) async throws -> Page {
+        let api = accounts.blueskyAPI
+        let adapter = BlueskyAdapter()
+        let result = try await accounts.performBluesky(accountId: account.id) { account in
+            try await api.likes(actor: account.did, host: account.pdsHost, accessJwt: account.accessJwt, cursor: cursor)
+        }
+        return Page(posts: result.items.compactMap { adapter.post($0) }, next: result.cursor)
+    }
 }
 
 /// A short, PII-free message for a failed source's chip.

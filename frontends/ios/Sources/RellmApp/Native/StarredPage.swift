@@ -1,16 +1,28 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
-/// The posts the reader has starred (newest star first), fetched from their servers as they are shown.
+/// What the Starred page shows, as the web app's Starred panel does: the posts starred *on this device* (Rellm keeps no star per
+/// person on the server; they are looked up on the posts' servers as they are shown) and the ones *kept on a server* -- a
+/// connected Mastodon account's favourites and a Bluesky account's likes -- grouped under the account they belong to.
 @MainActor
 final class StarredModel: ObservableObject {
     @Published private(set) var posts: [String: FeedPost] = [:]
+    /// Starred posts a server says are gone (or not visible any more).
     @Published private(set) var missing: Set<String> = []
+    /// Starred posts whose server didn't answer: not gone, left to try again.
+    @Published private(set) var failed: Set<String> = []
     @Published private(set) var loading = false
+    /// Each connected Mastodon / Bluesky account's stars on its own server.
+    @Published private(set) var groups: [ServerGroup] = []
     private let session: NativeSession
 
     init(session: NativeSession) { self.session = session }
 
     nonisolated static func key(_ entry: StarredPosts.Entry) -> String { "\(entry.host)/\(entry.postId)" }
+
+    // MARK: Stars on this device
 
     /// Fetches the starred posts not shown yet; `refreshAll` (pull to refresh) asks for every one again, so an edited post
     /// updates and one that was deleted or is no longer visible says so.
@@ -37,56 +49,141 @@ final class StarredModel: ObservableObject {
                 if let post {
                     posts[key] = post
                     missing.remove(key)
-                }
-                if gone {
+                    failed.remove(key)
+                } else if gone {
                     posts[key] = nil
                     missing.insert(key)
+                    failed.remove(key)
+                } else if posts[key] == nil {
+                    failed.insert(key)
                 }
             }
         }
     }
+
+    // MARK: Stars kept on a server
+
+    struct ServerGroup: Identifiable, Equatable {
+        enum Kind: Equatable { case mastodon, bluesky }
+        /// The account's own ID (`AccountBook` ones: "mastodon:host:name", "bluesky:did").
+        var id: String
+        var kind: Kind
+        /// "@name" or the Bluesky display name, with the account's server / handle under it.
+        var title: String
+        var badge: String
+        var avatarURL: URL?
+        var posts: [FeedPost] = []
+        /// Where the next (older) page continues; nil when the account's list has been read to its end.
+        var next: String?
+        var loading = false
+        var failed = false
+        var loaded = false
+    }
+
+    /// The enabled Mastodon and Bluesky accounts, each as an empty group (keeping what is already loaded for accounts that stay).
+    private func currentAccounts() -> [ServerGroup] {
+        let book = session.book
+        let mastodon = book.enabledMastodon.map { account in
+            ServerGroup(
+                id: account.id, kind: .mastodon, title: "@\(account.username)", badge: account.instanceHost,
+                avatarURL: account.avatarURL.flatMap(URL.init(string:)))
+        }
+        let bluesky = book.enabledBluesky.map { account in
+            ServerGroup(
+                id: account.id, kind: .bluesky, title: account.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? "@\(account.handle)",
+                badge: "@\(account.handle)", avatarURL: account.avatarURL.flatMap(URL.init(string:)))
+        }
+        return mastodon + bluesky
+    }
+
+    /// Reads the first page of every connected account's server-side stars (all of them again with `refreshAll`). Accounts that
+    /// were switched off or signed out drop out; the others keep what they show while it is read again.
+    func loadServer(refreshAll: Bool = false) async {
+        let wanted = currentAccounts()
+        let old = Dictionary(uniqueKeysWithValues: groups.map { ($0.id, $0) })
+        groups = wanted.map { account in
+            var kept = old[account.id] ?? account
+            // (The account's name and picture may have changed.)
+            kept.title = account.title
+            kept.badge = account.badge
+            kept.avatarURL = account.avatarURL
+            return kept
+        }
+        let toLoad = groups.filter { refreshAll || !$0.loaded }.map(\.id)
+        await withTaskGroup(of: Void.self) { group in
+            for id in toLoad { group.addTask { await self.loadPage(of: id, fromStart: true) } }
+        }
+    }
+
+    /// The next page of one account's stars (the end of its list scrolled into view).
+    func loadMore(_ id: String) async { await loadPage(of: id, fromStart: false) }
+
+    /// Tries again what failed: the first read of the account's list, else its next page.
+    func retry(_ id: String) async {
+        let loaded = groups.first { $0.id == id }?.loaded ?? false
+        await loadPage(of: id, fromStart: !loaded)
+    }
+
+    private func update(_ id: String, _ change: (inout ServerGroup) -> Void) {
+        guard let index = groups.firstIndex(where: { $0.id == id }) else { return }
+        change(&groups[index])
+    }
+
+    private func loadPage(of id: String, fromStart: Bool) async {
+        guard let group = groups.first(where: { $0.id == id }), !group.loading else { return }
+        let cursor = fromStart ? nil : group.next
+        if !fromStart && (cursor == nil || !group.loaded) { return }
+        update(id) {
+            $0.loading = true
+            $0.failed = false
+        }
+        let book = session.book
+        let loader = session.loader
+        do {
+            let page: FeedLoader.Page
+            switch group.kind {
+            case .mastodon:
+                guard let account = book.mastodon.first(where: { $0.id == id }) else { throw CancellationError() }
+                page = try await loader.favourites(of: account, cursor: cursor)
+            case .bluesky:
+                guard let account = book.bluesky.first(where: { $0.id == id }) else { throw CancellationError() }
+                page = try await loader.likes(of: account, cursor: cursor)
+            }
+            update(id) { group in
+                if fromStart {
+                    group.posts = page.posts
+                } else {
+                    let known = Set(group.posts.map(\.id))
+                    group.posts += page.posts.filter { !known.contains($0.id) }
+                }
+                group.next = page.next
+                group.loaded = true
+                group.loading = false
+            }
+        } catch {
+            update(id) {
+                $0.loading = false
+                // (A list that was read before keeps showing; only the first read failing is an error of its own.)
+                $0.failed = true
+            }
+        }
+    }
+
+    /// How many posts the server tab lists, and whether there may be more than that.
+    var serverCount: Int { groups.reduce(0) { $0 + $1.posts.count } }
+    var serverHasMore: Bool { groups.contains { $0.next != nil } }
+    /// Whether anything is starred on a server (what makes the Server tab exist, as in the web app).
+    var hasServerStars: Bool { groups.contains { !$0.posts.isEmpty } }
 }
+
+enum StarredTab: Hashable { case device, server }
 
 struct StarredPage: View {
     @EnvironmentObject private var session: NativeSession
     @StateObject private var holder = Holder()
-    @Environment(\.barInset) private var barInset
 
     var body: some View {
-        let model = holder.model(session: session)
-        let entries = session.starred.entries
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 12) {
-                if entries.isEmpty {
-                    ContentUnavailableView("Nothing starred yet", systemImage: "star", description: Text("Tap the star on a post to keep it here. Stars are kept on this device."))
-                }
-                ForEach(entries, id: \.self) { entry in
-                    let key = StarredModel.key(entry)
-                    if let post = model.posts[key] {
-                        PostCard(post: post)
-                    } else if model.missing.contains(key) {
-                        HStack {
-                            Label("This post isn't available any more", systemImage: "questionmark.folder").foregroundStyle(.secondary)
-                            Spacer()
-                            Button("Remove") { Task { _ = await session.toggleStar(host: entry.host, postId: entry.postId) } }
-                        }
-                        .padding(14)
-                        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
-                    } else {
-                        ProgressView().frame(maxWidth: .infinity).padding()
-                    }
-                }
-            }
-            .padding(12)
-        }
-        .reportsScroll()
-        .contentMargins(.bottom, barInset, for: .scrollContent)
-        .contentMargins(.bottom, barInset, for: .scrollIndicators)
-        .barTitle("Starred")
-        .navigationBarTitleDisplayMode(.inline)
-        .task { await model.load() }
-        .refreshable { await model.load(refreshAll: true) }
-        .onChange(of: session.starred) { _, _ in Task { await model.load() } }
+        StarredContent(model: holder.model(session: session))
     }
 
     @MainActor
@@ -98,5 +195,231 @@ struct StarredPage: View {
             created = model
             return model
         }
+    }
+}
+
+/// One row of the list: a post starred on this device, a connected account's heading, one of its posts, or a note about its list.
+private enum StarredRow: Identifiable, Equatable {
+    case device(StarredPosts.Entry)
+    case chip(StarredModel.ServerGroup, collapsed: Bool)
+    case server(groupId: String, post: FeedPost, isLast: Bool)
+    case status(groupId: String, text: String, retry: Bool)
+    case loading(groupId: String)
+
+    var id: String {
+        switch self {
+        case .device(let entry): "device:\(StarredModel.key(entry))"
+        case .chip(let group, _): "chip:\(group.id)"
+        case .server(let groupId, let post, _): "server:\(groupId):\(post.id)"
+        case .status(let groupId, _, _): "status:\(groupId)"
+        case .loading(let groupId): "loading:\(groupId)"
+        }
+    }
+}
+
+private struct StarredContent: View {
+    /// The page watches the model itself (a page holding it only through a holder never redrew when a load finished, which left
+    /// the list on its spinner for good).
+    @ObservedObject var model: StarredModel
+    @EnvironmentObject private var session: NativeSession
+    @Environment(\.barInset) private var barInset
+    @Environment(\.appTheme) private var theme
+    @State private var picked: StarredTab = .device
+    @State private var collapsed: Set<String> = []
+
+    /// Which tab shows: with both kinds of star, the reader's pick; with only server-side ones, those; else this device's.
+    private var tab: StarredTab {
+        let hasDevice = !session.starred.entries.isEmpty
+        if hasDevice && model.hasServerStars { return picked }
+        if model.hasServerStars { return .server }
+        return .device
+    }
+
+    private var deviceName: String {
+        #if os(iOS)
+        UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
+        #else
+        "Mac"
+        #endif
+    }
+
+    private var rows: [StarredRow] {
+        switch tab {
+        case .device:
+            return session.starred.entries.map { .device($0) }
+        case .server:
+            var rows: [StarredRow] = []
+            for group in model.groups {
+                // An account with nothing starred, or that couldn't be read, isn't listed by a heading of its own while it is
+                // empty -- unless it failed, which says so.
+                if group.posts.isEmpty && !group.failed && !group.loading { continue }
+                let isCollapsed = collapsed.contains(group.id)
+                rows.append(.chip(group, collapsed: isCollapsed))
+                guard !isCollapsed else { continue }
+                for (index, post) in group.posts.enumerated() {
+                    rows.append(.server(groupId: group.id, post: post, isLast: index == group.posts.count - 1 && group.next != nil))
+                }
+                if group.failed { rows.append(.status(groupId: group.id, text: "Couldn't load these stars.", retry: true)) }
+                if group.loading { rows.append(.loading(groupId: group.id)) }
+            }
+            return rows
+        }
+    }
+
+    var body: some View {
+        let hasDevice = !session.starred.entries.isEmpty
+        let rows = self.rows
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 12) {
+                if hasDevice && model.hasServerStars {
+                    tabs
+                }
+                if !hasDevice && !model.hasServerStars && !model.groups.contains(where: { $0.loading }) {
+                    ContentUnavailableView(
+                        "Nothing starred yet", systemImage: "star",
+                        description: Text("Tap the star on a post to keep it here. Stars on this device stay on this device; a connected Mastodon or Bluesky account's favourites and likes are listed here too."))
+                }
+                ForEach(rows) { row in
+                    view(for: row)
+                        .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
+                }
+            }
+            .padding(12)
+            // Switching tabs, expanding a heading and new stars landing all slide the rows to where they now are.
+            .animatedReorder(rows.map(\.id))
+        }
+        .reportsScroll()
+        .contentMargins(.bottom, barInset, for: .scrollContent)
+        .contentMargins(.bottom, barInset, for: .scrollIndicators)
+        .barTitle("Starred")
+        .navigationBarTitleDisplayMode(.inline)
+        .task {
+            await model.load()
+            await model.loadServer()
+        }
+        .refreshable {
+            await model.load(refreshAll: true)
+            await model.loadServer(refreshAll: true)
+        }
+        .onChange(of: session.starred) { _, _ in Task { await model.load() } }
+        // An account switched on, off or signed out changes what the Server tab lists.
+        .onChange(of: accountIds) { _, _ in Task { await model.loadServer() } }
+    }
+
+    private var accountIds: [String] { (session.book.enabledMastodon.map(\.id)) + (session.book.enabledBluesky.map(\.id)) }
+
+    // MARK: Tabs
+
+    private var tabs: some View {
+        HStack(spacing: 8) {
+            tabButton(.device, title: deviceName, count: "\(session.starred.entries.count)")
+            tabButton(.server, title: "Server", count: "\(model.serverCount)" + (model.serverHasMore ? "+" : ""))
+            Spacer(minLength: 0)
+        }
+        .transition(.opacity)
+    }
+
+    private func tabButton(_ candidate: StarredTab, title: String, count: String) -> some View {
+        let selected = tab == candidate
+        return Button {
+            withAnimation(Motion.smooth) { picked = candidate }
+        } label: {
+            HStack(spacing: 6) {
+                Text(title)
+                Text(count)
+                    .font(.caption2.weight(.bold))
+                    .padding(.horizontal, 6).padding(.vertical, 1)
+                    .background(selected ? theme.onBar.opacity(0.25) : theme.accent.opacity(0.2), in: Capsule())
+            }
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 12).padding(.vertical, 7)
+            .foregroundStyle(selected ? theme.onBar : theme.text)
+            .background(selected ? theme.bar : Color.secondary.opacity(0.14), in: RoundedRectangle(cornerRadius: 10))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityValue("\(count) starred")
+    }
+
+    // MARK: Rows
+
+    @ViewBuilder
+    private func view(for row: StarredRow) -> some View {
+        switch row {
+        case .device(let entry):
+            let key = StarredModel.key(entry)
+            if let post = model.posts[key] {
+                PostCard(post: post)
+            } else if model.missing.contains(key) {
+                HStack {
+                    Label("This post isn't available any more", systemImage: "questionmark.folder").foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Remove") { Task { _ = await session.toggleStar(host: entry.host, postId: entry.postId) } }
+                }
+                .padding(14)
+                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
+            } else if model.failed.contains(key) {
+                HStack {
+                    Label("Couldn't load this post", systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Retry") { Task { await model.load() } }
+                }
+                .padding(14)
+                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
+            } else {
+                ProgressView().frame(maxWidth: .infinity).padding()
+            }
+        case .chip(let group, let isCollapsed):
+            AccountHeading(group: group, collapsed: isCollapsed) {
+                withAnimation(Motion.smooth) {
+                    if collapsed.contains(group.id) { collapsed.remove(group.id) } else { collapsed.insert(group.id) }
+                }
+            }
+        case .server(let groupId, let post, let isLast):
+            PostCard(post: post)
+                // The last row of a list with more behind it reads on when it comes into view.
+                .onAppear { if isLast { Task { await model.loadMore(groupId) } } }
+        case .status(let groupId, let text, let retry):
+            HStack {
+                Label(text, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.secondary)
+                Spacer()
+                if retry { Button("Retry") { Task { await model.retry(groupId) } } }
+            }
+            .padding(12)
+        case .loading:
+            ProgressView().frame(maxWidth: .infinity).padding()
+        }
+    }
+}
+
+/// An account's heading on the Server tab: its picture, name and server, and an arrow that folds its posts away.
+private struct AccountHeading: View {
+    let group: StarredModel.ServerGroup
+    let collapsed: Bool
+    let toggle: () -> Void
+    @Environment(\.appTheme) private var theme
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(spacing: 10) {
+                AvatarView(url: group.avatarURL, name: group.title, size: 34)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("⇄ \(group.title)").font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(group.badge).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.down")
+                    .font(.footnote.weight(.semibold))
+                    .rotationEffect(.degrees(collapsed ? -90 : 0))
+            }
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(theme.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(theme.accent.opacity(0.35)))
+            .contentShape(RoundedRectangle(cornerRadius: 14))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(group.title), \(group.badge)")
+        .accessibilityValue(collapsed ? "Collapsed" : "Expanded")
+        .accessibilityHint("Shows or hides its starred posts")
     }
 }
