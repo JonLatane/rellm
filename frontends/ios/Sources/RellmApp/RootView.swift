@@ -306,7 +306,7 @@ private struct MainTabs: View {
             }
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
             // Over the whole layout, the sidebar too, which sits out (no taps, no VoiceOver) while a preview is open.
-            .overlay { eventPreviewOverlay }
+            .overlay { eventPreviewOverlay(safeTop: safeTop, safeBottom: safeBottom) }
             .animation(reduceMotion ? nil : .smooth, value: sidebarShown)
             .onChange(of: wide, initial: true) { _, isWide in sidebar.isAvailable = isWide }
         }
@@ -314,9 +314,9 @@ private struct MainTabs: View {
 
     /// The Events calendar's preview of a tapped event, with its neighbors to either side, over everything (the tab bar too).
     @ViewBuilder
-    private var eventPreviewOverlay: some View {
+    private func eventPreviewOverlay(safeTop: CGFloat, safeBottom: CGFloat) -> some View {
         if let preview = session.eventPreview {
-            EventPreviewOverlay(preview: preview, close: { withAnimation(.smooth) { session.eventPreview = nil } })
+            EventPreviewOverlay(preview: preview, safeTop: safeTop, safeBottom: safeBottom, close: { withAnimation(.smooth) { session.eventPreview = nil } })
                 .environment(
                     \.openRoute,
                     { route in

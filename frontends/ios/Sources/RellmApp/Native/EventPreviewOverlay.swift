@@ -12,13 +12,18 @@ struct EventPreview {
 /// slider along the top to move through them, and a close button. Tapping outside closes it.
 struct EventPreviewOverlay: View {
     let preview: EventPreview
+    /// The status bar / camera island and home indicator rooms, which the overlay (full-screen) keeps the cards out of.
+    let safeTop: CGFloat
+    let safeBottom: CGFloat
     let close: () -> Void
     /// The card in the middle of the row.
     @State private var viewed: String?
     @Environment(\.appTheme) private var theme
 
-    init(preview: EventPreview, close: @escaping () -> Void) {
+    init(preview: EventPreview, safeTop: CGFloat = 0, safeBottom: CGFloat = 0, close: @escaping () -> Void) {
         self.preview = preview
+        self.safeTop = safeTop
+        self.safeBottom = safeBottom
         self.close = close
         _viewed = State(initialValue: preview.selectedId)
     }
@@ -29,7 +34,10 @@ struct EventPreviewOverlay: View {
     var body: some View {
         GeometryReader { proxy in
             let cardWidth = min(proxy.size.width - 56, 380)
-            let cardHeight = min(proxy.size.height * 0.62, 560)
+            // As tall as the screen allows -- under the status bar, above the home indicator, with the navigation row between --
+            // so an event's whole card is there before it needs to scroll.
+            let chrome: CGFloat = 52 + 10 + 24
+            let cardHeight = min(max(proxy.size.height - safeTop - safeBottom - chrome, 280), 760)
             ZStack {
                 Color.black.opacity(0.4)
                     .ignoresSafeArea()
@@ -41,7 +49,7 @@ struct EventPreviewOverlay: View {
                         LazyHStack(alignment: .top, spacing: 12) {
                             ForEach(events) { event in
                                 // A card taller than the overlay scrolls inside it.
-                                ScrollView(.vertical, showsIndicators: false) {
+                                ScrollView(.vertical, showsIndicators: true) {
                                     EventCard(event: event, calendar: preview.calendar)
                                 }
                                 .scrollBounceBehavior(.basedOnSize)
@@ -58,10 +66,12 @@ struct EventPreviewOverlay: View {
                     .frame(height: cardHeight)
                     .animation(Motion.smooth, value: viewed)
                 }
-                .padding(.vertical, 12)
+                .padding(.top, 12 + safeTop / 2)
+                .padding(.bottom, 12 + safeBottom / 2)
                 .frame(maxWidth: .infinity)
             }
         }
+        .ignoresSafeArea()
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape, close)
     }
