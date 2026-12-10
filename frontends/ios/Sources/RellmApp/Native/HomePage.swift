@@ -19,9 +19,6 @@ struct HomePage: View {
             session: session, config: config, span: app.branding.calendarSpan, branding: app.branding)
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                // One Countabilibar for everything Home shows (the events strip and the posts), under the top bar, as the web app's.
-                HomeCountabilibar(posts: models.posts, strip: models.strip, events: models.events, config: config)
-                    .padding(.horizontal, 12)
                 if config.searchable {
                     PageSearchField(text: $searchText, prompt: config.target == .events ? "Search events" : "Search posts and events")
                         .padding(.horizontal, 12)
@@ -57,6 +54,10 @@ struct HomePage: View {
             .padding(.top, 8)
         }
         .reportsScroll()
+        // One Countabilibar for everything Home shows (the events strip and the posts), in the top bar, as the web app's.
+        .topBarAccessory(id: "home-\(config.target)-\(config.showsEventsStrip)") {
+            HomeCountabilibar(posts: models.posts, strip: models.strip, events: models.events, config: config)
+        }
         .contentMargins(.bottom, barInset, for: .scrollContent)
         .contentMargins(.bottom, barInset, for: .scrollIndicators)
         .refreshable {
@@ -227,7 +228,7 @@ struct HomeCountabilibar: View {
                 if usesStrip { Task { await strip.showAllAndReload() } }
                 if usesEvents { Task { await events.showAllAndReload() } }
             },
-            failures: failures)
+            failures: failures, inset: CountabilibarView.inBar)
     }
 }
 

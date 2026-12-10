@@ -167,6 +167,27 @@ struct TopBarBackdrop: View {
     }
 }
 
+/// Something a page puts in the top bar under the title row -- the Countabilibar -- so the bar's height follows whether the page
+/// has one (`topBarAccessory(id:_:)`). Equal by `id` alone: the view keeps itself current (it observes its own models), so a
+/// page's re-render doesn't rebuild the bar; give a different `id` whenever what the view captures by value changes.
+struct TopBarAccessory: Equatable {
+    let id: String
+    let view: AnyView
+    static func == (lhs: TopBarAccessory, rhs: TopBarAccessory) -> Bool { lhs.id == rhs.id }
+}
+
+struct TopBarAccessoryKey: PreferenceKey {
+    static let defaultValue: TopBarAccessory? = nil
+    static func reduce(value: inout TopBarAccessory?, nextValue: () -> TopBarAccessory?) { value = nextValue() ?? value }
+}
+
+extension View {
+    /// Shows `content` in the tab's top bar, below its title row, while this page is the tab's first page.
+    func topBarAccessory<Content: View>(id: String, @ViewBuilder _ content: () -> Content) -> some View {
+        preference(key: TopBarAccessoryKey.self, value: TopBarAccessory(id: id, view: AnyView(content())))
+    }
+}
+
 /// The top bar of a tab's first page: the server's short name (or the tab's title) and, in the primary color's contrasting
 /// text color (`primaryTextColor`), the Messages, Starred and Create buttons with what is waiting behind each, and -- when
 /// the sidebar is closed -- the sidebar and Accounts buttons.
@@ -177,12 +198,29 @@ struct NativeTopBar: View {
     var item: AppTabItem?
     /// The page under the bar has been scrolled (the bar lets it show through more).
     var scrolled = false
+    /// What the page has put under the row (its Countabilibar): part of the bar, so the bar is as tall as the two together.
+    var accessory: TopBarAccessory?
     @EnvironmentObject private var session: NativeSession
     @EnvironmentObject private var sidebar: SidebarState
     @Environment(\.appTheme) private var theme
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
+        VStack(spacing: 0) {
+            row
+            if let accessory {
+                accessory.view
+                    .foregroundStyle(theme.onBar)
+                    .transition(.opacity)
+            }
+        }
+        .animation(Motion.smooth(duration: 0.3), value: accessory?.id)
+        .padding(.bottom, TopBarMetrics.fade)
+        .background(TopBarBackdrop(scrolled: scrolled))
+        .tint(theme.onBar)
+    }
+
+    private var row: some View {
         HStack(spacing: 2) {
             if sidebar.isAvailable && !sidebar.isExpanded {
                 barButton("sidebar.left", label: "Show Sidebar") { withAnimation(Motion.smooth) { sidebar.isExpanded = true } }
@@ -220,9 +258,6 @@ struct NativeTopBar: View {
         .frame(height: TopBarMetrics.height)
         // The row sits below the status bar / camera island, which the bar's backdrop covers too.
         .statusBarRoom()
-        .padding(.bottom, TopBarMetrics.fade)
-        .background(TopBarBackdrop(scrolled: scrolled))
-        .tint(theme.onBar)
     }
 
     private func barButton(_ systemName: String, label: String, action: @escaping () -> Void) -> some View {
@@ -240,7 +275,7 @@ struct TopBarActionButtons: View {
         if !session.rellmAccounts.isEmpty {
             MessagesBarButton(inbox: session.inbox, open: session.panel == .messages) { toggle(.messages) }
         }
-        StarredBarButton(count: session.starred.entries.count, open: session.panel == .starred) { toggle(.starred) }
+        StarredBarButton(count: session.starred.entries.count, server: session.starredModel, open: session.panel == .starred) { toggle(.starred) }
         Menu {
             Button { session.composer = .post(host: nil, replyTo: nil) } label: { Label("New Post", systemImage: "square.and.pencil") }
             Button { session.composer = .event(host: nil) } label: { Label("New Event", systemImage: "calendar.badge.plus") }
@@ -278,12 +313,14 @@ struct BarGlyph: View {
 /// A count in a corner of a bar button.
 private struct CornerCount: View {
     let value: Int
+    /// There are more than `value` (a count that could only be read up to a limit): "40+".
+    var more = false
     let color: Color
     var foreground: Color = .white
 
     var body: some View {
         if value > 0 {
-            Text(value > 99 ? "99+" : "\(value)")
+            Text(value > 99 ? "99+" : "\(value)\(more ? "+" : "")")
                 .font(.system(size: 10, weight: .bold))
                 .foregroundStyle(foreground)
                 .padding(.horizontal, 4)
@@ -327,21 +364,38 @@ struct MessagesBarButton: View {
 
 /// The star, with how many posts the reader has starred.
 struct StarredBarButton: View {
+    /// Posts starred on this device (top right).
     let count: Int
+    /// What connected Mastodon/Bluesky accounts keep starred (bottom right, "40+" when there are more than were read, a
+    /// spinner while they are being read), as the web app's two badges.
+    @ObservedObject var server: StarredModel
     let open: Bool
     let action: () -> Void
     @Environment(\.appTheme) private var theme
 
     var body: some View {
+        let serverCount = server.serverCount
         Button(action: action) {
-            BarGlyph(systemName: count > 0 || open ? "star.fill" : "star", highlighted: open)
+            BarGlyph(systemName: count > 0 || serverCount > 0 || open ? "star.fill" : "star", highlighted: open)
                 .overlay(alignment: .topTrailing) {
                     CornerCount(value: count, color: theme.onBar, foreground: theme.bar).offset(x: 3, y: 1)
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    Group {
+                        if serverCount > 0 {
+                            CornerCount(value: serverCount, more: server.serverHasMore, color: theme.onBar, foreground: theme.bar)
+                        } else if server.serverLoading {
+                            ProgressView().controlSize(.mini).tint(theme.onBar).frame(width: 15, height: 15)
+                        }
+                    }
+                    .offset(x: 3, y: -1)
                 }
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Starred")
-        .accessibilityValue(count > 0 ? "\(count) starred" : "")
+        .accessibilityValue(
+            [count > 0 ? "\(count) on this device" : nil, serverCount > 0 ? "\(serverCount)\(server.serverHasMore ? "+" : "") on servers" : nil]
+                .compactMap { $0 }.joined(separator: ", "))
     }
 }
 
@@ -397,8 +451,7 @@ struct TopPanelCard: View {
                 .transition(.opacity.combined(with: .offset(y: -8)))
             }
         }
-        // (The page fades; the glass behind it blooms in and out on its own, `liquidGlassCard`.)
-        .opacity(isOpen ? 1 : 0)
+        // (The whole card, page and glass, fades with `isOpen`: `liquidGlassCard`.)
         .frame(maxWidth: 460)
         .frame(height: maxHeight)
         .liquidGlassCard(cornerRadius: Self.corner, isPresented: isOpen)

@@ -44,6 +44,9 @@ final class NativeSession: ObservableObject {
     @Published private(set) var starred = StarredPosts()
     /// The reader's messages and tag approvals (the badge on the bar; the Messages page).
     let inbox: InboxModel
+    /// The Starred page's data -- on this device and kept on connected Mastodon/Bluesky accounts. Held here, not by the page, so
+    /// the server stars are counted (the star button's second badge) before the panel is ever opened, as the web app does.
+    private(set) lazy var starredModel = StarredModel(session: self)
     /// What the other servers look like (the Accounts panel's chips).
     let serverBrandings = ServerBrandingStore()
     /// Mastodon instances' logos (Bluesky's butterfly is drawn in the app).
@@ -91,6 +94,8 @@ final class NativeSession: ObservableObject {
         }
         // Not awaited: an unreachable saved server must not hold the app on the splash screen.
         Task { [weak self] in await self?.refreshMediaAuthorization() }
+        // The connected Mastodon/Bluesky accounts' stars are counted now, for the star button's second badge.
+        Task { [weak self] in await self?.starredModel.loadServer() }
         // Access tokens last 15 minutes and `accessToken(for:)` returns the saved one until its last minute, then mints a new one:
         // checking twice a minute can't step over that window (and a check that mints nothing makes no request).
         mediaTask = Task { [weak self] in
@@ -245,6 +250,8 @@ final class NativeSession: ObservableObject {
             mediaEpoch += 1
             pruneMediaTokens(for: latest)  // a signed-out account's token stops being sent *now*
             Task { [weak self] in await self?.refreshMediaAuthorization() }
+            // A connected Mastodon/Bluesky account switched on, off or signed out changes the server stars.
+            Task { [weak self] in await self?.starredModel.loadServer() }
         }
     }
 

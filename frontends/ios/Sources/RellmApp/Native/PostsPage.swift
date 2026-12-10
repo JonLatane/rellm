@@ -62,6 +62,18 @@ struct PostsFeedContent: View {
     }
 }
 
+/// The Posts tab's Countabilibar, as it stands in the top bar (it observes the model itself: the page does not).
+struct PostsBarAccessory: View {
+    @ObservedObject var model: PostsModel
+
+    var body: some View {
+        CountabilibarView(
+            chips: model.chips, hasHidden: model.bar.hasHidden,
+            toggleSource: { model.toggle(source: $0) }, toggleAuthor: { model.toggle(author: $0) },
+            showAll: { model.showAll() }, failures: model.failures, inset: CountabilibarView.inBar)
+    }
+}
+
 /// The Posts tab.
 struct PostsPage: View {
     @EnvironmentObject private var session: NativeSession
@@ -72,10 +84,12 @@ struct PostsPage: View {
     var body: some View {
         let model = holder.model(session: session, mode: app.branding.defaultFeedMode)
         ScrollView {
-            PostsFeedContent(model: model)
+            PostsFeedContent(model: model, showsBar: false)
                 .padding(.top, 8)
         }
         .reportsScroll()
+        // The Countabilibar is part of the top bar.
+        .topBarAccessory(id: "posts") { PostsBarAccessory(model: model) }
         .contentMargins(.bottom, barInset, for: .scrollContent)
         .contentMargins(.bottom, barInset, for: .scrollIndicators)
         .refreshable { await model.refresh() }

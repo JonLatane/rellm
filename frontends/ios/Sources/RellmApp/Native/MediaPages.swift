@@ -152,7 +152,11 @@ struct MediaListContent: View {
         case .video?:
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 12, alignment: .top)], spacing: 14) {
                 ForEach(model.items) { item in
-                    VideoCard(item: item, manage: manage?(item)) { video.open(item, authorizer: listAuthorizer, stopping: playback) }
+                    VideoCard(item: item, manage: manage?(item)) {
+                        // (Not when the tap is the end of a swipe between tabs: the page moved with the finger.)
+                        guard !TabSwipeGuard.swallowsTap else { return }
+                        video.open(item, authorizer: listAuthorizer, stopping: playback)
+                    }
                         .onAppear { Task { await model.loadMoreIfNeeded(after: item) } }
                 }
             }
@@ -160,7 +164,10 @@ struct MediaListContent: View {
             // A photo gallery: square tiles, each captioned with its title, author and (when several servers are merged) server.
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 6)], spacing: 6) {
                 ForEach(model.items) { item in
-                    ImageCell(item: item, showsServer: model.sources.count > 1, manage: manage?(item)) { viewing = item }
+                    ImageCell(item: item, showsServer: model.sources.count > 1, manage: manage?(item)) {
+                        guard !TabSwipeGuard.swallowsTap else { return }
+                        viewing = item
+                    }
                         .onAppear { Task { await model.loadMoreIfNeeded(after: item) } }
                 }
             }
@@ -174,6 +181,7 @@ struct MediaListContent: View {
     }
 
     private func open(_ item: MediaItem, at index: Int) {
+        guard !TabSwipeGuard.swallowsTap else { return }
         switch item.kind {
         case .audio: playback.play(model.items, startAt: index, accountId: model.owner?.accountId, authorizer: listAuthorizer)
         case .video: video.open(item, authorizer: listAuthorizer, stopping: playback)

@@ -23,37 +23,11 @@ extension View {
         #endif
     }
 
-    /// A glass card behind `self` that *materializes* as `isPresented` turns true and dissolves back as it turns false -- the
-    /// liquid bloom of the system's own menus (iOS 26+; a material that fades before it). Change `isPresented` inside
-    /// `withAnimation`. The glass is only a background: `self` fades (and scales) itself, so what is inside never hides the glass
-    /// while it is forming.
-    @ViewBuilder
+    /// A glass (or frosted) card around `self` that fades in and out with `isPresented` (change it inside `withAnimation`).
+    /// The glass is the ordinary `glassCard`, always built and shown by opacity: the `.materialize` glass transition inside a
+    /// `GlassEffectContainer` left the whole panel -- its contents too -- blurred when it appeared.
     func liquidGlassCard(cornerRadius: CGFloat, isPresented: Bool) -> some View {
-        #if compiler(>=6.2)
-            if #available(iOS 26.0, *) {
-                // (Glass changes of one container are drawn as one liquid piece; `.materialize` is the bloom in place.)
-                GlassEffectContainer {
-                    self.background {
-                        if isPresented {
-                            Color.clear
-                                .glassEffect(.regular, in: .rect(cornerRadius: cornerRadius))
-                                .glassEffectTransition(.materialize)
-                        }
-                    }
-                }
-            } else {
-                self.background { fadingMaterial(cornerRadius: cornerRadius, isPresented: isPresented) }
-            }
-        #else
-            self.background { fadingMaterial(cornerRadius: cornerRadius, isPresented: isPresented) }
-        #endif
-    }
-
-    @ViewBuilder
-    private func fadingMaterial(cornerRadius: CGFloat, isPresented: Bool) -> some View {
-        if isPresented {
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(.ultraThinMaterial).transition(.opacity)
-        }
+        glassCard(cornerRadius: cornerRadius).opacity(isPresented ? 1 : 0)
     }
 
     /// A prominent button in the glass style on iOS 26+, the standard prominent style before it.

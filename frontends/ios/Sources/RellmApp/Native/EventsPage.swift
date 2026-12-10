@@ -240,8 +240,22 @@ struct EventCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .sourceCard(style, radius: 16)
         .contentShape(RoundedRectangle(cornerRadius: 16))
-        .onTapGesture { if event.source.kind == .rellm { openRoute(.event(host: event.source.host, id: event.eventId)) } }
+        .onTapGesture { if !TabSwipeGuard.swallowsTap, event.source.kind == .rellm { openRoute(.event(host: event.source.host, id: event.eventId)) } }
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// The Events tab's Countabilibar, as it stands in the top bar (it observes the model itself: the page does not).
+struct EventsBarAccessory: View {
+    @ObservedObject var model: EventsModel
+
+    var body: some View {
+        CountabilibarView(
+            chips: model.chips, hasHidden: model.bar.hasHidden,
+            toggleSource: { model.toggle(source: $0) }, toggleAuthor: { model.toggle(author: $0) },
+            showAll: { Task { await model.showAllAndReload() } },
+            failures: model.failedHosts.map { (FeedSource(kind: .rellm, host: $0), "Couldn't load") },
+            inset: CountabilibarView.inBar)
     }
 }
 
@@ -255,9 +269,11 @@ struct EventsPage: View {
     var body: some View {
         let model = holder.model(session: session, span: app.branding.calendarSpan, hidesStarted: app.branding.hidesStartedOrLongEventsByDefault)
         ScrollView {
-            EventsContent(model: model).padding(.top, 8)
+            EventsContent(model: model, showsBar: false).padding(.top, 8)
         }
         .reportsScroll()
+        // The Countabilibar is part of the top bar.
+        .topBarAccessory(id: "events") { EventsBarAccessory(model: model) }
         .contentMargins(.bottom, barInset, for: .scrollContent)
         .contentMargins(.bottom, barInset, for: .scrollIndicators)
         .refreshable { await model.reload() }

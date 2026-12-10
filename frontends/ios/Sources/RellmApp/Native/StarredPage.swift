@@ -118,6 +118,13 @@ final class StarredModel: ObservableObject {
         }
     }
 
+    /// The most server stars read per account up front, and the most pages followed to get them -- the web app's
+    /// `maxServerStars` / `maxServerStarPages`. Neither service says how many there are in all, so counting means following the
+    /// pages; this is where it stops (the tab then says "300+"). A page can come back short or empty while still handing out a
+    /// cursor, so the page count bounds the loop on its own.
+    nonisolated static let maxServerStars = 300
+    nonisolated static let maxServerStarPages = 10
+
     /// The next page of one account's stars (the end of its list scrolled into view).
     func loadMore(_ id: String) async { await loadPage(of: id, fromStart: false) }
 
@@ -142,12 +149,15 @@ final class StarredModel: ObservableObject {
         }
         let book = session.book
         let loader = session.loader
+        var pagesRead = 0
         do {
             var cursor = cursor
             var replacing = fromStart
-            // A page that adds nothing to show (all of it already listed, or filtered out) says nothing about whether more
-            // follows, and no row would be left to read on from: so read on a few pages, until something is added.
-            for _ in 0..<6 {
+            // A read from the start follows the pages (as the web app's) until a good number of stars are in hand, so the count
+            // on the star button and the tab means something before anything is scrolled. A later page (scrolling) reads on a few
+            // pages only until something is added: a page that adds nothing to show (all of it already listed, or filtered out)
+            // says nothing about whether more follows, and no row would be left to read on from.
+            for _ in 0..<(fromStart ? Self.maxServerStarPages : 6) {
                 let page: FeedLoader.Page
                 switch group.kind {
                 case .mastodon:
@@ -174,11 +184,23 @@ final class StarredModel: ObservableObject {
                     group.failedFromStart = false
                 }
                 replacing = false
-                guard added == 0, let next = page.next, next != cursor else { break }
+                pagesRead += 1
+                guard let next = page.next, next != cursor else { break }
+                if fromStart {
+                    if (groups.first { $0.id == id }?.posts.count ?? 0) >= Self.maxServerStars { break }
+                } else if added > 0 {
+                    break
+                }
                 cursor = next
             }
             update(id) { $0.loading = false }
         } catch {
+            // A later page failing keeps what is already loaded (and says there is more) rather than failing the whole list;
+            // only the first page's failure is a failure -- except an account that needs signing in again, which is said.
+            if fromStart, pagesRead > 0, !Self.needsSignIn(error) {
+                update(id) { $0.loading = false }
+                return
+            }
             update(id) {
                 $0.loading = false
                 // (A list that was read before keeps showing; the failure is noted beside it.)
@@ -188,9 +210,13 @@ final class StarredModel: ObservableObject {
         }
     }
 
+    private nonisolated static func needsSignIn(_ error: Error) -> Bool { FeedFailure.message(for: error) == "Sign in again" }
+
     /// How many posts the server tab lists, and whether there may be more than that.
     var serverCount: Int { groups.reduce(0) { $0 + $1.posts.count } }
     var serverHasMore: Bool { groups.contains { $0.next != nil } }
+    /// Whether any account's stars are being read (the star button shows a spinner meanwhile).
+    var serverLoading: Bool { groups.contains { $0.loading } }
     /// Whether anything is starred on a server (what makes the Server tab exist, as in the web app).
     var hasServerStars: Bool { groups.contains { !$0.posts.isEmpty } }
     /// Whether the Server tab has anything to show: stars, or an account that couldn't be read (which says so, with a Retry).
@@ -201,21 +227,9 @@ enum StarredTab: Hashable { case device, server }
 
 struct StarredPage: View {
     @EnvironmentObject private var session: NativeSession
-    @StateObject private var holder = Holder()
 
     var body: some View {
-        StarredContent(model: holder.model(session: session))
-    }
-
-    @MainActor
-    final class Holder: ObservableObject {
-        private var created: StarredModel?
-        func model(session: NativeSession) -> StarredModel {
-            if let created { return created }
-            let model = StarredModel(session: session)
-            created = model
-            return model
-        }
+        StarredContent(model: session.starredModel)
     }
 }
 

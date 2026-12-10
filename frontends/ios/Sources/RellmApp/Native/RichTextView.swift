@@ -18,6 +18,15 @@ struct RichInlineText: View {
     var body: some View {
         let _ = emoji.revision  // redraw when an emoji lands
         if Self.hasImage(inlines) {
+            let segments = Self.segments(inlines, link: nil)
+            if Self.onlyImages(segments) {
+                // A row of badges: the pictures sit side by side and wrap, as in a README.
+                FlowLayout(spacing: 4, lineSpacing: 4) {
+                    ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
+                        if case .image(let url, let alt, let link) = segment { InlineImageView(url: url, alt: alt, link: link) }
+                    }
+                }
+            } else {
             // Text can't hold a remote image, so a run with images is stacked: its text runs between the pictures.
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(Self.segments(inlines, link: nil).enumerated()), id: \.offset) { _, segment in
@@ -29,6 +38,7 @@ struct RichInlineText: View {
                     }
                 }
             }
+            }
         } else {
             build(inlines, link: nil)
                 .fixedSize(horizontal: false, vertical: true)
@@ -38,6 +48,20 @@ struct RichInlineText: View {
     private enum Segment {
         case text([RichInline])
         case image(url: String, alt: String, link: String?)
+    }
+
+    /// Whether the pictures are all there is (blank text between them doesn't count): they can then flow like words.
+    private static func onlyImages(_ segments: [Segment]) -> Bool {
+        segments.allSatisfy { segment in
+            switch segment {
+            case .image: return true
+            case .text(let run):
+                return run.allSatisfy { inline in
+                    if case .text(let string, _) = inline { return string.allSatisfy(\.isWhitespace) }
+                    return false
+                }
+            }
+        }
     }
 
     private static func hasImage(_ inlines: [RichInline]) -> Bool {
@@ -211,16 +235,66 @@ struct InlineImageView: View {
 
     @ViewBuilder private var image: some View {
         if let url = URL(string: url) {
-            AsyncImage(url: url) { phase in
-                switch phase {
-                case .success(let image): image.resizable().scaledToFit()
-                case .failure: Text(alt.isEmpty ? "Image" : alt).font(.footnote).foregroundStyle(.secondary)
-                default: ProgressView()
-                }
-            }
-            .frame(maxWidth: fullWidth ? .infinity : 260, maxHeight: fullWidth ? nil : 260, alignment: .leading)
-            .accessibilityLabel(alt.isEmpty ? "Image" : alt)
+            RemoteImageView(url: url, alt: alt)
+                .frame(maxWidth: fullWidth ? .infinity : 260, maxHeight: fullWidth ? nil : 260, alignment: .leading)
+                .accessibilityLabel(alt.isEmpty ? "Image" : alt)
         }
+    }
+}
+
+/// An image from the web that may be SVG (a shields.io badge): fetched, and an SVG drawn by `SVGImageRenderer` (`AsyncImage`
+/// can't read SVG, so a badge showed only its alt text). Shown no larger than its own size, so a badge stays a badge.
+struct RemoteImageView: View {
+    let url: URL
+    let alt: String
+    @State private var phase: Phase = .loading
+
+    private enum Phase {
+        case loading, failed
+        case loaded(UIImage)
+    }
+
+    var body: some View {
+        Group {
+            switch phase {
+            case .loaded(let image):
+                Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: image.size.width, maxHeight: image.size.height)
+            case .failed:
+                Text(alt.isEmpty ? "Image" : alt).font(.footnote).foregroundStyle(.secondary)
+            case .loading:
+                ProgressView()
+            }
+        }
+        .task(id: url) {
+            if let image = await RemoteImageCache.shared.image(for: url) { phase = .loaded(image) } else { phase = .failed }
+        }
+    }
+}
+
+/// Downloaded images by address (SVGs already drawn), shared by every view that shows them.
+@MainActor
+final class RemoteImageCache {
+    static let shared = RemoteImageCache()
+    private let cache = NSCache<NSURL, UIImage>()
+    private var inFlight: [URL: Task<UIImage?, Never>] = [:]
+
+    func image(for url: URL) async -> UIImage? {
+        if let cached = cache.object(forKey: url as NSURL) { return cached }
+        if let running = inFlight[url] { return await running.value }
+        let task = Task<UIImage?, Never> {
+            guard url.scheme == "https" || url.scheme == "http", let (data, response) = try? await URLSession.shared.data(from: url) else { return nil }
+            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) { return nil }
+            let isSVG = response.mimeType?.contains("svg") == true || SVGDocument.looksLikeSVG(data)
+            // (The drawing is the slow part; off the main actor.)
+            return await Task.detached(priority: .userInitiated) {
+                isSVG ? SVGImageRenderer.image(from: data) : UIImage(data: data)
+            }.value
+        }
+        inFlight[url] = task
+        let image = await task.value
+        inFlight[url] = nil
+        if let image { cache.setObject(image, forKey: url as NSURL) }
+        return image
     }
 }
 

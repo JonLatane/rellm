@@ -62,7 +62,7 @@ struct PostCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .modifier(PostCardChrome(style: style, quotedTheme: theme))
         .contentShape(RoundedRectangle(cornerRadius: depth == 0 ? 16 : 12))
-        .onTapGesture { if let route { openRoute(route) } }
+        .onTapGesture { if !TabSwipeGuard.swallowsTap, let route { openRoute(route) } }
         .accessibilityElement(children: .contain)
         .accessibilityAction(named: "Open post") { if let route { openRoute(route) } }
     }
