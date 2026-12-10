@@ -151,8 +151,25 @@ struct AccountBook: Codable, Equatable, Sendable {
     mutating func setEnabled(_ enabled: Bool, accountId: String) {
         if let i = rellm.firstIndex(where: { $0.id == accountId }) { rellm[i].enabled = enabled }
         if let i = mastodon.firstIndex(where: { $0.id == accountId }) { mastodon[i].enabled = enabled }
-        if let i = bluesky.firstIndex(where: { $0.id == accountId }) { bluesky[i].enabled = enabled }
+        if let i = bluesky.firstIndex(where: { $0.id == accountId }) {
+            // A Bluesky account is also a server: every Bluesky source reads the same network, so one is on at a time (as in the
+            // web app). Switching an account on switches the other accounts -- and the bsky.app server -- off; switching the last
+            // one off leaves the network off until something is picked again.
+            if enabled { for j in bluesky.indices where j != i { bluesky[j].enabled = false } }
+            bluesky[i].enabled = enabled
+            if !enabled && enabledBluesky.isEmpty { setPaused(true, .bluesky) }
+        }
         if enabled, let source = source(ofAccount: accountId) { setPaused(false, source) }
+    }
+
+    /// Whether the bsky.app server (the anonymous AppView) is the Bluesky source in use: switched on, with no Bluesky account on
+    /// -- an enabled account reads the network itself and takes the server's place.
+    var blueskyAppViewOn: Bool { !isPaused(.bluesky) && enabledBluesky.isEmpty }
+
+    /// Switches the bsky.app server on (which switches every Bluesky account off) or off.
+    mutating func setBlueskyAppView(_ on: Bool) {
+        if on { for i in bluesky.indices { bluesky[i].enabled = false } }
+        setPaused(!on, .bluesky)
     }
 
     /// Switches a server on or off. Switching one off also switches off every account on it; switching it on leaves

@@ -144,6 +144,10 @@ extension AccountService {
             } else {
                 book.bluesky.append(account)
             }
+            // A newly connected account is on, and so the other Bluesky sources (accounts, the bsky.app server) are off.
+            if let index = book.bluesky.firstIndex(where: { $0.id == account.id }), book.bluesky[index].enabled {
+                book.setEnabled(true, accountId: account.id)
+            }
         }
         return account
     }

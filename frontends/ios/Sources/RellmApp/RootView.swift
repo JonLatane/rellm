@@ -53,6 +53,8 @@ private struct MainTabs: View {
 
     /// The audio queue and player, shared by every tab.
     @StateObject private var playback = PlaybackCenter()
+    /// The open video, which outlives its viewer (Picture in Picture).
+    @StateObject private var video = VideoCenter()
     /// The wide layout's sidebar (open or collapsed).
     @StateObject private var sidebar = SidebarState()
     /// The keyboard shortens the popovers, which sit over everything.
@@ -62,6 +64,10 @@ private struct MainTabs: View {
     private static let restingInsetLimit: CGFloat = 60
 
     @State private var selection = "home"
+    /// A sideways swipe between tabs in progress: how far the pages are dragged, and whether the touch is one (`TabDragMode`).
+    @State private var dragOffset: CGFloat = 0
+    @State private var tabDrag: TabDragMode = .idle
+    @GestureState private var touching = false
     /// Tabs that have been shown: their pages exist (and keep their state) from then on.
     @State private var visited: Set<String> = ["home"]
     /// Tabs with a page pushed over their first one (a post, a profile): swiping sideways there is the back gesture's, not the tabs'.
@@ -95,6 +101,9 @@ private struct MainTabs: View {
         .tint(palette.tint.color)
         .environment(\.tabNavigator, navigator)
         .environmentObject(playback)
+        .environmentObject(video)
+        // Anything that starts playing an audio track ends the video (as opening a video ends the audio).
+        .onAppear { playback.willStart = { [weak video] in video?.close() } }
         .environmentObject(sidebar)
         // An account that is its server's active one is played with the shared token, so a change to either set of tokens
         // refreshes both (`pinnedAccountAuthorizers` reads whichever is newer).
@@ -107,6 +116,9 @@ private struct MainTabs: View {
         .onChange(of: playback.queueAccountId) { old, new in
             if let old { session.unpinMediaAccount(old) }
             if let new { session.pinMediaAccount(new) }
+        }
+        .fullScreenCover(item: video.presentation(inSheet: false)) { _ in
+            VideoViewer(center: video).environment(\.mediaAuthorizer, video.authorizer)
         }
         .sheet(isPresented: $playback.showsFullPlayer) {
             AudioPlayerSheet(playback: playback).environment(\.appTheme, AppTheme(branding: model.branding, dark: dark))
@@ -125,10 +137,10 @@ private struct MainTabs: View {
         }
         // The Accounts card and the Messages/Starred popovers never share the screen.
         .onChange(of: session.accountsOpen) { _, open in
-            if open { withAnimation(.smooth) { session.panel = nil } }
+            if open { withAnimation(Motion.panel) { session.panel = nil } }
         }
         .onChange(of: session.panel) { _, panel in
-            if panel != nil { withAnimation(.smooth) { session.accountsOpen = false } }
+            if panel != nil { withAnimation(Motion.panel) { session.accountsOpen = false } }
             syncPanelContent(open: panel)
         }
         .sheet(item: $session.composer) { request in
@@ -183,7 +195,7 @@ private struct MainTabs: View {
                     NativeSidebar(
                         items: model.tabItems, selection: $selection, palette: palette, dark: dark,
                         accountsOpen: session.accountsOpen, signedIn: session.isLoggedIn,
-                        toggleAccounts: { withAnimation(.smooth) { session.accountsOpen.toggle() } },
+                        toggleAccounts: { withAnimation(Motion.panel) { session.accountsOpen.toggle() } },
                         collapse: { withAnimation(.smooth) { sidebar.isExpanded = false } }
                     )
                     .padding(.horizontal, 8)
@@ -199,7 +211,7 @@ private struct MainTabs: View {
                     let accountsOpen = session.accountsOpen
                     Color.black.opacity(accountsOpen ? 0.25 : 0)
                         .ignoresSafeArea()
-                        .onTapGesture { withAnimation(.smooth) { session.accountsOpen = false } }
+                        .onTapGesture { withAnimation(Motion.panel) { session.accountsOpen = false } }
                         .allowsHitTesting(accountsOpen)
                         .accessibilityHidden(true)
                     // A card above the Accounts button, never the full screen: bottom right over the bar, or (wide)
@@ -210,7 +222,7 @@ private struct MainTabs: View {
                             maxHeight: max(0, proxy.size.height - (keyboard.height > 0 ? keyboard.height + 8 : (wide ? safeBottom + 8 : NavBarMetrics.top(safeBottom: safeBottom))) - safeTop - 80),
                             isOpen: accountsOpen
                         ) {
-                            withAnimation(.smooth) { session.accountsOpen = false }
+                            withAnimation(Motion.panel) { session.accountsOpen = false }
                         }
                         if wide { Spacer(minLength: 0) }
                     }
@@ -220,7 +232,6 @@ private struct MainTabs: View {
                     .animation(.smooth(duration: 0.25), value: keyboard.height)
                     .frame(maxHeight: .infinity, alignment: .bottom)
                     .scaleEffect(accountsOpen ? 1 : 0.85, anchor: wide ? .bottomLeading : .bottomTrailing)
-                    .opacity(accountsOpen ? 1 : 0)
                     .allowsHitTesting(accountsOpen)
                     .accessibilityHidden(!accountsOpen)
                     // The Messages / Starred popover: drops from the top bar like the Create menu does, over the app, on glass.
@@ -232,7 +243,7 @@ private struct MainTabs: View {
                         let panel = panelKind
                         Color.black.opacity(panelOpen ? 0.25 : 0)
                             .ignoresSafeArea()
-                            .onTapGesture { withAnimation(Motion.smooth) { session.panel = nil } }
+                            .onTapGesture { withAnimation(Motion.panel) { session.panel = nil } }
                             .allowsHitTesting(panelOpen)
                             .accessibilityHidden(true)
                         // Just below the top bar (the status bar's room, then its row).
@@ -248,22 +259,22 @@ private struct MainTabs: View {
                         // usable minimum.
                         let room = proxy.size.height - top - bottom - keyboard.height
                         TopPanelCard(
-                            kind: panel, content: panelContent, maxHeight: keyboard.height > 0 ? max(100, room) : max(220, room),
-                            close: { withAnimation(Motion.smooth) { session.panel = nil } },
+                            kind: panel, content: panelContent, isOpen: panelOpen, maxHeight: keyboard.height > 0 ? max(100, room) : max(220, room),
+                            close: { withAnimation(Motion.panel) { session.panel = nil } },
                             maximize: {
                                 session.pendingRoute = panel == .messages ? .messages : .starred
-                                withAnimation(Motion.smooth) { session.panel = nil }
+                                withAnimation(Motion.panel) { session.panel = nil }
                             },
                             maximizeRoute: { route in
                                 session.pendingRoute = route
-                                withAnimation(Motion.smooth) { session.panel = nil }
+                                withAnimation(Motion.panel) { session.panel = nil }
                             }
                         )
                         .environment(
                             \.openRoute,
                             { route in
                                 session.pendingRoute = route
-                                withAnimation(Motion.smooth) { session.panel = nil }
+                                withAnimation(Motion.panel) { session.panel = nil }
                             }
                         )
                         .environment(
@@ -271,7 +282,7 @@ private struct MainTabs: View {
                             OpenURLAction { url in
                                 if let route = session.route(for: url) {
                                     session.pendingRoute = route
-                                    withAnimation(Motion.smooth) { session.panel = nil }
+                                    withAnimation(Motion.panel) { session.panel = nil }
                                     return .handled
                                 }
                                 return .systemAction
@@ -285,7 +296,6 @@ private struct MainTabs: View {
                         // Beside the buttons, which are at the right: the card hangs from them.
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                         .scaleEffect(panelOpen ? 1 : 0.88, anchor: panel == .messages ? UnitPoint(x: 0.74, y: 0) : UnitPoint(x: 0.88, y: 0))
-                        .opacity(panelOpen ? 1 : 0)
                         .allowsHitTesting(panelOpen)
                         .accessibilityHidden(!panelOpen)
                     }
@@ -299,7 +309,7 @@ private struct MainTabs: View {
                         NativeNavigationBar(
                             items: model.tabItems, selection: $selection, palette: palette, dark: dark,
                             accountsOpen: session.accountsOpen, signedIn: session.isLoggedIn,
-                            toggleAccounts: { withAnimation(.smooth) { session.accountsOpen.toggle() } }
+                            toggleAccounts: { withAnimation(Motion.panel) { session.accountsOpen.toggle() } }
                         )
                         .padding(.bottom, NavBarMetrics.bottomPadding(safeBottom: safeBottom))
                     }
@@ -308,7 +318,7 @@ private struct MainTabs: View {
             }
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
             // Over the whole layout, the sidebar too, which sits out (no taps, no VoiceOver) while a preview is open.
-            .overlay { eventPreviewOverlay }
+            .overlay { eventPreviewOverlay(safeTop: safeTop, safeBottom: safeBottom) }
             .animation(reduceMotion ? nil : .smooth, value: sidebarShown)
             .onChange(of: wide, initial: true) { _, isWide in sidebar.isAvailable = isWide }
         }
@@ -316,9 +326,9 @@ private struct MainTabs: View {
 
     /// The Events calendar's preview of a tapped event, with its neighbors to either side, over everything (the tab bar too).
     @ViewBuilder
-    private var eventPreviewOverlay: some View {
+    private func eventPreviewOverlay(safeTop: CGFloat, safeBottom: CGFloat) -> some View {
         if let preview = session.eventPreview {
-            EventPreviewOverlay(preview: preview, close: { withAnimation(.smooth) { session.eventPreview = nil } })
+            EventPreviewOverlay(preview: preview, safeTop: safeTop, safeBottom: safeBottom, close: { withAnimation(.smooth) { session.eventPreview = nil } })
                 .environment(
                     \.openRoute,
                     { route in
@@ -357,7 +367,7 @@ private struct MainTabs: View {
                     }
                 }
                 .frame(width: size.width, height: size.height)
-                .offset(x: CGFloat(index - selected) * size.width)
+                .offset(x: CGFloat(index - selected) * size.width + dragOffset)
                 .allowsHitTesting(index == selected && !session.accountsOpen && session.panel == nil && session.eventPreview == nil)
                 .accessibilityHidden(index != selected)
             }
@@ -365,27 +375,76 @@ private struct MainTabs: View {
         .frame(width: size.width, height: size.height)
         .clipped()
         .animation(reduceMotion ? nil : Animation.smooth(duration: 0.35), value: selection)
-        // A sideways swipe moves to the next / previous tab. (Alongside the pages' own gestures: those that scroll or drag
-        // sideways say so with `blocksTabSwipe()`.)
+        // A sideways swipe drags the pages with the finger and, on release, settles on the nearest tab (a flick goes one tab
+        // on). (Alongside the pages' own gestures: those that scroll or drag sideways say so with `blocksTabSwipe()`.)
         .simultaneousGesture(
-            DragGesture(minimumDistance: 30, coordinateSpace: .global).onEnded { drag in
-                // (Blocked only if this very drag -- the same starting point -- began on something that drags sideways itself:
-                // a drag of that kind that was cancelled leaves nothing behind that could block this one.)
-                let blocked = TabSwipeGuard.blockedStart == drag.startLocation
-                TabSwipeGuard.blockedStart = nil
-                guard !blocked, session.panel == nil, !session.accountsOpen, session.eventPreview == nil,
-                    !pushedTabs.contains(selection)
-                else { return }
-                let across = drag.translation.width
-                let down = drag.translation.height
-                // Clearly sideways and decisive; and not from the very edge, where the back gesture starts.
-                guard abs(across) > 60, abs(across) > abs(down) * 2.5, drag.startLocation.x > 24 else { return }
-                let target = selected + (across < 0 ? 1 : -1)
-                guard items.indices.contains(target) else { return }
-                withAnimation(.smooth) { selection = items[target].id }
-            })
+            DragGesture(minimumDistance: 12, coordinateSpace: .global)
+                .updating($touching) { _, state, _ in state = true }
+                .onChanged { drag in
+                    if tabDrag == .idle {
+                        // Decided once per touch, by where it began and which way it first moves: a drag that begins on
+                        // something that drags sideways itself, or is mostly vertical (a scroll), or starts at the very
+                        // edge (the back gesture), is not a tab swipe -- and stays not one however it continues.
+                        let blocked = TabSwipeGuard.blockedStart == drag.startLocation
+                        let allowed = !blocked && session.panel == nil && !session.accountsOpen && session.eventPreview == nil
+                            && !pushedTabs.contains(selection) && drag.startLocation.x > 24
+                        let sideways = abs(drag.translation.width) > abs(drag.translation.height) * 1.5
+                        tabDrag = allowed && sideways ? .tracking : .ignored
+                        if tabDrag == .tracking {
+                            // The pages either side may never have been shown: have them ready as they slide in.
+                            for neighbor in [selected - 1, selected + 1] where items.indices.contains(neighbor) {
+                                visited.insert(items[neighbor].id)
+                            }
+                        }
+                    }
+                    guard tabDrag == .tracking else { return }
+                    var x = drag.translation.width
+                    // Past the first or last tab the pages resist.
+                    let atEdge = (x > 0 && selected == 0) || (x < 0 && selected == items.count - 1)
+                    if atEdge { x = rubberBand(x, limit: size.width) }
+                    dragOffset = x
+                }
+                .onEnded { drag in
+                    defer { TabSwipeGuard.blockedStart = nil }
+                    guard tabDrag == .tracking else { tabDrag = .idle; return }
+                    tabDrag = .idle
+                    // Where the pages would come to rest: the nearest tab to where they are, a decisive flick counting for
+                    // more than where the finger happened to be.
+                    let width = max(size.width, 1)
+                    let flick = drag.predictedEndTranslation.width - drag.translation.width
+                    let projected = drag.translation.width + flick * 0.35
+                    var step = Int((-projected / width).rounded())
+                    step = max(-1, min(1, step))
+                    let target = max(0, min(items.count - 1, selected + step))
+                    withAnimation(reduceMotion ? nil : .smooth(duration: 0.32)) {
+                        dragOffset = 0
+                        selection = items[target].id
+                    }
+                }
+        )
+        // A touch the system took away (a call, a scroll that won) puts the pages back.
+        .onChange(of: touching) { _, now in
+            guard !now else { return }
+            // (A touch that ended normally has been settled by `onEnded` by the next turn; one still tracking was taken away.
+            // Whatever it was, the next touch is classed afresh -- an ignored one that was cancelled would otherwise stay "ignored".)
+            Task { @MainActor in
+                let wasTracking = tabDrag == .tracking
+                tabDrag = .idle
+                if wasTracking { withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { dragOffset = 0 } }
+            }
+        }
+    }
+
+    /// Drag distance beyond the end of the tabs: it follows the finger, ever more reluctantly.
+    private func rubberBand(_ x: CGFloat, limit: CGFloat) -> CGFloat {
+        let distance = abs(x)
+        let eased = limit * 0.25 * (1 - 1 / (distance / (limit * 0.5) + 1))
+        return x < 0 ? -eased : eased
     }
 }
+
+/// What the current touch on the pages is doing, decided at its first movement.
+private enum TabDragMode { case idle, tracking, ignored }
 
 /// Set by whatever is being dragged sideways inside a page (a horizontal scroller, a segmented control), so the same drag
 /// doesn't also move to another tab.

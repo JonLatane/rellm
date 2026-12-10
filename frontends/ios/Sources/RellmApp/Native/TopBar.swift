@@ -204,7 +204,7 @@ struct NativeTopBar: View {
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
             if sidebar.isAvailable && !sidebar.isExpanded {
-                Button { withAnimation(Motion.smooth) { session.accountsOpen.toggle() } } label: {
+                Button { withAnimation(Motion.panel) { session.accountsOpen.toggle() } } label: {
                     AccountsMenuIcon(signedIn: session.isLoggedIn, symbolSize: 19, avatarSize: 22, singleSize: 30, maxShown: 3)
                         .foregroundStyle(theme.onBar)
                         .frame(minWidth: TopBarMetrics.buttonSize, minHeight: TopBarMetrics.buttonSize)
@@ -252,7 +252,7 @@ struct TopBarActionButtons: View {
     }
 
     private func toggle(_ kind: TopPanelKind) {
-        withAnimation(Motion.smooth) { session.panel = session.panel == kind ? nil : kind }
+        withAnimation(Motion.panel) { session.panel = session.panel == kind ? nil : kind }
     }
 }
 
@@ -353,6 +353,8 @@ struct TopPanelCard: View {
     let kind: TopPanelKind
     /// The page inside it: nil while it is closed (and just as it opens), when only the glass is there.
     let content: TopPanelKind?
+    /// Whether the card is showing: its glass blooms in and out with this, and the page inside fades.
+    let isOpen: Bool
     let maxHeight: CGFloat
     let close: () -> Void
     let maximize: () -> Void
@@ -388,16 +390,20 @@ struct TopPanelCard: View {
                 .environment(\.barInset, 12)
                 .environment(\.clearsKeyboard, false)
                 .environment(\.inGlassPanel, true)
+                // The pages inside stay built while it is closed: they read this to know nothing is on screen (a thread's read timers).
+                .environment(\.tabIsSelected, isOpen)
                 .environment(\.statusInset, 0)
                 .environment(\.panelActions, PanelActions(maximize: maximizeRoute))
                 .transition(.opacity.combined(with: .offset(y: -8)))
             }
         }
+        // (The page fades; the glass behind it blooms in and out on its own, `liquidGlassCard`.)
+        .opacity(isOpen ? 1 : 0)
         .frame(maxWidth: 460)
         .frame(height: maxHeight)
-        .glassCard(cornerRadius: Self.corner)
+        .liquidGlassCard(cornerRadius: Self.corner, isPresented: isOpen)
         .clipShape(RoundedRectangle(cornerRadius: Self.corner, style: .continuous))
-        .shadow(color: .black.opacity(0.25), radius: 18, y: 8)
+        .shadow(color: .black.opacity(isOpen ? 0.25 : 0), radius: 18, y: 8)
         .accessibilityAction(.escape) { close() }
         // Escape on a hardware keyboard closes it too (the close button this replaced was its only focusable way out).
         .background(Button("Close", action: close).keyboardShortcut(.escape, modifiers: []).opacity(0).accessibilityHidden(true))

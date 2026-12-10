@@ -16,6 +16,8 @@ final class PlaybackCenter: ObservableObject {
     @Published private(set) var position: Double = 0
     @Published private(set) var duration: Double = 0
     @Published var showsFullPlayer = false
+    /// Called as a track is about to start (the video player ends itself).
+    var willStart: (() -> Void)?
 
     /// The tokens private media needs, kept current by the root view.
     @Published var authorizer = MediaAuthorizer() {
@@ -66,6 +68,8 @@ final class PlaybackCenter: ObservableObject {
     func play(_ items: [MediaItem], startAt start: Int, accountId: String? = nil, authorizer queueAuthorizer: MediaAuthorizer? = nil) {
         let audio = items.enumerated().filter { $0.element.kind == .audio }
         guard let first = audio.first(where: { $0.offset >= start }) ?? audio.first else { return }
+        // One thing plays at a time: a video (one in Picture in Picture too) ends when a track starts.
+        willStart?()
         queueAccountId = accountId
         if let accountId, accountAuthorizers[accountId] == nil {
             self.queueAuthorizer = queueAuthorizer ?? self.queueAuthorizer
@@ -476,41 +480,253 @@ struct AudioPlayerSheet: View {
 
 // MARK: Video
 
-/// A video, full screen, with the system's playback controls. Stops any audio first.
+/// The one video that is open: owns the player and the system player controller *outside* any view, so the video survives
+/// its viewer closing -- which is what lets Picture in Picture (started from the player's own button, or by the system when
+/// the app goes to the Home Screen or another app mid-play) carry on while the viewer is gone, and the PiP window's "restore"
+/// button bring the viewer back at the same moment, as the web app's miniplayer / viewer pair does.
+@MainActor
+final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerViewControllerDelegate {
+    /// The video whose viewer is on screen (the full-screen cover binds to this).
+    @Published var presented: MediaItem?
+    @Published private(set) var isPictureInPicture = false
+    /// Set while a sheet that can start a video (My Media) is up: a full-screen cover can't be presented from under a sheet, so
+    /// the sheet presents it itself (`presentation(inSheet:)`) for as long as it is.
+    @Published var sheetUp = false
+
+    private(set) var item: MediaItem?
+    private(set) var authorizer = MediaAuthorizer()
+    let controller = AVPlayerViewController()
+    private var player: AVPlayer?
+    private var progressObserver: Any?
+    private var restoringFromPiP = false
+    /// Where each video got to (seconds), so one picks up where it was left. Kept on the device only.
+    private let positions = VideoPositions()
+
+    override init() {
+        super.init()
+        controller.delegate = self
+        controller.allowsPictureInPicturePlayback = true
+        controller.canStartPictureInPictureAutomaticallyFromInline = true
+        controller.updatesNowPlayingInfoCenter = true
+        controller.entersFullScreenWhenPlaybackBegins = false
+        controller.videoGravity = .resizeAspect
+    }
+
+    /// The binding a full-screen cover shows the viewer with: the app's root one, or -- while a sheet is up -- the sheet's.
+    func presentation(inSheet: Bool) -> Binding<MediaItem?> {
+        Binding(
+            get: { self.sheetUp == inSheet ? self.presented : nil },
+            set: { if $0 == nil, self.sheetUp == inSheet { self.presented = nil } })
+    }
+
+    /// Opens `item` in the viewer. The same video that is already open (in PiP, say) just comes back.
+    func open(_ item: MediaItem, authorizer: MediaAuthorizer, stopping audio: PlaybackCenter) {
+        if self.item?.id == item.id, player != nil {
+            presented = item
+            return
+        }
+        guard let url = item.fileURL else { return }
+        close()
+        audio.stop()
+        self.item = item
+        self.authorizer = authorizer
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .moviePlayback)
+        try? session.setActive(true)
+
+        let avItem = AVPlayerItem(url: authorizer.authorize(url))
+        // The system's controls, lock screen and PiP window show the title.
+        let title = AVMutableMetadataItem()
+        title.identifier = .commonIdentifierTitle
+        title.value = item.title as NSString
+        title.extendedLanguageTag = "und"
+        avItem.externalMetadata = [title]
+        let made = AVPlayer(playerItem: avItem)
+        // Keep going when the screen is off or the app is behind another (PiP, AirPlay).
+        made.allowsExternalPlayback = true
+        made.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
+        player = made
+        controller.player = made
+        if let start = positions.position(for: item.id) {
+            made.seek(to: CMTime(seconds: start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        }
+        // (A sample belongs to the video it was taken from: one queued just before another video opens is dropped, not saved as
+        // the new video's place.)
+        let openedId = item.id
+        progressObserver = made.addPeriodicTimeObserver(forInterval: CMTime(seconds: 5, preferredTimescale: 600), queue: .main) { [weak self] time in
+            Task { @MainActor in
+                guard let self, self.player === made, self.item?.id == openedId else { return }
+                self.remember(time.seconds)
+            }
+        }
+        presented = item
+        made.play()
+    }
+
+    /// Ends the video: the viewer closes, PiP (if on) goes away and the place is remembered.
+    func close() {
+        if let player, let item, let progressObserver {
+            remember(player.currentTime().seconds, of: item, duration: player.currentItem?.duration.seconds)
+            player.removeTimeObserver(progressObserver)
+        }
+        progressObserver = nil
+        player?.pause()
+        controller.player = nil
+        player = nil
+        item = nil
+        presented = nil
+        isPictureInPicture = false
+        restoringFromPiP = false
+    }
+
+    /// The viewer's close button: with the video playing and PiP on, closing just hides the viewer; otherwise it ends the video.
+    func dismissViewer() {
+        if isPictureInPicture { presented = nil } else { close() }
+    }
+
+    private func remember(_ seconds: Double) {
+        guard let item else { return }
+        remember(seconds, of: item, duration: player?.currentItem?.duration.seconds)
+    }
+
+    private func remember(_ seconds: Double, of item: MediaItem, duration: Double?) {
+        guard seconds.isFinite else { return }
+        positions.set(seconds, duration: duration, for: item.id)
+    }
+
+    // MARK: AVPlayerViewControllerDelegate
+
+    func playerViewControllerWillStartPictureInPicture(_ playerViewController: AVPlayerViewController) {
+        isPictureInPicture = true
+    }
+
+    func playerViewControllerDidStartPictureInPicture(_ playerViewController: AVPlayerViewController) {
+        // Started with the player's own button while the app is in use: the video has shrunk into the PiP window and the viewer
+        // gets out of the way (as the miniplayer takes a video off its page). Started by the system as the app goes to the
+        // background, the viewer stays, so coming back finds the video where it was. (Only once it has really started: a PiP
+        // that fails leaves the viewer as it was.)
+        if UIApplication.shared.applicationState == .active { presented = nil }
+    }
+
+    func playerViewController(_ playerViewController: AVPlayerViewController, failedToStartPictureInPictureWithError error: Error) {
+        isPictureInPicture = false
+        if item != nil { presented = item }
+    }
+
+    func playerViewControllerDidStopPictureInPicture(_ playerViewController: AVPlayerViewController) {
+        isPictureInPicture = false
+        if restoringFromPiP { restoringFromPiP = false; return }
+        // The PiP window's close button (or the video ending there) with the viewer not on screen -- or with the app still in the
+        // background, where an automatic PiP's viewer is only waiting: the video is done. With the app back in front and the
+        // viewer up, PiP ended by coming back to the app, and the video carries on in the viewer.
+        if presented == nil || UIApplication.shared.applicationState == .background { close() }
+    }
+
+    func playerViewController(
+        _ playerViewController: AVPlayerViewController,
+        restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void
+    ) {
+        restoringFromPiP = true
+        presented = item
+        // The viewer needs a moment to be on screen before the PiP window flies back into it.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { completionHandler(true) }
+    }
+
+    func playerViewControllerShouldAutomaticallyDismissAtPictureInPictureStart(_ playerViewController: AVPlayerViewController) -> Bool { false }
+}
+
+/// Where each video was left, in UserDefaults (nothing leaves the device).
+struct VideoPositions {
+    private let key = "videoPositions"
+    private let limit = 200
+
+    func position(for id: String) -> Double? {
+        guard let entry = (UserDefaults.standard.dictionary(forKey: key) as? [String: [Double]])?[id], entry.count == 2 else { return nil }
+        return entry[0] > 5 ? entry[0] : nil
+    }
+
+    func set(_ seconds: Double, duration: Double?, for id: String) {
+        var all = (UserDefaults.standard.dictionary(forKey: key) as? [String: [Double]]) ?? [:]
+        // Within the last stretch (or unknown length and near the start) a video counts as watched: it starts over next time.
+        if let duration, duration.isFinite, duration > 0, seconds > duration - 10 { all[id] = nil } else {
+            all[id] = [seconds, Date().timeIntervalSince1970]
+        }
+        if all.count > limit {
+            let oldest = all.sorted { $0.value[1] < $1.value[1] }.prefix(all.count - limit)
+            for (stale, _) in oldest { all[stale] = nil }
+        }
+        UserDefaults.standard.set(all, forKey: key)
+    }
+}
+
+/// The system player controller (controls, AirPlay, PiP, speed, captions) as a SwiftUI view. The controller itself belongs to
+/// `VideoCenter`, so it outlives this view.
+private struct SystemVideoPlayer: UIViewControllerRepresentable {
+    let controller: AVPlayerViewController
+
+    func makeUIViewController(context: Context) -> UIViewController {
+        let host = UIViewController()
+        host.view.backgroundColor = .black
+        attach(controller, to: host)
+        return host
+    }
+
+    func updateUIViewController(_ host: UIViewController, context: Context) {
+        if controller.parent !== host { attach(controller, to: host) }
+    }
+
+    private func attach(_ controller: AVPlayerViewController, to host: UIViewController) {
+        if controller.parent != nil {
+            controller.willMove(toParent: nil)
+            controller.view.removeFromSuperview()
+            controller.removeFromParent()
+        }
+        host.addChild(controller)
+        controller.view.frame = host.view.bounds
+        controller.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        host.view.addSubview(controller.view)
+        controller.didMove(toParent: host)
+    }
+
+    static func dismantleUIViewController(_ host: UIViewController, coordinator: ()) {
+        // The controller is kept by `VideoCenter` (PiP needs it alive); only let go of this host.
+        for child in host.children where child is AVPlayerViewController {
+            child.willMove(toParent: nil)
+            child.view.removeFromSuperview()
+            child.removeFromParent()
+        }
+    }
+}
+
+/// A video, full screen. The system controls sit under a bar of our own (title, close), so the close button can never land on
+/// the system's AirPlay / PiP buttons; PiP (its button, or leaving the app mid-play) keeps the video going in a window.
 struct VideoViewer: View {
-    let item: MediaItem
-    @EnvironmentObject private var playback: PlaybackCenter
-    @Environment(\.mediaAuthorizer) private var authorizer
-    @Environment(\.dismiss) private var dismiss
-    @State private var player: AVPlayer?
+    @ObservedObject var center: VideoCenter
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            Color.black.ignoresSafeArea()
-            if let player {
-                VideoPlayer(player: player).ignoresSafeArea()
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Button { center.dismissViewer() } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.title2).symbolRenderingMode(.hierarchical).foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("Close")
+                Text(center.item?.title ?? "")
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(.white).lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .frame(minHeight: 48)
+            if center.controller.player != nil {
+                SystemVideoPlayer(controller: center.controller)
             } else {
                 ContentUnavailableView("Can't play this video", systemImage: "film")
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.white).frame(maxHeight: .infinity)
             }
-            Button { dismiss() } label: {
-                Image(systemName: "xmark.circle.fill").font(.title).symbolRenderingMode(.hierarchical).foregroundStyle(.white).padding(16)
-            }
-            .accessibilityLabel("Close")
         }
-        .onAppear {
-            playback.stop()
-            guard let url = item.fileURL else { return }
-            let session = AVAudioSession.sharedInstance()
-            try? session.setCategory(.playback, mode: .moviePlayback)
-            try? session.setActive(true)
-            let made = AVPlayer(url: authorizer.authorize(url))
-            player = made
-            made.play()
-        }
-        .onDisappear {
-            player?.pause()
-            player = nil
-        }
+        .background(Color.black.ignoresSafeArea())
+        .preferredColorScheme(.dark)
+        .statusBarHidden(false)
     }
 }

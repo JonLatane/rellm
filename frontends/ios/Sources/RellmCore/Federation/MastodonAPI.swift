@@ -120,6 +120,44 @@ struct MastodonAPI: Sendable {
         return (json["ancestors"]?.array ?? [], json["descendants"]?.array ?? [])
     }
 
+    /// What an instance says about itself, for the chip that stands for it: its logo (`thumbnail`) and name (`title`).
+    struct InstanceInfo: Equatable, Sendable {
+        var logoURL: URL?
+        var title: String?
+    }
+
+    /// `GET /api/v1/instance` -- public, no token. (Newer servers answer `thumbnail` as an object with a `url`; older ones as a string.)
+    func instanceInfo(instance: String) async throws -> InstanceInfo {
+        let json = try await send(instance: instance, path: "/api/v1/instance")
+        let thumbnail = json["thumbnail"]?.text ?? json["thumbnail"]?["url"]?.text
+        let title = json["title"]?.text?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return InstanceInfo(logoURL: MastodonAdapter.imageURL(thumbnail), title: title?.isEmpty == false ? title : nil)
+    }
+
+    /// `GET /api/v1/favourites`: the statuses the account has favourited, newest favourite first. These pages are cut by the
+    /// *favourite's* own ID, not the status's, so the next page's `max_id` is read from the `Link` header (`rel="next"`).
+    func favourites(instance: String, token: String, cursor: String? = nil, limit: Int = 20) async throws -> Page {
+        var query = [("limit", String(limit))]
+        if let cursor { query.append(("max_id", cursor)) }
+        let (json, response) = try await sendKeepingResponse(instance: instance, path: "/api/v1/favourites", token: token, query: query)
+        let statuses = json.array
+        return Page(statuses: statuses, next: statuses.isEmpty ? nil : Self.nextCursor(inLinkHeader: response.value(forHTTPHeaderField: "Link")))
+    }
+
+    /// The `max_id` of a `Link` header's `rel="next"` entry (`<https://host/api/v1/favourites?max_id=123>; rel="next", <...>; rel="prev"`).
+    static func nextCursor(inLinkHeader header: String?) -> String? {
+        guard let header else { return nil }
+        for entry in header.split(separator: ",") {
+            let parts = entry.split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces) }
+            guard parts.count >= 2, parts.dropFirst().contains(where: { $0.replacingOccurrences(of: " ", with: "") == "rel=\"next\"" }),
+                parts[0].hasPrefix("<"), parts[0].hasSuffix(">")
+            else { continue }
+            let url = String(parts[0].dropFirst().dropLast())
+            return URLComponents(string: url)?.queryItems?.first { $0.name == "max_id" }?.value
+        }
+        return nil
+    }
+
     private static func pathSegment(_ id: String) -> String {
         id.addingPercentEncoding(withAllowedCharacters: CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))) ?? id
     }
@@ -174,6 +212,13 @@ struct MastodonAPI: Sendable {
         instance: String, path: String, method: String = "GET", token: String? = nil,
         query: [(String, String)] = [], form: [(String, String)]? = nil
     ) async throws -> JSON {
+        try await sendKeepingResponse(instance: instance, path: path, method: method, token: token, query: query, form: form).0
+    }
+
+    private func sendKeepingResponse(
+        instance: String, path: String, method: String = "GET", token: String? = nil,
+        query: [(String, String)] = [], form: [(String, String)]? = nil
+    ) async throws -> (JSON, HTTPURLResponse) {
         guard let endpoint = ServerEndpoint(instance) else { throw MastodonError.invalidInstance }
         var components = URLComponents()
         components.scheme = "https"
@@ -198,7 +243,7 @@ struct MastodonAPI: Sendable {
         case 401: throw MastodonError.unauthorized
         default: throw MastodonError.http(response.statusCode)
         }
-        do { return try JSON.parse(data) } catch { throw MastodonError.malformed }
+        do { return (try JSON.parse(data), response) } catch { throw MastodonError.malformed }
     }
 
     static func formEncode(_ fields: [(String, String)]) -> String {

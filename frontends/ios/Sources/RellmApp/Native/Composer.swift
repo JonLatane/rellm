@@ -33,7 +33,7 @@ struct ComposerView: View {
                     } actions: {
                         Button("Open Accounts") {
                             dismiss()
-                            withAnimation(.smooth) { session.accountsOpen = true }
+                            withAnimation(Motion.panel) { session.accountsOpen = true }
                         }
                     }
                 } else {

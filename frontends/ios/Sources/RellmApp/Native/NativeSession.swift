@@ -46,6 +46,8 @@ final class NativeSession: ObservableObject {
     let inbox: InboxModel
     /// What the other servers look like (the Accounts panel's chips).
     let serverBrandings = ServerBrandingStore()
+    /// Mastodon instances' logos (Bluesky's butterfly is drawn in the app).
+    let networkLogos = NetworkLogoStore()
     /// Buying through the App Store, and giving what was bought to its server.
     private(set) lazy var purchases = AppStorePurchases(session: self, defaults: defaults)
     /// Bumped when a purchase completes outside the Market page (a renewal, an Ask to Buy approval), so it loads again.

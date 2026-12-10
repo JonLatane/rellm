@@ -27,6 +27,9 @@ enum Motion {
     }
     static var smooth: Animation? { reduced ? nil : .smooth }
     static func smooth(duration: Double) -> Animation? { reduced ? nil : .smooth(duration: duration) }
+    /// What opens and closes the Accounts, Messages and Starred panels: quicker than `smooth`, with a little spring so the card
+    /// settles like the system's menus do.
+    static var panel: Animation? { reduced ? nil : .snappy(duration: 0.28, extraBounce: 0.12) }
 }
 
 extension AnyTransition {

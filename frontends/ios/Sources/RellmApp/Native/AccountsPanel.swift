@@ -18,7 +18,7 @@ struct AccountsPanel: View {
     var body: some View {
         let model = holder.model(session: session, name: app.displayName)
         AccountsPanelContent(
-            model: model, details: holder.details(session: session), brandings: session.serverBrandings, maxHeight: maxHeight,
+            model: model, details: holder.details(session: session), brandings: session.serverBrandings, logos: session.networkLogos, maxHeight: maxHeight,
             isOpen: isOpen, close: close)
         .environment(\.accountsPanelOpen, isOpen)
     }
@@ -45,9 +45,12 @@ struct AccountsPanel: View {
 private struct AccountsPanelContent: View {
     @ObservedObject var model: AccountsModel
     @ObservedObject var details: AccountDetailsModel
+    @EnvironmentObject private var video: VideoCenter
     @EnvironmentObject private var session: NativeSession
     @EnvironmentObject private var app: AppModel
     @ObservedObject private var brandings: ServerBrandingStore
+    /// Mastodon instances' logos (their chips and account rows show them once they are known).
+    @ObservedObject private var logos: NetworkLogoStore
     @Environment(\.appTheme) private var theme
     @Environment(\.colorScheme) private var scheme
     @Environment(\.tabNavigator) private var navigator
@@ -60,10 +63,11 @@ private struct AccountsPanelContent: View {
     @State private var dragY: CGFloat = 0
     @State private var expandedAccount: String?
 
-    init(model: AccountsModel, details: AccountDetailsModel, brandings: ServerBrandingStore, maxHeight: CGFloat, isOpen: Bool, close: @escaping () -> Void) {
+    init(model: AccountsModel, details: AccountDetailsModel, brandings: ServerBrandingStore, logos: NetworkLogoStore, maxHeight: CGFloat, isOpen: Bool, close: @escaping () -> Void) {
         self.model = model
         self.details = details
         _brandings = ObservedObject(wrappedValue: brandings)
+        _logos = ObservedObject(wrappedValue: logos)
         self.maxHeight = maxHeight
         self.isOpen = isOpen
         self.close = close
@@ -116,9 +120,11 @@ private struct AccountsPanelContent: View {
         .frame(maxWidth: 400)
         .frame(maxHeight: maxHeight)
         .fixedSize(horizontal: false, vertical: true)
-        .glassCard(cornerRadius: 26)
+        // The card's contents fade with it; its glass blooms in and out behind them (`liquidGlassCard`).
+        .opacity(isOpen ? 1 : 0)
+        .liquidGlassCard(cornerRadius: 26, isPresented: isOpen)
         .overlay {
-            if model.isBusy {
+            if model.isBusy && isOpen {
                 ProgressView().padding().background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12)).transition(.opacity)
             }
         }
@@ -140,16 +146,12 @@ private struct AccountsPanelContent: View {
         .task(id: OpenKey(open: isOpen, servers: session.rellmServers)) {
             guard isOpen else { return }
             await brandings.refresh(session.rellmServers.filter { $0 != session.mainHost })
+            await logos.refreshMastodon(session.book.browsedMastodon + session.book.mastodon.map(\.instanceHost))
         }
         .sheet(item: $myMediaFor) { account in
-            NavigationStack {
-                MyMediaView(accountId: account.id)
-                    .environment(\.barInset, 12)
-                    .navigationTitle("My Media")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { myMediaFor = nil } } }
-            }
+            MyMediaSheet(account: account) { myMediaFor = nil }
         }
+        .modifier(VideoSheetFlag(sheetUp: myMediaFor != nil))
         .accessibilityAction(.escape) { close() }
     }
 
@@ -217,10 +219,12 @@ private struct AccountsPanelContent: View {
     private func look(for chip: ServerChipKind) -> ServerLook {
         switch chip {
         case .rellm(let host): return lookForHost(host)
-        case .mastodon(let host): return ServerLook.network(name: host, host: host, color: 0x6364FF, dark: scheme == .dark)
+        case .mastodon(let host):
+            return ServerLook.network(name: host, host: host, color: 0x6364FF, dark: scheme == .dark, logoURL: logos.mastodonLogo(for: host))
         case .bluesky:
             let host = session.book.browsedBluesky ?? BlueskyAPI.publicHost
-            return ServerLook.network(name: host == BlueskyAPI.publicHost ? "bsky.app" : host, host: host, color: 0x0285FF, dark: scheme == .dark)
+            return ServerLook.network(
+                name: host == BlueskyAPI.publicHost ? "bsky.app" : host, host: host, color: 0x0285FF, dark: scheme == .dark, butterfly: true)
         }
     }
 
@@ -264,7 +268,8 @@ private struct AccountsPanelContent: View {
         let disconnected = host.map { brandings.unreachable.contains($0) && $0 != session.mainHost } ?? false
         return ServerChipView(
             look: look(for: chip), key: chip.key,
-            enabled: !book.isPaused(source), setEnabled: { on in Task { await model.setPaused(!on, source) } },
+            enabled: source.kind == .bluesky ? book.blueskyAppViewOn : !book.isPaused(source),
+            setEnabled: { on in Task { await model.setPaused(!on, source) } },
             canMoveLeft: AccountBook.canMove(index: index, by: -1, count: count, firstFixed: true),
             canMoveRight: AccountBook.canMove(index: index, by: 1, count: count, firstFixed: true),
             move: { delta in Task { await model.moveServer(chip.key, by: delta) } },
@@ -326,7 +331,9 @@ private struct AccountsPanelContent: View {
         case .mastodon(let id):
             if let account = book.mastodon.first(where: { $0.id == id }) {
                 AccountChipView(
-                    look: ServerLook.network(name: account.instanceHost, host: account.instanceHost, color: 0x6364FF, dark: scheme == .dark), key: id,
+                    look: ServerLook.network(
+                        name: account.instanceHost, host: account.instanceHost, color: 0x6364FF, dark: scheme == .dark,
+                        logoURL: logos.mastodonLogo(for: account.instanceHost)), key: id,
                     title: account.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? account.username,
                     badge: account.handle, avatar: account.avatarURL.flatMap { URL(string: $0) },
                     problem: account.needsReauth ? "Connect again below." : nil,
@@ -341,7 +348,7 @@ private struct AccountsPanelContent: View {
         case .bluesky(let id):
             if let account = book.bluesky.first(where: { $0.id == id }) {
                 AccountChipView(
-                    look: ServerLook.network(name: "Bluesky", host: "bsky.app", color: 0x0285FF, dark: scheme == .dark), key: id,
+                    look: ServerLook.network(name: "Bluesky", host: "bsky.app", color: 0x0285FF, dark: scheme == .dark, butterfly: true), key: id,
                     title: account.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? account.handle,
                     badge: "@\(account.handle)", avatar: account.avatarURL.flatMap { URL(string: $0) },
                     problem: account.needsReauth ? "Connect again below." : nil,
@@ -365,6 +372,8 @@ struct ServerLook: Equatable {
     var name: String
     var host: String
     var logoURL: URL?
+    /// Drawn in place of a logo image: Bluesky's butterfly.
+    var butterfly = false
     var primary: Color
     var onPrimary: Color
     var nav: Color
@@ -381,14 +390,19 @@ struct ServerLook: Equatable {
         onNav = Color(hex: theme.theme.navTextColor)
     }
 
-    /// Mastodon and Bluesky have a brand color of their own and no navigation color.
-    static func network(name: String, host: String, color: UInt32, dark: Bool) -> ServerLook {
+    /// The navigation color of the networks that have none of their own: a medium grey (its text color is the one that contrasts).
+    static let networkNavColor: UInt32 = 0x808086
+
+    /// Mastodon and Bluesky have a brand color of their own and, in place of a navigation color, a medium grey.
+    static func network(name: String, host: String, color: UInt32, dark: Bool, logoURL: URL? = nil, butterfly: Bool = false) -> ServerLook {
         var branding = ServerBranding()
         branding.name = name
         branding.shortName = name
         branding.primaryColor = color
-        branding.navigationColor = 0xFFFFFF
-        return ServerLook(branding: branding, host: host, dark: dark, logoURL: nil)
+        branding.navigationColor = networkNavColor
+        var look = ServerLook(branding: branding, host: host, dark: dark, logoURL: logoURL)
+        look.butterfly = butterfly
+        return look
     }
 }
 
@@ -486,7 +500,10 @@ private struct ServerLogo: View {
 
     var body: some View {
         Group {
-            if let url = look.logoURL {
+            if look.butterfly {
+                // (In the chip's contrasting color: the butterfly's own blue would vanish on Bluesky's blue chip.)
+                BlueskyButterfly().fill(look.onPrimary).padding(size * 0.08)
+            } else if let url = look.logoURL {
                 AsyncImage(url: url) { phase in
                     if case .success(let image) = phase { image.resizable().scaledToFit() } else { letter }
                 }
@@ -944,5 +961,37 @@ private struct ThemedButtonStyle: ButtonStyle {
             .background(filled ? fill : Color.clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(fill, lineWidth: filled ? 0 : 1.5))
             .opacity(isEnabled ? (configuration.isPressed ? 0.8 : 1) : 0.45)
+    }
+}
+
+
+/// One account's My Media, in a sheet. A video started in here is shown by a cover of the sheet's own (the app's cover can't be
+/// presented from under a sheet).
+private struct MyMediaSheet: View {
+    let account: RellmAccount
+    let done: () -> Void
+    @EnvironmentObject private var video: VideoCenter
+
+    var body: some View {
+        NavigationStack {
+            MyMediaView(accountId: account.id)
+                .environment(\.barInset, 12)
+                .navigationTitle("My Media")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", action: done) } }
+        }
+        .fullScreenCover(item: video.presentation(inSheet: true)) { _ in
+            VideoViewer(center: video).environment(\.mediaAuthorizer, video.authorizer)
+        }
+    }
+}
+
+/// Tells the video player a sheet is up, so it presents its viewer there.
+private struct VideoSheetFlag: ViewModifier {
+    let sheetUp: Bool
+    @EnvironmentObject private var video: VideoCenter
+
+    func body(content: Content) -> some View {
+        content.onChange(of: sheetUp) { _, up in video.sheetUp = up }
     }
 }

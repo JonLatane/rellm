@@ -401,7 +401,7 @@ private struct RsvpSection: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("RSVP").font(.headline)
             if model.account == nil {
-                Button { withAnimation(.smooth) { session.accountsOpen = true } } label: { Label("Sign in to RSVP", systemImage: "person.crop.circle") }
+                Button { withAnimation(Motion.panel) { session.accountsOpen = true } } label: { Label("Sign in to RSVP", systemImage: "person.crop.circle") }
                     .buttonStyle(.bordered)
             } else {
                 HStack {

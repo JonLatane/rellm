@@ -207,12 +207,16 @@ private struct MonthGrid: View {
             .frame(width: pageWidth, height: height, alignment: .topLeading)
             .clipped()
         }
+        // The width the parent offers: measured on a frame that takes whatever it is offered. The pages' own width is fixed from
+        // this very number, so measuring *them* never shrank again after the screen turned from landscape back to portrait.
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             GeometryReader { proxy in
                 Color.clear
                     .onAppear { width = proxy.size.width }
                     .onChange(of: proxy.size.width) { _, new in width = new }
             })
+        .clipped()
         .onChange(of: pageWidth, initial: true) { _, new in pager.step = new }
         .scrollDisabled(panIsSideways == true)
         .modifier(PanWeek(enabled: true, changed: panChanged, ended: panEnded, cancelled: panCancelled))
@@ -314,7 +318,13 @@ private struct TimeGridSection: View {
     private let gutter: CGFloat = 40
     private let hourHeight: CGFloat = 48
     private static let bottomRoom: CGFloat = 20
-    private var viewportHeight: CGFloat { strip ? 300 : 460 }
+    /// How tall the hours' own scroll view is: at most 460 (300 in a Home strip) and at most 55% of the room the page has -- on a
+    /// phone on its side it is already a scrolling thing inside a page that is barely taller than it -- but never under 180, the
+    /// least that is usable (so on a page shorter than about 330 it is a little over that share).
+    private func viewportHeight(room: CGFloat) -> CGFloat {
+        let most: CGFloat = strip ? 300 : 460
+        return max(180, min(most, room * 0.55))
+    }
     /// One day's width.
     private var columnWidth: CGFloat { max((width > 0 ? width : 320) - gutter, 1) / CGFloat(visibleCount) }
     /// The most a drag can move: a week (what is loaded and drawn beyond the visible days).
@@ -331,6 +341,8 @@ private struct TimeGridSection: View {
             if grids.contains(where: { !$0.allDay.isEmpty }) { allDayStrip(grids) }
             hours(grids, visible: visible, now: now)
         }
+        // (The width the parent offers, as in `MonthGrid`: the columns' own width comes from this number.)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(Rectangle().strokeBorder(Color.secondary.opacity(0.25), lineWidth: 0.5))
         .background(
             GeometryReader { proxy in
@@ -338,6 +350,7 @@ private struct TimeGridSection: View {
                     .onAppear { width = proxy.size.width }
                     .onChange(of: proxy.size.width) { _, new in width = new }
             })
+        .clipped()
         .scrollDisabled(panIsSideways == true)
         .onChange(of: panLimit, initial: true) { _, new in pager.step = new }
         .modifier(PanWeek(enabled: true, changed: panChanged, ended: panEnded, cancelled: panCancelled))
@@ -496,8 +509,10 @@ private struct TimeGridSection: View {
                 }
                 // A little room under midnight, for a block that starts just before it.
                 .frame(height: hourHeight * 24 + Self.bottomRoom)
+                // At the top or bottom of the hours, a drag carries on into the page the calendar is in.
+                .background(ScrollChaining())
             }
-            .frame(height: viewportHeight)
+            .containerRelativeFrame(.vertical, alignment: .top) { room, _ in viewportHeight(room: room) }
             .onAppear { reader.scrollTo(startHour, anchor: .top) }
             // (A swiped calendar keeps the hours where the reader has them.)
             // Events that arrive after the range opened (a slow server) bring the grid to the first of them -- once, so a
