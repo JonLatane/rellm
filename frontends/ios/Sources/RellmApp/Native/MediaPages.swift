@@ -104,6 +104,7 @@ struct MediaListContent: View {
     /// My Media adds a delete/rename menu to every row.
     var manage: ((MediaItem) -> MediaManagement)?
     @EnvironmentObject private var playback: PlaybackCenter
+    @EnvironmentObject private var video: VideoCenter
     @Environment(\.appTheme) private var theme
     /// The tokens this list's media is drawn with (an account's own, in its My Media): the queue it starts is played with them.
     @Environment(\.mediaAuthorizer) private var listAuthorizer
@@ -123,13 +124,9 @@ struct MediaListContent: View {
         .padding(.horizontal, 12)
         .task { await model.loadIfNeeded() }
         .fullScreenCover(item: $viewing) { item in
-            if item.kind == .video {
-                VideoViewer(item: item)
-            } else {
-                // (Reads the model's items as they stand, so what loads while swiping in the gallery joins it.)
-                ImageGallery(items: model.items.filter { $0.kind == .image }, start: item, hasMore: model.hasMore) {
-                    await model.loadMoreImages()
-                }
+            // (Reads the model's items as they stand, so what loads while swiping in the gallery joins it.)
+            ImageGallery(items: model.items.filter { $0.kind == .image }, start: item, hasMore: model.hasMore) {
+                await model.loadMoreImages()
             }
         }
     }
@@ -155,7 +152,7 @@ struct MediaListContent: View {
         case .video?:
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 12, alignment: .top)], spacing: 14) {
                 ForEach(model.items) { item in
-                    VideoCard(item: item, manage: manage?(item)) { viewing = item }
+                    VideoCard(item: item, manage: manage?(item)) { video.open(item, authorizer: listAuthorizer, stopping: playback) }
                         .onAppear { Task { await model.loadMoreIfNeeded(after: item) } }
                 }
             }
@@ -179,7 +176,8 @@ struct MediaListContent: View {
     private func open(_ item: MediaItem, at index: Int) {
         switch item.kind {
         case .audio: playback.play(model.items, startAt: index, accountId: model.owner?.accountId, authorizer: listAuthorizer)
-        case .video, .image: viewing = item
+        case .video: video.open(item, authorizer: listAuthorizer, stopping: playback)
+        case .image: viewing = item
         case .other:
             break
         }

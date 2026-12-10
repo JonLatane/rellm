@@ -53,6 +53,8 @@ private struct MainTabs: View {
 
     /// The audio queue and player, shared by every tab.
     @StateObject private var playback = PlaybackCenter()
+    /// The open video, which outlives its viewer (Picture in Picture).
+    @StateObject private var video = VideoCenter()
     /// The wide layout's sidebar (open or collapsed).
     @StateObject private var sidebar = SidebarState()
     /// The keyboard shortens the popovers, which sit over everything.
@@ -95,6 +97,7 @@ private struct MainTabs: View {
         .tint(palette.tint.color)
         .environment(\.tabNavigator, navigator)
         .environmentObject(playback)
+        .environmentObject(video)
         .environmentObject(sidebar)
         // An account that is its server's active one is played with the shared token, so a change to either set of tokens
         // refreshes both (`pinnedAccountAuthorizers` reads whichever is newer).
@@ -107,6 +110,9 @@ private struct MainTabs: View {
         .onChange(of: playback.queueAccountId) { old, new in
             if let old { session.unpinMediaAccount(old) }
             if let new { session.pinMediaAccount(new) }
+        }
+        .fullScreenCover(item: $video.presented) { _ in
+            VideoViewer(center: video).environment(\.mediaAuthorizer, video.authorizer)
         }
         .sheet(isPresented: $playback.showsFullPlayer) {
             AudioPlayerSheet(playback: playback).environment(\.appTheme, AppTheme(branding: model.branding, dark: dark))
