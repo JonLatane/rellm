@@ -318,8 +318,9 @@ private struct TimeGridSection: View {
     private let gutter: CGFloat = 40
     private let hourHeight: CGFloat = 48
     private static let bottomRoom: CGFloat = 20
-    /// How tall the hours' own scroll view is at most: 460 (300 in a Home strip), but never more than a little over half of the room
-    /// the page has -- on a phone on its side it is already a scrolling thing inside a page that is barely taller than it.
+    /// How tall the hours' own scroll view is: at most 460 (300 in a Home strip) and at most 55% of the room the page has -- on a
+    /// phone on its side it is already a scrolling thing inside a page that is barely taller than it -- but never under 180, the
+    /// least that is usable (so on a page shorter than about 330 it is a little over that share).
     private func viewportHeight(room: CGFloat) -> CGFloat {
         let most: CGFloat = strip ? 300 : 460
         return max(180, min(most, room * 0.55))
