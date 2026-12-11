@@ -154,6 +154,73 @@ final class FederatedProfileRequestTests: XCTestCase {
         } catch {}
     }
 
+    func testAnAccountThatTimesOutIsAskedForTheSamePageAgainWhileTheOthersMoveOn() async throws {
+        let (fake, loader, _) = harness()
+        let failing = Box(true)
+        fake.on("GetPosts") { call in
+            let request = try Rellm_GetPostsRequest(serializedBytes: call.body)
+            if request.authorUserID == "alt", failing.value { return .failure(RPCError(code: 14, message: nil)) }
+            return try Self.posts(for: call)
+        }
+        var filter = FeedAuthorFilter(rellmHost: "a.example", rellmUserId: "me")
+        filter.federated = [FederatedRellmAuthor(host: "a.example", userId: "alt", verified: true)]
+        let source = FeedSource(kind: .rellm, host: "a.example")
+        let first = try await loader.page(source: source, mode: .recent, cursor: nil, filter: filter)
+        XCTAssertEqual(first.posts.map(\.sourceId), ["post-of-me"])
+        XCTAssertEqual(first.next, "m:-,0", "me is read to the end; alt keeps its page")
+
+        failing.value = false
+        let second = try await loader.page(source: source, mode: .recent, cursor: first.next, filter: filter)
+        XCTAssertEqual(second.posts.map(\.sourceId), ["post-of-alt"])
+        XCTAssertNil(second.next)
+        let asked = try fake.calls("GetPosts").map { try Rellm_GetPostsRequest(serializedBytes: $0.body) }
+        XCTAssertEqual(asked.map(\.authorUserID), ["me", "alt", "alt"], "the retry asks only the account that failed")
+        XCTAssertEqual(asked.map(\.page), [0, 0, 0])
+    }
+
+    func testAnAccountThatCanNeverBeReadIsDroppedFromLaterPages() async throws {
+        let (fake, loader, _) = harness()
+        fake.on("GetPosts") { call in
+            if try Rellm_GetPostsRequest(serializedBytes: call.body).authorUserID == "alt" { return .failure(RPCError(code: RPCError.permissionDenied, message: nil)) }
+            return try Self.posts(for: call)
+        }
+        var filter = FeedAuthorFilter(rellmHost: "a.example", rellmUserId: "me")
+        filter.federated = [FederatedRellmAuthor(host: "a.example", userId: "alt", verified: true)]
+        let page = try await loader.page(source: FeedSource(kind: .rellm, host: "a.example"), mode: .recent, cursor: nil, filter: filter)
+        XCTAssertNil(page.next)
+    }
+
+    func testAuthorPagesCursor() {
+        XCTAssertEqual(FeedLoader.authorPages(nil, count: 2), [0, 0])
+        XCTAssertEqual(FeedLoader.authorPages("3", count: 2), [3, 3])
+        XCTAssertEqual(FeedLoader.authorPages("m:2,-,0", count: 3), [2, nil, 0])
+        XCTAssertEqual(FeedLoader.authorPages("m:2", count: 2), [2, nil], "an account the cursor doesn't know is done")
+    }
+
+    func testViewingAProfileByStableIdAsksForTheIdNotTheName() async throws {
+        let fake = FakeRellm()
+        let rpc = RellmRPC(transport: fake)
+        let accounts = AccountService(store: InMemorySecretStore(), rpc: rpc)
+        fake.on("GetUsers") { call in
+            let request = try Rellm_GetUsersRequest(serializedBytes: call.body)
+            var response = Rellm_GetUsersResponse()
+            var user = Rellm_User()
+            user.id = request.userID
+            user.username = "renamed"
+            response.users = [user]
+            return try Self.ok(response)
+        }
+        let loader = ProfileLoader(accounts: accounts, rpc: rpc, mainHost: "a.example")
+        let profile = try await loader.load(.rellmUser(id: "u9", host: "b.example"))
+        XCTAssertEqual(profile.filter, FeedAuthorFilter(rellmHost: "b.example", rellmUserId: "u9"))
+        let asked = try Rellm_GetUsersRequest(serializedBytes: fake.calls("GetUsers")[0].body)
+        XCTAssertEqual(asked.userID, "u9")
+        XCTAssertEqual(asked.username, "")
+        for ref in [ProfileRef.rellmUser(id: "u9", host: "b.example"), .rellmUser(id: "u9", host: "b.example", accountId: "rellm:b.example:u9")] {
+            XCTAssertEqual(ref.url.flatMap { ProfileRef(url: $0) }, ref)
+        }
+    }
+
     func testEventsOfSeveralAccountsOnOneServerAreMerged() async throws {
         let (fake, _, data) = harness()
         fake.on("GetEvents") { call in
@@ -204,4 +271,9 @@ final class FederatedProfileRequestTests: XCTestCase {
         XCTAssertEqual(linked.userID, "u2")
         XCTAssertEqual(fake.calls("DefederateProfile").count, 1)
     }
+}
+
+private final class Box<T>: @unchecked Sendable {
+    var value: T
+    init(_ value: T) { self.value = value }
 }

@@ -201,6 +201,7 @@ extension ProfileRef {
     func source(mainHost: String) -> FeedSource {
         switch self {
         case .rellm(_, let host): return FeedSource(kind: .rellm, host: host ?? mainHost)
+        case .rellmUser(_, let host, _): return FeedSource(kind: .rellm, host: host)
         case .mastodon(_, let instance): return FeedSource(kind: .mastodon, host: instance)
         case .bluesky: return .bluesky
         }

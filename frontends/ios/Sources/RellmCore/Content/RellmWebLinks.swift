@@ -26,7 +26,7 @@ enum RellmWebLinks {
     /// The path of a Mastodon or Bluesky profile (a Rellm user has a page on their own server's site, not here).
     static func profilePath(_ ref: ProfileRef) -> String? {
         switch ref {
-        case .rellm: return nil
+        case .rellm, .rellmUser: return nil
         case .bluesky(let handle):
             let handle = handle.hasPrefix("@") ? String(handle.dropFirst()) : handle
             return routeSafe(handle, allowing: ".") ? "/\(handle)@bluesky" : nil

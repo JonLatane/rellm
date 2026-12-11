@@ -92,7 +92,7 @@ private struct FulfillmentThreadContent: View {
     /// chat counts as shown only while it has appeared, its tab is the selected one, and the app is active.
     @State private var tabShown = true
     @State private var appActive = true
-    @Environment(\.tabIsSelected) private var tabIsSelected
+    @Environment(\.tabIsFront) private var tabIsFront
     @Environment(\.scenePhase) private var scenePhase
     private var isShown: Bool { visible && tabShown && appActive }
 
@@ -142,9 +142,9 @@ private struct FulfillmentThreadContent: View {
             visible = false
             readPending = false
         }
-        .onChange(of: tabIsSelected, initial: true) { _, selected in
-            tabShown = selected
-            if selected { Task { await readWhileOpen() } }
+        .onChange(of: tabIsFront, initial: true) { _, front in
+            tabShown = front
+            if front { Task { await readWhileOpen() } }
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
             appActive = phase == .active
