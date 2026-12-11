@@ -54,7 +54,7 @@ struct PostCard: View {
             if !post.tags.isEmpty { TagsRow(tags: post.tags) }
             if depth == 0, !post.quoted.isEmpty {
                 ForEach(post.quoted) { quoted in
-                    PostCard(post: quoted, depth: depth + 1)
+                    PostCard(post: quoted, depth: depth + 1).mediaScope("quoted-in:\(post.id)")
                 }
             }
             if depth == 0 { countsRow }
@@ -71,7 +71,7 @@ struct PostCard: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: 10) {
             if !post.content.isEmpty { RichBlocksView(blocks: post.content) }
-            if !post.media.isEmpty { MediaGrid(media: post.media, sensitive: post.sensitive) }
+            if !post.media.isEmpty { MediaGrid(media: post.media, sensitive: post.sensitive, source: post.source, scope: "postCard/\(post.id)") }
             if let card = post.card { LinkCardView(card: card) }
             if depth == 0 { PostEmbedSlot(post: post) }
         }
@@ -262,11 +262,22 @@ struct TagsRow: View {
 struct MediaGrid: View {
     let media: [FeedMedia]
     let sensitive: Bool
+    /// Where the media is from (what a video's viewer calls its source).
+    let source: FeedSource
+    /// Where on the screen the grid is (the tab, a section of a page, the post it is quoted in): see `View.mediaScope`.
+    @Environment(\.mediaScope) private var location
+    /// Which post (and which page of the app shows it) this grid is in: with a tile's position, it names the player in
+    /// `InlineVideoPlayer`, so a post the lazy list rebuilds is still the one that was playing.
+    let scope: String
     @State private var hidden: Bool
+    /// The photo open full screen (the post's photos, swiped through).
+    @State private var viewing: MediaItem?
 
-    init(media: [FeedMedia], sensitive: Bool) {
+    init(media: [FeedMedia], sensitive: Bool, source: FeedSource, scope: String) {
         self.media = media
         self.sensitive = sensitive
+        self.source = source
+        self.scope = scope
         _hidden = State(initialValue: sensitive)
     }
 
@@ -274,8 +285,10 @@ struct MediaGrid: View {
         let columns = media.count == 1 ? 1 : 2
         ZStack {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 6) {
-                ForEach(Array(media.enumerated()), id: \.offset) { _, item in
-                    MediaTile(item: item, single: media.count == 1)
+                ForEach(Array(media.enumerated()), id: \.offset) { index, item in
+                    MediaTile(item: item, single: media.count == 1, source: source, hostKey: "\(location)|\(scope)#\(index)", concealed: hidden) { opened in
+                        viewing = MediaItem(attachment: opened, source: source)
+                    }
                 }
             }
             .blur(radius: hidden ? 30 : 0)
@@ -288,31 +301,60 @@ struct MediaGrid: View {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 12))
+        .fullScreenCover(item: $viewing) { start in
+            ImageGallery(items: media.filter { $0.kind == .image }.map { MediaItem(attachment: $0, source: source) }, start: start)
+        }
     }
 }
 
 private struct MediaTile: View {
     let item: FeedMedia
     let single: Bool
+    let source: FeedSource
+    /// The inline player's identity (see `MediaGrid.scope`).
+    let hostKey: String
+    /// The sensitive-content warning is still up over the grid.
+    let concealed: Bool
+    /// Opens a photo in the post's gallery.
+    let openImage: (FeedMedia) -> Void
+    @EnvironmentObject private var playback: PlaybackCenter
+    @Environment(\.mediaAuthorizer) private var authorizer
 
     var body: some View {
         switch item.kind {
         case .image:
-            Link(destination: item.url) { picture(item.previewURL ?? item.url) }
+            // The in-app gallery (pinch to zoom, swipe between the post's photos), not the browser.
+            Button {
+                guard !TabSwipeGuard.swallowsTap else { return }
+                openImage(item)
+            } label: { picture(item.previewURL ?? item.url) }
                 .buttonStyle(.plain)
                 .accessibilityLabel(item.alt.isEmpty ? "Image" : item.alt)
+        case .video where item.isLooping:
+            // A Mastodon gifv: a silent clip that loops by itself, like the GIF it came from.
+            GifvPlayer(item: MediaItem(attachment: item, source: source), aspectRatio: item.aspectRatio, alt: item.alt, concealed: concealed)
+                // (A refreshed post whose clip at this position changed starts that one, not the old file.)
+                .id(item.url)
         case .video:
-            Link(destination: item.url) {
-                ZStack {
-                    if let preview = item.previewURL { picture(preview) } else { Color.secondary.opacity(0.2).aspectRatio(16 / 9, contentMode: .fit) }
-                    Image(systemName: "play.circle.fill").font(.system(size: 44)).foregroundStyle(.white).shadow(radius: 4)
-                }
+            // Plays right in the post, moves to Picture in Picture as the post scrolls away, and expands to the viewer.
+            InlineVideoPlayer(item: MediaItem(attachment: item, source: source), hostKey: hostKey, aspectRatio: item.aspectRatio, alt: item.alt)
+        case .audio:
+            // The app's own audio player (its mini player, background playback), not the browser.
+            Button {
+                guard !TabSwipeGuard.swallowsTap else { return }
+                playback.play([MediaItem(attachment: item, source: source)], startAt: 0, authorizer: authorizer)
+            } label: {
+                Label(item.alt.isEmpty ? "Audio" : item.alt, systemImage: "play.circle")
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.secondary.opacity(0.15))
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(item.alt.isEmpty ? "Video" : item.alt)
-        case .audio, .other:
+            .accessibilityLabel(item.alt.isEmpty ? "Play audio" : "Play audio: " + item.alt)
+        case .other:
             Link(destination: item.url) {
-                Label(item.kind == .audio ? "Audio" : "Attachment", systemImage: item.kind == .audio ? "music.note" : "paperclip")
+                Label("Attachment", systemImage: "paperclip")
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color.secondary.opacity(0.15))

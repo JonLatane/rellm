@@ -69,6 +69,7 @@ final class MastodonAdapterTests: XCTestCase {
         XCTAssertEqual(post.media[0].alt, "A cat")
         XCTAssertEqual(post.media[0].aspectRatio, 1.5)
         XCTAssertEqual(post.media[1].previewURL?.absoluteString, "https://files.example/g.png")
+        XCTAssertEqual(post.media.map(\.isLooping), [false, true, false, false], "only a gifv is a silent looping clip")
         XCTAssertEqual(post.card?.title, "Story")
         XCTAssertEqual(post.card?.imageURL?.absoluteString, "https://news.example/i.jpg")
     }

@@ -286,7 +286,7 @@ private struct EventDetailContent: View {
             Text(model.occasion?.post.title ?? detail.post.title ?? "Event").font(.title2.weight(.bold))
             AuthorRow(author: detail.post.author, date: detail.post.createdAt, source: detail.post.source)
             if !detail.post.content.isEmpty { RichBlocksView(blocks: detail.post.content) }
-            if !detail.post.media.isEmpty { MediaGrid(media: detail.post.media, sensitive: false) }
+            if !detail.post.media.isEmpty { MediaGrid(media: detail.post.media, sensitive: false, source: detail.post.source, scope: "eventPage/\(detail.post.id)") }
             if !detail.post.tags.isEmpty { TagsRow(tags: detail.post.tags) }
             // (Wraps: four buttons are wider than a phone held upright.)
             FlowLayout(spacing: 8, lineSpacing: 8) {

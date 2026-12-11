@@ -299,7 +299,7 @@ struct PinnedPostsSection: View {
                     if model.isLoading && model.posts.isEmpty {
                         ProgressView().frame(maxWidth: .infinity).padding(.vertical, 8)
                     }
-                    ForEach(model.posts) { PostCard(post: $0).padding(.horizontal, 12) }
+                    ForEach(model.posts) { PostCard(post: $0).padding(.horizontal, 12).mediaScope("pinned") }
                 }
             }
         }
@@ -382,7 +382,7 @@ struct SinglePostContent: View {
                 } actions: {
                     Button("Try Again") { Task { await load() } }
                 }
-            case .loaded(let post): PostCard(post: post)
+            case .loaded(let post): PostCard(post: post).mediaScope("home-post")
             }
         }
         .task(id: postId) { await load() }

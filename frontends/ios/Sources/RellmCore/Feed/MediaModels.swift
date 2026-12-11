@@ -59,6 +59,8 @@ struct MediaItem: Identifiable, Equatable, Hashable, Sendable {
     var visibility: Rellm_Visibility
     /// An external URL (federated media): never gets a Rellm token.
     var isExternal: Bool
+    /// A silent clip that loops by itself (a Mastodon `gifv`), played by `GifvPlayer` rather than the video player.
+    var isLoopingClip = false
 
     /// What to call it when it has no name.
     var title: String {
@@ -70,6 +72,41 @@ struct MediaItem: Identifiable, Equatable, Hashable, Sendable {
     var byline: String? {
         let parts = [credits.first { $0.label == "Artist" }?.value, credits.first { $0.label == "Album" }?.value].compactMap { $0 }
         return parts.isEmpty ? authorName : parts.joined(separator: " – ")
+    }
+}
+
+extension MediaItem {
+    /// A file attached to a post (a Mastodon `video`/`gifv`/`audio`/`image`, a Bluesky HLS playlist or picture, a Rellm post's own
+    /// file), in the shape the in-app players and the photo gallery take: `fileURL` is the address as the post gave it (a Rellm
+    /// server's own `/media/...` gets the reader's token when it is played or drawn, `MediaAuthorizer`; every other host never
+    /// does). The ID is the address itself (the library's `host/mediaId` for a file on a Rellm server), so a video picks up where the reader left it wherever it is shown.
+    init(attachment media: FeedMedia, source: FeedSource) {
+        let kind: MediaKind
+        switch media.kind {
+        case .image: kind = .image
+        case .video: kind = .video
+        case .audio: kind = .audio
+        case .other: kind = .other
+        }
+        let contentType = kind == .other ? "application/octet-stream" : "\(kind.rawValue)/*"
+        // A file on the Rellm server the post is from is the same media the library lists, so it takes the library's identity
+        // (and so its saved position); anything else is known by its address.
+        var id = "attachment/\(media.url.absoluteString)"
+        var mediaId = media.url.absoluteString
+        if source.kind == .rellm, media.url.host?.lowercased() == source.host.lowercased() {
+            let parts = media.url.pathComponents
+            if parts.count == 3, parts[1] == "media", !parts[2].isEmpty {
+                id = "\(source.host)/\(parts[2])"
+                mediaId = parts[2]
+            }
+        }
+        self.init(
+            id: id, mediaId: mediaId, source: source,
+            name: media.alt.isEmpty ? nil : media.alt, description: nil, contentType: contentType, kind: kind,
+            authorId: nil, authorName: nil, createdAt: nil, totalBytes: 0, originalBytes: 0, credits: [],
+            thumbnailURL: media.previewURL, viewURL: kind == .image ? media.url : nil, fileURL: media.url, generated: false,
+            visibility: .globalPublic, isExternal: source.kind != .rellm)
+        isLoopingClip = media.isLooping && kind == .video
     }
 }
 

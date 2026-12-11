@@ -16,6 +16,8 @@ struct RouteDestination: View {
 
     var body: some View {
         page
+            // A page pushed over another is its own place: a post playing in the feed below is not the one on this page.
+            .mediaScope("route:\(String(describing: route))")
             // A person's followers (and the rest of that list) keep the system bar: their search field lives in it.
             .pageBar(!route.isUserList)
     }

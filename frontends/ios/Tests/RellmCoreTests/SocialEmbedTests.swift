@@ -95,3 +95,50 @@ final class PostEmbedTests: XCTestCase {
         XCTAssertEqual(make(.bluesky, content: content).socialEmbed(disabled: [])?.network, .x)
     }
 }
+
+final class VideoAttachmentTests: XCTestCase {
+    func testAnAttachedVideoIsAPlayableMediaItem() throws {
+        let mastodon = FeedSource(kind: .mastodon, host: "mastodon.world")
+        let media = FeedMedia(
+            kind: .video, url: try XCTUnwrap(URL(string: "https://files.mastodon.world/v.mp4")),
+            previewURL: URL(string: "https://files.mastodon.world/v.png"), alt: "A cat")
+        let item = MediaItem(attachment: media, source: mastodon)
+        XCTAssertEqual(item.kind, .video)
+        XCTAssertEqual(item.fileURL, media.url, "played from where the post says it is")
+        XCTAssertEqual(item.thumbnailURL, media.previewURL)
+        XCTAssertEqual(item.title, "A cat")
+        XCTAssertEqual(MediaItem(attachment: FeedMedia(kind: .video, url: media.url, previewURL: nil, alt: ""), source: mastodon).title, "Untitled video")
+        let picture = MediaItem(attachment: FeedMedia(kind: .image, url: media.url, previewURL: nil, alt: ""), source: mastodon)
+        XCTAssertEqual(picture.kind, .image)
+        XCTAssertEqual(picture.viewURL, media.url, "a photo opens in the gallery at its own address")
+        XCTAssertEqual(MediaItem(attachment: FeedMedia(kind: .audio, url: media.url, previewURL: nil, alt: ""), source: mastodon).kind, .audio)
+        XCTAssertTrue(item.isExternal, "a federated video never gets a Rellm token")
+        XCTAssertEqual(item.id, MediaItem(attachment: media, source: mastodon).id, "the same video keeps its place wherever it shows")
+        XCTAssertFalse(MediaItem(attachment: media, source: FeedSource(kind: .rellm, host: "a.example")).isExternal)
+    }
+
+    func testAGifvIsALoopingClipAndAVideoIsNot() throws {
+        let mastodon = FeedSource(kind: .mastodon, host: "mastodon.world")
+        let url = try XCTUnwrap(URL(string: "https://files.mastodon.world/g.mp4"))
+        let gif = MediaItem(attachment: FeedMedia(kind: .video, url: url, previewURL: nil, alt: "", isLooping: true), source: mastodon)
+        XCTAssertTrue(gif.isLoopingClip)
+        XCTAssertEqual(gif.kind, .video)
+        XCTAssertFalse(MediaItem(attachment: FeedMedia(kind: .video, url: url, previewURL: nil, alt: ""), source: mastodon).isLoopingClip)
+        XCTAssertFalse(MediaItem(attachment: FeedMedia(kind: .audio, url: url, previewURL: nil, alt: "", isLooping: true), source: mastodon).isLoopingClip,
+                       "only a video can be a looping clip")
+    }
+
+    func testARellmFileKeepsTheLibrarysIdentity() throws {
+        let rellm = FeedSource(kind: .rellm, host: "a.example")
+        let own = FeedMedia(kind: .video, url: try XCTUnwrap(URL(string: "https://a.example/media/abc123")), previewURL: nil, alt: "")
+        let item = MediaItem(attachment: own, source: rellm)
+        XCTAssertEqual(item.id, "a.example/abc123", "the Media page's id, so a saved position is shared")
+        XCTAssertEqual(item.mediaId, "abc123")
+        // Another host's /media/ address, or a sized one, is not that file.
+        let foreign = FeedMedia(kind: .video, url: try XCTUnwrap(URL(string: "https://elsewhere.example/media/abc123")), previewURL: nil, alt: "")
+        XCTAssertEqual(MediaItem(attachment: foreign, source: rellm).id, "attachment/https://elsewhere.example/media/abc123")
+        let nested = FeedMedia(kind: .video, url: try XCTUnwrap(URL(string: "https://a.example/media/abc123/extra")), previewURL: nil, alt: "")
+        XCTAssertTrue(MediaItem(attachment: nested, source: rellm).id.hasPrefix("attachment/"))
+        XCTAssertTrue(MediaItem(attachment: own, source: FeedSource(kind: .mastodon, host: "a.example")).id.hasPrefix("attachment/"))
+    }
+}
