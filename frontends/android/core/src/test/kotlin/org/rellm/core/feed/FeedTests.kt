@@ -467,3 +467,49 @@ class ServerSettingsTests {
 }
 
 private object DefaultPostsSortAlias { val POPULAR = rellm.ServerConfigurationOuterClass.DefaultPostsSort.DEFAULT_POSTS_SORT_POPULAR }
+
+class MediaFeedStateTests {
+    private fun src(host: String) = FeedSource(SourceKind.RELLM, host)
+    private fun item(host: String, id: String, at: Long?) = MediaItem(
+        id = "$host/$id", mediaId = id, source = src(host), contentType = "image/png", kind = MediaKind.IMAGE,
+        createdAt = at?.let { java.time.Instant.ofEpochSecond(it) },
+    )
+
+    @Test fun mergesNewestFirstAndKeepsPagingPerServer() {
+        val state = MediaFeedState()
+        state.reset(listOf(src("a.example"), src("b.example")))
+        assertEquals(listOf(src("a.example"), src("b.example")), state.pending)
+        state.record(listOf(item("a.example", "1", 10), item("a.example", "2", 30)), hasMore = true, source = src("a.example"))
+        state.record(listOf(item("b.example", "1", 20), item("b.example", "2", null)), hasMore = false, source = src("b.example"))
+        assertEquals(listOf("a.example/2", "b.example/1", "a.example/1", "b.example/2"), state.items.map { it.id })
+        assertEquals(listOf(src("a.example")), state.pending)
+        assertEquals(1, state.page(src("a.example")))
+    }
+
+    @Test fun aFailedServerIsLeftOutAndReported() {
+        val state = MediaFeedState()
+        state.reset(listOf(src("a.example"), src("b.example")))
+        state.fail(src("b.example"))
+        assertEquals(listOf(src("a.example")), state.pending)
+        assertEquals(listOf(src("b.example")), state.failedSources)
+    }
+
+    @Test fun aSearchTakesTurnsBetweenServers() {
+        val state = MediaFeedState()
+        state.reset(listOf(src("a.example"), src("b.example")), ranked = true)
+        state.record(listOf(item("a.example", "1", 1), item("a.example", "2", 2)), true, src("a.example"))
+        state.record(listOf(item("b.example", "1", 9), item("b.example", "2", 8)), true, src("b.example"))
+        assertEquals(listOf("a.example/1", "b.example/1", "a.example/2", "b.example/2"), state.items.map { it.id })
+    }
+
+    @Test fun aLateAnswerAfterAResetIsIgnoredAndDeletesAreForgotten() {
+        val state = MediaFeedState()
+        state.reset(listOf(src("a.example")))
+        state.record(listOf(item("a.example", "1", 1)), false, src("a.example"))
+        state.remove("a.example/1")
+        assertEquals(emptyList<String>(), state.items.map { it.id })
+        state.reset(listOf(src("c.example")))
+        state.record(listOf(item("a.example", "1", 1)), false, src("a.example"))
+        assertEquals(emptyList<String>(), state.items.map { it.id })
+    }
+}

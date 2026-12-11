@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The only files the app hands to other apps: a copy made to be shared (media a person chose to send on), in the cache. -->
+<paths>
+    <cache-path name="shared_media" path="shared_media/" />
+</paths>

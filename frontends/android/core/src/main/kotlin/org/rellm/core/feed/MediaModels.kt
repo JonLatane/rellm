@@ -170,3 +170,72 @@ class MediaAdapter(val endpoint: ServerEndpoint) {
         fun externalUrl(text: String): String? = if (text.startsWith("https://") && text.length > 8) text else null
     }
 }
+
+/**
+ * The paging and merging rules of a media list that reads several servers at once (the iOS `MediaFeedState`): each server has its own next page,
+ * a server that fails is left out of later pages (and reported), and what is loaded is merged newest first -- or, for a search, in each server's
+ * best-first order with the servers taking turns.
+ */
+class MediaFeedState {
+    data class SourceState(val nextPage: Int = 0, val hasMore: Boolean = true, val failed: Boolean = false)
+
+    private var states: Map<FeedSource, SourceState> = emptyMap()
+    private val loaded = LinkedHashMap<FeedSource, List<MediaItem>>()
+
+    /** Whether the listing is a search: each server answers best match first, and that order is kept. */
+    var ranked: Boolean = false
+        private set
+
+    /** Starts over with these servers. */
+    fun reset(sources: List<FeedSource>, ranked: Boolean = false) {
+        states = sources.associateWith { SourceState() }
+        loaded.clear()
+        this.ranked = ranked
+    }
+
+    /** The servers still worth asking for another page. */
+    val pending: List<FeedSource> get() = states.filter { it.value.hasMore && !it.value.failed }.keys.sortedBy { it.id }
+
+    val hasMore: Boolean get() = pending.isNotEmpty()
+
+    fun page(source: FeedSource): Int = states[source]?.nextPage ?: 0
+
+    fun record(items: List<MediaItem>, hasMore: Boolean, source: FeedSource) {
+        val state = states[source] ?: return // the list was reset while this was in flight
+        val known = loaded[source].orEmpty().map { it.id }.toSet()
+        loaded[source] = loaded[source].orEmpty() + items.filter { it.id !in known }
+        states = states + (source to state.copy(nextPage = state.nextPage + 1, hasMore = hasMore, failed = false))
+    }
+
+    fun fail(source: FeedSource) {
+        val state = states[source] ?: return
+        states = states + (source to state.copy(failed = true))
+    }
+
+    /** Forgets a deleted item. */
+    fun remove(id: String) {
+        for (source in loaded.keys.toList()) loaded[source] = loaded[source].orEmpty().filter { it.id != id }
+    }
+
+    val failedSources: List<FeedSource> get() = states.filter { it.value.failed }.keys.sortedBy { it.id }
+
+    /** Everything loaded: newest first (undated last), a server's own order breaking ties -- or, for a search, the servers taking turns. */
+    val items: List<MediaItem>
+        get() {
+            if (ranked) {
+                val lists = loaded.keys.sortedBy { it.id }.map { loaded[it].orEmpty() }
+                val longest = lists.maxOfOrNull { it.size } ?: 0
+                return (0 until longest).flatMap { position -> lists.mapNotNull { it.getOrNull(position) } }
+            }
+            return loaded.values.flatten().sortedWith { a, b ->
+                val x = a.createdAt
+                val y = b.createdAt
+                when {
+                    x != null && y != null && x != y -> y.compareTo(x)
+                    x != null && y == null -> -1
+                    x == null && y != null -> 1
+                    else -> a.id.compareTo(b.id)
+                }
+            }
+        }
+}

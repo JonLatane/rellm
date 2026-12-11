@@ -43,6 +43,15 @@
             </intent-filter>
         </activity>
 
+        <!-- Hands a downloaded copy of a media file to the share sheet (and nothing else). -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.shared"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" />
+        </provider>
+
         <!-- Plays audio (and a video's sound) in the background, with a media notification and lock-screen controls. -->
         <service
             android:name=".media.PlaybackService"

@@ -1,0 +1,497 @@
+package org.rellm.app.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.rellm.app.AppModel
+import org.rellm.core.feed.ByteFormat
+import org.rellm.core.feed.FeedFailure
+import org.rellm.core.feed.FeedSource
+import org.rellm.core.feed.MediaFeedState
+import org.rellm.core.feed.MediaKind
+import org.rellm.core.feed.RellmDataSource
+import org.rellm.core.feed.SourceKind
+import org.rellm.core.feed.MediaItem as RellmMedia
+
+/**
+ * A list of media from every enabled Rellm server (or, for My Media, one account's own on its server): a kind of media (video, audio, images, or
+ * all), a search, and pages loaded as the reader scrolls. The paging and merging rules are [MediaFeedState]'s (core, tested); this loads the pages.
+ * [host] null means "every server that is on".
+ */
+class MediaModel(private val app: AppModel, private val host: String?, val kind: MediaKind?, private val accountId: String?) {
+    var items by mutableStateOf<List<RellmMedia>>(emptyList())
+        private set
+    var loading by mutableStateOf(true)
+        private set
+    var loaded by mutableStateOf(false)
+        private set
+    var failedHosts by mutableStateOf<List<String>>(emptyList())
+        private set
+    var search by mutableStateOf("")
+        private set
+    var more by mutableStateOf(false)
+        private set
+    /** Narrows My Media to one kind (the media pages themselves have a fixed one). */
+    var kindFilter by mutableStateOf<MediaKind?>(null)
+        private set
+
+    /** What went wrong when nothing at all could be read (a partial failure is [failedHosts]). */
+    val error: String? get() = if (loaded && items.isEmpty() && failedHosts.isNotEmpty()) "Couldn't load from ${failedHosts.joinToString(", ")}" else null
+
+    private val state = MediaFeedState()
+    private var generation = 0
+    private var activeSearch = ""
+    private var activeKind: MediaKind? = null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private val effectiveKind: MediaKind? get() = kind ?: kindFilter
+
+    private fun sources(): List<FeedSource> {
+        host?.let { return listOf(FeedSource(SourceKind.RELLM, it)) }
+        val book = app.accounts.book
+        return book.rellmServers(app.endpoint.host).map { FeedSource(SourceKind.RELLM, it) }.filter { it.host == app.endpoint.host || !book.isPaused(it) }
+    }
+
+    fun updateSearch(text: String) { search = text }
+    fun commitSearch() { if (search.trim() != activeSearch) reload() }
+    fun chooseKind(value: MediaKind?) { if (kindFilter != value) { kindFilter = value; reload() } }
+
+    fun reload() {
+        val mine = ++generation
+        activeSearch = search.trim()
+        activeKind = effectiveKind
+        state.reset(sources(), ranked = activeSearch.isNotEmpty())
+        items = emptyList(); loaded = false; failedHosts = emptyList(); more = false
+        scope.launch { loadPages(mine) }
+    }
+
+    fun loadMore() {
+        if (loading || !more) return
+        val mine = generation
+        scope.launch { loadPages(mine) }
+    }
+
+    /** For a gallery that wants more: loads pages until one brings more images (a mixed list's next page may hold none), or there are no more, or one fails. */
+    fun loadMoreImages() {
+        if (!more) return
+        val mine = generation
+        scope.launch {
+            while (loading) delay(120)
+            if (mine != generation) return@launch
+            val before = items.count { it.kind == MediaKind.IMAGE }
+            while (state.hasMore && mine == generation) {
+                loadPages(mine)
+                if (items.count { it.kind == MediaKind.IMAGE } > before || failedHosts.isNotEmpty()) break
+            }
+        }
+    }
+
+    private suspend fun loadPages(mine: Int) {
+        val pending = state.pending
+        if (pending.isEmpty()) { loaded = true; publish(); loading = false; return }
+        loading = true
+        val request = RellmDataSource.MediaRequest(activeKind, null, activeSearch.ifEmpty { null }, 0)
+        var interrupted = false
+        try {
+            coroutineScope {
+                pending.map { source ->
+                    async {
+                        try {
+                            val ds = app.dataSource(source.host, accountId)
+                            val user = if (accountId != null) ds.activeAccount()?.userId else null
+                            Triple(source, ds.media(request.copy(userId = user, page = state.page(source))), false)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            Triple(source, null, false)
+                        }
+                    }
+                }.awaitAll().forEach { (source, result, _) ->
+                    if (mine != generation) return@forEach
+                    if (result != null) state.record(result.items, result.hasMore, source) else state.fail(source)
+                }
+            }
+        } catch (e: CancellationException) {
+            interrupted = true
+            if (mine == generation) loading = false
+            throw e
+        }
+        if (mine != generation) return
+        loading = false
+        if (!interrupted) loaded = true
+        publish()
+    }
+
+    private fun publish() {
+        // A server may send more than was asked (a stale cache, an old server): the list shows what the kind says.
+        items = state.items.filter { item -> effectiveKind?.let { item.kind == it } ?: true }
+        more = state.hasMore
+        failedHosts = state.failedSources.map { it.host }
+    }
+
+    suspend fun delete(item: RellmMedia) {
+        app.dataSource(item.source.host, accountId).deleteMedia(item.mediaId)
+        // Everything after it moved up a place on the server, so the pages already loaded no longer line up with the next offset: start over.
+        reload()
+    }
+
+    suspend fun rename(item: RellmMedia, name: String, description: String) {
+        app.dataSource(item.source.host, accountId).updateMedia(item.mediaId, name, description)
+        reload()
+    }
+}
+
+/** What My Media can do with an item. */
+private class Management(val edit: () -> Unit, val delete: () -> Unit)
+
+/** The Video, Audio and Images tabs (a fixed kind), or the Media tab with its sections when [kind] is null. */
+@Composable
+fun MediaPage(key: String, kind: MediaKind?) {
+    if (kind == null) { MediaTabPage(key); return }
+    val model = LocalModel.current
+    val media = remember(key) { model.pageModel("media:$key") { MediaModel(model, null, kind, null) } }
+    MediaListPage(media, manage = false, title = null)
+}
+
+private enum class MediaSection(val title: String, val kind: MediaKind?) { VIDEO("Video", MediaKind.VIDEO), AUDIO("Audio", MediaKind.AUDIO), IMAGES("Images", MediaKind.IMAGE), MINE("My Media", null) }
+
+/** The Media tab: Video, Audio and Images side by side, and (when signed in) My Media. */
+@Composable
+private fun MediaTabPage(key: String) {
+    val model = LocalModel.current
+    val book by model.accounts.bookFlow.collectAsState()
+    val signedIn = book.rellm.any { it.enabled && !it.needsPassword }
+    var section by remember { mutableStateOf(MediaSection.VIDEO) }
+    if (!signedIn && section == MediaSection.MINE) section = MediaSection.VIDEO
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (s in MediaSection.entries.filter { signedIn || it != MediaSection.MINE }) FilterChip(section == s, { section = s }, label = { Text(s.title) })
+        }
+        androidx.compose.runtime.key(section) {
+            if (section == MediaSection.MINE) MyMediaPage(title = null)
+            else MediaPage("$key:${section.name}", section.kind)
+        }
+    }
+}
+
+/** The signed-in person's own files, on the server they were uploaded to. */
+@Composable
+fun MyMediaPage(title: String? = "My Media") {
+    val model = LocalModel.current
+    val book by model.accounts.bookFlow.collectAsState()
+    val accounts = book.rellm.filter { it.enabled && !it.needsPassword }
+    var chosen by remember { mutableStateOf<String?>(null) }
+    val account = accounts.firstOrNull { it.id == chosen } ?: accounts.firstOrNull()
+    if (account == null) { EmptyState("Sign in to see your media"); return }
+    Column(Modifier.fillMaxSize()) {
+        if (accounts.size > 1) Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (a in accounts) FilterChip(a.id == account.id, { chosen = a.id }, label = { Text("${a.shownName} · ${a.host}") })
+        }
+        val uploader = remember { MediaUploader(model) }
+        val scope = rememberCoroutineScope()
+        val mediaModel = remember(account.id) { model.pageModel("media:mine:${account.id}") { MediaModel(model, account.host, null, account.id) } }
+        fun upload(uris: List<android.net.Uri>) {
+            if (uris.isEmpty()) return
+            scope.launch { if (uploader.upload(uris, account).isNotEmpty()) mediaModel.reload() }
+        }
+        val photos = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia(20)) { upload(it) }
+        val files = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()) { upload(it) }
+        val busy = uploader.state is MediaUploader.State.Uploading
+        Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton({ photos.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }, enabled = !busy) { Text("Upload Photos & Videos") }
+            OutlinedButton({ files.launch(arrayOf("*/*")) }, enabled = !busy) { Text("Upload Files") }
+        }
+        UploadStatus(uploader, Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(mediaModel.kindFilter == null, { mediaModel.chooseKind(null) }, label = { Text("All") })
+            for ((label, kind) in listOf("Video" to MediaKind.VIDEO, "Audio" to MediaKind.AUDIO, "Images" to MediaKind.IMAGE)) FilterChip(mediaModel.kindFilter == kind, { mediaModel.chooseKind(kind) }, label = { Text(label) })
+        }
+        MediaListPage(mediaModel, manage = true, title = title)
+    }
+}
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun MediaListPage(media: MediaModel, manage: Boolean, title: String?) {
+    val model = LocalModel.current
+    val book by model.accounts.bookFlow.collectAsState()
+    val scope = rememberCoroutineScope()
+    var viewing by remember { mutableStateOf<RellmMedia?>(null) }
+    var editing by remember { mutableStateOf<RellmMedia?>(null) }
+    var deleting by remember { mutableStateOf<RellmMedia?>(null) }
+    LaunchedEffect(book.rellm.map { it.id to (it.enabled && !it.needsPassword) }, book.extraServers, book.pausedSources) { media.reload() }
+    LaunchedEffect(media.search) { delay(311); media.commitSearch() }
+    val fixedKind = media.kind
+    val columns = when (fixedKind) { MediaKind.VIDEO -> GridCells.Adaptive(220.dp); MediaKind.IMAGE -> GridCells.Adaptive(150.dp); else -> GridCells.Fixed(1) }
+    val state = rememberLazyGridState()
+    val showsServers = remember(media.items) { media.items.map { it.source.host }.distinct().size > 1 }
+    LaunchedEffect(state, media.items.size) {
+        androidx.compose.runtime.snapshotFlow { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.collect { if (it >= media.items.size - 6) media.loadMore() }
+    }
+    fun management(item: RellmMedia) = if (manage) Management({ editing = item }, { deleting = item }) else null
+    PullToRefreshBox(media.loading && !media.loaded, media::reload, Modifier.fillMaxSize()) {
+        LazyVerticalGrid(columns, Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(12.dp), horizontalArrangement = Arrangement.spacedBy(if (fixedKind == MediaKind.IMAGE) 6.dp else 12.dp), verticalArrangement = Arrangement.spacedBy(if (fixedKind == MediaKind.IMAGE) 6.dp else 12.dp)) {
+            title?.let { item(span = { GridItemSpan(maxLineSpan) }) { Text(it, style = androidx.compose.material3.MaterialTheme.typography.titleMedium) } }
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                PageSearchField(media.search, media::updateSearch, "Search ${when (fixedKind) { MediaKind.IMAGE -> "images"; null -> "media"; else -> fixedKind.label }}")
+            }
+            if (media.failedHosts.isNotEmpty() && media.items.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                Text("Couldn't load from ${media.failedHosts.joinToString(", ")}", fontSize = 12.sp, color = Color(0xFFE08A1E))
+            }
+            media.error?.let { error -> item(span = { GridItemSpan(maxLineSpan) }) { ErrorLine(error, onRetry = media::reload) } }
+            items(media.items, key = { it.id }, contentType = { it.kind }) { item ->
+                when (item.kind) {
+                    MediaKind.VIDEO if fixedKind == MediaKind.VIDEO -> VideoCard(item, management(item)) { model.video.open(item) }
+                    MediaKind.IMAGE if fixedKind == MediaKind.IMAGE -> ImageCell(item, showsServers, management(item)) { viewing = item }
+                    else -> MediaRow(item, management(item)) {
+                        when (item.kind) {
+                            MediaKind.IMAGE -> viewing = item
+                            MediaKind.VIDEO -> model.video.open(item)
+                            MediaKind.AUDIO -> if (model.playback.isCurrent(item.id)) model.playback.toggle() else {
+                                val audio = media.items.filter { it.kind == MediaKind.AUDIO }
+                                model.playback.play(audio, audio.indexOfFirst { it.id == item.id }.coerceAtLeast(0))
+                            }
+                            MediaKind.OTHER -> Unit
+                        }
+                    }
+                }
+            }
+            if (media.loading) item(span = { GridItemSpan(maxLineSpan) }) { Loading(Modifier.fillMaxWidth().padding(16.dp)) }
+            else if (media.loaded && media.items.isEmpty() && media.error == null) item(span = { GridItemSpan(maxLineSpan) }) {
+                EmptyState(if (media.search.isBlank()) "Nothing here yet" else "No matches", if (media.search.isBlank()) "Pull down to refresh." else "Try another search.")
+            } else if (media.loaded && !media.more && media.items.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                Text("That's everything", fontSize = 12.sp, color = LocalAppTheme.current.muted, modifier = Modifier.fillMaxWidth().padding(12.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            }
+        }
+    }
+    viewing?.let { current ->
+        // (Reads the model's items as they stand, so what loads while swiping in the gallery joins it.)
+        val images = media.items.filter { it.kind == MediaKind.IMAGE }
+        val start = images.indexOfFirst { it.id == current.id }.coerceAtLeast(0)
+        MediaGallery(images, start, media.more, media::loadMoreImages) { viewing = null }
+    }
+    editing?.let { item ->
+        var name by remember(item) { mutableStateOf(item.name ?: "") }
+        var description by remember(item) { mutableStateOf(item.description ?: "") }
+        var error by remember(item) { mutableStateOf<String?>(null) }
+        AlertDialog(
+            onDismissRequest = { editing = null }, title = { Text("Edit Details") },
+            text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
+                OutlinedTextField(description, { description = it }, label = { Text("Description") })
+                error?.let { Text(it, color = androidx.compose.material3.MaterialTheme.colorScheme.error) }
+            } },
+            confirmButton = { TextButton({ scope.launch { try { media.rename(item, name, description); editing = null } catch (e: CancellationException) { throw e } catch (e: Exception) { error = FeedFailure.message(e) } } }) { Text("Save") } },
+            dismissButton = { TextButton({ editing = null }) { Text("Cancel") } },
+        )
+    }
+    deleting?.let { item ->
+        AlertDialog(
+            onDismissRequest = { deleting = null }, title = { Text("Delete ${item.title}?") }, text = { Text("This can't be undone.") },
+            confirmButton = { TextButton({ scope.launch { try { media.delete(item) } catch (e: CancellationException) { throw e } catch (_: Exception) { }; deleting = null } }) { Text("Delete") } },
+            dismissButton = { TextButton({ deleting = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+private fun ManageMenu(management: Management, modifier: Modifier = Modifier) {
+    var open by remember { mutableStateOf(false) }
+    Box(modifier) {
+        IconButton({ open = true }, Modifier.size(36.dp)) { Icon(Icons.Filled.MoreVert, "More") }
+        DropdownMenu(open, { open = false }) {
+            DropdownMenuItem(text = { Text("Edit Details") }, leadingIcon = { Icon(Icons.Filled.Edit, null) }, onClick = { open = false; management.edit() })
+            DropdownMenuItem(text = { Text("Delete") }, leadingIcon = { Icon(Icons.Filled.Delete, null) }, onClick = { open = false; management.delete() })
+        }
+    }
+}
+
+@Composable
+private fun Thumbnail(item: RellmMedia, modifier: Modifier = Modifier) {
+    val model = LocalModel.current
+    Box(modifier.background(LocalAppTheme.current.surfaceVariant), Alignment.Center) {
+        if (item.thumbnailUrl != null) AsyncImage(model.authorize(item.thumbnailUrl!!), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        else Text(when (item.kind) { MediaKind.VIDEO -> "🎬"; MediaKind.AUDIO -> "🎵"; MediaKind.IMAGE -> "🖼️"; else -> "📄" }, fontSize = 30.sp)
+    }
+}
+
+@Composable
+private fun VideoCard(item: RellmMedia, management: Management?, open: () -> Unit) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Play ${item.title}", onClick = open)) {
+            Thumbnail(item, Modifier.fillMaxSize())
+            Icon(Icons.Filled.PlayCircle, null, tint = Color.White.copy(alpha = 0.92f), modifier = Modifier.align(Alignment.Center).size(48.dp))
+        }
+        Row(verticalAlignment = Alignment.Top) {
+            Column(Modifier.weight(1f)) {
+                Text(item.title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                item.byline?.let { Text(it, fontSize = 12.sp, color = LocalAppTheme.current.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            }
+            management?.let { ManageMenu(it) }
+        }
+    }
+}
+
+/** A photo-gallery tile: square, captioned with its title, author and (when several servers are merged) server, as the web tile is. */
+@Composable
+private fun ImageCell(item: RellmMedia, showsServer: Boolean, management: Management?, open: () -> Unit) {
+    val licensed = item.visibility == rellm.VisibilityModeration.Visibility.LICENSED
+    val description = buildString {
+        append(item.title); item.authorName?.let { append(", by $it") }; if (showsServer) append(", on ${item.source.host}"); if (licensed) append(", licensed")
+    }
+    Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(10.dp)).clickable(onClick = open).semantics { contentDescription = description }) {
+        Thumbnail(item, Modifier.fillMaxSize())
+        Column(
+            Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.6f)))).padding(start = 8.dp, end = 8.dp, top = 18.dp, bottom = 6.dp),
+        ) {
+            Text(item.title, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val line = listOfNotNull(item.authorName, item.source.host.takeIf { showsServer }).joinToString("  ")
+            if (line.isNotEmpty()) Text(line, color = Color.White.copy(alpha = 0.88f), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (licensed) Text("Licensed", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Color.Black, modifier = Modifier.align(Alignment.TopStart).padding(6.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.8f)).padding(horizontal = 6.dp, vertical = 2.dp))
+        management?.let { ManageMenu(it, Modifier.align(Alignment.TopEnd)) }
+    }
+}
+
+/** Audio, and every kind mixed (My Media): a row with the title, byline, kind and size. Files are fetched by the app and handed to the share sheet. */
+@Composable
+private fun MediaRow(item: RellmMedia, management: Management?, open: () -> Unit) {
+    val model = LocalModel.current
+    val theme = LocalAppTheme.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var downloading by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    val current = model.playback.current?.id == item.id
+    Row(Modifier.fillMaxWidth().clickable {
+        if (item.kind == MediaKind.OTHER) {
+            if (!downloading) {
+                downloading = true; failed = false
+                scope.launch {
+                    val uri = MediaShare.export(context, model, item)
+                    downloading = false
+                    if (uri == null) failed = true else MediaShare.share(context, uri, item.contentType)
+                }
+            }
+        } else open()
+    }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.size(54.dp).clip(RoundedCornerShape(8.dp))) {
+            Thumbnail(item, Modifier.fillMaxSize())
+            if (item.kind == MediaKind.AUDIO && current) Icon(if (model.playback.isPlaying) Icons.Filled.VolumeUp else Icons.Filled.Audiotrack, null, tint = Color.White, modifier = Modifier.align(Alignment.Center).clip(CircleShape).background(Color.Black.copy(alpha = 0.5f)).padding(6.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(item.title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (current) theme.tint else theme.text)
+            item.byline?.let { Text(it, fontSize = 12.sp, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            Text("${if (item.kind == MediaKind.OTHER) "File" else item.kind.label.replaceFirstChar { it.uppercase() }} · ${ByteFormat.string(item.originalBytes)}", fontSize = 11.sp, color = theme.muted)
+            if (failed) Text("Couldn't open the file", fontSize = 11.sp, color = androidx.compose.material3.MaterialTheme.colorScheme.error)
+        }
+        if (downloading) androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+        management?.let { ManageMenu(it) }
+    }
+}
+
+/** Photos over the whole screen, with each one's details and a share button; more load as the end nears. */
+@Composable
+private fun MediaGallery(images: List<RellmMedia>, start: Int, hasMore: Boolean, loadMore: () -> Unit, onClose: () -> Unit) {
+    val model = LocalModel.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var sharing by remember { mutableStateOf(false) }
+    ImageGallery(
+        images.map { it.viewUrl ?: it.fileUrl ?: "" }, images.map { it.title }, start,
+        onPage = { page -> if (hasMore && page >= images.size - 3) loadMore() },
+        actions = { page ->
+            val item = images.getOrNull(page)
+            if (item != null) IconButton(onClick = {
+                if (!sharing) { sharing = true; scope.launch { val uri = MediaShare.export(context, model, item); sharing = false; if (uri != null) MediaShare.share(context, uri, item.contentType) } }
+            }) { if (sharing) androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp) else Icon(Icons.Filled.Share, "Share", tint = Color.White) }
+        },
+        details = { page -> images.getOrNull(page)?.let { MediaDetails(it) } },
+        onClose = onClose,
+    )
+}
+
+/** A media item's details: who, when, what it costs, its credits and description. */
+@Composable
+private fun MediaDetails(item: RellmMedia) {
+    Column(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.72f)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(item.title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+        item.description?.takeIf { it.isNotBlank() }?.let { Text(it, color = Color.White, fontSize = 13.sp) }
+        @Composable
+        fun row(label: String, value: String) = Row { Text(label, color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp, modifier = Modifier.width(72.dp)); Text(value, color = Color.White, fontSize = 12.sp) }
+        item.authorName?.let { row("By", it) }
+        item.createdAt?.let { row("Added", java.time.LocalDate.ofInstant(it, java.time.ZoneId.systemDefault()).toString()) }
+        row("Size", ByteFormat.string(item.originalBytes))
+        for (credit in item.credits) row(credit.label, credit.value)
+        row("Server", item.source.host)
+        Spacer(Modifier.size(2.dp))
+    }
+}

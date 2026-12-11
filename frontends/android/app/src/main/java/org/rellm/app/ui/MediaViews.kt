@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.GraphicEq
@@ -345,11 +346,22 @@ private const val MIN_GIF_MS = 10L
 
 /** Photos over the whole screen: swipe between a post's photos, pinch to zoom, double-tap to reset. */
 @Composable
-fun ImageGallery(urls: List<String>, alts: List<String>, start: Int, onClose: () -> Unit) {
+fun ImageGallery(
+    urls: List<String>, alts: List<String>, start: Int,
+    /** Told which photo is showing (so more can load as the end nears). */
+    onPage: (Int) -> Unit = {},
+    /** Extra buttons in the top row for the photo showing. */
+    actions: (@Composable (Int) -> Unit)? = null,
+    /** A details panel for the photo showing, behind an info button. */
+    details: (@Composable (Int) -> Unit)? = null,
+    onClose: () -> Unit,
+) {
     val model = LocalModel.current
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             val pager = rememberPagerState(initialPage = start.coerceIn(0, urls.lastIndex)) { urls.size }
+            var showDetails by remember { mutableStateOf(false) }
+            LaunchedEffect(pager.currentPage) { onPage(pager.currentPage) }
             HorizontalPager(pager, Modifier.fillMaxSize()) { page ->
                 var scale by remember { mutableFloatStateOf(1f) }
                 var offsetX by remember { mutableFloatStateOf(0f) }
@@ -367,9 +379,15 @@ fun ImageGallery(urls: List<String>, alts: List<String>, start: Int, onClose: ()
                         .graphicsLayer(scaleX = scale, scaleY = scale, translationX = offsetX, translationY = offsetY),
                 )
             }
-            IconButton(onClick = onClose, modifier = Modifier.statusBarsPadding().align(Alignment.TopStart)) { Icon(Icons.Filled.Close, "Close", tint = Color.White) }
-            if (urls.size > 1) Text("${pager.currentPage + 1} / ${urls.size}", color = Color.White, modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp))
-            alts.getOrNull(pager.currentPage)?.takeIf { it.isNotEmpty() }?.let {
+            Row(Modifier.statusBarsPadding().fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Close", tint = Color.White) }
+                androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+                actions?.invoke(pager.currentPage)
+                if (details != null) IconButton(onClick = { showDetails = !showDetails }) { Icon(Icons.Filled.Info, "Details", tint = if (showDetails) Color(0xFFFFD54F) else Color.White) }
+            }
+            if (showDetails && details != null) Box(Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) { details(pager.currentPage) }
+            if (urls.size > 1 && !showDetails) Text("${pager.currentPage + 1} / ${urls.size}", color = Color.White, modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp))
+            if (!showDetails) alts.getOrNull(pager.currentPage)?.takeIf { it.isNotEmpty() }?.let {
                 Text(it, color = Color.White, fontSize = 13.sp, modifier = Modifier.align(Alignment.BottomStart).padding(16.dp).padding(bottom = 28.dp).background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(6.dp)).padding(8.dp))
             }
         }
