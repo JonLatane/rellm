@@ -265,6 +265,8 @@ struct MediaGrid: View {
     /// Where the media is from (what a video's viewer calls its source).
     let source: FeedSource
     @State private var hidden: Bool
+    /// The photo open full screen (the post's photos, swiped through).
+    @State private var viewing: MediaItem?
 
     init(media: [FeedMedia], sensitive: Bool, source: FeedSource) {
         self.media = media
@@ -278,7 +280,9 @@ struct MediaGrid: View {
         ZStack {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 6) {
                 ForEach(Array(media.enumerated()), id: \.offset) { _, item in
-                    MediaTile(item: item, single: media.count == 1, source: source)
+                    MediaTile(item: item, single: media.count == 1, source: source) { opened in
+                        viewing = MediaItem(attachment: opened, source: source)
+                    }
                 }
             }
             .blur(radius: hidden ? 30 : 0)
@@ -291,6 +295,9 @@ struct MediaGrid: View {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 12))
+        .fullScreenCover(item: $viewing) { start in
+            ImageGallery(items: media.filter { $0.kind == .image }.map { MediaItem(attachment: $0, source: source) }, start: start)
+        }
     }
 }
 
@@ -298,32 +305,41 @@ private struct MediaTile: View {
     let item: FeedMedia
     let single: Bool
     let source: FeedSource
-    @EnvironmentObject private var video: VideoCenter
+    /// Opens a photo in the post's gallery.
+    let openImage: (FeedMedia) -> Void
     @EnvironmentObject private var playback: PlaybackCenter
     @Environment(\.mediaAuthorizer) private var authorizer
 
     var body: some View {
         switch item.kind {
         case .image:
-            Link(destination: item.url) { picture(item.previewURL ?? item.url) }
+            // The in-app gallery (pinch to zoom, swipe between the post's photos), not the browser.
+            Button {
+                guard !TabSwipeGuard.swallowsTap else { return }
+                openImage(item)
+            } label: { picture(item.previewURL ?? item.url) }
                 .buttonStyle(.plain)
                 .accessibilityLabel(item.alt.isEmpty ? "Image" : item.alt)
         case .video:
-            // Plays in the app's own viewer (Picture in Picture and all), not in the browser.
+            // Plays right in the post, moves to Picture in Picture as the post scrolls away, and expands to the viewer.
+            InlineVideoPlayer(item: MediaItem(attachment: item, source: source), aspectRatio: item.aspectRatio, alt: item.alt)
+        case .audio:
+            // The app's own audio player (its mini player, background playback), not the browser.
             Button {
                 guard !TabSwipeGuard.swallowsTap else { return }
-                video.open(MediaItem(attachment: item, source: source), authorizer: authorizer, stopping: playback)
+                playback.play([MediaItem(attachment: item, source: source)], startAt: 0, authorizer: authorizer)
             } label: {
-                ZStack {
-                    if let preview = item.previewURL { picture(preview) } else { Color.secondary.opacity(0.2).aspectRatio(item.aspectRatio.map { min(max($0, 0.6), 2.2) } ?? 16 / 9, contentMode: .fit) }
-                    Image(systemName: "play.circle.fill").font(.system(size: 44)).foregroundStyle(.white).shadow(radius: 4)
-                }
+                Label(item.alt.isEmpty ? "Audio" : item.alt, systemImage: "play.circle")
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.secondary.opacity(0.15))
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(item.alt.isEmpty ? "Play video" : "Play video: " + item.alt)
-        case .audio, .other:
+            .accessibilityLabel(item.alt.isEmpty ? "Play audio" : "Play audio: " + item.alt)
+        case .other:
             Link(destination: item.url) {
-                Label(item.kind == .audio ? "Audio" : "Attachment", systemImage: item.kind == .audio ? "music.note" : "paperclip")
+                Label("Attachment", systemImage: "paperclip")
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color.secondary.opacity(0.15))

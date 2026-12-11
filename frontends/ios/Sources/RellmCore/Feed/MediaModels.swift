@@ -74,17 +74,25 @@ struct MediaItem: Identifiable, Equatable, Hashable, Sendable {
 }
 
 extension MediaItem {
-    /// A video attached to a post (a Mastodon `video`/`gifv`, a Bluesky HLS playlist, a Rellm post's own file), in the shape the
-    /// video viewer plays: `fileURL` is the address as the post gave it (a Rellm server's own `/media/...` gets the reader's token
-    /// when it is played, `MediaAuthorizer`; every other host never does). The ID is the address itself, so a video picks up where
-    /// the reader left it wherever it is shown.
+    /// A file attached to a post (a Mastodon `video`/`gifv`/`audio`/`image`, a Bluesky HLS playlist or picture, a Rellm post's own
+    /// file), in the shape the in-app players and the photo gallery take: `fileURL` is the address as the post gave it (a Rellm
+    /// server's own `/media/...` gets the reader's token when it is played or drawn, `MediaAuthorizer`; every other host never
+    /// does). The ID is the address itself, so a video picks up where the reader left it wherever it is shown.
     init(attachment media: FeedMedia, source: FeedSource) {
+        let kind: MediaKind
+        switch media.kind {
+        case .image: kind = .image
+        case .video: kind = .video
+        case .audio: kind = .audio
+        case .other: kind = .other
+        }
+        let contentType = kind == .other ? "application/octet-stream" : "\(kind.rawValue)/*"
         self.init(
             id: "attachment/\(media.url.absoluteString)", mediaId: media.url.absoluteString, source: source,
-            name: media.alt.isEmpty ? "Video" : media.alt, description: nil, contentType: "video/*", kind: .video,
+            name: media.alt.isEmpty ? nil : media.alt, description: nil, contentType: contentType, kind: kind,
             authorId: nil, authorName: nil, createdAt: nil, totalBytes: 0, originalBytes: 0, credits: [],
-            thumbnailURL: media.previewURL, viewURL: nil, fileURL: media.url, generated: false, visibility: .globalPublic,
-            isExternal: source.kind != .rellm)
+            thumbnailURL: media.previewURL, viewURL: kind == .image ? media.url : nil, fileURL: media.url, generated: false,
+            visibility: .globalPublic, isExternal: source.kind != .rellm)
     }
 }
 
