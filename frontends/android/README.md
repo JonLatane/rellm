@@ -1,0 +1,115 @@
+# Rellm for Android
+
+A **fully native** Android app for a Rellm server -- Kotlin and Jetpack Compose (Material 3), no web views for the app's own
+pages -- and **white-labelable**: one codebase builds the Rellm app, or an app for any single Rellm server under that server's own
+name and icon. It parallels the iOS app in `frontends/ios` feature for feature where Android allows, using Android's own
+components: a top app bar in the server's primary color, a Material navigation bar (a rail on wide screens), bottom sheets for the
+Accounts / Messages / Starred / Create panels, Custom Tabs for links that leave the app, Media3 for audio and video (Picture in
+Picture included), Coil for images.
+
+* **Pages**: Home (the server's configuration: Events strip over the Posts feed, just one of them, or a single post), Posts,
+  Events (Row, List, Grid and Calendar -- month, week, day), Media / Video / Audio / Images, Market (browse), People, About,
+  profiles (Rellm, Mastodon, Bluesky), post / event / federated-post pages, My Media (rename, delete), Sessions, Edit Profile, Settings.
+* **One feed from several networks**: every Rellm server you've added plus your Mastodon and Bluesky accounts, merged
+  (Recent / Popular / Following) with the **Countabilibar**; paging uses the web app's frontier rule (`FeedPager`).
+* **The brand is read from the server at launch** (`GetServerConfiguration`, cached on disk): name, logo, primary/navigation
+  colors, tabs, Home. Colors go through a port of the web app's contrast rules (`ServerTheme`); **every card wears the theme of the
+  server its content is from**.
+* **Accounts**: Rellm (refresh/access tokens following the server's auth rules), Mastodon (OAuth + PKCE through a Custom Tab,
+  redirect back to `<applicationId>:/oauth/mastodon`) and Bluesky (App Password). The account book is encrypted with a key in the
+  Android Keystore.
+* Links to posts, events and profiles of Rellm servers open inside the app; Facebook / Instagram / LinkedIn / Pinterest / TikTok /
+  X / YouTube links embed as sandboxed iframes (per-network switches in Settings).
+
+## Layout
+
+```
+frontends/android
+  core/    pure-JVM Kotlin: gRPC-Web client (protobuf-lite generated from ../../protos at build time -- nothing generated
+           is committed), branding + theme, account service, content parsers, feed adapters/pager/calendar. `./gradlew :core:test`
+  app/     Android + Compose: everything on screen, playback service, keystore secret store
+  brands/  one directory per white-label brand (brand.properties + icon links into docs/branding)
+  scripts/ play_upload.py (used by CI)
+```
+
+## Build and run
+
+Needs JDK 21 and the Android SDK (`sdk.dir` in `local.properties`, or `ANDROID_HOME`). `protoc` is **not** needed: Gradle
+downloads the pinned compiler (kept at the version in `protos/PROTOC_VERSION`).
+
+```bash
+cd frontends/android
+./gradlew :core:test                       # unit tests
+./gradlew :app:installDebug                # the Rellm brand on a connected device/emulator
+./gradlew :app:installDebug -Pbrand=bullcity
+./gradlew :app:lintDebug :app:bundleRelease -Pbrand=oakcity
+```
+
+The brand is `-Pbrand=<directory under brands/>` (or the `ANDROID_BRAND` environment variable; default `rellm`). `-PversionCode=N`
+(or `ANDROID_VERSION_CODE`) sets the version code. The launcher icon (adaptive + monochrome + legacy) and splash are generated at build
+time from the brand's `icon-rounded.png` (`generateBrandResources` in `app/build.gradle.kts`).
+
+## White-labeling
+
+Add `brands/<name>/` with:
+
+* `brand.properties` -- `appName`, `applicationId` (must match the Play Console app), `serverHost`, `versionName`;
+* `icon.png`, `icon-rounded.png` (links into `docs/branding/<name>/`) and optionally `logo.png` (a brand logo shown until the server's own loads).
+
+The CI discovers brands from this directory, so a new one is built (and uploaded, once its secrets exist) with no workflow change.
+
+## CI and Google Play
+
+`.github/workflows/android.yml` runs only when `frontends/android/**`, `docs/branding/**` or the workflow changes: core + app unit tests,
+lint and a debug build and an unsigned release bundle for **every brand** on each PR; on `main` (or a manual run) it also signs each
+brand's bundle with that brand's **upload key** and uploads it to Google Play (default track `internal`; version code = the run number).
+A brand whose secrets aren't set logs a notice and skips the upload.
+
+### One-time Play Console setup (per brand)
+
+1. **Create the app** in the [Play Console](https://play.google.com/console) with the brand's package name (`applicationId`, e.g.
+   `org.rellm.bullcity`). Complete the store listing and content declarations enough for an internal-testing release.
+2. **Do the first upload by hand.** Play only accepts API uploads for an app that has had a release: build once
+   (`./gradlew :app:bundleRelease -Pbrand=<name>` signed as below, or let CI build it and download the artifact) and upload the `.aab` to the
+   Internal testing track. Opt in to **Play App Signing** when asked: the key you sign with is then only an *upload* key.
+3. **Create the upload key** (keep it and its passwords somewhere safe; Play can reset a lost upload key, but not without a support step):
+   ```bash
+   keytool -genkeypair -v -keystore upload.jks -alias upload -keyalg RSA -keysize 4096 -validity 10000
+   base64 -w0 upload.jks     # the value of ANDROID_UPLOAD_KEYSTORE_BASE64 (macOS: base64 -i upload.jks)
+   ```
+   Never commit it (`*.jks`/`*.keystore` are git-ignored).
+4. **Create a service account for the upload**: in Google Cloud, enable the *Google Play Android Developer API* for a project, create a
+   service account and download a JSON key. In Play Console -> *Users and permissions* invite the account's email and grant, for this
+   app, **Release to testing tracks** (add *Release to production* only if you will upload to the production track). Allow up to a day
+   for the permission to apply.
+
+### GitHub setup (per brand)
+
+Create the environment `android-<brand>` (Settings -> Environments; e.g. `android-rellm`, `android-bullcity`, `android-oakcity`,
+`android-jonline`), restrict it to the `main` branch, and add these **environment secrets**:
+
+| Secret | Value |
+|---|---|
+| `ANDROID_UPLOAD_KEYSTORE_BASE64` | the upload keystore, base64 |
+| `ANDROID_KEYSTORE_PASSWORD` | the keystore password |
+| `ANDROID_KEY_ALIAS` | the key alias (`upload` above) |
+| `ANDROID_KEY_PASSWORD` | the key password |
+| `PLAY_SERVICE_ACCOUNT_JSON` | the whole service-account JSON key file |
+
+Set them *only* on the environment: a repository- or organization-level secret of the same name would be inherited by every brand's
+environment. The next push to `main` (or *Actions -> Android -> Run workflow*, which can pick one brand and a track) uploads the brand.
+The upload job uses no third-party action (it holds signing material): `scripts/play_upload.py` calls the Play Developer API directly.
+A new release lands as *completed* on the track; if the app is still a draft in the Play Console, Play only accepts `draft` releases --
+finish the app's setup there first.
+
+## Differences from the iOS app
+
+* **Market** lists the server's products and sends you to the web to buy: the server has no Google Play Billing (and the iOS app's
+  Apple purchases are an App Store mechanism); nothing is sold in-app.
+* **Messages** polls the server every 30 seconds while the app is open instead of holding the `StreamInbox` stream; Subscriptions /
+  Fulfillment threads aren't ported yet (open them on the web).
+* **Starred**: a device list, plus Mastodon favourites and Bluesky likes (Rellm stars are only counters on the server).
+* **Not ported yet**: media upload in My Media, the tag picker in Create (tags can be approved/rejected in Messages), the server-settings
+  admin editor, year view in Events.
+* **Never run on a device in the build environment**: the code is compiled, linted and unit-tested (core) but UI behavior is untested --
+  expect polish fixes after the first run.
