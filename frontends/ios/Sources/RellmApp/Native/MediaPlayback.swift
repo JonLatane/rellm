@@ -1188,6 +1188,10 @@ private struct InlineControls: View {
 private final class GifvLoop: ObservableObject {
     enum State { case idle, loading, playing, failed }
 
+    /// The shortest clip that is looped: zero would raise in `AVPlayerLooper`, and one of a few microseconds would make it restart
+    /// continuously (a remote server chooses the length). A GIF frame is never shorter than 0.01 s, so no real clip is affected.
+    static let minimumDuration = 0.01
+
     let player = AVQueuePlayer()
     private var looper: AVPlayerLooper?
     private var checking: Task<Void, Never>?
@@ -1212,7 +1216,7 @@ private final class GifvLoop: ObservableObject {
             var usable = false
             do {
                 let (playable, duration) = try await asset.load(.isPlayable, .duration)
-                usable = playable && duration.isNumeric && duration.seconds.isFinite && duration.seconds > 0
+                usable = playable && duration.isNumeric && duration.seconds.isFinite && duration.seconds >= GifvLoop.minimumDuration
             } catch {
                 usable = false
             }
