@@ -130,6 +130,8 @@ fun CreatePanel() {
         ?: targets.firstOrNull()
     var title by remember { mutableStateOf("") }
     var content by remember { mutableStateOf("") }
+    // A message is private: its draft is never what a post or event sends, and the other way round.
+    var messageBody by remember { mutableStateOf("") }
     var link by remember { mutableStateOf("") }
     var subject by remember { mutableStateOf("") }
     var location by remember { mutableStateOf("") }
@@ -148,8 +150,8 @@ fun CreatePanel() {
     var error by remember { mutableStateOf<String?>(null) }
     val rellmTarget = target as? Target.Rellm
 
-    // The people and files picked belong to the server they were picked on.
-    LaunchedEffect(rellmTarget?.account?.host) { if (attached.isNotEmpty() || tagged.isNotEmpty() || (requiredHost == null && recipients.isNotEmpty())) { attached.clear(); tagged.clear(); if (requiredHost == null) recipients.clear() } }
+    // The people and files picked belong to the account they were picked as (its library, its server's people).
+    LaunchedEffect(rellmTarget?.account?.id) { if (attached.isNotEmpty() || tagged.isNotEmpty() || (requiredHost == null && recipients.isNotEmpty())) { attached.clear(); tagged.clear(); if (requiredHost == null) recipients.clear() } }
 
     Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (target == null) { EmptyState("Sign in first", "Posting, events and messages need an account on a Rellm server."); OutlinedButton({ nav.open(Panel.ACCOUNTS) }) { Text("Open Accounts") }; return@Column }
@@ -172,7 +174,7 @@ fun CreatePanel() {
                 SectionHeader("To", Modifier.padding(horizontal = 0.dp))
                 PeopleList(recipients, "Add people", Icons.Filled.PersonAdd) { picking = true }
                 OutlinedTextField(subject, { subject = it }, label = { Text("Subject (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(content, { content = it }, label = { Text("Message") }, minLines = 4, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(messageBody, { messageBody = it }, label = { Text("Message") }, minLines = 4, modifier = Modifier.fillMaxWidth())
             }
             else -> {
                 if (target is Target.Rellm) OutlinedTextField(title, { title = it }, label = { Text(if (kind == Kind.EVENT) "Title" else "Title (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -213,7 +215,7 @@ fun CreatePanel() {
         }
         error?.let { ErrorLine(it) }
         val canSend = !busy && when (kind) {
-            Kind.MESSAGE -> recipients.isNotEmpty() && content.isNotBlank()
+            Kind.MESSAGE -> recipients.isNotEmpty() && messageBody.isNotBlank()
             Kind.EVENT -> title.isNotBlank() && !ends.isBefore(starts)
             Kind.POST -> content.isNotBlank() || (target is Target.Rellm && (title.isNotBlank() || link.isNotBlank() || attached.isNotEmpty()))
         }
@@ -227,7 +229,7 @@ fun CreatePanel() {
                             val ds = model.dataSource(account.host, account.id)
                             when (kind) {
                                 Kind.MESSAGE -> {
-                                    ds.sendMessage(recipients.map { it.id }, subject, content.trim())
+                                    ds.sendMessage(recipients.map { it.id }, subject, messageBody.trim())
                                     nav.closePanel()
                                     inbox.refresh()
                                 }
@@ -254,7 +256,7 @@ fun CreatePanel() {
 
     if (picking && rellmTarget != null) {
         val list = if (kind == Kind.MESSAGE) recipients else tagged
-        UserPickerDialog(rellmTarget.account, setOf(rellmTarget.account.userId), list, if (kind == Kind.MESSAGE) "Send to" else "Tag people") { picking = false }
+        UserPickerDialog(rellmTarget.account, setOf(rellmTarget.account.userId), list, if (kind == Kind.MESSAGE) "Send to" else "Tag people", onCancel = { picking = false }) { picking = false }
     }
     if (attaching && rellmTarget != null) MediaAttachDialog(rellmTarget.account, attached) { attaching = false }
 }
@@ -350,8 +352,10 @@ fun MediaThumb(item: MediaItem, modifier: Modifier = Modifier) {
 
 /** Picks people on one server (to tag, to message), with a search that waits for the typing to settle. */
 @Composable
-fun UserPickerDialog(account: RellmAccount, excluding: Set<String>, selected: MutableList<FeedAuthor>, title: String, onDone: () -> Unit) {
+fun UserPickerDialog(account: RellmAccount, excluding: Set<String>, selected: MutableList<FeedAuthor>, title: String, onCancel: () -> Unit = {}, onDone: () -> Unit) {
     val model = LocalModel.current
+    // Picking edits a copy: only Done commits it to [selected] (and runs [onDone], which may save), so Back or a tap outside changes nothing.
+    val draft = remember { androidx.compose.runtime.mutableStateListOf<FeedAuthor>().also { it.addAll(selected) } }
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<FeedUser>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
@@ -366,7 +370,7 @@ fun UserPickerDialog(account: RellmAccount, excluding: Set<String>, selected: Mu
         loading = false
     }
     AlertDialog(
-        onDismissRequest = onDone, title = { Text(title) },
+        onDismissRequest = onCancel, title = { Text(title) },
         text = {
             Column(Modifier.heightIn(max = 420.dp)) {
                 PageSearchField(query, { query = it }, "Search people")
@@ -374,9 +378,9 @@ fun UserPickerDialog(account: RellmAccount, excluding: Set<String>, selected: Mu
                 if (loading) Loading(Modifier.fillMaxWidth().padding(8.dp))
                 LazyColumn {
                     items(results.filter { it.author.id !in excluding }, key = { it.listId }) { user ->
-                        val isSelected = selected.any { it.id == user.author.id }
+                        val isSelected = draft.any { it.id == user.author.id }
                         Row(
-                            Modifier.fillMaxWidth().clickable { if (isSelected) selected.removeAll { it.id == user.author.id } else selected.add(user.author) }.padding(vertical = 6.dp)
+                            Modifier.fillMaxWidth().clickable { if (isSelected) draft.removeAll { it.id == user.author.id } else draft.add(user.author) }.padding(vertical = 6.dp)
                                 .semantics { contentDescription = user.author.name + if (isSelected) ", selected" else "" },
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
@@ -391,7 +395,8 @@ fun UserPickerDialog(account: RellmAccount, excluding: Set<String>, selected: Mu
                 }
             }
         },
-        confirmButton = { TextButton(onDone) { Text("Done") } },
+        confirmButton = { TextButton({ selected.clear(); selected.addAll(draft); onDone() }) { Text("Done") } },
+        dismissButton = { TextButton(onCancel) { Text("Cancel") } },
     )
 }
 
@@ -403,16 +408,22 @@ fun MediaAttachDialog(account: RellmAccount, selected: MutableList<MediaItem>, o
     val media = remember(account.id) { MediaModel(model, account.host, null, account.id) }
     val uploader = remember { MediaUploader(model) }
     LaunchedEffect(media) { media.reload() }
+    // What was just uploaded (by its IDs, not "whatever is new") is attached as soon as the library shows it, however long the refresh takes.
+    var pending by remember { mutableStateOf(emptySet<String>()) }
+    var missing by remember { mutableStateOf(false) }
+    LaunchedEffect(media.items, media.loading, pending) {
+        if (pending.isEmpty()) return@LaunchedEffect
+        val found = media.items.filter { it.mediaId in pending }
+        for (item in found) if (selected.none { it.id == item.id }) selected.add(item)
+        pending = pending - found.map { it.mediaId }.toSet()
+        // The refresh is over and some are still not in the library: say so rather than leaving them out silently.
+        if (pending.isNotEmpty() && !media.loading) { missing = true; pending = emptySet() }
+    }
     fun upload(uris: List<android.net.Uri>) {
         if (uris.isEmpty()) return
         scope.launch {
             val ids = uploader.upload(uris, account).toSet()
-            if (ids.isNotEmpty()) {
-                media.reload()
-                // What was just uploaded (by its IDs, not "whatever is new") is attached straight away.
-                delay(600)
-                for (item in media.items.filter { it.mediaId in ids }) if (selected.none { it.id == item.id }) selected.add(item)
-            }
+            if (ids.isNotEmpty()) { missing = false; pending = ids; media.reload() }
         }
     }
     val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { upload(it) }
@@ -426,6 +437,7 @@ fun MediaAttachDialog(account: RellmAccount, selected: MutableList<MediaItem>, o
                     OutlinedButton({ files.launch(arrayOf("*/*")) }, enabled = uploader.state !is MediaUploader.State.Uploading) { Icon(Icons.Filled.AttachFile, null, Modifier.size(18.dp)); Text("  Files") }
                 }
                 UploadStatus(uploader)
+                if (missing) ErrorLine("Uploaded, but it isn't showing in your library yet. Pick it from the list when it appears.")
                 media.error?.let { ErrorLine(it, onRetry = media::reload) }
                 if (media.items.isEmpty() && !media.loading) Text("Nothing in your media yet.", color = LocalAppTheme.current.muted)
                 LazyVerticalGrid(GridCells.Adaptive(88.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

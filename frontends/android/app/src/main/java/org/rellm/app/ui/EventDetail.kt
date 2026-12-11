@@ -94,7 +94,9 @@ fun EventDetailPage(host: String, eventId: String) {
     val calendar = remember { EventCalendar() }
 
     suspend fun loadRsvps(id: String?) {
-        rsvps = if (id == null) null else runCatching { data.rsvps(id) }.getOrNull()
+        val answer = if (id == null) null else runCatching { data.rsvps(id) }.getOrNull()
+        // Answers can arrive out of order: only the date that is selected now may show its attendees.
+        if (id == selected || id == null) rsvps = answer
     }
     suspend fun load() {
         try {
@@ -141,7 +143,7 @@ fun EventDetailPage(host: String, eventId: String) {
                     }
                 }
                 if (occasion != null) item("when") { WhenSection(occasion, Modifier.padding(horizontal = 12.dp)) }
-                if (occasion != null && d.allowsRsvps) item("rsvp") {
+                if (occasion != null && d.rsvpsOpen(occasion)) item("rsvp") {
                     RsvpSection(
                         d, occasion, rsvps, signedIn = account != null, busy = busy, error = actionError,
                         onSignIn = { nav.open(Panel.ACCOUNTS) },

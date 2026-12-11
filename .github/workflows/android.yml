@@ -1,11 +1,15 @@
 # Rellm Android app (frontends/android): tests, lint and a release-bundle build of every white-label brand, and -- on main, once a
 # brand's Play secrets exist -- an upload of that brand's bundle to Google Play. See frontends/android/README.md.
 #
+# The app's protocol comes from protos/ (the Gradle build generates the client from it), so a change there runs this workflow too.
+#
 # Secrets: one set per brand, in that brand's own GitHub environment "android-<brand>" (Settings -> Environments: android-rellm,
 # android-bullcity, android-oakcity, android-jonline, ...; the job creates an environment if it's absent -- restrict each to the
 # `main` branch). Every environment holds five secrets of the same names, so a brand has its own Play app, service account and
-# upload key and never sees another's. Set them *only* there: a repository- or organization-level secret of the same name would be
-# inherited by every brand's environment as a fallback. Until a brand's secrets are set, its upload job logs a notice and skips
+# upload key and never sees another's. Set them *only* there: a repository- or organization-level secret of the same name is
+# inherited by every brand's environment as a fallback (so one brand's job could sign with, or upload to, another brand's app) --
+# and this workflow can't tell where a value came from, so check Settings -> Secrets for repository- or organization-level secrets
+# named like these and delete them. Until a brand's secrets are set, its upload job logs a notice and skips
 # itself; nothing else here needs a secret. (No dynamic `secrets[format(...)]` lookups: that hands the runner *every* secret.)
 #   ANDROID_UPLOAD_KEYSTORE_BASE64   the upload keystore (.jks), base64-encoded
 #   ANDROID_KEYSTORE_PASSWORD        the keystore's password
@@ -18,10 +22,10 @@ name: Android
 on:
   push:
     branches: ["main"]
-    paths: ["frontends/android/**", "docs/branding/**", ".github/workflows/android.yml"]
+    paths: ["frontends/android/**", "docs/branding/**", "protos/**", ".github/workflows/android.yml"]
   pull_request:
     branches: ["main"]
-    paths: ["frontends/android/**", "docs/branding/**", ".github/workflows/android.yml"]
+    paths: ["frontends/android/**", "docs/branding/**", "protos/**", ".github/workflows/android.yml"]
   workflow_dispatch:
     inputs:
       brand:
@@ -29,7 +33,9 @@ on:
         required: false
         default: ""
       track:
-        description: "Play track to upload to (internal, alpha, beta, production)."
+        description: "Play track to upload to (runs on main only; production is promoted by hand in Play Console)."
+        type: choice
+        options: [internal, alpha, beta]
         required: false
         default: "internal"
 
@@ -115,12 +121,14 @@ jobs:
           path: frontends/android/app/build/outputs/apk/debug/*.apk
           retention-days: 7
 
-  # Signs the release bundle with the brand's upload key and uploads it to Google Play. Main and manual runs only, so PRs (and forks)
-  # never see the secrets. The version code is the run number: it only ever goes up.
+  # Signs the release bundle with the brand's upload key and uploads it to Google Play. Runs of main only (pushes, or a manual run of
+  # main), so PRs, forks and other branches never see the secrets -- and the environments should be restricted to main as well.
+  # The version code is 1000 + 10 x the run number + the attempt (see "Choose the version code"): it only ever goes up, and a re-run
+  # of a run gets a code of its own, since Play refuses a code it has seen.
   play:
     name: Play ${{ matrix.brand }}
     needs: [brands, test_core, build]
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -169,12 +177,24 @@ jobs:
           printf '%s' "$KEYSTORE" | base64 --decode > "$RUNNER_TEMP/upload.jks"
           chmod 600 "$RUNNER_TEMP/upload.jks"
 
+      - name: Choose the version code
+        if: steps.credentials.outputs.ready == 'true'
+        id: version
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          # 1000 + 10 x run number + (attempt - 1, at most 9): below 1000 stays free for a first upload made by hand, each push is
+          # higher than the last, and re-running a run (a new attempt, the same run number) can't repeat a code Play has already seen.
+          attempt=$(( RUN_ATTEMPT > 10 ? 10 : RUN_ATTEMPT ))
+          echo "code=$(( 1000 + RUN_NUMBER * 10 + attempt - 1 ))" >> "$GITHUB_OUTPUT"
+
       - name: Build the signed bundle
         if: steps.credentials.outputs.ready == 'true'
         working-directory: frontends/android
         env:
           ANDROID_BRAND: ${{ matrix.brand }}
-          ANDROID_VERSION_CODE: ${{ github.run_number }}
+          ANDROID_VERSION_CODE: ${{ steps.version.outputs.code }}
           ANDROID_KEYSTORE_FILE: ${{ runner.temp }}/upload.jks
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -194,7 +214,6 @@ jobs:
           TRACK: ${{ inputs.track || 'internal' }}
         run: |
           set -euo pipefail
-          python3 -m pip install --quiet google-auth requests
           bundle="$(ls frontends/android/app/build/outputs/bundle/release/*.aab | head -n 1)"
           python3 frontends/android/scripts/play_upload.py \
             --package "$APPLICATION_ID" --bundle "$bundle" --track "$TRACK" \

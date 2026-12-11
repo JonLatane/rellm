@@ -282,7 +282,7 @@ fun RouteContent(route: Route) {
         Route.MyMedia -> MyMediaPage()
         Route.Sessions -> SessionsPage()
         is Route.EditProfile -> EditProfilePage(route.accountId)
-        is Route.ServerSettings -> ServerSettingsPage(route.host)
+        is Route.ServerSettings -> ServerSettingsPage(route.host, route.accountId)
         Route.Settings -> SettingsPage()
     }
 }

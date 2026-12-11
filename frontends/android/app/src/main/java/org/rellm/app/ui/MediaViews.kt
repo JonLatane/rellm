@@ -111,12 +111,21 @@ fun Modifier.reportsVisibleFraction(report: (Float) -> Unit): Modifier = onGloba
 
 /** The picture of a player: a texture view (so it scrolls, clips and moves between a post, the viewer and the mini player like any other view). */
 @Composable
-fun VideoSurface(player: ExoPlayer?, modifier: Modifier = Modifier, zoom: Boolean = false) {
+fun VideoSurface(player: ExoPlayer?, modifier: Modifier = Modifier, zoom: Boolean = false, rebindKey: Any? = null) {
     AndroidView(
         factory = { LayoutInflater.from(it).inflate(R.layout.video_surface, null, false) as PlayerView },
         update = { view ->
             view.resizeMode = if (zoom) androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM else androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
-            if (view.player !== player) view.player = player
+            // The player draws into one surface at a time: another view (the mini player) may have taken it while this one stayed composed
+            // and still holds the same player, so when a non-null [rebindKey] is new -- the post came back into view -- attach it again.
+            if (rebindKey == null) {
+                view.tag = null
+                if (view.player !== player) view.player = player
+            } else if (view.tag != rebindKey || view.player !== player) {
+                view.tag = rebindKey
+                view.player = null
+                view.player = player
+            }
         },
         onRelease = { it.player = null },
         modifier = modifier,
@@ -151,7 +160,7 @@ fun InlineVideo(item: RellmMedia, hostKey: String, modifier: Modifier = Modifier
             !current -> Box(Modifier.fillMaxSize().clickable { center.open(item, inline = true, host = hostKey) }.semantics { contentDescription = "Play video ${item.title}" }) { Poster(item, Modifier.fillMaxSize()) }
             center.inSystemPip || center.presented -> Box(Modifier.fillMaxSize().background(Color.Black))
             else -> {
-                VideoSurface(center.player, Modifier.fillMaxSize())
+                VideoSurface(center.player, Modifier.fillMaxSize(), rebindKey = if (visible) "in view" else null)
                 InlineControls(center)
             }
         }

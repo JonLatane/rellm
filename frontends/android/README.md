@@ -60,17 +60,22 @@ The CI discovers brands from this directory, so a new one is built (and uploaded
 
 ## CI and Google Play
 
-`.github/workflows/android.yml` runs only when `frontends/android/**`, `docs/branding/**` or the workflow changes: core + app unit tests,
-lint and a debug build and an unsigned release bundle for **every brand** on each PR; on `main` (or a manual run) it also signs each
-brand's bundle with that brand's **upload key** and uploads it to Google Play (default track `internal`; version code = the run number).
-A brand whose secrets aren't set logs a notice and skips the upload.
+`.github/workflows/android.yml` runs only when `frontends/android/**`, `docs/branding/**`, `protos/**` (the client is generated from them) or the
+workflow changes: core + app unit tests, lint and a debug build and an unsigned release bundle for **every brand** on each PR; on `main` (a
+push, or a manual run of `main`) it also signs each brand's bundle with that brand's **upload key** and uploads it to Google Play (track
+`internal`, or `alpha`/`beta` from a manual run; production is promoted by hand in Play Console). Other branches and PRs never reach the secrets.
+The **version code** is `1000 + 10 x run number + (attempt - 1)`: it only goes up, a re-run of a run gets a code of its own (Play refuses a
+code it has seen), and codes below 1000 stay free for a first upload made by hand. A brand whose secrets aren't set logs a notice and skips
+the upload. (The server's own CI/CD ignores changes that are only under `frontends/android/**` and this workflow.)
 
 ### One-time Play Console setup (per brand)
 
 1. **Create the app** in the [Play Console](https://play.google.com/console) with the brand's package name (`applicationId`, e.g.
    `org.rellm.bullcity`). Complete the store listing and content declarations enough for an internal-testing release.
 2. **Do the first upload by hand.** Play only accepts API uploads for an app that has had a release: build once
-   (`./gradlew :app:bundleRelease -Pbrand=<name>` signed as below, or let CI build it and download the artifact) and upload the `.aab` to the
+   on your own machine -- CI uploads only the *debug* APK as an artifact, and its release bundle is unsigned -- with
+   `ANDROID_KEYSTORE_FILE`/`ANDROID_KEYSTORE_PASSWORD`/`ANDROID_KEY_ALIAS`/`ANDROID_KEY_PASSWORD` set to the upload key from step 3 (make the key first) and
+   `./gradlew :app:bundleRelease -Pbrand=<name> -PversionCode=1`, then upload the `.aab` from `app/build/outputs/bundle/release/` to the
    Internal testing track. Opt in to **Play App Signing** when asked: the key you sign with is then only an *upload* key.
 3. **Create the upload key** (keep it and its passwords somewhere safe; Play can reset a lost upload key, but not without a support step):
    ```bash
@@ -96,9 +101,12 @@ Create the environment `android-<brand>` (Settings -> Environments; e.g. `androi
 | `ANDROID_KEY_PASSWORD` | the key password |
 | `PLAY_SERVICE_ACCOUNT_JSON` | the whole service-account JSON key file |
 
-Set them *only* on the environment: a repository- or organization-level secret of the same name would be inherited by every brand's
-environment. The next push to `main` (or *Actions -> Android -> Run workflow*, which can pick one brand and a track) uploads the brand.
-The upload job uses no third-party action (it holds signing material): `scripts/play_upload.py` calls the Play Developer API directly.
+Set them *only* on the environment: a repository- or organization-level secret of the same name is inherited by every brand's
+environment as a fallback, so one brand's job could sign with (and upload to) another brand's app. The workflow can't tell where a value
+comes from, so after setting up check *Settings -> Secrets and variables -> Actions* (and the organization's) for secrets named like these
+and delete them. The next push to `main` (or *Actions -> Android -> Run workflow*, which can pick one brand and a track) uploads the brand.
+The upload job runs nothing it downloads while holding signing material: no third-party action and no `pip install` -- `scripts/play_upload.py`
+uses only the Python standard library (and `openssl` to sign the service account's OAuth assertion) to call the Play Developer API.
 A new release lands as *completed* on the track; if the app is still a draft in the Play Console, Play only accepts `draft` releases --
 finish the app's setup there first.
 

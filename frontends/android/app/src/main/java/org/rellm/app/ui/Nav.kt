@@ -28,7 +28,7 @@ sealed interface Route {
     data object Sessions : Route
     data class EditProfile(val accountId: String) : Route
     /** An admin's editor for one server's configuration. */
-    data class ServerSettings(val host: String) : Route
+    data class ServerSettings(val host: String, val accountId: String) : Route
     data object Settings : Route
 }
 

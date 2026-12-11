@@ -169,6 +169,9 @@ fun Shell(model: AppModel, branding: ServerBranding) {
         runCatching { CustomTabsIntent.Builder().build().launchUrl(context, Uri.parse(url)) }
             .onFailure { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
     }
+    // The browser handing a Mastodon sign-in back (even to an app started fresh by it) opens the Accounts panel, which finishes it.
+    val mastodonCallback by model.mastodonCallback.collectAsState()
+    LaunchedEffect(mastodonCallback) { if (mastodonCallback != null) nav.open(Panel.ACCOUNTS) }
     BackHandler(enabled = nav.panel != null || nav.current.isNotEmpty() || nav.selectedTab != 0) {
         when {
             nav.panel != null -> nav.closePanel()

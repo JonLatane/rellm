@@ -110,10 +110,11 @@ private sealed interface SettingsSection {
  * back only the part that was edited.
  */
 @Composable
-fun ServerSettingsPage(host: String) {
+fun ServerSettingsPage(host: String, accountId: String) {
     val model = LocalModel.current
     val book by model.accounts.bookFlow.collectAsState()
-    val account = book.activeRellmAccount(host)
+    // The very account whose row opened this page: another account on the same server may not be an admin.
+    val account = book.rellm.firstOrNull { it.id == accountId && it.host == host && it.enabled && !it.needsPassword }
     if (account == null) { EmptyState("Sign in as an admin of $host to change its settings"); return }
     val data = remember(account.id) { model.dataSource(host, account.id) }
     val scope = rememberCoroutineScope()

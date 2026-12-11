@@ -30,6 +30,17 @@ class MainActivity : ComponentActivity() {
         model = (application as RellmApplication).model
         model.start()
         handle(intent)
+        // Background audio shows a media notification, which Android 13+ allows only with the notification permission: ask the first time audio starts.
+        val askForNotifications = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
+        lifecycleScope.launch {
+            model.wantsNotificationPermission.collect { wants ->
+                if (wants && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                ) askForNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                // Once per start of the app: a refusal is respected (Android stops showing the prompt after two).
+                if (wants) model.wantsNotificationPermission.value = false
+            }
+        }
         // Each time the app comes back to the foreground, re-read the server's branding if it is a while old.
         lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { model.refreshIfStale() } }
         // A video playing when the app is left carries on in the system's Picture in Picture window (set up in advance on Android 12+, which enters it by itself).

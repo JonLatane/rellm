@@ -92,7 +92,6 @@ import org.rellm.core.accounts.AccountBook
 import org.rellm.core.accounts.AccountError
 import org.rellm.core.accounts.AccountException
 import org.rellm.core.accounts.AccountRow
-import org.rellm.core.accounts.MastodonAuthRequest
 import org.rellm.core.accounts.ServerChip
 import org.rellm.core.content.ProfileRef
 import org.rellm.core.federation.BlueskyException
@@ -167,7 +166,6 @@ class AccountsController(private val app: AppModel) {
     var message by mutableStateOf<String?>(null)
     val details: SnapshotStateMap<String, AccountDetails> = mutableStateMapOf()
     val loadingDetails: SnapshotStateMap<String, Boolean> = mutableStateMapOf()
-    var pendingMastodon: MastodonAuthRequest? = null
 
     suspend fun run(work: suspend () -> Unit): Boolean {
         busy = true; message = null
@@ -217,16 +215,14 @@ class AccountsController(private val app: AppModel) {
 
     /** Starts the Mastodon sign-in: the server's own authorize page opens in a Custom Tab, and the redirect lands in `MainActivity`. */
     suspend fun beginMastodon(instance: String, open: (String) -> Unit) = run {
+        // The request is kept (encrypted) by the account service, so the redirect still finishes it if the app was ended while the browser was open.
         val request = app.accounts.beginMastodon(instance, "${org.rellm.app.BuildConfig.APPLICATION_ID}:/oauth/mastodon", app.appName, null)
-        pendingMastodon = request
         open(request.authorizeUrl)
     }
 
     suspend fun finishMastodon(callback: android.net.Uri): Boolean = run {
-        val request = pendingMastodon ?: throw FormError()
         val query = callback.queryParameterNames.associateWith { callback.getQueryParameter(it).orEmpty() }
-        app.accounts.finishMastodon(request, query)
-        pendingMastodon = null
+        app.accounts.finishPendingMastodon(query)
     }
 
     suspend fun loadDetails(account: org.rellm.core.accounts.RellmAccount) {
@@ -251,6 +247,7 @@ class AccountsController(private val app: AppModel) {
             AccountError.VERIFICATION_REQUIRED -> "This account needs a verification step the app doesn't support yet. Use the website to sign in once."
             AccountError.SESSION_ENDED, AccountError.NOT_SIGNED_IN -> "Sign in again."
             AccountError.UNKNOWN_ACCOUNT -> "That server isn't valid."
+            AccountError.NO_PENDING_SIGN_IN -> "That sign-in had expired. Start connecting again."
         }
         is MastodonException -> when (e.kind) {
             MastodonException.Kind.INVALID_INSTANCE -> "That isn't a valid Mastodon server."
@@ -354,7 +351,7 @@ private fun AccountsAndServers() {
                         val source = when (chip) { is ServerChip.Rellm -> FeedSource(SourceKind.RELLM, chip.host); is ServerChip.Mastodon -> FeedSource(SourceKind.MASTODON, chip.host); ServerChip.Bluesky -> FeedSource.BLUESKY }
                         val host = (chip as? ServerChip.Rellm)?.host
                         ServerChipView(
-                            look = lookFor(chip),
+                            look = lookFor(chip), dragKey = chip.key,
                             enabled = if (source.kind == SourceKind.BLUESKY) book.blueskyAppViewOn else !book.isPaused(source),
                             setEnabled = { on -> controller.setPaused(!on, source) },
                             canMoveLeft = AccountBook.canMove(index, -1, chips.size, true), canMoveRight = AccountBook.canMove(index, 1, chips.size, true),
@@ -417,14 +414,13 @@ private fun AccountsAndServers() {
  */
 @Composable
 private fun ServerChipView(
-    look: ServerLook, enabled: Boolean, setEnabled: (Boolean) -> Unit, canMoveLeft: Boolean, canMoveRight: Boolean, move: (Int) -> Unit, fixed: Boolean,
+    look: ServerLook, dragKey: String, enabled: Boolean, setEnabled: (Boolean) -> Unit, canMoveLeft: Boolean, canMoveRight: Boolean, move: (Int) -> Unit, fixed: Boolean,
     externalUrl: String?, onRemove: (() -> Unit)?, disconnected: Boolean, reconnect: (() -> Unit)?, select: () -> Unit, onOpenExternal: (String) -> Unit,
     reorder: ReorderState, onDrop: (String, String) -> Unit, modifier: Modifier = Modifier,
 ) {
-    val key = when { look.butterfly -> "bluesky"; else -> look.host }
     Column(
         modifier.width(138.dp).clip(RoundedCornerShape(10.dp)).border(0.5.dp, Color.Gray.copy(alpha = 0.35f), RoundedCornerShape(10.dp)).alpha(if (enabled) 1f else 0.55f)
-            .reorderable(reorder, key = chipKey(look), fixed = fixed, onDrop = onDrop),
+            .reorderable(reorder, key = dragKey, fixed = fixed, onDrop = onDrop),
     ) {
         Column(Modifier.fillMaxWidth().background(look.primary).clickable(onClick = select).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -449,11 +445,6 @@ private fun ServerChipView(
             if (onRemove != null) IconButton(onRemove, Modifier.size(32.dp)) { Icon(Icons.Filled.Close, "Remove ${look.name}", tint = look.onNav, modifier = Modifier.size(18.dp)) }
         }
     }
-}
-
-private fun chipKey(look: ServerLook): String = if (look.butterfly) "bluesky" else (if (look.primary.value == 0UL) look.host else look.host).let { host ->
-    // Mastodon instance chips and Rellm servers share a namespace by host, so prefix by network color.
-    host
 }
 
 @Composable
@@ -572,7 +563,7 @@ private fun RellmAccountDetails(account: org.rellm.core.accounts.RellmAccount, c
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton({ nav.closePanel(); nav.push(Route.EditProfile(account.id)) }) { Text("Edit Profile") }
-            if (account.host in LocalModel.current.adminHosts.collectAsState().value) OutlinedButton({ nav.closePanel(); nav.push(Route.ServerSettings(account.host)) }) { Text("Server Settings") }
+            if (account.id in LocalModel.current.adminAccountIds.collectAsState().value) OutlinedButton({ nav.closePanel(); nav.push(Route.ServerSettings(account.host, account.id)) }) { Text("Server Settings") }
         }
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("Subscriptions", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)

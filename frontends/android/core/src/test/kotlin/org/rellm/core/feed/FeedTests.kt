@@ -137,6 +137,19 @@ class EventCalendarTests {
         assertEquals(1, slots.getValue("c").lanes)
         assertEquals(13 * 60, slots.getValue("c").startMinute)
     }
+
+    @Test fun theTimeGridFollowsTheClockOnADayTheClocksChange() {
+        // New York, 2026-03-08: at 2:00 the clocks jump to 3:00, so the day is 23 hours long. An event at 3:00-4:00 local is still the clock's third hour.
+        val newYork = EventCalendar(java.time.ZoneId.of("America/New_York"), DayOfWeek.SUNDAY)
+        val e = event("dst", Instant.parse("2026-03-08T07:00:00Z"), Instant.parse("2026-03-08T08:00:00Z"))
+        val slot = newYork.timeGridDay(LocalDate.of(2026, 3, 8), listOf(e)).slots.single()
+        assertEquals(3 * 60, slot.startMinute)
+        assertEquals(4 * 60, slot.endMinute)
+        // And on the day they change back (25 hours), 1:00-2:00 EST, after the repeated hour, is the clock's second hour.
+        val back = event("back", Instant.parse("2026-11-01T06:00:00Z"), Instant.parse("2026-11-01T07:00:00Z"))
+        val after = newYork.timeGridDay(LocalDate.of(2026, 11, 1), listOf(back)).slots.single()
+        assertEquals(1 * 60, after.startMinute)
+    }
 }
 
 class ExportLinkTests {

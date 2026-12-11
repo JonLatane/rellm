@@ -45,7 +45,7 @@ class AppModel(context: Context) {
     private val transport = OkHttpTransport()
     val rpc = RellmRpc(transport)
     val serverClient = RellmServerClient(transport)
-    val accounts = AccountService(KeystoreSecretStore(appContext), rpc, deviceName = null)
+    val accounts = AccountService(KeystoreSecretStore(appContext), rpc, deviceName = null, pendingStore = KeystoreSecretStore(appContext, "mastodon_pending"))
     val loader = FeedLoader(accounts, rpc, endpoint.host)
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     /** The one open video: in a post, the viewer, the mini player or the system's Picture in Picture window. */
@@ -92,25 +92,36 @@ class AppModel(context: Context) {
     // Media tokens: a Rellm server's private media is fetched with the reader's access token in the URL.
     private var mediaTokens by mutableStateOf(MediaAuthorizer())
 
+    /** Set when audio starts: the media notification (and its lock-screen controls) needs the notification permission on Android 13+, which the activity asks for. */
+    val wantsNotificationPermission = MutableStateFlow(false)
+
     fun authorize(url: String): String = mediaTokens.authorize(url)
 
     init {
         // One thing plays at a time; both players ask for the tokens as they open (and again when a token has run out).
         video.willStart = { playback.close() }
-        playback.willStart = { video.close() }
+        playback.willStart = { video.close(); wantsNotificationPermission.value = true }
         video.authorizer = ::authorize
         playback.authorizer = ::authorize
     }
 
+    private var mediaGeneration = 0
+
     private fun refreshMediaTokens() {
+        // Each call supersedes the ones before it: a slow older refresh that finishes after a sign-out or an account switch must not
+        // put the old credentials back (media URLs carry the token), so only the newest result is published, and only for accounts
+        // that are still signed in and on when it lands.
+        val generation = ++mediaGeneration
         scope.launch {
-            val book = accounts.book
-            val tokens = HashMap<String, String>()
-            for (account in book.rellm) {
+            val tokens = HashMap<String, Pair<String, String>>()
+            for (account in accounts.book.rellm) {
                 if (!account.enabled || account.needsPassword || account.host in tokens) continue
-                runCatching { accounts.accessToken(account.id) }.getOrNull()?.let { tokens[account.host] = it }
+                if (generation != mediaGeneration) return@launch
+                runCatching { accounts.accessToken(account.id) }.getOrNull()?.let { tokens[account.host] = account.id to it }
             }
-            mediaTokens = MediaAuthorizer(tokens)
+            if (generation != mediaGeneration) return@launch
+            val live = accounts.book.rellm.filter { it.enabled && !it.needsPassword }.map { it.id }.toSet()
+            mediaTokens = MediaAuthorizer(tokens.filterValues { it.first in live }.mapValues { it.value.second })
         }
     }
 
@@ -240,16 +251,19 @@ class AppModel(context: Context) {
 
     /** Hosts where an enabled, signed-in account is an admin (the Debug tab is for them). */
     val adminHosts = MutableStateFlow<Set<String>>(emptySet())
+    /** The ids of the accounts that are admins (a host can have several accounts, only some of them admins). */
+    val adminAccountIds = MutableStateFlow<Set<String>>(emptySet())
     private var adminGeneration = 0
 
     fun refreshAdminState() {
         val generation = ++adminGeneration
         scope.launch {
             val found = HashSet<String>()
+            val ids = HashSet<String>()
             for (a in accounts.book.rellm.filter { it.enabled && !it.needsPassword }) {
-                try { if (dataSource(a.host, a.id).viewer().isAdmin) found += a.host } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { }
+                try { if (dataSource(a.host, a.id).viewer().isAdmin) { found += a.host; ids += a.id } } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { }
             }
-            if (generation == adminGeneration) adminHosts.value = found
+            if (generation == adminGeneration) { adminHosts.value = found; adminAccountIds.value = ids }
         }
     }
     val hasAdminAccount: Boolean get() = adminHosts.value.isNotEmpty()

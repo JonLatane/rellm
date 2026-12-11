@@ -76,6 +76,9 @@ class FederatedProfilesModel(private val app: AppModel, val host: String, val us
     var busy by mutableStateOf(false)
         private set
     var error by mutableStateOf<String?>(null)
+    /** The links couldn't be read (not "there are none"): the section says so and offers a retry, and the links already shown stay. */
+    var loadFailed by mutableStateOf(false)
+        private set
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var started = false
     private var generation = 0
@@ -100,12 +103,17 @@ class FederatedProfilesModel(private val app: AppModel, val host: String, val us
     fun load(force: Boolean = false) { if (!started || force) scope.launch { read() } }
 
     /** Reads the person's links, then each linked profile from its own server (all at once, each landing as it arrives). */
-    private suspend fun read() {
-        started = true
+    private suspend fun read(): Boolean {
         generation++
         val g = generation
-        val accounts = try { app.dataSource(host).federatedAccounts(userId) } catch (e: CancellationException) { throw e } catch (e: Exception) { return }
-        if (g != generation) return
+        val accounts = try { app.dataSource(host).federatedAccounts(userId) } catch (e: CancellationException) { throw e } catch (e: Exception) {
+            // A failed read is not "no links": keep what is shown, say so, and let the next load() (or the retry) ask again.
+            if (g == generation) loadFailed = true
+            return false
+        }
+        if (g != generation) return false
+        started = true
+        loadFailed = false
         // What is already known about a still-listed profile stays (a refresh doesn't blank it); a failed one is tried again.
         val kept = profiles.statuses.filter { (key, status) -> accounts.any { it.key == key } && status != FederatedProfileStatus.Failed }
         val statuses = kept.toMutableMap()
@@ -120,7 +128,10 @@ class FederatedProfilesModel(private val app: AppModel, val host: String, val us
                 if (g == generation) profiles = profiles.copy(statuses = profiles.statuses + (account.key to status))
             }
         }
+        return true
     }
+
+    fun retry() { scope.launch { read() } }
 
     fun link(account: RellmAccount) = change { it.federate(FederatedAccountRef(account.host, account.userId)) }
     fun unlink(account: FederatedAccountRef) = change { it.defederate(account) }
@@ -133,7 +144,7 @@ class FederatedProfilesModel(private val app: AppModel, val host: String, val us
             error = null
             try {
                 work(app.dataSource(host, account.id))
-                read()
+                if (!read()) error = "Saved, but couldn't refresh the list. Try again."
             } catch (e: CancellationException) { throw e } catch (e: Exception) { error = FeedFailure.message(e) } finally { busy = false }
         }
     }
@@ -146,7 +157,7 @@ fun FederatedProfilesSection(model: FederatedProfilesModel) {
     val theme = LocalAppTheme.current
     val canEdit = model.ownAccount != null
     val profiles = model.profiles
-    if (profiles.accounts.isEmpty() && !canEdit) return
+    if (profiles.accounts.isEmpty() && !canEdit && !model.loadFailed) return
     Column(
         Modifier.padding(horizontal = 12.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(theme.surfaceVariant).padding(14.dp).animateContentSize(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -158,6 +169,7 @@ fun FederatedProfilesSection(model: FederatedProfilesModel) {
                 if (model.editing) IconButton(onClick = { model.unlink(account) }, enabled = !model.busy) { Icon(Icons.Filled.Close, "Unlink ${account.userId}@${account.host}") }
             }
         }
+        if (model.loadFailed) ErrorLine("Couldn't load the linked profiles.", onRetry = { model.retry() })
         if (canEdit) FederatedEditControls(model)
         model.error?.let { ErrorLine(it) }
         if (profiles.accounts.isNotEmpty()) {

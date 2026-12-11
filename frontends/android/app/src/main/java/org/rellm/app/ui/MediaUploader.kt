@@ -75,7 +75,11 @@ class MediaUploader(private val app: AppModel) {
     suspend fun upload(files: List<Uri>, account: RellmAccount): List<String> = withContext(Dispatchers.IO) {
         val endpoint = ServerEndpoint(account.host)
         if (endpoint == null) { state = State.Failed("That server's address isn't valid."); return@withContext emptyList() }
-        val picked = files.map(::describe)
+        // A document provider may refuse or fail while describing a file: that is a failed upload, not a crash.
+        val picked = try { files.map(::describe) } catch (e: CancellationException) { throw e } catch (e: Exception) {
+            state = State.Failed("Couldn't read the file you picked. Try picking it again.")
+            return@withContext emptyList()
+        }
         val progress = UploadProgress(picked.map { it.size })
         val uploaded = mutableListOf<String>()
         for ((index, file) in picked.withIndex()) {

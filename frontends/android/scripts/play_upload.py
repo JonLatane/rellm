@@ -3,20 +3,28 @@
 
     play_upload.py --package org.rellm.app --bundle app-release.aab --track internal [--status completed|draft] [--mapping mapping.txt]
 
-The service-account JSON key comes from the PLAY_SERVICE_ACCOUNT_JSON environment variable (never a file argument, so it never
-lands in a process listing). Needs `pip install google-auth requests`. Prints only package, version code and track -- no secrets.
+The service-account JSON key comes from the PLAY_SERVICE_ACCOUNT_JSON environment variable (never a file argument, so it never lands
+in a process listing). Standard library only (plus the `openssl` command-line tool the runner already has, which signs the OAuth
+assertion), so nothing is downloaded while the key is in the environment. Prints only package, version code and track -- no secrets.
 """
 import argparse
+import base64
 import json
 import os
+import subprocess
 import sys
-
-import requests
-from google.auth.transport.requests import Request
-from google.oauth2 import service_account
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
 
 API = "https://androidpublisher.googleapis.com/androidpublisher/v3/applications"
 UPLOAD = "https://androidpublisher.googleapis.com/upload/androidpublisher/v3/applications"
+# The key is only ever sent here, whatever `token_uri` the key file claims.
+TOKEN_URL = "https://oauth2.googleapis.com/token"
+SCOPE = "https://www.googleapis.com/auth/androidpublisher"
+TRACKS = ("internal", "alpha", "beta")
 
 
 def fail(message: str) -> None:
@@ -24,22 +32,66 @@ def fail(message: str) -> None:
     sys.exit(1)
 
 
-def check(response: requests.Response, what: str) -> dict:
-    if not response.ok:
+def b64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+def signed_assertion(info: dict, now: int) -> str:
+    """The service account's JWT bearer assertion (RS256), signed with the openssl command line tool."""
+    email, key = info.get("client_email"), info.get("private_key")
+    if not email or not key:
+        fail("PLAY_SERVICE_ACCOUNT_JSON has no client_email/private_key (paste the whole key file)")
+    header = b64url(json.dumps({"alg": "RS256", "typ": "JWT"}).encode())
+    claims = b64url(json.dumps({"iss": email, "scope": SCOPE, "aud": TOKEN_URL, "iat": now, "exp": now + 3000}).encode())
+    signing_input = f"{header}.{claims}".encode()
+    # The private key goes to a 0600 file for the one openssl call and is removed straight after.
+    fd, path = tempfile.mkstemp(prefix="play-key-")
+    try:
+        os.chmod(path, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(key)
+        result = subprocess.run(["openssl", "dgst", "-sha256", "-sign", path], input=signing_input, capture_output=True)
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+    if result.returncode != 0 or not result.stdout:
+        fail("Signing the service-account assertion failed (is private_key a valid RSA key?)")
+    return f"{header}.{claims}.{b64url(result.stdout)}"
+
+
+def call(method: str, url: str, what: str, headers: dict, body: bytes | None = None, timeout: int = 120) -> dict:
+    request = urllib.request.Request(url, data=body, method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            text = response.read()
+    except urllib.error.HTTPError as error:
         # Google's error body names the problem ("Package not found", "APK specifies a version code that has already been used") and holds no secrets.
         try:
-            detail = response.json().get("error", {}).get("message", "")
+            detail = json.loads(error.read()).get("error", {})
+            detail = detail.get("message", "") if isinstance(detail, dict) else str(detail)
         except ValueError:
             detail = ""
-        fail(f"{what} failed (HTTP {response.status_code}): {detail}")
-    return response.json() if response.content else {}
+        fail(f"{what} failed (HTTP {error.code}): {detail}")
+    except (urllib.error.URLError, TimeoutError) as error:
+        fail(f"{what} failed: {getattr(error, 'reason', error)}")
+    return json.loads(text) if text else {}
+
+
+def access_token(info: dict) -> str:
+    form = urllib.parse.urlencode({"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion": signed_assertion(info, int(time.time()))}).encode()
+    token = call("POST", TOKEN_URL, "Getting an access token", {"Content-Type": "application/x-www-form-urlencoded"}, form, 60).get("access_token")
+    if not token:
+        fail("Getting an access token returned no token")
+    return token
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--package", required=True)
     parser.add_argument("--bundle", required=True)
-    parser.add_argument("--track", default="internal")
+    parser.add_argument("--track", default="internal", choices=TRACKS)
     parser.add_argument("--status", default="completed", choices=["completed", "draft"])
     parser.add_argument("--mapping")
     args = parser.parse_args()
@@ -51,26 +103,25 @@ def main() -> None:
         info = json.loads(raw)
     except ValueError:
         fail("PLAY_SERVICE_ACCOUNT_JSON is not JSON (paste the whole key file)")
-    credentials = service_account.Credentials.from_service_account_info(info, scopes=["https://www.googleapis.com/auth/androidpublisher"])
-    credentials.refresh(Request())
-    headers = {"Authorization": f"Bearer {credentials.token}"}
-    base = f"{API}/{args.package}"
+    if not isinstance(info, dict):
+        fail("PLAY_SERVICE_ACCOUNT_JSON is not a key file")
+    headers = {"Authorization": f"Bearer {access_token(info)}"}
+    base = f"{API}/{urllib.parse.quote(args.package, safe='')}"
+    upload = f"{UPLOAD}/{urllib.parse.quote(args.package, safe='')}"
+    json_headers = {**headers, "Content-Type": "application/json"}
+    binary_headers = {**headers, "Content-Type": "application/octet-stream"}
 
-    edit = check(requests.post(f"{base}/edits", headers=headers, json={}, timeout=60), "Opening a Play edit")["id"]
+    edit = call("POST", f"{base}/edits", "Opening a Play edit", json_headers, b"{}")["id"]
     with open(args.bundle, "rb") as f:
-        bundle = check(requests.post(
-            f"{UPLOAD}/{args.package}/edits/{edit}/bundles?uploadType=media",
-            headers={**headers, "Content-Type": "application/octet-stream"}, data=f, timeout=900), "Uploading the bundle")
+        bundle = call("POST", f"{upload}/edits/{edit}/bundles?uploadType=media", "Uploading the bundle", binary_headers, f.read(), 900)
     code = bundle["versionCode"]
     if args.mapping and os.path.exists(args.mapping):
         with open(args.mapping, "rb") as f:
-            check(requests.post(
-                f"{UPLOAD}/{args.package}/edits/{edit}/apks/{code}/deobfuscationFiles/proguard?uploadType=media",
-                headers={**headers, "Content-Type": "application/octet-stream"}, data=f, timeout=300), "Uploading the mapping file")
+            call("POST", f"{upload}/edits/{edit}/apks/{code}/deobfuscationFiles/proguard?uploadType=media", "Uploading the mapping file", binary_headers, f.read(), 300)
     release = {"versionCodes": [str(code)], "status": args.status}
-    check(requests.put(f"{base}/edits/{edit}/tracks/{args.track}", headers=headers,
-                       json={"track": args.track, "releases": [release]}, timeout=60), f"Assigning the bundle to the {args.track} track")
-    check(requests.post(f"{base}/edits/{edit}:commit", headers=headers, timeout=120), "Committing the edit")
+    call("PUT", f"{base}/edits/{edit}/tracks/{args.track}", f"Assigning the bundle to the {args.track} track", json_headers,
+         json.dumps({"track": args.track, "releases": [release]}).encode(), 60)
+    call("POST", f"{base}/edits/{edit}:commit", "Committing the edit", headers, b"", 120)
     print(f"Uploaded {args.package} version code {code} to the {args.track} track ({args.status}).")
 
 

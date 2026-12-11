@@ -344,7 +344,10 @@ class RellmDataSource(
     data class EventDetail(
         val id: String, val post: FeedPost, val editable: EditablePost, val occasions: List<OccasionDetail>,
         val allowsRsvps: Boolean, val allowsAnonymousRsvps: Boolean, val maxAttendees: Int?, val permalink: String?,
-    )
+    ) {
+        /** Whether this date takes RSVPs: its own setting if it has one, else the event's (the server's own resolution, and the web app's `rsvpsAllowed`). */
+        fun rsvpsOpen(occasion: OccasionDetail): Boolean = occasion.allowsRsvps ?: allowsRsvps
+    }
 
     suspend fun eventDetail(eventId: String): EventDetail? {
         val request = Events.GetEventsRequest.newBuilder().setPostId(eventId).build()
@@ -366,7 +369,8 @@ class RellmDataSource(
         }
         return EventDetail(
             event.post.id, adapter.post(event.post), EditablePost(event.post), occasions,
-            if (info?.hasAllowsRsvps() == true) info.allowsRsvps else true, if (info?.hasAllowsAnonymousRsvps() == true) info.allowsAnonymousRsvps else false,
+            // With no setting at either level the server says no.
+            if (info?.hasAllowsRsvps() == true) info.allowsRsvps else false, if (info?.hasAllowsAnonymousRsvps() == true) info.allowsAnonymousRsvps else false,
             if (info?.hasMaxAttendees() == true) info.maxAttendees else null, endpoint.url("/event/${event.post.id}"),
         )
     }
@@ -427,14 +431,29 @@ class RellmDataSource(
         return eventDetail(call("UpdateOccasions", event) { Events.Event.parseFrom(it) })
     }
 
+    /** The post of the occasion [occasionId] as a template for another date: the fields a new occasion post takes, without its ID, replies or tags. */
+    private fun occasionPostCopy(event: Events.Event, occasionId: String): Posts.Post {
+        val source = event.occasionsList.firstOrNull { it.hasPost() && it.post.id == occasionId }?.post ?: return Posts.Post.getDefaultInstance()
+        val copy = Posts.Post.newBuilder().setVisibility(source.visibility)
+        if (source.hasTitle()) copy.title = source.title
+        if (source.hasLink()) copy.link = source.link
+        if (source.hasContent()) copy.content = source.content
+        for (media in source.mediaList) copy.addMedia(MediaOuterClass.MediaReference.newBuilder().setId(media.id))
+        return copy.build()
+    }
+
     /** Adds [count] more occasions after the last one, [every] apart, with its length and place. */
     suspend fun addOccasions(detail: EventDetail, count: Int, every: Recurrence): EventDetail {
         val last = detail.occasions.lastOrNull() ?: return detail
         if (count <= 0) return detail
         val length = java.time.Duration.between(last.startsAt, last.endsAt)
         val event = Events.Event.newBuilder().setPost(Posts.Post.newBuilder().setId(detail.id))
+        val sourcePost = occasionPostCopy(currentEvent(detail.id), last.id)
         every.startsAfter(last.startsAt, count, last.timeZoneId).forEach { start ->
             val occasion = Events.Occasion.newBuilder().setEventId(detail.id).setStartsAt(start.toTimestamp()).setEndsAt(start.plus(length).toTimestamp())
+            // The new date's own post starts as a copy of the source date's (its visibility, title, link, description and media), with no ID so the server makes a new one;
+            // without it the server would make a globally public one with nothing set.
+            occasion.post = sourcePost
             last.timeZoneId?.let { occasion.timezone = it }
             if (last.location.isNotEmpty()) occasion.location = rellm.LocationOuterClass.Location.newBuilder().setUniformlyFormattedAddress(last.location).build()
             event.addOccasions(occasion)

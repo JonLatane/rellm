@@ -123,7 +123,7 @@ fun PostDetailPage(host: String, postId: String) {
     tagging?.let { target ->
         if (account != null) {
             val tagged = remember(target.id) { androidx.compose.runtime.mutableStateListOf<org.rellm.core.feed.FeedAuthor>().also { list -> list.addAll(target.post.tags.filter { it.status != org.rellm.core.feed.FeedTag.Status.REJECTED }.map { it.user }) } }
-            UserPickerDialog(account, setOf(target.editable.authorId), tagged, "Edit Tags") {
+            UserPickerDialog(account, setOf(target.editable.authorId), tagged, "Edit Tags", onCancel = { tagging = null }) {
                 tagging = null
                 scope.launch { try { data.setTags(target.id, tagged.map { it.id }); load() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { actionError = writeFailure(e) } }
             }
@@ -170,17 +170,20 @@ private fun DetailActions(
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) { PostActions(thread.post, onReply = onReply) }
-        if (viewer != null && viewer.canEdit(thread.editable.authorId)) Box {
+        // A moderator who isn't the author (or an admin) can't edit or delete the post, but can still moderate it.
+        val canEditPost = viewer != null && viewer.canEdit(thread.editable.authorId)
+        val canModerate = viewer != null && onModerate != null && viewer.can(rellm.Permissions.Permission.MODERATE_POSTS)
+        if (canEditPost || canModerate) Box {
             IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
             DropdownMenu(menu, { menu = false }) {
-                DropdownMenuItem(text = { Text("Edit") }, leadingIcon = { Icon(Icons.Filled.Edit, null) }, onClick = { menu = false; onEdit() })
-                if (onTags != null) DropdownMenuItem(text = { Text("Edit Tags") }, onClick = { menu = false; onTags() })
-                if (onModerate != null && viewer.can(rellm.Permissions.Permission.MODERATE_POSTS)) {
+                if (canEditPost) DropdownMenuItem(text = { Text("Edit") }, leadingIcon = { Icon(Icons.Filled.Edit, null) }, onClick = { menu = false; onEdit() })
+                if (canEditPost && onTags != null) DropdownMenuItem(text = { Text("Edit Tags") }, onClick = { menu = false; onTags() })
+                if (canModerate && onModerate != null) {
                     for ((label, status) in listOf("Unmoderated" to VisibilityModeration.Moderation.UNMODERATED, "Pending" to VisibilityModeration.Moderation.PENDING, "Approved" to VisibilityModeration.Moderation.APPROVED, "Rejected" to VisibilityModeration.Moderation.REJECTED)) {
                         DropdownMenuItem(text = { Text("Moderation: $label") }, onClick = { menu = false; onModerate(status) })
                     }
                 }
-                DropdownMenuItem(text = { Text("Delete") }, leadingIcon = { Icon(Icons.Filled.Delete, null) }, onClick = { menu = false; onDelete() })
+                if (canEditPost) DropdownMenuItem(text = { Text("Delete") }, leadingIcon = { Icon(Icons.Filled.Delete, null) }, onClick = { menu = false; onDelete() })
             }
         }
     }

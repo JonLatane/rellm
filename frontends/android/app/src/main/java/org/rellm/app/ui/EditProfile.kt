@@ -92,6 +92,14 @@ fun EditProfilePage(accountId: String) {
     suspend fun load() {
         try { apply(data.ownProfile()) } catch (e: CancellationException) { throw e } catch (e: Exception) { loadFailed = original == null }
     }
+    // After a contact is verified only the verified contact's fields and the baseline are refreshed -- the rest of the form keeps what is being typed.
+    suspend fun reloadContact(emailToo: Boolean) {
+        try {
+            val fresh = data.ownProfile()
+            original = fresh
+            if (emailToo) email = ContactFields(fresh.email) else phone = ContactFields(fresh.phone)
+        } catch (e: CancellationException) { throw e } catch (_: Exception) { }
+    }
     LaunchedEffect(accountId) { load() }
 
     val base = original
@@ -138,8 +146,8 @@ fun EditProfilePage(accountId: String) {
             ToggleRow("Approve people who follow me", approves) { approves = it }
             ToggleRow("Friends can tag me without asking", tagFreely) { tagFreely = it }
 
-            ContactSection("Email", "mailto:", email, base.email, KeyboardType.Email, data, { email = it }, { notice = it }, { error = it }) { scope.launch { load() } }
-            ContactSection("Phone", "tel:", phone, base.phone, KeyboardType.Phone, data, { phone = it }, { notice = it }, { error = it }) { scope.launch { load() } }
+            ContactSection("Email", "mailto:", email, base.email, KeyboardType.Email, data, { email = it }, { notice = it }, { error = it }) { scope.launch { reloadContact(true) } }
+            ContactSection("Phone", "tel:", phone, base.phone, KeyboardType.Phone, data, { phone = it }, { notice = it }, { error = it }) { scope.launch { reloadContact(false) } }
             notice?.let { Text("✓ $it", fontSize = 13.sp) }
             error?.let { ErrorLine(it) }
 

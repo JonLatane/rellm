@@ -156,9 +156,17 @@ fun EventCalendar.timeGridDay(date: LocalDate, events: List<FeedEvent>): TimeGri
     val touching = events.filter { it.startsAt < dayEnd && maxOf(it.endsAt, it.startsAt.plusSeconds(1)) > dayStart }
         .sortedWith(compareBy<FeedEvent> { it.startsAt }.thenBy { it.id })
     val (allDay, timed) = touching.partition { isAllDay(it) || Duration.between(it.startsAt, it.endsAt) >= Duration.ofHours(24) }
+    // Positions are wall-clock minutes from the day's local midnight (the grid's rows are the clock's hours), not elapsed time: on a day the
+    // clocks change, an hour after the change is still the clock's hour, whatever has really elapsed since midnight.
+    fun wallMinute(instant: Instant): Int {
+        if (instant <= dayStart) return 0
+        if (instant >= dayEnd) return 24 * 60
+        val local = instant.atZone(zone)
+        return if (local.toLocalDate() == date) local.hour * 60 + local.minute else 24 * 60
+    }
     val minutes = timed.map { e ->
-        val s = Duration.between(dayStart, maxOf(e.startsAt, dayStart)).toMinutes().toInt()
-        val en = Duration.between(dayStart, minOf(maxOf(e.endsAt, e.startsAt), dayEnd)).toMinutes().toInt()
+        val s = wallMinute(e.startsAt)
+        val en = wallMinute(maxOf(e.endsAt, e.startsAt))
         Triple(e, s, maxOf(en, s + 30).coerceAtMost(24 * 60))
     }
     // Overlapping events share the width: group into clusters, give each event the first free lane in its cluster.
