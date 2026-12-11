@@ -71,7 +71,7 @@ struct PostCard: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: 10) {
             if !post.content.isEmpty { RichBlocksView(blocks: post.content) }
-            if !post.media.isEmpty { MediaGrid(media: post.media, sensitive: post.sensitive, source: post.source) }
+            if !post.media.isEmpty { MediaGrid(media: post.media, sensitive: post.sensitive, source: post.source, scope: "postCard/\(post.id)") }
             if let card = post.card { LinkCardView(card: card) }
             if depth == 0 { PostEmbedSlot(post: post) }
         }
@@ -264,14 +264,18 @@ struct MediaGrid: View {
     let sensitive: Bool
     /// Where the media is from (what a video's viewer calls its source).
     let source: FeedSource
+    /// Which post (and which page of the app shows it) this grid is in: with a tile's position, it names the player in
+    /// `InlineVideoPlayer`, so a post the lazy list rebuilds is still the one that was playing.
+    let scope: String
     @State private var hidden: Bool
     /// The photo open full screen (the post's photos, swiped through).
     @State private var viewing: MediaItem?
 
-    init(media: [FeedMedia], sensitive: Bool, source: FeedSource) {
+    init(media: [FeedMedia], sensitive: Bool, source: FeedSource, scope: String) {
         self.media = media
         self.sensitive = sensitive
         self.source = source
+        self.scope = scope
         _hidden = State(initialValue: sensitive)
     }
 
@@ -279,8 +283,8 @@ struct MediaGrid: View {
         let columns = media.count == 1 ? 1 : 2
         ZStack {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 6) {
-                ForEach(Array(media.enumerated()), id: \.offset) { _, item in
-                    MediaTile(item: item, single: media.count == 1, source: source) { opened in
+                ForEach(Array(media.enumerated()), id: \.offset) { index, item in
+                    MediaTile(item: item, single: media.count == 1, source: source, hostKey: "\(scope)#\(index)") { opened in
                         viewing = MediaItem(attachment: opened, source: source)
                     }
                 }
@@ -305,6 +309,8 @@ private struct MediaTile: View {
     let item: FeedMedia
     let single: Bool
     let source: FeedSource
+    /// The inline player's identity (see `MediaGrid.scope`).
+    let hostKey: String
     /// Opens a photo in the post's gallery.
     let openImage: (FeedMedia) -> Void
     @EnvironmentObject private var playback: PlaybackCenter
@@ -322,7 +328,7 @@ private struct MediaTile: View {
                 .accessibilityLabel(item.alt.isEmpty ? "Image" : item.alt)
         case .video:
             // Plays right in the post, moves to Picture in Picture as the post scrolls away, and expands to the viewer.
-            InlineVideoPlayer(item: MediaItem(attachment: item, source: source), aspectRatio: item.aspectRatio, alt: item.alt)
+            InlineVideoPlayer(item: MediaItem(attachment: item, source: source), hostKey: hostKey, aspectRatio: item.aspectRatio, alt: item.alt)
         case .audio:
             // The app's own audio player (its mini player, background playback), not the browser.
             Button {

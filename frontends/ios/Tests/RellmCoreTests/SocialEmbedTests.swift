@@ -116,4 +116,18 @@ final class VideoAttachmentTests: XCTestCase {
         XCTAssertEqual(item.id, MediaItem(attachment: media, source: mastodon).id, "the same video keeps its place wherever it shows")
         XCTAssertFalse(MediaItem(attachment: media, source: FeedSource(kind: .rellm, host: "a.example")).isExternal)
     }
+
+    func testARellmFileKeepsTheLibrarysIdentity() throws {
+        let rellm = FeedSource(kind: .rellm, host: "a.example")
+        let own = FeedMedia(kind: .video, url: try XCTUnwrap(URL(string: "https://a.example/media/abc123")), previewURL: nil, alt: "")
+        let item = MediaItem(attachment: own, source: rellm)
+        XCTAssertEqual(item.id, "a.example/abc123", "the Media page's id, so a saved position is shared")
+        XCTAssertEqual(item.mediaId, "abc123")
+        // Another host's /media/ address, or a sized one, is not that file.
+        let foreign = FeedMedia(kind: .video, url: try XCTUnwrap(URL(string: "https://elsewhere.example/media/abc123")), previewURL: nil, alt: "")
+        XCTAssertEqual(MediaItem(attachment: foreign, source: rellm).id, "attachment/https://elsewhere.example/media/abc123")
+        let nested = FeedMedia(kind: .video, url: try XCTUnwrap(URL(string: "https://a.example/media/abc123/extra")), previewURL: nil, alt: "")
+        XCTAssertTrue(MediaItem(attachment: nested, source: rellm).id.hasPrefix("attachment/"))
+        XCTAssertTrue(MediaItem(attachment: own, source: FeedSource(kind: .mastodon, host: "a.example")).id.hasPrefix("attachment/"))
+    }
 }

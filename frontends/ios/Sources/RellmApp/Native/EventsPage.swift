@@ -217,7 +217,7 @@ struct EventCard: View {
                 SourceBadge(source: event.source)
             }
             if !event.content.isEmpty { RichBlocksView(blocks: event.content) }
-            if !event.media.isEmpty { MediaGrid(media: event.media, sensitive: false, source: event.source) }
+            if !event.media.isEmpty { MediaGrid(media: event.media, sensitive: false, source: event.source, scope: "eventCard/\(event.id)") }
             HStack {
                 AuthorRow(author: event.author)
                 if event.goingCount + event.interestedCount > 0 {
