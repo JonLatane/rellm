@@ -49,7 +49,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
-import org.rellm.app.media.NowPlaying
 import org.rellm.core.content.ProfileRef
 
 import org.rellm.core.content.socialEmbed
@@ -204,7 +203,6 @@ fun MediaGrid(post: FeedPost) {
     val model = LocalModel.current
     val images = post.media.filter { it.kind == FeedMediaKind.IMAGE }
     var gallery by remember { mutableStateOf<Int?>(null) }
-    var fullScreen by remember { mutableStateOf<Pair<MediaItem, Long>?>(null) }
     val sensitive = post.sensitive
     var revealed by remember(post.id) { mutableStateOf(!sensitive) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -220,13 +218,14 @@ fun MediaGrid(post: FeedPost) {
             FeedMediaKind.VIDEO -> {
                 val item = MediaItem.ofAttachment(media, post.source)
                 if (revealed) {
-                    if (item.isLoopingClip) GifLoop(item, aspect = (media.aspectRatio ?: 16.0 / 9.0).toFloat().coerceIn(0.5f, 2.4f))
-                    else InlineVideo(item, aspect = (media.aspectRatio ?: 16.0 / 9.0).toFloat().coerceIn(0.5f, 2.4f)) { m, at -> fullScreen = m to at }
+                    val aspect = (media.aspectRatio ?: 16.0 / 9.0).toFloat().coerceIn(0.5f, 2.4f)
+                    if (item.isLoopingClip) GifvPlayer(item, aspect = aspect, concealed = !revealed)
+                    else InlineVideo(item, "${LocalMediaScope.current}/${post.id}/${post.media.indexOf(media)}", aspect = aspect)
                 }
             }
             FeedMediaKind.AUDIO -> {
                 val item = MediaItem.ofAttachment(media, post.source)
-                AudioRow(item.title.takeIf { media.alt.isNotEmpty() } ?: "Audio", post.author.name, item.fileUrl?.let(model::authorize), item.id)
+                AudioRow(item.copy(authorName = post.author.name), post.media.filter { it.kind == FeedMediaKind.AUDIO }.map { MediaItem.ofAttachment(it, post.source).copy(authorName = post.author.name) })
             }
             FeedMediaKind.OTHER -> {
                 val nav = LocalNav.current
@@ -236,7 +235,6 @@ fun MediaGrid(post: FeedPost) {
         }
     }
     gallery?.let { i -> ImageGallery(images.map { it.url }, images.map { it.alt }, i) { gallery = null } }
-    fullScreen?.let { (item, at) -> FullScreenVideo(item, at) { fullScreen = null } }
 }
 
 private fun Modifier.matchParentSizeCompat(): Modifier = this.then(Modifier.fillMaxSize())
@@ -272,20 +270,20 @@ private fun ImageTiles(images: List<org.rellm.core.feed.FeedMedia>, blurred: Boo
 private fun Modifier.androidxBlur(): Modifier = this.then(Modifier.blur(24.dp))
 
 @Composable
-fun AudioRow(title: String, subtitle: String?, url: String?, id: String, artwork: String? = null) {
+fun AudioRow(item: MediaItem, queue: List<MediaItem> = listOf(item)) {
     val model = LocalModel.current
     val theme = LocalAppTheme.current
-    val playing = model.playback.nowPlaying?.id == id && model.playback.isPlaying
+    val playing = model.playback.isCurrent(item.id) && model.playback.isPlaying
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(theme.surfaceVariant).clickable(enabled = url != null) {
-            if (playing) model.playback.toggle() else model.playback.play(NowPlaying(id, title, subtitle, artwork, url!!))
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(theme.surfaceVariant).clickable(enabled = item.fileUrl != null) {
+            if (model.playback.isCurrent(item.id)) model.playback.toggle() else model.playback.play(queue, queue.indexOfFirst { it.id == item.id }.coerceAtLeast(0))
         }.padding(10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playing) "Pause" else "Play", tint = theme.tint)
         Column(Modifier.weight(1f)) {
-            Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
-            subtitle?.let { Text(it, fontSize = 12.sp, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+            item.byline?.let { Text(it, fontSize = 12.sp, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
         Icon(Icons.Filled.Audiotrack, null, tint = theme.muted)
     }

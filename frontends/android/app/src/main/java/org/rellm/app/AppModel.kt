@@ -39,7 +39,7 @@ class AppModel(context: Context) {
     val appName: String = BuildConfig.APP_NAME
     val prefs = Prefs(appContext)
     val stars = Stars(appContext)
-    val playback = org.rellm.app.media.PlaybackCenter(appContext, prefs).also { p -> org.rellm.app.media.VideoPlayback.setAudioStopper { p.pause() } }
+    val playback = org.rellm.app.media.PlaybackCenter(appContext, prefs)
 
     private val transport = OkHttpTransport()
     val rpc = RellmRpc(transport)
@@ -47,6 +47,8 @@ class AppModel(context: Context) {
     val accounts = AccountService(KeystoreSecretStore(appContext), rpc, deviceName = null)
     val loader = FeedLoader(accounts, rpc, endpoint.host)
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    /** The one open video: in a post, the viewer, the mini player or the system's Picture in Picture window. */
+    val video = org.rellm.app.media.VideoCenter(appContext, prefs, scope)
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val cacheDir = File(appContext.filesDir, "branding").also { it.mkdirs() }
@@ -90,6 +92,14 @@ class AppModel(context: Context) {
     private var mediaTokens by mutableStateOf(MediaAuthorizer())
 
     fun authorize(url: String): String = mediaTokens.authorize(url)
+
+    init {
+        // One thing plays at a time; both players ask for the tokens as they open (and again when a token has run out).
+        video.willStart = { playback.close() }
+        playback.willStart = { video.close() }
+        video.authorizer = ::authorize
+        playback.authorizer = ::authorize
+    }
 
     private fun refreshMediaTokens() {
         scope.launch {

@@ -38,7 +38,14 @@ class Prefs(context: Context) {
         prefs.edit().putStringSet("disabledEmbeds", disabledEmbeds.map { it.name }.toSet()).apply()
     }
 
-    /** Positions where videos were left, per media id. */
-    fun videoPosition(id: String): Long = prefs.getLong("video.$id", 0L)
-    fun setVideoPosition(id: String, millis: Long) { prefs.edit().apply { if (millis < 3000) remove("video.$id") else putLong("video.$id", millis) }.apply() }
+    /** Where each video was left (nothing leaves the device): `VideoPositions` in the core, saved as one string. */
+    private val positions = org.rellm.core.feed.VideoPositions.decode(prefs.getString("videoPositions", null))
+
+    /** Where `id` was left, in milliseconds (0: from the start -- never watched, left in its first seconds, or watched to the end). */
+    fun videoPosition(id: String): Long = positions.position(id) ?: 0L
+
+    fun setVideoPosition(id: String, millis: Long, durationMs: Long? = null) {
+        positions.set(id, millis, durationMs, System.currentTimeMillis())
+        prefs.edit().putString("videoPositions", positions.encode()).apply()
+    }
 }

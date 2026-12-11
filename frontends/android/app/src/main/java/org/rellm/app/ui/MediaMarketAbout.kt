@@ -56,7 +56,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.rellm.app.AppModel
-import org.rellm.app.media.NowPlaying
 import org.rellm.core.content.MarkdownParser
 import org.rellm.core.feed.FeedFailure
 import org.rellm.core.feed.FeedSource
@@ -143,7 +142,6 @@ private fun MediaGridView(media: MediaModel, editable: Boolean, title: String?) 
     val scope = rememberCoroutineScope()
     val state = rememberLazyGridState()
     var viewing by remember { mutableStateOf<RellmMedia?>(null) }
-    var video by remember { mutableStateOf<RellmMedia?>(null) }
     var editing by remember { mutableStateOf<RellmMedia?>(null) }
     var deleting by remember { mutableStateOf<RellmMedia?>(null) }
     LaunchedEffect(state, media.items.size) {
@@ -159,8 +157,8 @@ private fun MediaGridView(media: MediaModel, editable: Boolean, title: String?) 
                 Column(Modifier.clip(RoundedCornerShape(12.dp)).background(theme.surfaceVariant).clickable {
                     when (item.kind) {
                         MediaKind.IMAGE -> viewing = item
-                        MediaKind.VIDEO -> video = item
-                        MediaKind.AUDIO -> item.fileUrl?.let { model.playback.play(NowPlaying(item.id, item.title, item.byline, item.thumbnailUrl, it)) }
+                        MediaKind.VIDEO -> model.video.open(item)
+                        MediaKind.AUDIO -> if (model.playback.isCurrent(item.id)) model.playback.toggle() else media.items.let { all -> model.playback.play(all, all.indexOfFirst { it.id == item.id }.coerceAtLeast(0)) }
                         MediaKind.OTHER -> item.fileUrl?.let { nav.externalLink = it }
                     }
                 }) {
@@ -187,7 +185,6 @@ private fun MediaGridView(media: MediaModel, editable: Boolean, title: String?) 
         val images = media.items.filter { it.kind == MediaKind.IMAGE }
         ImageGallery(images.map { model.authorize(it.viewUrl ?: it.fileUrl ?: "") }, images.map { it.title }, images.indexOfFirst { it.id == current.id }.coerceAtLeast(0)) { viewing = null }
     }
-    video?.let { FullScreenVideo(it, 0) { video = null } }
     editing?.let { item ->
         var name by remember(item) { mutableStateOf(item.name ?: "") }
         var description by remember(item) { mutableStateOf(item.description ?: "") }

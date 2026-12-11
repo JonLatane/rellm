@@ -61,3 +61,33 @@ class FulfillmentTests {
         assertEquals(Instant.ofEpochSecond(1), thread.createdAt)
     }
 }
+
+class VideoPositionsTests {
+    @Test fun aVideoResumesPastItsFirstSecondsAndStartsOverNearTheEnd() {
+        val p = VideoPositions()
+        p.set("a", 3_000, 100_000, 1)
+        assertNull(p.position("a"))
+        p.set("a", 60_000, 100_000, 2)
+        assertEquals(60_000L, p.position("a"))
+        p.set("a", 95_000, 100_000, 3)
+        assertNull(p.position("a"))
+        assertEquals(0, p.size)
+    }
+
+    @Test fun theOldestEntriesGoPastTheLimitAndTheListSurvivesEncoding() {
+        val p = VideoPositions(limit = 3)
+        for (i in 1..5) p.set("v$i", 20_000L * i, null, i.toLong())
+        assertEquals(3, p.size)
+        assertNull(p.position("v1"))
+        assertEquals(100_000L, p.position("v5"))
+        val again = VideoPositions.decode(p.encode(), 3)
+        assertEquals(60_000L, again.position("v3"))
+        assertEquals(3, again.size)
+    }
+
+    @Test fun anAttachmentIdWithSlashesAndColonsRoundTrips() {
+        val p = VideoPositions()
+        p.set("attachment/https://cdn.example/a.mp4?x=1", 30_000, null, 9)
+        assertEquals(30_000L, VideoPositions.decode(p.encode()).position("attachment/https://cdn.example/a.mp4?x=1"))
+    }
+}

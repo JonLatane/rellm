@@ -124,6 +124,8 @@ fun AppRoot(model: AppModel) {
     val dark = isDark()
     val theme = remember(branding, dark) { AppTheme(branding, dark) }
     RellmTheme(theme) {
+        // In the system's Picture in Picture window the whole app is the video.
+        if (LocalInPictureInPicture.current && model.video.isOpen) { PictureInPictureSurface(); return@RellmTheme }
         Crossfade(model.phase, animationSpec = tween(400), label = "phase") { phase ->
             when (phase) {
                 AppModel.Phase.SPLASH -> Splash(model, branding)
@@ -180,14 +182,20 @@ fun Shell(model: AppModel, branding: ServerBranding) {
             containerColor = theme.background,
             contentWindowInsets = WindowInsets(0),
             topBar = { AppTopBar(model, branding, tabs) },
-            bottomBar = { if (!wide) AppBottomBar(branding, tabs, model) },
+            bottomBar = { Column { AudioMiniPlayer(); if (!wide) AppBottomBar(branding, tabs, model) } },
         ) { padding ->
             Row(Modifier.fillMaxSize().padding(padding)) {
                 if (wide) AppRail(branding, tabs, model)
-                Box(Modifier.weight(1f).fillMaxSize()) { Content(tabs) }
+                Box(Modifier.weight(1f).fillMaxSize()) {
+                    Content(tabs)
+                    // A video whose post has scrolled away carries on in a small window over the page.
+                    VideoMiniPlayer(Modifier.align(Alignment.BottomEnd))
+                }
             }
         }
         Panels(model)
+        AudioPlayerSheet()
+        VideoViewer()
     }
 }
 
@@ -205,7 +213,10 @@ private fun Content(tabs: List<AppTab>) {
         },
         label = "page",
     ) { (route, tabIndex) ->
-        if (route != null) RouteContent(route) else TabContent(tabs[tabIndex.coerceIn(0, tabs.lastIndex)])
+        val tab = tabs[tabIndex.coerceIn(0, tabs.lastIndex)]
+        androidx.compose.runtime.CompositionLocalProvider(LocalMediaScope provides (route?.let { "route:$it" } ?: "tab:${tab.id}")) {
+            if (route != null) RouteContent(route) else TabContent(tab)
+        }
     }
 }
 
