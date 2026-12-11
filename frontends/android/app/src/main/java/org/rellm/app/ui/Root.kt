@@ -46,8 +46,7 @@ import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Article
 import androidx.compose.material.icons.filled.VideoLibrary
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -215,6 +214,7 @@ private fun AppTopBar(model: AppModel, branding: ServerBranding, tabs: List<AppT
     val theme = LocalAppTheme.current
     val nav = LocalNav.current
     val badges by model.badges.collectAsState()
+    val inboxLoaded by model.inboxLoadedFlow.collectAsState()
     val book by model.accounts.bookFlow.collectAsState()
     val route = nav.current.lastOrNull()
     val tab = tabs.getOrNull(nav.selectedTab)
@@ -238,8 +238,8 @@ private fun AppTopBar(model: AppModel, branding: ServerBranding, tabs: List<AppT
         },
         actions = {
             val signedIn = book.rellm.any { it.enabled && !it.needsPassword } || book.enabledMastodon.isNotEmpty() || book.enabledBluesky.isNotEmpty()
-            CountedIcon(Icons.Filled.Email, "Messages", badges.messages, badges.tags) { nav.open(Panel.MESSAGES) }
-            CountedIcon(Icons.Filled.Star, "Starred", badges.starsHere, badges.starsServer) { nav.open(Panel.STARRED) }
+            CountedIcon(Icons.Filled.Email, "Messages", badges.messages, badges.tags, { nav.open(Panel.MESSAGES) }, bottomStart = badges.notes, topStart = badges.adminNotes, busy = book.rellm.any { it.enabled && !it.needsPassword } && !inboxLoaded)
+            CountedIcon(Icons.Filled.Star, "Starred", badges.starsHere, badges.starsServer, { nav.open(Panel.STARRED) })
             IconButton(onClick = { nav.open(Panel.CREATE) }) { Icon(Icons.Filled.Add, "Create") }
             if (signedIn) {
                 IconButton(onClick = { nav.open(Panel.ACCOUNTS) }) { AccountsMenuIcon(book, model) }
@@ -250,13 +250,33 @@ private fun AppTopBar(model: AppModel, branding: ServerBranding, tabs: List<AppT
     )
 }
 
+/**
+ * A top-bar button with up to four counts in its corners (the web app's `UI.CornerBadges`): top-right and bottom-right (messages / starred here and
+ * tags / starred on a server), bottom-left and top-left (notes on the reader's own subscriptions / on any subscription, for admins) -- and, in place of
+ * the top-right one, a spinner while the first answer is still on its way.
+ */
 @Composable
-private fun CountedIcon(icon: ImageVector, description: String, primary: Int, secondary: Int, onClick: () -> Unit) {
+private fun CountedIcon(
+    icon: ImageVector, description: String, topEnd: Int, bottomEnd: Int, onClick: () -> Unit,
+    bottomStart: Int = 0, topStart: Int = 0, busy: Boolean = false,
+) {
+    val theme = LocalAppTheme.current
     IconButton(onClick = onClick) {
-        BadgedBox(badge = {
-            if (primary > 0) Badge { Text(if (primary > 99) "99+" else "$primary") }
-            else if (secondary > 0) Badge(containerColor = MaterialTheme.colorScheme.tertiary) { Text(if (secondary > 99) "99+" else "$secondary") }
-        }) { Icon(icon, description) }
+        Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+            Icon(icon, description)
+            @Composable
+            fun corner(count: Int, alignment: Alignment, color: Color) {
+                if (count > 0) Text(
+                    if (count > 99) "99+" else "$count", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                    modifier = Modifier.align(alignment).clip(CircleShape).background(color).padding(horizontal = 4.dp, vertical = 1.dp),
+                )
+            }
+            if (busy && topEnd == 0) CircularProgressIndicator(Modifier.align(Alignment.TopEnd).size(10.dp), strokeWidth = 1.5.dp, color = theme.onPrimary)
+            corner(topEnd, Alignment.TopEnd, Color(0xFFD32F2F))
+            corner(bottomEnd, Alignment.BottomEnd, Color(0xFFE08A1E))
+            corner(bottomStart, Alignment.BottomStart, Color(0xFF2F7DE1))
+            corner(topStart, Alignment.TopStart, Color(0xFF7B4FD6))
+        }
     }
 }
 

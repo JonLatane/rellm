@@ -416,6 +416,10 @@ class RellmDataSource(
         return call("UpdateUser", user.build()) { Users.User.parseFrom(it) }
     }
 
+    /** Whether friends (mutual follows) may tag the signed-in user without asking: `UNMODERATED` is yes, `PENDING` asks first. */
+    suspend fun setFriendTagModeration(moderation: VisibilityModeration.Moderation): Users.User =
+        call("UpdateUser", currentUser().toBuilder().setFriendTagModeration(moderation).build()) { Users.User.parseFrom(it) }
+
     // Messages and tags
 
     data class MessageItem(
@@ -423,21 +427,42 @@ class RellmDataSource(
         val body: List<org.rellm.core.content.RichBlock>, val rawBody: String, val createdAt: Instant, val read: Boolean,
     )
 
-    data class MessageThread(val id: String, val messages: List<MessageItem>) {
+    data class MessageThread(val id: String, val members: List<FeedAuthor>, val messages: List<MessageItem>) {
         val last: MessageItem get() = messages.last()
         val unreadCount: Int get() = messages.count { !it.read }
-        fun others(viewerId: String?): List<FeedAuthor> = last.members.filter { it.id != viewerId }
+        val subject: String? get() = messages.asReversed().firstNotNullOfOrNull { it.subject?.takeIf { s -> s.isNotEmpty() } }
+
+        /** The other people (everyone but the viewer); a conversation with oneself lists oneself. */
+        fun others(viewerId: String?): List<FeedAuthor> = members.filter { it.id != viewerId }.ifEmpty { members }
 
         companion object {
             /** Messages grouped by conversation, the most recently active first. */
             fun group(messages: List<MessageItem>): List<MessageThread> =
-                messages.groupBy { it.groupId }.map { (id, list) -> MessageThread(id, list.sortedBy { it.createdAt }) }.sortedByDescending { it.last.createdAt }
+                messages.groupBy { it.groupId }.map { (id, list) ->
+                    val sorted = list.sortedBy { it.createdAt }
+                    MessageThread(id, list.firstOrNull { it.members.isNotEmpty() }?.members ?: sorted.mapNotNull { it.sender }, sorted)
+                }.sortedByDescending { it.last.createdAt }
         }
     }
 
     data class TagItem(val postId: String, val taggedUser: FeedAuthor, val taggedBy: FeedAuthor?, val moderation: VisibilityModeration.Moderation, val post: FeedPost?, val createdAt: Instant)
 
-    data class InboxSnapshot(val threads: List<MessageThread>, val tags: List<TagItem>, val friendTagModeration: VisibilityModeration.Moderation, val viewerId: String)
+    data class InboxSnapshot(
+        val threads: List<MessageThread>, val tags: List<TagItem>, val friendTagModeration: VisibilityModeration.Moderation, val viewerId: String,
+        /** The reader's own subscriptions, each with its chat with the host admins (newest first). */
+        val subscriptions: List<FulfillmentThread> = emptyList(),
+        /** Admins only: every subscription on the server, seen from the host admin's side. */
+        val fulfillment: List<FulfillmentThread> = emptyList(),
+        /** Whether the account is an admin of its server (null: not known -- not asked this time, or the lookup failed; keep what was learned). */
+        val isAdmin: Boolean? = null,
+    ) {
+        val unreadMessages: Int get() = threads.sumOf { it.unreadCount }
+        val pendingTags: Int get() = tags.count { it.moderation == VisibilityModeration.Moderation.PENDING }
+        /** Notes on the reader's own subscriptions they haven't read (the buyer's marker). */
+        val unreadSubscriptionNotes: Int get() = subscriptions.sumOf { it.unreadCount(viewerId, asAdmin = false) }
+        /** Notes on any subscription the reader, as an admin, hasn't read (their own marker). */
+        val unreadFulfillmentNotes: Int get() = fulfillment.sumOf { it.unreadCount(viewerId, asAdmin = true) }
+    }
 
     fun message(m: Messages.Message): MessageItem = MessageItem(
         m.id, if (m.hasSender()) adapter.author(m.sender) else null, if (m.hasMessagingGroup()) m.messagingGroup.id else m.id,
@@ -447,9 +472,39 @@ class RellmDataSource(
 
     fun tagItem(t: Posts.Tag) = TagItem(t.postId, adapter.author(t.taggedUser), if (t.hasTaggedBy()) adapter.author(t.taggedBy) else null, t.moderation, if (t.hasPost()) adapter.post(t.post) else null, t.createdAt.toInstant())
 
-    suspend fun inbox(): InboxSnapshot {
+    /** Messages, tags and subscription chats in one read (the `GetInbox` snapshot); the app asks again on a timer instead of holding the stream open. */
+    suspend fun inbox(checkAdmin: Boolean = true): InboxSnapshot {
         val response = call("GetInbox", rellm.InboxOuterClass.GetInboxRequest.getDefaultInstance()) { rellm.InboxOuterClass.Inbox.parseFrom(it) }
-        return InboxSnapshot(MessageThread.group(response.messagesList.map(::message)), response.tagsList.map(::tagItem), response.friendTagModeration, activeAccount()?.userId ?: "")
+        // Orders in the answer mean an admin asked; with none, the account's permissions say (an admin of a quiet server still has a Fulfillment tab to open) --
+        // looked up only when asked to, and null when that fails, never "not an admin".
+        val isAdmin: Boolean? = when {
+            response.fulfillmentSubscriptionsCount > 0 -> true
+            checkAdmin -> try { viewer().isAdmin } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+            else -> null
+        }
+        return InboxSnapshot(
+            MessageThread.group(response.messagesList.map(::message)), response.tagsList.map(::tagItem), response.friendTagModeration, activeAccount()?.userId ?: "",
+            response.subscriptionsList.map(adapter::fulfillmentThread), response.fulfillmentSubscriptionsList.map(adapter::fulfillmentThread), isAdmin,
+        )
+    }
+
+    /**
+     * Adds a note (attributed to the account acting, `userId`) with `status`, through `UpdateMarketSubscription`'s append-only contract: the notes
+     * last fetched go back verbatim plus the new one. Returns the thread as saved.
+     */
+    suspend fun appendFulfillmentNote(thread: FulfillmentThread, userId: String, text: String, status: rellm.Market.FulfillmentStatus): FulfillmentThread {
+        val note = rellm.Market.FulfillmentNote.newBuilder().setUserId(userId).setNote(text).setFulfillmentStatus(status).build()
+        val updated = thread.subscription.withChat(thread.subscription.chat().notes + note, status)
+        val response = call("UpdateMarketSubscription", updated) { rellm.Market.MarketSubscription.parseFrom(it) }
+        val saved = adapter.fulfillmentThread(response)
+        // An admin listing's own marker isn't part of the answer to a save: keep what was held.
+        return if (!response.hasAdminNotesLastRead()) saved.copy(adminNotesLastRead = thread.adminNotesLastRead) else saved
+    }
+
+    /** Stamps the chat read -- the buyer's marker, or (an admin on the Fulfillment tab) the acting admin's own. */
+    suspend fun markFulfillmentNotesRead(thread: FulfillmentThread, asAdmin: Boolean): FulfillmentThread {
+        val request = rellm.Market.MarkFulfillmentNotesReadRequest.newBuilder().setMarketSubscriptionId(thread.id).setAsHostAdmin(asAdmin).build()
+        return adapter.fulfillmentThread(call("MarkFulfillmentNotesRead", request) { rellm.Market.MarketSubscription.parseFrom(it) })
     }
 
     data class MessageHistory(val messages: List<MessageItem>, val older: HistoryCursor?)

@@ -109,6 +109,8 @@ fun Panels(model: AppModel) {
     val inbox = rememberInbox()
     val book by model.accounts.bookFlow.collectAsState()
     // The inbox is read in the background so the nav bar's badges stay current.
+    val appActive = rememberAppActive()
+    LaunchedEffect(appActive) { inbox.isActive = appActive }
     LaunchedEffect(book.rellm.map { it.id to (it.enabled && !it.needsPassword) }) { inbox.run() }
     val panel = nav.panel ?: return
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = panel != Panel.CREATE)

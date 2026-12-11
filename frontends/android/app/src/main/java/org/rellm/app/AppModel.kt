@@ -77,6 +77,8 @@ class AppModel(context: Context) {
     /** The four counts on the top bar: unread messages, tags to answer, unread notes on the reader's subscriptions, and (admins) on any. */
     data class Badges(val messages: Int = 0, val tags: Int = 0, val notes: Int = 0, val adminNotes: Int = 0, val starsHere: Int = 0, val starsServer: Int = 0)
     val badges = MutableStateFlow(Badges())
+    /** Whether the inbox has been read at least once (until then the Messages button shows a spinner). */
+    val inboxLoadedFlow = MutableStateFlow(false)
 
     private var started = false
     private var refreshing = false
