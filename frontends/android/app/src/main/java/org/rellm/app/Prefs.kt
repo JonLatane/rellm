@@ -1,0 +1,57 @@
+package org.rellm.app
+
+import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import org.rellm.core.FeedMode
+import org.rellm.core.content.EmbedNetwork
+
+/** The reader's own settings on this device (the Accounts panel's Settings and Debug tabs, and the Events layout memory). */
+class Prefs(context: Context) {
+    private val prefs = context.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+    /** The Events tab and Home's strip open as the calendar unless the reader last switched *out* of it. */
+    var prefersCalendar by mutableStateOf(prefs.getBoolean("prefersCalendar", true))
+        private set
+
+    /** The reader's own default for the Posts feed, over the server's (null: follow the server). */
+    var defaultFeed by mutableStateOf(prefs.getString("defaultFeed", null)?.let { name -> FeedMode.entries.firstOrNull { it.name == name } })
+        private set
+
+    var disabledEmbeds by mutableStateOf(prefs.getStringSet("disabledEmbeds", emptySet())!!.mapNotNull { n -> EmbedNetwork.entries.firstOrNull { it.name == n } }.toSet())
+        private set
+
+    // Debug switches last for the session only, as on the web.
+    var showFeaturedPosts by mutableStateOf(false)
+    var showSensitiveMedia by mutableStateOf(false)
+
+    /** Whether Home's pinned posts are folded away. */
+    var homePinnedCollapsed by mutableStateOf(prefs.getBoolean("homePinnedCollapsed", false))
+        private set
+
+    fun chooseHomePinnedCollapsed(value: Boolean) { homePinnedCollapsed = value; prefs.edit().putBoolean("homePinnedCollapsed", value).apply() }
+
+    fun choosePrefersCalendar(value: Boolean) { prefersCalendar = value; prefs.edit().putBoolean("prefersCalendar", value).apply() }
+
+    fun chooseDefaultFeed(mode: FeedMode?) {
+        defaultFeed = mode
+        prefs.edit().apply { if (mode == null) remove("defaultFeed") else putString("defaultFeed", mode.name) }.apply()
+    }
+
+    fun setEmbedEnabled(network: EmbedNetwork, enabled: Boolean) {
+        disabledEmbeds = if (enabled) disabledEmbeds - network else disabledEmbeds + network
+        prefs.edit().putStringSet("disabledEmbeds", disabledEmbeds.map { it.name }.toSet()).apply()
+    }
+
+    /** Where each video was left (nothing leaves the device): `VideoPositions` in the core, saved as one string. */
+    private val positions = org.rellm.core.feed.VideoPositions.decode(prefs.getString("videoPositions", null))
+
+    /** Where `id` was left, in milliseconds (0: from the start -- never watched, left in its first seconds, or watched to the end). */
+    fun videoPosition(id: String): Long = positions.position(id) ?: 0L
+
+    fun setVideoPosition(id: String, millis: Long, durationMs: Long? = null) {
+        positions.set(id, millis, durationMs, System.currentTimeMillis())
+        prefs.edit().putString("videoPositions", positions.encode()).apply()
+    }
+}

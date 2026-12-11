@@ -1,0 +1,413 @@
+package org.rellm.core.accounts
+
+import com.google.protobuf.Timestamp
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import org.rellm.core.RellmRpc
+import org.rellm.core.RpcException
+import org.rellm.core.ServerEndpoint
+import org.rellm.core.federation.BlueskyApi
+import org.rellm.core.federation.BlueskyException
+import org.rellm.core.federation.MastodonAdapter
+import org.rellm.core.federation.MastodonApi
+import org.rellm.core.federation.MastodonException
+import org.rellm.core.federation.Pkce
+import org.rellm.core.federation.get
+import org.rellm.core.federation.text
+import rellm.Authentication
+import rellm.Users
+
+enum class AccountError { UNKNOWN_ACCOUNT, VERIFICATION_REQUIRED, NOT_SIGNED_IN, SESSION_ENDED, NO_PENDING_SIGN_IN }
+
+class AccountException(val error: AccountError) : Exception(error.name)
+
+/** An OAuth sign-in in progress: what [AccountService.finishMastodon] needs once the browser comes back. */
+@kotlinx.serialization.Serializable
+data class MastodonAuthRequest(
+    val instance: String, val clientId: String, val clientSecret: String?, val verifier: String, val state: String,
+    val redirectUri: String, val authorizeUrl: String,
+)
+
+/**
+ * Owns the account book and every token in it. Rellm: a refresh token (stored) mints short-lived access tokens, refreshed a minute
+ * before they expire, once per account at a time; a renewed refresh token the server returns is stored; only `AccessToken` failing
+ * `not_authorized` marks the account as needing a password -- network errors never sign you out. Mastodon: OAuth + PKCE. Bluesky:
+ * handle + App Password, `refreshSession` rotates the refresh token.
+ */
+class AccountService(
+    private val store: SecretStore,
+    val rpc: RellmRpc = RellmRpc(),
+    val mastodonApi: MastodonApi = MastodonApi(),
+    val blueskyApi: BlueskyApi = BlueskyApi(),
+    private val deviceName: String? = null,
+    private val now: () -> Long = System::currentTimeMillis,
+    /** Where a Mastodon sign-in waits while the browser is away, so it survives the app's process being ended meanwhile (kept encrypted by the app). */
+    private val pendingStore: SecretStore? = null,
+) {
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val _book = MutableStateFlow(AccountBook())
+
+    /** The account book, live. */
+    val bookFlow: StateFlow<AccountBook> = _book.asStateFlow()
+    val book: AccountBook get() = _book.value
+
+    /** Secure storage couldn't be read or written: sign-ins won't last, and the app says so. */
+    @Volatile var storageProblem = false
+        private set
+    private var writesBlocked = false
+    private val refreshes = HashMap<String, CompletableDeferred<String>>()
+    private val lock = Mutex()
+
+    // Persistence
+
+    fun load() {
+        try {
+            val text = store.read() ?: return
+            _book.value = json.decodeFromString(AccountBook.serializer(), text)
+        } catch (e: Exception) {
+            // Secure storage is unavailable, or the saved book is damaged. Keep going with an empty book, but never write over what
+            // is stored (it may be readable again later), and let the app say sign-ins won't last.
+            storageProblem = true
+            writesBlocked = true
+        }
+    }
+
+    private fun save() {
+        if (writesBlocked) return
+        try {
+            store.write(json.encodeToString(AccountBook.serializer(), _book.value))
+            storageProblem = false
+        } catch (e: Exception) {
+            // The in-memory book is still right and the next change retries.
+            storageProblem = true
+        }
+    }
+
+    fun update(change: (AccountBook) -> AccountBook) {
+        synchronized(this) {
+            _book.value = change(_book.value)
+            save()
+        }
+    }
+
+    // Rellm accounts
+
+    suspend fun signIn(host: String, username: String, password: String): RellmAccount {
+        val credentials = Authentication.UsernamePasswordLoginRequest.newBuilder().setUsername(username).setPassword(password)
+        deviceName?.let { credentials.deviceName = it }
+        val request = Authentication.LoginRequest.newBuilder().setUsernamePassword(credentials).build()
+        val response = rpc.call("Login", request, endpoint(host)) { Authentication.RefreshTokenResponse.parseFrom(it) }
+        return adopt(response, host)
+    }
+
+    suspend fun createAccount(host: String, username: String, password: String): RellmAccount {
+        val request = Authentication.CreateAccountRequest.newBuilder().setUsername(username).setPassword(password)
+        deviceName?.let { request.deviceName = it }
+        val response = rpc.call("CreateAccount", request.build(), endpoint(host)) { Authentication.RefreshTokenResponse.parseFrom(it) }
+        return adopt(response, host)
+    }
+
+    private fun adopt(response: Authentication.RefreshTokenResponse, host: String): RellmAccount {
+        if (response.hasVerificationChallenge() || response.refreshToken.token.isEmpty()) throw AccountException(AccountError.VERIFICATION_REQUIRED)
+        val user = response.user
+        var account = RellmAccount(
+            host = host, userId = user.id, username = user.username, displayName = user.realName.ifEmpty { null },
+            avatarMediaId = if (user.hasAvatar()) user.avatar.id.ifEmpty { null } else null, refreshToken = response.refreshToken.token,
+        )
+        if (response.hasAccessToken()) {
+            account = account.copy(accessToken = response.accessToken.token, accessTokenExpiresAt = response.accessToken.expiryMillis())
+        }
+        update { book ->
+            val existing = book.rellm.firstOrNull { it.id == account.id }
+            if (existing != null) {
+                account = account.copy(enabled = existing.enabled)
+                book.copy(rellm = book.rellm.map { if (it.id == account.id) account else it })
+            } else book.copy(rellm = book.rellm + account)
+        }
+        return account
+    }
+
+    /** A valid access token for the account: the stored one while it has a minute left, else a fresh one. */
+    suspend fun accessToken(accountId: String): String {
+        val account = book.rellm.firstOrNull { it.id == accountId } ?: throw AccountException(AccountError.UNKNOWN_ACCOUNT)
+        if (account.needsPassword) throw AccountException(AccountError.SESSION_ENDED)
+        val token = account.accessToken
+        val expiry = account.accessTokenExpiresAt
+        if (token != null && expiry != null && expiry - now() > REFRESH_MARGIN_MS) return token
+        return refresh(accountId)
+    }
+
+    private suspend fun refresh(accountId: String): String {
+        val running: CompletableDeferred<String>
+        val mine: Boolean
+        lock.withLock {
+            val existing = refreshes[accountId]
+            if (existing != null) { running = existing; mine = false } else { running = CompletableDeferred(); refreshes[accountId] = running; mine = true }
+        }
+        if (!mine) return running.await()
+        try {
+            val account = book.rellm.firstOrNull { it.id == accountId } ?: throw AccountException(AccountError.UNKNOWN_ACCOUNT)
+            val token = refreshNow(account)
+            running.complete(token)
+            return token
+        } catch (e: Throwable) {
+            running.completeExceptionally(e)
+            throw e
+        } finally {
+            lock.withLock { refreshes.remove(accountId) }
+        }
+    }
+
+    private suspend fun refreshNow(account: RellmAccount): String {
+        val request = Authentication.AccessTokenRequest.newBuilder().setRefreshToken(account.refreshToken)
+        deviceName?.let { request.deviceName = it }
+        try {
+            val response = rpc.call("AccessToken", request.build(), endpoint(account.host)) { Authentication.AccessTokenResponse.parseFrom(it) }
+            update { book ->
+                book.copy(
+                    rellm = book.rellm.map {
+                        if (it.id != account.id) it else it.copy(
+                            accessToken = response.accessToken.token, accessTokenExpiresAt = response.accessToken.expiryMillis(),
+                            // A renewed refresh token (a sliding expiry) is returned only when there is one to store.
+                            refreshToken = if (response.hasRefreshToken() && response.refreshToken.token.isNotEmpty()) response.refreshToken.token else it.refreshToken,
+                        )
+                    },
+                )
+            }
+            return response.accessToken.token
+        } catch (e: RpcException) {
+            if (e.isSessionEnded) {
+                update { book -> book.copy(rellm = book.rellm.map { if (it.id == account.id) it.copy(needsPassword = true, accessToken = null, accessTokenExpiresAt = null) else it }) }
+                throw AccountException(AccountError.SESSION_ENDED)
+            }
+            throw e
+        }
+    }
+
+    /** Runs [body] with the account's access token; if the server says the token is no good, gets a fresh one and tries once more. */
+    suspend fun <T> perform(accountId: String, body: suspend (String) -> T): T {
+        val token = accessToken(accountId)
+        return try {
+            body(token)
+        } catch (e: RpcException) {
+            if (e.isInvalidAuthToken) body(refresh(accountId)) else throw e
+        }
+    }
+
+    suspend fun signOut(accountId: String) {
+        val account = book.rellm.firstOrNull { it.id == accountId } ?: return
+        if (!account.needsPassword) {
+            runCatching {
+                val token = accessToken(accountId)
+                rpc.callUnit("DeleteRefreshToken", Authentication.DeleteRefreshTokenRequest.getDefaultInstance(), endpoint(account.host), token)
+            }
+        }
+        update { it.copy(rellm = it.rellm.filter { a -> a.id != accountId }) }
+    }
+
+    /** Forgets an account whose user was just deleted (there is no session left to sign out of). */
+    fun forgetRellm(accountId: String) = update { it.copy(rellm = it.rellm.filter { a -> a.id != accountId }) }
+
+    /** Keeps the book's copy of an account's name, username and picture in step with what its owner just saved. */
+    fun noteRellmProfile(accountId: String, username: String, displayName: String?, avatarMediaId: String?) = update {
+        it.copy(rellm = it.rellm.map { a -> if (a.id == accountId) a.copy(username = username, displayName = displayName?.ifEmpty { null }, avatarMediaId = avatarMediaId) else a })
+    }
+
+    // Other accounts and servers
+
+    fun setEnabled(enabled: Boolean, accountId: String) = update { it.withEnabled(enabled, accountId) }
+
+    fun remove(accountId: String) = update { it.copy(mastodon = it.mastodon.filter { a -> a.id != accountId }, bluesky = it.bluesky.filter { a -> a.id != accountId }) }
+
+    fun addServer(host: String) {
+        val endpoint = ServerEndpoint(host) ?: return
+        update { if (endpoint.host in it.extraServers) it else it.copy(extraServers = it.extraServers + endpoint.host) }
+    }
+
+    private fun endpoint(host: String) = ServerEndpoint(host) ?: throw AccountException(AccountError.UNKNOWN_ACCOUNT)
+
+    // Mastodon
+
+    suspend fun beginMastodon(rawInstance: String, redirectUri: String, clientName: String, website: String?): MastodonAuthRequest {
+        val instance = ServerEndpoint(rawInstance)?.host ?: throw MastodonException(MastodonException.Kind.INVALID_INSTANCE)
+        val app = mastodonApi.registerApp(instance, redirectUri, clientName, website)
+        val verifier = Pkce.verifier()
+        val state = Pkce.state()
+        val url = MastodonApi.authorizeUrl(instance, app.clientId, redirectUri, Pkce.challenge(verifier), state) ?: throw MastodonException(MastodonException.Kind.INVALID_INSTANCE)
+        return MastodonAuthRequest(instance, app.clientId, app.clientSecret, verifier, state, redirectUri, url).also { savePending(it) }
+    }
+
+    @kotlinx.serialization.Serializable
+    private data class PendingMastodon(val request: MastodonAuthRequest, val startedAt: Long)
+
+    private fun savePending(request: MastodonAuthRequest) {
+        // Best effort: without it the sign-in still finishes if the app stays alive, and starting again always works.
+        runCatching { pendingStore?.write(json.encodeToString(PendingMastodon.serializer(), PendingMastodon(request, now()))) }
+    }
+
+    /**
+     * Completes the sign-in the browser just handed back, from the request [beginMastodon] stored -- usable once (it is removed as it is read,
+     * whatever the outcome: an authorization code can't be redeemed twice) and for [PENDING_SIGN_IN_MS] after it began.
+     */
+    suspend fun finishPendingMastodon(callbackQuery: Map<String, String>): MastodonAccount {
+        val stored = synchronized(this) {
+            val text = runCatching { pendingStore?.read() }.getOrNull()
+            runCatching { pendingStore?.write(null) }
+            text
+        }
+        val pending = stored?.let { runCatching { json.decodeFromString(PendingMastodon.serializer(), it) }.getOrNull() }
+        if (pending == null || now() - pending.startedAt !in 0..PENDING_SIGN_IN_MS) throw AccountException(AccountError.NO_PENDING_SIGN_IN)
+        return finishMastodon(pending.request, callbackQuery)
+    }
+
+    /** Completes the sign-in from the redirect the browser handed back (`<scheme>:/oauth/mastodon?code=..&state=..`). */
+    suspend fun finishMastodon(request: MastodonAuthRequest, callbackQuery: Map<String, String>): MastodonAccount {
+        if (callbackQuery.containsKey("error")) throw MastodonException(MastodonException.Kind.UNAUTHORIZED)
+        val code = callbackQuery["code"]?.takeIf { it.isNotEmpty() }
+        if (callbackQuery["state"] != request.state || code == null) throw MastodonException(MastodonException.Kind.MALFORMED)
+        val tokens = mastodonApi.exchangeCode(request.instance, request.clientId, request.clientSecret, code, request.verifier, request.redirectUri)
+        val profile = mastodonApi.verifyCredentials(request.instance, tokens.accessToken)
+        val username = profile["username"].text ?: throw MastodonException(MastodonException.Kind.MALFORMED)
+        var account = MastodonAccount(
+            instanceHost = request.instance, accountId = profile["id"].text, username = username, displayName = profile["display_name"].text,
+            avatarUrl = MastodonAdapter.imageUrl(profile["avatar"].text), accessToken = tokens.accessToken, refreshToken = tokens.refreshToken,
+            clientId = request.clientId, clientSecret = request.clientSecret,
+        )
+        update { book ->
+            val existing = book.mastodon.firstOrNull { it.id == account.id }
+            if (existing != null) {
+                account = account.copy(enabled = existing.enabled)
+                book.copy(mastodon = book.mastodon.map { if (it.id == account.id) account else it })
+            } else book.copy(mastodon = book.mastodon + account)
+        }
+        return account
+    }
+
+    /** One refresh at a time per account (Mastodon, Bluesky): a rotated refresh token is spent once it is used, so a second caller must wait and then use what the first stored. */
+    private val refreshGates = HashMap<String, Mutex>()
+    private fun gate(accountId: String): Mutex = synchronized(refreshGates) { refreshGates.getOrPut(accountId) { Mutex() } }
+
+    suspend fun <T> performMastodon(accountId: String, body: suspend (MastodonAccount) -> T): T {
+        val account = book.mastodon.firstOrNull { it.id == accountId } ?: throw AccountException(AccountError.UNKNOWN_ACCOUNT)
+        if (account.needsReauth) throw AccountException(AccountError.SESSION_ENDED)
+        try {
+            return body(account)
+        } catch (e: MastodonException) {
+            if (e.kind != MastodonException.Kind.UNAUTHORIZED) throw e
+        }
+        // The token was refused. Refreshes run one at a time and re-read the live credentials inside the gate: a call that waited finds the
+        // earlier call's new tokens and uses them instead of spending the old refresh token a second time.
+        val usable = gate(accountId).withLock {
+            val live = book.mastodon.firstOrNull { it.id == accountId } ?: throw AccountException(AccountError.UNKNOWN_ACCOUNT)
+            if (live.needsReauth) throw AccountException(AccountError.SESSION_ENDED)
+            if (live.accessToken != account.accessToken) return@withLock live
+            val refreshToken = live.refreshToken
+            if (refreshToken == null) {
+                markMastodonNeedsReauth(accountId, live.accessToken)
+                throw AccountException(AccountError.SESSION_ENDED)
+            }
+            try {
+                val tokens = mastodonApi.refresh(live.instanceHost, live.clientId, live.clientSecret, refreshToken)
+                update { b -> b.copy(mastodon = b.mastodon.map { if (it.id == accountId && it.accessToken == live.accessToken) it.copy(accessToken = tokens.accessToken, refreshToken = tokens.refreshToken) else it }) }
+            } catch (e: MastodonException) {
+                if (e.kind == MastodonException.Kind.UNAUTHORIZED || (e.kind == MastodonException.Kind.HTTP && e.status == 400)) {
+                    // A failed refresh only ends the account if nobody has replaced the credential meanwhile.
+                    markMastodonNeedsReauth(accountId, live.accessToken)
+                    throw AccountException(AccountError.SESSION_ENDED)
+                }
+                throw e
+            }
+            book.mastodon.firstOrNull { it.id == accountId } ?: throw AccountException(AccountError.UNKNOWN_ACCOUNT)
+        }
+        try { return body(usable) } catch (e: MastodonException) {
+            if (e.kind == MastodonException.Kind.UNAUTHORIZED) {
+                markMastodonNeedsReauth(accountId, usable.accessToken)
+                throw AccountException(AccountError.SESSION_ENDED)
+            }
+            throw e
+        }
+    }
+
+    private fun markMastodonNeedsReauth(accountId: String, token: String) = update { b ->
+        b.copy(mastodon = b.mastodon.map { if (it.id == accountId && it.accessToken == token) it.copy(needsReauth = true) else it })
+    }
+
+    suspend fun disconnectMastodon(accountId: String) {
+        val account = book.mastodon.firstOrNull { it.id == accountId } ?: return
+        if (!account.needsReauth) mastodonApi.revoke(account.instanceHost, account.clientId, account.clientSecret, account.accessToken)
+        remove(accountId)
+    }
+
+    // Bluesky
+
+    suspend fun connectBluesky(rawHandle: String, appPassword: String): BlueskyAccount {
+        val handle = BlueskyApi.normalizeHandle(rawHandle) ?: throw BlueskyException(BlueskyException.Kind.INVALID_HANDLE)
+        val pds = blueskyApi.resolvePds(handle)
+        val session = blueskyApi.createSession(pds, handle, appPassword)
+        var account = BlueskyAccount(did = session.did, handle = session.handle, pdsHost = pds, accessJwt = session.accessJwt, refreshJwt = session.refreshJwt)
+        runCatching { blueskyApi.profile(session.did, pds, session.accessJwt) }.getOrNull()?.let {
+            account = account.copy(displayName = it["displayName"].text, avatarUrl = MastodonAdapter.imageUrl(it["avatar"].text))
+        }
+        update { book ->
+            val existing = book.bluesky.firstOrNull { it.id == account.id }
+            var next = if (existing != null) {
+                account = account.copy(enabled = existing.enabled)
+                book.copy(bluesky = book.bluesky.map { if (it.id == account.id) account else it })
+            } else book.copy(bluesky = book.bluesky + account)
+            // A newly connected account is on, and so the other Bluesky sources (accounts, the bsky.app server) are off.
+            if (next.bluesky.firstOrNull { it.id == account.id }?.enabled == true) next = next.withEnabled(true, account.id)
+            next
+        }
+        return account
+    }
+
+    suspend fun <T> performBluesky(accountId: String, body: suspend (BlueskyAccount) -> T): T {
+        val account = book.bluesky.firstOrNull { it.id == accountId } ?: throw AccountException(AccountError.UNKNOWN_ACCOUNT)
+        if (account.needsReauth) throw AccountException(AccountError.SESSION_ENDED)
+        try {
+            return body(account)
+        } catch (e: BlueskyException) {
+            if (e.kind != BlueskyException.Kind.EXPIRED_TOKEN) throw e
+        }
+        // As for Mastodon: one refresh at a time, re-reading the live session inside the gate, so a waiter uses the first caller's new tokens.
+        val usable = gate(accountId).withLock {
+            val live = book.bluesky.firstOrNull { it.id == accountId } ?: throw AccountException(AccountError.UNKNOWN_ACCOUNT)
+            if (live.needsReauth) throw AccountException(AccountError.SESSION_ENDED)
+            if (live.accessJwt != account.accessJwt) return@withLock live
+            val session = try {
+                blueskyApi.refreshSession(live.pdsHost, live.refreshJwt)
+            } catch (e: BlueskyException) {
+                if (e.kind == BlueskyException.Kind.SESSION_ENDED) {
+                    // Only if the credential that was rejected is still the stored one.
+                    update { b -> b.copy(bluesky = b.bluesky.map { if (it.id == accountId && it.refreshJwt == live.refreshJwt) it.copy(needsReauth = true) else it }) }
+                    throw AccountException(AccountError.SESSION_ENDED)
+                }
+                throw e
+            }
+            update { b -> b.copy(bluesky = b.bluesky.map { if (it.id == accountId && it.refreshJwt == live.refreshJwt) it.copy(accessJwt = session.accessJwt, refreshJwt = session.refreshJwt, handle = session.handle) else it }) }
+            book.bluesky.firstOrNull { it.id == accountId } ?: throw AccountException(AccountError.UNKNOWN_ACCOUNT)
+        }
+        return body(usable)
+    }
+
+    companion object {
+        const val REFRESH_MARGIN_MS = 60_000L
+        /** How long a Mastodon sign-in waits for the browser to come back. */
+        const val PENDING_SIGN_IN_MS = 15 * 60_000L
+    }
+}
+
+internal fun Authentication.ExpirableToken.expiryMillis(): Long? = if (hasExpiresAt()) expiresAt.toMillis() else null
+
+fun Timestamp.toMillis(): Long = seconds * 1000 + nanos / 1_000_000

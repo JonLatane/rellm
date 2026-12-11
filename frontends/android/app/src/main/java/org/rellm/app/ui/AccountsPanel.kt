@@ -1,0 +1,817 @@
+package org.rellm.app.ui
+
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateMap
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import org.rellm.app.AppModel
+import org.rellm.app.ui.NetworkMark.drawButterfly
+import org.rellm.core.RpcException
+import org.rellm.core.PredefinedPage
+import org.rellm.core.ServerBranding
+import org.rellm.core.accounts.AccountBook
+import org.rellm.core.accounts.AccountError
+import org.rellm.core.accounts.AccountException
+import org.rellm.core.accounts.AccountRow
+import org.rellm.core.accounts.ServerChip
+import org.rellm.core.content.ProfileRef
+import org.rellm.core.federation.BlueskyException
+import org.rellm.core.federation.MastodonException
+import org.rellm.core.feed.AccountDetails
+import org.rellm.core.feed.FeedSource
+import org.rellm.core.feed.SourceKind
+
+/** The sheets over the app: Accounts, Messages, Starred and Create. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun Panels(model: AppModel) {
+    val nav = LocalNav.current
+    val inbox = rememberInbox()
+    val book by model.accounts.bookFlow.collectAsState()
+    // The inbox is read in the background so the nav bar's badges stay current.
+    val appActive = rememberAppActive()
+    LaunchedEffect(appActive) { inbox.isActive = appActive }
+    LaunchedEffect(book.rellm.map { it.id to (it.enabled && !it.needsPassword) }) { inbox.run() }
+    TopPanel(nav.panel, onDismiss = { nav.closePanel() }) { panel ->
+        when (panel) {
+            Panel.ACCOUNTS -> AccountsPanel()
+            Panel.MESSAGES -> MessagesPanel()
+            Panel.STARRED -> StarredPanel()
+            Panel.CREATE -> CreatePanel()
+        }
+    }
+}
+
+/**
+ * The panels (Accounts, Messages, Starred, Create) drop from just under the app bar as a card -- the iOS app's popovers -- over a dimmed page. They
+ * spring open and fade shut, tapping outside or going back closes them, and a drag on the handle at the card's foot dismisses it. The card is
+ * always built for as long as it is animating out, so closing is only the animation.
+ */
+@Composable
+private fun TopPanel(target: Panel?, onDismiss: () -> Unit, content: @Composable (Panel) -> Unit) {
+    val nav = LocalNav.current
+    val theme = LocalAppTheme.current
+    var shown by remember { mutableStateOf<Panel?>(null) }
+    val visible = remember { androidx.compose.animation.core.MutableTransitionState(false) }
+    LaunchedEffect(target) {
+        if (target != null) { shown = target; visible.targetState = true } else visible.targetState = false
+    }
+    // Once the exit has played out, nothing is left composed.
+    LaunchedEffect(visible.isIdle, visible.currentState) { if (visible.isIdle && !visible.currentState) shown = null }
+    val panel = shown ?: return
+    // A draft being written isn't thrown away by a stray tap outside: the composer has its own close button.
+    val scrimDismisses = panel != Panel.CREATE
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val barBottom = with(density) { nav.barBottomPx.toDp() }
+        androidx.compose.animation.core.updateTransition(visible, label = "panel").let { transition ->
+            val scrim by transition.animateFloat({ tween(200) }, label = "scrim") { if (it) 0.28f else 0f }
+            Box(
+                Modifier.fillMaxSize().background(Color.Black.copy(alpha = scrim)).imePadding()
+                    .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null, enabled = scrimDismisses, onClick = onDismiss),
+            ) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visibleState = visible,
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = barBottom + 6.dp, start = 8.dp, end = 8.dp, bottom = 8.dp).widthIn(max = 640.dp),
+                    enter = androidx.compose.animation.slideInVertically(androidx.compose.animation.core.spring(dampingRatio = 0.82f, stiffness = 520f)) { -it / 4 } +
+                        androidx.compose.animation.fadeIn(tween(140)) +
+                        androidx.compose.animation.scaleIn(androidx.compose.animation.core.spring(dampingRatio = 0.82f, stiffness = 520f), initialScale = 0.96f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)),
+                    exit = androidx.compose.animation.slideOutVertically(tween(160)) { -it / 6 } + androidx.compose.animation.fadeOut(tween(140)) +
+                        androidx.compose.animation.scaleOut(tween(160), targetScale = 0.97f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)),
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(22.dp), color = theme.background, contentColor = theme.text, shadowElevation = 14.dp,
+                        modifier = Modifier.clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) {},
+                    ) {
+                        Column(Modifier.fillMaxWidth()) {
+                            Box(Modifier.weight(1f, fill = false)) { CompositionLocalProvider(LocalModel provides LocalModel.current, LocalNav provides nav) { content(panel) } }
+                            var dragged by remember { mutableStateOf(0f) }
+                            Box(
+                                Modifier.fillMaxWidth().height(22.dp).pointerInput(Unit) {
+                                    detectVerticalDragGestures(onDragStart = { dragged = 0f }, onDragEnd = { if (kotlin.math.abs(dragged) > 40.dp.toPx()) onDismiss() }) { _, delta -> dragged += delta }
+                                },
+                                Alignment.Center,
+                            ) { Box(Modifier.size(width = 36.dp, height = 4.dp).clip(CircleShape).background(theme.muted.copy(alpha = 0.5f))) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** The avatars of the accounts that are signed in and switched on, overlapped (the web app's account menu). */
+@Composable
+fun AccountsMenuIcon(book: AccountBook, model: AppModel) {
+    val rows = book.menuAccounts.take(3)
+    Row(horizontalArrangement = Arrangement.spacedBy((-10).dp)) {
+        for (row in rows.reversed()) {
+            when (row) {
+                is AccountRow.Rellm -> book.rellm.firstOrNull { it.id == row.key }?.let { Avatar(it.avatarMediaId?.let { id -> org.rellm.core.ServerEndpoint(it.host)?.mediaUrl(id, "small")?.let(model::authorize) }, it.shownName, 28.dp, Modifier.border(1.5.dp, LocalAppTheme.current.onPrimary.copy(alpha = 0.8f), CircleShape)) }
+                is AccountRow.Mastodon -> book.mastodon.firstOrNull { it.id == row.key }?.let { Avatar(it.avatarUrl, it.displayName ?: it.username, 28.dp, Modifier.border(1.5.dp, LocalAppTheme.current.onPrimary.copy(alpha = 0.8f), CircleShape)) }
+                is AccountRow.Bluesky -> book.bluesky.firstOrNull { it.id == row.key }?.let { Avatar(it.avatarUrl, it.displayName ?: it.handle, 28.dp, Modifier.border(1.5.dp, LocalAppTheme.current.onPrimary.copy(alpha = 0.8f), CircleShape)) }
+            }
+        }
+    }
+}
+
+// MARK: Looks
+
+/** A server as its chips and account rows wear it: primary and navigation colors with the text colors that contrast with each. */
+class ServerLook(val name: String, val host: String, val logoUrl: String?, val butterfly: Boolean, val primary: Color, val onPrimary: Color, val nav: Color, val onNav: Color) {
+    companion object {
+        const val NETWORK_NAV_COLOR = 0x808086L
+
+        fun of(branding: ServerBranding, host: String, dark: Boolean, logoUrl: String?, butterfly: Boolean = false): ServerLook {
+            val t = AppTheme(branding, dark)
+            return ServerLook(branding.shortDisplayName(host), host, logoUrl, butterfly, t.primary, t.onPrimary, t.nav, t.onNav)
+        }
+
+        /** Mastodon and Bluesky have a brand color of their own and, in place of a navigation color, a medium grey. */
+        fun network(name: String, host: String, color: Long, dark: Boolean, logoUrl: String? = null, butterfly: Boolean = false) =
+            of(ServerBranding(name = name, shortName = name, primaryColor = color, navigationColor = NETWORK_NAV_COLOR), host, dark, logoUrl, butterfly)
+    }
+}
+
+/** What the panel reads and does: signing in, creating accounts, connecting Mastodon and Bluesky, and managing what is connected. */
+class AccountsController(private val app: AppModel) {
+    var busy by mutableStateOf(false)
+        private set
+    var message by mutableStateOf<String?>(null)
+    val details: SnapshotStateMap<String, AccountDetails> = mutableStateMapOf()
+    val loadingDetails: SnapshotStateMap<String, Boolean> = mutableStateMapOf()
+
+    suspend fun run(work: suspend () -> Unit): Boolean {
+        busy = true; message = null
+        return try { work(); true } catch (e: CancellationException) { throw e } catch (e: Exception) { message = describe(e); false } finally { busy = false }
+    }
+
+    suspend fun signIn(host: String, user: String, password: String, create: Boolean) = run {
+        val endpoint = org.rellm.core.ServerEndpoint(host) ?: throw FormError()
+        if (create) app.accounts.createAccount(endpoint.host, user.trim(), password) else app.accounts.signIn(endpoint.host, user.trim(), password)
+        // Only a server that took the login is worth remembering.
+        app.accounts.addServer(endpoint.host)
+    }
+
+    suspend fun addServer(host: String) = run {
+        val endpoint = org.rellm.core.ServerEndpoint(host) ?: throw FormError()
+        app.accounts.addServer(endpoint.host)
+        app.accounts.update { it.withPaused(false, FeedSource(SourceKind.RELLM, endpoint.host)) }
+    }
+
+    fun removeServer(host: String) = app.accounts.update { it.copy(extraServers = it.extraServers - host).withPaused(false, FeedSource(SourceKind.RELLM, host)) }
+
+    fun setPaused(paused: Boolean, source: FeedSource) =
+        app.accounts.update { if (source.kind == SourceKind.BLUESKY) it.withBlueskyAppView(!paused) else it.withServerShown(!paused, source) }
+
+    suspend fun browseMastodon(instance: String) = run {
+        val endpoint = org.rellm.core.ServerEndpoint(instance) ?: throw FormError()
+        app.accounts.update { book ->
+            val already = endpoint.host in book.browsedMastodon || book.enabledMastodon.any { it.instanceHost == endpoint.host }
+            (if (already) book else book.copy(browsedMastodon = book.browsedMastodon + endpoint.host)).withPaused(false, FeedSource(SourceKind.MASTODON, endpoint.host))
+        }
+    }
+
+    fun stopBrowsingMastodon(host: String) = app.accounts.update { it.copy(browsedMastodon = it.browsedMastodon - host).withPaused(false, FeedSource(SourceKind.MASTODON, host)) }
+    fun stopBrowsingBluesky() = app.accounts.update { it.copy(browsedBluesky = null).withPaused(false, FeedSource.BLUESKY) }
+
+    fun moveServer(key: String, delta: Int) { app.accounts.book.movingServer(key, delta, app.endpoint.host)?.let { b -> app.accounts.update { b } } }
+    fun moveServerOnto(key: String, target: String) { app.accounts.book.movingServerOnto(key, target, app.endpoint.host)?.let { b -> app.accounts.update { b } } }
+    fun moveAccount(key: String, delta: Int) { app.accounts.book.movingAccount(key, delta)?.let { b -> app.accounts.update { b } } }
+    fun moveAccountOnto(key: String, target: String) { app.accounts.book.movingAccountOnto(key, target)?.let { b -> app.accounts.update { b } } }
+
+    fun setEnabled(on: Boolean, id: String) = app.accounts.setEnabled(on, id)
+    suspend fun signOut(id: String) { run { app.accounts.signOut(id) } }
+    suspend fun disconnectMastodon(id: String) { run { app.accounts.disconnectMastodon(id) } }
+    fun removeLocal(id: String) = app.accounts.remove(id)
+
+    suspend fun connectBluesky(handle: String, appPassword: String) = run { app.accounts.connectBluesky(handle, appPassword) }
+
+    /** Starts the Mastodon sign-in: the server's own authorize page opens in a Custom Tab, and the redirect lands in `MainActivity`. */
+    suspend fun beginMastodon(instance: String, open: (String) -> Unit) = run {
+        // The request is kept (encrypted) by the account service, so the redirect still finishes it if the app was ended while the browser was open.
+        val request = app.accounts.beginMastodon(instance, "${org.rellm.app.BuildConfig.APPLICATION_ID}:/oauth/mastodon", app.appName, null)
+        open(request.authorizeUrl)
+    }
+
+    suspend fun finishMastodon(callback: android.net.Uri): Boolean = run {
+        val query = callback.queryParameterNames.associateWith { callback.getQueryParameter(it).orEmpty() }
+        // The stored request is spent as it is read, so the exchange itself is never cancelled half way (the panel closing, say).
+        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { app.accounts.finishPendingMastodon(query) }
+    }
+
+    suspend fun loadDetails(account: org.rellm.core.accounts.RellmAccount) {
+        loadingDetails[account.id] = true
+        try { details[account.id] = app.dataSource(account.host, account.id).accountDetails() } catch (e: CancellationException) { throw e } catch (_: Exception) { } finally { loadingDetails.remove(account.id) }
+    }
+
+    class FormError : Exception()
+
+    /** A short message fit to show, never one that echoes what the person typed. */
+    fun describe(e: Throwable): String = when (e) {
+        is RpcException -> when (e.serverMessage ?: "") {
+            "not_authorized", "invalid_credentials" -> "That username or password isn't right."
+            "too_many_attempts" -> "Too many attempts. Try again in a few minutes."
+            "username_taken", "username_already_exists" -> "That username is taken."
+            "invalid_username" -> "That isn't a valid username."
+            "weak_password", "password_too_short" -> "Choose a longer password."
+            "account_creation_disabled", "creating_accounts_disabled" -> "This server isn't accepting new accounts."
+            else -> if (e.code == RpcException.UNAUTHENTICATED) "That username or password isn't right." else "The server couldn't do that."
+        }
+        is AccountException -> when (e.error) {
+            AccountError.VERIFICATION_REQUIRED -> "This account needs a verification step the app doesn't support yet. Use the website to sign in once."
+            AccountError.SESSION_ENDED, AccountError.NOT_SIGNED_IN -> "Sign in again."
+            AccountError.UNKNOWN_ACCOUNT -> "That server isn't valid."
+            AccountError.NO_PENDING_SIGN_IN -> "That sign-in had expired. Start connecting again."
+        }
+        is MastodonException -> when (e.kind) {
+            MastodonException.Kind.INVALID_INSTANCE -> "That isn't a valid Mastodon server."
+            MastodonException.Kind.UNAUTHORIZED -> "Mastodon didn't approve the sign-in."
+            else -> "Couldn't reach that Mastodon server."
+        }
+        is BlueskyException -> when (e.kind) {
+            BlueskyException.Kind.INVALID_HANDLE -> "That isn't a valid Bluesky handle."
+            BlueskyException.Kind.INVALID_CREDENTIALS, BlueskyException.Kind.EXPIRED_TOKEN -> "Bluesky didn't accept that handle and App Password."
+            BlueskyException.Kind.UNSAFE_PDS -> "That account's server can't be used."
+            BlueskyException.Kind.RATE_LIMITED -> "Bluesky says to slow down. Try again soon."
+            BlueskyException.Kind.SESSION_ENDED -> "Connect that account again."
+            else -> "Couldn't reach Bluesky."
+        }
+        is FormError -> "That isn't a valid server address."
+        is java.io.IOException -> "Can't reach the server. Check your connection."
+        else -> "Something went wrong."
+    }
+}
+
+private enum class AccountsTab(val title: String) { ACCOUNTS("Accounts & Servers"), SETTINGS("Settings"), DEBUG("Debug") }
+
+/** The Accounts panel's tabs, as the web app's: "Accounts & Servers", "Settings" and -- only while an enabled account is an admin -- "Debug". */
+@Composable
+fun AccountsPanel() {
+    val model = LocalModel.current
+    val nav = LocalNav.current
+    val theme = LocalAppTheme.current
+    val admins by model.adminHosts.collectAsState()
+    var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(AccountsTab.ACCOUNTS) }
+    val tabs = if (admins.isNotEmpty()) AccountsTab.entries else listOf(AccountsTab.ACCOUNTS, AccountsTab.SETTINGS)
+    LaunchedEffect(admins) { if (admins.isEmpty() && tab == AccountsTab.DEBUG) tab = AccountsTab.ACCOUNTS }
+    Column(Modifier.fillMaxWidth().heightIn(max = 640.dp)) {
+        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Accounts", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            IconButton({ nav.closePanel() }) { Icon(Icons.Filled.Close, "Close") }
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            for (t in tabs) Column(Modifier.weight(1f).clickable { tab = t }.padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(t.title, fontSize = 14.sp, fontWeight = if (tab == t) FontWeight.SemiBold else FontWeight.Normal, color = if (tab == t) theme.tint else theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Box(Modifier.padding(top = 8.dp).fillMaxWidth().size(width = 0.dp, height = 2.dp).background(if (tab == t) theme.tint else Color.Transparent))
+            }
+        }
+        HorizontalDivider()
+        when (tab) {
+            AccountsTab.ACCOUNTS -> AccountsAndServers()
+            AccountsTab.SETTINGS -> SettingsTab()
+            AccountsTab.DEBUG -> DebugTab()
+        }
+    }
+}
+
+@Composable
+private fun AccountsAndServers() {
+    val model = LocalModel.current
+    val nav = LocalNav.current
+    val theme = LocalAppTheme.current
+    val book by model.accounts.bookFlow.collectAsState()
+    val brandings by model.otherBrandings.collectAsState()
+    val unreachable by model.unreachable.collectAsState()
+    val logos by model.mastodonLogos.collectAsState()
+    val controller = remember { AccountsController(model) }
+    val scope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val main = model.endpoint.host
+    var form by remember { mutableStateOf(AddFormState(open = model.accounts.book.isEmpty)) }
+    var expanded by remember { mutableStateOf<String?>(null) }
+    val serverReorder = rememberReorderState()
+    val accountReorder = rememberReorderState()
+    val dark = theme.dark
+    val servers = book.rellmServers(main)
+
+    LaunchedEffect(servers) { model.refreshBrandings(servers) }
+    LaunchedEffect(book.browsedMastodon, book.mastodon) { model.refreshMastodonLogos(book.browsedMastodon + book.mastodon.map { it.instanceHost }) }
+    // The finish of a Mastodon sign-in arrives as a redirect to the app.
+    val callback by model.mastodonCallback.collectAsState()
+    LaunchedEffect(callback) {
+        val uri = callback ?: return@LaunchedEffect
+        // Cleared only once the exchange is over: clearing it first changes this effect's key and would cancel the exchange that is running.
+        try { if (controller.finishMastodon(uri)) form = form.copy(instance = "", open = false) } finally { model.consumeMastodonCallback() }
+    }
+
+    fun lookFor(host: String): ServerLook {
+        val branding = if (host == main) model.branding.value else brandings[host] ?: ServerBranding.FALLBACK
+        return ServerLook.of(branding, host, dark, branding.squareLogoMediaId(dark)?.let { org.rellm.core.ServerEndpoint(host)?.mediaUrl(it, "small") })
+    }
+    fun lookFor(chip: ServerChip): ServerLook = when (chip) {
+        is ServerChip.Rellm -> lookFor(chip.host)
+        is ServerChip.Mastodon -> ServerLook.network(chip.host, chip.host, 0x6364FF, dark, logos[chip.host])
+        ServerChip.Bluesky -> ServerLook.network(if ((book.browsedBluesky ?: "bsky.app") == "bsky.app") "bsky.app" else book.browsedBluesky!!, book.browsedBluesky ?: "bsky.app", 0x0285FF, dark, butterfly = true)
+    }
+
+    Column(Modifier.fillMaxWidth()) {
+        // Only the servers and accounts scroll: the way to add either stays at the bottom of the panel.
+        LazyColumn(Modifier.weight(1f, fill = false), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item("servers") {
+                val chips = book.serverChips(main)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(chips, key = { it.key }) { chip ->
+                        val index = chips.indexOf(chip)
+                        val source = when (chip) { is ServerChip.Rellm -> FeedSource(SourceKind.RELLM, chip.host); is ServerChip.Mastodon -> FeedSource(SourceKind.MASTODON, chip.host); ServerChip.Bluesky -> FeedSource.BLUESKY }
+                        val host = (chip as? ServerChip.Rellm)?.host
+                        ServerChipView(
+                            look = lookFor(chip), dragKey = chip.key,
+                            enabled = if (source.kind == SourceKind.BLUESKY) book.blueskyAppViewOn else !book.isPaused(source),
+                            setEnabled = { on -> controller.setPaused(!on, source) },
+                            canMoveLeft = AccountBook.canMove(index, -1, chips.size, true), canMoveRight = AccountBook.canMove(index, 1, chips.size, true),
+                            move = { controller.moveServer(chip.key, it) },
+                            fixed = index == 0,
+                            externalUrl = if (chip is ServerChip.Bluesky) null else "https://${host ?: (chip as ServerChip.Mastodon).host}".takeIf { host != main },
+                            onRemove = when (chip) {
+                                is ServerChip.Rellm -> if (chip.host != main && book.rellmAccounts(chip.host).isEmpty()) ({ controller.removeServer(chip.host) }) else null
+                                is ServerChip.Mastodon -> ({ controller.stopBrowsingMastodon(chip.host) })
+                                ServerChip.Bluesky -> ({ controller.stopBrowsingBluesky() })
+                            },
+                            disconnected = host != null && host != main && host in unreachable,
+                            reconnect = host?.let { h -> { scope.launch { model.refreshBrandings(listOf(h), force = true) } } },
+                            select = {
+                                form = when (chip) {
+                                    is ServerChip.Rellm -> form.copy(open = true, network = AddNetwork.RELLM, server = chip.host)
+                                    is ServerChip.Mastodon -> form.copy(open = true, network = AddNetwork.MASTODON, instance = chip.host)
+                                    ServerChip.Bluesky -> form.copy(open = true, network = AddNetwork.BLUESKY)
+                                }
+                            },
+                            onOpenExternal = { nav.externalLink = it },
+                            reorder = serverReorder, onDrop = { dragged, onto -> controller.moveServerOnto(dragged, onto) },
+                            modifier = Modifier.animateItem(),
+                        )
+                    }
+                }
+            }
+            if (!book.isEmpty) {
+                item("divider") { HorizontalDivider() }
+                val rows = book.accountRows
+                items(rows, key = { it.key }) { row ->
+                    val index = rows.indexOf(row)
+                    AccountChip(
+                        row, book, controller, expanded = expanded == row.key, toggle = { expanded = if (expanded == row.key) null else row.key },
+                        canMoveUp = AccountBook.canMove(index, -1, rows.size, false), canMoveDown = AccountBook.canMove(index, 1, rows.size, false),
+                        lookForHost = { lookFor(it) }, logos = logos, dark = dark, reorder = accountReorder,
+                        modifier = Modifier.animateItem(),
+                    )
+                }
+            }
+        }
+        HorizontalDivider()
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val formHost = org.rellm.core.ServerEndpoint(form.server)?.host ?: form.server.trim().lowercase()
+            AddAccountOrServer(
+                controller, form, { form = it }, servers, if (formHost in servers) lookFor(formHost) else lookFor(main), hasAccounts = !book.isEmpty,
+                openUrl = { nav.externalLink = it },
+            )
+            controller.message?.takeIf { it.isNotEmpty() }?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
+        }
+    }
+}
+
+// MARK: Server chips
+
+/**
+ * A square-ish chip for one server, as in the web app: on top, in its primary color, its logo and name with a reorder arrow to each side and
+ * the host under them; below, in its navigation color, the switch that turns it on or off, a link to its site and a button to remove it.
+ * Tapping the top fills the form's Server field. Long-press and drag it onto another to reorder (the first, the app's own server, stays put).
+ */
+@Composable
+private fun ServerChipView(
+    look: ServerLook, dragKey: String, enabled: Boolean, setEnabled: (Boolean) -> Unit, canMoveLeft: Boolean, canMoveRight: Boolean, move: (Int) -> Unit, fixed: Boolean,
+    externalUrl: String?, onRemove: (() -> Unit)?, disconnected: Boolean, reconnect: (() -> Unit)?, select: () -> Unit, onOpenExternal: (String) -> Unit,
+    reorder: ReorderState, onDrop: (String, String) -> Unit, modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier.width(138.dp).clip(RoundedCornerShape(10.dp)).border(0.5.dp, Color.Gray.copy(alpha = 0.35f), RoundedCornerShape(10.dp)).alpha(if (enabled) 1f else 0.55f)
+            .reorderable(reorder, key = dragKey, fixed = fixed, onDrop = onDrop),
+    ) {
+        Column(Modifier.fillMaxWidth().background(look.primary).clickable(onClick = select).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ChipArrow(Icons.Filled.ChevronLeft, canMoveLeft, "Move left", look.onPrimary) { move(-1) }
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    ServerLogo(look, 34.dp)
+                    Text(look.name, color = look.onPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                ChipArrow(Icons.Filled.ChevronRight, canMoveRight, "Move right", look.onPrimary) { move(1) }
+            }
+            Text(look.host, color = look.onPrimary.copy(alpha = 0.85f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (disconnected) Text("Disconnected", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 10.sp, modifier = Modifier.clip(CircleShape).background(Color(0xFFD32F2F)).padding(horizontal = 6.dp, vertical = 1.dp))
+        }
+        Row(Modifier.fillMaxWidth().background(look.nav).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Switch(
+                enabled, setEnabled, Modifier.size(width = 48.dp, height = 36.dp).padding(0.dp),
+                colors = SwitchDefaults.colors(checkedTrackColor = if (look.primary == look.nav) Color(0xFF34C759) else look.primary, checkedThumbColor = look.onPrimary, uncheckedTrackColor = look.onNav.copy(alpha = 0.25f), uncheckedThumbColor = look.onNav, uncheckedBorderColor = look.onNav.copy(alpha = 0.4f)),
+            )
+            Box(Modifier.weight(1f))
+            if (disconnected && reconnect != null) IconButton(reconnect, Modifier.size(32.dp)) { Icon(Icons.Filled.Refresh, "Reconnect", tint = look.onNav, modifier = Modifier.size(18.dp)) }
+            else if (externalUrl != null) IconButton({ onOpenExternal(externalUrl) }, Modifier.size(32.dp)) { Icon(Icons.AutoMirrored.Filled.OpenInNew, "Open ${look.host}", tint = look.onNav, modifier = Modifier.size(18.dp)) }
+            if (onRemove != null) IconButton(onRemove, Modifier.size(32.dp)) { Icon(Icons.Filled.Close, "Remove ${look.name}", tint = look.onNav, modifier = Modifier.size(18.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun ChipArrow(icon: androidx.compose.ui.graphics.vector.ImageVector, visible: Boolean, label: String, tint: Color, onClick: () -> Unit) {
+    // Always laid out (just faded when it can't be used), so a chip's width doesn't change with its place.
+    IconButton(onClick, Modifier.size(28.dp).alpha(if (visible) 1f else 0f), enabled = visible) { Icon(icon, label, tint = tint, modifier = Modifier.size(20.dp)) }
+}
+
+/** A server's logo (or its first letter until it loads, or when it has none); Bluesky's butterfly is drawn. */
+@Composable
+private fun ServerLogo(look: ServerLook, size: androidx.compose.ui.unit.Dp) {
+    Box(Modifier.size(size).clip(RoundedCornerShape(7.dp)), contentAlignment = Alignment.Center) {
+        when {
+            look.butterfly -> Canvas(Modifier.size(size * 0.84f)) { with(NetworkMark) { drawButterfly(look.onPrimary) } }
+            look.logoUrl != null -> AsyncImage(look.logoUrl, null, Modifier.size(size), contentScale = ContentScale.Fit)
+            else -> Box(Modifier.size(size).background(look.onPrimary.copy(alpha = 0.18f)), Alignment.Center) { Text(initialOf(look.name), color = look.onPrimary, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.5f).sp) }
+        }
+    }
+}
+
+// MARK: Account chips
+
+/**
+ * One account, as in the web app: a row in its server's primary color with the account's name and, in the server's navigation color, which
+ * server it is on; the switch that turns it on or off, up/down arrows to reorder it and a menu to sign out. It opens to show more.
+ */
+@Composable
+private fun AccountChip(
+    row: AccountRow, book: AccountBook, controller: AccountsController, expanded: Boolean, toggle: () -> Unit, canMoveUp: Boolean, canMoveDown: Boolean,
+    lookForHost: (String) -> ServerLook, logos: Map<String, String>, dark: Boolean, reorder: ReorderState, modifier: Modifier,
+) {
+    val model = LocalModel.current
+    val nav = LocalNav.current
+    val scope = rememberCoroutineScope()
+    val id = row.key
+    class Shown(val look: ServerLook, val title: String, val badge: String, val avatar: String?, val problem: String?, val enabled: Boolean, val removeTitle: String, val remove: () -> Unit, val profile: ProfileRef)
+    val shown: Shown = when (row) {
+        is AccountRow.Rellm -> {
+            val a = book.rellm.firstOrNull { it.id == id } ?: return
+            val look = lookForHost(a.host)
+            Shown(look, a.shownName, "${a.host} | ${look.name}", a.avatarMediaId?.let { org.rellm.core.ServerEndpoint(a.host)?.mediaUrl(it, "small")?.let(model::authorize) },
+                if (a.needsPassword) "Signed out. Sign in again below." else null, a.enabled, "Sign out", { scope.launch { controller.signOut(id) } }, ProfileRef.Rellm(a.username, a.host, userId = a.userId, accountId = a.id.takeIf { a.enabled && !a.needsPassword }))
+        }
+        is AccountRow.Mastodon -> {
+            val a = book.mastodon.firstOrNull { it.id == id } ?: return
+            Shown(ServerLook.network(a.instanceHost, a.instanceHost, 0x6364FF, dark, logos[a.instanceHost]), a.displayName?.takeIf { it.isNotEmpty() } ?: a.username, a.handle, a.avatarUrl,
+                if (a.needsReauth) "Connect again below." else null, a.enabled, "Disconnect", { scope.launch { controller.disconnectMastodon(id) } }, ProfileRef.Mastodon(a.username, a.instanceHost))
+        }
+        is AccountRow.Bluesky -> {
+            val a = book.bluesky.firstOrNull { it.id == id } ?: return
+            Shown(ServerLook.network("Bluesky", "bsky.app", 0x0285FF, dark, butterfly = true), a.displayName?.takeIf { it.isNotEmpty() } ?: a.handle, "@${a.handle}", a.avatarUrl,
+                if (a.needsReauth) "Connect again below." else null, a.enabled, "Disconnect", { controller.removeLocal(id) }, ProfileRef.Bluesky(a.did))
+        }
+    }
+    val look = shown.look
+    var menu by remember { mutableStateOf(false) }
+    Column(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(look.primary.copy(alpha = if (shown.enabled) 1f else 0.55f)).animateContentSize()
+            .reorderable(reorder, key = id, onDrop = { dragged, onto -> controller.moveAccountOnto(dragged, onto) }),
+    ) {
+        Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column {
+                ChipArrowSmall(Icons.Filled.KeyboardArrowUp, canMoveUp, "Move up", look.onPrimary) { controller.moveAccount(id, -1) }
+                ChipArrowSmall(Icons.Filled.KeyboardArrowDown, canMoveDown, "Move down", look.onPrimary) { controller.moveAccount(id, 1) }
+            }
+            Switch(shown.enabled, { controller.setEnabled(it, id) }, Modifier.size(width = 52.dp, height = 36.dp), colors = SwitchDefaults.colors(checkedTrackColor = look.nav, checkedThumbColor = look.onNav, uncheckedTrackColor = look.onPrimary.copy(alpha = 0.25f), uncheckedThumbColor = look.onPrimary, uncheckedBorderColor = look.onPrimary.copy(alpha = 0.4f)))
+            Row(Modifier.weight(1f).clickable(onClick = toggle), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Avatar(shown.avatar, shown.title, 34.dp)
+                Column(Modifier.weight(1f)) {
+                    Text(shown.title, color = look.onPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (shown.problem != null) Text(shown.problem, color = look.onPrimary, fontSize = 11.sp, maxLines = 2)
+                    else Text(shown.badge, color = look.onNav, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.clip(CircleShape).background(look.nav).padding(horizontal = 6.dp, vertical = 1.dp))
+                }
+                Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, tint = look.onPrimary)
+            }
+            Box {
+                IconButton({ menu = true }, Modifier.size(32.dp)) { Icon(Icons.Filled.Close, "${shown.removeTitle} ${shown.title}", tint = look.onPrimary, modifier = Modifier.size(18.dp)) }
+                DropdownMenu(menu, { menu = false }) { DropdownMenuItem({ Text(shown.removeTitle, color = MaterialTheme.colorScheme.error) }, { menu = false; shown.remove() }) }
+            }
+        }
+        if (expanded) Column(Modifier.fillMaxWidth().background(LocalAppTheme.current.background.copy(alpha = 0.92f)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton({ nav.closePanel(); nav.openProfile(shown.profile, model.endpoint.host) }) { Text("View Profile") }
+            val account = (row as? AccountRow.Rellm)?.let { r -> book.rellm.firstOrNull { it.id == r.key } }
+            // (Storage, subscriptions and AI models are the account's own: not for one that is off or signed out.)
+            if (account != null && account.enabled && !account.needsPassword) RellmAccountDetails(account, controller)
+        }
+    }
+}
+
+@Composable
+private fun ChipArrowSmall(icon: androidx.compose.ui.graphics.vector.ImageVector, visible: Boolean, label: String, tint: Color, onClick: () -> Unit) {
+    IconButton(onClick, Modifier.size(width = 28.dp, height = 20.dp).alpha(if (visible) 1f else 0f), enabled = visible) { Icon(icon, label, tint = tint, modifier = Modifier.size(18.dp)) }
+}
+
+/** A Rellm account's storage, subscriptions and AI models, loaded when its row opens. */
+@Composable
+private fun RellmAccountDetails(account: org.rellm.core.accounts.RellmAccount, controller: AccountsController) {
+    val nav = LocalNav.current
+    val theme = LocalAppTheme.current
+    LaunchedEffect(account.id) { controller.loadDetails(account) }
+    val d = controller.details[account.id]
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // Storage meter
+        d?.storageText?.let { text ->
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Media storage", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                d.storageFraction?.let { LinearProgressIndicator(progress = { it.toFloat() }, Modifier.fillMaxWidth()) }
+                Text(text, fontSize = 12.sp, color = theme.muted)
+            }
+        } ?: if (controller.loadingDetails[account.id] == true) Text("Loading…", fontSize = 12.sp, color = theme.muted) else Unit
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton({ nav.closePanel(); nav.push(Route.MyMedia) }) { Text("My Media") }
+            val tabs = tabsOf(LocalModel.current.branding.collectAsState().value)
+            val marketIndex = tabs.indexOfFirst { (it.target as? org.rellm.core.NavigationTab.Target.Page)?.page == PredefinedPage.MARKET }
+            if (marketIndex >= 0) OutlinedButton({ nav.select(marketIndex) }) { Text("Market") }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton({ nav.closePanel(); nav.push(Route.EditProfile(account.id)) }) { Text("Edit Profile") }
+            if (account.id in LocalModel.current.adminAccountIds.collectAsState().value) OutlinedButton({ nav.closePanel(); nav.push(Route.ServerSettings(account.host, account.id)) }) { Text("Server Settings") }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Subscriptions", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            when {
+                d?.failed?.contains("subscriptions") == true -> Text("Couldn't load subscriptions.", fontSize = 12.sp, color = theme.muted)
+                d != null && d.subscriptions.isEmpty() -> Text("None", fontSize = 12.sp, color = theme.muted)
+                d != null -> for (s in d.subscriptions) Row {
+                    Column(Modifier.weight(1f)) {
+                        Text(s.title, fontSize = 13.sp)
+                        Text(when (s.state) { org.rellm.core.feed.SubscriptionItem.State.ACTIVE -> s.renewsAt?.let { "Renews ${formatDateTime(it)}" } ?: "Active"; org.rellm.core.feed.SubscriptionItem.State.ENDS_AT_RENEWAL -> s.renewsAt?.let { "Ends ${formatDateTime(it)}" } ?: "Ends at renewal"; else -> "Canceled" }, fontSize = 11.sp, color = theme.muted)
+                    }
+                    Text(s.price, fontSize = 12.sp, color = theme.muted)
+                }
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("AI models", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            when {
+                d?.failed?.contains("ai") == true -> Text("Couldn't load AI models.", fontSize = 12.sp, color = theme.muted)
+                d != null && d.aiModels.isEmpty() -> Text("None", fontSize = 12.sp, color = theme.muted)
+                d != null -> for (m in d.aiModels) Row { Text(m.name, Modifier.weight(1f), fontSize = 13.sp); Text(if (m.granted) "Shared with you" else m.provider, fontSize = 11.sp, color = theme.muted) }
+            }
+        }
+    }
+}
+
+// MARK: Add an account or a server
+
+enum class AddNetwork(val title: String) { RELLM("Rellm"), MASTODON("Mastodon"), BLUESKY("Bluesky") }
+
+/** The "Add Account/Server" form's fields, kept by the panel so a tapped server chip can fill them. */
+data class AddFormState(
+    val open: Boolean = false, val network: AddNetwork = AddNetwork.RELLM, val server: String = "", val username: String = "", val password: String = "",
+    val instance: String = "", val handle: String = "", val appPassword: String = "",
+)
+
+/**
+ * The form the web app's panel has under its accounts: a button that opens it, then Rellm / Mastodon / Bluesky tabs with a back arrow.
+ * Rellm: the Server field first (with a clear button); a server the app doesn't know yet offers "Add Server", one it knows opens the
+ * Username and Password fields and the Log In / Create Account buttons -- tinted with that server's own colors.
+ */
+@Composable
+private fun AddAccountOrServer(
+    controller: AccountsController, state: AddFormState, setState: (AddFormState) -> Unit, servers: List<String>, look: ServerLook, hasAccounts: Boolean, openUrl: (String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    fun normalized(text: String) = org.rellm.core.ServerEndpoint(text)?.host ?: text.trim().lowercase()
+    val known = normalized(state.server) in servers
+    val showsAddServer = !known && state.server.isNotBlank()
+    Column(Modifier.animateContentSize(tween(220))) {
+        if (!state.open) {
+            ThemedButton("Add Account/Server…", look, Modifier.fillMaxWidth()) { setState(state.copy(open = true)) }
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (hasAccounts) ThemedButton("←", look, filled = false, enabled = !controller.busy) { setState(state.copy(open = false)) }
+                for (n in AddNetwork.entries) ThemedButton(n.title, look, Modifier.weight(1f), filled = state.network == n) { setState(state.copy(network = n)) }
+            }
+            Box(Modifier.padding(top = 10.dp)) {
+                AnimatedContent(
+                    state.network, label = "add-form",
+                    transitionSpec = {
+                        val dir = if (targetState.ordinal > initialState.ordinal) 1 else -1
+                        (slideInHorizontally(tween(220)) { it * dir } + fadeIn()) togetherWith (slideOutHorizontally(tween(220)) { -it * dir } + fadeOut())
+                    },
+                ) { network ->
+                    when (network) {
+                        AddNetwork.RELLM -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            ClearableField("Server", state.server, { setState(state.copy(server = it)) }, KeyboardType.Uri, !controller.busy, ImeAction.Go) { scope.launch { if (controller.addServer(state.server)) setState(state.copy(server = normalized(state.server))) } }
+                            if (showsAddServer) ThemedButton(if (controller.busy) "Checking…" else "Add Server", look, Modifier.fillMaxWidth(), nav = true, enabled = !controller.busy) {
+                                scope.launch { if (controller.addServer(state.server)) setState(state.copy(server = normalized(state.server))) }
+                            }
+                            if (known) {
+                                OutlinedTextField(state.username, { setState(state.copy(username = it)) }, label = { Text("Username") }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None, autoCorrectEnabled = false))
+                                OutlinedTextField(state.password, { setState(state.copy(password = it)) }, label = { Text("Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth())
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    val ready = state.username.isNotEmpty() && state.password.isNotEmpty() && !controller.busy
+                                    for (create in listOf(false, true)) ThemedButton(if (create) "Create Account" else "Log In", look, Modifier.weight(1f), filled = !create, enabled = ready) {
+                                        scope.launch { if (controller.signIn(normalized(state.server), state.username, state.password, create)) setState(state.copy(password = "", username = "", open = false)) }
+                                    }
+                                }
+                            }
+                        }
+                        AddNetwork.MASTODON -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            ClearableField("Server (e.g. mastodon.social)", state.instance, { setState(state.copy(instance = it)) }, KeyboardType.Uri, !controller.busy)
+                            Text("Connect signs you in on your server's own page; the app never sees your password. Add Server only reads its public posts.", fontSize = 12.sp, color = LocalAppTheme.current.muted)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                val ready = state.instance.isNotBlank() && !controller.busy
+                                ThemedButton("Add Server", look, Modifier.weight(1f), nav = true, enabled = ready) { scope.launch { if (controller.browseMastodon(state.instance)) setState(state.copy(instance = "")) } }
+                                ThemedButton("Connect", look, Modifier.weight(1f), enabled = ready) { scope.launch { controller.beginMastodon(state.instance, openUrl) } }
+                            }
+                        }
+                        AddNetwork.BLUESKY -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            ClearableField("Handle (e.g. you.bsky.social)", state.handle, { setState(state.copy(handle = it)) }, KeyboardType.Email, !controller.busy)
+                            OutlinedTextField(state.appPassword, { setState(state.copy(appPassword = it)) }, label = { Text("App Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+                            Text("Use an App Password, not your account password.", fontSize = 12.sp, color = LocalAppTheme.current.muted)
+                            TextButton({ openUrl("https://bsky.app/settings/app-passwords") }) { Text("Create an App Password", fontSize = 12.sp) }
+                            ThemedButton("Connect", look, Modifier.fillMaxWidth(), enabled = state.handle.isNotEmpty() && state.appPassword.isNotEmpty() && !controller.busy) {
+                                scope.launch { if (controller.connectBluesky(state.handle, state.appPassword)) setState(state.copy(handle = "", appPassword = "", open = false)) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** A text field with a clear button (the web app's `fieldClearButton`). */
+@Composable
+private fun ClearableField(label: String, value: String, onChange: (String) -> Unit, keyboard: KeyboardType, enabled: Boolean, ime: ImeAction = ImeAction.Default, onGo: () -> Unit = {}) {
+    OutlinedTextField(
+        value, onChange, Modifier.fillMaxWidth(), enabled = enabled, label = { Text(label) }, singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = keyboard, capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ime),
+        keyboardActions = KeyboardActions(onGo = { onGo() }),
+        trailingIcon = { if (value.isNotEmpty()) IconButton({ onChange("") }) { Icon(Icons.Filled.Close, "Clear") } },
+    )
+}
+
+/** The form's buttons, in a server's colors: primary with its contrasting text (or, `nav`, the navigation color), or an outline of the primary color when not `filled`. */
+@Composable
+private fun ThemedButton(text: String, look: ServerLook, modifier: Modifier = Modifier, filled: Boolean = true, nav: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+    val fill = if (nav) look.nav else look.primary
+    val on = if (nav) look.onNav else look.onPrimary
+    Button(
+        onClick, modifier, enabled = enabled, shape = RoundedCornerShape(9.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = if (filled) fill else Color.Transparent, contentColor = if (filled) on else fill, disabledContainerColor = if (filled) fill.copy(alpha = 0.45f) else Color.Transparent, disabledContentColor = (if (filled) on else fill).copy(alpha = 0.45f)),
+        border = if (filled) null else BorderStroke(1.5.dp, fill.copy(alpha = if (enabled) 1f else 0.45f)),
+    ) { Text(text, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1) }
+}
+
+// MARK: Settings and Debug
+
+/** Settings: the feed Posts starts on, and which networks' links embed. */
+@Composable
+private fun SettingsTab() {
+    val model = LocalModel.current
+    val prefs = model.prefs
+    val branding by model.branding.collectAsState()
+    val theme = LocalAppTheme.current
+    var menu by remember { mutableStateOf(false) }
+    val current = prefs.defaultFeed ?: branding.defaultFeedMode
+    androidx.compose.foundation.lazy.LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Default Posts Feed", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                Box {
+                    OutlinedButton({ menu = true }) { Text(current.postsTitle); Icon(Icons.Filled.ExpandMore, null) }
+                    DropdownMenu(menu, { menu = false }) { for (m in org.rellm.core.FeedMode.entries) DropdownMenuItem({ Text(m.postsTitle) }, { prefs.chooseDefaultFeed(m); menu = false }) }
+                }
+                Text("Which feed Posts and Home start on. Until you choose, it follows ${branding.shortDisplayName("the server")}.", fontSize = 12.sp, color = theme.muted)
+                if (prefs.defaultFeed != null) TextButton({ prefs.chooseDefaultFeed(null) }) { Text("Use the server's choice", fontSize = 12.sp) }
+            }
+        }
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Embeds", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                Text("Links to posts on these networks show the post itself under the text. Off, they stay plain links.", fontSize = 12.sp, color = theme.muted)
+                for (n in org.rellm.core.content.EmbedNetwork.entries) ToggleRow("Embed ${n.title} Links", n !in prefs.disabledEmbeds) { prefs.setEmbedEnabled(n, it) }
+            }
+        }
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Events", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                ToggleRow("Open Events as a calendar", prefs.prefersCalendar) { prefs.choosePrefersCalendar(it) }
+            }
+        }
+    }
+}
+
+/** Debug (admins): what feeds leave out by default. Lasts until the app closes. */
+@Composable
+private fun DebugTab() {
+    val prefs = LocalModel.current.prefs
+    val theme = LocalAppTheme.current
+    androidx.compose.foundation.lazy.LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        item {
+            ToggleRow("Show Posts linked to Custom Tabs", prefs.showFeaturedPosts) { prefs.showFeaturedPosts = it }
+            Text("A post a server features in its own tabs, on Home or pinned is left out of that server's feeds, since it has a page of its own. Shown, it appears among the rest.", fontSize = 12.sp, color = theme.muted)
+        }
+        item {
+            ToggleRow("Show Mastodon/Bluesky posts with sensitive media", prefs.showSensitiveMedia) { prefs.showSensitiveMedia = it }
+            Text("Posts Mastodon flags \"sensitive\", or Bluesky puts any content label on, are hidden from feeds by default. Shown, they carry a warning over their media.", fontSize = 12.sp, color = theme.muted)
+        }
+    }
+}

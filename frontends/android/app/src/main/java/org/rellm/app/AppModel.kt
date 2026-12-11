@@ -1,0 +1,320 @@
+package org.rellm.app
+
+import android.content.Context
+import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.google.protobuf.Empty
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.Json
+import org.rellm.core.RellmRpc
+import org.rellm.core.RellmServerClient
+import org.rellm.core.ServerBranding
+import org.rellm.core.ServerEndpoint
+import org.rellm.core.OkHttpTransport
+import org.rellm.core.accounts.AccountService
+import org.rellm.core.feed.FeedLoader
+import org.rellm.core.feed.MediaAuthorizer
+import org.rellm.core.feed.RellmDataSource
+import java.io.File
+
+/**
+ * The app's one shared model: which server this build is for, that server's branding (read at launch, cached), the account book,
+ * and what other servers look like (for cards themed by the server their item is from).
+ */
+class AppModel(context: Context) {
+    val appContext: Context = context.applicationContext
+    val endpoint: ServerEndpoint = ServerEndpoint(BuildConfig.SERVER_HOST) ?: ServerEndpoint("rellm.org")!!
+    val appName: String = BuildConfig.APP_NAME
+    val prefs = Prefs(appContext)
+    val stars = Stars(appContext)
+    val starredModel: org.rellm.app.ui.StarredModel by lazy { org.rellm.app.ui.StarredModel(this) }
+    val playback = org.rellm.app.media.PlaybackCenter(appContext, prefs)
+
+    private val transport = OkHttpTransport()
+    val rpc = RellmRpc(transport)
+    val serverClient = RellmServerClient(transport)
+    val accounts = AccountService(KeystoreSecretStore(appContext), rpc, deviceName = null, pendingStore = KeystoreSecretStore(appContext, "mastodon_pending"))
+    val loader = FeedLoader(accounts, rpc, endpoint.host)
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    /** The one open video: in a post, the viewer, the mini player or the system's Picture in Picture window. */
+    val video = org.rellm.app.media.VideoCenter(appContext, prefs, scope)
+
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val cacheDir = File(appContext.filesDir, "branding").also { it.mkdirs() }
+
+    enum class Phase { SPLASH, READY }
+
+    var phase by mutableStateOf(Phase.SPLASH)
+        private set
+
+    private val _branding = MutableStateFlow(loadCached(endpoint.host) ?: ServerBranding.FALLBACK)
+    val branding: StateFlow<ServerBranding> = _branding.asStateFlow()
+    private val hadCachedBranding = loadCached(endpoint.host) != null
+
+    /** Branding of every other server the app has met (a Rellm server's items wear its own colors). */
+    private val _others = MutableStateFlow<Map<String, ServerBranding>>(emptyMap())
+    val otherBrandings: StateFlow<Map<String, ServerBranding>> = _others.asStateFlow()
+    private val asked = HashSet<String>()
+    private val askedLock = Mutex()
+
+    /** Page state (loaded feeds, scroll positions) that outlives the screen leaving composition, by key. */
+    private val pageState = HashMap<String, Any>()
+
+    @Suppress("UNCHECKED_CAST")
+    fun <T : Any> pageModel(key: String, create: () -> T): T = synchronized(pageState) { pageState.getOrPut(key, create) as T }
+
+    fun dropPageModels(prefix: String) = synchronized(pageState) { pageState.keys.removeAll { it.startsWith(prefix) } }
+
+    /** The four counts on the top bar: unread messages, tags to answer, unread notes on the reader's subscriptions, and (admins) on any. */
+    data class Badges(val messages: Int = 0, val tags: Int = 0, val notes: Int = 0, val adminNotes: Int = 0, val starsHere: Int = 0, val starsServer: Int = 0, val starsServerMore: Boolean = false, val starsLoading: Boolean = false)
+    val badges = MutableStateFlow(Badges())
+    /** Whether the inbox has been read at least once (until then the Messages button shows a spinner). */
+    val inboxLoadedFlow = MutableStateFlow(false)
+
+    private var started = false
+    private var refreshing = false
+    private var lastRefresh = 0L
+
+    fun brandingOf(host: String): ServerBranding? = if (host == endpoint.host) _branding.value else _others.value[host]
+
+    // Media tokens: a Rellm server's private media is fetched with the reader's access token in the URL.
+    private var mediaTokens by mutableStateOf(MediaAuthorizer())
+
+    /** Set when audio starts: the media notification (and its lock-screen controls) needs the notification permission on Android 13+, which the activity asks for. */
+    val wantsNotificationPermission = MutableStateFlow(false)
+
+    fun authorize(url: String): String = mediaTokens.authorize(url)
+
+    init {
+        // One thing plays at a time; both players ask for the tokens as they open (and again when a token has run out).
+        video.willStart = { playback.close() }
+        playback.willStart = { video.close(); wantsNotificationPermission.value = true }
+        video.authorizer = ::authorize
+        playback.authorizer = ::authorize
+    }
+
+    private var mediaGeneration = 0
+
+    private fun refreshMediaTokens() {
+        // Each call supersedes the ones before it: a slow older refresh that finishes after a sign-out or an account switch must not
+        // put the old credentials back (media URLs carry the token), so only the newest result is published, and only for accounts
+        // that are still signed in and on when it lands.
+        val generation = ++mediaGeneration
+        scope.launch {
+            val tokens = HashMap<String, Pair<String, String>>()
+            for (account in accounts.book.rellm) {
+                if (!account.enabled || account.needsPassword || account.host in tokens) continue
+                if (generation != mediaGeneration) return@launch
+                runCatching { accounts.accessToken(account.id) }.getOrNull()?.let { tokens[account.host] = account.id to it }
+            }
+            if (generation != mediaGeneration) return@launch
+            val live = accounts.book.rellm.filter { it.enabled && !it.needsPassword }.map { it.id }.toSet()
+            mediaTokens = MediaAuthorizer(tokens.filterValues { it.first in live }.mapValues { it.value.second })
+        }
+    }
+
+    init {
+        accounts.load()
+        refreshStarBadges()
+        scope.launch {
+            // Keep the tokens fresh (they last 15 minutes) and follow sign-ins, sign-outs and switches.
+            launch { accounts.bookFlow.collect { refreshMediaTokens(); refreshAdminState(); starredModel.loadServer() } }
+            while (true) { delay(MEDIA_TOKEN_REFRESH_MS); refreshMediaTokens() }
+        }
+    }
+
+    // Launch
+
+    fun start() {
+        if (started) return
+        started = true
+        scope.launch {
+            val minimum = launch { delay(MINIMUM_SPLASH_MS) }
+            val first = launch { refresh() }
+            if (!hadCachedBranding) {
+                // First launch on this device: give the server a moment, so even the first screen is branded.
+                kotlinx.coroutines.withTimeoutOrNull(FIRST_LAUNCH_PATIENCE_MS) { first.join() }
+            }
+            minimum.join()
+            phase = Phase.READY
+        }
+    }
+
+    /** Reads the server's branding again now (after an admin saved its settings). */
+    fun refreshNow() {
+        if (phase == Phase.READY) scope.launch { refresh() }
+    }
+
+    fun refreshIfStale() {
+        if (phase != Phase.READY || System.currentTimeMillis() - lastRefresh < STALE_MS) return
+        scope.launch { refresh() }
+    }
+
+    private suspend fun refresh() {
+        if (refreshing) return
+        refreshing = true
+        try {
+            val fresh = fetchBranding(endpoint)
+            lastRefresh = System.currentTimeMillis()
+            save(endpoint.host, fresh)
+            _branding.value = fresh
+            importFederation(fresh)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Offline or the server is having a moment: keep what we have (cache or defaults) and try again when the app is foregrounded.
+            // Only the kind of failure is logged: a message can carry the failing URL.
+            Log.w(TAG, "branding refresh failed: ${e.javaClass.simpleName}")
+            importFederation(_branding.value)
+        } finally {
+            refreshing = false
+        }
+    }
+
+    private suspend fun fetchBranding(on: ServerEndpoint): ServerBranding =
+        rpc.call("GetServerConfiguration", Empty.getDefaultInstance(), on, null) { ServerBranding.decode(it) }
+
+    private fun importFederation(branding: ServerBranding) {
+        accounts.update { it.applying(branding.federation, endpoint.host) }
+    }
+
+    /** Learns what another server looks like (its colors and name), once per host. */
+    fun learn(host: String) {
+        if (host == endpoint.host) return
+        scope.launch {
+            askedLock.withLock { if (!asked.add(host)) return@launch }
+            val on = ServerEndpoint(host) ?: return@launch
+            val cached = loadCached(host)
+            if (cached != null) _others.update { it + (host to cached) }
+            try {
+                val fresh = fetchBranding(on)
+                save(host, fresh)
+                _others.update { it + (host to fresh) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                askedLock.withLock { asked.remove(host) }
+            }
+        }
+    }
+
+    /** Servers that didn't answer the last time they were asked (their chip says "Disconnected"). */
+    val unreachable = MutableStateFlow<Set<String>>(emptySet())
+    private val brandingAskedAt = HashMap<String, Long>()
+
+    /** Asks the servers that haven't been asked lately (`force`: all of them now -- a "Reconnect"). */
+    suspend fun refreshBrandings(hosts: List<String>, force: Boolean = false) {
+        for (host in hosts) {
+            if (host == endpoint.host) continue
+            val last = brandingAskedAt[host]
+            if (!force && last != null && System.currentTimeMillis() - last < STALE_MS) continue
+            brandingAskedAt[host] = System.currentTimeMillis()
+            val on = ServerEndpoint(host) ?: continue
+            try {
+                val fresh = fetchBranding(on)
+                save(host, fresh)
+                _others.update { it + (host to fresh) }
+                unreachable.update { it - host }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                unreachable.update { it + host }
+                loadCached(host)?.let { c -> _others.update { m -> if (host in m) m else m + (host to c) } }
+            }
+        }
+    }
+
+    /** Mastodon instances' logos (their chips and account rows show them once known). */
+    val mastodonLogos = MutableStateFlow<Map<String, String>>(emptyMap())
+    private val logoAsked = HashSet<String>()
+
+    fun refreshMastodonLogos(hosts: List<String>) {
+        for (host in hosts.distinct()) {
+            if (!logoAsked.add(host)) continue
+            scope.launch {
+                try {
+                    accounts.mastodonApi.instanceInfo(host).logoUrl?.let { url -> mastodonLogos.update { it + (host to url) } }
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { logoAsked.remove(host) }
+            }
+        }
+    }
+
+    /** Hosts where an enabled, signed-in account is an admin (the Debug tab is for them). */
+    val adminHosts = MutableStateFlow<Set<String>>(emptySet())
+    /** The ids of the accounts that are admins (a host can have several accounts, only some of them admins). */
+    val adminAccountIds = MutableStateFlow<Set<String>>(emptySet())
+    private var adminGeneration = 0
+
+    fun refreshAdminState() {
+        val generation = ++adminGeneration
+        scope.launch {
+            val found = HashSet<String>()
+            val ids = HashSet<String>()
+            for (a in accounts.book.rellm.filter { it.enabled && !it.needsPassword }) {
+                try { if (dataSource(a.host, a.id).viewer().isAdmin) { found += a.host; ids += a.id } } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { }
+            }
+            if (generation == adminGeneration) { adminHosts.value = found; adminAccountIds.value = ids }
+        }
+    }
+    val hasAdminAccount: Boolean get() = adminHosts.value.isNotEmpty()
+
+    private fun fileFor(host: String) = File(cacheDir, host.replace(Regex("[^A-Za-z0-9.-]"), "_") + ".json")
+
+    private fun loadCached(host: String): ServerBranding? = runCatching {
+        fileFor(host).takeIf { it.isFile }?.readText()?.let { json.decodeFromString(ServerBranding.serializer(), it) }
+    }.getOrNull()
+
+    private fun save(host: String, branding: ServerBranding) {
+        runCatching { fileFor(host).writeText(json.encodeToString(ServerBranding.serializer(), branding)) }
+    }
+
+    /** Recounts the star badges on the top bar (after a star is added or removed here). */
+    fun refreshStarBadges() { badges.update { it.copy(starsHere = stars.items.size) } }
+
+    // Mastodon sign-in: the browser hands the result back through the activity.
+    private val _mastodonCallback = MutableStateFlow<android.net.Uri?>(null)
+    val mastodonCallback: StateFlow<android.net.Uri?> = _mastodonCallback.asStateFlow()
+    fun mastodonCallback(uri: android.net.Uri) { _mastodonCallback.value = uri }
+    fun consumeMastodonCallback() { _mastodonCallback.value = null }
+
+    /** A link to this server's post or event that the system handed to the app (read once by the shell). */
+    private val _incomingLink = MutableStateFlow<String?>(null)
+    val incomingLink: StateFlow<String?> = _incomingLink.asStateFlow()
+    fun openIncomingLink(url: String) { _incomingLink.value = url }
+    fun consumeIncomingLink() { _incomingLink.value = null }
+
+    /** What another app shared to this one: text or a link, and/or files to upload. */
+    data class SharedContent(val text: String?, val files: List<android.net.Uri>)
+    private val _incomingShare = MutableStateFlow<SharedContent?>(null)
+    val incomingShare: StateFlow<SharedContent?> = _incomingShare.asStateFlow()
+    fun shareIn(content: SharedContent) { _incomingShare.value = content }
+    fun consumeIncomingShare() { _incomingShare.value = null }
+
+    // Data sources
+
+    fun dataSource(host: String = endpoint.host, accountId: String? = null, anonymous: Boolean = false): RellmDataSource =
+        RellmDataSource(ServerEndpoint(host) ?: endpoint, rpc, accounts, accountId, anonymous)
+
+    /** A data source for exactly this host, or null when it isn't a server address (never the app's own server in its place). */
+    fun strictDataSource(host: String): RellmDataSource? = ServerEndpoint(host)?.let { RellmDataSource(it, rpc, accounts, null, false) }
+
+    val mainData: RellmDataSource get() = dataSource()
+
+    companion object {
+        private const val TAG = "Rellm"
+        private const val MINIMUM_SPLASH_MS = 900L
+        private const val FIRST_LAUNCH_PATIENCE_MS = 4000L
+        private const val MEDIA_TOKEN_REFRESH_MS = 8 * 60 * 1000L
+        private const val STALE_MS = 15 * 60 * 1000L
+    }
+}

@@ -1,0 +1,246 @@
+package org.rellm.app.media
+
+import android.app.Activity
+import android.app.PictureInPictureParams
+import android.content.Context
+import android.os.Build
+import android.util.Rational
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.rellm.app.Prefs
+import org.rellm.core.feed.MediaItem as RellmMedia
+
+/** Where the open video is -- its own object, so the clock's ticks redraw only the controls that show it. */
+class VideoProgress {
+    var positionMs by mutableLongStateOf(0L)
+    var durationMs by mutableLongStateOf(0L)
+    var isPlaying by mutableStateOf(false)
+    var isBuffering by mutableStateOf(false)
+    var ended by mutableStateOf(false)
+
+    fun reset() { positionMs = 0; durationMs = 0; isPlaying = false; isBuffering = false; ended = false }
+}
+
+/**
+ * The one video that is open: owns the player *outside* any composable, so the video survives the post that started it scrolling away (it carries
+ * on in the in-app mini player, the web miniplayer's counterpart), moves between a post, the full-screen viewer and the mini player without
+ * reloading, goes on in the system Picture in Picture window when the app is left, and remembers where it was. The same design as the iOS
+ * app's `VideoCenter`. Only one thing plays at a time: starting a video ends the audio queue, and a track starting ends the video.
+ */
+class VideoCenter(private val context: Context, private val prefs: Prefs, private val scope: CoroutineScope) {
+    /** The video that is open (null: none). */
+    var item by mutableStateOf<RellmMedia?>(null)
+        private set
+    /** The player for [item]; a composable draws it by attaching a surface. */
+    var player by mutableStateOf<ExoPlayer?>(null)
+        private set
+    /** Whether the full-screen viewer is showing. */
+    var presented by mutableStateOf(false)
+        private set
+    /** Which on-screen player (an `InlineVideo`'s own key, not the media's identity: the same video can be in two posts) draws and controls the video. */
+    var inlineHost by mutableStateOf<String?>(null)
+        private set
+    /** Whether that player is in view (scrolled into the window, on the tab that is showing): when it isn't, the mini player shows the video. */
+    var hostVisible by mutableStateOf(true)
+        private set
+    var failed by mutableStateOf(false)
+        private set
+    /** In the system's Picture in Picture window (the whole app window shrinks to the video). */
+    var inSystemPip by mutableStateOf(false)
+        private set
+    /** The video's own proportions (width over height), once known. */
+    var aspect by mutableStateOf<Float?>(null)
+        private set
+    val progress = VideoProgress()
+
+    /** Called as a video is about to start (the audio player ends itself). */
+    var willStart: (() -> Unit)? = null
+    /** The current token for a media address (they last 15 minutes and ride in the URL), kept current by the app. */
+    var authorizer: (String) -> String = { it }
+
+    private var ticker: Job? = null
+    private var lastRemembered = 0L
+    private var reauthorizations = 0
+    private var presentedBeforePip = false
+
+    val isOpen: Boolean get() = item != null && player != null
+
+    /** Whether the in-app mini player shows: the video's own player scrolled out of view (or its page left) while it carries on. */
+    val showsMini: Boolean get() = isOpen && inlineHost != null && !hostVisible && !presented && !inSystemPip
+
+    private val listener = object : Player.Listener {
+        override fun onIsPlayingChanged(playing: Boolean) { progress.isPlaying = playing; if (!playing) remember() }
+        override fun onPlaybackStateChanged(state: Int) {
+            progress.isBuffering = state == Player.STATE_BUFFERING
+            progress.ended = state == Player.STATE_ENDED
+            player?.duration?.takeIf { it > 0 }?.let { progress.durationMs = it }
+            if (state == Player.STATE_READY) { failed = false; reauthorizations = 0 }
+            if (state == Player.STATE_ENDED) item?.let { prefs.setVideoPosition(it.id, 0) }
+        }
+        override fun onVideoSizeChanged(size: VideoSize) { if (size.width > 0 && size.height > 0) aspect = size.width * size.pixelWidthHeightRatio / size.height }
+        override fun onPlayerError(error: PlaybackException) {
+            // A token lasts 15 minutes: reopen with the new one, at the same place, a couple of times, before giving up.
+            val http = error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
+            if (http && reauthorizations < 2) { reauthorizations++; reauthorize() } else failed = true
+        }
+    }
+
+    private fun build(): ExoPlayer =
+        ExoPlayer.Builder(context)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(context, OkHttpDataSource.Factory(okhttp3.OkHttpClient()))))
+            .setAudioAttributes(AudioAttributes.Builder().setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).setUsage(C.USAGE_MEDIA).build(), true)
+            .setHandleAudioBecomingNoisy(true)
+            .build()
+
+    /**
+     * Opens `media`. The same video that is already open just comes back. `inline`: it plays in the post that started it (`host` names that player)
+     * instead of the full-screen viewer.
+     */
+    fun open(media: RellmMedia, inline: Boolean = false, host: String? = null) {
+        val current = player
+        if (item?.id == media.id && current != null) {
+            if (inline) { inlineHost = host; hostVisible = true; current.play() } else presented = true
+            return
+        }
+        val url = media.fileUrl ?: return
+        close()
+        willStart?.invoke()
+        val made = build()
+        made.addListener(listener)
+        made.setMediaItem(mediaItemOf(media, url), prefs.videoPosition(media.id))
+        made.prepare()
+        item = media; player = made; failed = false; reauthorizations = 0; aspect = null
+        inlineHost = if (inline) host else null
+        hostVisible = true
+        presented = !inline
+        progress.reset()
+        made.play()
+        startClock(made)
+    }
+
+    private fun mediaItemOf(media: RellmMedia, url: String): MediaItem =
+        MediaItem.Builder().setUri(authorizer(url)).setMediaId(media.id).setMediaMetadata(MediaMetadata.Builder().setTitle(media.title).build()).build()
+
+    private fun reauthorize() {
+        val p = player ?: return
+        val media = item ?: return
+        val url = media.fileUrl ?: return
+        val at = p.currentPosition
+        val playing = p.playWhenReady
+        p.setMediaItem(mediaItemOf(media, url), at)
+        p.prepare()
+        p.playWhenReady = playing
+    }
+
+    /** Position and length, twice a second while a video is open; the place is remembered every few seconds. */
+    private fun startClock(p: ExoPlayer) {
+        ticker?.cancel()
+        ticker = scope.launch {
+            while (player === p) {
+                progress.positionMs = p.currentPosition.coerceAtLeast(0)
+                p.duration.takeIf { it > 0 }?.let { progress.durationMs = it }
+                if (p.isPlaying && progress.positionMs - lastRemembered !in 0..5000) remember()
+                delay(500)
+            }
+        }
+    }
+
+    // Inline playback
+
+    fun togglePlay() {
+        val p = player ?: return
+        if (p.isPlaying || p.playWhenReady && p.playbackState != Player.STATE_ENDED) p.pause()
+        else {
+            // A video that played to its end starts over; one that failed tries again.
+            if (p.playbackState == Player.STATE_ENDED) p.seekTo(0)
+            if (failed) reauthorize()
+            p.play()
+        }
+    }
+
+    fun seekTo(ms: Long) { player?.seekTo(ms); progress.positionMs = ms }
+    fun skip(ms: Long) { player?.let { seekTo((it.currentPosition + ms).coerceIn(0, it.duration.takeIf { d -> d > 0 } ?: Long.MAX_VALUE)) } }
+
+    /** The inline player's "expand": the full-screen viewer, carrying on from the same moment. */
+    fun expand() { if (isOpen) presented = true }
+
+    /** The post showing the video came into view or left it (scrolled, its page left, its tab deselected). */
+    fun inlineVisibility(host: String, visible: Boolean) {
+        if (inlineHost == host) hostVisible = visible
+    }
+
+    /** The viewer's close button: with the video in Picture in Picture closing just hides the viewer; one opened from a post's own player goes back to the post, paused where it was; otherwise it ends the video. */
+    fun dismissViewer() {
+        when {
+            inSystemPip -> presented = false
+            inlineHost != null -> { player?.pause(); presented = false }
+            else -> close()
+        }
+    }
+
+    /** Ends the video: the viewer closes, the place is remembered. */
+    fun close() {
+        remember()
+        ticker?.cancel(); ticker = null
+        player?.run { removeListener(listener); release() }
+        player = null; item = null; presented = false; inlineHost = null; hostVisible = true; failed = false; aspect = null; presentedBeforePip = false
+        progress.reset()
+    }
+
+    /** The app went to the background without Picture in Picture: a video stops (its place is kept). */
+    fun onAppStopped() { if (!inSystemPip) player?.pause() }
+
+    private fun remember() {
+        val p = player ?: return
+        val media = item ?: return
+        lastRemembered = p.currentPosition
+        prefs.setVideoPosition(media.id, p.currentPosition, p.duration.takeIf { it > 0 })
+    }
+
+    // System Picture in Picture
+
+    val canPictureInPicture: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+
+    fun pipParams(): PictureInPictureParams? {
+        if (!canPictureInPicture) return null
+        val ratio = (aspect ?: (16f / 9f)).coerceIn(0.42f, 2.38f)
+        val b = PictureInPictureParams.Builder().setAspectRatio(Rational((ratio * 1000).toInt(), 1000))
+        // With a video playing, leaving the app (Home, another app) goes straight into the window.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) b.setAutoEnterEnabled(isOpen && progress.isPlaying).setSeamlessResizeEnabled(true)
+        return b.build()
+    }
+
+    /** The inline/viewer PiP button, and the system leaving the app (< Android 12). */
+    fun enterSystemPip(activity: Activity) {
+        if (!isOpen || !progress.isPlaying) return
+        val params = pipParams() ?: return
+        presentedBeforePip = presented
+        runCatching { activity.enterPictureInPictureMode(params) }
+    }
+
+    /** The activity's PiP mode changed (`onPictureInPictureModeChanged`); `stopped`: its window is gone (the PiP window's close button). */
+    fun onPipChanged(inPip: Boolean, stopped: Boolean) {
+        inSystemPip = inPip
+        if (inPip) { presentedBeforePip = presented || presentedBeforePip; presented = false; return }
+        // Left Picture in Picture: the window was closed (the video ends) or expanded back (the viewer, if that's where it came from).
+        if (stopped) close() else if (presentedBeforePip && isOpen) presented = true
+        presentedBeforePip = false
+    }
+}

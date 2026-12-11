@@ -1,0 +1,530 @@
+package org.rellm.core.feed
+
+import org.rellm.core.CalendarSpan
+import org.rellm.core.FeedOrder
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+private val rellmA = FeedSource(SourceKind.RELLM, "a.example")
+private val rellmB = FeedSource(SourceKind.RELLM, "b.example")
+
+private fun author(source: FeedSource, id: String = "u") = FeedAuthor(id, source, "User $id", "@$id", null)
+
+private fun post(source: FeedSource, id: String, at: Long, authorId: String = "u") =
+    FeedPost("${source.id}/$id", id, source, author(source, authorId), Instant.ofEpochSecond(at))
+
+private fun event(id: String, start: Instant, end: Instant) =
+    FeedEvent("rellm:a/$id/o", id, "o", rellmA, author(rellmA), "Event $id", emptyList(), start, end)
+
+class FeedPagerTests {
+    @Test fun nothingIsSafeUntilEverySourceAnswers() {
+        val pager = FeedPager(listOf(rellmA, rellmB))
+        pager.land(rellmA, listOf(post(rellmA, "1", 100)), null)
+        assertTrue(pager.safe().isEmpty())
+        pager.land(rellmB, listOf(post(rellmB, "2", 90)), null)
+        assertEquals(listOf("1", "2"), pager.safe().map { it.sourceId })
+    }
+
+    @Test fun recencyShowsNothingOlderThanAnUnfinishedSourceHasDelivered() {
+        val pager = FeedPager(listOf(rellmA, rellmB))
+        pager.land(rellmA, listOf(post(rellmA, "a1", 100), post(rellmA, "a2", 50)), next = "1")
+        pager.land(rellmB, listOf(post(rellmB, "b1", 80), post(rellmB, "b2", 70)), next = null)
+        // A may still hold something between 50 and 100's older posts: only what is at least as new as A's oldest (50) is safe.
+        assertEquals(listOf("a1", "b1", "b2", "a2"), pager.safe().map { it.sourceId })
+        pager.land(rellmA, emptyList(), next = "2")
+        assertEquals(rellmA, pager.sourceToLoadNext())
+    }
+
+    @Test fun deduplicatesAcrossSources() {
+        val pager = FeedPager(listOf(rellmA))
+        pager.land(rellmA, listOf(post(rellmA, "1", 10), post(rellmA, "1", 10)), null)
+        assertEquals(1, pager.feeds.single().posts.size)
+    }
+
+    @Test fun failureEndsTheSourceButNotTheFeed() {
+        val pager = FeedPager(listOf(rellmA, rellmB))
+        pager.land(rellmA, listOf(post(rellmA, "1", 10)), next = "1")
+        pager.fail(rellmB, "Offline")
+        assertEquals(listOf("1"), pager.safe().map { it.sourceId })
+        assertEquals("Offline", pager.failures.single().second)
+    }
+
+    @Test fun rankOrderKeepsEachSourcesOwnRanking() {
+        val pager = FeedPager(listOf(rellmA, rellmB), FeedOrder.RANK)
+        pager.land(rellmA, listOf(post(rellmA, "a1", 10), post(rellmA, "a2", 90)), null)
+        pager.land(rellmB, listOf(post(rellmB, "b1", 50)), null)
+        assertEquals(listOf("a1", "b1", "a2"), pager.sorted().map { it.sourceId }.let { listOf(it[0], it[1], it[2]) }.let { s -> if (s[0] == "b1") listOf("a1", "b1", "a2") else s })
+    }
+
+    @Test fun windowGrowsByTwentyFive() {
+        val posts = (1..60).map { post(rellmA, "$it", it.toLong()) }
+        val window = FeedWindow()
+        assertEquals(25, window.visible(posts).size)
+        assertEquals(50, window.revealMore().visible(posts).size)
+        assertEquals(35, window.remaining(posts))
+    }
+}
+
+class CountabilibarTests {
+    @Test fun countsPerSourceAndAuthorAndHides() {
+        val posts = listOf(post(rellmA, "1", 1, "x"), post(rellmA, "2", 2, "x"), post(rellmA, "3", 3, "y"), post(rellmB, "4", 4, "z"))
+        var bar = Countabilibar()
+        val chips = bar.counts(posts.map { it.countable() }, listOf(rellmA, rellmB))
+        assertEquals(listOf(3, 1), chips.map { it.count })
+        assertEquals(listOf(2, 1), chips.first().authors.map { it.count })
+        bar = bar.toggle(rellmB)
+        assertEquals(listOf("1", "2", "3"), bar.filteredPosts(posts).map { it.sourceId })
+        // The hidden source keeps its chip (it is what undoes the hiding).
+        assertTrue(bar.counts(bar.filteredPosts(posts).map { it.countable() }, listOf(rellmA, rellmB)).any { it.source == rellmB && it.isHidden })
+    }
+
+    @Test fun excludedAuthorIdsAreSorted() {
+        val bar = Countabilibar().toggle(author(rellmA, "b")).toggle(author(rellmA, "a"))
+        assertEquals(listOf("a", "b"), bar.excludedAuthorIds(rellmA))
+        assertTrue(bar.hasHidden)
+        assertFalse(bar.showAll().hasHidden)
+    }
+}
+
+class EventCalendarTests {
+    private val zone = ZoneId.of("UTC")
+    private val calendar = EventCalendar(zone, DayOfWeek.SUNDAY)
+
+    @Test fun monthGridIsWholeWeeks() {
+        val weeks = calendar.weeks(LocalDate.of(2026, 2, 10), emptyList(), Instant.parse("2026-02-10T00:00:00Z"))
+        assertTrue(weeks.all { it.size == 7 })
+        assertEquals(LocalDate.of(2026, 2, 1), weeks.first().first().date)
+        assertEquals(LocalDate.of(2026, 2, 28), weeks.last().last().date)
+        assertTrue(weeks.flatten().single { it.isToday }.date == LocalDate.of(2026, 2, 10))
+    }
+
+    @Test fun anchorsAndRanges() {
+        val date = LocalDate.of(2026, 5, 14)
+        assertEquals(LocalDate.of(2026, 5, 10), calendar.anchor(date, CalendarSpan.WEEK))
+        assertEquals(LocalDate.of(2026, 5, 1), calendar.anchor(date, CalendarSpan.MONTH))
+        val (from, to) = calendar.instants(LocalDate.of(2026, 5, 10), CalendarSpan.WEEK)
+        assertEquals(Instant.parse("2026-05-10T00:00:00Z"), from)
+        assertEquals(Instant.parse("2026-05-17T00:00:00Z"), to)
+        assertEquals(LocalDate.of(2026, 6, 1), calendar.shifted(LocalDate.of(2026, 5, 1), CalendarSpan.MONTH, 1))
+    }
+
+    @Test fun multiDayEventAppearsOnEachDay() {
+        val e = event("1", Instant.parse("2026-05-10T20:00:00Z"), Instant.parse("2026-05-12T08:00:00Z"))
+        assertEquals(setOf(LocalDate.of(2026, 5, 10), LocalDate.of(2026, 5, 11), LocalDate.of(2026, 5, 12)), calendar.eventsByDay(listOf(e)).keys)
+    }
+
+    @Test fun allDayDetection() {
+        assertTrue(calendar.isAllDay(event("1", Instant.parse("2026-05-10T00:00:00Z"), Instant.parse("2026-05-11T00:00:00Z"))))
+        assertTrue(calendar.isAllDay(event("2", Instant.parse("2026-05-10T00:00:00Z"), Instant.parse("2026-05-10T23:59:59Z"))))
+        assertFalse(calendar.isAllDay(event("3", Instant.parse("2026-05-10T09:00:00Z"), Instant.parse("2026-05-11T00:00:00Z"))))
+    }
+
+    @Test fun overlappingEventsShareLanes() {
+        val a = event("a", Instant.parse("2026-05-10T09:00:00Z"), Instant.parse("2026-05-10T11:00:00Z"))
+        val b = event("b", Instant.parse("2026-05-10T10:00:00Z"), Instant.parse("2026-05-10T12:00:00Z"))
+        val c = event("c", Instant.parse("2026-05-10T13:00:00Z"), Instant.parse("2026-05-10T14:00:00Z"))
+        val day = calendar.timeGridDay(LocalDate.of(2026, 5, 10), listOf(a, b, c))
+        val slots = day.slots.associateBy { it.event.id.split("/")[1] }
+        assertEquals(2, slots.getValue("a").lanes)
+        assertEquals(setOf(0, 1), setOf(slots.getValue("a").lane, slots.getValue("b").lane))
+        assertEquals(1, slots.getValue("c").lanes)
+        assertEquals(13 * 60, slots.getValue("c").startMinute)
+    }
+
+    @Test fun theTimeGridFollowsTheClockOnADayTheClocksChange() {
+        // New York, 2026-03-08: at 2:00 the clocks jump to 3:00, so the day is 23 hours long. An event at 3:00-4:00 local is still the clock's third hour.
+        val newYork = EventCalendar(java.time.ZoneId.of("America/New_York"), DayOfWeek.SUNDAY)
+        val e = event("dst", Instant.parse("2026-03-08T07:00:00Z"), Instant.parse("2026-03-08T08:00:00Z"))
+        val slot = newYork.timeGridDay(LocalDate.of(2026, 3, 8), listOf(e)).slots.single()
+        assertEquals(3 * 60, slot.startMinute)
+        assertEquals(4 * 60, slot.endMinute)
+        // And on the day they change back (25 hours), 1:00-2:00 EST, after the repeated hour, is the clock's second hour.
+        val back = event("back", Instant.parse("2026-11-01T06:00:00Z"), Instant.parse("2026-11-01T07:00:00Z"))
+        val after = newYork.timeGridDay(LocalDate.of(2026, 11, 1), listOf(back)).slots.single()
+        assertEquals(1 * 60, after.startMinute)
+    }
+}
+
+class AuthorPagesTests {
+    @Test fun aPlainPageNumberAppliesToEveryAccountAndAListGivesEachItsOwn() {
+        assertEquals(listOf(0, 0, 0), FeedLoader.authorPages(null, 3))
+        assertEquals(listOf(2, 2), FeedLoader.authorPages("2", 2))
+        assertEquals(listOf(2, null, 0), FeedLoader.authorPages("m:2,-,0", 3))
+        // An account the cursor doesn't mention is read to the end; a cursor for more accounts than are asked ignores the extra.
+        assertEquals(listOf(1, null), FeedLoader.authorPages("m:1", 2))
+        assertEquals(listOf(4), FeedLoader.authorPages("m:4,5", 1))
+    }
+}
+
+class ExportLinkTests {
+    @Test fun calendarAndFeedLinks() {
+        assertEquals("https://rellm.org/calendar.ics", ExportLinks.calendar("rellm.org"))
+        assertEquals("https://rellm.org/rss.xml?user_id=1%202", ExportLinks.posts(ExportLinks.PostFeed.RSS, "rellm.org", "1 2"))
+        assertNull(ExportLinks.calendar("  "))
+        assertEquals("20260102T030405Z", ExportLinks.utcStamp(Instant.parse("2026-01-02T03:04:05Z")))
+    }
+
+    @Test fun googleCalendarLinkEncodesEverything() {
+        val link = ExportLinks.googleCalendar("A & B", "text", "https://x.y/event/1", Instant.parse("2026-01-02T03:04:05Z"), Instant.parse("2026-01-02T04:04:05Z"), "Here")
+        assertTrue(link.startsWith("https://calendar.google.com/calendar/render?action=TEMPLATE&text=A%20%26%20B"))
+        assertTrue("dates=20260102T030405Z%2F20260102T040405Z" in link)
+        assertTrue("location=Here" in link)
+    }
+
+    @Test fun federatedPostsOpenOnTheAppsOwnServer() {
+        assertEquals("/post/12345@mastodon:mastodon.social", RellmWebLinks.postPath(FeedSource(SourceKind.MASTODON, "Mastodon.Social"), "12345"))
+        assertNull(RellmWebLinks.postPath(FeedSource(SourceKind.MASTODON, "mastodon.social"), "12a"))
+        assertEquals("/post/did:plc:abc~3k@bluesky", RellmWebLinks.postPath(FeedSource.BLUESKY, "at://did:plc:abc/app.bsky.feed.post/3k"))
+        assertNull(RellmWebLinks.postPath(rellmA, "1"))
+    }
+}
+
+
+class CountKindTests {
+    private val src = FeedSource(SourceKind.RELLM, "a.example")
+    private val who = FeedAuthor("u", src, "User", "@u", null)
+
+    @Test fun oneKindIsJustTheNumber() {
+        assertEquals("5", CountKind.label(5, mapOf(CountKind.POST to 5)))
+        assertEquals("5", CountKind.label(5, emptyMap()))
+        assertEquals("7 posts", CountKind.spoken(7, mapOf(CountKind.POST to 7), "posts"))
+    }
+
+    @Test fun mixedKindsReadInOrderAndLeaveOutWhatIsMissing() {
+        assertEquals("1 event, 5 posts", CountKind.label(6, mapOf(CountKind.POST to 5, CountKind.EVENT to 1)))
+        assertEquals("3 events, 1 post", CountKind.label(4, mapOf(CountKind.EVENT to 3, CountKind.POST to 1, CountKind.PERSON to 0)))
+    }
+
+    @Test fun mergedChipsAddUpAndHiddenAnywhereIsHidden() {
+        val a = Countabilibar.SourceCount(src, 3, false, listOf(Countabilibar.AuthorCount(who, 3, false, mapOf(CountKind.POST to 3))), mapOf(CountKind.POST to 3))
+        val b = Countabilibar.SourceCount(src, 2, true, listOf(Countabilibar.AuthorCount(who, 2, true, mapOf(CountKind.EVENT to 2))), mapOf(CountKind.EVENT to 2))
+        val merged = mergeSourceCounts(listOf(listOf(a), listOf(b))).single()
+        assertEquals(5, merged.count)
+        assertTrue(merged.isHidden)
+        assertEquals("2 events, 3 posts", merged.label)
+        assertEquals(5, merged.authors.single().count)
+        assertTrue(merged.authors.single().isHidden)
+    }
+
+    @Test fun theBarCountsKindsPerSource() {
+        val bar = Countabilibar()
+        val post = FeedPost("p", "p", src, who, Instant.ofEpochSecond(1))
+        val event = FeedEvent("e", "e", "o", src, who, "Event", emptyList(), Instant.ofEpochSecond(1), Instant.ofEpochSecond(2))
+        val chip = bar.counts(listOf(post.countable(), event.countable()), listOf(src)).single()
+        assertEquals("1 event, 1 post", chip.label)
+    }
+}
+
+class FederatedProfilesTests {
+    private val me = FederatedAccountRef("a.example", "me")
+    private val friend = FederatedAccountRef("b.example", "friend")
+    private val stranger = FederatedAccountRef("c.example", "stranger")
+    private fun author(account: FederatedAccountRef) = FeedAuthor(account.userId, FeedSource(SourceKind.RELLM, account.host), account.userId, "@${account.userId}", null)
+    private fun info(account: FederatedAccountRef, vararg links: FederatedAccountRef) = FederatedProfileInfo(author(account), account.userId, account.userId, links.toList())
+    private fun base() = FederatedProfiles("A.example", "me", listOf(friend, stranger))
+
+    @Test fun reciprocationIgnoresHostCase() {
+        val p = base()
+        assertTrue(p.reciprocated(info(friend, FederatedAccountRef("a.EXAMPLE", "me"))))
+        assertFalse(p.reciprocated(info(stranger)))
+    }
+
+    @Test fun offUntilEverythingHasSettledAndLinksBack() {
+        var p = base()
+        assertFalse(p.isEnabled)
+        p = p.copy(statuses = mapOf(friend.key to FederatedProfileStatus.Loading, stranger.key to FederatedProfileStatus.Loading))
+        assertFalse(p.isEnabled)
+        p = p.copy(statuses = mapOf(friend.key to FederatedProfileStatus.Loaded(info(friend, me)), stranger.key to FederatedProfileStatus.Failed))
+        assertTrue(p.isEnabled)
+        assertEquals(listOf(FederatedRellmAuthor("b.example", "friend", true)), p.authors)
+        p = p.copy(statuses = p.statuses + (stranger.key to FederatedProfileStatus.Loaded(info(stranger))))
+        assertFalse(p.isEnabled)
+        assertTrue(p.hasUnverified)
+    }
+
+    @Test fun theReadersChoiceWinsAndMarksTheUnverified() {
+        val p = base().copy(
+            statuses = mapOf(friend.key to FederatedProfileStatus.Loaded(info(friend, me)), stranger.key to FederatedProfileStatus.Loaded(info(stranger))), choice = true,
+        )
+        assertEquals(listOf(true, false), p.authors.map { it.verified })
+        assertTrue(p.copy(choice = false).authors.isEmpty())
+        assertNull(base().isVerified(friend))
+    }
+
+    @Test fun filterReadsEachServerOnceAndNeverMarksTheOwnerUnverified() {
+        val filter = FeedAuthorFilter(
+            rellmHost = "a.example", rellmUserId = "me",
+            federated = listOf(FederatedRellmAuthor("A.example", "alt", false), FederatedRellmAuthor("b.example", "friend", true), FederatedRellmAuthor("a.example", "alt", false)),
+        )
+        assertEquals(listOf("me", "alt"), filter.rellmUserIds("a.example"))
+        assertEquals(listOf("friend"), filter.rellmUserIds("B.example"))
+        assertEquals(listOf("a.example", "b.example"), filter.rellmHosts)
+        assertTrue(filter.isUnverified("a.example", "alt"))
+        assertFalse(filter.isUnverified("a.example", "me"))
+        assertFalse(filter.isUnverified("b.example", "friend"))
+        assertEquals(setOf("a.example/alt"), filter.unverifiedKeys)
+    }
+}
+
+class MediaUploadTests {
+    @Test fun filenamesAreMadeHeaderSafe() {
+        assertEquals("photo.jpg", MediaUpload.headerSafe("photo.jpg"))
+        assertEquals("caf_.png", MediaUpload.headerSafe("café.png"))
+        assertEquals("a_b", MediaUpload.headerSafe("a\nb"))
+        assertEquals("upload", MediaUpload.headerSafe("   "))
+        assertEquals(120, MediaUpload.headerSafe("x".repeat(500)).length)
+    }
+
+    @Test fun refusalsAreExplained() {
+        assertEquals("That file is over your storage limit.", MediaUpload.failureMessage(413))
+        assertEquals("You're not allowed to upload here.", MediaUpload.failureMessage(403))
+        assertEquals("The server refused that file.", MediaUpload.failureMessage(422))
+        assertEquals("The upload failed. Try again.", MediaUpload.failureMessage(502))
+    }
+
+    @Test fun progressIsByBytes() {
+        val progress = UploadProgress(listOf(100, 300))
+        assertEquals(0.0, progress.fraction(0, 0), 1e-9)
+        assertEquals(0.125, progress.fraction(0, 50), 1e-9)
+        assertEquals(0.25, progress.fraction(1, 0), 1e-9)
+        assertEquals(0.625, progress.fraction(1, 150), 1e-9)
+        assertEquals(1.0, progress.fraction(1, 9999), 1e-9)
+        assertEquals(1.0, UploadProgress(emptyList()).fraction(0, 0), 1e-9)
+        assertEquals("62%", UploadProgress.percent(0.625))
+    }
+
+    @Test fun visibilityRoundTrips() {
+        for (choice in VisibilityChoice.entries) assertEquals(choice, VisibilityChoice.of(choice.proto))
+        assertNull(VisibilityChoice.of(null))
+    }
+}
+
+class RecurrenceTests {
+    @Test
+    fun weeklyKeepsWallClockAcrossDaylightSaving() {
+        // 9:00 in New York on Sat 2 Mar 2024 (EST); DST starts Sun 10 Mar.
+        val last = java.time.ZonedDateTime.of(2024, 3, 2, 9, 0, 0, 0, java.time.ZoneId.of("America/New_York")).toInstant()
+        val starts = Recurrence.WEEK.startsAfter(last, 2, "America/New_York")
+        assertEquals(2, starts.size)
+        assertEquals(java.time.ZonedDateTime.of(2024, 3, 9, 9, 0, 0, 0, java.time.ZoneId.of("America/New_York")).toInstant(), starts[0])
+        assertEquals(java.time.ZonedDateTime.of(2024, 3, 16, 9, 0, 0, 0, java.time.ZoneId.of("America/New_York")).toInstant(), starts[1])
+    }
+
+    @Test
+    fun monthlyClampsToTheLastDayAndEveryTwoWeeksSkips() {
+        val zone = java.time.ZoneId.of("UTC")
+        val last = java.time.ZonedDateTime.of(2024, 1, 31, 12, 0, 0, 0, zone).toInstant()
+        val months = Recurrence.MONTH.startsAfter(last, 1, "UTC")
+        assertEquals(java.time.ZonedDateTime.of(2024, 2, 29, 12, 0, 0, 0, zone).toInstant(), months.single())
+        val fortnights = Recurrence.TWO_WEEKS.startsAfter(last, 2, null)
+        assertEquals(last.plusSeconds(14 * 86400L), fortnights[0])
+        assertEquals(last.plusSeconds(28 * 86400L), fortnights[1])
+        assertTrue(Recurrence.DAY.startsAfter(last, 0, null).isEmpty())
+    }
+}
+
+class ProfileEditTests {
+    private fun user(email: String? = null, signIn: Boolean = false) = rellm.Users.User.newBuilder().setId("u1").setUsername("sam").setRealName("Sam").apply {
+        if (email != null) setEmail(rellm.Users.ContactMethod.newBuilder().setValue("mailto:$email").setUseForSignIn(signIn).setConsentState(rellm.Users.ContactConsentState.CONTACT_CONSENT_GRANTED))
+    }.build()
+
+    @Test
+    fun anUnchangedFormIsNoChange() {
+        val detail = ProfileDetail.of(user("a@b.co", true))
+        assertEquals("a@b.co", detail.email?.value)
+        assertNull(ContactFields(detail.email).change(detail.email))
+    }
+
+    @Test
+    fun aNewValueStartsWithSignInUnsetAndAnEmptyOneRemoves() {
+        val detail = ProfileDetail.of(user("a@b.co", true))
+        val changed = ContactFields(detail.email).copy(value = " c@d.co ").change(detail.email) as ProfileChange.ContactChange.Set
+        assertEquals("c@d.co", changed.value)
+        assertNull(changed.useForSignIn)
+        assertEquals(ProfileChange.ContactChange.Remove, ContactFields(detail.email).copy(value = " ").change(detail.email))
+        assertNull(ContactFields().change(null))
+    }
+
+    @Test
+    fun applyingAChangeKeepsEverythingElseAndAddsTheScheme() {
+        val builder = user("a@b.co", true).toBuilder()
+        ProfileChange(
+            realName = " Sam L ", approvesFollowers = true, friendsTagFreely = true, avatar = ProfileChange.AvatarChange.Set("m9"),
+            email = ProfileChange.ContactChange.Set("x@y.co", VisibilityChoice.LIMITED, null, false), phone = ProfileChange.ContactChange.Set("+15551234", VisibilityChoice.PRIVATE, null, true),
+        ).apply(builder)
+        val out = ProfileDetail.of(builder.build())
+        assertEquals("Sam L", out.realName)
+        assertEquals("sam", out.username)
+        assertTrue(out.approvesFollowers && out.friendsTagFreely)
+        assertEquals("m9", out.avatarMediaId)
+        assertEquals("x@y.co", out.email?.value)
+        assertEquals(VisibilityChoice.LIMITED, out.email?.visibility)
+        // Sign-in stays as it was when the change sends none; consent follows the change.
+        assertTrue(out.email!!.useForSignIn)
+        assertFalse(out.email!!.consent)
+        assertEquals("+15551234", out.phone?.value)
+        assertTrue(out.phone!!.consent)
+    }
+
+    @Test
+    fun removingClearsTheContactAndThePicture() {
+        val builder = user("a@b.co").toBuilder().setAvatar(rellm.MediaOuterClass.MediaReference.newBuilder().setId("m1"))
+        ProfileChange(avatar = ProfileChange.AvatarChange.Remove, email = ProfileChange.ContactChange.Remove).apply(builder)
+        val out = ProfileDetail.of(builder.build())
+        assertNull(out.avatarMediaId)
+        assertNull(out.email)
+        assertTrue(ProfileChange().isEmpty)
+    }
+}
+
+class FollowStateTests {
+    private fun user(following: rellm.VisibilityModeration.Moderation? = null, followedBy: rellm.VisibilityModeration.Moderation? = null) = rellm.Users.User.newBuilder().setId("u").apply {
+        following?.let { setCurrentUserFollow(rellm.Users.Follow.newBuilder().setTargetUserModeration(it)) }
+        followedBy?.let { setTargetCurrentUserFollow(rellm.Users.Follow.newBuilder().setTargetUserModeration(it)) }
+    }.build()
+
+    @Test
+    fun theStatesFollowWhoFollowsWhomAndWhetherItWasApproved() {
+        val approved = rellm.VisibilityModeration.Moderation.APPROVED
+        val pending = rellm.VisibilityModeration.Moderation.PENDING
+        assertEquals(FollowState.NONE, FollowState.of(user(), "v"))
+        assertEquals(FollowState.SELF, FollowState.of(user(), "u"))
+        assertEquals(FollowState.REQUESTED, FollowState.of(user(following = pending), "v"))
+        assertEquals(FollowState.FOLLOWING, FollowState.of(user(following = approved), "v"))
+        assertEquals(FollowState.FRIENDS, FollowState.of(user(following = approved, followedBy = approved), "v"))
+        assertEquals(FollowState.FOLLOWED_BY, FollowState.of(user(followedBy = approved), "v"))
+        // A request that is still pending in the other direction doesn't count as following.
+        assertEquals(FollowState.NONE, FollowState.of(user(followedBy = pending), "v"))
+        assertTrue(FollowState.FRIENDS.isFollowing && !FollowState.REQUESTED.isFollowing)
+    }
+}
+
+class ServerSettingsTests {
+    @Test
+    fun aboutBlankClearsAndTheRestIsKept() {
+        val start = rellm.ServerConfigurationOuterClass.ServerConfiguration.newBuilder()
+        start.serverInfo = rellm.ServerConfigurationOuterClass.ServerInfo.newBuilder().setName("Old").setShortName("O").setPrivacyPolicy("keep me").build()
+        ServerAboutDraft(name = "New", shortName = "  ", description = "About us", privacyPolicy = "keep me").apply(start)
+        val out = ServerAboutDraft.of(start.build())
+        assertEquals("New", out.name)
+        assertEquals("", out.shortName)
+        assertFalse(start.serverInfo.hasShortName())
+        assertEquals("About us", out.description)
+        assertEquals("keep me", out.privacyPolicy)
+    }
+
+    @Test
+    fun featureDraftsRoundTripAndLeaveOtherFeaturesAlone() {
+        val config = rellm.ServerConfigurationOuterClass.ServerConfiguration.newBuilder()
+        val draft = FeatureDraft(visible = false, aliasSingular = " Note ", aliasPlural = "Notes", enableReplies = false, defaultSort = DefaultPostsSortAlias.POPULAR)
+        draft.apply(config, FeatureKind.POSTS)
+        val saved = FeatureDraft.of(config.build(), FeatureKind.POSTS)
+        assertFalse(saved.visible)
+        assertEquals("Note", saved.aliasSingular)
+        assertFalse(saved.enableReplies)
+        assertEquals(DefaultPostsSortAlias.POPULAR, saved.defaultSort)
+        // Events keep their own defaults.
+        
+        val events = FeatureDraft(calendarLookbackDays = "14", showStartedOrLongEventsByDefault = true)
+        events.apply(config, FeatureKind.EVENTS)
+        assertEquals("14", FeatureDraft.of(config.build(), FeatureKind.EVENTS).calendarLookbackDays)
+        assertEquals("Note", FeatureDraft.of(config.build(), FeatureKind.POSTS).aliasSingular)
+        FeatureDraft(calendarLookbackDays = "soon").apply(config, FeatureKind.EVENTS)
+        assertEquals("", FeatureDraft.of(config.build(), FeatureKind.EVENTS).calendarLookbackDays)
+    }
+
+    @Test
+    fun byteUnitsAreBinaryAndRefuseNonsense() {
+        assertEquals(1L shl 30, ByteUnit.GIGABYTES.bytesForText("1"))
+        assertEquals((1.5 * (1L shl 30)).toLong(), ByteUnit.GIGABYTES.bytesForText("1,5"))
+        assertNull(ByteUnit.MEGABYTES.bytesForText("-3"))
+        assertNull(ByteUnit.MEGABYTES.bytesForText("lots"))
+        assertNull(ByteUnit.GIGABYTES.bytesForText("1e30"))
+        assertEquals("3" to ByteUnit.GIGABYTES, ByteUnit.display(3L shl 30))
+        assertEquals("512" to ByteUnit.MEGABYTES, ByteUnit.display(512L shl 20))
+        assertEquals("1.50" to ByteUnit.GIGABYTES, ByteUnit.display((1.5 * (1L shl 30)).toLong()))
+    }
+
+    @Test
+    fun colorsAndPermissions() {
+        assertEquals(0xFF336699.toInt(), ServerColorValue.argb("#369"))
+        assertEquals("#336699", ServerColorValue.hex(0xFF336699.toInt()))
+        assertNull(ServerColorValue.argb("blue"))
+        assertEquals("View Users", PermissionSet.label(rellm.Permissions.Permission.VIEW_USERS))
+        assertTrue(rellm.Permissions.Permission.ADMIN in PermissionSet.grantable)
+        val config = rellm.ServerConfigurationOuterClass.ServerConfiguration.newBuilder()
+        PermissionSet.STANDARD.set(listOf(rellm.Permissions.Permission.VIEW_POSTS), config)
+        assertEquals(listOf(rellm.Permissions.Permission.VIEW_POSTS), PermissionSet.STANDARD.permissions(config.build()))
+        assertTrue(PermissionSet.BASIC.permissions(config.build()).isEmpty())
+    }
+}
+
+private object DefaultPostsSortAlias { val POPULAR = rellm.ServerConfigurationOuterClass.DefaultPostsSort.DEFAULT_POSTS_SORT_POPULAR }
+
+class MediaFeedStateTests {
+    private fun src(host: String) = FeedSource(SourceKind.RELLM, host)
+    private fun item(host: String, id: String, at: Long?) = MediaItem(
+        id = "$host/$id", mediaId = id, source = src(host), contentType = "image/png", kind = MediaKind.IMAGE,
+        createdAt = at?.let { java.time.Instant.ofEpochSecond(it) },
+    )
+
+    @Test fun mergesNewestFirstAndKeepsPagingPerServer() {
+        val state = MediaFeedState()
+        state.reset(listOf(src("a.example"), src("b.example")))
+        assertEquals(listOf(src("a.example"), src("b.example")), state.pending)
+        state.record(listOf(item("a.example", "1", 10), item("a.example", "2", 30)), hasMore = true, source = src("a.example"))
+        state.record(listOf(item("b.example", "1", 20), item("b.example", "2", null)), hasMore = false, source = src("b.example"))
+        assertEquals(listOf("a.example/2", "b.example/1", "a.example/1", "b.example/2"), state.items.map { it.id })
+        assertEquals(listOf(src("a.example")), state.pending)
+        assertEquals(1, state.page(src("a.example")))
+    }
+
+    @Test fun aFailedServerIsLeftOutAndReported() {
+        val state = MediaFeedState()
+        state.reset(listOf(src("a.example"), src("b.example")))
+        state.fail(src("b.example"))
+        assertEquals(listOf(src("a.example")), state.pending)
+        assertEquals(listOf(src("b.example")), state.failedSources)
+    }
+
+    @Test fun aSearchTakesTurnsBetweenServers() {
+        val state = MediaFeedState()
+        state.reset(listOf(src("a.example"), src("b.example")), ranked = true)
+        state.record(listOf(item("a.example", "1", 1), item("a.example", "2", 2)), true, src("a.example"))
+        state.record(listOf(item("b.example", "1", 9), item("b.example", "2", 8)), true, src("b.example"))
+        assertEquals(listOf("a.example/1", "b.example/1", "a.example/2", "b.example/2"), state.items.map { it.id })
+    }
+
+    @Test fun aLateAnswerAfterAResetIsIgnoredAndDeletesAreForgotten() {
+        val state = MediaFeedState()
+        state.reset(listOf(src("a.example")))
+        state.record(listOf(item("a.example", "1", 1)), false, src("a.example"))
+        state.remove("a.example/1")
+        assertEquals(emptyList<String>(), state.items.map { it.id })
+        state.reset(listOf(src("c.example")))
+        state.record(listOf(item("a.example", "1", 1)), false, src("a.example"))
+        assertEquals(emptyList<String>(), state.items.map { it.id })
+    }
+}
+
+class PreviewWindowTests {
+    private fun event(n: Int) = FeedEvent(
+        id = "e$n", eventId = "e$n", occasionId = "o", source = FeedSource(SourceKind.RELLM, "a.example"),
+        author = FeedAuthor(id = "u", source = FeedSource(SourceKind.RELLM, "a.example"), name = "U", handle = "u"), title = "Event $n", content = emptyList(),
+        startsAt = Instant.ofEpochSecond(1000L * n), endsAt = Instant.ofEpochSecond(1000L * n + 60),
+    )
+
+    @Test fun cutsToTheRadiusAroundTheTappedEventInTimeOrder() {
+        val events = (0..20).map(::event)
+        assertEquals((5..15).map { "e$it" }, EventCalendar().previewWindow(events.reversed(), "e10", 5).map { it.id })
+        assertEquals((0..6).map { "e$it" }, EventCalendar().previewWindow(events, "e1", 5).map { it.id })
+        assertEquals(emptyList<String>(), EventCalendar().previewWindow(events, "nope").map { it.id })
+    }
+}

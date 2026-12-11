@@ -1,0 +1,411 @@
+package org.rellm.app.ui
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.shape.CircleShape
+import kotlinx.coroutines.launch
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.draw.alpha
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.ViewList
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.ViewDay
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconToggleButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import org.rellm.core.CalendarSpan
+import org.rellm.core.feed.EventLayout
+import org.rellm.core.feed.FeedEvent
+import org.rellm.core.feed.FeedSource
+import org.rellm.core.feed.SourceKind
+import org.rellm.core.feed.timeGridDay
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
+import java.util.Locale
+
+fun routeOf(event: FeedEvent): Route = Route.Event(event.source.host, event.eventId)
+
+/** The Events tab. */
+@Composable
+fun EventsPage(key: String) {
+    val model = LocalModel.current
+    val events = remember(key) { model.pageModel("events:$key") { EventsModel(model) } }
+    EventsView(events)
+}
+
+@Composable
+fun EventsView(events: EventsModel, showSearch: Boolean = true) {
+    val model = LocalModel.current
+    val book by model.accounts.bookFlow.collectAsState()
+    LaunchedEffect(book) { events.start(); if (events.sources.isNotEmpty()) events.reload() }
+    LaunchedEffect(events.search) { delay(311); events.commitSearch() }
+    Column(Modifier.fillMaxSize()) {
+        if (events.loading) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
+        if (showSearch) PageSearchField(events.search, events::updateSearch, "Search events", onSubmit = events::commitSearch)
+        EventControls(events)
+        TopBarAccessory { CountabilibarView(events.chips, events::toggle, events::toggle) }
+        for (host in events.failedHosts) ErrorLine("$host: couldn't load events", onRetry = events::reload)
+        EventsBody(events, Modifier.weight(1f))
+    }
+}
+
+/** The events in the layout the model is in (a calendar opens its events in a preview). */
+@Composable
+fun EventsBody(events: EventsModel, modifier: Modifier = Modifier) {
+    var preview by remember { mutableStateOf<FeedEvent?>(null) }
+    Box(modifier) {
+        when (events.layout) {
+            EventLayout.CALENDAR -> CalendarView(events, onOpen = { preview = it })
+            EventLayout.LIST -> EventList(events)
+            EventLayout.GRID -> EventGrid(events)
+            EventLayout.ROW -> EventRow(events)
+        }
+    }
+    preview?.let { EventPreview(events.shown, it.id, events.calendar) { preview = null } }
+}
+
+/** The layout buttons of an events list. */
+@Composable
+fun EventLayoutButtons(events: EventsModel) {
+    for (layout in EventLayout.allowed(events.embedded)) {
+        IconToggleButton(checked = events.layout == layout, onCheckedChange = { events.chooseLayout(layout) }) {
+            Icon(
+                when (layout) { EventLayout.LIST -> Icons.AutoMirrored.Filled.ViewList; EventLayout.GRID -> Icons.Filled.GridView; EventLayout.ROW -> Icons.Filled.ViewDay; EventLayout.CALENDAR -> Icons.Filled.CalendarMonth },
+                layout.label, tint = if (events.layout == layout) LocalAppTheme.current.tint else LocalAppTheme.current.muted,
+            )
+        }
+    }
+}
+
+/** The "▽" button: only there while something loaded could be hidden. */
+@Composable
+fun EventFilterButton(events: EventsModel) {
+    if (!events.canFilter) return
+    IconToggleButton(checked = events.hidesStartedOrLong, onCheckedChange = { events.toggleFilter() }) {
+        Icon(Icons.Filled.FilterList, if (events.layout == EventLayout.CALENDAR) "Hide events over 24 hours" else "Hide events already under way", tint = if (events.hidesStartedOrLong) LocalAppTheme.current.tint else LocalAppTheme.current.muted)
+    }
+}
+
+@Composable
+private fun EventControls(events: EventsModel) {
+    Row(Modifier.fillMaxWidth().fadingHorizontalScroll().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        EventLayoutButtons(events)
+        EventFilterButton(events)
+        if (!events.embedded) CutoffRow("Events After", events.endsAfter, events::updateEndsAfter)
+        val target = org.rellm.core.feed.FeedExportTarget.of(false, null, null, model().endpoint.host)
+        ExportButton(target)
+    }
+}
+
+@Composable private fun model() = LocalModel.current
+
+@Composable
+fun ExportButton(target: org.rellm.core.feed.FeedExportTarget?) {
+    target ?: return
+    var open by remember { mutableStateOf(false) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.foundation.layout.Box {
+        IconButton(onClick = { open = true }) { Icon(Icons.Filled.CalendarMonth, "Subscribe to calendar") }
+        androidx.compose.material3.DropdownMenu(open, { open = false }) {
+            org.rellm.core.feed.ExportLinks.calendar(target.host, target.userId)?.let { link ->
+                androidx.compose.material3.DropdownMenuItem(text = { Text("Copy calendar link (.ics)") }, onClick = { open = false; copyAndToast(context, link) })
+            }
+        }
+    }
+}
+
+// Layouts that list events
+
+@Composable
+private fun EventList(events: EventsModel) {
+    val agenda = events.agenda
+    if (agenda.isEmpty()) { EmptyState(if (events.loading) "Loading events…" else "No upcoming events"); return }
+    val format = DateTimeFormatter.ofPattern("EEEE, MMMM d")
+    LazyColumn(Modifier.fillMaxSize()) {
+        for ((day, list) in agenda) {
+            item("day:$day") { Text(format.format(day), Modifier.padding(horizontal = 16.dp, vertical = 8.dp), fontWeight = FontWeight.SemiBold, color = LocalAppTheme.current.muted) }
+            items(list, key = { "$day:${it.id}" }) { EventCard(it, events.calendar) }
+        }
+        item("end") { Box(Modifier.padding(32.dp)) }
+    }
+}
+
+@Composable
+private fun EventGrid(events: EventsModel) {
+    val list = events.upcoming
+    if (list.isEmpty()) { EmptyState(if (events.loading) "Loading events…" else "No upcoming events"); return }
+    LazyVerticalGrid(GridCells.Adaptive(300.dp), Modifier.fillMaxSize()) { gridItems(list, key = { it.id }) { EventCard(it, events.calendar) } }
+}
+
+@Composable
+private fun EventRow(events: EventsModel) {
+    val list = events.upcoming
+    if (list.isEmpty()) { EmptyState(if (events.loading) "Loading events…" else "No upcoming events"); return }
+    LazyRow(Modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp)) {
+        items(list, key = { it.id }) { Box(Modifier.width(300.dp)) { EventCard(it, events.calendar) } }
+    }
+}
+
+@Composable
+fun EventCard(event: FeedEvent, calendar: org.rellm.core.feed.EventCalendar = org.rellm.core.feed.EventCalendar(), onClick: (() -> Unit)? = null) {
+    val nav = LocalNav.current
+    val actions = rememberRichActions()
+    SourceCard(event.source, onClick = onClick ?: { nav.push(routeOf(event)) }) { theme ->
+        Box {
+        UnverifiedWarning(event.author, Modifier.align(Alignment.TopEnd))
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(event.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text("${DateTimeFormatter.ofPattern("EEE, MMM d").format(calendar.dayOf(event.startsAt))} · ${calendar.timeRange(event)}", color = theme.tint, fontSize = 14.sp)
+            event.location?.takeIf { it.isNotBlank() }?.let { Text("📍︎ $it", fontSize = 13.sp, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            if (event.content.isNotEmpty()) RichText(event.content, actions, maxBlocks = 2, textStyle = MaterialTheme.typography.bodyMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Avatar(event.author, 20.dp)
+                Text(event.author.name, fontSize = 12.sp, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                if (event.goingCount > 0) Text("${event.goingCount} going", fontSize = 12.sp, color = theme.muted)
+            }
+        }
+        }
+    }
+}
+
+/**
+ * What a tap on a calendar event opens, as the web app's `calendarPreviewModalView`: the event's card in the middle of a row of its neighbors'
+ * cards (the events before it to the left, after it to the right), with previous / next buttons and a slider along the top to move through
+ * them, and a close button. Tapping outside closes it.
+ */
+@Composable
+private fun EventPreview(events: List<FeedEvent>, selectedId: String, calendar: org.rellm.core.feed.EventCalendar, onDismiss: () -> Unit) {
+    val window = remember(events, selectedId) { calendar.previewWindow(events, selectedId) }
+    if (window.isEmpty()) { onDismiss(); return }
+    val theme = LocalAppTheme.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val pager = androidx.compose.foundation.pager.rememberPagerState(initialPage = window.indexOfFirst { it.id == selectedId }.coerceAtLeast(0)) { window.size }
+    fun seek(page: Int) { scope.launch { pager.animateScrollToPage(page.coerceIn(0, window.lastIndex)) } }
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        androidx.compose.foundation.layout.BoxWithConstraints(
+            Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.4f)).clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null, onClick = onDismiss),
+        ) {
+            val screenWidth = maxWidth
+            val cardWidth = minOf(screenWidth - 56.dp, 380.dp)
+            Column(Modifier.fillMaxSize().systemBarsPadding().padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    Modifier.widthIn(max = 420.dp).fillMaxWidth().padding(horizontal = 16.dp).clip(CircleShape).background(theme.background.copy(alpha = 0.94f)).padding(horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton({ seek(pager.currentPage - 1) }, enabled = pager.currentPage > 0) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Previous event") }
+                    androidx.compose.material3.Slider(
+                        pager.currentPage.toFloat(), { seek(it.toInt().coerceIn(0, window.lastIndex)) }, Modifier.weight(1f),
+                        valueRange = 0f..maxOf(1, window.lastIndex).toFloat(), steps = maxOf(0, window.lastIndex - 1), enabled = window.size > 1,
+                    )
+                    IconButton({ seek(pager.currentPage + 1) }, enabled = pager.currentPage < window.lastIndex) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next event") }
+                    IconButton(onDismiss) { Icon(Icons.Filled.Close, "Close") }
+                }
+                androidx.compose.foundation.pager.HorizontalPager(
+                    pager, Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = (screenWidth - cardWidth) / 2),
+                    pageSize = androidx.compose.foundation.pager.PageSize.Fixed(cardWidth), pageSpacing = 12.dp, verticalAlignment = Alignment.Top,
+                ) { page ->
+                    val event = window[page]
+                    Column(
+                        Modifier.width(cardWidth).alpha(if (page == pager.currentPage) 1f else 0.7f).clip(RoundedCornerShape(14.dp)).background(theme.background)
+                            .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) {}
+                            .verticalScroll(androidx.compose.foundation.rememberScrollState()),
+                    ) { EventCard(event, calendar) }
+                }
+            }
+        }
+    }
+}
+
+// The calendar: a month of day cells, or a week/day time grid
+
+@Composable
+private fun CalendarView(events: EventsModel, onOpen: (FeedEvent) -> Unit) {
+    val calendar = events.calendar
+    val title = when (events.span) {
+        CalendarSpan.MONTH -> DateTimeFormatter.ofPattern("MMMM yyyy").format(events.anchor)
+        CalendarSpan.WEEK -> "${DateTimeFormatter.ofPattern("MMM d").format(events.anchor)} – ${DateTimeFormatter.ofPattern("MMM d, yyyy").format(events.anchor.plusDays(6))}"
+        CalendarSpan.DAY -> DateTimeFormatter.ofPattern("EEEE, MMM d, yyyy").format(events.anchor)
+    }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { events.move(-1) }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Previous") }
+            Text(title, Modifier.weight(1f), textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (events.loading) androidx.compose.material3.CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+            IconButton(onClick = { events.move(1) }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next") }
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = events::today) { Text("Today") }
+            Box(Modifier.weight(1f))
+            for (span in CalendarSpan.entries.sortedBy { listOf(CalendarSpan.MONTH, CalendarSpan.WEEK, CalendarSpan.DAY).indexOf(it) }) {
+                FilterChip(selected = events.span == span, onClick = { events.chooseSpan(span) }, label = { Text(span.name.lowercase().replaceFirstChar { it.uppercase() }) })
+            }
+        }
+        var drag by remember { mutableStateOf(0f) }
+        AnimatedContent(
+            targetState = events.anchor to events.span,
+            transitionSpec = {
+                val forward = targetState.first > initialState.first
+                (slideInHorizontally(tween(220)) { if (forward) it / 3 else -it / 3 } + fadeIn(tween(220))) togetherWith
+                    (slideOutHorizontally(tween(220)) { if (forward) -it / 3 else it / 3 } + fadeOut(tween(150))) using SizeTransform(clip = false)
+            },
+            modifier = Modifier.fillMaxSize().pointerInput(events.span) {
+                // A sideways swipe pages the calendar (a flick pages a whole span).
+                detectHorizontalDragGestures(onDragStart = { drag = 0f }, onDragEnd = { if (drag > 120f) events.move(-1) else if (drag < -120f) events.move(1) }) { _, delta -> drag += delta }
+            },
+            label = "calendar",
+        ) { (anchor, span) ->
+            when (span) {
+                CalendarSpan.MONTH -> MonthGrid(events, anchor, onOpen)
+                else -> TimeGrid(events, anchor, span, onOpen)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MonthGrid(events: EventsModel, anchor: LocalDate, onOpen: (FeedEvent) -> Unit) {
+    val theme = LocalAppTheme.current
+    val weeks = remember(anchor, events.shown) { events.calendar.weeks(anchor, events.shown, java.time.Instant.now()) }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth()) {
+            for (label in events.calendar.weekdayLabels()) Text(label, Modifier.weight(1f), textAlign = TextAlign.Center, fontSize = 12.sp, color = theme.muted)
+        }
+        for (week in weeks) {
+            Row(Modifier.fillMaxWidth().weight(1f)) {
+                for (day in week) {
+                    Column(
+                        Modifier.weight(1f).fillMaxHeight().background(if (day.isToday) theme.tint.copy(alpha = 0.08f) else androidx.compose.ui.graphics.Color.Transparent)
+                            .clickable { events.show(day.date) }.padding(2.dp),
+                    ) {
+                        Text(
+                            "${day.date.dayOfMonth}", fontSize = 12.sp, fontWeight = if (day.isToday) FontWeight.Bold else FontWeight.Normal,
+                            color = if (day.inMonth) (if (day.isToday) theme.tint else theme.text) else theme.muted.copy(alpha = 0.5f), modifier = Modifier.align(Alignment.CenterHorizontally),
+                        )
+                        for (event in day.events.take(3)) EventChip(event, onOpen)
+                        if (day.events.size > 3) Text("+${day.events.size - 3}", fontSize = 10.sp, color = theme.muted, modifier = Modifier.padding(start = 3.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** An event's chip in the calendar, colored by the server it is from. */
+@Composable
+private fun EventChip(event: FeedEvent, onOpen: (FeedEvent) -> Unit) {
+    val model = LocalModel.current
+    val others by model.otherBrandings.collectAsState()
+    val theme = themeFor(event.source.host.takeIf { event.source.kind == SourceKind.RELLM }, others)
+    Text(
+        event.title, fontSize = 10.sp, lineHeight = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = theme.onPrimary,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp).clip(RoundedCornerShape(3.dp)).background(theme.primary).clickable { onOpen(event) }.padding(horizontal = 3.dp, vertical = 1.dp),
+    )
+}
+
+private val HOUR_HEIGHT = 52.dp
+
+@Composable
+private fun TimeGrid(events: EventsModel, anchor: LocalDate, span: CalendarSpan, onOpen: (FeedEvent) -> Unit) {
+    val theme = LocalAppTheme.current
+    val calendar = events.calendar
+    val days = remember(anchor, span) { calendar.days(anchor, span, emptyList(), java.time.Instant.now()).map { it.date } }
+    val grid = remember(days, events.shown) { days.map { calendar.timeGridDay(it, events.shown) } }
+    val scroll = rememberScrollState(with(androidx.compose.ui.platform.LocalDensity.current) { (HOUR_HEIGHT * 7).roundToPx() })
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(start = 44.dp)) {
+            for (d in grid) Column(Modifier.weight(1f).clickable { if (span == CalendarSpan.WEEK) events.show(d.date) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(d.date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()), fontSize = 11.sp, color = theme.muted)
+                Text("${d.date.dayOfMonth}", fontWeight = if (d.date == LocalDate.now()) FontWeight.Bold else FontWeight.Normal, color = if (d.date == LocalDate.now()) theme.tint else theme.text)
+                for (event in d.allDay.take(2)) EventChip(event, onOpen)
+            }
+        }
+        Row(Modifier.fillMaxSize().verticalScroll(scroll)) {
+            Column(Modifier.width(44.dp)) {
+                for (hour in 0 until 24) Box(Modifier.height(HOUR_HEIGHT)) {
+                    Text(java.time.LocalTime.of(hour, 0).format(DateTimeFormatter.ofPattern("h a")), fontSize = 10.sp, color = theme.muted, modifier = Modifier.padding(end = 4.dp).align(Alignment.TopEnd))
+                }
+            }
+            for (d in grid) {
+                BoxWithConstraints(Modifier.weight(1f).height(HOUR_HEIGHT * 24)) {
+                    for (hour in 0 until 24) Box(Modifier.offset(y = HOUR_HEIGHT * hour).fillMaxWidth().height(1.dp).background(theme.outline.copy(alpha = 0.6f)))
+                    val width = maxWidth
+                    for (slot in d.slots) {
+                        val w = width / slot.lanes
+                        val model = LocalModel.current
+                        val others by model.otherBrandings.collectAsState()
+                        val look = themeFor(slot.event.source.host.takeIf { slot.event.source.kind == SourceKind.RELLM }, others)
+                        Text(
+                            slot.event.title, fontSize = 11.sp, lineHeight = 13.sp, color = look.onPrimary, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.offset(x = w * slot.lane, y = HOUR_HEIGHT * (slot.startMinute / 60f)).width(w).height(HOUR_HEIGHT * ((slot.endMinute - slot.startMinute) / 60f))
+                                .padding(1.dp).clip(RoundedCornerShape(4.dp)).background(look.primary).clickable { onOpen(slot.event) }.padding(3.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
