@@ -250,7 +250,7 @@ private fun AppTopBar(model: AppModel, branding: ServerBranding, tabs: List<AppT
         actions = {
             val signedIn = book.rellm.any { it.enabled && !it.needsPassword } || book.enabledMastodon.isNotEmpty() || book.enabledBluesky.isNotEmpty()
             CountedIcon(Icons.Filled.Email, "Messages", badges.messages, badges.tags, { nav.open(Panel.MESSAGES) }, bottomStart = badges.notes, topStart = badges.adminNotes, busy = book.rellm.any { it.enabled && !it.needsPassword } && !inboxLoaded)
-            CountedIcon(Icons.Filled.Star, "Starred", badges.starsHere, badges.starsServer, { nav.open(Panel.STARRED) })
+            CountedIcon(Icons.Filled.Star, "Starred", badges.starsHere, badges.starsServer, { nav.open(Panel.STARRED) }, bottomEndMore = badges.starsServerMore, bottomEndBusy = badges.starsLoading && badges.starsServer == 0)
             IconButton(onClick = { nav.open(Panel.CREATE) }) { Icon(Icons.Filled.Add, "Create") }
             if (signedIn) {
                 IconButton(onClick = { nav.open(Panel.ACCOUNTS) }) { AccountsMenuIcon(book, model) }
@@ -269,22 +269,23 @@ private fun AppTopBar(model: AppModel, branding: ServerBranding, tabs: List<AppT
 @Composable
 private fun CountedIcon(
     icon: ImageVector, description: String, topEnd: Int, bottomEnd: Int, onClick: () -> Unit,
-    bottomStart: Int = 0, topStart: Int = 0, busy: Boolean = false,
+    bottomStart: Int = 0, topStart: Int = 0, busy: Boolean = false, bottomEndMore: Boolean = false, bottomEndBusy: Boolean = false,
 ) {
     val theme = LocalAppTheme.current
     IconButton(onClick = onClick) {
         Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
             Icon(icon, description)
             @Composable
-            fun corner(count: Int, alignment: Alignment, color: Color) {
+            fun corner(count: Int, alignment: Alignment, color: Color, more: Boolean = false) {
                 if (count > 0) Text(
-                    if (count > 99) "99+" else "$count", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                    if (count > 99) "99+" else if (more) "$count+" else "$count", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1,
                     modifier = Modifier.align(alignment).clip(CircleShape).background(color).padding(horizontal = 4.dp, vertical = 1.dp),
                 )
             }
             if (busy && topEnd == 0) CircularProgressIndicator(Modifier.align(Alignment.TopEnd).size(10.dp), strokeWidth = 1.5.dp, color = theme.onPrimary)
             corner(topEnd, Alignment.TopEnd, Color(0xFFD32F2F))
-            corner(bottomEnd, Alignment.BottomEnd, Color(0xFFE08A1E))
+            if (bottomEndBusy && bottomEnd == 0) CircularProgressIndicator(Modifier.align(Alignment.BottomEnd).size(10.dp), strokeWidth = 1.5.dp, color = theme.onPrimary)
+            corner(bottomEnd, Alignment.BottomEnd, Color(0xFFE08A1E), bottomEndMore)
             corner(bottomStart, Alignment.BottomStart, Color(0xFF2F7DE1))
             corner(topStart, Alignment.TopStart, Color(0xFF7B4FD6))
         }

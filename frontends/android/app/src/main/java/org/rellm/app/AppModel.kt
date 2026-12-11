@@ -39,6 +39,7 @@ class AppModel(context: Context) {
     val appName: String = BuildConfig.APP_NAME
     val prefs = Prefs(appContext)
     val stars = Stars(appContext)
+    val starredModel: org.rellm.app.ui.StarredModel by lazy { org.rellm.app.ui.StarredModel(this) }
     val playback = org.rellm.app.media.PlaybackCenter(appContext, prefs)
 
     private val transport = OkHttpTransport()
@@ -77,7 +78,7 @@ class AppModel(context: Context) {
     fun dropPageModels(prefix: String) = synchronized(pageState) { pageState.keys.removeAll { it.startsWith(prefix) } }
 
     /** The four counts on the top bar: unread messages, tags to answer, unread notes on the reader's subscriptions, and (admins) on any. */
-    data class Badges(val messages: Int = 0, val tags: Int = 0, val notes: Int = 0, val adminNotes: Int = 0, val starsHere: Int = 0, val starsServer: Int = 0)
+    data class Badges(val messages: Int = 0, val tags: Int = 0, val notes: Int = 0, val adminNotes: Int = 0, val starsHere: Int = 0, val starsServer: Int = 0, val starsServerMore: Boolean = false, val starsLoading: Boolean = false)
     val badges = MutableStateFlow(Badges())
     /** Whether the inbox has been read at least once (until then the Messages button shows a spinner). */
     val inboxLoadedFlow = MutableStateFlow(false)
@@ -118,7 +119,7 @@ class AppModel(context: Context) {
         refreshStarBadges()
         scope.launch {
             // Keep the tokens fresh (they last 15 minutes) and follow sign-ins, sign-outs and switches.
-            launch { accounts.bookFlow.collect { refreshMediaTokens(); refreshAdminState() } }
+            launch { accounts.bookFlow.collect { refreshMediaTokens(); refreshAdminState(); starredModel.loadServer() } }
             while (true) { delay(MEDIA_TOKEN_REFRESH_MS); refreshMediaTokens() }
         }
     }
