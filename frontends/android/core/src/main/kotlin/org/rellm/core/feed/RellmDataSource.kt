@@ -521,6 +521,51 @@ class RellmDataSource(
         return call("UpdateUser", user.build()) { Users.User.parseFrom(it) }
     }
 
+    /** The picture of a user as this server serves it (private pictures still need `model.authorize`). */
+    fun avatarUrl(user: Users.User): String? = if (user.hasAvatar()) adapter.mediaUrl(user.avatar, "medium") else null
+
+    suspend fun ownProfile(): ProfileDetail = ProfileDetail.of(currentUser())
+
+    /** Saves a change to the signed-in user's profile, starting from a fresh copy of the user (never one a page has been holding). */
+    suspend fun updateProfile(change: ProfileChange): ProfileDetail {
+        val user = currentUser().toBuilder()
+        change.apply(user)
+        return ProfileDetail.of(call("UpdateUser", user.build()) { Users.User.parseFrom(it) })
+    }
+
+    /** Sends a code to the phone (`tel:`) or email (`mailto:`) saved on the profile. */
+    suspend fun startVerification(value: String) {
+        call("StartContactMethodVerification", Users.ContactMethod.newBuilder().setValue(value).build()) { }
+    }
+
+    suspend fun verify(value: String, code: String) {
+        call("VerifyContactMethod", Users.VerifyContactMethodRequest.newBuilder().setValue(value).setCode(code.trim()).build()) { }
+    }
+
+    /**
+     * Sets a new password. An account that has one proves it with [current]; one that doesn't confirms a code sent to a verified
+     * contact (the first try, with no code, is what sends it).
+     */
+    suspend fun changePassword(userId: String, current: String?, new: String, code: String?): PasswordChangeOutcome {
+        val request = Authentication.ResetPasswordRequest.newBuilder().setUserId(userId).setPassword(new)
+        if (!current.isNullOrEmpty()) request.currentPassword = current
+        if (!code.isNullOrEmpty()) request.verificationCode = code
+        return try {
+            call("ResetPassword", request.build()) { }
+            PasswordChangeOutcome.CHANGED
+        } catch (e: RpcException) {
+            when (e.serverMessage) {
+                "verification_required" -> PasswordChangeOutcome.NEEDS_CODE
+                "verification_could_not_be_sent" -> PasswordChangeOutcome.CODE_COULD_NOT_BE_SENT
+                else -> throw e
+            }
+        }
+    }
+
+    suspend fun deleteAccount(userId: String) {
+        call("DeleteUser", Users.User.newBuilder().setId(userId).build()) { }
+    }
+
     /** Whether friends (mutual follows) may tag the signed-in user without asking: `UNMODERATED` is yes, `PENDING` asks first. */
     suspend fun setFriendTagModeration(moderation: VisibilityModeration.Moderation): Users.User =
         call("UpdateUser", currentUser().toBuilder().setFriendTagModeration(moderation).build()) { Users.User.parseFrom(it) }

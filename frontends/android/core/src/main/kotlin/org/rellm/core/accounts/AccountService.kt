@@ -213,6 +213,14 @@ class AccountService(
         update { it.copy(rellm = it.rellm.filter { a -> a.id != accountId }) }
     }
 
+    /** Forgets an account whose user was just deleted (there is no session left to sign out of). */
+    fun forgetRellm(accountId: String) = update { it.copy(rellm = it.rellm.filter { a -> a.id != accountId }) }
+
+    /** Keeps the book's copy of an account's name, username and picture in step with what its owner just saved. */
+    fun noteRellmProfile(accountId: String, username: String, displayName: String?, avatarMediaId: String?) = update {
+        it.copy(rellm = it.rellm.map { a -> if (a.id == accountId) a.copy(username = username, displayName = displayName?.ifEmpty { null }, avatarMediaId = avatarMediaId) else a })
+    }
+
     // Other accounts and servers
 
     fun setEnabled(enabled: Boolean, accountId: String) = update { it.withEnabled(enabled, accountId) }

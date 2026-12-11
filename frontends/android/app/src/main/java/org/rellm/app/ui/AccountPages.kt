@@ -88,40 +88,6 @@ fun SessionsPage() {
     }
 }
 
-/** Name and bio of one Rellm account. */
-@Composable
-fun EditProfilePage(accountId: String) {
-    val model = LocalModel.current
-    val nav = LocalNav.current
-    val book by model.accounts.bookFlow.collectAsState()
-    val account = book.rellm.firstOrNull { it.id == accountId }
-    val scope = rememberCoroutineScope()
-    var name by remember { mutableStateOf<String?>(null) }
-    var bio by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf<String?>(null) }
-    var busy by remember { mutableStateOf(false) }
-    if (account == null) { EmptyState("That account is gone"); return }
-    LaunchedEffect(accountId) {
-        try { val u = model.dataSource(account.host, account.id).currentUser(); name = u.realName; bio = u.bio } catch (e: CancellationException) { throw e } catch (e: Exception) { error = FeedFailure.message(e) }
-    }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Edit Profile", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        Text("@${account.username}@${account.host}", color = LocalAppTheme.current.muted)
-        error?.let { ErrorLine(it) }
-        if (name == null && error == null) Loading(Modifier.fillMaxWidth())
-        name?.let { current ->
-            OutlinedTextField(current, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(bio, { bio = it }, label = { Text("Bio (Markdown)") }, minLines = 4, modifier = Modifier.fillMaxWidth())
-            Button({
-                busy = true; error = null
-                scope.launch {
-                    try { model.dataSource(account.host, account.id).updateProfile(current, bio); nav.pop() } catch (e: CancellationException) { throw e } catch (e: Exception) { error = FeedFailure.message(e) } finally { busy = false }
-                }
-            }, enabled = !busy) { Text("Save") }
-        }
-    }
-}
-
 /** Reader preferences: the default feed, social embeds, the events layout, and the debug switches. */
 @Composable
 fun SettingsPage() {

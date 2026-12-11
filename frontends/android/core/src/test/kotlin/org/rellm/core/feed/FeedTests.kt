@@ -305,3 +305,57 @@ class RecurrenceTests {
         assertTrue(Recurrence.DAY.startsAfter(last, 0, null).isEmpty())
     }
 }
+
+class ProfileEditTests {
+    private fun user(email: String? = null, signIn: Boolean = false) = rellm.Users.User.newBuilder().setId("u1").setUsername("sam").setRealName("Sam").apply {
+        if (email != null) setEmail(rellm.Users.ContactMethod.newBuilder().setValue("mailto:$email").setUseForSignIn(signIn).setConsentState(rellm.Users.ContactConsentState.CONTACT_CONSENT_GRANTED))
+    }.build()
+
+    @Test
+    fun anUnchangedFormIsNoChange() {
+        val detail = ProfileDetail.of(user("a@b.co", true))
+        assertEquals("a@b.co", detail.email?.value)
+        assertNull(ContactFields(detail.email).change(detail.email))
+    }
+
+    @Test
+    fun aNewValueStartsWithSignInUnsetAndAnEmptyOneRemoves() {
+        val detail = ProfileDetail.of(user("a@b.co", true))
+        val changed = ContactFields(detail.email).copy(value = " c@d.co ").change(detail.email) as ProfileChange.ContactChange.Set
+        assertEquals("c@d.co", changed.value)
+        assertNull(changed.useForSignIn)
+        assertEquals(ProfileChange.ContactChange.Remove, ContactFields(detail.email).copy(value = " ").change(detail.email))
+        assertNull(ContactFields().change(null))
+    }
+
+    @Test
+    fun applyingAChangeKeepsEverythingElseAndAddsTheScheme() {
+        val builder = user("a@b.co", true).toBuilder()
+        ProfileChange(
+            realName = " Sam L ", approvesFollowers = true, friendsTagFreely = true, avatar = ProfileChange.AvatarChange.Set("m9"),
+            email = ProfileChange.ContactChange.Set("x@y.co", VisibilityChoice.LIMITED, null, false), phone = ProfileChange.ContactChange.Set("+15551234", VisibilityChoice.PRIVATE, null, true),
+        ).apply(builder)
+        val out = ProfileDetail.of(builder.build())
+        assertEquals("Sam L", out.realName)
+        assertEquals("sam", out.username)
+        assertTrue(out.approvesFollowers && out.friendsTagFreely)
+        assertEquals("m9", out.avatarMediaId)
+        assertEquals("x@y.co", out.email?.value)
+        assertEquals(VisibilityChoice.LIMITED, out.email?.visibility)
+        // Sign-in stays as it was when the change sends none; consent follows the change.
+        assertTrue(out.email!!.useForSignIn)
+        assertFalse(out.email!!.consent)
+        assertEquals("+15551234", out.phone?.value)
+        assertTrue(out.phone!!.consent)
+    }
+
+    @Test
+    fun removingClearsTheContactAndThePicture() {
+        val builder = user("a@b.co").toBuilder().setAvatar(rellm.MediaOuterClass.MediaReference.newBuilder().setId("m1"))
+        ProfileChange(avatar = ProfileChange.AvatarChange.Remove, email = ProfileChange.ContactChange.Remove).apply(builder)
+        val out = ProfileDetail.of(builder.build())
+        assertNull(out.avatarMediaId)
+        assertNull(out.email)
+        assertTrue(ProfileChange().isEmpty)
+    }
+}

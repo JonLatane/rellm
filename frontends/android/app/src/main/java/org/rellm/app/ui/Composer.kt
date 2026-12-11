@@ -270,13 +270,15 @@ private fun PeopleList(people: MutableList<FeedAuthor>, addLabel: String, icon: 
 }
 
 @Composable
-private fun VisibilityField(value: VisibilityChoice, onChange: (VisibilityChoice) -> Unit) {
+internal fun VisibilityField(
+    value: VisibilityChoice, label: String = "Who can see it", choices: List<VisibilityChoice> = VisibilityChoice.entries, onChange: (VisibilityChoice) -> Unit,
+) {
     var open by remember { mutableStateOf(false) }
     Column {
         Box {
-            OutlinedButton({ open = true }, Modifier.fillMaxWidth()) { Text("Who can see it: ${value.label}", Modifier.weight(1f)) }
+            OutlinedButton({ open = true }, Modifier.fillMaxWidth()) { Text("$label: ${value.label}", Modifier.weight(1f)) }
             DropdownMenu(open, { open = false }) {
-                for (choice in VisibilityChoice.entries) DropdownMenuItem(text = { Column { Text(choice.label); Text(choice.summary, fontSize = 12.sp, color = LocalAppTheme.current.muted) } }, onClick = { open = false; onChange(choice) })
+                for (choice in choices) DropdownMenuItem(text = { Column { Text(choice.label); Text(choice.summary, fontSize = 12.sp, color = LocalAppTheme.current.muted) } }, onClick = { open = false; onChange(choice) })
             }
         }
         Text(value.summary, fontSize = 12.sp, color = LocalAppTheme.current.muted, modifier = Modifier.padding(start = 4.dp, top = 2.dp))
