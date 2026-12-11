@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -245,5 +246,18 @@ fun SectionHeader(title: String, modifier: Modifier = Modifier, trailing: @Compo
     Row(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         trailing()
+    }
+}
+
+/** Installs the theme of the server a page's content is from, as the page's colors and the system tint (a profile on another server wears that server's look). */
+@Composable
+fun SourceThemed(source: FeedSource?, content: @Composable () -> Unit) {
+    val model = LocalModel.current
+    val others by model.otherBrandings.collectAsState()
+    val host = source?.takeIf { it.kind == SourceKind.RELLM }?.host
+    androidx.compose.runtime.LaunchedEffect(host) { host?.let(model::learn) }
+    val theme = themeFor(host, others)
+    androidx.compose.runtime.CompositionLocalProvider(LocalAppTheme provides theme) {
+        Box(Modifier.fillMaxSize().background(theme.background)) { content() }
     }
 }

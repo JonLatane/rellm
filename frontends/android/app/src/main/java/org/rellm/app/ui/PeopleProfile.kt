@@ -1,0 +1,320 @@
+package org.rellm.app.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.rellm.app.AppModel
+import org.rellm.core.content.MarkdownParser
+import org.rellm.core.content.ProfileRef
+import org.rellm.core.federation.array
+import org.rellm.core.federation.get
+import org.rellm.core.federation.int
+import org.rellm.core.federation.text
+import org.rellm.core.feed.FeedAuthorFilter
+import org.rellm.core.feed.FeedSource
+import org.rellm.core.feed.FeedUser
+import org.rellm.core.feed.FeedExportTarget
+import org.rellm.core.feed.SourceKind
+import rellm.Users
+
+/** The People tab's list: every active Rellm server's people, a page at a time from each, interleaved. */
+class UsersModel(private val app: AppModel, private val listing: Users.UserListingType = Users.UserListingType.EVERYONE, private val relatedTo: Pair<String, String>? = null) {
+    var users by mutableStateOf<List<FeedUser>>(emptyList())
+        private set
+    var loading by mutableStateOf(true)
+        private set
+    var error by mutableStateOf<String?>(null)
+        private set
+    var search by mutableStateOf("")
+        private set
+    var hidden by mutableStateOf<Set<String>>(emptySet())
+        private set
+    var counts by mutableStateOf<Map<String, Int>>(emptyMap())
+        private set
+
+    private val next = HashMap<String, Int?>()
+    private val perServer = HashMap<String, List<FeedUser>>()
+    private var committed = ""
+    private var generation = 0
+    private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate)
+
+    val servers: List<String>
+        get() = if (relatedTo != null) listOf(relatedTo.first) else app.accounts.book.let { book -> book.rellmServers(app.endpoint.host).filter { !book.isPaused(FeedSource(SourceKind.RELLM, it)) } }
+
+    fun updateSearch(text: String) { search = text }
+    fun commitSearch() { if (search != committed) reload() }
+    fun toggle(host: String) { hidden = if (host in hidden) hidden - host else hidden + host; publish() }
+
+    fun reload() {
+        val mine = ++generation
+        committed = search
+        loading = true; error = null
+        next.clear(); perServer.clear()
+        scope.launch {
+            val hosts = servers
+            hosts.forEach { next[it] = 0 }
+            for (host in hosts) { if (mine != generation) return@launch; loadPage(host, mine) }
+            if (mine == generation) loading = false
+        }
+    }
+
+    fun more() {
+        if (loading) return
+        val mine = generation
+        val hosts = servers.filter { next[it] != null }
+        if (hosts.isEmpty()) return
+        loading = true
+        scope.launch {
+            for (host in hosts) { if (mine != generation) return@launch; loadPage(host, mine) }
+            if (mine == generation) loading = false
+        }
+    }
+
+    val canLoadMore: Boolean get() = servers.any { next[it] != null }
+
+    private suspend fun loadPage(host: String, mine: Int) {
+        val page = next[host] ?: return
+        try {
+            val ds = app.dataSource(host)
+            val result = if (relatedTo != null) ds.relatedUsers(listing, relatedTo.second, committed.ifBlank { null }, page) else ds.users(listing, committed.ifBlank { null }, page)
+            if (mine != generation) return
+            perServer[host] = (perServer[host] ?: emptyList()) + result.users
+            next[host] = if (result.hasMore) page + 1 else null
+            publish()
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+            if (mine == generation) { next[host] = null; error = org.rellm.core.feed.FeedFailure.message(e) }
+        }
+    }
+
+    /** One from each server in turn, so a big server doesn't bury a small one. */
+    private fun publish() {
+        counts = perServer.mapValues { it.value.size }
+        val lists = servers.filter { it !in hidden }.map { perServer[it] ?: emptyList() }
+        val merged = ArrayList<FeedUser>()
+        var i = 0
+        while (lists.any { i < it.size }) { lists.forEach { if (i < it.size) merged += it[i] }; i++ }
+        users = merged
+    }
+}
+
+@Composable
+fun PeoplePage(key: String) {
+    val model = LocalModel.current
+    val users = remember(key) { model.pageModel("people:$key") { UsersModel(model) } }
+    UsersList(users, header = true)
+}
+
+@Composable
+fun UsersList(users: UsersModel, header: Boolean) {
+    val model = LocalModel.current
+    val nav = LocalNav.current
+    val theme = LocalAppTheme.current
+    val book by model.accounts.bookFlow.collectAsState()
+    LaunchedEffect(book) { users.reload() }
+    LaunchedEffect(users.search) { delay(311); users.commitSearch() }
+    val state = rememberLazyListState()
+    LaunchedEffect(state, users.users.size) {
+        androidx.compose.runtime.snapshotFlow { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.collect { last -> if (last >= users.users.size - 4) users.more() }
+    }
+    Column(Modifier.fillMaxSize()) {
+        if (header) PageSearchField(users.search, users::updateSearch, "Search people", Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+        if (users.servers.size > 1) Row(Modifier.padding(horizontal = 12.dp).fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (host in users.servers) FilterChip(selected = host !in users.hidden, onClick = { users.toggle(host) }, label = { Text("$host · ${users.counts[host] ?: 0}") })
+        }
+        users.error?.let { ErrorLine(it, onRetry = users::reload) }
+        if (users.users.isEmpty() && !users.loading && users.error == null) EmptyState("No people found")
+        LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(users.users, key = { it.listId }) { user -> UserRow(user) { nav.openProfile(user.author.profile ?: ProfileRef.Rellm(user.author.name, user.source.host), model.endpoint.host) } }
+            if (users.loading) item { Loading(Modifier.fillMaxWidth().padding(16.dp)) }
+        }
+    }
+}
+
+@Composable
+fun UserRow(user: FeedUser, onClick: () -> Unit) {
+    val theme = LocalAppTheme.current
+    SourceCard(user.source, onClick = onClick) { t ->
+        Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Avatar(user.author, 44.dp)
+            Column(Modifier.weight(1f)) {
+                Text(user.author.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(user.author.handle, fontSize = 12.sp, color = t.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (user.bio.isNotBlank()) Text(user.bio, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+            }
+            if (user.following == true) Text("Following", fontSize = 12.sp, color = theme.tint)
+        }
+    }
+}
+
+/** Followers / Following / Friends / Follow requests of one person. */
+@Composable
+fun UserListPage(route: Route.UserList) {
+    val model = LocalModel.current
+    val listing = when (route.kind) {
+        UserListKind.FOLLOWERS -> Users.UserListingType.FOLLOWERS
+        UserListKind.FOLLOWING -> Users.UserListingType.FOLLOWING
+        UserListKind.FRIENDS -> Users.UserListingType.FRIENDS
+        UserListKind.REQUESTS -> Users.UserListingType.FOLLOW_REQUESTS
+    }
+    val users = remember(route) { model.pageModel("users:${route.host}:${route.userId}:${route.kind}") { UsersModel(model, listing, route.host to route.userId) } }
+    Column(Modifier.fillMaxSize()) {
+        Text(route.kind.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 16.dp, top = 12.dp))
+        UsersList(users, header = false)
+    }
+}
+
+/** What a profile page shows, from whichever network the person is on. */
+private data class ProfileData(
+    val name: String, val handle: String, val avatarUrl: String?, val bio: List<org.rellm.core.content.RichBlock>, val bioPlain: String,
+    val counts: List<Pair<String, Int>>, val userId: String?, val following: Boolean?, val webUrl: String?, val filter: FeedAuthorFilter,
+    val canFollow: Boolean, val followerLists: Boolean, val self: Boolean, val visibilityNote: String? = null,
+)
+
+@Composable
+fun ProfilePage(ref: ProfileRef) {
+    val model = LocalModel.current
+    val nav = LocalNav.current
+    val book by model.accounts.bookFlow.collectAsState()
+    val scope = rememberCoroutineScope()
+    var data by remember(ref) { mutableStateOf<ProfileData?>(null) }
+    var error by remember(ref) { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var reload by remember { mutableStateOf(0) }
+    val host = (ref as? ProfileRef.Rellm)?.host ?: model.endpoint.host
+    val source = when (ref) {
+        is ProfileRef.Rellm -> FeedSource(SourceKind.RELLM, host)
+        is ProfileRef.Mastodon -> FeedSource(SourceKind.MASTODON, ref.instance)
+        is ProfileRef.Bluesky -> FeedSource.BLUESKY
+    }
+    LaunchedEffect(ref, book.rellm, reload) {
+        if (data == null || reload > 0) error = null
+        try { data = loadProfile(model, ref, host) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { error = org.rellm.core.feed.FeedFailure.message(e) }
+    }
+    val profile = data
+    SourceThemed(source) {
+        val theme = LocalAppTheme.current
+        if (profile == null) { if (error != null) ErrorLine(error!!, onRetry = { reload++ }) else Loading(Modifier.fillMaxSize()); return@SourceThemed }
+        val posts = remember(ref) { model.pageModel("profile:${source.id}:${profile.handle}") { PostsModel(model, filter = profile.filter) } }
+        LaunchedEffect(book, ref) { posts.start() }
+        PostsList(posts, showHeader = false, extraHeader = {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Avatar(profile.avatarUrl, profile.name, 72.dp)
+                    Column(Modifier.weight(1f)) {
+                        Text(profile.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text(profile.handle, color = theme.muted, fontSize = 13.sp)
+                    }
+                }
+                if (profile.bio.isNotEmpty()) RichText(profile.bio, rememberRichActions())
+                else if (profile.bioPlain.isNotBlank()) Text(profile.bioPlain)
+                profile.visibilityNote?.let { Text(it, color = theme.muted, fontSize = 12.sp) }
+                if (profile.counts.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    for ((label, n) in profile.counts) {
+                        val kind = when (label) { "Followers" -> UserListKind.FOLLOWERS; "Following" -> UserListKind.FOLLOWING; "Friends" -> UserListKind.FRIENDS; else -> null }
+                        Column(Modifier.then(if (kind != null && profile.followerLists && profile.userId != null) Modifier.clickable { nav.push(Route.UserList(host, profile.userId, kind)) } else Modifier)) {
+                            Text("$n", fontWeight = FontWeight.Bold); Text(label, fontSize = 12.sp, color = theme.muted)
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (profile.canFollow && profile.userId != null) {
+                        val following = profile.following == true
+                        val action: () -> Unit = {
+                            busy = true
+                            scope.launch {
+                                try {
+                                    val ds = model.dataSource(host)
+                                    val me = ds.activeAccount()?.userId ?: return@launch
+                                    if (following) ds.unfollow(profile.userId, me) else ds.follow(profile.userId, me)
+                                    reload++
+                                } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { error = org.rellm.core.feed.FeedFailure.message(e) } finally { busy = false }
+                            }
+                        }
+                        if (following) OutlinedButton(action, enabled = !busy) { Text("Following") } else Button(action, enabled = !busy) { Text("Follow") }
+                    }
+                    if (profile.self) OutlinedButton({ book.rellmAccounts(host).firstOrNull { it.enabled }?.let { nav.push(Route.EditProfile(it.id)) } }) { Text("Edit Profile") }
+                    profile.webUrl?.let { url -> OutlinedButton({ nav.externalLink = url }) { Text("Open in Browser") } }
+                    if (ref is ProfileRef.Rellm) PostsExportButton(FeedExportTarget.of(true, host, profile.userId, model.endpoint.host))
+                }
+                error?.let { ErrorLine(it) }
+            }
+        })
+    }
+}
+
+private suspend fun loadProfile(model: AppModel, ref: ProfileRef, host: String): ProfileData? {
+    when (ref) {
+        is ProfileRef.Rellm -> {
+            val ds = model.dataSource(host)
+            val user = ds.user(ref.username) ?: throw IllegalStateException("No one by that name.")
+            val author = ds.adapter.author(user)
+            val viewer = ds.activeAccount()
+            val self = viewer?.userId == user.id
+            val counts = buildList {
+                if (user.hasFollowerCount()) add("Followers" to user.followerCount)
+                if (user.hasFollowingCount()) add("Following" to user.followingCount)
+                if (user.hasFriendCount()) add("Friends" to user.friendCount)
+                if (user.hasPostCount()) add("Posts" to user.postCount)
+            }
+            return ProfileData(
+                name = author.name, handle = author.handle, avatarUrl = author.avatarUrl,
+                bio = MarkdownParser(ds.endpoint.origin).parse(user.bio), bioPlain = "", counts = counts, userId = user.id,
+                following = if (user.hasCurrentUserFollow()) user.currentUserFollow.targetUserModeration.let { it == rellm.VisibilityModeration.Moderation.APPROVED || it == rellm.VisibilityModeration.Moderation.UNMODERATED } else false,
+                webUrl = ds.endpoint.url("/${user.username}"), filter = FeedAuthorFilter(rellmHost = host, rellmUserId = user.id),
+                canFollow = viewer != null && !self, followerLists = true, self = self,
+            )
+        }
+        is ProfileRef.Mastodon -> {
+            val api = model.accounts.mastodonApi
+            val json = api.lookupAccount(ref.username, ref.instance, null)
+            val id = json["id"].text
+            return ProfileData(
+                name = json["display_name"].text ?: ref.username, handle = "@${ref.username}@${ref.instance}", avatarUrl = json["avatar"].text,
+                bio = org.rellm.core.content.HtmlContentParser(base = "https://${ref.instance}").parse(json["note"].text ?: ""), bioPlain = "",
+                counts = listOfNotNull(json["followers_count"].int?.let { "Followers" to it }, json["following_count"].int?.let { "Following" to it }, json["statuses_count"].int?.let { "Posts" to it }),
+                userId = id, following = null, webUrl = json["url"].text, filter = FeedAuthorFilter(mastodonInstance = ref.instance, mastodonAccountId = id),
+                canFollow = false, followerLists = false, self = false,
+            )
+        }
+        is ProfileRef.Bluesky -> {
+            val account = model.accounts.book.enabledBluesky.firstOrNull()
+            val json = model.accounts.blueskyApi.profile(ref.handle, null, account?.accessJwt)
+            return ProfileData(
+                name = json["displayName"].text ?: ref.handle, handle = "@${json["handle"].text ?: ref.handle}", avatarUrl = json["avatar"].text,
+                bio = emptyList(), bioPlain = json["description"].text ?: "",
+                counts = listOfNotNull(json["followersCount"].int?.let { "Followers" to it }, json["followsCount"].int?.let { "Following" to it }, json["postsCount"].int?.let { "Posts" to it }),
+                userId = json["did"].text, following = null, webUrl = "https://bsky.app/profile/${json["handle"].text ?: ref.handle}",
+                filter = FeedAuthorFilter(blueskyActor = json["did"].text ?: ref.handle), canFollow = false, followerLists = false, self = false,
+            )
+        }
+    }
+}
