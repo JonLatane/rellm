@@ -1,0 +1,192 @@
+package org.rellm.core.federation
+
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import org.rellm.core.HttpRequest
+import org.rellm.core.HttpTransport
+import org.rellm.core.OkHttpTransport
+import java.time.Instant
+import java.time.format.DateTimeFormatter
+import java.time.ZoneOffset
+
+class BlueskyException(val kind: Kind, val status: Int = 0) : Exception("bluesky $kind $status") {
+    enum class Kind { INVALID_HANDLE, UNSAFE_PDS, COULD_NOT_FIND_ACCOUNT, INVALID_CREDENTIALS, EXPIRED_TOKEN, SESSION_ENDED, RATE_LIMITED, HTTP, MALFORMED }
+}
+
+/** Bluesky's XRPC API: sessions (an App Password, never the account password) and feeds. */
+class BlueskyApi(private val transport: HttpTransport = OkHttpTransport(), private val timeoutMs: Long = 20_000) {
+    data class Session(val did: String, val handle: String, val accessJwt: String, val refreshJwt: String)
+    data class FeedPage(val items: List<JSON>, val cursor: String?)
+
+    sealed interface Feed {
+        data object Timeline : Feed
+        data object WhatsHot : Feed
+        data class Author(val actor: String) : Feed
+    }
+
+    // Finding the PDS
+
+    suspend fun resolvePds(handle: String): String {
+        val normalized = normalizeHandle(handle) ?: throw BlueskyException(BlueskyException.Kind.INVALID_HANDLE)
+        val resolved = get(PUBLIC_HOST, "com.atproto.identity.resolveHandle", listOf("handle" to normalized))
+        val did = resolved["did"].text ?: throw BlueskyException(BlueskyException.Kind.COULD_NOT_FIND_ACCOUNT)
+        return pds(did)
+    }
+
+    suspend fun pds(did: String): String {
+        val url = when {
+            did.startsWith("did:plc:") -> "https://plc.directory/$did"
+            did.startsWith("did:web:") -> {
+                val host = did.removePrefix("did:web:").replace("%3A", ":")
+                if (!isSafePdsHost(host)) throw BlueskyException(BlueskyException.Kind.UNSAFE_PDS)
+                "https://$host/.well-known/did.json"
+            }
+            else -> throw BlueskyException(BlueskyException.Kind.COULD_NOT_FIND_ACCOUNT)
+        }
+        val response = transport.send(HttpRequest(url, "GET", mapOf("Accept" to "application/json"), null, timeoutMs))
+        val document = if (response.status == 200) runCatching { parseJson(response.body) }.getOrNull() else null
+            ?: throw BlueskyException(BlueskyException.Kind.COULD_NOT_FIND_ACCOUNT)
+        for (service in document["service"].array) {
+            if (service["id"].text?.endsWith("#atproto_pds") != true) continue
+            val endpoint = service["serviceEndpoint"].text ?: continue
+            if (!endpoint.startsWith("https://")) continue
+            val host = runCatching { java.net.URI(endpoint).host }.getOrNull() ?: continue
+            if (isSafePdsHost(host)) return host
+        }
+        throw BlueskyException(BlueskyException.Kind.UNSAFE_PDS)
+    }
+
+    // Sessions
+
+    suspend fun createSession(pds: String, identifier: String, appPassword: String): Session {
+        if (!isSafePdsHost(pds)) throw BlueskyException(BlueskyException.Kind.UNSAFE_PDS)
+        val body = buildJsonObject { put("identifier", identifier); put("password", appPassword) }.toString().toByteArray()
+        return session(post(pds, "com.atproto.server.createSession", body, null))
+    }
+
+    suspend fun refreshSession(pds: String, refreshJwt: String): Session {
+        if (!isSafePdsHost(pds)) throw BlueskyException(BlueskyException.Kind.UNSAFE_PDS)
+        return try {
+            session(post(pds, "com.atproto.server.refreshSession", null, refreshJwt))
+        } catch (e: BlueskyException) {
+            if (e.kind == BlueskyException.Kind.INVALID_CREDENTIALS || e.kind == BlueskyException.Kind.EXPIRED_TOKEN) throw BlueskyException(BlueskyException.Kind.SESSION_ENDED)
+            throw e
+        }
+    }
+
+    private fun session(json: JSON) = Session(
+        json["did"].text ?: throw BlueskyException(BlueskyException.Kind.MALFORMED), json["handle"].text ?: json["did"].text!!,
+        json["accessJwt"].text ?: throw BlueskyException(BlueskyException.Kind.MALFORMED), json["refreshJwt"].text ?: throw BlueskyException(BlueskyException.Kind.MALFORMED),
+    )
+
+    // Reads
+
+    suspend fun feed(feed: Feed, host: String?, accessJwt: String?, cursor: String? = null, limit: Int = 30, appView: String? = null): FeedPage {
+        val query = mutableListOf("limit" to limit.toString())
+        val method = when (feed) {
+            Feed.Timeline -> { query += "algorithm" to "reverse-chronological"; "app.bsky.feed.getTimeline" }
+            Feed.WhatsHot -> { query += "feed" to WHATS_HOT_FEED; "app.bsky.feed.getFeed" }
+            is Feed.Author -> { query += "actor" to feed.actor; query += "filter" to "posts_no_replies"; "app.bsky.feed.getAuthorFeed" }
+        }
+        if (cursor != null) query += "cursor" to cursor
+        // An anonymous read goes to the AppView the server recommends (a public-looking name), else to Bluesky's own.
+        val anonymous = appView?.takeIf(::isSafePdsHost) ?: PUBLIC_HOST
+        val json = get(if (accessJwt == null) anonymous else (host ?: DEFAULT_PDS), method, query, accessJwt)
+        return FeedPage(json["feed"].array, json["cursor"].text)
+    }
+
+    suspend fun searchPosts(query: String, latest: Boolean, until: Instant?, host: String?, accessJwt: String?, cursor: String? = null, limit: Int = 20, appView: String? = null): FeedPage {
+        val items = mutableListOf("q" to query, "sort" to if (latest) "latest" else "top", "limit" to limit.toString())
+        if (until != null) items += "until" to timestamp(until)
+        if (cursor != null) items += "cursor" to cursor
+        val anonymous = (appView?.takeIf(::isSafePdsHost) ?: PUBLIC_HOST).let { if (it == PUBLIC_HOST) "api.bsky.app" else it }
+        val json = get(if (accessJwt == null) anonymous else (host ?: DEFAULT_PDS), "app.bsky.feed.searchPosts", items, accessJwt)
+        return FeedPage(json["posts"].array, json["cursor"].text)
+    }
+
+    suspend fun likes(actor: String, host: String?, accessJwt: String, cursor: String? = null, limit: Int = 30): FeedPage {
+        val query = mutableListOf("actor" to actor, "limit" to limit.toString())
+        if (cursor != null) query += "cursor" to cursor
+        val json = get(host ?: DEFAULT_PDS, "app.bsky.feed.getActorLikes", query, accessJwt)
+        return FeedPage(json["feed"].array, json["cursor"].text)
+    }
+
+    suspend fun postThread(uri: String, host: String?, accessJwt: String?, appView: String? = null): JSON {
+        val anonymous = appView?.takeIf(::isSafePdsHost) ?: PUBLIC_HOST
+        return get(if (accessJwt == null) anonymous else (host ?: DEFAULT_PDS), "app.bsky.feed.getPostThread", listOf("uri" to uri, "depth" to "6", "parentHeight" to "20"), accessJwt)
+    }
+
+    suspend fun profile(actor: String, host: String?, accessJwt: String?): JSON =
+        get(if (accessJwt == null) PUBLIC_HOST else (host ?: DEFAULT_PDS), "app.bsky.actor.getProfile", listOf("actor" to actor), accessJwt)
+
+    /** Creates a post record on the account's PDS. */
+    suspend fun createPost(pds: String, accessJwt: String, did: String, text: String, replyRoot: Pair<String, String>? = null, replyParent: Pair<String, String>? = null): JSON {
+        val record = buildJsonObject {
+            put("\$type", "app.bsky.feed.post"); put("text", text); put("createdAt", timestamp(Instant.now()))
+            if (replyRoot != null && replyParent != null) {
+                put("reply", buildJsonObject {
+                    put("root", buildJsonObject { put("uri", replyRoot.first); put("cid", replyRoot.second) })
+                    put("parent", buildJsonObject { put("uri", replyParent.first); put("cid", replyParent.second) })
+                })
+            }
+        }
+        val body = buildJsonObject { put("repo", did); put("collection", "app.bsky.feed.post"); put("record", record) }.toString().toByteArray()
+        return post(pds, "com.atproto.repo.createRecord", body, accessJwt)
+    }
+
+    // Transport
+
+    private suspend fun get(host: String, method: String, query: List<Pair<String, String>>, bearer: String? = null): JSON {
+        val url = "https://$host/xrpc/$method" + if (query.isEmpty()) "" else "?" + MastodonApi.formEncode(query)
+        val headers = mutableMapOf("Accept" to "application/json")
+        if (bearer != null) headers["Authorization"] = "Bearer $bearer"
+        return run(HttpRequest(url, "GET", headers, null, timeoutMs))
+    }
+
+    private suspend fun post(host: String, method: String, body: ByteArray?, bearer: String?): JSON {
+        val headers = mutableMapOf("Accept" to "application/json")
+        if (body != null) headers["Content-Type"] = "application/json"
+        if (bearer != null) headers["Authorization"] = "Bearer $bearer"
+        return run(HttpRequest("https://$host/xrpc/$method", "POST", headers, body ?: ByteArray(0), timeoutMs))
+    }
+
+    private suspend fun run(request: HttpRequest): JSON {
+        val response = transport.send(request)
+        if (response.status !in 200..299) {
+            val error = runCatching { parseJson(response.body)["error"].text }.getOrNull()
+            throw when {
+                error == "ExpiredToken" || error == "InvalidToken" || error == "AuthenticationRequired" -> BlueskyException(BlueskyException.Kind.EXPIRED_TOKEN)
+                response.status == 401 || (response.status == 400 && error == "AuthFactorTokenRequired") -> BlueskyException(BlueskyException.Kind.INVALID_CREDENTIALS)
+                response.status == 429 -> BlueskyException(BlueskyException.Kind.RATE_LIMITED)
+                else -> BlueskyException(BlueskyException.Kind.HTTP, response.status)
+            }
+        }
+        return try { parseJson(response.body) } catch (e: Exception) { throw BlueskyException(BlueskyException.Kind.MALFORMED) }
+    }
+
+    companion object {
+        const val PUBLIC_HOST = "public.api.bsky.app"
+        const val WHATS_HOT_FEED = "at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.generator/whats-hot"
+        const val DEFAULT_PDS = "bsky.social"
+
+        /** A credential is only ever sent to an HTTPS, public-looking hostname: never an IP literal or an internal name. */
+        fun isSafePdsHost(host: String): Boolean {
+            val lower = host.lowercase()
+            if (!lower.contains('.') || lower.length > 253 || lower.startsWith(".") || lower.endsWith(".") || lower.contains("..")) return false
+            if (!lower.all { it.code < 128 && (it.isLetterOrDigit() || it == '-' || it == '.') }) return false
+            if (lower.split('.').all { part -> part.all { it.isDigit() } }) return false
+            val internal = listOf(".local", ".internal", ".localhost", ".lan", ".home", ".corp", ".intranet", ".test", ".invalid", ".example")
+            return internal.none { lower.endsWith(it) } && lower != "localhost"
+        }
+
+        fun normalizeHandle(input: String): String? {
+            var handle = input.trim().lowercase()
+            if (handle.startsWith("@")) handle = handle.drop(1)
+            if (handle.startsWith("at://")) handle = handle.drop(5)
+            if (!handle.contains('.') || handle.length > 253 || !handle.all { it.code < 128 && (it.isLetterOrDigit() || it == '-' || it == '.') }) return null
+            return handle
+        }
+
+        fun timestamp(date: Instant): String = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss'Z'").withZone(ZoneOffset.UTC).format(date)
+    }
+}
