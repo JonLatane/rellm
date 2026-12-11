@@ -364,13 +364,13 @@ enum class FeedMode(val title: String, val postsTitle: String) {
     val order: FeedOrder get() = if (this == POPULAR) FeedOrder.RANK else FeedOrder.RECENCY
 
     /** A search wins over the sort, and a cutoff over Popular (which is ranked, not dated). */
-    fun effective(search: String?, before: Long?): FeedMode = when {
+    fun effective(search: String?, before: java.time.Instant?): FeedMode = when {
         !search.isNullOrBlank() -> RECENT
         before != null && this == POPULAR -> RECENT
         else -> this
     }
 
-    fun order(search: String?, before: Long? = null): FeedOrder =
+    fun order(search: String?, before: java.time.Instant? = null): FeedOrder =
         if (!search.isNullOrBlank()) FeedOrder.RANK else effective(null, before).order
 }
 
