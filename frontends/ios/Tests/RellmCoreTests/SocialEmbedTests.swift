@@ -95,3 +95,20 @@ final class PostEmbedTests: XCTestCase {
         XCTAssertEqual(make(.bluesky, content: content).socialEmbed(disabled: [])?.network, .x)
     }
 }
+
+final class VideoAttachmentTests: XCTestCase {
+    func testAnAttachedVideoIsAPlayableMediaItem() throws {
+        let mastodon = FeedSource(kind: .mastodon, host: "mastodon.world")
+        let media = FeedMedia(
+            kind: .video, url: try XCTUnwrap(URL(string: "https://files.mastodon.world/v.mp4")),
+            previewURL: URL(string: "https://files.mastodon.world/v.png"), alt: "A cat")
+        let item = MediaItem(attachment: media, source: mastodon)
+        XCTAssertEqual(item.kind, .video)
+        XCTAssertEqual(item.fileURL, media.url, "played from where the post says it is")
+        XCTAssertEqual(item.thumbnailURL, media.previewURL)
+        XCTAssertEqual(item.title, "A cat")
+        XCTAssertTrue(item.isExternal, "a federated video never gets a Rellm token")
+        XCTAssertEqual(item.id, MediaItem(attachment: media, source: mastodon).id, "the same video keeps its place wherever it shows")
+        XCTAssertFalse(MediaItem(attachment: media, source: FeedSource(kind: .rellm, host: "a.example")).isExternal)
+    }
+}

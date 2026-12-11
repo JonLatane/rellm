@@ -71,7 +71,7 @@ struct PostCard: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: 10) {
             if !post.content.isEmpty { RichBlocksView(blocks: post.content) }
-            if !post.media.isEmpty { MediaGrid(media: post.media, sensitive: post.sensitive) }
+            if !post.media.isEmpty { MediaGrid(media: post.media, sensitive: post.sensitive, source: post.source) }
             if let card = post.card { LinkCardView(card: card) }
             if depth == 0 { PostEmbedSlot(post: post) }
         }
@@ -262,11 +262,14 @@ struct TagsRow: View {
 struct MediaGrid: View {
     let media: [FeedMedia]
     let sensitive: Bool
+    /// Where the media is from (what a video's viewer calls its source).
+    let source: FeedSource
     @State private var hidden: Bool
 
-    init(media: [FeedMedia], sensitive: Bool) {
+    init(media: [FeedMedia], sensitive: Bool, source: FeedSource) {
         self.media = media
         self.sensitive = sensitive
+        self.source = source
         _hidden = State(initialValue: sensitive)
     }
 
@@ -275,7 +278,7 @@ struct MediaGrid: View {
         ZStack {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 6) {
                 ForEach(Array(media.enumerated()), id: \.offset) { _, item in
-                    MediaTile(item: item, single: media.count == 1)
+                    MediaTile(item: item, single: media.count == 1, source: source)
                 }
             }
             .blur(radius: hidden ? 30 : 0)
@@ -294,6 +297,10 @@ struct MediaGrid: View {
 private struct MediaTile: View {
     let item: FeedMedia
     let single: Bool
+    let source: FeedSource
+    @EnvironmentObject private var video: VideoCenter
+    @EnvironmentObject private var playback: PlaybackCenter
+    @Environment(\.mediaAuthorizer) private var authorizer
 
     var body: some View {
         switch item.kind {
@@ -302,14 +309,18 @@ private struct MediaTile: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(item.alt.isEmpty ? "Image" : item.alt)
         case .video:
-            Link(destination: item.url) {
+            // Plays in the app's own viewer (Picture in Picture and all), not in the browser.
+            Button {
+                guard !TabSwipeGuard.swallowsTap else { return }
+                video.open(MediaItem(attachment: item, source: source), authorizer: authorizer, stopping: playback)
+            } label: {
                 ZStack {
-                    if let preview = item.previewURL { picture(preview) } else { Color.secondary.opacity(0.2).aspectRatio(16 / 9, contentMode: .fit) }
+                    if let preview = item.previewURL { picture(preview) } else { Color.secondary.opacity(0.2).aspectRatio(item.aspectRatio.map { min(max($0, 0.6), 2.2) } ?? 16 / 9, contentMode: .fit) }
                     Image(systemName: "play.circle.fill").font(.system(size: 44)).foregroundStyle(.white).shadow(radius: 4)
                 }
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(item.alt.isEmpty ? "Video" : item.alt)
+            .accessibilityLabel(item.alt.isEmpty ? "Play video" : "Play video: " + item.alt)
         case .audio, .other:
             Link(destination: item.url) {
                 Label(item.kind == .audio ? "Audio" : "Attachment", systemImage: item.kind == .audio ? "music.note" : "paperclip")

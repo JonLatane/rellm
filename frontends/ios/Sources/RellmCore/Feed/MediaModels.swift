@@ -73,6 +73,21 @@ struct MediaItem: Identifiable, Equatable, Hashable, Sendable {
     }
 }
 
+extension MediaItem {
+    /// A video attached to a post (a Mastodon `video`/`gifv`, a Bluesky HLS playlist, a Rellm post's own file), in the shape the
+    /// video viewer plays: `fileURL` is the address as the post gave it (a Rellm server's own `/media/...` gets the reader's token
+    /// when it is played, `MediaAuthorizer`; every other host never does). The ID is the address itself, so a video picks up where
+    /// the reader left it wherever it is shown.
+    init(attachment media: FeedMedia, source: FeedSource) {
+        self.init(
+            id: "attachment/\(media.url.absoluteString)", mediaId: media.url.absoluteString, source: source,
+            name: media.alt.isEmpty ? "Video" : media.alt, description: nil, contentType: "video/*", kind: .video,
+            authorId: nil, authorName: nil, createdAt: nil, totalBytes: 0, originalBytes: 0, credits: [],
+            thumbnailURL: media.previewURL, viewURL: nil, fileURL: media.url, generated: false, visibility: .globalPublic,
+            isExternal: source.kind != .rellm)
+    }
+}
+
 /// `Rellm_Media` -> `MediaItem` for one server.
 struct MediaAdapter: Sendable {
     let endpoint: ServerEndpoint
