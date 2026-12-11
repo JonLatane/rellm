@@ -106,7 +106,7 @@ class AppModel(context: Context) {
         refreshStarBadges()
         scope.launch {
             // Keep the tokens fresh (they last 15 minutes) and follow sign-ins, sign-outs and switches.
-            launch { accounts.bookFlow.collect { refreshMediaTokens() } }
+            launch { accounts.bookFlow.collect { refreshMediaTokens(); refreshAdminState() } }
             while (true) { delay(MEDIA_TOKEN_REFRESH_MS); refreshMediaTokens() }
         }
     }
@@ -180,6 +180,61 @@ class AppModel(context: Context) {
             }
         }
     }
+
+    /** Servers that didn't answer the last time they were asked (their chip says "Disconnected"). */
+    val unreachable = MutableStateFlow<Set<String>>(emptySet())
+    private val brandingAskedAt = HashMap<String, Long>()
+
+    /** Asks the servers that haven't been asked lately (`force`: all of them now -- a "Reconnect"). */
+    suspend fun refreshBrandings(hosts: List<String>, force: Boolean = false) {
+        for (host in hosts) {
+            if (host == endpoint.host) continue
+            val last = brandingAskedAt[host]
+            if (!force && last != null && System.currentTimeMillis() - last < STALE_MS) continue
+            brandingAskedAt[host] = System.currentTimeMillis()
+            val on = ServerEndpoint(host) ?: continue
+            try {
+                val fresh = fetchBranding(on)
+                save(host, fresh)
+                _others.update { it + (host to fresh) }
+                unreachable.update { it - host }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                unreachable.update { it + host }
+                loadCached(host)?.let { c -> _others.update { m -> if (host in m) m else m + (host to c) } }
+            }
+        }
+    }
+
+    /** Mastodon instances' logos (their chips and account rows show them once known). */
+    val mastodonLogos = MutableStateFlow<Map<String, String>>(emptyMap())
+    private val logoAsked = HashSet<String>()
+
+    fun refreshMastodonLogos(hosts: List<String>) {
+        for (host in hosts.distinct()) {
+            if (!logoAsked.add(host)) continue
+            scope.launch {
+                try {
+                    accounts.mastodonApi.instanceInfo(host).logoUrl?.let { url -> mastodonLogos.update { it + (host to url) } }
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { logoAsked.remove(host) }
+            }
+        }
+    }
+
+    /** Hosts where an enabled, signed-in account is an admin (the Debug tab is for them). */
+    val adminHosts = MutableStateFlow<Set<String>>(emptySet())
+    private var adminGeneration = 0
+
+    fun refreshAdminState() {
+        val generation = ++adminGeneration
+        scope.launch {
+            val found = HashSet<String>()
+            for (a in accounts.book.rellm.filter { it.enabled && !it.needsPassword }) {
+                try { if (dataSource(a.host, a.id).viewer().isAdmin) found += a.host } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { }
+            }
+            if (generation == adminGeneration) adminHosts.value = found
+        }
+    }
+    val hasAdminAccount: Boolean get() = adminHosts.value.isNotEmpty()
 
     private fun fileFor(host: String) = File(cacheDir, host.replace(Regex("[^A-Za-z0-9.-]"), "_") + ".json")
 
