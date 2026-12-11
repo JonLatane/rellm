@@ -30,7 +30,14 @@ struct ProfileLoader: Sendable {
 
     private func rellm(username: String?, id: String?, host: String, accountId: String? = nil) async throws -> ProfileSummary {
         guard let endpoint = ServerEndpoint(host) else { throw ProfileError.notFound }
-        let source = RellmDataSource(endpoint: endpoint, rpc: rpc, accounts: accounts, accountId: accountId)
+        // Read as the pinned account only while it can act: one that has since been switched off or signed out would make the
+        // data source refuse before asking, though the profile is readable without it.
+        var pinned = accountId
+        if let id = accountId {
+            let book = await accounts.book
+            if !book.rellm.contains(where: { $0.id == id && $0.host == endpoint.host && $0.enabled && !$0.needsPassword }) { pinned = nil }
+        }
+        let source = RellmDataSource(endpoint: endpoint, rpc: rpc, accounts: accounts, accountId: pinned)
         let found: FeedUser?
         if let id { found = try await source.user(id: id) } else if let username { found = try await source.user(username: username) } else { found = nil }
         guard let user = found else { throw ProfileError.notFound }

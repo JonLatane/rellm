@@ -339,7 +339,8 @@ private struct AccountsPanelContent: View {
                     toggleExpanded: { withAnimation(Motion.smooth) { expandedAccount = expandedAccount == id ? nil : id } }
                 ) {
                     VStack(alignment: .leading, spacing: 10) {
-                        viewProfileButton(.rellmUser(id: account.userId, host: account.host, accountId: account.id))
+                        // Read as the account itself only while it can act (a Limited profile is visible only to itself); a switched-off or signed-out row falls back to the unpinned lookup, which a pinned, unusable account would refuse.
+                        viewProfileButton(.rellmUser(id: account.userId, host: account.host, accountId: account.enabled && !account.needsPassword ? account.id : nil))
                         // (Storage, subscriptions and AI models are the account's own: not for one that is off or signed out.)
                         if account.enabled && !account.needsPassword {
                             RellmAccountDetails(

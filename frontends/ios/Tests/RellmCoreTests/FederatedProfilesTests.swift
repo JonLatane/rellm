@@ -216,6 +216,9 @@ final class FederatedProfileRequestTests: XCTestCase {
         let asked = try Rellm_GetUsersRequest(serializedBytes: fake.calls("GetUsers")[0].body)
         XCTAssertEqual(asked.userID, "u9")
         XCTAssertEqual(asked.username, "")
+        // An account the row pinned that can no longer act (switched off, signed out, removed) doesn't block a readable profile.
+        let unpinned = try await loader.load(.rellmUser(id: "u9", host: "b.example", accountId: "rellm:gone"))
+        XCTAssertEqual(unpinned.filter, profile.filter)
         for ref in [ProfileRef.rellmUser(id: "u9", host: "b.example"), .rellmUser(id: "u9", host: "b.example", accountId: "rellm:b.example:u9")] {
             XCTAssertEqual(ref.url.flatMap { ProfileRef(url: $0) }, ref)
         }

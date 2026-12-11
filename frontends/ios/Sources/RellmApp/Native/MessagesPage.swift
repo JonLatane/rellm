@@ -21,6 +21,11 @@ final class InboxModel: ObservableObject {
     private var generation = 0
     private var localChanges: [String: Int] = [:]
 
+    /// Every read/unread the reader makes, for the other views of the same conversation (the popover's thread and the page it
+    /// was maximized into each hold a `ThreadModel`; a write in one must show in the other).
+    struct ReadChange { let ids: Set<String>; let unread: Bool; let accountId: String; let source: ObjectIdentifier? }
+    let readChanges = PassthroughSubject<ReadChange, Never>()
+
     func attach(_ session: NativeSession) { self.session = session }
 
     func startPolling() {
@@ -136,7 +141,8 @@ final class InboxModel: ObservableObject {
     }
 
     /// Shows messages as read (or unread) at once; the server is told by the caller.
-    func mark(_ ids: Set<String>, unread: Bool, accountId: String) {
+    func mark(_ ids: Set<String>, unread: Bool, accountId: String, source: ObjectIdentifier? = nil) {
+        readChanges.send(ReadChange(ids: ids, unread: unread, accountId: accountId, source: source))
         guard var snapshot = snapshots[accountId] else { return }
         localChanges[accountId, default: 0] += 1
         snapshot.threads = snapshot.threads.map { thread in
@@ -561,6 +567,7 @@ struct MessageThreadPage: View {
         private let account: RellmAccount
         private let groupId: String
         private var started = false
+        private var readChangeSubscription: AnyCancellable?
         /// Whether `messages` is the conversation's loaded history rather than only the inbox's preview of it.
         @Published private(set) var loadedHistory = false
         private var loadGeneration = 0
@@ -572,6 +579,21 @@ struct MessageThreadPage: View {
             self.account = account
             self.groupId = thread.id
             messages = thread.messages
+            // A read or unread made in another view of this conversation: shown here too, and newer than any history read still
+            // on its way (`noteWritten`). Ours already applied itself.
+            readChangeSubscription = session.inbox.readChanges.sink { [weak self] change in
+                guard let self, change.accountId == self.account.id, change.source != ObjectIdentifier(self) else { return }
+                let mine = change.ids.filter { id in self.messages.contains { $0.id == id } }
+                guard !mine.isEmpty else { return }
+                self.noteWritten(Set(mine))
+                withAnimation(.smooth) {
+                    self.messages = self.messages.map { message in
+                        var message = message
+                        if mine.contains(message.id) { message.read = !change.unread }
+                        return message
+                    }
+                }
+            }
         }
 
         func load(force: Bool = false) async {
@@ -723,7 +745,7 @@ struct MessageThreadPage: View {
                 // (And over a read that was already in flight when they chose.)
                 let apply = ids.subtracting(heldUnread)
                 guard !apply.isEmpty else { return true }
-                session.inbox.mark(apply, unread: false, accountId: account.id)
+                session.inbox.mark(apply, unread: false, accountId: account.id, source: ObjectIdentifier(self))
                 markError = nil
                 noteWritten(apply)
                 withAnimation(.smooth) {
@@ -755,7 +777,7 @@ struct MessageThreadPage: View {
                     markError = WriteFailure.message(for: error)
                     return false
                 }
-                session.inbox.mark([id], unread: true, accountId: account.id)
+                session.inbox.mark([id], unread: true, accountId: account.id, source: ObjectIdentifier(self))
                 noteWritten([id])
                 withAnimation(.smooth) {
                     messages = messages.map { message in
