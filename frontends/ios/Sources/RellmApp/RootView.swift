@@ -362,6 +362,7 @@ private struct MainTabs: View {
                             if pushed { pushedTabs.insert(item.id) } else { pushedTabs.remove(item.id) }
                         })
                         .environment(\.tabIsSelected, item.id == selection)
+                        .mediaScope("tab:\(item.id)")
                     } else {
                         Color.clear
                     }

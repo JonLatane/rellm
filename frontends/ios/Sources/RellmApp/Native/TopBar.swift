@@ -467,6 +467,7 @@ struct TopPanelCard: View {
                 .environment(\.inGlassPanel, true)
                 // The pages inside stay built while it is closed: they read this to know nothing is on screen (a thread's read timers).
                 .environment(\.tabIsSelected, isOpen)
+                .mediaScope("panel")
                 .environment(\.statusInset, 0)
                 .environment(\.panelActions, PanelActions(maximize: maximizeRoute))
                 .transition(.opacity.combined(with: .offset(y: -8)))

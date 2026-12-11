@@ -50,6 +50,24 @@ extension EnvironmentValues {
     }
 }
 
+private struct MediaScopeKey: EnvironmentKey { static let defaultValue = "" }
+
+extension EnvironmentValues {
+    /// Where in the app the views below are (the tab or panel, a section of a page, the card a post is quoted in): with the post
+    /// and attachment, it names an inline video player, so the same post shown in two places is two players.
+    var mediaScope: String {
+        get { self[MediaScopeKey.self] }
+        set { self[MediaScopeKey.self] = newValue }
+    }
+}
+
+extension View {
+    /// Adds `part` to the `mediaScope` of everything below.
+    func mediaScope(_ part: String) -> some View {
+        transformEnvironment(\.mediaScope) { $0 += "/" + part }
+    }
+}
+
 /// Puts the session's current media tokens into the environment for everything below (so `MediaImage` can use them).
 struct MediaAuthorization<Content: View>: View {
     @ObservedObject var session: NativeSession

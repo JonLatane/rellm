@@ -73,7 +73,7 @@ struct EventsContent: View {
                     Text(entry.day, format: .dateTime.weekday(.wide).month(.wide).day())
                         .font(.headline)
                         .padding(.top, 4)
-                    ForEach(entry.events) { EventCard(event: $0, calendar: model.calendar) }
+                    ForEach(entry.events) { EventCard(event: $0, calendar: model.calendar).mediaScope("day:\(entry.day.timeIntervalSince1970)") }
                 }
             }
         }

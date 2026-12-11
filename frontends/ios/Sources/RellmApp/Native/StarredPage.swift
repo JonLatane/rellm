@@ -402,7 +402,7 @@ private struct StarredContent: View {
         case .device(let entry):
             let key = StarredModel.key(entry)
             if let post = model.posts[key] {
-                PostCard(post: post)
+                PostCard(post: post).mediaScope("starred-device")
             } else if model.missing.contains(key) {
                 HStack {
                     Label("This post isn't available any more", systemImage: "questionmark.folder").foregroundStyle(.secondary)
@@ -429,7 +429,7 @@ private struct StarredContent: View {
                 }
             }
         case .server(let groupId, let post, let isLast):
-            PostCard(post: post)
+            PostCard(post: post).mediaScope("starred-server:\(groupId)")
                 // The last row of a list with more behind it reads on when it comes into view.
                 .onAppear { if isLast { Task { await model.loadMore(groupId) } } }
         case .status(let groupId, let text, let retry):

@@ -54,7 +54,7 @@ struct PostCard: View {
             if !post.tags.isEmpty { TagsRow(tags: post.tags) }
             if depth == 0, !post.quoted.isEmpty {
                 ForEach(post.quoted) { quoted in
-                    PostCard(post: quoted, depth: depth + 1)
+                    PostCard(post: quoted, depth: depth + 1).mediaScope("quoted-in:\(post.id)")
                 }
             }
             if depth == 0 { countsRow }
@@ -264,6 +264,8 @@ struct MediaGrid: View {
     let sensitive: Bool
     /// Where the media is from (what a video's viewer calls its source).
     let source: FeedSource
+    /// Where on the screen the grid is (the tab, a section of a page, the post it is quoted in): see `View.mediaScope`.
+    @Environment(\.mediaScope) private var location
     /// Which post (and which page of the app shows it) this grid is in: with a tile's position, it names the player in
     /// `InlineVideoPlayer`, so a post the lazy list rebuilds is still the one that was playing.
     let scope: String
@@ -284,7 +286,7 @@ struct MediaGrid: View {
         ZStack {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 6) {
                 ForEach(Array(media.enumerated()), id: \.offset) { index, item in
-                    MediaTile(item: item, single: media.count == 1, source: source, hostKey: "\(scope)#\(index)") { opened in
+                    MediaTile(item: item, single: media.count == 1, source: source, hostKey: "\(location)|\(scope)#\(index)") { opened in
                         viewing = MediaItem(attachment: opened, source: source)
                     }
                 }

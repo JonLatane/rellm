@@ -51,7 +51,7 @@ struct EventPreviewOverlay: View {
                             ForEach(events) { event in
                                 // A card taller than the overlay scrolls inside it.
                                 ScrollView(.vertical, showsIndicators: true) {
-                                    EventCard(event: event, calendar: preview.calendar)
+                                    EventCard(event: event, calendar: preview.calendar).mediaScope("event-preview")
                                 }
                                 .scrollBounceBehavior(.basedOnSize)
                                 .frame(width: cardWidth, height: cardHeight)
