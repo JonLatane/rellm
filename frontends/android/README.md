@@ -109,7 +109,7 @@ What the Android UI shares with iOS (each part follows the iOS app's rules, whic
 * **Accounts panel**: horizontally scrolling server chips and a vertical, reorderable list of account chips in each server's colors
   (switch, up/down arrows and drag, sign out), expandable rows with *View Profile*, *Edit Profile*, *Server Settings* (admins), storage,
   subscriptions and AI models; Rellm / Mastodon / Bluesky add forms in sliding tabs; Settings and (admin) Debug tabs.
-* **Messages panel**: unread counts and dots, messages marked read after 3 s on screen (swipe / long-press for *Mark as unread*), tags
+* **Messages panel**: unread counts and dots, messages marked read after 3 s on screen (long-press for *Mark as unread*), tags
   to approve, Subscriptions and Fulfillment threads with notes, a new-message composer, and the nav button's four corner badges.
 * **Playback**: one `VideoCenter` / `PlaybackCenter` for the whole app -- inline players that move to a mini player when scrolled away and
   to system Picture in Picture when the app is left, a queue audio player with notification and lock-screen controls, and silent looping
