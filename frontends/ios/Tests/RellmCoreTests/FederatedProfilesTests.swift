@@ -224,6 +224,37 @@ final class FederatedProfileRequestTests: XCTestCase {
         }
     }
 
+    func testAPinnedAccountWhoseSessionEndsOnRefreshFallsBackToThePublicProfile() async throws {
+        let fake = FakeRellm()
+        let rpc = RellmRPC(transport: fake)
+        let clock = Clock(Date(timeIntervalSince1970: 1_000_000))
+        let accounts = AccountService(store: InMemorySecretStore(), rpc: rpc, now: { clock.date })
+        fake.on("Login") { _ in
+            var response = Rellm_RefreshTokenResponse()
+            response.refreshToken.token = "refresh-1"
+            response.accessToken.token = "a1"
+            response.accessToken.expiresAt = Google_Protobuf_Timestamp(date: clock.date.addingTimeInterval(10))
+            response.user.id = "me"
+            response.user.username = "me"
+            return response
+        }
+        // The book still says the account can act; the token refresh then finds the session over.
+        fake.on("AccessToken") { _ in .failure(RPCError(code: 16, message: "not_authorized")) }
+        fake.on("GetUsers") { call in
+            var response = Rellm_GetUsersResponse()
+            var user = Rellm_User()
+            user.id = try Rellm_GetUsersRequest(serializedBytes: call.body).userID
+            response.users = [user]
+            return try Self.ok(response)
+        }
+        let account = try await accounts.signIn(host: "b.example", username: "me", password: "x")
+        let loader = ProfileLoader(accounts: accounts, rpc: rpc, mainHost: "a.example")
+        let profile = try await loader.load(.rellmUser(id: "u9", host: "b.example", accountId: account.id))
+        XCTAssertEqual(profile.filter, FeedAuthorFilter(rellmHost: "b.example", rellmUserId: "u9"))
+        let book = await accounts.book
+        XCTAssertTrue(book.rellm[0].needsPassword, "the refresh did find the session over")
+    }
+
     func testEventsOfSeveralAccountsOnOneServerAreMerged() async throws {
         let (fake, _, data) = harness()
         fake.on("GetEvents") { call in

@@ -26,6 +26,56 @@ final class InboxModel: ObservableObject {
     struct ReadChange { let ids: Set<String>; let unread: Bool; let accountId: String; let source: ObjectIdentifier? }
     let readChanges = PassthroughSubject<ReadChange, Never>()
 
+    // MARK: Read state shared by every view of a conversation
+    //
+    // The popover's thread and the page it was maximized into each hold a `ThreadModel`; what the reader does to a message's read
+    // state is kept here, per account, so the two agree: a ledger of the last read/unread written for a message (a history read
+    // that began before it mustn't put its older state over it, even for a message that wasn't loaded yet when it was written),
+    // the messages the reader has chosen to keep unread, and one queue for the writes, so a "mark unread" in one view can't be
+    // overtaken by an automatic read from the other.
+    private(set) var ledgerRevision = 0
+    private var ledger: [String: [String: (read: Bool, revision: Int)]] = [:]
+    private static let ledgerLimit = 4000
+    private var keptUnread: [String: [String: Int]] = [:]
+    private var lastWrite: [String: Task<Void, Never>] = [:]
+
+    /// What was last written for a message after `revision` (nil: nothing since).
+    func writtenRead(_ id: String, accountId: String, after revision: Int) -> Bool? {
+        guard let entry = ledger[accountId]?[id], entry.revision > revision else { return nil }
+        return entry.read
+    }
+
+    private func recordWrite(_ ids: Set<String>, read: Bool, accountId: String) {
+        ledgerRevision += 1
+        var entries = ledger[accountId] ?? [:]
+        for id in ids { entries[id] = (read, ledgerRevision) }
+        if entries.count > Self.ledgerLimit {
+            // Bounded: what only a very old history read could still need goes first.
+            let keep = entries.sorted { $0.value.revision > $1.value.revision }.prefix(Self.ledgerLimit / 2)
+            entries = Dictionary(uniqueKeysWithValues: keep.map { ($0.key, $0.value) })
+        }
+        ledger[accountId] = entries
+    }
+
+    /// The reader chose to keep this message unread: no view marks it read until every view that chose that lets go.
+    func keepUnread(_ id: String, accountId: String) { keptUnread[accountId, default: [:]][id, default: 0] += 1 }
+    func releaseUnread(_ id: String, accountId: String) {
+        guard let count = keptUnread[accountId]?[id] else { return }
+        if count <= 1 { keptUnread[accountId]?[id] = nil } else { keptUnread[accountId]?[id] = count - 1 }
+    }
+    func isKeptUnread(_ id: String, accountId: String) -> Bool { keptUnread[accountId]?[id] != nil }
+
+    /// Runs a read-state write after the ones before it for the account, in whichever view they were made.
+    func serializedWrite(accountId: String, _ work: @escaping @MainActor () async -> Bool) async -> Bool {
+        let previous = lastWrite[accountId]
+        let result = Task { @MainActor () -> Bool in
+            await previous?.value
+            return await work()
+        }
+        lastWrite[accountId] = Task { _ = await result.value }
+        return await result.value
+    }
+
     func attach(_ session: NativeSession) { self.session = session }
 
     func startPolling() {
@@ -142,6 +192,7 @@ final class InboxModel: ObservableObject {
 
     /// Shows messages as read (or unread) at once; the server is told by the caller.
     func mark(_ ids: Set<String>, unread: Bool, accountId: String, source: ObjectIdentifier? = nil) {
+        recordWrite(ids, read: !unread, accountId: accountId)
         readChanges.send(ReadChange(ids: ids, unread: unread, accountId: accountId, source: source))
         guard var snapshot = snapshots[accountId] else { return }
         localChanges[accountId, default: 0] += 1
@@ -556,10 +607,6 @@ struct MessageThreadPage: View {
         @Published private(set) var loadingOlder = false
         /// Why the last "Mark as unread" didn't go through (nil: it did, or none was tried).
         @Published private(set) var markError: String?
-        /// Counts the read-state writes that succeeded, and the count each message was last written at: a history read that
-        /// *began* before a write mustn't put its older read state over it when it lands.
-        private var writeRevision = 0
-        private var writtenAt: [String: Int] = [:]
         /// Where the conversation's older messages continue (nil: what is shown reaches its start, or the history isn't loaded yet).
         @Published private(set) var older: RellmDataSource.MessageHistoryCursor?
         var hasOlder: Bool { older != nil }
@@ -580,12 +627,14 @@ struct MessageThreadPage: View {
             self.groupId = thread.id
             messages = thread.messages
             // A read or unread made in another view of this conversation: shown here too, and newer than any history read still
-            // on its way (`noteWritten`). Ours already applied itself.
+            // on its way (the inbox's ledger). Ours already applied itself.
             readChangeSubscription = session.inbox.readChanges.sink { [weak self] change in
                 guard let self, change.accountId == self.account.id, change.source != ObjectIdentifier(self) else { return }
+                // (A message not loaded yet is covered by the inbox's ledger when its history lands, `overlayWrites`.)
                 let mine = change.ids.filter { id in self.messages.contains { $0.id == id } }
                 guard !mine.isEmpty else { return }
-                self.noteWritten(Set(mine))
+                // Left unread in another view while it is on screen here: it stays unread here too, as it would have there.
+                if change.unread { for id in mine where self.onScreen.contains(id) { self.hold(id) } }
                 withAnimation(.smooth) {
                     self.messages = self.messages.map { message in
                         var message = message
@@ -611,17 +660,12 @@ struct MessageThreadPage: View {
                 inFlight -= 1
                 loading = inFlight > 0
             }
-            let revisionAtStart = writeRevision
+            let revisionAtStart = session.inbox.ledgerRevision
             let result = try? await data.messageHistory(groupId: groupId)
             guard generation > appliedGeneration else { return }
             if var loaded = result, !loaded.messages.isEmpty {
                 // What the reader did to a message's read state since this was asked for is newer than what it says.
-                for index in loaded.messages.indices {
-                    let id = loaded.messages[index].id
-                    if let at = writtenAt[id], at > revisionAtStart, let local = messages.first(where: { $0.id == id }) {
-                        loaded.messages[index].read = local.read
-                    }
-                }
+                overlayWrites(on: &loaded.messages, since: revisionAtStart)
                 let fresh = Set(loaded.messages.map(\.id))
                 let heldOlder = messages.filter { !fresh.contains($0.id) }
                 if loadedHistory, heldOlder.count < messages.count {
@@ -649,11 +693,22 @@ struct MessageThreadPage: View {
             else { return }
             loadingOlder = true
             defer { loadingOlder = false }
-            guard let loaded = try? await data.messageHistory(groupId: groupId, from: cursor) else { return }
+            let revisionAtStart = session.inbox.ledgerRevision
+            guard var loaded = try? await data.messageHistory(groupId: groupId, from: cursor) else { return }
+            overlayWrites(on: &loaded.messages, since: revisionAtStart)
             // Already in the server's order (oldest first): put what's new above what is shown, no re-sorting on whole seconds.
             let known = Set(messages.map(\.id))
             messages = loaded.messages.filter { !known.contains($0.id) } + messages
             older = loaded.older
+        }
+
+        /// What the reader did to a message's read state since a history read was asked for is newer than what it says.
+        private func overlayWrites(on loaded: inout [MessageItem], since revision: Int) {
+            for index in loaded.indices {
+                if let read = session.inbox.writtenRead(loaded[index].id, accountId: account.id, after: revision) {
+                    loaded[index].read = read
+                }
+            }
         }
 
         // MARK: Reading
@@ -663,12 +718,17 @@ struct MessageThreadPage: View {
         /// The messages on screen now (their rows are in the visible part of the list), whether or not they are unread.
         private var onScreen: Set<String> = []
         /// A message the reader marked unread while it was on screen stays unread until it has left the screen and come back.
+        /// (Also kept in the inbox, so the reader's other view of this conversation doesn't mark it read either.)
         private var heldUnread: Set<String> = []
+        private func hold(_ id: String) {
+            if heldUnread.insert(id).inserted { session.inbox.keepUnread(id, accountId: account.id) }
+        }
+        private func unhold(_ id: String) {
+            if heldUnread.remove(id) != nil { session.inbox.releaseUnread(id, accountId: account.id) }
+        }
         private var timers: [String: Task<Void, Never>] = [:]
         /// How many times marking a message read has failed while it stayed on screen (a brief outage is tried again, a few times).
         private var failures: [String: Int] = [:]
-        /// Writes to the server run one after another, so a "mark unread" can never be overtaken by a read that was already on its way.
-        private var lastWrite: Task<Void, Never>?
         private var isActive = true
 
         func appeared(_ id: String) {
@@ -678,7 +738,7 @@ struct MessageThreadPage: View {
 
         func disappeared(_ id: String) {
             onScreen.remove(id)
-            heldUnread.remove(id)
+            unhold(id)
             failures.removeValue(forKey: id)
             timers.removeValue(forKey: id)?.cancel()
         }
@@ -719,14 +779,10 @@ struct MessageThreadPage: View {
             }
         }
 
+        /// Writes to the server run one after another -- across every view of the account's conversations -- so a "mark unread"
+        /// can never be overtaken by a read that was already on its way.
         private func serialized(_ work: @escaping @MainActor () async -> Bool) async -> Bool {
-            let previous = lastWrite
-            let result = Task { @MainActor () -> Bool in
-                await previous?.value
-                return await work()
-            }
-            lastWrite = Task { _ = await result.value }
-            return await result.value
+            await session.inbox.serializedWrite(accountId: account.id, work)
         }
 
         /// Whether the messages were marked read (false: nothing to do, or the write failed).
@@ -738,16 +794,16 @@ struct MessageThreadPage: View {
                 // conversation, whose own write lands first or after: only what is still on screen in a showing thread is read, so
                 // a view that has since closed (a popover that was maximized) never sends a read of its own. (A skip, not a failure.)
                 guard isActive else { return true }
-                let ids = requested.subtracting(heldUnread).filter { onScreen.contains($0) }
+                let accountId = account.id
+                let ids = requested.filter { onScreen.contains($0) && !heldUnread.contains($0) && !session.inbox.isKeptUnread($0, accountId: accountId) }
                 guard !ids.isEmpty, let data = session.dataSource(host: account.host, account: account.id),
                     (try? await data.markMessages(Array(ids), unread: false)) != nil
                 else { return false }
                 // (And over a read that was already in flight when they chose.)
-                let apply = ids.subtracting(heldUnread)
+                let apply = ids.filter { !heldUnread.contains($0) && !session.inbox.isKeptUnread($0, accountId: accountId) }
                 guard !apply.isEmpty else { return true }
                 session.inbox.mark(apply, unread: false, accountId: account.id, source: ObjectIdentifier(self))
                 markError = nil
-                noteWritten(apply)
                 withAnimation(.smooth) {
                     messages = messages.map { message in
                         var message = message
@@ -765,7 +821,7 @@ struct MessageThreadPage: View {
             // Before the write, so a read timer about to fire (or one waiting its turn) stands down; it only holds while the
             // message is on screen -- one that isn't gets its time when it next appears.
             let onScreenNow = onScreen.contains(id)
-            if onScreenNow { heldUnread.insert(id) }
+            if onScreenNow { hold(id) }
             timers.removeValue(forKey: id)?.cancel()
             let done = await serialized { [self] in
                 // (Cleared when this write's turn comes, not when it was asked for: one queued behind a write that fails must
@@ -778,7 +834,6 @@ struct MessageThreadPage: View {
                     return false
                 }
                 session.inbox.mark([id], unread: true, accountId: account.id, source: ObjectIdentifier(self))
-                noteWritten([id])
                 withAnimation(.smooth) {
                     messages = messages.map { message in
                         var message = message
@@ -788,12 +843,7 @@ struct MessageThreadPage: View {
                 }
                 return true
             }
-            if !done { heldUnread.remove(id) }
-        }
-
-        private func noteWritten(_ ids: Set<String>) {
-            writeRevision += 1
-            for id in ids { writtenAt[id] = writeRevision }
+            if !done { unhold(id) }
         }
 
         func markLastUnread() async {
