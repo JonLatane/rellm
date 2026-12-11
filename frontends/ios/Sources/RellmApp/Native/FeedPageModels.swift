@@ -61,19 +61,24 @@ final class PostsModel: ObservableObject {
     }
 
     /// What this feed leaves out (see `FeedPostFilter`): its servers' featured posts and sensitive federated media, as the Debug tab says.
-    private var postFilter: FeedPostFilter {
-        var filter = session.postFilter(hosts: sources.filter { $0.kind == .rellm }.map(\.host))
-        // A server whose branding is still being read for the first time holds back only its own posts (until it answers, or fails to).
-        let store = session.serverBrandings
-        filter.heldHosts = brandingAwaited.filter { store.branding(for: $0) == nil && !store.unreachable.contains($0) }
-        return filter
-    }
+    private var postFilter: FeedPostFilter { session.postFilter(hosts: sources.filter { $0.kind == .rellm }.map(\.host)) }
 
-    /// The Rellm servers this feed asked the branding of because the app had none of it (see `postFilter`).
+    /// The Rellm servers this feed found no branding of when it started (see `applyHold`).
     private var brandingAwaited: Set<String> = []
+
+    /// A server whose branding is still being read for the first time can't have its featured posts left out yet: its source is
+    /// *held* in the pager (loaded, but out of the merge) until the branding answers -- or fails, when its posts show as they are --
+    /// so those posts never flash in and then vanish, and neither it nor its pages hold back the other sources.
+    private func applyHold() {
+        let store = session.serverBrandings
+        let waiting = brandingAwaited.filter { store.branding(for: $0) == nil && !store.unreachable.contains($0) }
+        let held = Set(pager.feeds.map(\.source).filter { $0.kind == .rellm && waiting.contains($0.host) })
+        if held != pager.held { pager.held = held }
+    }
 
     private func filterChanged() {
         guard started else { return }
+        applyHold()
         bar.register(postFilter.apply(pager.everything()), sources: sources)
         recompute()
         startPump(initial: false)
@@ -118,6 +123,9 @@ final class PostsModel: ObservableObject {
         let sources = FeedLoader.sources(book: session.book, mainHost: session.mainHost, mode: effectiveMode, filter: filter)
         pager = FeedPager(sources: sources, order: mode.order(search: activeSearch, before: before))
         pager.ignored = bar.hiddenSources
+        let store = session.serverBrandings
+        brandingAwaited = Set(sources.filter { $0.kind == .rellm }.map(\.host).filter { store.branding(for: $0) == nil })
+        applyHold()
         window.reset()
         hasLoaded = false
         recompute()
@@ -206,11 +214,9 @@ final class PostsModel: ObservableObject {
         defer { if generation == gen { isLoading = false } }
         if initial {
             // The featured posts a server keeps out of its feeds come from its branding (`FeedPostFilter`). Asking never delays the
-            // first pages: a server the app has no copy of is *held* (only its own posts wait, `heldHosts`) until it answers or
-            // fails, one it has is simply asked again in the background; the other sources' posts show as they arrive.
+            // first pages (a server the app has no copy of is held meanwhile, `applyHold`); one it has is asked again in the background.
             let hosts = sources.filter { $0.kind == .rellm }.map(\.host)
             let store = session.serverBrandings
-            brandingAwaited = Set(hosts.filter { store.branding(for: $0) == nil })
             Task { await store.refresh(hosts) }
             await loadFirstPages(gen)
         }

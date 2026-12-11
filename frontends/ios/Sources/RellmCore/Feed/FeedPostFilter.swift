@@ -9,18 +9,12 @@ struct FeedPostFilter: Equatable, Sendable {
     /// Rellm post IDs, per Rellm server host (a post ID is only meaningful on its own server).
     var hiddenPostIds: [String: Set<String>] = [:]
     var hidesSensitiveMedia = true
-    /// Rellm servers whose featured posts aren't known yet (their branding is still being read for the first time): their posts
-    /// wait, so a post the server features doesn't show for a moment and then vanish -- while every other source's posts show as
-    /// they arrive.
-    var heldHosts: Set<String> = []
 
     static let showAll = FeedPostFilter(hiddenPostIds: [:], hidesSensitiveMedia: false)
 
     func keeps(_ post: FeedPost) -> Bool {
         switch post.source.kind {
-        case .rellm:
-            if heldHosts.contains(post.source.host) { return false }
-            return !(hiddenPostIds[post.source.host]?.contains(post.sourceId) ?? false)
+        case .rellm: return !(hiddenPostIds[post.source.host]?.contains(post.sourceId) ?? false)
         case .mastodon, .bluesky: return !(hidesSensitiveMedia && post.sensitive && !post.media.isEmpty)
         }
     }
