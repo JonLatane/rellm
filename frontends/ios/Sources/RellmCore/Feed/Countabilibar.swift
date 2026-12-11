@@ -6,11 +6,40 @@ protocol Countable {
     var author: FeedAuthor { get }
     /// Who boosted it into the feed, if anyone: hiding the booster hides it too.
     var boostedBy: FeedAuthor? { get }
+    /// What is being counted, so a bar counting more than one kind (Home: events and posts) can say so.
+    var countKind: CountKind { get }
 }
 
-extension FeedPost: Countable {}
-extension FeedEvent: Countable { var boostedBy: FeedAuthor? { nil } }
-extension FeedUser: Countable { var boostedBy: FeedAuthor? { nil } }
+/// What a Countabilibar counts.
+enum CountKind: Int, CaseIterable, Sendable {
+    // In the order a mixed count reads: "3 events, 5 posts".
+    case event, post, person
+
+    func noun(_ count: Int) -> String {
+        switch self {
+        case .event: return count == 1 ? "event" : "events"
+        case .post: return count == 1 ? "post" : "posts"
+        case .person: return count == 1 ? "person" : "people"
+        }
+    }
+
+    /// A count of `total` items, `kinds` of each: just the number while there is one kind, else "3 events, 5 posts" (a kind with
+    /// none is left out). A count with no breakdown (a hand-made chip) is the number too.
+    static func label(total: Int, kinds: [CountKind: Int]) -> String {
+        let present = allCases.filter { kinds[$0, default: 0] > 0 }
+        guard present.count > 1 else { return String(total) }
+        return present.map { "\(kinds[$0, default: 0]) \($0.noun(kinds[$0, default: 0]))" }.joined(separator: ", ")
+    }
+
+    /// The same, for VoiceOver: "3 events, 5 posts", or "7 posts" (the page's `noun`) for one kind.
+    static func spoken(total: Int, kinds: [CountKind: Int], noun: String) -> String {
+        label(total: total, kinds: kinds) == String(total) ? "\(total) \(noun)" : label(total: total, kinds: kinds)
+    }
+}
+
+extension FeedPost: Countable { var countKind: CountKind { .post } }
+extension FeedEvent: Countable { var boostedBy: FeedAuthor? { nil }; var countKind: CountKind { .event } }
+extension FeedUser: Countable { var boostedBy: FeedAuthor? { nil }; var countKind: CountKind { .person } }
 
 /// The model behind the Countabilibar: a row of per-source chips ("rellm.org 12", "mastodon.social 7") with
 /// checkboxes, and per-author counts inside each. Unchecking a source or an author hides their posts, and for a Rellm
@@ -21,7 +50,11 @@ struct Countabilibar: Equatable, Sendable {
         var author: FeedAuthor
         var count: Int
         var isHidden: Bool
+        /// How many of each kind make up `count` (empty for a hand-made count).
+        var kinds: [CountKind: Int] = [:]
         var id: String { "\(author.source.id)/\(author.id)" }
+        /// "3 events, 5 posts" when the count mixes kinds, else the number.
+        var label: String { CountKind.label(total: count, kinds: kinds) }
     }
 
     struct SourceCount: Equatable, Identifiable, Sendable {
@@ -29,7 +62,12 @@ struct Countabilibar: Equatable, Sendable {
         var count: Int
         var isHidden: Bool
         var authors: [AuthorCount]
+        /// How many of each kind make up `count` (empty for a hand-made count).
+        var kinds: [CountKind: Int] = [:]
         var id: String { source.id }
+        /// "3 events, 5 posts" when the count mixes kinds, else the number.
+        var label: String { CountKind.label(total: count, kinds: kinds) }
+        func spoken(noun: String) -> String { CountKind.spoken(total: count, kinds: kinds, noun: noun) }
         var title: String { source.kind == .bluesky ? "Bluesky" : source.host }
         /// The authors hidden on this source, whether or not any of their posts are currently loaded.
         var hiddenAuthorCount: Int { authors.filter(\.isHidden).count }
@@ -90,11 +128,12 @@ struct Countabilibar: Equatable, Sendable {
     /// source or author keeps its place with its count of *loaded* posts, so re-checking brings them back. Sources with
     /// a count of 0 are left out.
     func counts<Item: Countable>(for posts: [Item], sources: [FeedSource]) -> [SourceCount] {
-        var perSource: [FeedSource: [String: (author: FeedAuthor, count: Int)]] = [:]
+        var perSource: [FeedSource: [String: (author: FeedAuthor, count: Int, kinds: [CountKind: Int])]] = [:]
         for post in posts {
             var authors = perSource[post.source] ?? [:]
-            var entry = authors[post.author.id] ?? (post.author, 0)
+            var entry = authors[post.author.id] ?? (post.author, 0, [:])
             entry.count += 1
+            entry.kinds[post.countKind, default: 0] += 1
             authors[post.author.id] = entry
             perSource[post.source] = authors
         }
@@ -105,11 +144,13 @@ struct Countabilibar: Equatable, Sendable {
             var authors = perSource[source] ?? [:]
             // Hidden authors with no loaded posts stay listed.
             for id in hiddenAuthors[source] ?? [] where authors[id] == nil {
-                if let known = knownAuthors[source]?[id] { authors[id] = (known, 0) }
+                if let known = knownAuthors[source]?[id] { authors[id] = (known, 0, [:]) }
             }
-            let list = authors.values.map { AuthorCount(author: $0.author, count: $0.count, isHidden: isHidden($0.author)) }
+            let list = authors.values.map { AuthorCount(author: $0.author, count: $0.count, isHidden: isHidden($0.author), kinds: $0.kinds) }
                 .sorted { $0.count != $1.count ? $0.count > $1.count : $0.author.name.localizedCaseInsensitiveCompare($1.author.name) == .orderedAscending }
-            return SourceCount(source: source, count: list.reduce(0) { $0 + $1.count }, isHidden: isHidden(source), authors: list)
+            var kinds: [CountKind: Int] = [:]
+            for author in list { for (kind, count) in author.kinds { kinds[kind, default: 0] += count } }
+            return SourceCount(source: source, count: list.reduce(0) { $0 + $1.count }, isHidden: isHidden(source), authors: list, kinds: kinds)
         }
         // A source with nothing to show has no chip -- unless it is unchecked (or has an unchecked author), which is what
         // the chip is there to undo.
@@ -123,11 +164,15 @@ struct Countabilibar: Equatable, Sendable {
     /// source keeps its chip (to be re-checked) even with a count of 0; one with nothing to show and not hidden has none.
     func sourceCounts<Item: Countable>(for items: [Item], sources: [FeedSource]) -> [SourceCount] {
         var perSource: [FeedSource: Int] = [:]
-        for item in items { perSource[item.source, default: 0] += 1 }
+        var perKind: [FeedSource: [CountKind: Int]] = [:]
+        for item in items {
+            perSource[item.source, default: 0] += 1
+            perKind[item.source, default: [:]][item.countKind, default: 0] += 1
+        }
         var seen = Set<FeedSource>()
         let all = (sources + perSource.keys.sorted { $0.id < $1.id }).filter { seen.insert($0).inserted }
         return all
-            .map { SourceCount(source: $0, count: perSource[$0] ?? 0, isHidden: isHidden($0), authors: []) }
+            .map { SourceCount(source: $0, count: perSource[$0] ?? 0, isHidden: isHidden($0), authors: [], kinds: perKind[$0] ?? [:]) }
             .filter { $0.count > 0 || $0.isHidden }
             .sorted {
                 if $0.count != $1.count { return $0.count > $1.count }
