@@ -1,6 +1,8 @@
 package org.rellm.core
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -31,23 +33,35 @@ class HttpResponse(val status: Int, headers: Map<String, String>, val body: Byte
 /** The one thing the clients need from the network, so tests can stand in for it. */
 interface HttpTransport {
     suspend fun send(request: HttpRequest): HttpResponse
+
+    /**
+     * Sends the request and returns as soon as the response's headers are in; the body is read piece by piece as it arrives (a server stream).
+     * [HttpRequest.timeoutMs] bounds connecting; the stream fails if [idleTimeoutMs] passes with no bytes at all.
+     */
+    suspend fun open(request: HttpRequest, idleTimeoutMs: Long): HttpStream = throw NetworkException("streaming isn't supported")
+}
+
+/** A response whose body is still arriving. Close it when done (or when the reading coroutine is cancelled). */
+interface HttpStream : java.io.Closeable {
+    val status: Int
+    fun header(name: String): String?
+
+    /** The next bytes of the body, or null at its end. Throws [IOException] when the connection fails or goes quiet for too long. */
+    suspend fun read(): ByteArray?
 }
 
 class NetworkException(message: String, cause: Throwable? = null) : IOException(message, cause)
 
 class OkHttpTransport(private val client: OkHttpClient = defaultClient) : HttpTransport {
     override suspend fun send(request: HttpRequest): HttpResponse = suspendCancellableCoroutine { cont ->
-        val builder = try {
-            Request.Builder().url(request.url)
+        val built = try {
+            buildRequest(request)
         } catch (e: IllegalArgumentException) {
             cont.resumeWithException(NetworkException("bad url", e)); return@suspendCancellableCoroutine
         }
-        request.headers.forEach { (k, v) -> builder.header(k, v) }
-        val body = request.body?.toRequestBody(request.headers.entries.firstOrNull { it.key.equals("content-type", true) }?.value?.toMediaTypeOrNull())
-        builder.method(request.method, body ?: if (request.method == "POST" || request.method == "PUT" || request.method == "PATCH") ByteArray(0).toRequestBody(null) else null)
         val call = client.newBuilder()
             .callTimeout(request.timeoutMs, TimeUnit.MILLISECONDS)
-            .build().newCall(builder.build())
+            .build().newCall(built)
         cont.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
@@ -66,6 +80,50 @@ class OkHttpTransport(private val client: OkHttpClient = defaultClient) : HttpTr
                 }
             }
         })
+    }
+
+    override suspend fun open(request: HttpRequest, idleTimeoutMs: Long): HttpStream {
+        val built = try { buildRequest(request) } catch (e: IllegalArgumentException) { throw NetworkException("bad url", e) }
+        val call = client.newBuilder()
+            .connectTimeout(request.timeoutMs, TimeUnit.MILLISECONDS)
+            .readTimeout(idleTimeoutMs, TimeUnit.MILLISECONDS)
+            .callTimeout(0, TimeUnit.MILLISECONDS)
+            .build().newCall(built)
+        val response = suspendCancellableCoroutine { cont ->
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) { if (cont.isActive) cont.resumeWithException(e) }
+                override fun onResponse(call: Call, response: Response) {
+                    if (cont.isActive) cont.resume(response) else response.close()
+                }
+            })
+        }
+        return OkHttpStream(call, response)
+    }
+
+    private fun buildRequest(request: HttpRequest): Request {
+        val builder = Request.Builder().url(request.url)
+        request.headers.forEach { (k, v) -> builder.header(k, v) }
+        val body = request.body?.toRequestBody(request.headers.entries.firstOrNull { it.key.equals("content-type", true) }?.value?.toMediaTypeOrNull())
+        builder.method(request.method, body ?: if (request.method == "POST" || request.method == "PUT" || request.method == "PATCH") ByteArray(0).toRequestBody(null) else null)
+        return builder.build()
+    }
+
+    private class OkHttpStream(private val call: Call, private val response: Response) : HttpStream {
+        private val source = response.body.source()
+        override val status: Int get() = response.code
+        override fun header(name: String): String? = response.header(name)
+
+        override suspend fun read(): ByteArray? = withContext(Dispatchers.IO) {
+            val buffer = ByteArray(8192)
+            val count = source.read(buffer)
+            if (count < 0) null else buffer.copyOf(count)
+        }
+
+        override fun close() {
+            call.cancel()
+            response.close()
+        }
     }
 
     companion object {

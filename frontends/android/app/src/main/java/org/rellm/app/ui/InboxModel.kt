@@ -3,19 +3,28 @@ package org.rellm.app.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.google.protobuf.Timestamp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.rellm.app.AppModel
 import org.rellm.core.accounts.RellmAccount
 import org.rellm.core.feed.FulfillmentThread
+import org.rellm.core.feed.InboxContents
+import org.rellm.core.feed.InboxStreamLoop
+import org.rellm.core.feed.StreamState
 import org.rellm.core.feed.RellmDataSource
 import org.rellm.core.feed.RellmDataSource.InboxSnapshot
 import org.rellm.core.feed.RellmDataSource.MessageItem
@@ -23,30 +32,50 @@ import org.rellm.core.feed.RellmDataSource.MessageThread
 import org.rellm.core.feed.RellmDataSource.TagItem
 
 /**
- * The reader's messages, tag approvals and subscription chats, for every account they have signed in. Asked for again every half minute while the
- * app is in use, when the panel opens, and after anything the reader does here (the web app holds a stream open instead; the same `GetInbox`
- * snapshot is what that stream starts with -- and what iOS polls for as well).
+ * The reader's messages, tag approvals and subscription chats, for every account they have signed in: one `StreamInbox` stream per account
+ * (a snapshot, then an event per change -- see [InboxStreamLoop] for how it reconnects and resumes), reduced into [InboxContents]. Nothing polls
+ * while the stream is live, and nothing reloads when the reader opens the panel. A stream is closed after the app has been in the background for a
+ * minute and reopened, resuming, when it is back. A server that predates `StreamInbox` (and any account whose stream isn't up) is asked for the
+ * `GetInbox` snapshot on a timer instead, as before; pulling the panel down asks every account.
  */
 class InboxModel(private val app: AppModel) {
     var snapshots by mutableStateOf<Map<String, InboxSnapshot>>(emptyMap())
         private set
     var failed by mutableStateOf<Set<String>>(emptySet())
         private set
+    /** Pull-to-refresh is reading. */
     var loading by mutableStateOf(false)
         private set
     var hasLoaded by mutableStateOf(false)
         private set
+    /** Where each account's stream stands (no entry: not started). */
+    var states by mutableStateOf<Map<String, StreamState>>(emptyMap())
+        private set
 
-    /** The app is in front of the reader: only then is the inbox asked for on a timer. */
-    @Volatile var isActive = true
+    /** Some account's stream is opening and has nothing to show yet: the nav button's spinner. */
+    val connecting: Boolean get() = accounts.any { states[it.id] == StreamState.CONNECTING && snapshots[it.id] == null }
+
+    /** A message changed in this conversation: an open thread reads it again. */
+    class MessageChange(val accountId: String, val groupId: String, val messageId: String, val read: Boolean?)
+    val messageChanges = MutableSharedFlow<MessageChange>(extraBufferCapacity = 64)
+
+    private val active = MutableStateFlow(true)
+
+    /** The app is in front of the reader: a stream is only held open (and a polled server asked) while it is, and a minute after it isn't. */
+    var isActive: Boolean
+        get() = active.value
+        set(value) { active.value = value }
 
     /**
-     * Which refresh is the latest, and how many local changes (read marks, resolved tags) each account has had: an answer that was asked for before
-     * either moved on is out of date and is dropped, so a slow poll can't bring back what the reader just read or resolved.
+     * How many local changes (read marks, resolved tags) each account has had: a `GetInbox` answer that was asked for before one is out of date and is
+     * dropped, so a slow read can't bring back what the reader just read or resolved.
      */
     private var generation = 0
     private val localChanges = HashMap<String, Int>()
     private val adminCheckedAt = HashMap<String, Long>()
+    private val contents = HashMap<String, InboxContents>()
+    private val cursors = HashMap<String, Timestamp>()
+    private val admins = HashMap<String, Boolean>()
 
     val accounts: List<RellmAccount> get() = app.accounts.book.rellm.filter { it.enabled && !it.needsPassword }
 
@@ -67,98 +96,200 @@ class InboxModel(private val app: AppModel) {
 
     fun messageThread(id: String, accountId: String): MessageThread? = snapshots[accountId]?.threads?.firstOrNull { it.id == id }
 
+    /** Follows every signed-in account until cancelled (the caller restarts it when the accounts change). */
     suspend fun run() {
+        val accounts = accounts
+        forget(accounts.map { it.id }.toSet())
+        if (accounts.isEmpty()) { hasLoaded = true; publishBadges(); return }
+        coroutineScope { for (account in accounts) launch { follow(account) } }
+    }
+
+    private fun forget(keep: Set<String>) {
+        snapshots = snapshots.filterKeys { it in keep }
+        failed = failed.filter { it in keep }.toSet()
+        states = states.filterKeys { it in keep }
+        contents.keys.retainAll(keep); cursors.keys.retainAll(keep); admins.keys.retainAll(keep); adminCheckedAt.keys.retainAll(keep)
+    }
+
+    /** One account's stream, held open while the app is in front of the reader and for a minute after. */
+    private suspend fun follow(account: RellmAccount) = coroutineScope {
+        var job: Job? = null
+        active.collectLatest { isActive ->
+            if (isActive) {
+                if (job?.isActive != true) job = launch { stream(account) }
+            } else {
+                // A glance at another app never costs a reconnect.
+                delay(PAUSE_AFTER_MS)
+                job?.cancel(); job = null
+                setState(account.id, StreamState.PAUSED)
+            }
+        }
+    }
+
+    private suspend fun stream(account: RellmAccount) = coroutineScope {
+        val data = app.dataSource(account.host, account.id)
+        launch {
+            while (true) { checkAdmin(account, data); delay(ADMIN_RECHECK_MS) }
+        }
+        val loop = InboxStreamLoop(
+            connect = { resume, verify -> data.openInbox(resume, verify) },
+            onState = { setState(account.id, it) },
+            onFrame = { frame -> handle(account, data, frame) },
+            initialCursor = cursors[account.id],
+        )
+        loop.run()
+        // A server without `StreamInbox`: ask for the snapshot on a timer, as before.
         while (true) {
-            if (isActive) refresh()
+            refreshAccounts(listOf(account), force = true)
             delay(POLL_MS)
         }
     }
 
-    suspend fun refresh() {
-        val accounts = accounts
-        snapshots = snapshots.filterKeys { id -> accounts.any { it.id == id } }
-        failed = failed.filter { id -> accounts.any { it.id == id } }.toSet()
-        if (accounts.isEmpty()) { hasLoaded = true; publishBadges(); return }
+    private fun setState(accountId: String, state: StreamState) {
+        states = states + (accountId to state)
+        // An account whose first connection failed shows the error (and the way to try again) rather than a spinner for ever.
+        if (snapshots[accountId] == null && (state == StreamState.WAITING || state == StreamState.UNSUPPORTED)) failed = failed + accountId
+        if (state != StreamState.CONNECTING) markLoaded()
+    }
+
+    private suspend fun handle(account: RellmAccount, data: RellmDataSource, frame: rellm.InboxOuterClass.InboxFrame) {
+        val id = account.id
+        if (frame.hasCursor()) cursors[id] = frame.cursor
+        when {
+            frame.hasSnapshot() -> {
+                val mapped = withContext(Dispatchers.Default) { data.contents(frame.snapshot) }
+                contents[id] = mapped
+            }
+            frame.hasEvent() -> {
+                // An event for an account with no snapshot yet is a stale frame: the stream always starts with one (or a replay on top of what is held).
+                val before = contents[id] ?: return
+                val event = frame.event
+                val next = withContext(Dispatchers.Default) { data.apply(before, event) }
+                contents[id] = next
+                if (event.kind == rellm.InboxOuterClass.InboxEventKind.INBOX_EVENT_KIND_MESSAGE) {
+                    val known = before.messages.firstOrNull { it.id == event.entityId }
+                    val now = next.messages.firstOrNull { it.id == event.entityId }
+                    val group = now?.groupId ?: known?.groupId
+                    if (group != null) messageChanges.tryEmit(MessageChange(id, group, event.entityId, now?.read))
+                }
+            }
+            else -> return // A bare frame is the heartbeat.
+        }
+        failed = failed - id
+        publish(id)
+        markLoaded()
+    }
+
+    private suspend fun checkAdmin(account: RellmAccount, data: RellmDataSource) {
+        val known = admins[account.id]
+        val now = System.currentTimeMillis()
+        if (known != null && now - (adminCheckedAt[account.id] ?: 0L) < ADMIN_RECHECK_MS) return
+        val admin = data.isAdminOrNull() ?: return
+        admins[account.id] = admin
+        adminCheckedAt[account.id] = now
+        publish(account.id)
+    }
+
+    /** Shows what [id]'s contents say now. */
+    private fun publish(id: String) {
+        val inbox = contents[id] ?: return
+        val account = accounts.firstOrNull { it.id == id } ?: return
+        snapshots = snapshots + (id to app.dataSource(account.host, id).snapshot(inbox, admins[id]))
+        publishBadges()
+    }
+
+    private fun markLoaded() {
+        val current = accounts
+        if (current.all { it.id in snapshots || it.id in failed }) { hasLoaded = true; publishBadges() }
+    }
+
+    /**
+     * Asks `GetInbox` for the accounts whose stream isn't live -- or all of them, for a pull-to-refresh ([force]). (A live stream already delivers
+     * every change, so opening the panel or finishing something here doesn't read anything again.)
+     */
+    suspend fun refresh(force: Boolean = false) {
+        val targets = accounts.filter { force || states[it.id] != StreamState.LIVE }
+        if (targets.isEmpty()) { markLoaded(); return }
+        if (force) loading = true
+        try { refreshAccounts(targets, force) } finally { if (force) loading = false }
+    }
+
+    private suspend fun refreshAccounts(targets: List<RellmAccount>, force: Boolean) {
         generation += 1
         val mine = generation
         val changesAtStart = HashMap(localChanges)
-        loading = true
-        // Whether an account is an admin is asked again only now and then (it costs a request on every poll otherwise).
-        val now = System.currentTimeMillis()
-        val checking = accounts.filter { a -> snapshots[a.id]?.isAdmin == null || now - (adminCheckedAt[a.id] ?: 0L) > ADMIN_RECHECK_MS }.map { it.id }.toSet()
         try {
             val results = coroutineScope {
-                accounts.map { a -> async { a to (try { app.dataSource(a.host, a.id).inbox(checkAdmin = a.id in checking) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }) } }.awaitAll()
+                targets.map { a -> async { a to (try { app.dataSource(a.host, a.id).inboxContents() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }) } }.awaitAll()
             }
-            for ((account, snapshot) in results) {
+            for ((account, fresh) in results) {
                 val id = account.id
-                // An account removed while this was in flight stays removed.
-                if (accounts().none { it.id == id }) continue
-                if (mine != generation || (localChanges[id] ?: 0) != (changesAtStart[id] ?: 0)) continue
-                if (snapshot != null) {
-                    var kept = snapshot
-                    if (snapshot.isAdmin == null) kept = snapshot.copy(isAdmin = snapshots[id]?.isAdmin) // not asked, or the lookup failed: keep what was learned
-                    else if (id in checking) adminCheckedAt[id] = now
-                    snapshots = snapshots + (id to kept)
+                // An account removed while this was in flight stays removed; an answer older than a local change (a read mark) is dropped.
+                if (accounts.none { it.id == id }) continue
+                if ((localChanges[id] ?: 0) != (changesAtStart[id] ?: 0)) continue
+                if (fresh != null) {
+                    contents[id] = fresh
                     failed = failed - id
-                } else failed = failed + id
+                    publish(id)
+                    if (force || admins[id] == null) checkAdminSoon(account)
+                } else if (snapshots[id] == null) failed = failed + id
             }
         } finally {
-            if (mine == generation) loading = false
+            if (mine == generation) markLoaded()
             hasLoaded = true
             publishBadges()
         }
     }
 
-    private fun accounts() = accounts
+    private suspend fun checkAdminSoon(account: RellmAccount) {
+        if (admins[account.id] == null) checkAdmin(account, app.dataSource(account.host, account.id))
+    }
 
     private fun publishBadges() {
         app.inboxLoadedFlow.value = hasLoaded
         app.badges.value = app.badges.value.copy(messages = unreadMessages, tags = pendingTags, notes = unreadSubscriptionNotes, adminNotes = unreadFulfillmentNotes)
     }
 
-    /** Shows what the server answered for a subscription's chat at once, in both lists it may be in (an admin who is also the buyer sees it twice, each with its own read marker). */
-    fun replace(thread: FulfillmentThread, accountId: String, admin: Boolean) {
-        val snapshot = snapshots[accountId] ?: return
+    private fun change(accountId: String, edit: (InboxContents) -> InboxContents) {
+        val held = contents[accountId] ?: return
         localChanges[accountId] = (localChanges[accountId] ?: 0) + 1
+        contents[accountId] = edit(held)
+        publish(accountId)
+    }
+
+    /** Shows what the server answered for a subscription's chat at once, in both lists it may be in (an admin who is also the buyer sees it twice, each with its own read marker). */
+    fun replace(thread: FulfillmentThread, accountId: String, admin: Boolean) = change(accountId) { held ->
         fun merged(old: FulfillmentThread, isAdminList: Boolean): FulfillmentThread {
-            // A poll may already hold notes newer than this answer (which was asked for before they were written): those stay, and only the answer's markers are taken.
-            val pollIsNewer = thread.notes.size < old.notes.size
-            var updated = if (pollIsNewer) old else thread
+            // What is held may already have notes newer than this answer (which was asked for before they were written): those stay, and only the answer's markers are taken.
+            val heldIsNewer = thread.notes.size < old.notes.size
+            var updated = if (heldIsNewer) old else thread
             if (isAdminList != admin) {
                 // The marker of the list not being changed stays what that list had.
                 updated = updated.copy(notesLastRead = old.notesLastRead, adminNotesLastRead = old.adminNotesLastRead)
-            } else if (pollIsNewer) {
+            } else if (heldIsNewer) {
                 updated = updated.copy(notesLastRead = thread.notesLastRead, adminNotesLastRead = thread.adminNotesLastRead)
             }
             return updated
         }
-        snapshots = snapshots + (accountId to snapshot.copy(
-            subscriptions = snapshot.subscriptions.map { if (it.id == thread.id) merged(it, false) else it },
-            fulfillment = snapshot.fulfillment.map { if (it.id == thread.id) merged(it, true) else it },
-        ))
-        publishBadges()
+        held.copy(
+            subscriptions = held.subscriptions.map { if (it.id == thread.id) merged(it, false) else it },
+            fulfillment = held.fulfillment.map { if (it.id == thread.id) merged(it, true) else it },
+        )
     }
 
     /** Shows messages as read (or unread) at once; the server is told by the caller. */
-    fun mark(ids: Set<String>, unread: Boolean, accountId: String) {
-        val snapshot = snapshots[accountId] ?: return
-        localChanges[accountId] = (localChanges[accountId] ?: 0) + 1
-        snapshots = snapshots + (accountId to snapshot.copy(threads = snapshot.threads.map { t ->
-            t.copy(messages = t.messages.map { m -> if (m.id in ids) m.copy(read = !unread) else m })
-        }))
-        publishBadges()
+    fun mark(ids: Set<String>, unread: Boolean, accountId: String) = change(accountId) { held ->
+        held.copy(messages = held.messages.map { m -> if (m.id in ids) m.copy(read = !unread) else m })
     }
 
-    fun removeTag(tag: TagItem, accountId: String) {
-        val snapshot = snapshots[accountId] ?: return
-        localChanges[accountId] = (localChanges[accountId] ?: 0) + 1
-        snapshots = snapshots + (accountId to snapshot.copy(tags = snapshot.tags.filterNot { it.postId == tag.postId && it.taggedUser.id == tag.taggedUser.id }))
-        publishBadges()
+    fun removeTag(tag: TagItem, accountId: String) = change(accountId) { held ->
+        held.copy(tags = held.tags.filterNot { it.postId == tag.postId && it.taggedUser.id == tag.taggedUser.id })
     }
 
     companion object {
         const val POLL_MS = 30_000L
+        /** How long the app may stay in the background before its streams are closed. */
+        const val PAUSE_AFTER_MS = 60_000L
         const val ADMIN_RECHECK_MS = 600_000L
     }
 }

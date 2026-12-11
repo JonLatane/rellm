@@ -61,21 +61,36 @@ object GrpcWeb {
         return trailers
     }
 
-    /**
-     * Splits a streaming response's bytes into frames as they arrive. Returns the frames found and the unread tail.
-     * (`StreamInbox` -- the app polls instead, but the framing is the same.)
-     */
-    fun splitFrames(buffer: ByteArray): Pair<List<Pair<Int, ByteArray>>, ByteArray> {
-        val frames = mutableListOf<Pair<Int, ByteArray>>()
-        var position = 0
-        while (buffer.size - position >= 5) {
-            val flag = buffer[position].toInt() and 0xFF
-            val length = ((buffer[position + 1].toInt() and 0xFF) shl 24) or ((buffer[position + 2].toInt() and 0xFF) shl 16) or
-                ((buffer[position + 3].toInt() and 0xFF) shl 8) or (buffer[position + 4].toInt() and 0xFF)
-            if (length < 0 || length > buffer.size - position - 5) break
-            frames += flag to buffer.copyOfRange(position + 5, position + 5 + length)
-            position += 5 + length
-        }
-        return frames to buffer.copyOfRange(position, buffer.size)
+    class Frame(val flag: Int, val payload: ByteArray) {
+        val isTrailers: Boolean get() = flag and 0x80 != 0
+        val isCompressed: Boolean get() = flag and 0x01 != 0
     }
+
+    /** Cuts a response that arrives in arbitrary pieces (a server stream) into frames; what is left over waits for the next piece. */
+    class FrameReader {
+        private var buffer = ByteArray(0)
+
+        fun feed(bytes: ByteArray): List<Frame> {
+            buffer = if (buffer.isEmpty()) bytes else buffer + bytes
+            val frames = mutableListOf<Frame>()
+            var position = 0
+            while (buffer.size - position >= 5) {
+                val flag = buffer[position].toInt() and 0xFF
+                val length = ((buffer[position + 1].toInt() and 0xFF) shl 24) or ((buffer[position + 2].toInt() and 0xFF) shl 16) or
+                    ((buffer[position + 3].toInt() and 0xFF) shl 8) or (buffer[position + 4].toInt() and 0xFF)
+                if (length < 0 || length > MAX_FRAME) throw WireException("frame too large")
+                if (length > buffer.size - position - 5) break
+                frames += Frame(flag, buffer.copyOfRange(position + 5, position + 5 + length))
+                position += 5 + length
+            }
+            buffer = if (position == 0) buffer else buffer.copyOfRange(position, buffer.size)
+            return frames
+        }
+
+        /** Bytes received that don't make a whole frame yet. */
+        val pending: Int get() = buffer.size
+    }
+
+    /** More than any inbox frame; a length beyond it is a broken stream, not a big message. */
+    private const val MAX_FRAME = 64 * 1024 * 1024
 }

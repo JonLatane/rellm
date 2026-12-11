@@ -2,6 +2,7 @@ package org.rellm.core.feed
 
 import com.google.protobuf.Empty
 import com.google.protobuf.MessageLite
+import com.google.protobuf.Timestamp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -650,6 +651,51 @@ class RellmDataSource(
             MessageThread.group(response.messagesList.map(::message)), response.tagsList.map(::tagItem), response.friendTagModeration, activeAccount()?.userId ?: "",
             response.subscriptionsList.map(adapter::fulfillmentThread), response.fulfillmentSubscriptionsList.map(adapter::fulfillmentThread), isAdmin,
         )
+    }
+
+    // The inbox stream (`StreamInbox`): the same data as `GetInbox`, kept current by events.
+
+    /** A whole `Inbox` -- a stream's first frame -- as the contents the events then change. */
+    fun contents(inbox: rellm.InboxOuterClass.Inbox): InboxContents = InboxContents(
+        inbox.messagesList.map(::message), inbox.tagsList.map(::tagItem), inbox.friendTagModeration,
+        inbox.subscriptionsList.map(adapter::fulfillmentThread), inbox.fulfillmentSubscriptionsList.map(adapter::fulfillmentThread),
+    )
+
+    /** One change; the entity is read again at delivery by the server, so an event without one means it was removed or is no longer visible. */
+    fun apply(contents: InboxContents, event: rellm.InboxOuterClass.InboxEvent): InboxContents = contents.applying(
+        event.kind, event.entityId,
+        message = if (event.hasMessage()) message(event.message) else null,
+        tag = if (event.hasTag()) tagItem(event.tag) else null,
+        subscription = if (event.hasSubscription()) adapter.fulfillmentThread(event.subscription) else null,
+        fulfillmentSubscription = if (event.hasFulfillmentSubscription()) adapter.fulfillmentThread(event.fulfillmentSubscription) else null,
+    )
+
+    /** The whole inbox in one read (`GetInbox`): what a pull-to-refresh asks for, and what a server without `StreamInbox` is polled with. */
+    suspend fun inboxContents(): InboxContents = contents(call("GetInbox", rellm.InboxOuterClass.GetInboxRequest.getDefaultInstance()) { rellm.InboxOuterClass.Inbox.parseFrom(it) })
+
+    /** What the Messages panel shows for [contents]. [isAdmin] is what is known of the account's permissions (null: not known). */
+    fun snapshot(contents: InboxContents, isAdmin: Boolean?): InboxSnapshot = InboxSnapshot(
+        MessageThread.group(contents.messages), contents.tags, contents.friendTagModeration, activeAccount()?.userId ?: "",
+        contents.subscriptions, contents.fulfillment, if (contents.fulfillment.isNotEmpty()) true else isAdmin,
+    )
+
+    /** Whether the account is an admin of its server; null when that can't be learned right now. */
+    suspend fun isAdminOrNull(): Boolean? = try { viewer().isAdmin } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+
+    /**
+     * Opens the account's inbox stream, resuming from [resumeFrom] (the cursor of the last frame heard) when the app still holds what came before it.
+     * [verifyToken] first asks for the account with a cheap request, which refreshes the access token if the server no longer honors it (after a stream
+     * ended `Unauthenticated`), instead of reusing a token that only looks good.
+     */
+    suspend fun openInbox(resumeFrom: Timestamp?, verifyToken: Boolean): InboxConnection {
+        val account = activeAccount() ?: throw AccountException(AccountError.SESSION_ENDED)
+        if (verifyToken) currentUser()
+        val request = rellm.InboxOuterClass.StreamInboxRequest.newBuilder().apply { if (resumeFrom != null) setResumeFrom(resumeFrom) }.build()
+        val stream = accounts.perform(account.id) { token -> rpc.openStream("StreamInbox", request, endpoint, token) }
+        return object : InboxConnection {
+            override suspend fun next(): rellm.InboxOuterClass.InboxFrame? = stream.next()?.let { rellm.InboxOuterClass.InboxFrame.parseFrom(it) }
+            override fun close() = stream.close()
+        }
     }
 
     /**

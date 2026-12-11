@@ -96,6 +96,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import org.rellm.core.accounts.RellmAccount
 import org.rellm.core.feed.FeedFailure
@@ -183,7 +186,7 @@ private fun MessagesContent(inbox: InboxModel, tab: MessagesTab, setTab: (Messag
     Column(Modifier.fillMaxWidth()) {
         TabChipRow(shownTabs, shown, ::count, setTab, Modifier.padding(vertical = 6.dp))
         if (shown == MessagesTab.MESSAGES) TextButton({ nav.compose(ComposerRequest.Message()) }, Modifier.padding(horizontal = 8.dp)) { Icon(Icons.Filled.Edit, null, Modifier.size(16.dp)); Text("  New Message") }
-        PullToRefreshBox(inbox.loading, { scope.launch { inbox.refresh() } }, Modifier.weight(1f)) {
+        PullToRefreshBox(inbox.loading, { scope.launch { inbox.refresh(force = true) } }, Modifier.weight(1f)) {
             // Fulfillment is the admin accounts' tab: another account's orders don't make a plain account's section an (empty) queue.
             val onTab = accounts.filter { a ->
                 val s = inbox.snapshots[a.id]
@@ -305,6 +308,13 @@ private fun MessageThreadPage(account: RellmAccount, thread: MessageThread, inbo
     val list = rememberLazyListState()
     val others = thread.others(account.userId)
     LaunchedEffect(tm) { tm.load() }
+    // The stream says something in this conversation changed (a new message, one read on another device): read it again, once, after a beat
+    // (a read mark the thread already shows isn't a change).
+    LaunchedEffect(tm) {
+        inbox.messageChanges.filter { it.accountId == account.id && it.groupId == thread.id }
+            .filter { change -> tm.messages.firstOrNull { it.id == change.messageId }?.let { it.read != change.read } ?: true }
+            .collectLatest { delay(400); tm.load(force = true) }
+    }
     // Nothing is read while the app isn't in front of the reader; messages still on screen start their time again.
     LaunchedEffect(active) { tm.setActive(active) }
     DisposableEffect(tm) { onDispose { tm.setActive(false) } }
