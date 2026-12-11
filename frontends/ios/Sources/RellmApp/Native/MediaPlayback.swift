@@ -495,6 +495,13 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
     /// The video playing *inline* in a post (its `MediaItem.id`), if that is how the open video was started: the post's player
     /// draws `inlineLayer`, and scrolling it away moves it to Picture in Picture.
     @Published private(set) var inlineItemId: String?
+    /// Which on-screen player (an `InlineVideoPlayer`'s own token, not the media's identity: the same video can be in two posts)
+    /// draws and controls the video.
+    @Published private(set) var inlineHost: UUID?
+    /// A scroll-away asked for Picture in Picture and it hasn't started: if it fails, the video pauses.
+    private var scrollAwayPiPPending = false
+    /// Picture in Picture stops we asked for ourselves (closing a floating video): their callbacks must not end what follows.
+    private var ignoredPiPStops = 0
     /// Where the open video is (seconds, length, playing): its own object, so the clock's ticks redraw only the inline controls.
     let progress = VideoProgress()
     /// What an inline player draws: one layer for the app, so the video survives its post scrolling away (Picture in Picture needs
@@ -549,10 +556,11 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
 
     /// Opens `item` in the viewer. The same video that is already open (in PiP, say) just comes back.
     /// `inline`: the video plays in the post that started it (`InlineVideoPlayer`) instead of the full-screen viewer.
-    func open(_ item: MediaItem, authorizer: MediaAuthorizer, stopping audio: PlaybackCenter, inline: Bool = false) {
+    func open(_ item: MediaItem, authorizer: MediaAuthorizer, stopping audio: PlaybackCenter, inline: Bool = false, host: UUID? = nil) {
         if self.item?.id == item.id, player != nil {
             if inline {
                 inlineItemId = item.id
+                inlineHost = host
                 player?.play()
             } else {
                 presented = item
@@ -596,10 +604,15 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
         // The inline player's picture and clock, and whether it is playing.
         inlineLayer.player = made
         inlineItemId = inline ? item.id : nil
+        inlineHost = inline ? host : nil
         progress.reset()
         statusObservation = made.observe(\.timeControlStatus, options: [.initial, .new]) { [weak self] player, _ in
             let playing = player.timeControlStatus != .paused
-            Task { @MainActor in self?.progress.isPlaying = playing }
+            Task { @MainActor in
+                // (A callback from a player that has since been replaced says nothing about the current one.)
+                guard let self, self.player === player else { return }
+                self.progress.isPlaying = playing
+            }
         }
         displayObserverPlayer = made
         displayObserver = made.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] time in
@@ -615,8 +628,8 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
     // MARK: Inline playback
 
     /// Plays `item` in the post that shows it (a tap on its poster).
-    func playInline(_ item: MediaItem, authorizer: MediaAuthorizer, stopping audio: PlaybackCenter) {
-        open(item, authorizer: authorizer, stopping: audio, inline: true)
+    func playInline(_ item: MediaItem, authorizer: MediaAuthorizer, stopping audio: PlaybackCenter, host: UUID) {
+        open(item, authorizer: authorizer, stopping: audio, inline: true, host: host)
     }
 
     func togglePlay() {
@@ -650,16 +663,25 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
 
     /// The post showing the video playing inline has scrolled out of view: it carries on in Picture in Picture (as the web app's
     /// miniplayer takes a playing inline video that scrolls away), or -- where that isn't possible -- pauses.
-    func inlineScrolledAway(_ id: String) {
-        guard inlineItemId == id, presented == nil, !isPictureInPicture, progress.isPlaying else { return }
-        if pip?.isPictureInPicturePossible == true { pip?.startPictureInPicture() } else { player?.pause() }
+    func inlineScrolledAway(host: UUID) {
+        guard inlineHost == host, presented == nil, !isPictureInPicture, progress.isPlaying else { return }
+        if pip?.isPictureInPicturePossible == true {
+            scrollAwayPiPPending = true
+            pip?.startPictureInPicture()
+        } else {
+            player?.pause()
+        }
     }
 
     /// The post's player, from the PiP window: the video comes back into the post.
     func returnFromPictureInPicture() {
-        guard pip?.isPictureInPictureActive == true else { return }
-        returningInline = true
-        pip?.stopPictureInPicture()
+        if pip?.isPictureInPictureActive == true {
+            returningInline = true
+            pip?.stopPictureInPicture()
+        } else if isPictureInPicture {
+            // The window is the full-screen viewer's own (not ours to stop): open the viewer, which is where it restores to.
+            expand()
+        }
     }
 
     /// Ends the video: the viewer closes, PiP (if on) goes away and the place is remembered.
@@ -673,9 +695,14 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
         displayObserver = nil
         displayObserverPlayer = nil
         statusObservation = nil
-        if pip?.isPictureInPictureActive == true { pip?.stopPictureInPicture() }
+        if pip?.isPictureInPictureActive == true {
+            ignoredPiPStops += 1
+            pip?.stopPictureInPicture()
+        }
+        scrollAwayPiPPending = false
         inlineLayer.player = nil
         inlineItemId = nil
+        inlineHost = nil
         progress.reset()
         returningInline = false
         player?.pause()
@@ -714,13 +741,22 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
 
     func pictureInPictureControllerWillStartPictureInPicture(_ controller: AVPictureInPictureController) {
         isPictureInPicture = true
+        scrollAwayPiPPending = false
     }
 
     func pictureInPictureController(_ controller: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
         isPictureInPicture = false
+        // A video that scrolled away and couldn't float would play on with nothing to see.
+        if scrollAwayPiPPending, presented == nil { player?.pause() }
+        scrollAwayPiPPending = false
     }
 
     func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
+        if ignoredPiPStops > 0 {
+            // The stop `close()` asked for: whatever is open now is not what was floating.
+            ignoredPiPStops -= 1
+            return
+        }
         isPictureInPicture = false
         if returningInline { returningInline = false; return }
         if restoringFromPiP { restoringFromPiP = false; return }
@@ -904,7 +940,8 @@ private final class LayerHostView: UIView {
     var hosted: AVPlayerLayer? {
         didSet {
             guard hosted !== oldValue else { return }
-            oldValue?.removeFromSuperlayer()
+            // (Only take it off if it is still ours: another post's host may have taken the layer since.)
+            if let oldValue, oldValue.superlayer === layer { oldValue.removeFromSuperlayer() }
             if let hosted {
                 hosted.removeFromSuperlayer()
                 layer.addSublayer(hosted)
@@ -954,9 +991,13 @@ struct InlineVideoPlayer: View {
     @EnvironmentObject private var video: VideoCenter
     @EnvironmentObject private var playback: PlaybackCenter
     @Environment(\.mediaAuthorizer) private var authorizer
+    @Environment(\.tabIsSelected) private var tabIsSelected
+    /// This player's own identity: the same video can be in two posts (a boost, a quote), and only the one that was started
+    /// draws the video.
+    @State private var token = UUID()
 
     private var ratio: Double { aspectRatio.map { min(max($0, 0.6), 2.2) } ?? 16 / 9 }
-    private var isCurrent: Bool { video.inlineItemId == item.id && video.item?.id == item.id }
+    private var isCurrent: Bool { video.inlineHost == token && video.item?.id == item.id }
 
     var body: some View {
         ZStack {
@@ -979,16 +1020,18 @@ struct InlineVideoPlayer: View {
         .background(Color.black)
         .clipped()
         // A playing video whose post has left the window carries on in Picture in Picture (or pauses where there is none).
-        .modifier(ScrolledAway { video.inlineScrolledAway(item.id) })
-        .accessibilityElement(children: isCurrent ? .contain : .ignore)
-        .accessibilityLabel(alt.isEmpty ? "Video" : "Video: " + alt)
-        .accessibilityAddTraits(isCurrent ? [] : .isButton)
+        .modifier(ScrolledAway { video.inlineScrolledAway(host: token) })
+        // (A tab that is no longer the one showing stays built, off to the side: its video leaves the screen too.)
+        .onChange(of: tabIsSelected) { _, selected in
+            if !selected { video.inlineScrolledAway(host: token) }
+        }
+        .accessibilityElement(children: .contain)
     }
 
     private var poster: some View {
         Button {
             guard !TabSwipeGuard.swallowsTap else { return }
-            video.playInline(item, authorizer: authorizer, stopping: playback)
+            video.playInline(item, authorizer: authorizer, stopping: playback, host: token)
         } label: {
             ZStack {
                 if let preview = item.thumbnailURL {
@@ -1009,6 +1052,7 @@ struct InlineVideoPlayer: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(alt.isEmpty ? "Play video" : "Play video: " + alt)
     }
 
     private var pictureInPicturePlaceholder: some View {
