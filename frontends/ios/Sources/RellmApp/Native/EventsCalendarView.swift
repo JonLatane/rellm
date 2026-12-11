@@ -21,6 +21,7 @@ struct EventsCalendarView: View {
         @EnvironmentObject private var app: AppModel
         @Environment(\.appTheme) private var theme
         @Environment(\.colorScheme) private var scheme
+        @Environment(\.unverifiedAuthors) private var unverifiedAuthors
         @StateObject private var pager = CalendarPager()
 
         var body: some View {
@@ -156,7 +157,7 @@ struct EventsCalendarView: View {
             let window = model.calendar.previewWindow(of: model.events, around: event.id)
             guard !window.isEmpty else { return }
             withAnimation(Motion.smooth) {
-                session.eventPreview = EventPreview(events: window, selectedId: event.id, calendar: model.calendar)
+                session.eventPreview = EventPreview(events: window, selectedId: event.id, calendar: model.calendar, unverifiedAuthors: unverifiedAuthors)
             }
         }
     }

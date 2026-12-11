@@ -534,6 +534,8 @@ final class TimeGridTests: XCTestCase {
         XCTAssertEqual(merged[0].authors[0].label, "1 event, 2 posts")
         XCTAssertEqual(merged[0].spoken(noun: "posts"), "1 event, 2 posts")
         XCTAssertEqual(posts[0].spoken(noun: "posts"), "2 posts")
+        XCTAssertEqual(events[0].spoken(noun: "posts"), "1 event", "a Home chip with only events is not read out as posts")
+        XCTAssertEqual(CountKind.spoken(total: 4, kinds: [:], noun: "posts"), "4 posts")
         XCTAssertEqual(CountKind.label(total: 5, kinds: [.event: 3, .post: 2]), "3 events, 2 posts")
         XCTAssertEqual(CountKind.label(total: 4, kinds: [:]), "4", "a hand-made count has no breakdown")
     }

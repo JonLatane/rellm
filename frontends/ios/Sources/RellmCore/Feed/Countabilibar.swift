@@ -31,9 +31,12 @@ enum CountKind: Int, CaseIterable, Sendable {
         return present.map { "\(kinds[$0, default: 0]) \($0.noun(kinds[$0, default: 0]))" }.joined(separator: ", ")
     }
 
-    /// The same, for VoiceOver: "3 events, 5 posts", or "7 posts" (the page's `noun`) for one kind.
+    /// The same, for VoiceOver: "3 events, 5 posts"; for one recorded kind that kind's own noun ("3 events" on Home, whose
+    /// bar's generic noun is "posts"); the page's `noun` only for a count with no breakdown.
     static func spoken(total: Int, kinds: [CountKind: Int], noun: String) -> String {
-        label(total: total, kinds: kinds) == String(total) ? "\(total) \(noun)" : label(total: total, kinds: kinds)
+        let present = allCases.filter { kinds[$0, default: 0] > 0 }
+        if present.count == 1, let only = present.first { return "\(total) \(only.noun(total))" }
+        return present.count > 1 ? label(total: total, kinds: kinds) : "\(total) \(noun)"
     }
 }
 
