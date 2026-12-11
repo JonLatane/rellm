@@ -126,15 +126,21 @@ What the Android UI shares with iOS (each part follows the iOS app's rules, whic
   tools: edit, time and place, RSVP settings, recurring occasions, delete occasion / event. **Post pages** have edit (with visibility), tags,
   moderation and delete.
 * **Starred**: device stars plus a *Server* tab (Mastodon favourites, Bluesky likes) with badges for how many there are.
-* **Server settings** (admins): About, theme colors, each feature's defaults, default permission sets and the Market switch.
+* **Messages stream**: one `StreamInbox` gRPC-Web stream per signed-in account (a snapshot, then an event per change), reduced into the panel's
+  data -- nothing polls while it is live, and opening the panel reads nothing. It reconnects the way the web app's does: a stream that
+  delivered is reopened at once, resuming from its cursor; one that didn't backs off 1 s ... 30 s; `too_many_streams` waits a minute; an
+  `Unauthenticated` end checks the token first; a connection silent for 75 s is dropped. Streams close after a minute in the background and
+  resume when the app is back. A server without `StreamInbox` (and pulling the panel down) uses the `GetInbox` snapshot instead.
+* **Server settings** (admins): everything the web app's Server Information page edits except the custom CSS -- About; Theme (colors, the four
+  logo slots, the navigation-tab editor with reordering and the Home page choice); each feature's defaults; Search; default permission sets;
+  Sign-in and contact (ways to sign up/in, private accounts, contact methods, text-message and email providers with their keys); Market and
+  payments (Stripe, App Store, App Store Connect); Federation (Rellm, Mastodon and Bluesky servers, Facebook, X); CDN; Cluster.
 
 ## Differences from the iOS app
 
 * **Market** lists the server's products (server picker, your subscriptions, stock) and sends you to the web to buy: the server has no
   Google Play Billing (and the iOS app's Apple purchases are an App Store mechanism); nothing is sold in-app.
-* **Messages** polls the server every 30 seconds while the app is open instead of holding the `StreamInbox` stream.
-* **Server settings** stop short of the web app's navigation-tab editor, sign-in providers, federation keys, CDN, cluster and custom CSS
-  (edit those on the web).
+* **Server settings** leave the custom CSS to the web app, as the iOS app does.
 * **Not ported yet**: year view in Events; Android's system Picture in Picture can't browse the app while a video floats, so scrolling a
   playing video away uses the in-app mini player and PiP starts when the app is left.
 * **Never run on a device in the build environment**: the code is compiled, linted (`lintDebug`), built as release bundles for several
