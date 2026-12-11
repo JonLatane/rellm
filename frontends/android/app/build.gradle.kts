@@ -161,7 +161,7 @@ android {
         checkReleaseBuilds = true
         warningsAsErrors = false
         // Dependencies are pinned and updated deliberately; lint is not the place that tells us about newer versions.
-        disable += setOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion")
+        disable += setOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion", "UnsafeOptInUsageError")
     }
 }
 

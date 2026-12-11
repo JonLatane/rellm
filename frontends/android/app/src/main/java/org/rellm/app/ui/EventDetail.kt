@@ -172,7 +172,7 @@ private fun AddToCalendar(host: String, detail: RellmDataSource.EventDetail) {
                 DropdownMenuItem(text = { Text("All dates (.ics)") }, onClick = { open = false; nav.externalLink = ics })
             }
             for (occasion in detail.occasions.take(6)) {
-                val label = DateTimeFormatter.ofPattern("MMM d").format(java.time.LocalDate.ofInstant(occasion.startsAt, java.time.ZoneId.systemDefault()))
+                val label = DateTimeFormatter.ofPattern("MMM d").format(occasion.startsAt.atZone(java.time.ZoneId.systemDefault()).toLocalDate())
                 DropdownMenuItem(text = { Text("Google Calendar — $label") }, onClick = {
                     open = false
                     nav.externalLink = ExportLinks.googleCalendar(detail.post.title ?: "Event", detail.post.content.joinToString("\n") { it.plainText }, detail.permalink, occasion.startsAt, occasion.endsAt, occasion.location)

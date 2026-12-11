@@ -137,7 +137,7 @@ fun CutoffRow(label: String, date: Instant?, onChange: (Instant?) -> Unit, modif
                 TextButton(onClick = {
                     picking = false
                     // The picker answers UTC midnight of the chosen day; the cutoff is the start of that day *here*.
-                    state.selectedDateMillis?.let { ms -> onChange(LocalDate.ofInstant(Instant.ofEpochMilli(ms), ZoneOffset.UTC).atStartOfDay(ZoneId.systemDefault()).toInstant()) }
+                    state.selectedDateMillis?.let { ms -> onChange(Instant.ofEpochMilli(ms).atOffset(ZoneOffset.UTC).toLocalDate().atStartOfDay(ZoneId.systemDefault()).toInstant()) }
                 }) { Text("Set") }
             },
             dismissButton = { TextButton(onClick = { picking = false }) { Text("Cancel") } },
