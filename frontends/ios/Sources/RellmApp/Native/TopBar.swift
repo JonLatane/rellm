@@ -167,6 +167,27 @@ struct TopBarBackdrop: View {
     }
 }
 
+/// Something a page puts in the top bar under the title row -- the Countabilibar -- so the bar's height follows whether the page
+/// has one (`topBarAccessory(id:_:)`). Equal by `id` alone: the view keeps itself current (it observes its own models), so a
+/// page's re-render doesn't rebuild the bar; give a different `id` whenever what the view captures by value changes.
+struct TopBarAccessory: Equatable {
+    let id: String
+    let view: AnyView
+    static func == (lhs: TopBarAccessory, rhs: TopBarAccessory) -> Bool { lhs.id == rhs.id }
+}
+
+struct TopBarAccessoryKey: PreferenceKey {
+    static let defaultValue: TopBarAccessory? = nil
+    static func reduce(value: inout TopBarAccessory?, nextValue: () -> TopBarAccessory?) { value = nextValue() ?? value }
+}
+
+extension View {
+    /// Shows `content` in the tab's top bar, below its title row, while this page is the tab's first page.
+    func topBarAccessory<Content: View>(id: String, @ViewBuilder _ content: () -> Content) -> some View {
+        preference(key: TopBarAccessoryKey.self, value: TopBarAccessory(id: id, view: AnyView(content())))
+    }
+}
+
 /// The top bar of a tab's first page: the server's short name (or the tab's title) and, in the primary color's contrasting
 /// text color (`primaryTextColor`), the Messages, Starred and Create buttons with what is waiting behind each, and -- when
 /// the sidebar is closed -- the sidebar and Accounts buttons.
@@ -177,12 +198,46 @@ struct NativeTopBar: View {
     var item: AppTabItem?
     /// The page under the bar has been scrolled (the bar lets it show through more).
     var scrolled = false
+    /// What the page has put under the row (its Countabilibar): part of the bar, so the bar is as tall as the two together.
+    var accessory: TopBarAccessory?
+    /// A page is pushed over the tab's first one, which has its own bar: this one is out of sight.
+    var covered = false
     @EnvironmentObject private var session: NativeSession
     @EnvironmentObject private var sidebar: SidebarState
     @Environment(\.appTheme) private var theme
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.tabIsSelected) private var tabIsSelected
+    /// How tall the accessory is now: what the Messages/Starred popovers (which drop from under the bar) have to clear.
+    @State private var accessoryHeight: CGFloat = 0
 
     var body: some View {
+        VStack(spacing: 0) {
+            row
+            if let accessory {
+                accessory.view
+                    .foregroundStyle(theme.onBar)
+                    .transition(.opacity)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { accessoryHeight = $0 }
+            }
+        }
+        .animation(Motion.smooth(duration: 0.3), value: accessory?.id)
+        // The selected tab's bar tells the session how much taller than a bare row it is.
+        .onChange(of: tabIsSelected, initial: true) { _, _ in publishAccessoryHeight() }
+        .onChange(of: accessoryHeight) { _, _ in publishAccessoryHeight() }
+        .onChange(of: accessory == nil) { _, _ in publishAccessoryHeight() }
+        .onChange(of: covered) { _, _ in publishAccessoryHeight() }
+        .padding(.bottom, TopBarMetrics.fade)
+        .background(TopBarBackdrop(scrolled: scrolled))
+        .tint(theme.onBar)
+    }
+
+    private func publishAccessoryHeight() {
+        guard tabIsSelected else { return }
+        let height = accessory == nil || covered ? 0 : accessoryHeight
+        if session.topBarExtra != height { session.topBarExtra = height }
+    }
+
+    private var row: some View {
         HStack(spacing: 2) {
             if sidebar.isAvailable && !sidebar.isExpanded {
                 barButton("sidebar.left", label: "Show Sidebar") { withAnimation(Motion.smooth) { sidebar.isExpanded = true } }
@@ -220,9 +275,6 @@ struct NativeTopBar: View {
         .frame(height: TopBarMetrics.height)
         // The row sits below the status bar / camera island, which the bar's backdrop covers too.
         .statusBarRoom()
-        .padding(.bottom, TopBarMetrics.fade)
-        .background(TopBarBackdrop(scrolled: scrolled))
-        .tint(theme.onBar)
     }
 
     private func barButton(_ systemName: String, label: String, action: @escaping () -> Void) -> some View {
@@ -240,7 +292,7 @@ struct TopBarActionButtons: View {
         if !session.rellmAccounts.isEmpty {
             MessagesBarButton(inbox: session.inbox, open: session.panel == .messages) { toggle(.messages) }
         }
-        StarredBarButton(count: session.starred.entries.count, open: session.panel == .starred) { toggle(.starred) }
+        StarredBarButton(count: session.starred.entries.count, server: session.starredModel, open: session.panel == .starred) { toggle(.starred) }
         Menu {
             Button { session.composer = .post(host: nil, replyTo: nil) } label: { Label("New Post", systemImage: "square.and.pencil") }
             Button { session.composer = .event(host: nil) } label: { Label("New Event", systemImage: "calendar.badge.plus") }
@@ -278,12 +330,17 @@ struct BarGlyph: View {
 /// A count in a corner of a bar button.
 private struct CornerCount: View {
     let value: Int
+    /// There are more than `value` (a count that could only be read up to a limit): "40+".
+    var more = false
+    /// Whether a value over 99 reads "99+" (the message counters). The server star count says what it has: "150", or "300+"
+    /// when it could only be read up to a limit.
+    var capsAt99 = true
     let color: Color
     var foreground: Color = .white
 
     var body: some View {
         if value > 0 {
-            Text(value > 99 ? "99+" : "\(value)")
+            Text(capsAt99 && value > 99 ? "99+" : "\(value)\(more ? "+" : "")")
                 .font(.system(size: 10, weight: .bold))
                 .foregroundStyle(foreground)
                 .padding(.horizontal, 4)
@@ -327,21 +384,39 @@ struct MessagesBarButton: View {
 
 /// The star, with how many posts the reader has starred.
 struct StarredBarButton: View {
+    /// Posts starred on this device (top right).
     let count: Int
+    /// What connected Mastodon/Bluesky accounts keep starred (bottom right, "40+" when there are more than were read, a
+    /// spinner while they are being read), as the web app's two badges.
+    @ObservedObject var server: StarredModel
     let open: Bool
     let action: () -> Void
     @Environment(\.appTheme) private var theme
 
     var body: some View {
+        let serverCount = server.serverCount
         Button(action: action) {
-            BarGlyph(systemName: count > 0 || open ? "star.fill" : "star", highlighted: open)
+            BarGlyph(systemName: count > 0 || serverCount > 0 || open ? "star.fill" : "star", highlighted: open)
                 .overlay(alignment: .topTrailing) {
                     CornerCount(value: count, color: theme.onBar, foreground: theme.bar).offset(x: 3, y: 1)
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    // The count, with a spinner beside it for as long as any account's stars are still being read (the count
+                    // is only what has come in so far).
+                    HStack(spacing: 1) {
+                        if server.serverLoading {
+                            ProgressView().controlSize(.mini).tint(theme.onBar).frame(width: 15, height: 15)
+                        }
+                        CornerCount(value: serverCount, more: server.serverHasMore, capsAt99: false, color: theme.onBar, foreground: theme.bar)
+                    }
+                    .offset(x: 3, y: -1)
                 }
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Starred")
-        .accessibilityValue(count > 0 ? "\(count) starred" : "")
+        .accessibilityValue(
+            [count > 0 ? "\(count) on this device" : nil, serverCount > 0 ? "\(serverCount)\(server.serverHasMore ? "+" : "") on servers" : nil]
+                .compactMap { $0 }.joined(separator: ", "))
     }
 }
 
@@ -397,8 +472,7 @@ struct TopPanelCard: View {
                 .transition(.opacity.combined(with: .offset(y: -8)))
             }
         }
-        // (The page fades; the glass behind it blooms in and out on its own, `liquidGlassCard`.)
-        .opacity(isOpen ? 1 : 0)
+        // (The whole card, page and glass, fades with `isOpen`: `liquidGlassCard`.)
         .frame(maxWidth: 460)
         .frame(height: maxHeight)
         .liquidGlassCard(cornerRadius: Self.corner, isPresented: isOpen)

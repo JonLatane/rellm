@@ -38,18 +38,6 @@ private struct UsersList: View {
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 4, trailing: 12))
-            // How many people each server has (not per person: each row already is one).
-            if !model.chips.isEmpty || !model.failedHosts.isEmpty {
-                CountabilibarView(
-                    chips: model.chips, hasHidden: model.bar.hasHidden,
-                    toggleSource: { source in Task { await model.toggle(source: source) } }, toggleAuthor: { _ in },
-                    showAll: { Task { await model.showAll() } },
-                    failures: model.failedHosts.map { (FeedSource(kind: .rellm, host: $0), "Couldn't load") },
-                    noun: "people", showsAuthors: false)
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
-            }
             ForEach(model.users, id: \.listID) { user in
                 Group {
                     if let url = user.author.profile?.url {
@@ -75,6 +63,8 @@ private struct UsersList: View {
         }
         .listStyle(.plain)
         .reportsScroll()
+        // How many people each server has (not per person: each row already is one), in the top bar.
+        .topBarAccessory(id: "people") { UsersBarAccessory(model: model) }
         // The list follows the field 311 ms after typing stops (a cleared field at once), as the web app's.
         .task(id: model.search) {
             guard model.search != model.loadedSearch else { return }
@@ -87,6 +77,19 @@ private struct UsersList: View {
         .onChange(of: context) { _, _ in Task { await model.contextChanged() } }
         .task { if model.users.isEmpty && !model.isLoading { await model.reload() } }
         .refreshable { await model.reload() }
+    }
+}
+
+private struct UsersBarAccessory: View {
+    @ObservedObject var model: UsersModel
+
+    var body: some View {
+        CountabilibarView(
+            chips: model.chips, hasHidden: model.bar.hasHidden,
+            toggleSource: { source in Task { await model.toggle(source: source) } }, toggleAuthor: { _ in },
+            showAll: { Task { await model.showAll() } },
+            failures: model.failedHosts.map { (FeedSource(kind: .rellm, host: $0), "Couldn't load") },
+            noun: "people", showsAuthors: false, inset: CountabilibarView.inBar)
     }
 }
 

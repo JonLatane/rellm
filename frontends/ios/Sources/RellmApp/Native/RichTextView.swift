@@ -18,6 +18,15 @@ struct RichInlineText: View {
     var body: some View {
         let _ = emoji.revision  // redraw when an emoji lands
         if Self.hasImage(inlines) {
+            let segments = Self.segments(inlines, link: nil)
+            if Self.onlyImages(segments) {
+                // A row of badges: the pictures sit side by side and wrap, as in a README.
+                FlowLayout(spacing: 4, lineSpacing: 4) {
+                    ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
+                        if case .image(let url, let alt, let link) = segment { InlineImageView(url: url, alt: alt, link: link) }
+                    }
+                }
+            } else {
             // Text can't hold a remote image, so a run with images is stacked: its text runs between the pictures.
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(Self.segments(inlines, link: nil).enumerated()), id: \.offset) { _, segment in
@@ -29,6 +38,7 @@ struct RichInlineText: View {
                     }
                 }
             }
+            }
         } else {
             build(inlines, link: nil)
                 .fixedSize(horizontal: false, vertical: true)
@@ -38,6 +48,20 @@ struct RichInlineText: View {
     private enum Segment {
         case text([RichInline])
         case image(url: String, alt: String, link: String?)
+    }
+
+    /// Whether the pictures are all there is (blank text between them doesn't count): they can then flow like words.
+    private static func onlyImages(_ segments: [Segment]) -> Bool {
+        segments.allSatisfy { segment in
+            switch segment {
+            case .image: return true
+            case .text(let run):
+                return run.allSatisfy { inline in
+                    if case .text(let string, _) = inline { return string.allSatisfy(\.isWhitespace) }
+                    return false
+                }
+            }
+        }
     }
 
     private static func hasImage(_ inlines: [RichInline]) -> Bool {
@@ -157,7 +181,6 @@ struct RichBlocksView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(text).font(.system(.callout, design: .monospaced)).padding(10)
             }
-            .blocksTabSwipe()
             .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
         case .rule:
             Divider()
@@ -211,15 +234,158 @@ struct InlineImageView: View {
 
     @ViewBuilder private var image: some View {
         if let url = URL(string: url) {
-            AsyncImage(url: url) { phase in
-                switch phase {
-                case .success(let image): image.resizable().scaledToFit()
-                case .failure: Text(alt.isEmpty ? "Image" : alt).font(.footnote).foregroundStyle(.secondary)
-                default: ProgressView()
-                }
+            RemoteImageView(url: url, alt: alt)
+                .frame(maxWidth: fullWidth ? .infinity : 260, maxHeight: fullWidth ? nil : 260, alignment: .leading)
+                .accessibilityLabel(alt.isEmpty ? "Image" : alt)
+        }
+    }
+}
+
+/// An image from the web that may be SVG (a shields.io badge): fetched, and an SVG drawn by `SVGImageRenderer` (`AsyncImage`
+/// can't read SVG, so a badge showed only its alt text). Shown no larger than its own size, so a badge stays a badge.
+struct RemoteImageView: View {
+    let url: URL
+    let alt: String
+    @State private var phase: Phase = .loading
+
+    private enum Phase {
+        case loading, failed
+        case loaded(UIImage)
+    }
+
+    var body: some View {
+        Group {
+            switch phase {
+            case .loaded(let image):
+                Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: image.size.width, maxHeight: image.size.height)
+            case .failed:
+                Text(alt.isEmpty ? "Image" : alt).font(.footnote).foregroundStyle(.secondary)
+            case .loading:
+                ProgressView()
             }
-            .frame(maxWidth: fullWidth ? .infinity : 260, maxHeight: fullWidth ? nil : 260, alignment: .leading)
-            .accessibilityLabel(alt.isEmpty ? "Image" : alt)
+        }
+        .task(id: url) {
+            // A new address starts over (the view may be reused for another image), and an answer for an address that is no
+            // longer this view's -- a cancelled task -- is dropped.
+            phase = .loading
+            let image = await RemoteImageCache.shared.image(for: url)
+            guard !Task.isCancelled else { return }
+            if let image { phase = .loaded(image) } else { phase = .failed }
+        }
+    }
+}
+
+/// Downloaded images by address (SVGs already drawn), shared by every view that shows them.
+@MainActor
+final class RemoteImageCache {
+    static let shared = RemoteImageCache()
+    private let cache: NSCache<NSURL, UIImage> = {
+        let cache = NSCache<NSURL, UIImage>()
+        cache.countLimit = 150
+        cache.totalCostLimit = 48 * 1024 * 1024   // bytes of decoded pixels
+        return cache
+    }()
+    private var inFlight: [URL: Task<UIImage?, Never>] = [:]
+    /// How many views are waiting on each address: a download nobody waits for any more is cancelled.
+    private var consumers: [URL: Int] = [:]
+    /// Addresses that failed lately and when to try them again, so a broken image isn't fetched again at every redraw.
+    private var failures: [URL: Date] = [:]
+    private static let retryAfter: TimeInterval = 300
+    /// The most a download may be: a post can point at anything, and a picture in a post is never this big.
+    private static let maxDownload = 8 * 1024 * 1024
+    /// The most pixels a picture is read at (the longest side), and the most it may announce before it is refused outright.
+    nonisolated private static let maxSide = 2048
+    nonisolated private static let maxAnnouncedPixels = 100_000_000
+
+    /// Counts a view leaving; the last one out cancels the download.
+    private func leave(_ url: URL) {
+        let left = (consumers[url] ?? 1) - 1
+        if left > 0 { consumers[url] = left; return }
+        consumers[url] = nil
+        inFlight.removeValue(forKey: url)?.cancel()
+    }
+
+    private final class Once: @unchecked Sendable {
+        private let lock = NSLock()
+        private var taken = false
+        func take() -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            if taken { return false }
+            taken = true
+            return true
+        }
+    }
+
+    /// A raster picture, read at no more than `maxSide` on its longest side: its size is looked at before any pixels are decoded,
+    /// and a big one is decoded straight into a smaller bitmap.
+    nonisolated static func decodeRaster(_ data: Data) -> UIImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+            let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+            let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int,
+            width > 0, height > 0, width * height <= maxAnnouncedPixels
+        else { return nil }
+        if max(width, height) <= maxSide { return UIImage(data: data) }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxSide,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary).map { UIImage(cgImage: $0) }
+    }
+
+    func image(for url: URL) async -> UIImage? {
+        if let cached = cache.object(forKey: url as NSURL) { return cached }
+        if let until = failures[url], until > Date() { return nil }
+        let task: Task<UIImage?, Never>
+        if let running = inFlight[url] {
+            task = running
+        } else {
+            task = makeTask(url)
+            inFlight[url] = task
+        }
+        consumers[url, default: 0] += 1
+        let once = Once()
+        let image = await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            Task { @MainActor in if once.take() { self.leave(url) } }
+        }
+        // The result is recorded while this download still owns the address (the last view to leave would otherwise drop the
+        // entry first, and the picture -- or the failure -- would not be remembered), and only then does the view leave.
+        let owned = inFlight[url] == task
+        if owned {
+            inFlight[url] = nil
+            if let image {
+                failures[url] = nil
+                cache.setObject(image, forKey: url as NSURL, cost: Int(image.size.width * image.size.height * image.scale * image.scale * 4))
+            } else if !task.isCancelled {
+                if failures.count > 200 { failures = failures.filter { $0.value > Date() } }
+                failures[url] = Date().addingTimeInterval(Self.retryAfter)
+            }
+        }
+        if once.take() { leave(url) }
+        return image
+    }
+
+    private func makeTask(_ url: URL) -> Task<UIImage?, Never> {
+        Task<UIImage?, Never> {
+            guard url.scheme == "https" || url.scheme == "http", let (bytes, response) = try? await URLSession.shared.bytes(from: url) else { return nil }
+            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) { return nil }
+            // Refused by the size it announces, and cut off at the limit if it announces none or lies.
+            if response.expectedContentLength > Int64(Self.maxDownload) { return nil }
+            var data = Data()
+            do {
+                for try await byte in bytes {
+                    data.append(byte)
+                    if data.count > Self.maxDownload { return nil }
+                }
+            } catch { return nil }
+            guard !Task.isCancelled else { return nil }
+            let isSVG = response.mimeType?.contains("svg") == true || SVGDocument.looksLikeSVG(data)
+            // (The drawing is the slow part; off the main actor.)
+            return await Task.detached(priority: .userInitiated) {
+                isSVG ? SVGImageRenderer.image(from: data) : RemoteImageCache.decodeRaster(data)
+            }.value
         }
     }
 }
@@ -246,7 +412,6 @@ struct RichTableView: View {
             .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.35), lineWidth: 0.5))
             .clipShape(RoundedRectangle(cornerRadius: 6))
         }
-        .blocksTabSwipe()
     }
 
     private func cell(_ cell: RichTableCell?, striped: Bool) -> some View {

@@ -120,8 +120,7 @@ private struct AccountsPanelContent: View {
         .frame(maxWidth: 400)
         .frame(maxHeight: maxHeight)
         .fixedSize(horizontal: false, vertical: true)
-        // The card's contents fade with it; its glass blooms in and out behind them (`liquidGlassCard`).
-        .opacity(isOpen ? 1 : 0)
+        // The whole card fades in and out (`liquidGlassCard`).
         .liquidGlassCard(cornerRadius: 26, isPresented: isOpen)
         .overlay {
             if model.isBusy && isOpen {

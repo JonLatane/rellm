@@ -14,6 +14,8 @@ struct CountabilibarView: View {
     /// Whether a chip opens its authors (with their own counts and checkboxes). Off for People, where each row *is* an author, so
     /// a per-person count would only repeat the list.
     var showsAuthors = true
+    /// Room around the bar, applied only while it has something to show (so an empty one takes no room at all).
+    var inset = EdgeInsets()
 
     @Environment(\.appTheme) private var theme
     @State private var expanded: String?
@@ -31,7 +33,6 @@ struct CountabilibarView: View {
                         }
                         .padding(.horizontal, 2)
                     }
-                    .blocksTabSwipe()
                 }
                 if showsAuthors, let open = chips.first(where: { $0.id == expanded }) {
                     authors(open)
@@ -42,6 +43,7 @@ struct CountabilibarView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            .padding(inset)
             .animation(Motion.smooth(duration: 0.3), value: chips.map(\.id))
         }
     }
@@ -89,6 +91,16 @@ struct CountabilibarView: View {
     }
 
     private func authors(_ chip: Countabilibar.SourceCount) -> some View {
+        // (Scrolls past a few rows: in the top bar a long list of people may not push the page off the screen.)
+        ScrollView {
+            authorRows(chip)
+        }
+        .frame(height: min(CGFloat(chip.authors.count) * 30 + 20, 200))
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+        .foregroundStyle(.primary)
+    }
+
+    private func authorRows(_ chip: Countabilibar.SourceCount) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             ForEach(chip.authors) { entry in
                 Button { toggleAuthor(entry.author) } label: {
@@ -108,8 +120,12 @@ struct CountabilibarView: View {
             }
         }
         .padding(10)
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
     }
+}
+
+extension CountabilibarView {
+    /// The room a Countabilibar leaves around itself in the top bar, under the title row.
+    static var inBar: EdgeInsets { EdgeInsets(top: 0, leading: 12, bottom: 8, trailing: 12) }
 }
 
 /// The three feeds, as a picker. Following is left out when nobody is signed in anywhere (a segmented control can't grey out one segment).
