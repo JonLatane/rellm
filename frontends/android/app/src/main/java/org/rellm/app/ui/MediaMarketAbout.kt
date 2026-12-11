@@ -1,6 +1,10 @@
 package org.rellm.app.ui
 
 import androidx.compose.foundation.background
+import org.rellm.core.ServerEndpoint
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -242,40 +246,99 @@ fun MyMediaPage() {
     }
 }
 
-/** Market: what the server sells. The app never takes payment (there is no Google Play billing on the server); purchases finish on the web. */
+/**
+ * Market: what a server sells, and the reader's own subscriptions to it. The app never takes payment (there is no Google Play
+ * billing on the server): buying finishes on the web, signed in as the same account there.
+ */
 @Composable
 fun MarketPage() {
     val model = LocalModel.current
     val theme = LocalAppTheme.current
     val nav = LocalNav.current
     val book by model.accounts.bookFlow.collectAsState()
-    var products by remember { mutableStateOf<List<MarketProductItem>?>(null) }
+    val servers = remember(book) { book.rellmServers(model.endpoint.host).filter { !book.isPaused(FeedSource(SourceKind.RELLM, it)) } }
+    var host by remember { mutableStateOf(model.endpoint.host) }
+    if (host !in servers && servers.isNotEmpty()) host = servers.first()
+    val account = book.activeRellmAccount(host)
+    var products by remember(host) { mutableStateOf<List<MarketProductItem>?>(null) }
+    var subscriptions by remember(host) { mutableStateOf<List<org.rellm.core.feed.SubscriptionItem>>(emptyList()) }
+    var open by remember(host) { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var attempt by remember { mutableStateOf(0) }
-    LaunchedEffect(book.rellm, attempt) {
+    var refreshing by remember { mutableStateOf(false) }
+    var pickingServer by remember { mutableStateOf(false) }
+    suspend fun load() {
         error = null
-        try { products = model.mainData.products().filter { !it.delisted } } catch (e: CancellationException) { throw e } catch (e: Exception) { error = FeedFailure.message(e) }
+        val data = model.dataSource(host)
+        try { products = data.products() } catch (e: CancellationException) { throw e } catch (e: Exception) { error = FeedFailure.message(e) }
+        open = runCatching { data.marketEnabled() }.getOrDefault(true)
+        // Subscriptions only mean something to someone signed in; a failure here just leaves the list out.
+        subscriptions = if (account != null) runCatching { data.mySubscriptions().filter { it.state != org.rellm.core.feed.SubscriptionItem.State.CANCELED } }.getOrDefault(emptyList()) else emptyList()
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Market", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        error?.let { ErrorLine(it) { attempt++ } }
-        if (products == null && error == null) Loading(Modifier.fillMaxWidth().padding(16.dp))
-        products?.let { list ->
-            if (list.isEmpty()) EmptyState("Nothing for sale right now")
-            for (p in list) SourceCard(FeedSource(SourceKind.RELLM, model.endpoint.host)) { t ->
-                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(p.title, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-                    if (p.summary.isNotBlank()) Text(p.summary, color = t.muted)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(p.price, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                        if (p.soldOut) Text("Sold out", color = t.warning)
-                        else Button({ nav.externalLink = (model.endpoint.url("/market")) }) { Text("Buy on the web") }
-                    }
+    LaunchedEffect(host, account?.id, attempt) { load() }
+    val scope = rememberCoroutineScope()
+    val web = ServerEndpoint(host)?.url("/market")
+    PullToRefreshBox(refreshing, { scope.launch { refreshing = true; load(); refreshing = false } }, Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (servers.size > 1) Box {
+                OutlinedButton({ pickingServer = true }) { Text("Server: $host") }
+                DropdownMenu(pickingServer, { pickingServer = false }) {
+                    for (server in servers) DropdownMenuItem(text = { Text(server) }, onClick = { host = server; pickingServer = false })
                 }
             }
-            Text("Purchases are completed on ${model.endpoint.host}; they show up in your account once paid.", fontSize = 12.sp, color = theme.muted)
+            if (!open) Text("This server's Market is closed.", Modifier.fillMaxWidth().background(theme.surfaceVariant, MaterialTheme.shapes.medium).padding(10.dp), fontSize = 13.sp)
+            if (subscriptions.isNotEmpty()) {
+                Text("Your Subscriptions", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                for (item in subscriptions) Row(
+                    Modifier.fillMaxWidth().background(theme.surfaceVariant, MaterialTheme.shapes.medium).padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(kindGlyph(item.kind), fontSize = 20.sp)
+                    Column(Modifier.weight(1f)) {
+                        Text(item.title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                        Text(item.detail(), fontSize = 12.sp, color = theme.muted)
+                    }
+                    if (item.billedByApple) Text("Billed by Apple", fontSize = 12.sp, color = theme.muted)
+                }
+            }
+            Text("Products", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            error?.let { ErrorLine(it) { attempt++ } }
+            if (products == null && error == null) Loading(Modifier.fillMaxWidth().padding(16.dp))
+            products?.let { list ->
+                if (list.isEmpty() && error == null) EmptyState("Nothing for sale", "This server has no products listed.")
+                for (p in list) SourceCard(FeedSource(SourceKind.RELLM, host)) { t ->
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(kindGlyph(p.kind), fontSize = 24.sp)
+                            Column(Modifier.weight(1f)) {
+                                Text(p.title, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                                if (p.summary.isNotBlank()) Text(p.summary, color = t.muted)
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(p.price, fontWeight = FontWeight.SemiBold, fontSize = 18.sp, modifier = Modifier.weight(1f))
+                            when {
+                                p.soldOut -> Text("Sold out", color = t.muted)
+                                !open -> {}
+                                account == null -> OutlinedButton({ nav.open(Panel.ACCOUNTS) }) { Text("Sign in to buy") }
+                                else -> Button({ web?.let { nav.externalLink = it } }) { Text(if (p.needsWebForm) "Set up on the web" else "Buy on the web") }
+                            }
+                        }
+                        p.stockText?.let { Text(it, fontSize = 12.sp, color = t.muted) }
+                    }
+                }
+                Text("Purchases are completed on $host; they show up in your account once paid.", fontSize = 12.sp, color = theme.muted)
+            }
         }
     }
+}
+
+private fun kindGlyph(kind: org.rellm.core.feed.PurchaseKind) = when (kind) {
+    org.rellm.core.feed.PurchaseKind.MEDIA_STORAGE -> "💾"
+    org.rellm.core.feed.PurchaseKind.AI_GRANTS -> "✨"
+    org.rellm.core.feed.PurchaseKind.HOSTING -> "🌐"
+    org.rellm.core.feed.PurchaseKind.PERMISSIONS -> "🔑"
+    org.rellm.core.feed.PurchaseKind.SUBDOMAIN -> "🏷️"
+    org.rellm.core.feed.PurchaseKind.UNKNOWN -> "🛒"
 }
 
 /** About: the server's description. */

@@ -62,6 +62,9 @@ data class MarketProductItem(
     val needsWebForm: Boolean get() = kind == PurchaseKind.HOSTING
 
     val price: String get() = Money.format(amount, currency) + period.suffix
+
+    /** "3 of 10 left" for a limited product. */
+    val stockText: String? get() = available?.let { "${maxOf(0, it - sold)} of $it left" }
 }
 
 data class SubscriptionItem(
@@ -76,6 +79,13 @@ data class SubscriptionItem(
     val billedByApple: Boolean = false,
 ) {
     enum class State { ACTIVE, ENDS_AT_RENEWAL, CANCELED }
+
+    /** "Active · $5 / month · renews Mar 9" -- the row's detail line. */
+    fun detail(zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String {
+        val parts = mutableListOf(stateText, price)
+        renewsAt?.let { parts += "${if (state == State.ACTIVE) "renews" else "ends"} ${java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy").format(it.atZone(zone))}" }
+        return parts.joinToString(" · ")
+    }
 
     val stateText: String get() = when (state) { State.ACTIVE -> "Active"; State.ENDS_AT_RENEWAL -> "Ends at renewal"; State.CANCELED -> "Canceled" }
 }

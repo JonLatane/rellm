@@ -359,3 +359,25 @@ class ProfileEditTests {
         assertTrue(ProfileChange().isEmpty)
     }
 }
+
+class FollowStateTests {
+    private fun user(following: rellm.VisibilityModeration.Moderation? = null, followedBy: rellm.VisibilityModeration.Moderation? = null) = rellm.Users.User.newBuilder().setId("u").apply {
+        following?.let { setCurrentUserFollow(rellm.Users.Follow.newBuilder().setTargetUserModeration(it)) }
+        followedBy?.let { setTargetCurrentUserFollow(rellm.Users.Follow.newBuilder().setTargetUserModeration(it)) }
+    }.build()
+
+    @Test
+    fun theStatesFollowWhoFollowsWhomAndWhetherItWasApproved() {
+        val approved = rellm.VisibilityModeration.Moderation.APPROVED
+        val pending = rellm.VisibilityModeration.Moderation.PENDING
+        assertEquals(FollowState.NONE, FollowState.of(user(), "v"))
+        assertEquals(FollowState.SELF, FollowState.of(user(), "u"))
+        assertEquals(FollowState.REQUESTED, FollowState.of(user(following = pending), "v"))
+        assertEquals(FollowState.FOLLOWING, FollowState.of(user(following = approved), "v"))
+        assertEquals(FollowState.FRIENDS, FollowState.of(user(following = approved, followedBy = approved), "v"))
+        assertEquals(FollowState.FOLLOWED_BY, FollowState.of(user(followedBy = approved), "v"))
+        // A request that is still pending in the other direction doesn't count as following.
+        assertEquals(FollowState.NONE, FollowState.of(user(followedBy = pending), "v"))
+        assertTrue(FollowState.FRIENDS.isFollowing && !FollowState.REQUESTED.isFollowing)
+    }
+}

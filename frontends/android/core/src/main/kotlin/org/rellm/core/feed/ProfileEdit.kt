@@ -104,3 +104,36 @@ data class ProfileChange(
 }
 
 enum class PasswordChangeOutcome { CHANGED, NEEDS_CODE, CODE_COULD_NOT_BE_SENT }
+
+/** How the viewer and a person are connected. */
+enum class FollowState {
+    NONE,
+    /** The viewer asked to follow; the person hasn't approved yet. */
+    REQUESTED,
+    FOLLOWING,
+    /** Both follow each other. */
+    FRIENDS,
+    /** The person follows the viewer, not the other way round. */
+    FOLLOWED_BY,
+    /** The viewer is looking at their own profile. */
+    SELF;
+
+    val isFollowing: Boolean get() = this == FOLLOWING || this == FRIENDS
+
+    companion object {
+        private val APPROVED = setOf(VisibilityModeration.Moderation.APPROVED, VisibilityModeration.Moderation.UNMODERATED)
+
+        fun of(user: Users.User, viewerId: String?): FollowState {
+            if (viewerId != null && viewerId == user.id) return SELF
+            val following = user.hasCurrentUserFollow() && user.currentUserFollow.targetUserModeration in APPROVED
+            val requested = user.hasCurrentUserFollow() && user.currentUserFollow.targetUserModeration == VisibilityModeration.Moderation.PENDING
+            val followedBy = user.hasTargetCurrentUserFollow() && user.targetCurrentUserFollow.targetUserModeration in APPROVED
+            return when {
+                following -> if (followedBy) FRIENDS else FOLLOWING
+                requested -> REQUESTED
+                followedBy -> FOLLOWED_BY
+                else -> NONE
+            }
+        }
+    }
+}

@@ -228,8 +228,17 @@ class RellmDataSource(
         call("GetUsers", Users.GetUsersRequest.newBuilder().setUsername(username).build()) { Users.GetUsersResponse.parseFrom(it) }.usersList.firstOrNull()
 
     suspend fun relatedUsers(listing: Users.UserListingType, userId: String, search: String? = null, page: Int = 0): UsersResult {
-        val request = Users.GetUsersRequest.newBuilder().setListingType(listing).setUserId(userId).setPage(page)
-        if (!search.isNullOrEmpty()) request.searchText = search
+        // `search_text` is only read by the `*_TEXT_SEARCH` listings, so a search moves to its own listing.
+        val text = search?.trim().orEmpty()
+        val searching = if (text.isEmpty()) listing else when (listing) {
+            Users.UserListingType.FOLLOWERS -> Users.UserListingType.FOLLOWERS_TEXT_SEARCH
+            Users.UserListingType.FOLLOWING -> Users.UserListingType.FOLLOWING_TEXT_SEARCH
+            Users.UserListingType.FRIENDS -> Users.UserListingType.FRIENDS_TEXT_SEARCH
+            Users.UserListingType.FOLLOW_REQUESTS -> Users.UserListingType.FOLLOW_REQUESTS_TEXT_SEARCH
+            else -> listing
+        }
+        val request = Users.GetUsersRequest.newBuilder().setListingType(searching).setUserId(userId).setPage(page)
+        if (text.isNotEmpty()) request.searchText = text
         return usersResult(call("GetUsers", request.build()) { Users.GetUsersResponse.parseFrom(it) })
     }
 
@@ -740,6 +749,9 @@ class RellmDataSource(
     suspend fun products(): List<MarketProductItem> =
         call("GetMarketProducts", Market.GetMarketProductsRequest.getDefaultInstance()) { Market.GetMarketProductsResponse.parseFrom(it) }
             .marketProductsList.map(MarketAdapter::product).filter { !it.delisted }
+
+    /** Whether the server's Market is open (a server that doesn't say is taken to be open). */
+    suspend fun marketEnabled(): Boolean = serverConfiguration().let { !it.hasMarketSettings() || it.marketSettings.enabled }
 
     suspend fun mySubscriptions(): List<SubscriptionItem> {
         val request = Market.GetMarketSubscriptionsRequest.newBuilder().setRequestType(Market.GetMarketSubscriptionsRequestType.GET_MARKET_SUBSCRIPTIONS_REQUEST_FOR_PURCHASE).build()

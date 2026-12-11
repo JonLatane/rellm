@@ -46,6 +46,11 @@ import org.rellm.core.federation.int
 import org.rellm.core.federation.text
 import org.rellm.core.feed.FeedAuthor
 import org.rellm.core.feed.FeedAuthorFilter
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.TextButton
+import org.rellm.core.feed.ContactDetail
+import org.rellm.core.feed.FollowState
+import org.rellm.core.feed.ProfileDetail
 import org.rellm.core.feed.FeedSource
 import org.rellm.core.feed.FeedUser
 import org.rellm.core.feed.FeedExportTarget
@@ -77,6 +82,7 @@ class UsersModel(private val app: AppModel, private val listing: Users.UserListi
         get() = if (relatedTo != null) listOf(relatedTo.first) else app.accounts.book.let { book -> book.rellmServers(app.endpoint.host).filter { !book.isPaused(FeedSource(SourceKind.RELLM, it)) } }
 
     fun updateSearch(text: String) { search = text }
+    fun remove(listId: String) { for ((host, list) in perServer.toList()) perServer[host] = list.filter { it.listId != listId }; publish() }
     fun commitSearch() { if (search != committed) reload() }
     fun toggle(host: String) { hidden = if (host in hidden) hidden - host else hidden + host; publish() }
 
@@ -140,7 +146,7 @@ fun PeoplePage(key: String) {
 }
 
 @Composable
-fun UsersList(users: UsersModel, header: Boolean) {
+fun UsersList(users: UsersModel, header: Boolean, rowActions: (@Composable (FeedUser) -> Unit)? = null) {
     val model = LocalModel.current
     val nav = LocalNav.current
     val theme = LocalAppTheme.current
@@ -159,7 +165,12 @@ fun UsersList(users: UsersModel, header: Boolean) {
         users.error?.let { ErrorLine(it, onRetry = users::reload) }
         if (users.users.isEmpty() && !users.loading && users.error == null) EmptyState("No people found")
         LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(users.users, key = { it.listId }) { user -> UserRow(user) { nav.openProfile(user.author.profile ?: ProfileRef.Rellm(user.author.name, user.source.host), model.endpoint.host) } }
+            items(users.users, key = { it.listId }) { user ->
+                Column(Modifier.animateItem(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    UserRow(user) { nav.openProfile(user.author.profile ?: ProfileRef.Rellm(user.author.name, user.source.host), model.endpoint.host) }
+                    rowActions?.invoke(user)
+                }
+            }
             if (users.loading) item { Loading(Modifier.fillMaxWidth().padding(16.dp)) }
         }
     }
@@ -194,15 +205,43 @@ fun UserListPage(route: Route.UserList) {
     val users = remember(route) { model.pageModel("users:${route.host}:${route.userId}:${route.kind}") { UsersModel(model, listing, route.host to route.userId) } }
     Column(Modifier.fillMaxSize()) {
         Text(route.kind.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 16.dp, top = 12.dp))
-        UsersList(users, header = false)
+        UsersList(users, header = true, rowActions = if (route.kind == UserListKind.REQUESTS) { user -> RequestAnswer(route.host, user, users) } else null)
+    }
+}
+
+/** Approve or turn away someone's request to follow the reader. */
+@Composable
+private fun RequestAnswer(host: String, user: FeedUser, users: UsersModel) {
+    val model = LocalModel.current
+    val scope = rememberCoroutineScope()
+    var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    fun answer(approve: Boolean) {
+        busy = true; error = null
+        scope.launch {
+            try {
+                val ds = model.dataSource(host)
+                val me = ds.activeAccount()?.userId ?: throw org.rellm.core.accounts.AccountException(org.rellm.core.accounts.AccountError.SESSION_ENDED)
+                ds.answerFollowRequest(user.author.id, me, approve)
+                users.remove(user.listId)
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { error = writeFailure(e) } finally { busy = false }
+        }
+    }
+    Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button({ answer(true) }, enabled = !busy) { Text("✓ Approve") }
+            OutlinedButton({ answer(false) }, enabled = !busy) { Text("✕ Reject", color = MaterialTheme.colorScheme.error) }
+        }
+        error?.let { ErrorLine(it) }
     }
 }
 
 /** What a profile page shows, from whichever network the person is on. */
 private data class ProfileData(
     val name: String, val handle: String, val avatarUrl: String?, val bio: List<org.rellm.core.content.RichBlock>, val bioPlain: String,
-    val counts: List<Pair<String, Int>>, val userId: String?, val following: Boolean?, val webUrl: String?, val filter: FeedAuthorFilter,
+    val counts: List<Pair<String, Int>>, val userId: String?, val follow: FollowState, val webUrl: String?, val filter: FeedAuthorFilter,
     val canFollow: Boolean, val followerLists: Boolean, val self: Boolean, val visibilityNote: String? = null,
+    val approvesFollowers: Boolean = false, val email: ContactDetail? = null, val phone: ContactDetail? = null,
 )
 
 @Composable
@@ -263,30 +302,47 @@ fun ProfilePage(ref: ProfileRef) {
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (profile.canFollow && profile.userId != null) {
-                        val following = profile.following == true
-                        val action: () -> Unit = {
+                        fun act(work: suspend (org.rellm.core.feed.RellmDataSource, String) -> Unit): () -> Unit = {
                             busy = true
                             scope.launch {
                                 try {
                                     val ds = model.dataSource(host)
                                     val me = ds.activeAccount()?.userId ?: return@launch
-                                    if (following) ds.unfollow(profile.userId, me) else ds.follow(profile.userId, me)
-                                    reload++
-                                } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { error = org.rellm.core.feed.FeedFailure.message(e) } finally { busy = false }
+                                    work(ds, me); reload++
+                                } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { error = writeFailure(e) } finally { busy = false }
                             }
                         }
-                        if (following) OutlinedButton(action, enabled = !busy) { Text("Following") } else Button(action, enabled = !busy) { Text("Follow") }
+                        val follow = act { ds, me -> ds.follow(profile.userId, me) }
+                        val unfollow = act { ds, me -> ds.unfollow(profile.userId, me) }
+                        var menu by remember { mutableStateOf(false) }
+                        when (profile.follow) {
+                            FollowState.NONE, FollowState.FOLLOWED_BY, FollowState.SELF ->
+                                Button(follow, enabled = !busy) { Text(if (profile.follow == FollowState.FOLLOWED_BY) "Follow Back" else "Follow") }
+                            // Asking again cancels the request.
+                            FollowState.REQUESTED -> OutlinedButton(unfollow, enabled = !busy) { Text("⏳︎ Requested") }
+                            FollowState.FOLLOWING, FollowState.FRIENDS -> Box {
+                                OutlinedButton({ menu = true }, enabled = !busy) { Text("✓ ${if (profile.follow == FollowState.FRIENDS) "Friends" else "Following"}") }
+                                androidx.compose.material3.DropdownMenu(menu, { menu = false }) {
+                                    androidx.compose.material3.DropdownMenuItem(text = { Text("Unfollow", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; unfollow() })
+                                }
+                            }
+                        }
                     }
                     if (profile.canFollow && ref is ProfileRef.Rellm && profile.userId != null) OutlinedButton({
                         nav.compose(ComposerRequest.Message(host, listOf(FeedAuthor(profile.userId, source, profile.name, profile.handle, profile.avatarUrl, ref))))
                     }) { Text("Message") }
-                    if (profile.self) OutlinedButton({ book.rellmAccounts(host).firstOrNull { it.enabled }?.let { nav.push(Route.EditProfile(it.id)) } }) { Text("Edit Profile") }
+                    if (profile.self) Button({ book.rellmAccounts(host).firstOrNull { it.enabled }?.let { nav.push(Route.EditProfile(it.id)) } }) { Text("Edit Profile") }
+                    if (profile.self && profile.approvesFollowers && profile.userId != null) OutlinedButton({ nav.push(Route.UserList(host, profile.userId, UserListKind.REQUESTS)) }) { Text("Follow Requests") }
                     profile.webUrl?.let { url ->
                         val context = androidx.compose.ui.platform.LocalContext.current
                         OutlinedButton({ context.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, url), null)) }) { Text("Share") }
                         OutlinedButton({ nav.externalLink = url }) { Text("Open in Browser") }
                     }
                     if (ref is ProfileRef.Rellm) PostsExportButton(FeedExportTarget.of(true, host, profile.userId, model.endpoint.host))
+                }
+                if (profile.email != null || profile.phone != null) Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    profile.email?.let { e -> TextButton({ nav.externalLink = "mailto:${e.value}" }, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) { Text("✉︎ ${e.value}") } }
+                    profile.phone?.let { ph -> TextButton({ nav.externalLink = "tel:${ph.value.filter { it.isDigit() || it == '+' }}" }, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) { Text("☎︎ ${ph.value}") } }
                 }
                 error?.let { ErrorLine(it) }
             }
@@ -341,9 +397,11 @@ private suspend fun loadProfile(model: AppModel, ref: ProfileRef, host: String):
             return ProfileData(
                 name = author.name, handle = author.handle, avatarUrl = author.avatarUrl,
                 bio = MarkdownParser(ds.endpoint.origin).parse(user.bio), bioPlain = "", counts = counts, userId = user.id,
-                following = if (user.hasCurrentUserFollow()) user.currentUserFollow.targetUserModeration.let { it == rellm.VisibilityModeration.Moderation.APPROVED || it == rellm.VisibilityModeration.Moderation.UNMODERATED } else false,
+                follow = FollowState.of(user, viewer?.userId),
                 webUrl = ds.endpoint.url("/${user.username}"), filter = FeedAuthorFilter(rellmHost = host, rellmUserId = user.id),
                 canFollow = viewer != null && !self, followerLists = true, self = self,
+                approvesFollowers = user.defaultFollowModeration == rellm.VisibilityModeration.Moderation.PENDING,
+                email = ProfileDetail.of(user).email, phone = ProfileDetail.of(user).phone,
             )
         }
         is ProfileRef.Mastodon -> {
@@ -354,7 +412,7 @@ private suspend fun loadProfile(model: AppModel, ref: ProfileRef, host: String):
                 name = json["display_name"].text ?: ref.username, handle = "@${ref.username}@${ref.instance}", avatarUrl = json["avatar"].text,
                 bio = org.rellm.core.content.HtmlContentParser(base = "https://${ref.instance}").parse(json["note"].text ?: ""), bioPlain = "",
                 counts = listOfNotNull(json["followers_count"].int?.let { "Followers" to it }, json["following_count"].int?.let { "Following" to it }, json["statuses_count"].int?.let { "Posts" to it }),
-                userId = id, following = null, webUrl = json["url"].text, filter = FeedAuthorFilter(mastodonInstance = ref.instance, mastodonAccountId = id),
+                userId = id, follow = FollowState.NONE, webUrl = json["url"].text, filter = FeedAuthorFilter(mastodonInstance = ref.instance, mastodonAccountId = id),
                 canFollow = false, followerLists = false, self = false,
             )
         }
@@ -365,7 +423,7 @@ private suspend fun loadProfile(model: AppModel, ref: ProfileRef, host: String):
                 name = json["displayName"].text ?: ref.handle, handle = "@${json["handle"].text ?: ref.handle}", avatarUrl = json["avatar"].text,
                 bio = emptyList(), bioPlain = json["description"].text ?: "",
                 counts = listOfNotNull(json["followersCount"].int?.let { "Followers" to it }, json["followsCount"].int?.let { "Following" to it }, json["postsCount"].int?.let { "Posts" to it }),
-                userId = json["did"].text, following = null, webUrl = "https://bsky.app/profile/${json["handle"].text ?: ref.handle}",
+                userId = json["did"].text, follow = FollowState.NONE, webUrl = "https://bsky.app/profile/${json["handle"].text ?: ref.handle}",
                 filter = FeedAuthorFilter(blueskyActor = json["did"].text ?: ref.handle), canFollow = false, followerLists = false, self = false,
             )
         }
