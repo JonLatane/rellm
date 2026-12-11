@@ -1,0 +1,120 @@
+package org.rellm.app.ui
+
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.compose.runtime.toMutableStateList
+import org.rellm.core.content.ProfileRef
+import org.rellm.core.feed.FeedSource
+import org.rellm.core.feed.SourceKind
+import java.net.URI
+
+/** A page pushed over a tab. */
+sealed interface Route {
+    /** A Rellm post (by its id on `host`'s server). */
+    data class Post(val host: String, val id: String) : Route
+    /** A Mastodon status or Bluesky post, read from its network. */
+    data class Federated(val source: FeedSource, val id: String) : Route
+    data class Event(val host: String, val id: String) : Route
+    data class Profile(val ref: ProfileRef) : Route
+    data class UserList(val host: String, val userId: String, val kind: UserListKind) : Route
+    /** A hashtag or text search over the posts feeds. */
+    data class Search(val text: String) : Route
+    data object MyMedia : Route
+    data object Sessions : Route
+    data class EditProfile(val accountId: String) : Route
+    data object Settings : Route
+}
+
+enum class UserListKind(val title: String) { FOLLOWERS("Followers"), FOLLOWING("Following"), FRIENDS("Friends"), REQUESTS("Follow Requests") }
+
+/** The sheets over the app. */
+enum class Panel { ACCOUNTS, MESSAGES, STARRED, CREATE }
+
+/** What each tab, panel and pushed page can ask of the app. Provided once at the root. */
+@Stable
+class Nav(val tabCount: () -> Int) {
+    var selectedTab by mutableIntStateOf(0)
+    private val stacks = HashMap<Int, SnapshotStateList<Route>>()
+    var panel by mutableStateOf<Panel?>(null)
+    /** Set to open a link outside the app (the root turns it into a Custom Tab). */
+    var externalLink by mutableStateOf<String?>(null)
+    var mainHost: String = ""
+    var onSearchRequested: ((String) -> Unit)? = null
+
+    fun stack(tab: Int): SnapshotStateList<Route> = stacks.getOrPut(tab) { emptyList<Route>().toMutableStateList() }
+
+    val current: SnapshotStateList<Route> get() = stack(selectedTab)
+
+    fun push(route: Route) {
+        panel = null
+        val stack = current
+        // A page that is already on top isn't pushed again (a link to the post being read).
+        if (stack.lastOrNull() != route) stack.add(route)
+    }
+
+    fun pop(): Boolean {
+        if (current.isEmpty()) return false
+        current.removeAt(current.lastIndex)
+        return true
+    }
+
+    fun select(tab: Int) {
+        if (tab == selectedTab) { stack(tab).clear() } else selectedTab = tab
+        panel = null
+    }
+
+    fun open(panel: Panel) { this.panel = panel }
+    fun closePanel() { panel = null }
+
+    /** Opens a link: a Rellm post/event/profile in the app, anything else in the browser. */
+    fun openLink(url: String) {
+        val route = AppRoutes.parse(url, mainHost)
+        if (route != null) push(route) else externalLink = url
+    }
+
+    fun openProfile(ref: ProfileRef, mainHost: String) {
+        push(Route.Profile(if (ref is ProfileRef.Rellm && ref.host == null) ref.copy(host = mainHost) else ref))
+    }
+}
+
+val LocalNav = compositionLocalOf<Nav> { error("no Nav") }
+
+/** Turns a link into a page inside the app, when it is a Rellm address (`/post/id`, `/event/id`, `/username`). */
+object AppRoutes {
+    private val reserved = setOf(
+        "", "posts", "events", "people", "about", "market", "media", "video", "audio", "images", "sessions", "messages", "starred", "calendar.ics", "rss.xml", "atom.xml",
+        "post", "event", "user", "group", "auth", "settings", "login", "create", "search",
+    )
+
+    fun parse(raw: String, mainHost: String, knownHosts: Set<String> = setOf(mainHost)): Route? {
+        val uri = runCatching { URI(raw.trim()) }.getOrNull() ?: return null
+        val host = (uri.host ?: if (raw.startsWith("/")) mainHost else return null).lowercase().removePrefix("www.")
+        if (host !in knownHosts) return null
+        val segments = (uri.path ?: "").split("/").filter { it.isNotEmpty() }
+        return when {
+            segments.size == 2 && segments[0] == "post" -> postRoute(segments[1], host)
+            segments.size == 2 && segments[0] == "event" -> Route.Event(host, segments[1])
+            segments.size == 1 && segments[0] !in reserved && !segments[0].startsWith("~") && !segments[0].contains('@') && !segments[0].contains(':') ->
+                Route.Profile(ProfileRef.Rellm(segments[0], host))
+            else -> null
+        }
+    }
+
+    /** `/post/<did>~<rkey>@bluesky` and `/post/<id>@mastodon:<instance>` address a federated post. */
+    private fun postRoute(id: String, host: String): Route {
+        if (id.endsWith("@bluesky") && '~' in id) {
+            val body = id.removeSuffix("@bluesky")
+            val did = body.substringBefore('~')
+            val rkey = body.substringAfter('~')
+            return Route.Federated(FeedSource.BLUESKY, "at://$did/app.bsky.feed.post/$rkey")
+        }
+        val m = Regex("^(\\d+)@mastodon:([A-Za-z0-9.-]+)$").find(id)
+        if (m != null) return Route.Federated(FeedSource(SourceKind.MASTODON, m.groupValues[2].lowercase()), m.groupValues[1])
+        return Route.Post(host, id)
+    }
+}

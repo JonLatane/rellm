@@ -25,6 +25,7 @@ import org.rellm.core.ServerEndpoint
 import org.rellm.core.OkHttpTransport
 import org.rellm.core.accounts.AccountService
 import org.rellm.core.feed.FeedLoader
+import org.rellm.core.feed.MediaAuthorizer
 import org.rellm.core.feed.RellmDataSource
 import java.io.File
 
@@ -37,6 +38,8 @@ class AppModel(context: Context) {
     val endpoint: ServerEndpoint = ServerEndpoint(BuildConfig.SERVER_HOST) ?: ServerEndpoint("rellm.org")!!
     val appName: String = BuildConfig.APP_NAME
     val prefs = Prefs(appContext)
+    val stars = Stars(appContext)
+    val playback = org.rellm.app.media.PlaybackCenter(appContext, prefs).also { p -> org.rellm.app.media.VideoPlayback.setAudioStopper { p.pause() } }
 
     private val transport = OkHttpTransport()
     val rpc = RellmRpc(transport)
@@ -63,14 +66,49 @@ class AppModel(context: Context) {
     private val asked = HashSet<String>()
     private val askedLock = Mutex()
 
+    /** Page state (loaded feeds, scroll positions) that outlives the screen leaving composition, by key. */
+    private val pageState = HashMap<String, Any>()
+
+    @Suppress("UNCHECKED_CAST")
+    fun <T : Any> pageModel(key: String, create: () -> T): T = synchronized(pageState) { pageState.getOrPut(key, create) as T }
+
+    fun dropPageModels(prefix: String) = synchronized(pageState) { pageState.keys.removeAll { it.startsWith(prefix) } }
+
+    /** The four counts on the top bar: unread messages, tags to answer, unread notes on the reader's subscriptions, and (admins) on any. */
+    data class Badges(val messages: Int = 0, val tags: Int = 0, val notes: Int = 0, val adminNotes: Int = 0, val starsHere: Int = 0, val starsServer: Int = 0)
+    val badges = MutableStateFlow(Badges())
+
     private var started = false
     private var refreshing = false
     private var lastRefresh = 0L
 
     fun brandingOf(host: String): ServerBranding? = if (host == endpoint.host) _branding.value else _others.value[host]
 
+    // Media tokens: a Rellm server's private media is fetched with the reader's access token in the URL.
+    private var mediaTokens by mutableStateOf(MediaAuthorizer())
+
+    fun authorize(url: String): String = mediaTokens.authorize(url)
+
+    private fun refreshMediaTokens() {
+        scope.launch {
+            val book = accounts.book
+            val tokens = HashMap<String, String>()
+            for (account in book.rellm) {
+                if (!account.enabled || account.needsPassword || account.host in tokens) continue
+                runCatching { accounts.accessToken(account.id) }.getOrNull()?.let { tokens[account.host] = it }
+            }
+            mediaTokens = MediaAuthorizer(tokens)
+        }
+    }
+
     init {
         accounts.load()
+        refreshStarBadges()
+        scope.launch {
+            // Keep the tokens fresh (they last 15 minutes) and follow sign-ins, sign-outs and switches.
+            launch { accounts.bookFlow.collect { refreshMediaTokens() } }
+            while (true) { delay(MEDIA_TOKEN_REFRESH_MS); refreshMediaTokens() }
+        }
     }
 
     // Launch
@@ -153,6 +191,15 @@ class AppModel(context: Context) {
         runCatching { fileFor(host).writeText(json.encodeToString(ServerBranding.serializer(), branding)) }
     }
 
+    /** Recounts the star badges on the top bar (after a star is added or removed here). */
+    fun refreshStarBadges() { badges.update { it.copy(starsHere = stars.items.size) } }
+
+    // Mastodon sign-in: the browser hands the result back through the activity.
+    private val _mastodonCallback = MutableStateFlow<android.net.Uri?>(null)
+    val mastodonCallback: StateFlow<android.net.Uri?> = _mastodonCallback.asStateFlow()
+    fun mastodonCallback(uri: android.net.Uri) { _mastodonCallback.value = uri }
+    fun consumeMastodonCallback() { _mastodonCallback.value = null }
+
     // Data sources
 
     fun dataSource(host: String = endpoint.host, accountId: String? = null, anonymous: Boolean = false): RellmDataSource =
@@ -164,6 +211,7 @@ class AppModel(context: Context) {
         private const val TAG = "Rellm"
         private const val MINIMUM_SPLASH_MS = 900L
         private const val FIRST_LAUNCH_PATIENCE_MS = 4000L
+        private const val MEDIA_TOKEN_REFRESH_MS = 8 * 60 * 1000L
         private const val STALE_MS = 15 * 60 * 1000L
     }
 }
