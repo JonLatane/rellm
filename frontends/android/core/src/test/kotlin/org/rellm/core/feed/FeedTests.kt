@@ -197,3 +197,54 @@ class CountKindTests {
         assertEquals("1 event, 1 post", chip.label)
     }
 }
+
+class FederatedProfilesTests {
+    private val me = FederatedAccountRef("a.example", "me")
+    private val friend = FederatedAccountRef("b.example", "friend")
+    private val stranger = FederatedAccountRef("c.example", "stranger")
+    private fun author(account: FederatedAccountRef) = FeedAuthor(account.userId, FeedSource(SourceKind.RELLM, account.host), account.userId, "@${account.userId}", null)
+    private fun info(account: FederatedAccountRef, vararg links: FederatedAccountRef) = FederatedProfileInfo(author(account), account.userId, account.userId, links.toList())
+    private fun base() = FederatedProfiles("A.example", "me", listOf(friend, stranger))
+
+    @Test fun reciprocationIgnoresHostCase() {
+        val p = base()
+        assertTrue(p.reciprocated(info(friend, FederatedAccountRef("a.EXAMPLE", "me"))))
+        assertFalse(p.reciprocated(info(stranger)))
+    }
+
+    @Test fun offUntilEverythingHasSettledAndLinksBack() {
+        var p = base()
+        assertFalse(p.isEnabled)
+        p = p.copy(statuses = mapOf(friend.key to FederatedProfileStatus.Loading, stranger.key to FederatedProfileStatus.Loading))
+        assertFalse(p.isEnabled)
+        p = p.copy(statuses = mapOf(friend.key to FederatedProfileStatus.Loaded(info(friend, me)), stranger.key to FederatedProfileStatus.Failed))
+        assertTrue(p.isEnabled)
+        assertEquals(listOf(FederatedRellmAuthor("b.example", "friend", true)), p.authors)
+        p = p.copy(statuses = p.statuses + (stranger.key to FederatedProfileStatus.Loaded(info(stranger))))
+        assertFalse(p.isEnabled)
+        assertTrue(p.hasUnverified)
+    }
+
+    @Test fun theReadersChoiceWinsAndMarksTheUnverified() {
+        val p = base().copy(
+            statuses = mapOf(friend.key to FederatedProfileStatus.Loaded(info(friend, me)), stranger.key to FederatedProfileStatus.Loaded(info(stranger))), choice = true,
+        )
+        assertEquals(listOf(true, false), p.authors.map { it.verified })
+        assertTrue(p.copy(choice = false).authors.isEmpty())
+        assertNull(base().isVerified(friend))
+    }
+
+    @Test fun filterReadsEachServerOnceAndNeverMarksTheOwnerUnverified() {
+        val filter = FeedAuthorFilter(
+            rellmHost = "a.example", rellmUserId = "me",
+            federated = listOf(FederatedRellmAuthor("A.example", "alt", false), FederatedRellmAuthor("b.example", "friend", true), FederatedRellmAuthor("a.example", "alt", false)),
+        )
+        assertEquals(listOf("me", "alt"), filter.rellmUserIds("a.example"))
+        assertEquals(listOf("friend"), filter.rellmUserIds("B.example"))
+        assertEquals(listOf("a.example", "b.example"), filter.rellmHosts)
+        assertTrue(filter.isUnverified("a.example", "alt"))
+        assertFalse(filter.isUnverified("a.example", "me"))
+        assertFalse(filter.isUnverified("b.example", "friend"))
+        assertEquals(setOf("a.example/alt"), filter.unverifiedKeys)
+    }
+}

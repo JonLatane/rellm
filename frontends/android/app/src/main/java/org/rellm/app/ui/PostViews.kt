@@ -84,7 +84,12 @@ fun webLink(post: FeedPost, mainHost: String): String? = when (post.source.kind)
 @Composable
 fun PostCard(post: FeedPost, modifier: Modifier = Modifier, onOpen: (() -> Unit)? = null, compactBlocks: Int = 10, showActions: Boolean = true, topLevel: Boolean = true) {
     val nav = LocalNav.current
-    SourceCard(post.source, modifier, onClick = onOpen ?: { nav.push(routeOf(post)) }) { _ -> PostBody(post, compactBlocks, showActions) }
+    SourceCard(post.source, modifier, onClick = onOpen ?: { nav.push(routeOf(post)) }) { _ ->
+        Box {
+            PostBody(post, compactBlocks, showActions)
+            if (topLevel) UnverifiedWarning(post.author, Modifier.align(Alignment.TopEnd))
+        }
+    }
 }
 
 @Composable

@@ -15,6 +15,7 @@ import org.rellm.core.FeedMode
 import org.rellm.core.feed.Countabilibar
 import org.rellm.core.feed.FeedAuthor
 import org.rellm.core.feed.FeedAuthorFilter
+import org.rellm.core.feed.FederatedRellmAuthor
 import org.rellm.core.feed.FeedFailure
 import org.rellm.core.feed.FeedLoader
 import org.rellm.core.feed.FeedPager
@@ -42,13 +43,17 @@ data class PostsState(
  */
 class PostsModel(
     private val app: AppModel,
-    val filter: FeedAuthorFilter? = null,
+    filter: FeedAuthorFilter? = null,
     private val followsDefaultFeed: Boolean = false,
     initialSearch: String = "",
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var generation = 0
     private var jobs = mutableListOf<Job>()
+
+    /** Whose posts a profile shows: the person, and the linked Rellm profiles while the reader has them on ([setFederated]). */
+    var filter by mutableStateOf(filter)
+        private set
 
     var chosenMode by mutableStateOf<FeedMode?>(null)
         private set
@@ -107,6 +112,14 @@ class PostsModel(
 
     fun setHidden(hidden: Boolean, source: FeedSource) { if (bar.isHidden(source) != hidden) toggle(source) }
     fun setHidden(hidden: Boolean, author: FeedAuthor) { if (bar.isHidden(author) != hidden) toggle(author) }
+
+    /** The linked Rellm profiles whose posts are read along with the person's (as the profile loads them and the switch is flipped). */
+    fun setFederated(authors: List<FederatedRellmAuthor>) {
+        val current = filter ?: return
+        if (current.federated == authors) return
+        filter = current.copy(federated = authors)
+        if (loadedOnce) reload()
+    }
 
     fun showAll() { bar = bar.showAll(); reload() }
 

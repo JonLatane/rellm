@@ -18,6 +18,7 @@ import org.rellm.core.feed.Countabilibar
 import org.rellm.core.feed.EventCalendar
 import org.rellm.core.feed.EventLayout
 import org.rellm.core.feed.FeedAuthor
+import org.rellm.core.feed.FederatedRellmAuthor
 import org.rellm.core.feed.FeedAuthorFilter
 import org.rellm.core.feed.FeedEvent
 import org.rellm.core.feed.FeedSource
@@ -34,7 +35,7 @@ import java.time.LocalDate
  */
 class EventsModel(
     private val app: AppModel,
-    private val filter: FeedAuthorFilter? = null,
+    filter: FeedAuthorFilter? = null,
     val embedded: Boolean = false,
     private val remembersLayout: Boolean = true,
     span: CalendarSpan? = null,
@@ -42,6 +43,10 @@ class EventsModel(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val calendar = EventCalendar()
+
+    /** Whose events a profile shows: the person, and the linked Rellm profiles while the reader has them on ([setFederated]). */
+    var filter by mutableStateOf(filter)
+        private set
 
     var layout by mutableStateOf(layout ?: EventLayout.initial(embedded, app.prefs.prefersCalendar))
         private set
@@ -72,7 +77,7 @@ class EventsModel(
 
     val sources: List<FeedSource>
         get() {
-            if (filter != null) return listOfNotNull(filter.rellmHost?.let { FeedSource(SourceKind.RELLM, it) })
+            filter?.let { f -> return f.rellmHosts.map { FeedSource(SourceKind.RELLM, it) } }
             val book = app.accounts.book
             return book.rellmServers(app.endpoint.host).map { FeedSource(SourceKind.RELLM, it) }.filter { it.host == app.endpoint.host || !book.isPaused(it) }
         }
@@ -99,6 +104,13 @@ class EventsModel(
             (if (layout == EventLayout.CALENDAR) events.filter { it.startsAt >= calendar.instants(anchor, span).first && it.startsAt < calendar.instants(anchor, span).second } else calendar.upcoming(events, reference)).map { it.countable() },
             sources,
         )
+
+    fun setFederated(authors: List<FederatedRellmAuthor>) {
+        val current = filter ?: return
+        if (current.federated == authors) return
+        filter = current.copy(federated = authors)
+        if (started) reload()
+    }
 
     fun start() { if (!started) reload() }
 
@@ -149,9 +161,9 @@ class EventsModel(
                         try {
                             val request = RellmDataSource.EventsRequest(
                                 endsAfter = maxOf(from, endsAfter ?: from), startsBefore = to, excludedAuthorUserIds = bar.excludedAuthorIds(source),
-                                searchText = committedSearch.ifEmpty { null }, authorUserId = filter?.takeIf { it.rellmHost == source.host }?.rellmUserId,
+                                searchText = committedSearch.ifEmpty { null },
                             )
-                            source to app.dataSource(source.host).eventsListing(request).events
+                            source to app.dataSource(source.host).eventsListing(request, filter?.rellmUserIds(source.host).orEmpty()).events
                         } catch (e: CancellationException) { throw e } catch (e: Exception) { failed += source.host; source to null }
                     }
                 }.awaitAll()

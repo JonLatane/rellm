@@ -15,6 +15,7 @@ import org.rellm.core.accounts.RellmAccount
 import org.rellm.core.content.MarkdownParser
 import rellm.Authentication
 import rellm.Events
+import rellm.Federation
 import rellm.Market
 import rellm.MediaOuterClass
 import rellm.Messages
@@ -160,6 +161,54 @@ class RellmDataSource(
     // Users
 
     data class UsersResult(val users: List<FeedUser>, val hasMore: Boolean)
+
+    /** One user by id with the profiles they link to (to cross-check a linked profile on another server). Null when no such user. */
+    suspend fun federatedProfileInfo(userId: String): FederatedProfileInfo? {
+        val user = call("GetUsers", Users.GetUsersRequest.newBuilder().setUserId(userId).build()) { Users.GetUsersResponse.parseFrom(it) }.usersList.firstOrNull() ?: return null
+        return FederatedProfileInfo(adapter.author(user), user.username, user.realName, user.federatedProfilesList.map { FederatedAccountRef(it.host, it.userId) })
+    }
+
+    /** The profiles the user `userId` links to (empty when no such user, or none). */
+    suspend fun federatedAccounts(userId: String): List<FederatedAccountRef> = federatedProfileInfo(userId)?.federatedProfiles.orEmpty()
+
+    /** Links the signed-in account's profile to another account's (`FederateProfile` always acts on the caller's own). */
+    suspend fun federate(account: FederatedAccountRef) {
+        call("FederateProfile", Federation.FederatedAccount.newBuilder().setHost(account.host).setUserId(account.userId).build()) { Federation.FederatedAccount.parseFrom(it) }
+    }
+
+    /** The inverse: removes the link from the signed-in account's profile. */
+    suspend fun defederate(account: FederatedAccountRef) {
+        call("DefederateProfile", Federation.FederatedAccount.newBuilder().setHost(account.host).setUserId(account.userId).build()) { Empty.parseFrom(it) }
+    }
+
+    /**
+     * Every event of the listing for each of `authors` on this server, as one list (a profile and the linked profiles that share a server).
+     * One author or none is just [eventsListing]; with several, one that can't be read leaves the rest (all failing is the failure), and the
+     * answer is complete only if every part was.
+     */
+    suspend fun eventsListing(options: EventsRequest, authors: List<String>): EventsResult {
+        if (authors.size <= 1) return eventsListing(authors.firstOrNull()?.let { options.copy(authorUserId = it) } ?: options)
+        val events = mutableListOf<FeedEvent>()
+        var complete = true
+        var answered = false
+        var failure: Exception? = null
+        val seen = HashSet<String>()
+        for (id in authors) {
+            try {
+                val result = eventsListing(options.copy(authorUserId = id))
+                answered = true
+                complete = complete && result.isComplete
+                events += result.events.filter { seen.add(it.id) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failure = failure ?: e
+                complete = false
+            }
+        }
+        if (!answered && failure != null) throw failure
+        return EventsResult(events, complete)
+    }
 
     suspend fun users(listing: Users.UserListingType = Users.UserListingType.EVERYONE, search: String? = null, page: Int = 0): UsersResult {
         val request = Users.GetUsersRequest.newBuilder().setListingType(listing).setPage(page)

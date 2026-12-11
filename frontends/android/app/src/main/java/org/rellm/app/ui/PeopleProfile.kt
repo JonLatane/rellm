@@ -3,6 +3,11 @@ package org.rellm.app.ui
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -224,8 +229,18 @@ fun ProfilePage(ref: ProfileRef) {
         val theme = LocalAppTheme.current
         if (profile == null) { if (error != null) ErrorLine(error!!, onRetry = { reload++ }) else Loading(Modifier.fillMaxSize()); return@SourceThemed }
         val posts = remember(ref) { model.pageModel("profile:${source.id}:${profile.handle}") { PostsModel(model, filter = profile.filter) } }
+        val events = remember(ref) { model.pageModel("profile-events:${source.id}:${profile.handle}") { EventsModel(model, filter = profile.filter, embedded = true, remembersLayout = false) } }
+        // A Rellm person's linked profiles: read along with theirs while the reader has them on.
+        val federated = remember(ref, profile.userId) {
+            if (ref is ProfileRef.Rellm && profile.userId != null) model.pageModel("profile-federated:$host:${profile.userId}") { FederatedProfilesModel(model, host, profile.userId) } else null
+        }
         LaunchedEffect(book, ref) { posts.start() }
-        PostsList(posts, showHeader = false, extraHeader = {
+        LaunchedEffect(federated) { federated?.load() }
+        LaunchedEffect(federated?.authors) { federated?.authors?.let { posts.setFederated(it); events.setFederated(it) } }
+        val hidesStarted = model.branding.collectAsState().value.hidesStartedOrLongEventsByDefault
+        LaunchedEffect(hidesStarted) { events.applyFilterDefault(hidesStarted) }
+        var section by remember(ref) { mutableStateOf(ProfileSection.POSTS) }
+        val header: @Composable () -> Unit = {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Avatar(profile.avatarUrl, profile.name, 72.dp)
@@ -262,14 +277,48 @@ fun ProfilePage(ref: ProfileRef) {
                         if (following) OutlinedButton(action, enabled = !busy) { Text("Following") } else Button(action, enabled = !busy) { Text("Follow") }
                     }
                     if (profile.self) OutlinedButton({ book.rellmAccounts(host).firstOrNull { it.enabled }?.let { nav.push(Route.EditProfile(it.id)) } }) { Text("Edit Profile") }
-                    profile.webUrl?.let { url -> OutlinedButton({ nav.externalLink = url }) { Text("Open in Browser") } }
+                    profile.webUrl?.let { url ->
+                        val context = androidx.compose.ui.platform.LocalContext.current
+                        OutlinedButton({ context.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, url), null)) }) { Text("Share") }
+                        OutlinedButton({ nav.externalLink = url }) { Text("Open in Browser") }
+                    }
                     if (ref is ProfileRef.Rellm) PostsExportButton(FeedExportTarget.of(true, host, profile.userId, model.endpoint.host))
                 }
                 error?.let { ErrorLine(it) }
             }
-        })
+            if (federated != null) FederatedProfilesSection(federated)
+            if (ref is ProfileRef.Rellm) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    androidx.compose.material3.SingleChoiceSegmentedButtonRow(Modifier.weight(1f)) {
+                        for ((i, option) in ProfileSection.entries.withIndex()) {
+                            SegmentedButton(
+                                selected = section == option, onClick = { section = option },
+                                shape = androidx.compose.material3.SegmentedButtonDefaults.itemShape(i, ProfileSection.entries.size), label = { Text(option.title) },
+                            )
+                        }
+                    }
+                    if (section == ProfileSection.EVENTS) { EventFilterButton(events); EventLayoutButtons(events) }
+                }
+            }
+        }
+        CompositionLocalProvider(LocalUnverifiedAuthors provides (posts.filter?.unverifiedKeys ?: emptySet())) {
+            if (section == ProfileSection.POSTS || ref !is ProfileRef.Rellm) {
+                PostsList(posts, showHeader = false, extraHeader = { header() }, onRefresh = { federated?.load(force = true); posts.reload() })
+            } else {
+                LaunchedEffect(book, events.filter) { events.start(); if (events.sources.isNotEmpty()) events.reload() }
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                    header()
+                    if (events.loading) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+                    CountabilibarView(events.chips, events::toggle, events::toggle)
+                    for (failed in events.failedHosts) ErrorLine("$failed: couldn't load events", onRetry = events::reload)
+                    EventsBody(events, Modifier.fillMaxWidth().height(460.dp))
+                }
+            }
+        }
     }
 }
+
+private enum class ProfileSection(val title: String) { POSTS("Posts"), EVENTS("Events") }
 
 private suspend fun loadProfile(model: AppModel, ref: ProfileRef, host: String): ProfileData? {
     when (ref) {

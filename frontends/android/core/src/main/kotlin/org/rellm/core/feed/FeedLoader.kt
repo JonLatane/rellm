@@ -27,7 +27,38 @@ data class FeedAuthorFilter(
     val mastodonInstance: String? = null,
     val mastodonAccountId: String? = null,
     val blueskyActor: String? = null,
-)
+    /**
+     * Other Rellm profiles the person has linked (`User.federated_profiles`) whose posts and events are read along with theirs -- on other
+     * servers, or other accounts on the same one. Each is `verified` only when it links back ([FederatedProfiles]).
+     */
+    val federated: List<FederatedRellmAuthor> = emptyList(),
+) {
+    /** Every Rellm user id this profile reads on `host`: the person's own first, then the linked ones there (once each). */
+    fun rellmUserIds(host: String): List<String> {
+        val ids = mutableListOf<String>()
+        if (rellmHost != null && rellmUserId != null && FederatedProfiles.sameHost(rellmHost, host)) ids += rellmUserId
+        for (author in federated) if (FederatedProfiles.sameHost(author.host, host) && author.userId !in ids) ids += author.userId
+        return ids
+    }
+
+    /** The Rellm servers this profile is read from: the person's own, then the linked ones (once each). */
+    val rellmHosts: List<String>
+        get() {
+            val hosts = mutableListOf<String>()
+            fun add(host: String) { if (hosts.none { FederatedProfiles.sameHost(it, host) }) hosts += host }
+            if (!rellmHost.isNullOrEmpty() && rellmUserId != null) add(rellmHost)
+            for (author in federated) add(author.host)
+            return hosts
+        }
+
+    /** Whether something by `userId` on `host` comes from a linked profile that doesn't link back (never the person's own). */
+    fun isUnverified(host: String, userId: String): Boolean =
+        federated.any { !it.verified && it.userId == userId && FederatedProfiles.sameHost(it.host, host) } &&
+            !(rellmUserId == userId && rellmHost != null && FederatedProfiles.sameHost(rellmHost, host))
+
+    /** What a profile page hands its cards to flag: `host/userId` (host lower-cased) of each linked profile that doesn't link back. */
+    val unverifiedKeys: Set<String> get() = federated.filter { !it.verified }.map { "${it.host.lowercase()}/${it.userId}" }.toSet()
+}
 
 /** Reads one page of posts from one source, for the sources the account book says are on. */
 class FeedLoader(val accounts: AccountService, val rpc: RellmRpc, val mainHost: String) {
@@ -63,12 +94,37 @@ class FeedLoader(val accounts: AccountService, val rpc: RellmRpc, val mainHost: 
             publishedBefore = pin
         }
         val request = RellmDataSource.PostsRequest(
-            listing = listing, page = page, authorUserId = filter?.takeIf { it.rellmHost == source.host }?.rellmUserId,
-            excludedAuthorUserIds = excluded, searchText = search, publishedOrCreatedBefore = publishedBefore,
+            listing = listing, page = page, excludedAuthorUserIds = excluded, searchText = search, publishedOrCreatedBefore = publishedBefore,
         )
-        val result = RellmDataSource(endpoint, rpc, accounts).posts(request)
+        val data = RellmDataSource(endpoint, rpc, accounts)
         val next = if (pin != null) "${page + 1}@${pin.epochSecond}" else (page + 1).toString()
-        return Page(result.posts, if (result.hasMore) next else null)
+        val ids = filter?.rellmUserIds(source.host).orEmpty()
+        if (ids.size <= 1) {
+            val result = data.posts(request.copy(authorUserId = ids.firstOrNull()))
+            return Page(result.posts, if (result.hasMore) next else null)
+        }
+        // A profile and its linked profiles on this one server: each account is asked for its page and the answers merged, newest first. One
+        // that can't be read (a private account) leaves the rest; all of them failing is the failure.
+        val posts = mutableListOf<FeedPost>()
+        var more = false
+        var failure: Exception? = null
+        var answered = false
+        val seen = HashSet<String>()
+        for (id in ids) {
+            try {
+                val result = data.posts(request.copy(authorUserId = id))
+                answered = true
+                more = more || result.hasMore
+                posts += result.posts.filter { seen.add(it.id) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failure = failure ?: e
+            }
+        }
+        if (!answered && failure != null) throw failure
+        posts.sortByDescending { it.sortDate }
+        return Page(posts, if (more) next else null)
     }
 
     private suspend fun mastodonPage(source: FeedSource, mode: FeedMode, cursor: String?, filter: FeedAuthorFilter?, before: Instant?): Page {
@@ -161,7 +217,7 @@ class FeedLoader(val accounts: AccountService, val rpc: RellmRpc, val mainHost: 
             val result = mutableListOf<FeedSource>()
             if (filter != null) {
                 // A profile reads only the networks the person is on.
-                if (!filter.rellmHost.isNullOrEmpty() && filter.rellmUserId != null) result += FeedSource(SourceKind.RELLM, filter.rellmHost)
+                for (host in filter.rellmHosts) result += FeedSource(SourceKind.RELLM, host)
                 if (filter.mastodonInstance != null && filter.mastodonAccountId != null) result += FeedSource(SourceKind.MASTODON, filter.mastodonInstance)
                 if (filter.blueskyActor != null) result += FeedSource.BLUESKY
                 return result

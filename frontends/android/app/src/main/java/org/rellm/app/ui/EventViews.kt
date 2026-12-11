@@ -207,6 +207,8 @@ fun EventCard(event: FeedEvent, calendar: org.rellm.core.feed.EventCalendar = or
     val nav = LocalNav.current
     val actions = rememberRichActions()
     SourceCard(event.source, onClick = onClick ?: { nav.push(routeOf(event)) }) { theme ->
+        Box {
+        UnverifiedWarning(event.author, Modifier.align(Alignment.TopEnd))
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(event.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text("${DateTimeFormatter.ofPattern("EEE, MMM d").format(calendar.dayOf(event.startsAt))} · ${calendar.timeRange(event)}", color = theme.tint, fontSize = 14.sp)
@@ -217,6 +219,7 @@ fun EventCard(event: FeedEvent, calendar: org.rellm.core.feed.EventCalendar = or
                 Text(event.author.name, fontSize = 12.sp, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 if (event.goingCount > 0) Text("${event.goingCount} going", fontSize = 12.sp, color = theme.muted)
             }
+        }
         }
     }
 }
