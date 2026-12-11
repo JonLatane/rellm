@@ -225,6 +225,9 @@ class RellmDataSource(
     private fun usersResult(r: Users.GetUsersResponse) =
         UsersResult(r.usersList.map(adapter::user), hasNextPage(if (r.hasHasNextPage()) r.hasNextPage else null, r.usersCount, USERS_PAGE_SIZE))
 
+    suspend fun userById(userId: String): Users.User? =
+        call("GetUsers", Users.GetUsersRequest.newBuilder().setUserId(userId).build()) { Users.GetUsersResponse.parseFrom(it) }.usersList.firstOrNull { it.id == userId }
+
     suspend fun user(username: String): Users.User? =
         call("GetUsers", Users.GetUsersRequest.newBuilder().setUsername(username).build()) { Users.GetUsersResponse.parseFrom(it) }.usersList.firstOrNull()
 

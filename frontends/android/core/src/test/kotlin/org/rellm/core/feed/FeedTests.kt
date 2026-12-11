@@ -152,6 +152,17 @@ class EventCalendarTests {
     }
 }
 
+class AuthorPagesTests {
+    @Test fun aPlainPageNumberAppliesToEveryAccountAndAListGivesEachItsOwn() {
+        assertEquals(listOf(0, 0, 0), FeedLoader.authorPages(null, 3))
+        assertEquals(listOf(2, 2), FeedLoader.authorPages("2", 2))
+        assertEquals(listOf(2, null, 0), FeedLoader.authorPages("m:2,-,0", 3))
+        // An account the cursor doesn't mention is read to the end; a cursor for more accounts than are asked ignores the extra.
+        assertEquals(listOf(1, null), FeedLoader.authorPages("m:1", 2))
+        assertEquals(listOf(4), FeedLoader.authorPages("m:4,5", 1))
+    }
+}
+
 class ExportLinkTests {
     @Test fun calendarAndFeedLinks() {
         assertEquals("https://rellm.org/calendar.ics", ExportLinks.calendar("rellm.org"))

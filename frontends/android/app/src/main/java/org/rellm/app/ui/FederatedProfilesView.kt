@@ -114,16 +114,15 @@ class FederatedProfilesModel(private val app: AppModel, val host: String, val us
         if (g != generation) return false
         started = true
         loadFailed = false
-        // What is already known about a still-listed profile stays (a refresh doesn't blank it); a failed one is tried again.
-        val kept = profiles.statuses.filter { (key, status) -> accounts.any { it.key == key } && status != FederatedProfileStatus.Failed }
-        val statuses = kept.toMutableMap()
-        for (account in accounts) if (account.key !in statuses) statuses[account.key] = FederatedProfileStatus.Loading
+        // Every linked profile is read again (a link may have been taken away since, and its checkmark -- and the automatic "include" switch --
+        // must not outlive it). What is shown meanwhile stays (a refresh doesn't blank it) until the new answer lands.
+        val statuses = accounts.associate { it.key to (profiles.statuses[it.key] ?: FederatedProfileStatus.Loading) }
         profiles = profiles.copy(accounts = accounts, statuses = statuses)
-        val pending = accounts.filter { statuses[it.key] == FederatedProfileStatus.Loading }
         coroutineScope {
-            for (account in pending) launch {
+            for (account in accounts) launch {
                 val status = try {
-                    app.dataSource(account.host).federatedProfileInfo(account.userId)?.let { FederatedProfileStatus.Loaded(it) } ?: FederatedProfileStatus.Failed
+                    // A link whose host isn't a server address is never asked (and never answered by the app's own server in its place).
+                    app.strictDataSource(account.host)?.federatedProfileInfo(account.userId)?.let { FederatedProfileStatus.Loaded(it) } ?: FederatedProfileStatus.Failed
                 } catch (e: CancellationException) { throw e } catch (e: Exception) { FederatedProfileStatus.Failed }
                 if (g == generation) profiles = profiles.copy(statuses = profiles.statuses + (account.key to status))
             }

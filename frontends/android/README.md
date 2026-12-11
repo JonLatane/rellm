@@ -143,6 +143,13 @@ What the Android UI shares with iOS (each part follows the iOS app's rules, whic
   logo slots, the navigation-tab editor with reordering and the Home page choice); each feature's defaults; Search; default permission sets;
   Sign-in and contact (ways to sign up/in, private accounts, contact methods, text-message and email providers with their keys); Market and
   payments (Stripe, App Store, App Store Connect); Federation (Rellm, Mastodon and Bluesky servers, Facebook, X); CDN; Cluster.
+* **Profiles by identity**: the Accounts panel's *View Profile* opens a Rellm account by its user id (read as that account while it is on and
+  signed in, else without it -- also if its session turns out to be over), a Bluesky one by its DID; a rename can't open someone else. A
+  profile with several linked accounts on one server pages each account on its own (`m:2,-,0`: a timeout retries the same page, a private
+  or missing account is dropped), and every refresh re-reads each link's backlink (a link whose host isn't a server address is never asked).
+* **Read state**: a history read that began before a read/unread was written never puts its older state over it, and a failed *Mark as
+  unread* shows its error. (A conversation is open in only one place on Android -- the Messages panel -- so the iOS app's covered-thread and
+  shared-ledger handling for a popover plus its maximized page has no counterpart here.)
 
 ## Differences from the iOS app
 

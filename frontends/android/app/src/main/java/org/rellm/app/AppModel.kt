@@ -292,6 +292,9 @@ class AppModel(context: Context) {
     fun dataSource(host: String = endpoint.host, accountId: String? = null, anonymous: Boolean = false): RellmDataSource =
         RellmDataSource(ServerEndpoint(host) ?: endpoint, rpc, accounts, accountId, anonymous)
 
+    /** A data source for exactly this host, or null when it isn't a server address (never the app's own server in its place). */
+    fun strictDataSource(host: String): RellmDataSource? = ServerEndpoint(host)?.let { RellmDataSource(it, rpc, accounts, null, false) }
+
     val mainData: RellmDataSource get() = dataSource()
 
     companion object {

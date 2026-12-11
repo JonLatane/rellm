@@ -486,7 +486,7 @@ private fun AccountChip(
             val a = book.rellm.firstOrNull { it.id == id } ?: return
             val look = lookForHost(a.host)
             Shown(look, a.shownName, "${a.host} | ${look.name}", a.avatarMediaId?.let { org.rellm.core.ServerEndpoint(a.host)?.mediaUrl(it, "small")?.let(model::authorize) },
-                if (a.needsPassword) "Signed out. Sign in again below." else null, a.enabled, "Sign out", { scope.launch { controller.signOut(id) } }, ProfileRef.Rellm(a.username, a.host))
+                if (a.needsPassword) "Signed out. Sign in again below." else null, a.enabled, "Sign out", { scope.launch { controller.signOut(id) } }, ProfileRef.Rellm(a.username, a.host, userId = a.userId, accountId = a.id.takeIf { a.enabled && !a.needsPassword }))
         }
         is AccountRow.Mastodon -> {
             val a = book.mastodon.firstOrNull { it.id == id } ?: return
@@ -496,7 +496,7 @@ private fun AccountChip(
         is AccountRow.Bluesky -> {
             val a = book.bluesky.firstOrNull { it.id == id } ?: return
             Shown(ServerLook.network("Bluesky", "bsky.app", 0x0285FF, dark, butterfly = true), a.displayName?.takeIf { it.isNotEmpty() } ?: a.handle, "@${a.handle}", a.avatarUrl,
-                if (a.needsReauth) "Connect again below." else null, a.enabled, "Disconnect", { controller.removeLocal(id) }, ProfileRef.Bluesky(a.handle))
+                if (a.needsReauth) "Connect again below." else null, a.enabled, "Disconnect", { controller.removeLocal(id) }, ProfileRef.Bluesky(a.did))
         }
     }
     val look = shown.look

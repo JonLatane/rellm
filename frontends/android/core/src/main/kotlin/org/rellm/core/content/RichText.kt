@@ -55,7 +55,11 @@ object RichStyle {
 
 /** A person, on any of the three networks. */
 sealed interface ProfileRef {
-    data class Rellm(val username: String, val host: String?) : ProfileRef
+    /**
+     * A Rellm person by name -- and, when it is known, by their id ([userId]: a name can change, or be given to someone else, so the id is what
+     * finds them) -- as read by the signed-in account [accountId] (a profile limited to followers shows to a follower).
+     */
+    data class Rellm(val username: String, val host: String?, val userId: String? = null, val accountId: String? = null) : ProfileRef
     data class Mastodon(val username: String, val instance: String) : ProfileRef
     data class Bluesky(val handle: String) : ProfileRef
 }

@@ -329,6 +329,12 @@ class ThreadModel(private val app: AppModel, private val inbox: InboxModel, priv
     var loadedHistory by mutableStateOf(false)
         private set
     var error by mutableStateOf<String?>(null)
+    /** Why the last "Mark as unread" didn't go through (null: it did, or none was tried). */
+    var markError by mutableStateOf<String?>(null)
+        private set
+    /** Counts the read-state writes that succeeded, and the count each message was last written at (and as what): a history read that *began* before a write mustn't put its older state over it. */
+    private var writeRevision = 0
+    private val writtenAt = HashMap<String, Pair<Int, Boolean>>()
 
     private val groupId = thread.id
     private var started = false
@@ -360,7 +366,8 @@ class ThreadModel(private val app: AppModel, private val inbox: InboxModel, priv
         val generation = loadGeneration
         inFlight += 1
         loading = true
-        val result = try { data.messageHistory(groupId) } catch (e: CancellationException) { throw e } catch (e: Exception) { error = org.rellm.core.feed.FeedFailure.message(e); null } finally {
+        val revisionAtStart = writeRevision
+        val result = try { data.messageHistory(groupId).let { it.copy(messages = overlayWrites(it.messages, revisionAtStart)) } } catch (e: CancellationException) { throw e } catch (e: Exception) { error = org.rellm.core.feed.FeedFailure.message(e); null } finally {
             inFlight -= 1
             loading = inFlight > 0
         }
@@ -391,12 +398,22 @@ class ThreadModel(private val app: AppModel, private val inbox: InboxModel, priv
         if (loadingOlder) return
         loadingOlder = true
         try {
-            val loaded = try { data.messageHistory(groupId, cursor) } catch (e: CancellationException) { throw e } catch (e: Exception) { error = org.rellm.core.feed.FeedFailure.message(e); return }
+            val revisionAtStart = writeRevision
+            val loaded = try { data.messageHistory(groupId, cursor).let { it.copy(messages = overlayWrites(it.messages, revisionAtStart)) } } catch (e: CancellationException) { throw e } catch (e: Exception) { error = org.rellm.core.feed.FeedFailure.message(e); return }
             // Already in the server's order (oldest first): put what's new above what is shown.
             val known = messages.map { it.id }.toSet()
             messages = loaded.messages.filter { it.id !in known } + messages
             older = loaded.older
         } finally { loadingOlder = false }
+    }
+
+    /** What the reader did to a message's read state since a history read was asked for is newer than what it says. */
+    private fun overlayWrites(loaded: List<MessageItem>, sinceRevision: Int): List<MessageItem> =
+        loaded.map { m -> writtenAt[m.id]?.takeIf { it.first > sinceRevision }?.let { (_, read) -> m.copy(read = read) } ?: m }
+
+    private fun noteWritten(ids: Set<String>, read: Boolean) {
+        writeRevision += 1
+        for (id in ids) writtenAt[id] = writeRevision to read
     }
 
     // Reading
@@ -448,6 +465,7 @@ class ThreadModel(private val app: AppModel, private val inbox: InboxModel, priv
             val apply = ids.filter { it !in heldUnread }.toSet()
             if (apply.isEmpty()) return@withLock true
             inbox.mark(apply, unread = false, accountId = account.id)
+            noteWritten(apply, read = true)
             messages = messages.map { if (it.id in apply) it.copy(read = true) else it }
             true
         }
@@ -459,8 +477,13 @@ class ThreadModel(private val app: AppModel, private val inbox: InboxModel, priv
         if (id in onScreen) heldUnread.add(id)
         timers.remove(id)?.cancel()
         val done = writes.withLock {
-            try { data.markMessages(listOf(id), unread = true) } catch (e: CancellationException) { throw e } catch (_: Exception) { return@withLock false }
+            try { data.markMessages(listOf(id), unread = true) } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                markError = org.rellm.core.feed.FeedFailure.message(e)
+                return@withLock false
+            }
+            markError = null
             inbox.mark(setOf(id), unread = true, accountId = account.id)
+            noteWritten(setOf(id), read = false)
             messages = messages.map { if (it.id == id) it.copy(read = false) else it }
             true
         }

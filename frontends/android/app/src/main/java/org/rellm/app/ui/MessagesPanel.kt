@@ -345,7 +345,7 @@ private fun MessageThreadPage(account: RellmAccount, thread: MessageThread, inbo
                 MessageBubble(message, mine, unread = !message.read, markUnread = { scope.launch { tm.markUnread(message.id) } }, Modifier.animateItem())
             }
         }
-        (error ?: tm.error)?.let { ErrorLine(it, Modifier.padding(horizontal = 12.dp)) }
+        (error ?: tm.markError ?: tm.error)?.let { ErrorLine(it, Modifier.padding(horizontal = 12.dp)) }
         HorizontalDivider()
         Row(Modifier.padding(10.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(reply, { reply = it }, Modifier.weight(1f), placeholder = { Text("Message") }, maxLines = 5)

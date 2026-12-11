@@ -86,7 +86,7 @@ class FeedLoader(val accounts: AccountService, val rpc: RellmRpc, val mainHost: 
         // The cursor is the next page number, plus -- for Popular, whose ranking moves with the clock -- the moment the first page was
         // asked at ("2@1767800000"), sent as `published_or_created_before` so the pages stay one ranking.
         val parts = (cursor ?: "0").split("@", limit = 2)
-        val page = parts[0].toIntOrNull() ?: 0
+        val page = parts[0].toIntOrNull() ?: 0  // (a profile read from several accounts has "m:2,-,0" here: each account's own page, below)
         var pin: Instant? = null
         var publishedBefore = before
         if (mode == FeedMode.POPULAR) {
@@ -103,28 +103,34 @@ class FeedLoader(val accounts: AccountService, val rpc: RellmRpc, val mainHost: 
             val result = data.posts(request.copy(authorUserId = ids.firstOrNull()))
             return Page(result.posts, if (result.hasMore) next else null)
         }
-        // A profile and its linked profiles on this one server: each account is asked for its page and the answers merged, newest first. One
-        // that can't be read (a private account) leaves the rest; all of them failing is the failure.
+        // A profile and its linked profiles on this one server: each account is asked for its own page and the answers merged, newest first.
+        // Each keeps its own place ("m:2,-,0": the next page of each, "-" = read to the end), so one that fails for a reason that may pass
+        // (a timeout) is asked for the same page again next time instead of being skipped, while one that can't be read at all (a private
+        // account, a missing one) is dropped. All of them failing is the failure.
+        val suffix = if (pin != null) "@${pin.epochSecond}" else ""
+        val pages = authorPages(parts[0], ids.size).toMutableList()
         val posts = mutableListOf<FeedPost>()
-        var more = false
         var failure: Exception? = null
         var answered = false
         val seen = HashSet<String>()
-        for (id in ids) {
+        for ((index, id) in ids.withIndex()) {
+            val own = pages[index] ?: continue
             try {
-                val result = data.posts(request.copy(authorUserId = id))
+                val result = data.posts(request.copy(authorUserId = id, page = own))
                 answered = true
-                more = more || result.hasMore
+                pages[index] = if (result.hasMore) own + 1 else null
                 posts += result.posts.filter { seen.add(it.id) }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
                 failure = failure ?: e
+                if (e is RpcException && (e.code == RpcException.NOT_FOUND || e.code == RpcException.PERMISSION_DENIED)) pages[index] = null
             }
         }
         if (!answered && failure != null) throw failure
         posts.sortByDescending { it.sortDate }
-        return Page(posts, if (more) next else null)
+        if (pages.all { it == null }) return Page(posts, null)
+        return Page(posts, "m:" + pages.joinToString(",") { it?.toString() ?: "-" } + suffix)
     }
 
     private suspend fun mastodonPage(source: FeedSource, mode: FeedMode, cursor: String?, filter: FeedAuthorFilter?, before: Instant?): Page {
@@ -208,6 +214,15 @@ class FeedLoader(val accounts: AccountService, val rpc: RellmRpc, val mainHost: 
     }
 
     companion object {
+        /**
+         * Where each of [count] accounts on one server is: a plain page number (a feed's first request, or one that read a single account)
+         * applies to all of them; "m:2,-,0" is each one's own next page, "-" meaning it has been read to the end.
+         */
+        fun authorPages(cursor: String?, count: Int): List<Int?> {
+            if (cursor == null || !cursor.startsWith("m:")) return List(count) { cursor?.toIntOrNull() ?: 0 }
+            val parts = cursor.removePrefix("m:").split(",").map { it.toIntOrNull() }
+            return List(count) { parts.getOrNull(it) }
+        }
         const val MAX_CUTOFF_PAGES = 5
 
         /** A Mastodon snowflake ID for a moment: milliseconds shifted 16 bits, so `max_id` starts the timeline there. */

@@ -55,6 +55,7 @@ import org.rellm.core.feed.FeedSource
 import org.rellm.core.feed.FeedUser
 import org.rellm.core.feed.FeedExportTarget
 import org.rellm.core.feed.SourceKind
+import org.rellm.core.feed.RellmDataSource
 import rellm.Users
 
 /** The People tab's list: every active Rellm server's people, a page at a time from each, interleaved. */
@@ -383,8 +384,18 @@ private enum class ProfileSection(val title: String) { POSTS("Posts"), EVENTS("E
 private suspend fun loadProfile(model: AppModel, ref: ProfileRef, host: String): ProfileData? {
     when (ref) {
         is ProfileRef.Rellm -> {
-            val ds = model.dataSource(host)
-            val user = ds.user(ref.username) ?: throw IllegalStateException("No one by that name.")
+            // Read as the pinned account only while it can act: one switched off or signed out since would make the data source refuse before
+            // asking, though the profile is readable without it. (And if its session turns out to be over, the read is made without it.)
+            val pinned = ref.accountId?.takeIf { id -> model.accounts.book.rellm.any { it.id == id && it.host == host && it.enabled && !it.needsPassword } }
+            suspend fun lookup(account: String?): Pair<RellmDataSource, Users.User?> {
+                val source = model.dataSource(host, account)
+                val id = ref.userId
+                return source to (if (id != null) source.userById(id) else source.user(ref.username))
+            }
+            val (ds, user) = try { lookup(pinned) } catch (e: org.rellm.core.accounts.AccountException) {
+                if (pinned != null && e.error == org.rellm.core.accounts.AccountError.SESSION_ENDED) lookup(null) else throw e
+            }
+            if (user == null) throw IllegalStateException("No one by that name.")
             val author = ds.adapter.author(user)
             val viewer = ds.activeAccount()
             val self = viewer?.userId == user.id
