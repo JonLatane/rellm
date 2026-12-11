@@ -5,6 +5,8 @@ struct EventPreview {
     var events: [FeedEvent]
     var selectedId: String
     var calendar: EventCalendar
+    /// `\.unverifiedAuthors` of the page the calendar is on (a profile's), which the root overlay is outside of.
+    var unverifiedAuthors: Set<String> = []
 }
 
 /// The overlay a tap on a calendar event opens, as the web app's `calendarPreviewModalView`: the event's card in the middle of a
@@ -32,6 +34,10 @@ struct EventPreviewOverlay: View {
     private var index: Int { events.firstIndex { $0.id == viewed } ?? events.firstIndex { $0.id == preview.selectedId } ?? 0 }
 
     var body: some View {
+        content.environment(\.unverifiedAuthors, preview.unverifiedAuthors)
+    }
+
+    private var content: some View {
         GeometryReader { proxy in
             let cardWidth = min(proxy.size.width - 56, 380)
             // As tall as the screen allows -- under the status bar, above the home indicator, with the navigation row between --

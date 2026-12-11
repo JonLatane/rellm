@@ -462,7 +462,7 @@ struct MessageThreadPage: View {
                         }
                         ForEach(model.messages) { message in
                             let mine = message.sender?.id == account.userId
-                            MessageBubble(message: message, mine: mine, unread: !mine && !message.read) {
+                            MessageBubble(message: message, mine: mine, unread: !message.read) {
                                 Task { await model.markUnread(message.id) }
                             }
                             .id(message.id)
@@ -656,7 +656,10 @@ struct MessageThreadPage: View {
 
         private func isUnread(_ id: String) -> Bool {
             guard let message = messages.first(where: { $0.id == id }) else { return false }
-            return !message.read && message.sender?.id != account.userId
+            // As the web app's `Messages.isUnread`: no read by the viewer. (The server leaves a sent message unread for its sender
+            // too, and counts it in the badge, so it must be markable -- and show it -- like any other; in a conversation with
+            // oneself every message is one's own.)
+            return !message.read
         }
 
         private func startTimer(_ id: String) {
@@ -739,7 +742,8 @@ struct MessageThreadPage: View {
         }
 
         func markLastUnread() async {
-            guard let last = messages.last(where: { $0.sender?.id != account.userId }) else { return }
+            // The newest message from someone else, else (a conversation with oneself) simply the newest.
+            guard let last = messages.last(where: { $0.sender?.id != account.userId }) ?? messages.last else { return }
             await markUnread(last.id)
         }
     }
@@ -766,7 +770,7 @@ struct MessageThreadPage: View {
 private struct MessageBubble: View {
     let message: MessageItem
     let mine: Bool
-    /// Not read yet, and not the reader's own.
+    /// Not read yet by the reader (the reader's own messages included, as the server counts them).
     let unread: Bool
     let markUnread: () -> Void
     @Environment(\.appTheme) private var theme
@@ -777,7 +781,7 @@ private struct MessageBubble: View {
     var body: some View {
         ZStack(alignment: .trailing) {
             // What the swipe is for, revealed behind the message.
-            if !mine && !unread && dragX < -8 {
+            if !unread && dragX < -8 {
                 Label("Mark unread", systemImage: "envelope.badge")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(dragX <= -Self.trigger ? theme.accent : Color.secondary)
@@ -791,13 +795,13 @@ private struct MessageBubble: View {
         }
         .animation(.smooth(duration: 0.2), value: unread)
         .contextMenu {
-            if !mine && !unread {
+            if !unread {
                 Button { markUnread() } label: { Label("Mark as unread", systemImage: "envelope.badge") }
             }
         }
         .accessibilityElement(children: .combine)
         .accessibilityValue(unread ? "Unread" : "")
-        .accessibilityAction(named: "Mark as unread") { if !mine && !unread { markUnread() } }
+        .accessibilityAction(named: "Mark as unread") { if !unread { markUnread() } }
     }
 
     private var bubble: some View {
@@ -824,7 +828,15 @@ private struct MessageBubble: View {
                 .overlay {
                     if unread { RoundedRectangle(cornerRadius: 14).strokeBorder(theme.accent.opacity(0.7), lineWidth: 1.5) }
                 }
-                Text(message.createdAt, format: .dateTime.month(.abbreviated).day().hour().minute()).font(.caption2).foregroundStyle(.secondary)
+                HStack(spacing: 5) {
+                    // (The sender's own name isn't shown on their bubble, so their unread dot sits by the time instead.)
+                    if mine && unread {
+                        Circle().fill(theme.accent).frame(width: 8, height: 8)
+                            .transition(.scale.combined(with: .opacity))
+                            .accessibilityHidden(true)
+                    }
+                    Text(message.createdAt, format: .dateTime.month(.abbreviated).day().hour().minute()).font(.caption2).foregroundStyle(.secondary)
+                }
             }
             if !mine { Spacer(minLength: 40) }
         }
@@ -835,11 +847,11 @@ private struct MessageBubble: View {
     private var swipe: some Gesture {
         DragGesture(minimumDistance: 18, coordinateSpace: .local)
             .onChanged { drag in
-                guard !mine, !unread, abs(drag.translation.width) > abs(drag.translation.height) * 1.6 else { return }
+                guard !unread, abs(drag.translation.width) > abs(drag.translation.height) * 1.6 else { return }
                 dragX = min(0, max(-Self.trigger * 1.4, drag.translation.width))
             }
             .onEnded { drag in
-                let triggered = !mine && !unread && drag.translation.width <= -Self.trigger
+                let triggered = !unread && drag.translation.width <= -Self.trigger
                     && abs(drag.translation.width) > abs(drag.translation.height) * 1.6
                 withAnimation(.snappy(duration: 0.25)) { dragX = 0 }
                 if triggered { markUnread() }

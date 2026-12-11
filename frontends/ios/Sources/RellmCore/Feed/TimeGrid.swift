@@ -125,10 +125,12 @@ extension Countabilibar.SourceCount {
                     continue
                 }
                 known.count += chip.count
+                for (kind, count) in chip.kinds { known.kinds[kind, default: 0] += count }
                 known.isHidden = known.isHidden || chip.isHidden
                 for author in chip.authors {
                     if let index = known.authors.firstIndex(where: { $0.id == author.id }) {
                         known.authors[index].count += author.count
+                        for (kind, count) in author.kinds { known.authors[index].kinds[kind, default: 0] += count }
                         known.authors[index].isHidden = known.authors[index].isHidden || author.isHidden
                     } else {
                         known.authors.append(author)

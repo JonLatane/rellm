@@ -517,6 +517,29 @@ final class TimeGridTests: XCTestCase {
         XCTAssertTrue(calendar().previewWindow(of: events, around: "nope").isEmpty)
     }
 
+    func testAChipThatMixesEventsAndPostsSaysSo() {
+        func event(_ id: String, _ source: FeedSource, by who: String) -> FeedEvent {
+            FeedEvent(
+                id: id, eventId: id, occasionId: "o", source: source, author: author(who, who, source), title: id, content: [],
+                startsAt: Date(timeIntervalSince1970: 1), endsAt: Date(timeIntervalSince1970: 2))
+        }
+        let bar = Countabilibar()
+        let posts = bar.counts(for: [post("1", rellmA, at: 1, by: "ann"), post("2", rellmA, at: 2, by: "ann")], sources: [rellmA])
+        let events = bar.counts(for: [event("e1", rellmA, by: "ann")], sources: [rellmA])
+        XCTAssertEqual(posts[0].label, "2", "one kind is just the number")
+        XCTAssertEqual(events[0].label, "1")
+        let merged = Countabilibar.SourceCount.merged([posts, events])
+        XCTAssertEqual(merged[0].count, 3)
+        XCTAssertEqual(merged[0].label, "1 event, 2 posts", "events first, as the web app words it")
+        XCTAssertEqual(merged[0].authors[0].label, "1 event, 2 posts")
+        XCTAssertEqual(merged[0].spoken(noun: "posts"), "1 event, 2 posts")
+        XCTAssertEqual(posts[0].spoken(noun: "posts"), "2 posts")
+        XCTAssertEqual(events[0].spoken(noun: "posts"), "1 event", "a Home chip with only events is not read out as posts")
+        XCTAssertEqual(CountKind.spoken(total: 4, kinds: [:], noun: "posts"), "4 posts")
+        XCTAssertEqual(CountKind.label(total: 5, kinds: [.event: 3, .post: 2]), "3 events, 2 posts")
+        XCTAssertEqual(CountKind.label(total: 4, kinds: [:]), "4", "a hand-made count has no breakdown")
+    }
+
     func testHomesBarMergesTheChipsOfItsPostsAndItsEvents() {
         func chip(_ source: FeedSource, _ count: Int, hidden: Bool = false, authors: [(String, Int)]) -> Countabilibar.SourceCount {
             Countabilibar.SourceCount(

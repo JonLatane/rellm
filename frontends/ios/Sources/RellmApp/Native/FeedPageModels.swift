@@ -20,7 +20,9 @@ final class PostsModel: ObservableObject {
     @Published private(set) var before: Date?
 
     private let session: NativeSession
-    private let filter: FeedAuthorFilter?
+    /// The person whose page this is (nil: not a profile). Its linked Rellm profiles change while the page is open
+    /// (`setFederated`), so it is not fixed.
+    private(set) var filter: FeedAuthorFilter?
     /// What the feed on screen was asked with.
     private var activeSearch = ""
     private var searchTask: Task<Void, Never>?
@@ -103,6 +105,14 @@ final class PostsModel: ObservableObject {
     /// The first load, once the page is on screen (and not again when it comes back).
     func startIfNeeded() {
         if !started { reload() }
+    }
+
+    /// A profile page's linked Rellm profiles (`FederatedProfiles.authors`) changed: the feed reads them along with the person's own.
+    func setFederated(_ authors: [FederatedRellmAuthor]) {
+        guard var current = filter, current.federated != authors else { return }
+        current.federated = authors
+        filter = current
+        if started { reload() }
     }
 
     /// For `refreshable`: reloads and waits, so the spinner stays until the posts are in.
@@ -357,7 +367,7 @@ final class EventsModel: ObservableObject {
 
     let calendar: EventCalendar
     private let session: NativeSession
-    private let filter: FeedAuthorFilter?
+    private(set) var filter: FeedAuthorFilter?
     private var loaded: [FeedSource: [FeedEvent]] = [:]
     /// The window the loaded events were asked for: servers may send more (an event that merely touches it), and the
     /// page only shows what overlaps what is on screen.
@@ -422,7 +432,7 @@ final class EventsModel: ObservableObject {
     private var referenceDate: Date { endsAfter ?? Date() }
     var isSearching: Bool { !activeSearch.isEmpty }
     var sources: [FeedSource] {
-        if let filter { return filter.rellmHost.map { [FeedSource(kind: .rellm, host: $0)] } ?? [] }
+        if let filter { return filter.rellmHosts.map { FeedSource(kind: .rellm, host: $0) } }
         // Servers the reader switched off (the recommended ones that aren't pinned) don't show events.
         return session.activeRellmServers.map { FeedSource(kind: .rellm, host: $0) }
     }
@@ -438,6 +448,14 @@ final class EventsModel: ObservableObject {
     func showAllAndReload() async {
         bar.showAll()
         await reload()
+    }
+
+    /// A profile page's linked Rellm profiles (`FederatedProfiles.authors`) changed: their events are read along with the person's.
+    func setFederated(_ authors: [FederatedRellmAuthor]) async {
+        guard var current = filter, current.federated != authors else { return }
+        current.federated = authors
+        filter = current
+        if started { await reload() }
     }
 
     /// `keepingLoaded`: the calendar moved a little (panned), so what is on screen stays while the rest loads.
@@ -538,8 +556,8 @@ final class EventsModel: ObservableObject {
                     request.startsBefore = range.upperBound
                     request.excludedAuthorUserIds = bar.excludedAuthorIds(for: source)
                     request.searchText = search
-                    if let filter, filter.rellmHost == source.host { request.authorUserId = filter.rellmUserId }
-                    return (source, try? await data.eventsListing(request))
+                    // (A profile and its linked profiles on this server: one request each, merged.)
+                    return (source, try? await data.eventsListing(request, authors: filter?.rellmUserIds(on: source.host) ?? []))
                 }
             }
             for await (source, result) in group { onResult(source, result) }

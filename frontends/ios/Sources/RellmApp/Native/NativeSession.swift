@@ -30,9 +30,6 @@ final class NativeSession: ObservableObject {
     private var pendingFederation: FederationDefaults?
     /// The Accounts panel (the floating sheet over the page) is open.
     @Published var accountsOpen = false
-    /// How much taller than its title row the selected tab's top bar is (its Countabilibar): the Messages/Starred popovers
-    /// start below all of it.
-    @Published var topBarExtra: CGFloat = 0
     /// Which of the popovers that drop from the top bar (Messages, Starred) is open, if one is.
     @Published var panel: TopPanelKind?
     /// The Events calendar's preview overlay (a tapped event and its neighbors), over the whole app; nil when closed.
