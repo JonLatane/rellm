@@ -96,6 +96,18 @@ final class AccountServiceTests: XCTestCase {
         func write(_ data: Data?) throws { writes += 1 }
     }
 
+    func testSigningInToARecommendedButSwitchedOffServerSwitchesItOn() async throws {
+        let fake = FakeRellm()
+        fake.on("Login") { _ in Self.tokenResponse(access: "a1", expires: Date().addingTimeInterval(600)) }
+        let accounts = service(fake)
+        await accounts.update { $0.apply(FederationDefaults(servers: [.init(host: "rellm.org", configured: true)]), main: "main.example") }
+        var book = await accounts.book
+        XCTAssertTrue(book.isPaused(FeedSource(kind: .rellm, host: "rellm.org")), "configured only: added, not shown")
+        _ = try await accounts.signIn(host: "rellm.org", username: "jon", password: "x")
+        book = await accounts.book
+        XCTAssertFalse(book.isPaused(FeedSource(kind: .rellm, host: "rellm.org")), "a new account is on, and so is its server")
+    }
+
     func testUnreadableStorageIsReportedAndNeverOverwritten() async {
         let spy = Spy()
         let accounts = AccountService(store: spy, rpc: RellmRPC(transport: FakeRellm()), deviceName: "Test Phone")

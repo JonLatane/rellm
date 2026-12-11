@@ -124,6 +124,8 @@ actor AccountService {
             book.rellm[index] = account
         } else {
             book.rellm.append(account)
+            // A new account is on, so its server is: one a recommendation added switched off would otherwise read nothing.
+            book.setPaused(false, FeedSource(kind: .rellm, host: account.host))
         }
         save()
         return account
