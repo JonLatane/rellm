@@ -979,9 +979,7 @@ struct InlineVideoPlayer: View {
         .background(Color.black)
         .clipped()
         // A playing video whose post has left the window carries on in Picture in Picture (or pauses where there is none).
-        .onScrollVisibilityChange(threshold: 0.35) { visible in
-            if !visible { video.inlineScrolledAway(item.id) }
-        }
+        .modifier(ScrolledAway { video.inlineScrolledAway(item.id) })
         .accessibilityElement(children: isCurrent ? .contain : .ignore)
         .accessibilityLabel(alt.isEmpty ? "Video" : "Video: " + alt)
         .accessibilityAddTraits(isCurrent ? [] : .isButton)
@@ -1101,5 +1099,21 @@ private struct InlineControls: View {
         let whole = Int(seconds)
         let h = whole / 3600, m = (whole % 3600) / 60, s = whole % 60
         return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
+    }
+}
+
+/// Calls `action` when the view scrolls out of the window: mostly gone on iOS 18+ (`onScrollVisibilityChange`); on iOS 17, when a
+/// lazy container takes it away (`onDisappear`).
+private struct ScrolledAway: ViewModifier {
+    let action: () -> Void
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, macOS 15.0, *) {
+            content.onScrollVisibilityChange(threshold: 0.35) { visible in
+                if !visible { action() }
+            }
+        } else {
+            content.onDisappear { action() }
+        }
     }
 }
