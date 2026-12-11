@@ -354,6 +354,8 @@ private struct MainTabs: View {
     private func pages(size: CGSize, barInset: CGFloat) -> some View {
         let items = model.tabItems
         let selected = items.firstIndex { $0.id == selection } ?? 0
+        // Something laid over the whole app: the page under it is still mounted (and selected), but nobody is reading it.
+        let covered = session.panel != nil || session.accountsOpen || session.eventPreview != nil
         return ZStack {
             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                 Group {
@@ -362,6 +364,7 @@ private struct MainTabs: View {
                             if pushed { pushedTabs.insert(item.id) } else { pushedTabs.remove(item.id) }
                         })
                         .environment(\.tabIsSelected, item.id == selection)
+                        .environment(\.tabIsFront, item.id == selection && !covered)
                         .mediaScope("tab:\(item.id)")
                     } else {
                         Color.clear
@@ -370,7 +373,7 @@ private struct MainTabs: View {
                 .frame(width: size.width, height: size.height)
                 .offset(x: CGFloat(index - selected) * size.width + dragOffset)
                 .allowsHitTesting(index == selected && !session.accountsOpen && session.panel == nil && session.eventPreview == nil)
-                .accessibilityHidden(index != selected)
+                .accessibilityHidden(index != selected || covered)
             }
         }
         .frame(width: size.width, height: size.height)

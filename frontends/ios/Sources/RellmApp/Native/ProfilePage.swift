@@ -53,7 +53,8 @@ struct ProfilePage: View {
     private var title: String {
         switch ref {
         case .rellm(let username, _), .mastodon(let username, _): return "@" + username
-        case .bluesky(let handle): return "@" + handle
+        case .rellmUser: return "Profile"
+        case .bluesky(let handle): return handle.hasPrefix("did:") ? "Profile" : "@" + handle
         }
     }
 

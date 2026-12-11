@@ -339,7 +339,7 @@ private struct AccountsPanelContent: View {
                     toggleExpanded: { withAnimation(Motion.smooth) { expandedAccount = expandedAccount == id ? nil : id } }
                 ) {
                     VStack(alignment: .leading, spacing: 10) {
-                        viewProfileButton(.rellm(username: account.username, host: account.host))
+                        viewProfileButton(.rellmUser(id: account.userId, host: account.host))
                         // (Storage, subscriptions and AI models are the account's own: not for one that is off or signed out.)
                         if account.enabled && !account.needsPassword {
                             RellmAccountDetails(
@@ -387,7 +387,7 @@ private struct AccountsPanelContent: View {
                     expanded: expandedAccount == id,
                     toggleExpanded: { withAnimation(Motion.smooth) { expandedAccount = expandedAccount == id ? nil : id } }
                 ) {
-                    viewProfileButton(.bluesky(handle: account.handle))
+                    viewProfileButton(.bluesky(handle: account.did))
                 }
             }
         }

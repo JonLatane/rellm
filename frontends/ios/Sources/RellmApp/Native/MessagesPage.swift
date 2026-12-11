@@ -435,7 +435,7 @@ struct MessageThreadPage: View {
     let thread: MessageThread
     @EnvironmentObject private var session: NativeSession
     @Environment(\.appTheme) private var theme
-    @Environment(\.tabIsSelected) private var tabIsSelected
+    @Environment(\.tabIsFront) private var tabIsFront
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var holder = Holder()
     @State private var reply = ""
@@ -501,7 +501,7 @@ struct MessageThreadPage: View {
                     .accessibilityLabel("Send")
                 }
                 .padding(10)
-                if let error { ErrorLine(message: error).padding(.horizontal, 12).padding(.bottom, 8) }
+                if let error = error ?? model.markError { ErrorLine(message: error).padding(.horizontal, 12).padding(.bottom, 8) }
             }
             .clearingBarAndKeyboard()
             // (On the popover's glass the reply box is a blur of it instead of a solid page color.)
@@ -517,11 +517,12 @@ struct MessageThreadPage: View {
         .panelMaximize(.messageThread(accountId: account.id, threadId: thread.id))
         .task { await model.load() }
         // Nothing is read while the app isn't in front of the reader; messages still on screen start their time again.
-        // (Nor while its tab isn't the one showing, or its popover is closed: a thread stays built there -- `tabIsSelected`.)
-        .onChange(of: scenePhase) { _, phase in model.setActive(phase == .active && tabIsSelected) }
-        .onChange(of: tabIsSelected) { _, selected in model.setActive(scenePhase == .active && selected) }
+        // (Nor while its tab isn't the one showing, something is laid over it, or its popover is closed: a thread stays built
+        // there -- `tabIsFront`.)
+        .onChange(of: scenePhase) { _, phase in model.setActive(phase == .active && tabIsFront) }
+        .onChange(of: tabIsFront) { _, front in model.setActive(scenePhase == .active && front) }
         .onDisappear { model.setActive(false) }
-        .onAppear { model.setActive(scenePhase == .active && tabIsSelected) }
+        .onAppear { model.setActive(scenePhase == .active && tabIsFront) }
     }
 
     private func send(_ model: ThreadModel) async {
@@ -545,6 +546,12 @@ struct MessageThreadPage: View {
         @Published private(set) var messages: [MessageItem]
         @Published private(set) var loading = false
         @Published private(set) var loadingOlder = false
+        /// Why the last "Mark as unread" didn't go through (nil: it did, or none was tried).
+        @Published private(set) var markError: String?
+        /// Counts the read-state writes that succeeded, and the count each message was last written at: a history read that
+        /// *began* before a write mustn't put its older read state over it when it lands.
+        private var writeRevision = 0
+        private var writtenAt: [String: Int] = [:]
         /// Where the conversation's older messages continue (nil: what is shown reaches its start, or the history isn't loaded yet).
         @Published private(set) var older: RellmDataSource.MessageHistoryCursor?
         var hasOlder: Bool { older != nil }
@@ -580,9 +587,17 @@ struct MessageThreadPage: View {
                 inFlight -= 1
                 loading = inFlight > 0
             }
+            let revisionAtStart = writeRevision
             let result = try? await data.messageHistory(groupId: groupId)
             guard generation > appliedGeneration else { return }
-            if let loaded = result, !loaded.messages.isEmpty {
+            if var loaded = result, !loaded.messages.isEmpty {
+                // What the reader did to a message's read state since this was asked for is newer than what it says.
+                for index in loaded.messages.indices {
+                    let id = loaded.messages[index].id
+                    if let at = writtenAt[id], at > revisionAtStart, let local = messages.first(where: { $0.id == id }) {
+                        loaded.messages[index].read = local.read
+                    }
+                }
                 let fresh = Set(loaded.messages.map(\.id))
                 let heldOlder = messages.filter { !fresh.contains($0.id) }
                 if loadedHistory, heldOlder.count < messages.count {
@@ -707,6 +722,7 @@ struct MessageThreadPage: View {
                 let apply = ids.subtracting(heldUnread)
                 guard !apply.isEmpty else { return true }
                 session.inbox.mark(apply, unread: false, accountId: account.id)
+                noteWritten(apply)
                 withAnimation(.smooth) {
                     messages = messages.map { message in
                         var message = message
@@ -726,9 +742,16 @@ struct MessageThreadPage: View {
             let onScreenNow = onScreen.contains(id)
             if onScreenNow { heldUnread.insert(id) }
             timers.removeValue(forKey: id)?.cancel()
+            markError = nil
             let done = await serialized { [self] in
-                guard (try? await data.markMessages([id], unread: true)) != nil else { return false }
+                do {
+                    try await data.markMessages([id], unread: true)
+                } catch {
+                    markError = WriteFailure.message(for: error)
+                    return false
+                }
                 session.inbox.mark([id], unread: true, accountId: account.id)
+                noteWritten([id])
                 withAnimation(.smooth) {
                     messages = messages.map { message in
                         var message = message
@@ -739,6 +762,11 @@ struct MessageThreadPage: View {
                 return true
             }
             if !done { heldUnread.remove(id) }
+        }
+
+        private func noteWritten(_ ids: Set<String>) {
+            writeRevision += 1
+            for id in ids { writtenAt[id] = writeRevision }
         }
 
         func markLastUnread() async {

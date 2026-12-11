@@ -347,6 +347,13 @@ final class NativeSession: ObservableObject {
         return data
     }
 
+    /// Like `dataSource(host:)` for a host that came from someone else's data: nil unless it is a server address, never the main
+    /// server in its place.
+    func strictDataSource(host: String) -> RellmDataSource? {
+        guard let endpoint = ServerEndpoint(host) else { return nil }
+        return RellmDataSource(endpoint: endpoint, rpc: rpc, accounts: accounts)
+    }
+
     // MARK: Acting as the reader
 
     /// Who the signed-in account on `host` is, as the server sees it (what decides which edit buttons show). Remembered per

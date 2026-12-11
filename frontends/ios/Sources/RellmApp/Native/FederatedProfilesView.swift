@@ -54,12 +54,14 @@ final class FederatedProfilesModel: ObservableObject {
         guard let accounts = try? await own.federatedAccounts(userId: userId), gen == generation else { return }
         var next = profiles
         next.accounts = accounts
-        // What is already known about a still-listed profile stays (a refresh doesn't blank it); a failed one is tried again.
+        // What is already known about a still-listed profile stays on screen while it is read again (a refresh doesn't blank it,
+        // but a link that has since been added or removed on the other side must show); a failed one starts over.
         next.statuses = next.statuses.filter { key, status in accounts.contains { $0.key == key } && status != .failed }
         for account in accounts where next.statuses[account.key] == nil { next.statuses[account.key] = .loading }
         profiles = next
-        let pending = accounts.filter { next.statuses[$0.key] == .loading }
-        let sources = pending.map { ($0, session.dataSource(host: $0.host)) }
+        // Every link is read again -- a host that isn't a server address is never asked (and never answered by the main server,
+        // which `dataSource(host:)` falls back to).
+        let sources = accounts.map { ($0, session.strictDataSource(host: $0.host)) }
         await withTaskGroup(of: (String, FederatedProfileStatus).self) { group in
             for (account, source) in sources {
                 group.addTask {

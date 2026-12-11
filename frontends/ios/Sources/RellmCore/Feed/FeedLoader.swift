@@ -195,28 +195,43 @@ struct FeedLoader: Sendable {
             let result = try await data.posts(request)
             return Page(posts: result.posts, next: result.hasMore ? next : nil)
         }
-        // A profile and its linked profiles on this one server: each account is asked for its page and the answers merged,
-        // newest first. One that can't be read (a private account) leaves the rest; all of them failing is the failure.
+        // A profile and its linked profiles on this one server: each account is asked for its own page and the answers merged,
+        // newest first. Each keeps its own place (`m:2,-,0`: the next page of each, `-` = read to the end), so one that fails
+        // for a reason that may pass (a timeout) is asked for the same page again next time instead of being skipped, while
+        // one that can't be read at all (a private account, a missing one) is dropped. All of them failing is the failure.
+        let suffix = pin.map { "@\(Int($0.timeIntervalSince1970))" } ?? ""
+        var pages = Self.authorPages(parts.first, count: ids.count)
         var posts: [FeedPost] = []
-        var more = false
         var failure: Error?
         var answered = false
         var seen = Set<String>()
-        for id in ids {
+        for (index, id) in ids.enumerated() {
+            guard let own = pages[index] else { continue }
             var one = request
             one.authorUserId = id
+            one.page = own
             do {
                 let result = try await data.posts(one)
                 answered = true
-                more = more || result.hasMore
+                pages[index] = result.hasMore ? own + 1 : nil
                 posts += result.posts.filter { seen.insert($0.id).inserted }
             } catch {
                 failure = failure ?? error
+                if let rpc = error as? RPCError, [RPCError.notFound, RPCError.permissionDenied].contains(rpc.code) { pages[index] = nil }
             }
         }
         if !answered, let failure { throw failure }
         posts.sort { $0.sortDate > $1.sortDate }
-        return Page(posts: posts, next: more ? next : nil)
+        guard pages.contains(where: { $0 != nil }) else { return Page(posts: posts, next: nil) }
+        return Page(posts: posts, next: "m:" + pages.map { $0.map(String.init) ?? "-" }.joined(separator: ",") + suffix)
+    }
+
+    /// Where each of `count` accounts on one server is: a plain page number (a feed's first request, or one that read a single
+    /// account) applies to all of them; `m:2,-,0` is each one's own next page, `-` meaning it has been read to the end.
+    static func authorPages(_ cursor: String?, count: Int) -> [Int?] {
+        guard let cursor, cursor.hasPrefix("m:") else { return Array(repeating: Int(cursor ?? "0") ?? 0, count: count) }
+        let parts = cursor.dropFirst(2).split(separator: ",", omittingEmptySubsequences: false).map { Int($0) }
+        return (0..<count).map { $0 < parts.count ? parts[$0] : nil }
     }
 
     private func mastodonPage(_ source: FeedSource, _ mode: FeedMode, _ cursor: String?, _ filter: FeedAuthorFilter?, _ before: Date?) async throws -> Page {

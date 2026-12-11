@@ -18,6 +18,18 @@ extension EnvironmentValues {
     }
 }
 
+private struct TabIsFrontKey: EnvironmentKey { static let defaultValue = true }
+
+extension EnvironmentValues {
+    /// Whether the page is actually in front of the reader: its tab is the selected one *and* nothing laid over the app (the
+    /// Messages/Starred popover, the Accounts card, a calendar preview) covers it. (`tabIsSelected` stays true under those: a video
+    /// that only keeps playing there is right, a message that would be marked read is not.)
+    var tabIsFront: Bool {
+        get { self[TabIsFrontKey.self] }
+        set { self[TabIsFrontKey.self] = newValue }
+    }
+}
+
 private struct TabNavigatorKey: EnvironmentKey { static let defaultValue = TabNavigator() }
 
 extension EnvironmentValues {

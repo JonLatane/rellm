@@ -211,6 +211,15 @@ struct RellmDataSource: Sendable {
     }
 
     /// One user by username (a profile page).
+    /// A user by their stable ID.
+    func user(id: String) async throws -> FeedUser? {
+        var request = Rellm_GetUsersRequest()
+        request.userID = id
+        let response: Rellm_GetUsersResponse = try await call("GetUsers", request)
+        let adapter = await adapter()
+        return response.users.first { $0.id == id }.map(adapter.user)
+    }
+
     func user(username: String) async throws -> FeedUser? {
         var request = Rellm_GetUsersRequest()
         request.username = username

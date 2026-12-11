@@ -21,16 +21,19 @@ struct ProfileLoader: Sendable {
 
     func load(_ ref: ProfileRef) async throws -> ProfileSummary {
         switch ref {
-        case .rellm(let username, let host): return try await rellm(username: username, host: host ?? mainHost)
+        case .rellm(let username, let host): return try await rellm(username: username, id: nil, host: host ?? mainHost)
+        case .rellmUser(let id, let host): return try await rellm(username: nil, id: id, host: host)
         case .mastodon(let username, let instance): return try await mastodon(username: username, instance: instance)
         case .bluesky(let handle): return try await bluesky(handle: handle)
         }
     }
 
-    private func rellm(username: String, host: String) async throws -> ProfileSummary {
+    private func rellm(username: String?, id: String?, host: String) async throws -> ProfileSummary {
         guard let endpoint = ServerEndpoint(host) else { throw ProfileError.notFound }
         let source = RellmDataSource(endpoint: endpoint, rpc: rpc, accounts: accounts)
-        guard let user = try await source.user(username: username) else { throw ProfileError.notFound }
+        let found: FeedUser?
+        if let id { found = try await source.user(id: id) } else if let username { found = try await source.user(username: username) } else { found = nil }
+        guard let user = found else { throw ProfileError.notFound }
         return ProfileSummary(
             author: user.author,
             bio: MarkdownParser(base: endpoint.url(path: "/"), emoji: [:]).parse(user.bio).map { $0.resolvingLocalHost(endpoint.host) },

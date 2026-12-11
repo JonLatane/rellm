@@ -452,6 +452,7 @@ struct TopPanelCard: View {
                 .environment(\.inGlassPanel, true)
                 // The pages inside stay built while it is closed: they read this to know nothing is on screen (a thread's read timers).
                 .environment(\.tabIsSelected, isOpen)
+                .environment(\.tabIsFront, isOpen)
                 .mediaScope("panel")
                 .environment(\.statusInset, 0)
                 .environment(\.panelActions, PanelActions(maximize: maximizeRoute))
@@ -465,6 +466,8 @@ struct TopPanelCard: View {
         .clipShape(RoundedRectangle(cornerRadius: Self.corner, style: .continuous))
         .shadow(color: .black.opacity(isOpen ? 0.25 : 0), radius: 18, y: 8)
         .accessibilityAction(.escape) { close() }
+        // While open it is all VoiceOver reads: what it covers (the bar's filters, the page) is out of reach, as it is for touch.
+        .accessibilityAddTraits(isOpen ? .isModal : [])
         // Escape on a hardware keyboard closes it too (the close button this replaced was its only focusable way out).
         .background(Button("Close", action: close).keyboardShortcut(.escape, modifiers: []).opacity(0).accessibilityHidden(true))
     }
