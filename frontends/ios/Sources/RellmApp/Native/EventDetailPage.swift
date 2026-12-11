@@ -292,7 +292,7 @@ private struct EventDetailContent: View {
             FlowLayout(spacing: 8, lineSpacing: 8) {
                 if let link = detail.permalink {
                     ShareLink(item: link) { Label("Share", systemImage: "square.and.arrow.up") }
-                    Link(destination: link) { Label("Open in Browser", systemImage: "safari") }
+                    BrowserLink("Open in Browser", url: link)
                 }
                 StarButton(post: detail.post)
                 if let occasion = model.occasion { EventExportButton(host: model.host, detail: detail, occasion: occasion) }

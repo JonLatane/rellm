@@ -263,12 +263,13 @@ struct SocialEmbed: Equatable, Sendable {
                 linkText: "View post on Pinterest")
         }
 
-        /// `pinterest.com`, `uk.pinterest.com`, `pinterest.co.uk`, `pinterest.de`, ...: "pinterest" as the registrable name,
-        /// before a country-code or `co`/`com` + country-code suffix. Never `pinterest.someone-else.example`.
+        /// `pinterest.com`, `uk.pinterest.com`, `pinterest.co.uk`, `pinterest.de`, ...: "pinterest" as the registrable name directly
+        /// before `com`, a two-letter country code, or `co`/`com` + a country code. Never `pinterest.xyz` or `x.pinterest.example`.
         static func isPinterestHost(_ host: String) -> Bool {
-            let parts = Array(host.split(separator: ".").reversed())
-            if parts.count >= 2, parts[1] == "pinterest" { return true }
-            if parts.count >= 3, parts[2] == "pinterest", parts[1] == "co" || parts[1] == "com" { return true }
+            let parts = Array(host.lowercased().split(separator: ".").reversed()).map(String.init)
+            func isCountryCode(_ s: String) -> Bool { s.count == 2 && s.allSatisfy { $0 >= "a" && $0 <= "z" } }
+            if parts.count >= 2, parts[0] == "com" || isCountryCode(parts[0]), parts[1] == "pinterest" { return true }
+            if parts.count >= 3, isCountryCode(parts[0]), parts[1] == "co" || parts[1] == "com", parts[2] == "pinterest" { return true }
             return false
         }
     }
@@ -336,9 +337,10 @@ extension RichBlock {
 extension FeedPost {
     /// The post a top-level post embeds, as the web app's `QuotedLink.socialEmbedView`: a Rellm post's `link`, or the first link in a
     /// Bluesky post's text (or its link card) to a supported network -- unless the reader switched that network off. Mastodon posts
-    /// embed nothing, nor does a post that quotes another, nor one whose sensitive media is still behind its notice.
+    /// embed nothing, nor does a post that quotes another, nor one the author marked sensitive (its media sits behind a reveal notice the embed would sidestep, and a
+    /// labeled post with only a link card has nothing to reveal it by).
     func socialEmbed(disabled: Set<EmbedNetwork>) -> SocialEmbed? {
-        guard quoted.isEmpty, !(sensitive && !media.isEmpty) else { return nil }
+        guard quoted.isEmpty, !sensitive else { return nil }
         let candidates: [String]
         switch source.kind {
         case .rellm: candidates = link.map { [$0] } ?? []

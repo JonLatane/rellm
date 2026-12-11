@@ -201,7 +201,7 @@ private struct PostDetailContent: View {
         HStack(spacing: 10) {
             if let link = session.webLink(for: thread.post) {
                 ShareLink(item: link) { Label("Share", systemImage: "square.and.arrow.up") }
-                Link(destination: link) { Label("Open in Browser", systemImage: "safari") }
+                BrowserLink("Open in Browser", url: link)
             }
             if model.canEdit(thread.editable) {
                 Menu {

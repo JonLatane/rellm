@@ -102,7 +102,7 @@ struct PostCard: View {
             }
             Spacer()
             if let link = session.webLink(for: post) {
-                Link(destination: link) { Image(systemName: "safari") }
+                BrowserLink(url: link) { Image(systemName: "safari") }
                     .accessibilityLabel("Open in browser")
             }
         }

@@ -155,7 +155,7 @@ struct ProfileLoaded: View {
             if let url = session.webLink(forProfile: summary.author.profile, fallback: summary.webURL) {
                 HStack(spacing: 16) {
                     ShareLink(item: url) { Label("Share", systemImage: "square.and.arrow.up") }
-                    Link(destination: url) { Label("Open in Browser", systemImage: "safari") }
+                    BrowserLink("Open in Browser", url: url)
                 }
                 .font(.subheadline)
             }

@@ -68,7 +68,7 @@ struct HomePage: View {
         }
         // Branding can change under a Home that is already showing (the cached copy first, then the live one): the strip
         // follows what the server now starts it as, and keeps a reader's own choice when the change is unrelated.
-        .onChange(of: StripDefaults(asRow: config.stripAsRow, span: config.stripCalendarSpan)) { old, new in
+        .onChange(of: StripDefaults(asRow: config.stripAsRow, span: config.stripCalendarSpan, configured: config != HomeConfig())) { old, new in
             models.strip.applyServerDefaults(layout: Holder.stripLayout(config, session), span: new.span)
         }
         .task(id: config.pinnedPostIds) { await models.pinned.load(ids: config.pinnedPostIds, session: session) }
@@ -243,6 +243,8 @@ struct HomeCountabilibar: View {
 private struct StripDefaults: Equatable {
     var asRow: Bool
     var span: CalendarSpan
+    /// Whether the server has configured Home at all (then it, not the reader's last layout, decides the strip: `Holder.stripLayout`).
+    var configured: Bool
 }
 
 /// The posts an admin pinned to Home (`pinned_post_ids`), loaded one `GetPosts` each, in the admin's order.

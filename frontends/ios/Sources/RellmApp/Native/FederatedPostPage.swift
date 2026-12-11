@@ -98,7 +98,7 @@ struct FederatedPostPage: View {
                     if let link = session.webLink(for: thread.post) {
                         HStack(spacing: 16) {
                             ShareLink(item: link) { Label("Share", systemImage: "square.and.arrow.up") }
-                            Link(destination: link) { Label("Open in browser", systemImage: "safari") }
+                            BrowserLink("Open in browser", url: link)
                             Spacer()
                         }
                         .font(.subheadline)

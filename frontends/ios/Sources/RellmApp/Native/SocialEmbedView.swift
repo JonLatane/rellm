@@ -3,9 +3,8 @@ import UIKit
 import WebKit
 
 /// A post on Facebook, Instagram, LinkedIn, Pinterest, TikTok, X or YouTube, shown as the web app does: the network's own embed
-/// page in a sandboxed `<iframe>` inside a bordered, rounded box (`SocialMediaEmbed.Common.frame`), with a "View post on ..." link
-/// and a spinner under it until the post has loaded -- which stays, as a plain link, if it never does (the site is blocked, the
-/// post is gone). The page frames the embed in a small document of its own, so the embeds that report their height (Instagram's
+/// page in a sandboxed `<iframe>` inside a bordered, rounded box (`SocialMediaEmbed.Common.frame`), with a spinner until the post has loaded and a
+/// "View post on ..." link under it that is always there (the site may be blocked, the post gone, the frame refused). The page frames the embed in a small document of its own, so the embeds that report their height (Instagram's
 /// `MEASURE`, X's `twttr.private.resize`) can resize the box through a `message` listener, as `index.html` does.
 struct SocialEmbedView: View {
     let embed: SocialEmbed
@@ -15,8 +14,20 @@ struct SocialEmbedView: View {
     @State private var loaded = false
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            framed
+            // Always there: the wrapper page finishing doesn't mean the network drew the post (it may refuse to be framed, or answer
+            // with an error page inside it), so the way to the original never depends on the embed having worked.
+            BrowserLink(url: embed.link) {
+                Text(embed.linkText).font(.footnote).foregroundStyle(theme.accent)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var framed: some View {
         let frameHeight = max(60, min(reported ?? CGFloat(embed.height), 2400))
-        ZStack {
+        return ZStack {
             EmbedWebView(embed: embed, origin: session.mainHost, height: $reported, loaded: $loaded)
                 .opacity(loaded ? 1 : 0.01)
             if !loaded { placeholder }
@@ -32,14 +43,9 @@ struct SocialEmbedView: View {
         .accessibilityLabel(embed.title)
     }
 
+    /// Under the post until it has loaded (the "View post on ..." link under the box is the permanent one).
     private var placeholder: some View {
-        Link(destination: embed.link) {
-            VStack(spacing: 10) {
-                Text(embed.linkText).font(.subheadline.weight(.medium)).foregroundStyle(theme.accent)
-                ProgressView()
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
+        ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 

@@ -34,6 +34,9 @@ final class SocialEmbedTests: XCTestCase {
         XCTAssertEqual(src("https://uk.pinterest.com/pin/99/sent/?invite_code=x"), "https://assets.pinterest.com/ext/embed.html?id=99")
         XCTAssertEqual(src("https://pinterest.co.uk/pin/99"), "https://assets.pinterest.com/ext/embed.html?id=99")
         XCTAssertNil(src("https://pinterest.someone-else.example/pin/99"))
+        XCTAssertNil(src("https://pinterest.xyz/pin/99"), "not a country code")
+        XCTAssertNil(src("https://anything.pinterest.example/pin/99"), "a subdomain of someone else's domain")
+        XCTAssertEqual(src("https://www.pinterest.com.au/pin/99"), "https://assets.pinterest.com/ext/embed.html?id=99")
         XCTAssertEqual(
             src("https://www.linkedin.com/posts/someone_title-activity-7012345678901234567-AbCd"),
             "https://www.linkedin.com/embed/feed/update/urn:li:activity:7012345678901234567")
@@ -84,5 +87,11 @@ final class PostEmbedTests: XCTestCase {
         XCTAssertEqual(post.socialEmbed(disabled: [])?.network, .x)
         XCTAssertNil(post.socialEmbed(disabled: [.x]))
         XCTAssertNil(make(FeedSource(kind: .mastodon, host: "m.example"), content: content).socialEmbed(disabled: []))
+    }
+
+    func testASensitivePostEmbedsNothingEvenWithoutMedia() {
+        let content: [RichBlock] = [.paragraph([.link([.text("a", [])], url: "https://x.com/a/status/5")])]
+        XCTAssertNil(make(.bluesky, content: content, sensitive: true).socialEmbed(disabled: []), "no attachment, so nothing to reveal it by")
+        XCTAssertEqual(make(.bluesky, content: content).socialEmbed(disabled: [])?.network, .x)
     }
 }

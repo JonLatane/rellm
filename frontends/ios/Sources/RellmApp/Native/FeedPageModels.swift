@@ -195,7 +195,20 @@ final class PostsModel: ObservableObject {
     private func pump(generation gen: Int, initial: Bool) async {
         isLoading = true
         defer { if generation == gen { isLoading = false } }
-        if initial { await loadFirstPages(gen) }
+        if initial {
+            // The featured posts a server keeps out of its feeds come from its branding (`FeedPostFilter`): a server the app has
+            // never read it of (no cached copy) is asked first, so those posts never flash in and out; one it has is asked again
+            // in the background.
+            let hosts = sources.filter { $0.kind == .rellm }.map(\.host)
+            if hosts.contains(where: { session.serverBrandings.branding(for: $0) == nil }) {
+                await session.serverBrandings.refresh(hosts)
+            } else {
+                let store = session.serverBrandings
+                Task { await store.refresh(hosts) }
+            }
+            guard !Task.isCancelled, generation == gen else { return }
+            await loadFirstPages(gen)
+        }
         while !Task.isCancelled, generation == gen {
             guard window.wantsMoreLoaded(shown), let source = pager.sourceToLoadNext() else { break }
             await loadPage(source, gen)

@@ -66,6 +66,8 @@ final class NativeSession: ObservableObject {
     @Published private(set) var marketRevision = 0
     private let defaults: UserDefaults
     private var viewers: [String: Viewer] = [:]
+    /// Bumped by every `refreshAdminState`, so a lookup that finishes after the accounts changed again publishes nothing.
+    private var adminRefreshGeneration = 0
     private static let starredKey = "rellm.starred.v1"
 
     init(endpoint: ServerEndpoint, store: any SecretStore = KeychainSecretStore(), defaults: UserDefaults = .standard) {
@@ -288,14 +290,24 @@ final class NativeSession: ObservableObject {
     /// Whether any enabled, signed-in Rellm account is an admin of its server (what the Debug tab appears for, as `hasAdminAccount`
     /// on the web). Looked up per account (remembered, so only a new account is asked); a lookup that fails keeps what was known.
     func refreshAdminState() async {
+        adminRefreshGeneration += 1
+        let generation = adminRefreshGeneration
+        let eligible = book.rellm.filter { $0.enabled && !$0.needsPassword }
+        // An account that signed out, was switched off or lost its session is forgotten, so signing in again (where the server may
+        // have changed the account's role meanwhile) asks the server afresh instead of trusting the old answer.
+        let eligibleIds = Set(eligible.map(\.id))
+        viewers = viewers.filter { eligibleIds.contains($0.key) }
         var isAdmin = false
-        for account in book.rellm where account.enabled && !account.needsPassword {
+        for account in eligible {
             if let known = viewers[account.id] {
                 isAdmin = isAdmin || known.isAdmin
             } else if let data = dataSource(host: account.host, account: account.id), let viewer = try? await data.viewer() {
+                // A newer refresh has begun since (the accounts changed while this was asking): its answer is the one that counts.
+                guard generation == adminRefreshGeneration else { return }
                 viewers[account.id] = viewer
                 isAdmin = isAdmin || viewer.isAdmin
             }
+            guard generation == adminRefreshGeneration else { return }
         }
         preferences.setHasAdminAccount(isAdmin)
     }
