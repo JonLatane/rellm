@@ -26,6 +26,12 @@ class Prefs(context: Context) {
     var showFeaturedPosts by mutableStateOf(false)
     var showSensitiveMedia by mutableStateOf(false)
 
+    /** Whether Home's pinned posts are folded away. */
+    var homePinnedCollapsed by mutableStateOf(prefs.getBoolean("homePinnedCollapsed", false))
+        private set
+
+    fun chooseHomePinnedCollapsed(value: Boolean) { homePinnedCollapsed = value; prefs.edit().putBoolean("homePinnedCollapsed", value).apply() }
+
     fun choosePrefersCalendar(value: Boolean) { prefersCalendar = value; prefs.edit().putBoolean("prefersCalendar", value).apply() }
 
     fun chooseDefaultFeed(mode: FeedMode?) {

@@ -105,7 +105,16 @@ class PostsModel(
         reload()
     }
 
+    fun setHidden(hidden: Boolean, source: FeedSource) { if (bar.isHidden(source) != hidden) toggle(source) }
+    fun setHidden(hidden: Boolean, author: FeedAuthor) { if (bar.isHidden(author) != hidden) toggle(author) }
+
     fun showAll() { bar = bar.showAll(); reload() }
+
+    /** Takes the sort the server now says its feed starts in, unless the reader picked one. */
+    fun applyServerDefault() { if (chosenMode == null && followsDefaultFeed && app.prefs.defaultFeed == null) reload() }
+
+    /** Drops the "Posts Before" cutoff (the combined Home feed has no such row). */
+    fun clearBefore() { if (before != null) updateBefore(null) }
 
     fun reload() {
         generation++

@@ -182,7 +182,7 @@ fun CountabilibarView(
                 androidx.compose.material3.FilterChip(
                     selected = !chip.isHidden,
                     onClick = { onToggleSource(chip.source) },
-                    label = { Text("${chip.title}  ${chip.count}", maxLines = 1, color = if (chip.isHidden) theme.muted else look.onChip) },
+                    label = { Text("${chip.title}  ${chip.label}", maxLines = 1, color = if (chip.isHidden) theme.muted else look.onChip) },
                     leadingIcon = if (look.logoUrl != null) ({ AsyncImage(look.logoUrl, null, Modifier.size(18.dp).clip(RoundedCornerShape(4.dp))) }) else null,
                     trailingIcon = if (chip.authors.size > 1 && onToggleAuthor != null) ({
                         Icon(
@@ -199,7 +199,7 @@ fun CountabilibarView(
                 for (author in open.authors) {
                     androidx.compose.material3.FilterChip(
                         selected = !author.isHidden, onClick = { onToggleAuthor(author.author) },
-                        label = { Text("${author.author.name}  ${author.count}", maxLines = 1) },
+                        label = { Text("${author.author.name}  ${author.label}", maxLines = 1) },
                         leadingIcon = { Avatar(author.author, 18.dp) },
                     )
                 }

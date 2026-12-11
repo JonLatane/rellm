@@ -53,7 +53,14 @@ fun PostsPage(key: String, initialSearch: String = "", showHeader: Boolean = tru
 }
 
 @Composable
-fun PostsList(posts: PostsModel, showHeader: Boolean = true, headerTitle: String? = null, extraHeader: @Composable () -> Unit = {}, listPadding: Boolean = true) {
+fun PostsList(
+    posts: PostsModel, showHeader: Boolean = true, headerTitle: String? = null, extraHeader: @Composable () -> Unit = {}, listPadding: Boolean = true,
+    /** Replaces the list's own Countabilibar (Home shows one bar for everything on it). */
+    bar: (@Composable () -> Unit)? = null,
+    onRefresh: () -> Unit = { posts.reload() },
+    /** Shown above the list's own header: Home's pinned posts and events strip. */
+    leading: @Composable () -> Unit = {},
+) {
     val model = LocalModel.current
     val theme = LocalAppTheme.current
     val state = posts.state
@@ -64,8 +71,9 @@ fun PostsList(posts: PostsModel, showHeader: Boolean = true, headerTitle: String
             if (last >= listState.layoutInfo.totalItemsCount - 4) posts.revealMore()
         }
     }
-    PullToRefreshBox(isRefreshing = state.loading && state.posts.isEmpty().not(), onRefresh = { posts.reload() }, modifier = Modifier.fillMaxSize()) {
+    PullToRefreshBox(isRefreshing = state.loading && state.posts.isEmpty().not(), onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), state = listState) {
+            item("leading") { leading() }
             if (showHeader) {
                 item("search") { PageSearchField(posts.search, posts::updateSearch, "Search posts", onSubmit = posts::commitSearch) }
                 item("controls") {
@@ -78,7 +86,7 @@ fun PostsList(posts: PostsModel, showHeader: Boolean = true, headerTitle: String
                 item("cutoff") { CutoffRow("Posts Before", posts.before, posts::updateBefore) }
             }
             item("extra") { extraHeader() }
-            item("bar") { CountabilibarView(state.chips, posts::toggle, posts::toggle) }
+            item("bar") { if (bar != null) bar() else CountabilibarView(state.chips, posts::toggle, posts::toggle) }
             for ((source, message) in state.failures) item("failure:${source.id}") { ErrorLine("${if (source.kind == SourceKind.BLUESKY) "Bluesky" else source.host}: $message", onRetry = posts::reload) }
             items(state.posts, key = { it.id }) { post -> PostCard(post) }
             item("footer") {

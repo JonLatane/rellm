@@ -120,6 +120,13 @@ class EventsModel(
     fun toggleFilter() { hidesStartedOrLong = !hidesStartedOrLong; filterChosen = true }
     fun toggle(source: FeedSource) { bar = bar.toggle(source) }
     fun toggle(author: FeedAuthor) { bar = bar.toggle(author); reload() }
+    fun setHidden(hidden: Boolean, source: FeedSource) { if (bar.isHidden(source) != hidden) toggle(source) }
+    fun setHidden(hidden: Boolean, author: FeedAuthor) { if (bar.isHidden(author) != hidden) toggle(author) }
+    fun showAll() { bar = bar.showAll(); reload() }
+    /** The server's start-up choice for the "started or long" filter, kept once the reader has picked. */
+    fun applyFilterDefault(hides: Boolean) { if (!filterChosen) hidesStartedOrLong = hides }
+    /** Whether the bar has anything unchecked (the "show all" affordance). */
+    val hasHidden: Boolean get() = bar.hasHidden
 
     fun reload() {
         started = true

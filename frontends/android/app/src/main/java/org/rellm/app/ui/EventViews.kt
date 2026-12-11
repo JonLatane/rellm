@@ -95,14 +95,21 @@ fun EventsView(events: EventsModel, showSearch: Boolean = true) {
     val book by model.accounts.bookFlow.collectAsState()
     LaunchedEffect(book) { events.start(); if (events.sources.isNotEmpty()) events.reload() }
     LaunchedEffect(events.search) { delay(311); events.commitSearch() }
-    var preview by remember { mutableStateOf<FeedEvent?>(null) }
-
     Column(Modifier.fillMaxSize()) {
         if (events.loading) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
         if (showSearch) PageSearchField(events.search, events::updateSearch, "Search events", onSubmit = events::commitSearch)
         EventControls(events)
         CountabilibarView(events.chips, events::toggle, events::toggle)
         for (host in events.failedHosts) ErrorLine("$host: couldn't load events", onRetry = events::reload)
+        EventsBody(events, Modifier.weight(1f))
+    }
+}
+
+/** The events in the layout the model is in (a calendar opens its events in a preview). */
+@Composable
+fun EventsBody(events: EventsModel, modifier: Modifier = Modifier) {
+    var preview by remember { mutableStateOf<FeedEvent?>(null) }
+    Box(modifier) {
         when (events.layout) {
             EventLayout.CALENDAR -> CalendarView(events, onOpen = { preview = it })
             EventLayout.LIST -> EventList(events)
@@ -113,20 +120,33 @@ fun EventsView(events: EventsModel, showSearch: Boolean = true) {
     preview?.let { EventPreview(it) { preview = null } }
 }
 
+/** The layout buttons of an events list. */
+@Composable
+fun EventLayoutButtons(events: EventsModel) {
+    for (layout in EventLayout.allowed(events.embedded)) {
+        IconToggleButton(checked = events.layout == layout, onCheckedChange = { events.chooseLayout(layout) }) {
+            Icon(
+                when (layout) { EventLayout.LIST -> Icons.AutoMirrored.Filled.ViewList; EventLayout.GRID -> Icons.Filled.GridView; EventLayout.ROW -> Icons.Filled.ViewDay; EventLayout.CALENDAR -> Icons.Filled.CalendarMonth },
+                layout.label, tint = if (events.layout == layout) LocalAppTheme.current.tint else LocalAppTheme.current.muted,
+            )
+        }
+    }
+}
+
+/** The "▽" button: only there while something loaded could be hidden. */
+@Composable
+fun EventFilterButton(events: EventsModel) {
+    if (!events.canFilter) return
+    IconToggleButton(checked = events.hidesStartedOrLong, onCheckedChange = { events.toggleFilter() }) {
+        Icon(Icons.Filled.FilterList, if (events.layout == EventLayout.CALENDAR) "Hide events over 24 hours" else "Hide events already under way", tint = if (events.hidesStartedOrLong) LocalAppTheme.current.tint else LocalAppTheme.current.muted)
+    }
+}
+
 @Composable
 private fun EventControls(events: EventsModel) {
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        for (layout in EventLayout.allowed(events.embedded)) {
-            IconToggleButton(checked = events.layout == layout, onCheckedChange = { events.chooseLayout(layout) }) {
-                Icon(
-                    when (layout) { EventLayout.LIST -> Icons.AutoMirrored.Filled.ViewList; EventLayout.GRID -> Icons.Filled.GridView; EventLayout.ROW -> Icons.Filled.ViewDay; EventLayout.CALENDAR -> Icons.Filled.CalendarMonth },
-                    layout.label, tint = if (events.layout == layout) LocalAppTheme.current.tint else LocalAppTheme.current.muted,
-                )
-            }
-        }
-        if (events.canFilter) IconToggleButton(checked = events.hidesStartedOrLong, onCheckedChange = { events.toggleFilter() }) {
-            Icon(Icons.Filled.FilterList, if (events.layout == EventLayout.CALENDAR) "Hide events over 24 hours" else "Hide events already under way", tint = if (events.hidesStartedOrLong) LocalAppTheme.current.tint else LocalAppTheme.current.muted)
-        }
+        EventLayoutButtons(events)
+        EventFilterButton(events)
         if (!events.embedded) CutoffRow("Events After", events.endsAfter, events::updateEndsAfter)
         val target = org.rellm.core.feed.FeedExportTarget.of(false, null, null, model().endpoint.host)
         ExportButton(target)

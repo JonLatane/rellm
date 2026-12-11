@@ -161,3 +161,39 @@ class ExportLinkTests {
         assertNull(RellmWebLinks.postPath(rellmA, "1"))
     }
 }
+
+
+class CountKindTests {
+    private val src = FeedSource(SourceKind.RELLM, "a.example")
+    private val who = FeedAuthor("u", src, "User", "@u", null)
+
+    @Test fun oneKindIsJustTheNumber() {
+        assertEquals("5", CountKind.label(5, mapOf(CountKind.POST to 5)))
+        assertEquals("5", CountKind.label(5, emptyMap()))
+        assertEquals("7 posts", CountKind.spoken(7, mapOf(CountKind.POST to 7), "posts"))
+    }
+
+    @Test fun mixedKindsReadInOrderAndLeaveOutWhatIsMissing() {
+        assertEquals("1 event, 5 posts", CountKind.label(6, mapOf(CountKind.POST to 5, CountKind.EVENT to 1)))
+        assertEquals("3 events, 1 post", CountKind.label(4, mapOf(CountKind.EVENT to 3, CountKind.POST to 1, CountKind.PERSON to 0)))
+    }
+
+    @Test fun mergedChipsAddUpAndHiddenAnywhereIsHidden() {
+        val a = Countabilibar.SourceCount(src, 3, false, listOf(Countabilibar.AuthorCount(who, 3, false, mapOf(CountKind.POST to 3))), mapOf(CountKind.POST to 3))
+        val b = Countabilibar.SourceCount(src, 2, true, listOf(Countabilibar.AuthorCount(who, 2, true, mapOf(CountKind.EVENT to 2))), mapOf(CountKind.EVENT to 2))
+        val merged = mergeSourceCounts(listOf(listOf(a), listOf(b))).single()
+        assertEquals(5, merged.count)
+        assertTrue(merged.isHidden)
+        assertEquals("2 events, 3 posts", merged.label)
+        assertEquals(5, merged.authors.single().count)
+        assertTrue(merged.authors.single().isHidden)
+    }
+
+    @Test fun theBarCountsKindsPerSource() {
+        val bar = Countabilibar()
+        val post = FeedPost("p", "p", src, who, Instant.ofEpochSecond(1))
+        val event = FeedEvent("e", "e", "o", src, who, "Event", emptyList(), Instant.ofEpochSecond(1), Instant.ofEpochSecond(2))
+        val chip = bar.counts(listOf(post.countable(), event.countable()), listOf(src)).single()
+        assertEquals("1 event, 1 post", chip.label)
+    }
+}
