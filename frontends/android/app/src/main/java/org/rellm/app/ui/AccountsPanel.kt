@@ -1,5 +1,14 @@
 package org.rellm.app.ui
 
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -111,17 +120,71 @@ fun Panels(model: AppModel) {
     val appActive = rememberAppActive()
     LaunchedEffect(appActive) { inbox.isActive = appActive }
     LaunchedEffect(book.rellm.map { it.id to (it.enabled && !it.needsPassword) }) { inbox.run() }
-    val panel = nav.panel ?: return
-    val state = rememberModalBottomSheetState(skipPartiallyExpanded = panel != Panel.CREATE)
-    ModalBottomSheet(
-        onDismissRequest = { nav.closePanel() }, sheetState = state,
-        containerColor = LocalAppTheme.current.background, contentColor = LocalAppTheme.current.text,
-    ) {
+    TopPanel(nav.panel, onDismiss = { nav.closePanel() }) { panel ->
         when (panel) {
             Panel.ACCOUNTS -> AccountsPanel()
             Panel.MESSAGES -> MessagesPanel()
             Panel.STARRED -> StarredPanel()
             Panel.CREATE -> CreatePanel()
+        }
+    }
+}
+
+/**
+ * The panels (Accounts, Messages, Starred, Create) drop from just under the app bar as a card -- the iOS app's popovers -- over a dimmed page. They
+ * spring open and fade shut, tapping outside or going back closes them, and a drag on the handle at the card's foot dismisses it. The card is
+ * always built for as long as it is animating out, so closing is only the animation.
+ */
+@Composable
+private fun TopPanel(target: Panel?, onDismiss: () -> Unit, content: @Composable (Panel) -> Unit) {
+    val nav = LocalNav.current
+    val theme = LocalAppTheme.current
+    var shown by remember { mutableStateOf<Panel?>(null) }
+    val visible = remember { androidx.compose.animation.core.MutableTransitionState(false) }
+    LaunchedEffect(target) {
+        if (target != null) { shown = target; visible.targetState = true } else visible.targetState = false
+    }
+    // Once the exit has played out, nothing is left composed.
+    LaunchedEffect(visible.isIdle, visible.currentState) { if (visible.isIdle && !visible.currentState) shown = null }
+    val panel = shown ?: return
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val barBottom = with(density) { nav.barBottomPx.toDp() }
+        androidx.compose.animation.core.updateTransition(visible, label = "panel").let { transition ->
+            val scrim by transition.animateFloat({ tween(200) }, label = "scrim") { if (it) 0.28f else 0f }
+            Box(
+                Modifier.fillMaxSize().background(Color.Black.copy(alpha = scrim)).imePadding()
+                    .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null, onClick = onDismiss),
+            ) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visibleState = visible,
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = barBottom + 6.dp, start = 8.dp, end = 8.dp, bottom = 8.dp).widthIn(max = 640.dp),
+                    enter = androidx.compose.animation.slideInVertically(androidx.compose.animation.core.spring(dampingRatio = 0.82f, stiffness = 520f)) { -it / 4 } +
+                        androidx.compose.animation.fadeIn(tween(140)) +
+                        androidx.compose.animation.scaleIn(androidx.compose.animation.core.spring(dampingRatio = 0.82f, stiffness = 520f), initialScale = 0.96f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)),
+                    exit = androidx.compose.animation.slideOutVertically(tween(160)) { -it / 6 } + androidx.compose.animation.fadeOut(tween(140)) +
+                        androidx.compose.animation.scaleOut(tween(160), targetScale = 0.97f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)),
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(22.dp), color = theme.background, contentColor = theme.text, shadowElevation = 14.dp,
+                        modifier = Modifier.clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) {},
+                    ) {
+                        Column(Modifier.fillMaxWidth()) {
+                            Box(Modifier.weight(1f, fill = false)) { CompositionLocalProvider(LocalModel provides LocalModel.current, LocalNav provides nav) { content(panel) } }
+                            var dragged by remember { mutableStateOf(0f) }
+                            Box(
+                                Modifier.fillMaxWidth().height(22.dp).pointerInput(Unit) {
+                                    detectVerticalDragGestures(onDragStart = { dragged = 0f }, onDragEnd = { if (kotlin.math.abs(dragged) > 40.dp.toPx()) onDismiss() }) { _, delta -> dragged += delta }
+                                },
+                                Alignment.Center,
+                            ) { Box(Modifier.size(width = 36.dp, height = 4.dp).clip(CircleShape).background(theme.muted.copy(alpha = 0.5f))) }
+                        }
+                    }
+                }
+            }
         }
     }
 }

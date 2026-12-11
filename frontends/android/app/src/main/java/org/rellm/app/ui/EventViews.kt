@@ -107,7 +107,7 @@ fun EventsView(events: EventsModel, showSearch: Boolean = true) {
         if (events.loading) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
         if (showSearch) PageSearchField(events.search, events::updateSearch, "Search events", onSubmit = events::commitSearch)
         EventControls(events)
-        CountabilibarView(events.chips, events::toggle, events::toggle)
+        TopBarAccessory { CountabilibarView(events.chips, events::toggle, events::toggle) }
         for (host in events.failedHosts) ErrorLine("$host: couldn't load events", onRetry = events::reload)
         EventsBody(events, Modifier.weight(1f))
     }
@@ -152,7 +152,7 @@ fun EventFilterButton(events: EventsModel) {
 
 @Composable
 private fun EventControls(events: EventsModel) {
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().fadingHorizontalScroll().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         EventLayoutButtons(events)
         EventFilterButton(events)
         if (!events.embedded) CutoffRow("Events After", events.endsAfter, events::updateEndsAfter)

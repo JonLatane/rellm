@@ -3,7 +3,11 @@ package org.rellm.app.ui
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
@@ -48,7 +52,16 @@ class Nav(val tabCount: () -> Int) {
     /** Set to open a link outside the app (the root turns it into a Custom Tab). */
     var externalLink by mutableStateOf<String?>(null)
     var mainHost: String = ""
+    /** What the page under the app bar pins beneath it (the Countabilibar); see [TopBarAccessory]. */
+    var accessory by mutableStateOf<Pair<Any, @Composable () -> Unit>?>(null)
+        private set
+    /** How far the page under the bar has been scrolled (the bar eases its color once it has), and where the bar ends, for the panels that drop from it. */
+    var scrolledPx by mutableFloatStateOf(0f)
+    var barBottomPx by mutableIntStateOf(0)
     var onSearchRequested: ((String) -> Unit)? = null
+
+    fun claimAccessory(token: Any, content: @Composable () -> Unit) { accessory = token to content }
+    fun releaseAccessory(token: Any) { if (accessory?.first === token) accessory = null }
 
     fun stack(tab: Int): SnapshotStateList<Route> = stacks.getOrPut(tab) { emptyList<Route>().toMutableStateList() }
 
@@ -123,5 +136,20 @@ object AppRoutes {
         val m = Regex("^(\\d+)@mastodon:([A-Za-z0-9.-]+)$").find(id)
         if (m != null) return Route.Federated(FeedSource(SourceKind.MASTODON, m.groupValues[2].lowercase()), m.groupValues[1])
         return Route.Post(host, id)
+    }
+}
+
+/**
+ * Pins [content] under the app bar for as long as the calling page is on screen (the Countabilibar, which the iOS app keeps in its top bar so it
+ * doesn't scroll away). The newest page to ask wins, and a page only ever clears its own.
+ */
+@Composable
+fun TopBarAccessory(content: @Composable () -> Unit) {
+    val nav = LocalNav.current
+    val latest by rememberUpdatedState(content)
+    DisposableEffect(nav) {
+        val token = Any()
+        nav.claimAccessory(token) { latest() }
+        onDispose { nav.releaseAccessory(token) }
     }
 }

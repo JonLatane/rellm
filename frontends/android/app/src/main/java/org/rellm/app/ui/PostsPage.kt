@@ -49,7 +49,7 @@ fun PostsPage(key: String, initialSearch: String = "", showHeader: Boolean = tru
     LaunchedEffect(book, key) { posts.start() }
     // The search box waits 311 ms after typing stops.
     LaunchedEffect(posts.search) { delay(311); posts.commitSearch() }
-    PostsList(posts, showHeader = showHeader, headerTitle = null)
+    PostsList(posts, showHeader = showHeader, headerTitle = null, pinBar = !embedded)
 }
 
 @Composable
@@ -58,6 +58,8 @@ fun PostsList(
     /** Replaces the list's own Countabilibar (Home shows one bar for everything on it). */
     bar: (@Composable () -> Unit)? = null,
     onRefresh: () -> Unit = { posts.reload() },
+    /** Pins the Countabilibar under the app bar instead of scrolling it with the list (the tabs' pages do; a profile keeps it inline). */
+    pinBar: Boolean = false,
     /** Shown above the list's own header: Home's pinned posts and events strip. */
     leading: @Composable () -> Unit = {},
 ) {
@@ -66,6 +68,7 @@ fun PostsList(
     val state = posts.state
     val listState = rememberLazyListState()
     val nav = LocalNav.current
+    if (pinBar) TopBarAccessory { if (bar != null) bar() else CountabilibarView(state.chips, posts::toggle, posts::toggle) }
     LaunchedEffect(listState, state.posts.size) {
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.distinctUntilChanged().collect { last ->
             if (last >= listState.layoutInfo.totalItemsCount - 4) posts.revealMore()
@@ -86,7 +89,7 @@ fun PostsList(
                 item("cutoff") { CutoffRow("Posts Before", posts.before, posts::updateBefore) }
             }
             item("extra") { extraHeader() }
-            item("bar") { if (bar != null) bar() else CountabilibarView(state.chips, posts::toggle, posts::toggle) }
+            if (!pinBar) item("bar") { if (bar != null) bar() else CountabilibarView(state.chips, posts::toggle, posts::toggle) }
             for ((source, message) in state.failures) item("failure:${source.id}") { ErrorLine("${if (source.kind == SourceKind.BLUESKY) "Bluesky" else source.host}: $message", onRetry = posts::reload) }
             items(state.posts, key = { it.id }) { post -> PostCard(post) }
             item("footer") {

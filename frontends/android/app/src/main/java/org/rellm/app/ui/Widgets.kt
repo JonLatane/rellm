@@ -1,5 +1,7 @@
 package org.rellm.app.ui
 
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -173,7 +175,7 @@ fun CountabilibarView(
     val theme = LocalAppTheme.current
     var expanded by remember { mutableStateOf<String?>(null) }
     Column(modifier.fillMaxWidth()) {
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fadingHorizontalScroll().padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             for (chip in chips) {
                 val host = chip.source.takeIf { it.kind == SourceKind.RELLM }?.host
                 val others by model.otherBrandings.collectAsState()
@@ -195,7 +197,7 @@ fun CountabilibarView(
         }
         val open = chips.firstOrNull { it.id == expanded }
         if (open != null && onToggleAuthor != null) {
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fadingHorizontalScroll().padding(horizontal = 12.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 for (author in open.authors) {
                     androidx.compose.material3.FilterChip(
                         selected = !author.isHidden, onClick = { onToggleAuthor(author.author) },
@@ -260,4 +262,27 @@ fun SourceThemed(source: FeedSource?, content: @Composable () -> Unit) {
     androidx.compose.runtime.CompositionLocalProvider(LocalAppTheme provides theme) {
         Box(Modifier.fillMaxSize().background(theme.background)) { content() }
     }
+}
+
+/** A row that scrolls sideways, with edges that fade out where there is more to scroll to (the iOS chip rows' edge fades). */
+@Composable
+fun Modifier.fadingHorizontalScroll(fade: androidx.compose.ui.unit.Dp = 20.dp): Modifier {
+    val scroll = rememberScrollState()
+    val px = with(androidx.compose.ui.platform.LocalDensity.current) { fade.toPx() }
+    return this
+        .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+        .drawWithContent {
+            drawContent()
+            val left = if (scroll.value > 4) 0f else 1f
+            val right = if (scroll.value < scroll.maxValue - 4) 0f else 1f
+            drawRect(
+                androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color.Black.copy(alpha = left), Color.Black), startX = 0f, endX = px),
+                size = androidx.compose.ui.geometry.Size(px, size.height), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+            )
+            drawRect(
+                androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color.Black, Color.Black.copy(alpha = right)), startX = size.width - px, endX = size.width),
+                topLeft = androidx.compose.ui.geometry.Offset(size.width - px, 0f), size = androidx.compose.ui.geometry.Size(px, size.height), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+            )
+        }
+        .horizontalScroll(scroll)
 }

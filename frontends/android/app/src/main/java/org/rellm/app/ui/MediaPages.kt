@@ -488,7 +488,7 @@ private fun MediaDetails(item: RellmMedia) {
         @Composable
         fun row(label: String, value: String) = Row { Text(label, color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp, modifier = Modifier.width(72.dp)); Text(value, color = Color.White, fontSize = 12.sp) }
         item.authorName?.let { row("By", it) }
-        item.createdAt?.let { row("Added", java.time.LocalDate.ofInstant(it, java.time.ZoneId.systemDefault()).toString()) }
+        item.createdAt?.let { row("Added", it.atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString()) }
         row("Size", ByteFormat.string(item.originalBytes))
         for (credit in item.credits) row(credit.label, credit.value)
         row("Server", item.source.host)

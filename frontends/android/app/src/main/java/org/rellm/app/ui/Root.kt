@@ -1,5 +1,17 @@
 package org.rellm.app.ui
 
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Surface
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -190,7 +202,7 @@ fun Shell(model: AppModel, branding: ServerBranding) {
             Row(Modifier.fillMaxSize().padding(padding)) {
                 if (wide) AppRail(branding, tabs, model)
                 Box(Modifier.weight(1f).fillMaxSize()) {
-                    Content(tabs)
+                    Content(tabs, Modifier.tabSwipe(tabs.size))
                     // A video whose post has scrolled away carries on in a small window over the page.
                     VideoMiniPlayer(Modifier.align(Alignment.BottomEnd))
                 }
@@ -203,9 +215,19 @@ fun Shell(model: AppModel, branding: ServerBranding) {
 }
 
 @Composable
-private fun Content(tabs: List<AppTab>) {
+private fun Content(tabs: List<AppTab>, modifier: Modifier = Modifier) {
     val nav = LocalNav.current
     val top = nav.current.lastOrNull()
+    // The bar eases its color once the page under it has been scrolled (what the iOS bar does as content passes under its glass).
+    val scrollTracker = remember(nav) {
+        object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+            override fun onPostScroll(consumed: androidx.compose.ui.geometry.Offset, available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
+                nav.scrolledPx = (nav.scrolledPx - consumed.y).coerceAtLeast(0f)
+                return androidx.compose.ui.geometry.Offset.Zero
+            }
+        }
+    }
+    LaunchedEffect(top, nav.selectedTab) { nav.scrolledPx = 0f }
     AnimatedContent(
         targetState = top to nav.selectedTab,
         transitionSpec = {
@@ -215,12 +237,51 @@ private fun Content(tabs: List<AppTab>) {
             else fadeIn(tween(200)) togetherWith slideOutHorizontally(tween(200)) { it / 5 } + fadeOut(tween(160))
         },
         label = "page",
+        modifier = modifier.nestedScroll(scrollTracker),
     ) { (route, tabIndex) ->
         val tab = tabs[tabIndex.coerceIn(0, tabs.lastIndex)]
         androidx.compose.runtime.CompositionLocalProvider(LocalMediaScope provides (route?.let { "route:$it" } ?: "tab:${tab.id}")) {
             if (route != null) RouteContent(route) else TabContent(tab)
         }
     }
+}
+
+/**
+ * A sideways swipe on a tab's page moves to the next/previous tab (the iOS app's tab swipe): the page follows the finger, rubber-bands past the
+ * first/last tab, and on release settles on the nearest one -- a flick counts for a bit more. Whatever handles sideways drags itself (the calendar,
+ * a photo pager, a slider, a scrolling row) takes the drag first, so the tabs only move when nothing under the finger wanted it. Never on a pushed
+ * page or while a panel is open.
+ */
+@Composable
+private fun Modifier.tabSwipe(count: Int): Modifier {
+    val nav = LocalNav.current
+    val offset = remember { androidx.compose.animation.core.Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val width = LocalConfiguration.current.screenWidthDp * LocalDensity.current.density
+    val enabled = count > 1 && nav.current.isEmpty() && nav.panel == null
+    val state = androidx.compose.foundation.gestures.rememberDraggableState { delta ->
+        val tab = nav.selectedTab
+        val next = offset.value + delta
+        val pastEnd = (tab == 0 && next > 0) || (tab == count - 1 && next < 0)
+        scope.launch { offset.snapTo(if (pastEnd) offset.value + delta * 0.25f else next) }
+    }
+    return this
+        .draggable(
+            state, androidx.compose.foundation.gestures.Orientation.Horizontal, enabled = enabled,
+            onDragStopped = { velocity ->
+                val tab = nav.selectedTab
+                val shift = offset.value
+                val flick = kotlin.math.abs(velocity) > 1400f
+                val target = when {
+                    (shift < -width * 0.22f || (flick && velocity < 0 && shift < 0)) && tab < count - 1 -> tab + 1
+                    (shift > width * 0.22f || (flick && velocity > 0 && shift > 0)) && tab > 0 -> tab - 1
+                    else -> tab
+                }
+                if (target != tab) nav.select(target)
+                offset.animateTo(0f, androidx.compose.animation.core.spring(stiffness = androidx.compose.animation.core.Spring.StiffnessMedium))
+            },
+        )
+        .graphicsLayer { translationX = offset.value * 0.6f; alpha = 1f - (kotlin.math.abs(offset.value) / width).coerceIn(0f, 0.5f) * 0.6f }
 }
 
 @Composable
@@ -238,8 +299,15 @@ private fun AppTopBar(model: AppModel, branding: ServerBranding, tabs: List<AppT
         else -> branding.shortDisplayName(model.appName)
     }
     val logo = branding.squareLogoMediaId(theme.dark)?.let { model.endpoint.mediaUrl(it, "small") }
+    val scrolled = nav.scrolledPx > with(androidx.compose.ui.platform.LocalDensity.current) { 12.dp.toPx() }
+    val barColor by androidx.compose.animation.animateColorAsState(if (scrolled) androidx.compose.ui.graphics.lerp(theme.primary, theme.background, 0.07f) else theme.primary, tween(200), label = "bar")
+    val lift by androidx.compose.animation.core.animateDpAsState(if (scrolled) 4.dp else 0.dp, tween(200), label = "lift")
+    Surface(
+        color = Color.Transparent, shadowElevation = lift,
+        modifier = Modifier.onGloballyPositioned { nav.barBottomPx = it.boundsInWindow().bottom.toInt() },
+    ) { Column {
     TopAppBar(
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = theme.primary, titleContentColor = theme.onPrimary, actionIconContentColor = theme.onPrimary, navigationIconContentColor = theme.onPrimary),
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = barColor, titleContentColor = theme.onPrimary, actionIconContentColor = theme.onPrimary, navigationIconContentColor = theme.onPrimary),
         title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium) },
         navigationIcon = {
             if (route != null) {
@@ -262,6 +330,9 @@ private fun AppTopBar(model: AppModel, branding: ServerBranding, tabs: List<AppT
             }
         },
     )
+    // What the page pins under the bar (the Countabilibar) sits in the same lifted surface, so it doesn't scroll away.
+    nav.accessory?.let { (_, pinned) -> Box(Modifier.fillMaxWidth().background(theme.background)) { pinned() }; HorizontalDivider(thickness = 0.5.dp, color = theme.outline) }
+    } }
 }
 
 /**
@@ -302,7 +373,10 @@ private fun AppBottomBar(branding: ServerBranding, tabs: List<AppTab>, model: Ap
     var more by remember { mutableStateOf(false) }
     val visible = if (tabs.size <= 5) tabs else tabs.take(4)
     val overflow = if (tabs.size <= 5) emptyList() else tabs.drop(4)
-    NavigationBar(containerColor = theme.nav, contentColor = theme.onNav, tonalElevation = 0.dp) {
+    // A pill floating over the page's background rather than a bar across the whole width (the iOS app's floating tab bar).
+    Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp)) {
+    Surface(color = theme.nav, contentColor = theme.onNav, shape = RoundedCornerShape(28.dp), shadowElevation = 10.dp, modifier = Modifier.fillMaxWidth()) {
+    NavigationBar(containerColor = Color.Transparent, contentColor = theme.onNav, tonalElevation = 0.dp, windowInsets = WindowInsets(0), modifier = Modifier.height(64.dp)) {
         visible.forEachIndexed { index, tab ->
             NavigationBarItem(
                 selected = nav.selectedTab == index, onClick = { nav.select(index) },
@@ -327,6 +401,8 @@ private fun AppBottomBar(branding: ServerBranding, tabs: List<AppTab>, model: Ap
                 colors = NavigationBarItemDefaults.colors(selectedIconColor = theme.onNav, selectedTextColor = theme.onNav, unselectedIconColor = theme.onNav.copy(alpha = 0.65f), unselectedTextColor = theme.onNav.copy(alpha = 0.65f), indicatorColor = theme.onNav.copy(alpha = 0.16f)),
             )
         }
+    }
+    }
     }
 }
 

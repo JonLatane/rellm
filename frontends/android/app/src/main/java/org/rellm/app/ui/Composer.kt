@@ -158,7 +158,7 @@ fun CreatePanel() {
         val missing = requiredHost?.takeIf { host -> rellmTarget?.account?.host != host }
         if (missing != null) { ErrorLine("Sign in to $missing to message them."); return@Column }
         SectionHeader(if (kind == Kind.MESSAGE) "Send as" else "Post as", Modifier.padding(horizontal = 0.dp))
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fadingHorizontalScroll(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (t in targets) {
                 if (requiredHost != null && !(t is Target.Rellm && t.account.host == requiredHost)) continue
                 if (kind != Kind.POST && t !is Target.Rellm) continue

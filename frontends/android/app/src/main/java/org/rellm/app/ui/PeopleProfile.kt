@@ -160,7 +160,7 @@ fun UsersList(users: UsersModel, header: Boolean, rowActions: (@Composable (Feed
     }
     Column(Modifier.fillMaxSize()) {
         if (header) PageSearchField(users.search, users::updateSearch, "Search people", Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
-        if (users.servers.size > 1) Row(Modifier.padding(horizontal = 12.dp).fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (users.servers.size > 1) Row(Modifier.padding(horizontal = 12.dp).fillMaxWidth().fadingHorizontalScroll(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (host in users.servers) FilterChip(selected = host !in users.hidden, onClick = { users.toggle(host) }, label = { Text("$host · ${users.counts[host] ?: 0}") })
         }
         users.error?.let { ErrorLine(it, onRetry = users::reload) }

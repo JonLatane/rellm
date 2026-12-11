@@ -84,7 +84,7 @@ fun HomePage() {
             val posts = remember { model.pageModel("posts:home") { PostsModel(model, followsDefaultFeed = true) } }
             LaunchedEffect(book, "home") { posts.start() }
             LaunchedEffect(posts.search) { delay(311); posts.commitSearch() }
-            PostsList(posts, showHeader = true, leading = { PinnedPostsSection(pinned) }, onRefresh = { posts.reload(); scopeLoad(pinned, home) })
+            PostsList(posts, showHeader = true, pinBar = true, leading = { PinnedPostsSection(pinned) }, onRefresh = { posts.reload(); scopeLoad(pinned, home) })
         }
         is HomeConfig.Target.Post -> Column(Modifier.fillMaxSize()) {
             if (home.showsEventsStrip) HomeStrip(strip, search, Modifier.heightIn(max = 420.dp))
@@ -101,7 +101,7 @@ fun HomePage() {
             }
             LaunchedEffect(Unit) { posts.clearBefore() }
             PostsList(
-                posts, showHeader = false,
+                posts, showHeader = false, pinBar = true,
                 leading = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         PageSearchField(search.value, { search.value = it }, "Search posts and events", onSubmit = { posts.commitSearch(); strip.commitSearch() })
