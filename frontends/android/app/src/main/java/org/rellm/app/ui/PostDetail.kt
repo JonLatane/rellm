@@ -1,0 +1,273 @@
+package org.rellm.app.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import org.rellm.core.feed.FeedFailure
+import org.rellm.core.feed.FeedPost
+import org.rellm.core.feed.FeedReply
+import org.rellm.core.feed.FeedSource
+import org.rellm.core.feed.FeedThread
+import org.rellm.core.feed.RellmDataSource
+import org.rellm.core.feed.SourceKind
+import rellm.VisibilityModeration
+
+private sealed interface Loaded<out T> {
+    data object Loading : Loaded<Nothing>
+    data class Ready<T>(val value: T) : Loaded<T>
+    data class Failed(val message: String) : Loaded<Nothing>
+    data object Missing : Loaded<Nothing>
+}
+
+/** A Rellm post and its replies, with the reply box, and edit/delete for the author. */
+@Composable
+fun PostDetailPage(host: String, postId: String) {
+    val model = LocalModel.current
+    val nav = LocalNav.current
+    val scope = rememberCoroutineScope()
+    var state by remember(host, postId) { mutableStateOf<Loaded<RellmDataSource.PostThread>>(Loaded.Loading) }
+    var viewer by remember(host) { mutableStateOf<RellmDataSource.Viewer?>(null) }
+    var refreshing by remember { mutableStateOf(false) }
+    var replyTo by remember(postId) { mutableStateOf<RellmDataSource.PostThread?>(null) }
+    var editing by remember { mutableStateOf<RellmDataSource.PostThread?>(null) }
+    var deleting by remember { mutableStateOf<RellmDataSource.PostThread?>(null) }
+    val book by model.accounts.bookFlow.collectAsState()
+    val account = book.activeRellmAccount(host)
+    val data = remember(host, account?.id) { model.dataSource(host) }
+
+    suspend fun load() {
+        try {
+            val thread = data.thread(postId)
+            state = if (thread == null) Loaded.Missing else Loaded.Ready(thread)
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { if (state !is Loaded.Ready) state = Loaded.Failed(FeedFailure.message(e)) }
+    }
+    LaunchedEffect(host, postId, account?.id) { load() }
+    LaunchedEffect(account?.id) { viewer = if (account != null) runCatching { data.viewer() }.getOrNull() else null }
+
+    Column(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f)) {
+            when (val s = state) {
+                Loaded.Loading -> Loading()
+                Loaded.Missing -> EmptyState("Post not found", "It may have been deleted, or you may not have access to it.")
+                is Loaded.Failed -> ErrorLine(s.message, onRetry = { state = Loaded.Loading; scope.launch { load() } })
+                is Loaded.Ready -> PullToRefreshBox(isRefreshing = refreshing, onRefresh = { scope.launch { refreshing = true; load(); refreshing = false } }) {
+                    LazyColumn(Modifier.fillMaxSize()) {
+                        item("post") {
+                            SourceCard(s.value.post.source) { _ ->
+                                Column { PostBody(s.value.post, Int.MAX_VALUE, showActions = false); DetailActions(s.value, viewer, onReply = { replyTo = s.value }, onEdit = { editing = s.value }, onDelete = { deleting = s.value }) }
+                            }
+                        }
+                        item("replies-title") { if (s.value.replies.isNotEmpty()) SectionHeader("${s.value.replyTotal} ${if (s.value.replyTotal == 1) "Reply" else "Replies"}") }
+                        replyItems(s.value.replies, 0, viewer, { replyTo = it }, { editing = it }, { deleting = it })
+                        item("end") { Box(Modifier.padding(40.dp)) }
+                    }
+                }
+            }
+        }
+        val ready = (state as? Loaded.Ready)?.value
+        if (ready != null && account != null) ReplyBox(replyTo ?: ready, ready, onCancel = { replyTo = null }) { text ->
+            val target = replyTo ?: ready
+            data.createPost(RellmDataSource.PostDraft(content = text, replyToPostId = target.id, visibility = target.editable.visibility ?: VisibilityModeration.Visibility.GLOBAL_PUBLIC))
+            replyTo = null
+            load()
+        } else if (ready != null) Text("Sign in to reply.", Modifier.fillMaxWidth().padding(12.dp), color = LocalAppTheme.current.muted)
+    }
+
+    editing?.let { target ->
+        PostEditDialog(target, onDismiss = { editing = null }) { edited ->
+            data.updatePost(edited)
+            editing = null
+            load()
+        }
+    }
+    deleting?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleting = null }, title = { Text("Delete this post?") }, text = { Text("This can't be undone.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    deleting = null
+                    scope.launch {
+                        runCatching { data.deletePost(target.id) }
+                        if (target.id == postId) nav.pop() else load()
+                    }
+                }) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.replyItems(
+    replies: List<RellmDataSource.PostThread>, depth: Int, viewer: RellmDataSource.Viewer?,
+    onReply: (RellmDataSource.PostThread) -> Unit, onEdit: (RellmDataSource.PostThread) -> Unit, onDelete: (RellmDataSource.PostThread) -> Unit,
+) {
+    for (reply in replies) {
+        item("reply:${reply.id}") {
+            Box(Modifier.padding(start = (minOf(depth, 4) * 14).dp)) {
+                SourceCard(reply.post.source) { _ ->
+                    Column { PostBody(reply.post, 12, showActions = false); DetailActions(reply, viewer, { onReply(reply) }, { onEdit(reply) }, { onDelete(reply) }) }
+                }
+            }
+        }
+        replyItems(reply.replies, depth + 1, viewer, onReply, onEdit, onDelete)
+    }
+}
+
+@Composable
+private fun DetailActions(
+    thread: RellmDataSource.PostThread, viewer: RellmDataSource.Viewer?, onReply: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit,
+) {
+    var menu by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) { PostActions(thread.post, onReply = onReply) }
+        if (viewer?.canEdit(thread.editable.authorId) == true) Box {
+            IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
+            DropdownMenu(menu, { menu = false }) {
+                DropdownMenuItem(text = { Text("Edit") }, leadingIcon = { Icon(Icons.Filled.Edit, null) }, onClick = { menu = false; onEdit() })
+                DropdownMenuItem(text = { Text("Delete") }, leadingIcon = { Icon(Icons.Filled.Delete, null) }, onClick = { menu = false; onDelete() })
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReplyBox(target: RellmDataSource.PostThread, root: RellmDataSource.PostThread, onCancel: () -> Unit, onSend: suspend (String) -> Unit) {
+    var text by remember { mutableStateOf("") }
+    var sending by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    Column(Modifier.fillMaxWidth().imePadding().padding(8.dp)) {
+        HorizontalDivider()
+        if (target.id != root.id) Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Replying to ${target.post.author.name}", Modifier.weight(1f).padding(start = 8.dp), color = LocalAppTheme.current.muted)
+            TextButton(onClick = onCancel) { Text("Cancel") }
+        }
+        error?.let { Text(it, color = androidx.compose.material3.MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 8.dp)) }
+        Row(verticalAlignment = Alignment.Bottom) {
+            OutlinedTextField(text, { text = it }, Modifier.weight(1f), placeholder = { Text("Write a reply") }, maxLines = 5)
+            IconButton(
+                enabled = text.isNotBlank() && !sending,
+                onClick = {
+                    sending = true; error = null
+                    scope.launch {
+                        try { onSend(text.trim()); text = "" } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { error = writeFailure(e) }
+                        sending = false
+                    }
+                },
+            ) { Icon(Icons.Filled.Send, "Send") }
+        }
+    }
+}
+
+/** What went wrong with a write, in words for the reader. */
+fun writeFailure(e: Throwable): String = when {
+    e is org.rellm.core.RpcException && e.code == org.rellm.core.RpcException.PERMISSION_DENIED -> "You don't have permission to do that."
+    e is org.rellm.core.RpcException && e.code == org.rellm.core.RpcException.UNAUTHENTICATED -> "Sign in again to do that."
+    e is org.rellm.core.RpcException -> "The server refused: ${e.serverMessage ?: "error ${e.code}"}"
+    e is org.rellm.core.accounts.AccountException -> "Sign in again to do that."
+    else -> FeedFailure.message(e)
+}
+
+@Composable
+private fun PostEditDialog(thread: RellmDataSource.PostThread, onDismiss: () -> Unit, onSave: suspend (RellmDataSource.EditablePost) -> Unit) {
+    var title by remember { mutableStateOf(thread.editable.title) }
+    var content by remember { mutableStateOf(thread.editable.content) }
+    var link by remember { mutableStateOf(thread.editable.link) }
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    AlertDialog(
+        onDismissRequest = { if (!saving) onDismiss() }, title = { Text("Edit post") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("Title") }, singleLine = true)
+                OutlinedTextField(content, { content = it }, Modifier.fillMaxWidth(), label = { Text("Content (Markdown)") }, minLines = 4, maxLines = 10)
+                OutlinedTextField(link, { link = it }, Modifier.fillMaxWidth(), label = { Text("Link") }, singleLine = true)
+                error?.let { Text(it, color = androidx.compose.material3.MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !saving, onClick = {
+                saving = true; error = null
+                scope.launch {
+                    try { onSave(thread.editable.copy(title = title, content = content, link = link)) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { error = writeFailure(e); saving = false }
+                }
+            }) { Text(if (saving) "Saving…" else "Save") }
+        },
+        dismissButton = { TextButton(enabled = !saving, onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/** A Mastodon status or Bluesky post with what is around it, read from its network. */
+@Composable
+fun FederatedPostPage(source: FeedSource, id: String) {
+    val model = LocalModel.current
+    val scope = rememberCoroutineScope()
+    var state by remember(source, id) { mutableStateOf<Loaded<FeedThread>>(Loaded.Loading) }
+    var refreshing by remember { mutableStateOf(false) }
+    val loader = remember { org.rellm.core.feed.FederatedPostLoader(model.accounts) }
+    suspend fun load() {
+        try {
+            val thread = loader.load(source, id)
+            state = if (thread == null) Loaded.Missing else Loaded.Ready(thread)
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { if (state !is Loaded.Ready) state = Loaded.Failed(FeedFailure.message(e)) }
+    }
+    LaunchedEffect(source, id) { load() }
+    when (val s = state) {
+        Loaded.Loading -> Loading()
+        Loaded.Missing -> EmptyState("Post not found", "It may have been deleted, or its server may not be sharing it.")
+        is Loaded.Failed -> ErrorLine(s.message, onRetry = { state = Loaded.Loading; scope.launch { load() } })
+        is Loaded.Ready -> PullToRefreshBox(isRefreshing = refreshing, onRefresh = { scope.launch { refreshing = true; load(); refreshing = false } }) {
+            LazyColumn(Modifier.fillMaxSize()) {
+                items(s.value.ancestors, key = { "a:" + it.id }) { PostCard(it, compactBlocks = 6) }
+                item("post") { SourceCard(s.value.post.source) { _ -> PostBody(s.value.post, Int.MAX_VALUE, showActions = true) } }
+                if (s.value.replies.isNotEmpty()) item("title") { SectionHeader("${s.value.replyTotal} ${if (s.value.replyTotal == 1) "Reply" else "Replies"}") }
+                federatedReplies(s.value.replies, 0)
+                if (s.value.repliesTruncated) item("more") { Text("More replies on ${if (source.kind == SourceKind.BLUESKY) "Bluesky" else source.host}.", Modifier.padding(16.dp), color = LocalAppTheme.current.muted) }
+                item("end") { Box(Modifier.padding(40.dp)) }
+            }
+        }
+    }
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.federatedReplies(replies: List<FeedReply>, depth: Int) {
+    for (reply in replies) {
+        item("r:${reply.id}") { Box(Modifier.padding(start = (minOf(depth, 4) * 14).dp)) { PostCard(reply.post, compactBlocks = 12) } }
+        federatedReplies(reply.replies, depth + 1)
+    }
+}
