@@ -1212,7 +1212,7 @@ private final class GifvLoop: ObservableObject {
             var usable = false
             do {
                 let (playable, duration) = try await asset.load(.isPlayable, .duration)
-                usable = playable && duration.isNumeric && duration.seconds.isFinite && duration.seconds > 0.05
+                usable = playable && duration.isNumeric && duration.seconds.isFinite && duration.seconds > 0
             } catch {
                 usable = false
             }
@@ -1232,9 +1232,12 @@ private final class GifvLoop: ObservableObject {
         }
     }
 
+    /// Pause or resume. While the clip is still being checked this only records what the reader wants (it starts, or stays
+    /// still, when the check finishes); there is nothing queued to play or pause yet.
     func toggle() {
-        guard state == .playing else { return }
+        guard state == .playing || state == .loading else { return }
         isPaused.toggle()
+        guard state == .playing else { return }
         if isPaused { player.pause() } else { player.play() }
     }
 
