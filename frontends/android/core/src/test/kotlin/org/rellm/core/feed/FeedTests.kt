@@ -281,3 +281,27 @@ class MediaUploadTests {
         assertNull(VisibilityChoice.of(null))
     }
 }
+
+class RecurrenceTests {
+    @Test
+    fun weeklyKeepsWallClockAcrossDaylightSaving() {
+        // 9:00 in New York on Sat 2 Mar 2024 (EST); DST starts Sun 10 Mar.
+        val last = java.time.ZonedDateTime.of(2024, 3, 2, 9, 0, 0, 0, java.time.ZoneId.of("America/New_York")).toInstant()
+        val starts = Recurrence.WEEK.startsAfter(last, 2, "America/New_York")
+        assertEquals(2, starts.size)
+        assertEquals(java.time.ZonedDateTime.of(2024, 3, 9, 9, 0, 0, 0, java.time.ZoneId.of("America/New_York")).toInstant(), starts[0])
+        assertEquals(java.time.ZonedDateTime.of(2024, 3, 16, 9, 0, 0, 0, java.time.ZoneId.of("America/New_York")).toInstant(), starts[1])
+    }
+
+    @Test
+    fun monthlyClampsToTheLastDayAndEveryTwoWeeksSkips() {
+        val zone = java.time.ZoneId.of("UTC")
+        val last = java.time.ZonedDateTime.of(2024, 1, 31, 12, 0, 0, 0, zone).toInstant()
+        val months = Recurrence.MONTH.startsAfter(last, 1, "UTC")
+        assertEquals(java.time.ZonedDateTime.of(2024, 2, 29, 12, 0, 0, 0, zone).toInstant(), months.single())
+        val fortnights = Recurrence.TWO_WEEKS.startsAfter(last, 2, null)
+        assertEquals(last.plusSeconds(14 * 86400L), fortnights[0])
+        assertEquals(last.plusSeconds(28 * 86400L), fortnights[1])
+        assertTrue(Recurrence.DAY.startsAfter(last, 0, null).isEmpty())
+    }
+}

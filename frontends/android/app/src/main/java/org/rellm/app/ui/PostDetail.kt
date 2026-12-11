@@ -109,7 +109,7 @@ fun PostDetailPage(host: String, postId: String) {
     }
 
     editing?.let { target ->
-        PostEditDialog(target, onDismiss = { editing = null }) { edited ->
+        PostEditDialog(target.editable, "Edit post", onDismiss = { editing = null }) { edited ->
             data.updatePost(edited)
             editing = null
             load()
@@ -204,15 +204,15 @@ fun writeFailure(e: Throwable): String = when {
 }
 
 @Composable
-private fun PostEditDialog(thread: RellmDataSource.PostThread, onDismiss: () -> Unit, onSave: suspend (RellmDataSource.EditablePost) -> Unit) {
-    var title by remember { mutableStateOf(thread.editable.title) }
-    var content by remember { mutableStateOf(thread.editable.content) }
-    var link by remember { mutableStateOf(thread.editable.link) }
+internal fun PostEditDialog(editable: RellmDataSource.EditablePost, heading: String, onDismiss: () -> Unit, onSave: suspend (RellmDataSource.EditablePost) -> Unit) {
+    var title by remember { mutableStateOf(editable.title) }
+    var content by remember { mutableStateOf(editable.content) }
+    var link by remember { mutableStateOf(editable.link) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     AlertDialog(
-        onDismissRequest = { if (!saving) onDismiss() }, title = { Text("Edit post") },
+        onDismissRequest = { if (!saving) onDismiss() }, title = { Text(heading) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("Title") }, singleLine = true)
@@ -225,7 +225,7 @@ private fun PostEditDialog(thread: RellmDataSource.PostThread, onDismiss: () -> 
             TextButton(enabled = !saving, onClick = {
                 saving = true; error = null
                 scope.launch {
-                    try { onSave(thread.editable.copy(title = title, content = content, link = link)) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { error = writeFailure(e); saving = false }
+                    try { onSave(editable.copy(title = title, content = content, link = link)) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { error = writeFailure(e); saving = false }
                 }
             }) { Text(if (saving) "Saving…" else "Save") }
         },

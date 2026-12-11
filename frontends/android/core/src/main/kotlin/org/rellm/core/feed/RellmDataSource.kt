@@ -377,6 +377,62 @@ class RellmDataSource(
         call("DeleteEvent", Events.Event.newBuilder().setPost(Posts.Post.newBuilder().setId(id)).build()) { }
     }
 
+    suspend fun currentEvent(id: String): Events.Event {
+        val request = Events.GetEventsRequest.newBuilder().setPostId(id).build()
+        val event = call("GetEvents", request) { Events.GetEventsResponse.parseFrom(it) }.eventsList.firstOrNull() ?: throw RpcException(RpcException.NOT_FOUND, "event_not_found")
+        return event.toBuilder().apply { post = event.post.toBuilder().clearReplies().clearTags().build() }.build()
+    }
+
+    /** Whether RSVPs are on, for the whole event. Starts from the event as it is, so its post and the rest of its info are sent back unchanged. */
+    suspend fun updateEventDetails(eventId: String, allowsRsvps: Boolean, allowsAnonymousRsvps: Boolean, maxAttendees: Int?): EventDetail {
+        val current = currentEvent(eventId)
+        val info = (if (current.hasInfo()) current.info.toBuilder() else Events.EventInfo.newBuilder())
+            .setAllowsRsvps(allowsRsvps).setAllowsAnonymousRsvps(allowsAnonymousRsvps)
+        if (maxAttendees != null) info.maxAttendees = maxOf(0, maxAttendees) else info.clearMaxAttendees()
+        val event = current.toBuilder().clearOccasions().setInfo(info).build()
+        return eventDetail(call("UpdateEventDetails", event) { Events.Event.parseFrom(it) })
+    }
+
+    /** Changes one occasion's time, place and/or title, starting from the occasion as it is. */
+    suspend fun updateOccasion(
+        eventId: String, occasionId: String, startsAt: Instant, endsAt: Instant, timeZoneId: String?, location: String, title: String? = null,
+    ): EventDetail {
+        val current = currentEvent(eventId)
+        val found = current.occasionsList.firstOrNull { it.post.id == occasionId } ?: throw RpcException(RpcException.NOT_FOUND, "occasion_not_found")
+        val occasion = found.toBuilder()
+        occasion.post = found.post.toBuilder().clearReplies().clearTags().apply { title?.let { setTitle(it) } }.build()
+        occasion.eventId = eventId
+        occasion.startsAt = startsAt.toTimestamp()
+        occasion.endsAt = maxOf(endsAt, startsAt).toTimestamp()
+        timeZoneId?.let { occasion.timezone = it }
+        val address = location.trim()
+        if (address.isEmpty()) occasion.clearLocation()
+        else occasion.location = rellm.LocationOuterClass.Location.newBuilder().setUniformlyFormattedAddress(address).build()
+        val event = Events.Event.newBuilder().setPost(Posts.Post.newBuilder().setId(eventId)).addOccasions(occasion).build()
+        return eventDetail(call("UpdateOccasions", event) { Events.Event.parseFrom(it) })
+    }
+
+    /** Adds [count] more occasions after the last one, [every] apart, with its length and place. */
+    suspend fun addOccasions(detail: EventDetail, count: Int, every: Recurrence): EventDetail {
+        val last = detail.occasions.lastOrNull() ?: return detail
+        if (count <= 0) return detail
+        val length = java.time.Duration.between(last.startsAt, last.endsAt)
+        val event = Events.Event.newBuilder().setPost(Posts.Post.newBuilder().setId(detail.id))
+        every.startsAfter(last.startsAt, count, last.timeZoneId).forEach { start ->
+            val occasion = Events.Occasion.newBuilder().setEventId(detail.id).setStartsAt(start.toTimestamp()).setEndsAt(start.plus(length).toTimestamp())
+            last.timeZoneId?.let { occasion.timezone = it }
+            if (last.location.isNotEmpty()) occasion.location = rellm.LocationOuterClass.Location.newBuilder().setUniformlyFormattedAddress(last.location).build()
+            event.addOccasions(occasion)
+        }
+        return eventDetail(call("CreateNewOccasions", event.build()) { Events.Event.parseFrom(it) })
+    }
+
+    /** Deletes one occasion and nothing else (`DeleteOccasion` names just that date and its event). */
+    suspend fun deleteOccasion(occasionId: String, from: EventDetail): EventDetail {
+        val occasion = Events.Occasion.newBuilder().setEventId(from.id).setPost(Posts.Post.newBuilder().setId(occasionId)).build()
+        return eventDetail(call("DeleteOccasion", occasion) { Events.Event.parseFrom(it) })
+    }
+
     // RSVPs
 
     enum class RsvpChoice(val label: String, val proto: Events.RsvpStatus) {

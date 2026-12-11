@@ -287,7 +287,7 @@ private val DISPLAY = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, 
 
 /** A date and time, each picked in its own dialog (in the event's time zone). */
 @Composable
-private fun DateTimeField(label: String, value: LocalDateTime, zone: ZoneId, onChange: (LocalDateTime) -> Unit) {
+internal fun DateTimeField(label: String, value: LocalDateTime, zone: ZoneId, onChange: (LocalDateTime) -> Unit) {
     var step by remember { mutableStateOf(0) }
     var pickedDate by remember { mutableStateOf(value.toLocalDate()) }
     OutlinedButton({ pickedDate = value.toLocalDate(); step = 1 }, Modifier.fillMaxWidth().semantics { contentDescription = "$label ${DISPLAY.format(value)}" }) {
@@ -312,7 +312,7 @@ private fun DateTimeField(label: String, value: LocalDateTime, zone: ZoneId, onC
 }
 
 @Composable
-private fun TimeZoneField(zone: androidx.compose.runtime.MutableState<ZoneId>) {
+internal fun TimeZoneField(zone: androidx.compose.runtime.MutableState<ZoneId>) {
     var open by remember { mutableStateOf(false) }
     OutlinedButton({ open = true }, Modifier.fillMaxWidth()) { Text("Time zone", Modifier.weight(1f)); Text(zone.value.id) }
     if (open) {
