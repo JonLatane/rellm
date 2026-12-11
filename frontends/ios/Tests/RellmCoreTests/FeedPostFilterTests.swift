@@ -21,6 +21,15 @@ final class FeedPostFilterTests: XCTestCase {
         XCTAssertEqual(filter.apply(posts).map(\.id), [posts[1].id, posts[2].id, posts[3].id])
     }
 
+    func testAHeldServersPostsWaitWhileEveryOtherSourceShows() {
+        var filter = FeedPostFilter()
+        filter.heldHosts = ["a.example"]
+        let posts = [post("1", rellmA), post("1", rellmB), post("1", mastodon)]
+        XCTAssertEqual(filter.apply(posts).map(\.id), [posts[1].id, posts[2].id])
+        filter.heldHosts = []
+        XCTAssertEqual(filter.apply(posts).count, 3, "released once its branding answers (or fails)")
+    }
+
     func testSensitiveFederatedPostsWithMediaAreHiddenUnlessAsked() {
         let posts = [
             post("1", mastodon, sensitive: true, media: true), post("2", mastodon, sensitive: true), post("3", mastodon, media: true),

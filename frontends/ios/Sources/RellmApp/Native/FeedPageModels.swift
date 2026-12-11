@@ -61,7 +61,16 @@ final class PostsModel: ObservableObject {
     }
 
     /// What this feed leaves out (see `FeedPostFilter`): its servers' featured posts and sensitive federated media, as the Debug tab says.
-    private var postFilter: FeedPostFilter { session.postFilter(hosts: sources.filter { $0.kind == .rellm }.map(\.host)) }
+    private var postFilter: FeedPostFilter {
+        var filter = session.postFilter(hosts: sources.filter { $0.kind == .rellm }.map(\.host))
+        // A server whose branding is still being read for the first time holds back only its own posts (until it answers, or fails to).
+        let store = session.serverBrandings
+        filter.heldHosts = brandingAwaited.filter { store.branding(for: $0) == nil && !store.unreachable.contains($0) }
+        return filter
+    }
+
+    /// The Rellm servers this feed asked the branding of because the app had none of it (see `postFilter`).
+    private var brandingAwaited: Set<String> = []
 
     private func filterChanged() {
         guard started else { return }
@@ -196,17 +205,13 @@ final class PostsModel: ObservableObject {
         isLoading = true
         defer { if generation == gen { isLoading = false } }
         if initial {
-            // The featured posts a server keeps out of its feeds come from its branding (`FeedPostFilter`): a server the app has
-            // never read it of (no cached copy) is asked first, so those posts never flash in and out; one it has is asked again
-            // in the background.
+            // The featured posts a server keeps out of its feeds come from its branding (`FeedPostFilter`). Asking never delays the
+            // first pages: a server the app has no copy of is *held* (only its own posts wait, `heldHosts`) until it answers or
+            // fails, one it has is simply asked again in the background; the other sources' posts show as they arrive.
             let hosts = sources.filter { $0.kind == .rellm }.map(\.host)
-            if hosts.contains(where: { session.serverBrandings.branding(for: $0) == nil }) {
-                await session.serverBrandings.refresh(hosts)
-            } else {
-                let store = session.serverBrandings
-                Task { await store.refresh(hosts) }
-            }
-            guard !Task.isCancelled, generation == gen else { return }
+            let store = session.serverBrandings
+            brandingAwaited = Set(hosts.filter { store.branding(for: $0) == nil })
+            Task { await store.refresh(hosts) }
             await loadFirstPages(gen)
         }
         while !Task.isCancelled, generation == gen {
