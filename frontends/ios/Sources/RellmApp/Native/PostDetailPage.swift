@@ -199,7 +199,10 @@ private struct PostDetailContent: View {
 
     private func actions(_ thread: PostThread) -> some View {
         HStack(spacing: 10) {
-            if let link = thread.post.permalink { ShareLink(item: link) { Label("Share", systemImage: "square.and.arrow.up") } }
+            if let link = session.webLink(for: thread.post) {
+                ShareLink(item: link) { Label("Share", systemImage: "square.and.arrow.up") }
+                Link(destination: link) { Label("Open in Browser", systemImage: "safari") }
+            }
             if model.canEdit(thread.editable) {
                 Menu {
                     Button { editing = thread.editable } label: { Label("Edit", systemImage: "pencil") }

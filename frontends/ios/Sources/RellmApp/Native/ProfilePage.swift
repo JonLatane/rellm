@@ -152,8 +152,12 @@ struct ProfileLoaded: View {
                 }
             }
             if !summary.bio.isEmpty { RichBlocksView(blocks: summary.bio) }
-            if let url = summary.webURL {
-                Link(destination: url) { Label("Open in browser", systemImage: "safari") }.font(.subheadline)
+            if let url = session.webLink(forProfile: summary.author.profile, fallback: summary.webURL) {
+                HStack(spacing: 16) {
+                    ShareLink(item: url) { Label("Share", systemImage: "square.and.arrow.up") }
+                    Link(destination: url) { Label("Open in Browser", systemImage: "safari") }
+                }
+                .font(.subheadline)
             }
         }
         .padding(14)

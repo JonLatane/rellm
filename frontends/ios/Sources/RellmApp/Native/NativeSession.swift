@@ -267,6 +267,19 @@ final class NativeSession: ObservableObject {
         }
     }
 
+    /// Where "Share" and "Open in browser" send a post: a Rellm post's own page, and a Mastodon or Bluesky post's page on *this app's
+    /// Rellm site* (which links on to the network), not the network's own server.
+    func webLink(for post: FeedPost) -> URL? {
+        if let path = RellmWebLinks.postPath(source: post.source, id: post.sourceId), let url = endpoint.url(path: path) { return url }
+        return post.permalink
+    }
+
+    /// The same for a profile: a Mastodon or Bluesky one on this app's Rellm site, a Rellm user's on `fallback` (their own server's page).
+    func webLink(forProfile ref: ProfileRef?, fallback: URL?) -> URL? {
+        if let ref, let path = RellmWebLinks.profilePath(ref), let url = endpoint.url(path: path) { return url }
+        return fallback
+    }
+
     /// What a feed of these Rellm servers (and any Mastodon/Bluesky source) leaves out right now.
     func postFilter(hosts: [String]) -> FeedPostFilter {
         preferences.feedFilter(hosts: hosts, mainHost: mainHost, mainBranding: mainBranding, brandings: serverBrandings)

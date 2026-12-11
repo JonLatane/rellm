@@ -68,6 +68,7 @@ struct FederatedPostPage: View {
 
     private struct Content: View {
         @ObservedObject var model: FederatedPostModel
+        @EnvironmentObject private var session: NativeSession
 
         var body: some View {
             switch model.state {
@@ -94,7 +95,7 @@ struct FederatedPostPage: View {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     ForEach(thread.ancestors) { PostCard(post: $0) }
                     PostCard(post: thread.post, opens: false)
-                    if let link = thread.post.permalink {
+                    if let link = session.webLink(for: thread.post) {
                         HStack(spacing: 16) {
                             ShareLink(item: link) { Label("Share", systemImage: "square.and.arrow.up") }
                             Link(destination: link) { Label("Open in browser", systemImage: "safari") }
@@ -105,7 +106,7 @@ struct FederatedPostPage: View {
                     Text(thread.replyTotal == 1 ? "1 reply" : "\(thread.replyTotal) replies").font(.headline)
                     if thread.repliesTruncated {
                         Text("This conversation is long: only its first replies are shown here.").font(.footnote).foregroundStyle(.secondary)
-                        if let link = thread.post.permalink { Link("See the rest in the browser", destination: link).font(.footnote) }
+                        if let link = session.webLink(for: thread.post) { Link("See the rest in the browser", destination: link).font(.footnote) }
                     }
                     ForEach(ReplyRow.flatten(thread.replies)) { row in
                         PostCard(post: row.post).padding(.leading, CGFloat(min(row.depth - 1, 4)) * 14)

@@ -288,10 +288,13 @@ private struct EventDetailContent: View {
             if !detail.post.content.isEmpty { RichBlocksView(blocks: detail.post.content) }
             if !detail.post.media.isEmpty { MediaGrid(media: detail.post.media, sensitive: false) }
             if !detail.post.tags.isEmpty { TagsRow(tags: detail.post.tags) }
-            HStack {
-                if let link = detail.permalink { ShareLink(item: link) { Label("Share", systemImage: "square.and.arrow.up") } }
+            // (Wraps: four buttons are wider than a phone held upright.)
+            FlowLayout(spacing: 8, lineSpacing: 8) {
+                if let link = detail.permalink {
+                    ShareLink(item: link) { Label("Share", systemImage: "square.and.arrow.up") }
+                    Link(destination: link) { Label("Open in Browser", systemImage: "safari") }
+                }
                 StarButton(post: detail.post)
-                Spacer()
                 if let occasion = model.occasion { EventExportButton(host: model.host, detail: detail, occasion: occasion) }
             }
             .font(.subheadline)

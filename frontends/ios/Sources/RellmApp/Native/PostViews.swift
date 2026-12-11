@@ -9,6 +9,7 @@ struct PostCard: View {
     var opens = true
     @Environment(\.appTheme) private var theme
     @Environment(\.openRoute) private var openRoute
+    @EnvironmentObject private var session: NativeSession
     @State private var revealed = false
 
     private var route: AppRoute? {
@@ -100,9 +101,9 @@ struct PostCard: View {
                 counter("heart", post.likeCount, "likes")
             }
             Spacer()
-            if let link = post.permalink {
-                Link(destination: link) { Image(systemName: "arrow.up.right.square") }
-                    .accessibilityLabel("Open original")
+            if let link = session.webLink(for: post) {
+                Link(destination: link) { Image(systemName: "safari") }
+                    .accessibilityLabel("Open in browser")
             }
         }
         .font(.subheadline)
