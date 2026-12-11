@@ -117,6 +117,17 @@ final class VideoAttachmentTests: XCTestCase {
         XCTAssertFalse(MediaItem(attachment: media, source: FeedSource(kind: .rellm, host: "a.example")).isExternal)
     }
 
+    func testAGifvIsALoopingClipAndAVideoIsNot() throws {
+        let mastodon = FeedSource(kind: .mastodon, host: "mastodon.world")
+        let url = try XCTUnwrap(URL(string: "https://files.mastodon.world/g.mp4"))
+        let gif = MediaItem(attachment: FeedMedia(kind: .video, url: url, previewURL: nil, alt: "", isLooping: true), source: mastodon)
+        XCTAssertTrue(gif.isLoopingClip)
+        XCTAssertEqual(gif.kind, .video)
+        XCTAssertFalse(MediaItem(attachment: FeedMedia(kind: .video, url: url, previewURL: nil, alt: ""), source: mastodon).isLoopingClip)
+        XCTAssertFalse(MediaItem(attachment: FeedMedia(kind: .audio, url: url, previewURL: nil, alt: "", isLooping: true), source: mastodon).isLoopingClip,
+                       "only a video can be a looping clip")
+    }
+
     func testARellmFileKeepsTheLibrarysIdentity() throws {
         let rellm = FeedSource(kind: .rellm, host: "a.example")
         let own = FeedMedia(kind: .video, url: try XCTUnwrap(URL(string: "https://a.example/media/abc123")), previewURL: nil, alt: "")

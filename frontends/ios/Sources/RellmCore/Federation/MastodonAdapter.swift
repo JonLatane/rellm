@@ -117,7 +117,8 @@ struct MastodonAdapter: Sendable {
         let aspect = attachment["meta"]?["original"]?["aspect"]?.double
         return FeedMedia(
             kind: kind, url: url, previewURL: imageURL(attachment["preview_url"]?.text),
-            alt: attachment["description"]?.text ?? "", aspectRatio: aspect)
+            alt: attachment["description"]?.text ?? "", aspectRatio: aspect,
+            isLooping: attachment["type"]?.text == "gifv")
     }
 
     static func card(_ json: JSON?) -> FeedLinkCard? {

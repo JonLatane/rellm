@@ -59,6 +59,8 @@ struct MediaItem: Identifiable, Equatable, Hashable, Sendable {
     var visibility: Rellm_Visibility
     /// An external URL (federated media): never gets a Rellm token.
     var isExternal: Bool
+    /// A silent clip that loops by itself (a Mastodon `gifv`), played by `GifvPlayer` rather than the video player.
+    var isLoopingClip = false
 
     /// What to call it when it has no name.
     var title: String {
@@ -104,6 +106,7 @@ extension MediaItem {
             authorId: nil, authorName: nil, createdAt: nil, totalBytes: 0, originalBytes: 0, credits: [],
             thumbnailURL: media.previewURL, viewURL: kind == .image ? media.url : nil, fileURL: media.url, generated: false,
             visibility: .globalPublic, isExternal: source.kind != .rellm)
+        isLoopingClip = media.isLooping && kind == .video
     }
 }
 

@@ -328,6 +328,9 @@ private struct MediaTile: View {
             } label: { picture(item.previewURL ?? item.url) }
                 .buttonStyle(.plain)
                 .accessibilityLabel(item.alt.isEmpty ? "Image" : item.alt)
+        case .video where item.isLooping:
+            // A Mastodon gifv: a silent clip that loops by itself, like the GIF it came from.
+            GifvPlayer(item: MediaItem(attachment: item, source: source), aspectRatio: item.aspectRatio, alt: item.alt)
         case .video:
             // Plays right in the post, moves to Picture in Picture as the post scrolls away, and expands to the viewer.
             InlineVideoPlayer(item: MediaItem(attachment: item, source: source), hostKey: hostKey, aspectRatio: item.aspectRatio, alt: item.alt)

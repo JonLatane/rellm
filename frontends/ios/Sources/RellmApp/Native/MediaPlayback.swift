@@ -1179,6 +1179,132 @@ private struct InlineControls: View {
     }
 }
 
+/// The player behind a `GifvPlayer`: a muted, repeating clip with a player of its own (it shares nothing with `VideoCenter`), made
+/// only while the clip is on screen and released as soon as it is not, so a feed of GIFs never decodes them all at once.
+@MainActor
+private final class GifvLoop: ObservableObject {
+    let player = AVQueuePlayer()
+    private var looper: AVPlayerLooper?
+    @Published private(set) var isPaused = false
+
+    init() {
+        player.isMuted = true
+        // Silent and decorative: nothing about it should take over the screen, the audio session or AirPlay.
+        player.allowsExternalPlayback = false
+        player.preventsDisplaySleepDuringVideoPlayback = false
+        player.audiovisualBackgroundPlaybackPolicy = .pauses
+    }
+
+    func load(_ url: URL) {
+        guard looper == nil else { return }
+        looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: url))
+    }
+
+    func play() { isPaused = false; player.play() }
+    func pause() { player.pause() }
+
+    func toggle() {
+        isPaused.toggle()
+        if isPaused { player.pause() } else { player.play() }
+    }
+
+    func unload() {
+        player.pause()
+        looper?.disableLooping()
+        looper = nil
+        player.removeAllItems()
+    }
+}
+
+private final class GifvHostView: UIView {
+    override class var layerClass: AnyClass { AVPlayerLayer.self }
+    var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+}
+
+private struct GifvSurface: UIViewRepresentable {
+    let player: AVPlayer
+
+    func makeUIView(context: Context) -> GifvHostView {
+        let view = GifvHostView()
+        view.backgroundColor = .clear
+        view.playerLayer.videoGravity = .resizeAspect
+        view.playerLayer.player = player
+        return view
+    }
+
+    func updateUIView(_ view: GifvHostView, context: Context) {
+        if view.playerLayer.player !== player { view.playerLayer.player = player }
+    }
+}
+
+/// A Mastodon `gifv` -- an animated GIF Mastodon converted to a silent MP4 -- the way the web app's `<video autoplay loop muted>`
+/// plays it: it starts by itself once on screen, repeats, has no controls, no sound, no Picture in Picture, and doesn't touch the
+/// app's audio (what is playing keeps playing). A tap pauses and resumes it. It stops while it is scrolled off, on another tab or
+/// the app is in the background, and with Reduce Motion on it waits (poster, tap to play) as a GIF should.
+struct GifvPlayer: View {
+    let item: MediaItem
+    var aspectRatio: Double?
+    var alt = ""
+    @StateObject private var loop = GifvLoop()
+    @Environment(\.tabIsSelected) private var tabIsSelected
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var inViewport = true
+    /// Whether it has been played at all (with Reduce Motion, only after a tap).
+    @State private var started = false
+
+    private var ratio: Double { aspectRatio.map { min(max($0, 0.6), 2.2) } ?? 16 / 9 }
+    private var shouldRun: Bool { inViewport && tabIsSelected && scenePhase == .active }
+
+    var body: some View {
+        ZStack {
+            if let preview = item.thumbnailURL {
+                MediaImage(url: preview) { phase in
+                    if case .success(let image) = phase { image.resizable().scaledToFit() } else { Color.clear }
+                }
+            }
+            if started { GifvSurface(player: loop.player) }
+            if (reduceMotion && !started) || loop.isPaused {
+                Image(systemName: "play.circle.fill").font(.system(size: 44)).foregroundStyle(.white).shadow(radius: 4)
+            }
+        }
+        .aspectRatio(ratio, contentMode: .fit)
+        .frame(maxWidth: .infinity)
+        .background(Color.secondary.opacity(0.2))
+        .clipped()
+        .contentShape(Rectangle())
+        .onTapGesture {
+            guard !TabSwipeGuard.swallowsTap, let url = item.fileURL else { return }
+            if !started {
+                started = true
+                loop.load(url)
+                loop.play()
+            } else {
+                loop.toggle()
+            }
+        }
+        .modifier(ScrolledAway { inViewport = $0 })
+        .onChange(of: shouldRun, initial: true) { _, run in
+            guard let url = item.fileURL else { return }
+            if run {
+                // (Reduce Motion: it stays a still until the reader taps it.)
+                guard !reduceMotion || started else { return }
+                started = true
+                loop.load(url)
+                if !loop.isPaused { loop.play() }
+            } else if started {
+                loop.unload()
+                started = reduceMotion ? false : started
+            }
+        }
+        .onDisappear { loop.unload() }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(alt.isEmpty ? "Animated image" : "Animated image: " + alt)
+        .accessibilityHint("Double tap to pause or play")
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
 /// Reports whether the view is in the scroll view's window: mostly there on iOS 18+ (`onScrollVisibilityChange`); on iOS 17,
 /// while a lazy container has it built (`onAppear`/`onDisappear`).
 private struct ScrolledAway: ViewModifier {

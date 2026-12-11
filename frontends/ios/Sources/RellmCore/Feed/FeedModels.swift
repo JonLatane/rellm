@@ -36,6 +36,9 @@ struct FeedMedia: Equatable, Hashable, Sendable {
     var alt: String
     /// Width / height, when known (so a feed can reserve the right space before the image loads).
     var aspectRatio: Double?
+    /// A silent clip that plays by itself and repeats, as an animated GIF does (Mastodon's `gifv`: a GIF it converted to MP4):
+    /// no controls, no Picture in Picture, no sound.
+    var isLooping = false
 }
 
 /// A link card (Mastodon `card`, Bluesky `external` embed).
