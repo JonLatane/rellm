@@ -1,0 +1,169 @@
+package org.rellm.app
+
+import android.content.Context
+import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.google.protobuf.Empty
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.Json
+import org.rellm.core.RellmRpc
+import org.rellm.core.RellmServerClient
+import org.rellm.core.ServerBranding
+import org.rellm.core.ServerEndpoint
+import org.rellm.core.OkHttpTransport
+import org.rellm.core.accounts.AccountService
+import org.rellm.core.feed.FeedLoader
+import org.rellm.core.feed.RellmDataSource
+import java.io.File
+
+/**
+ * The app's one shared model: which server this build is for, that server's branding (read at launch, cached), the account book,
+ * and what other servers look like (for cards themed by the server their item is from).
+ */
+class AppModel(context: Context) {
+    val appContext: Context = context.applicationContext
+    val endpoint: ServerEndpoint = ServerEndpoint(BuildConfig.SERVER_HOST) ?: ServerEndpoint("rellm.org")!!
+    val appName: String = BuildConfig.APP_NAME
+    val prefs = Prefs(appContext)
+
+    private val transport = OkHttpTransport()
+    val rpc = RellmRpc(transport)
+    val serverClient = RellmServerClient(transport)
+    val accounts = AccountService(KeystoreSecretStore(appContext), rpc, deviceName = null)
+    val loader = FeedLoader(accounts, rpc, endpoint.host)
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val cacheDir = File(appContext.filesDir, "branding").also { it.mkdirs() }
+
+    enum class Phase { SPLASH, READY }
+
+    var phase by mutableStateOf(Phase.SPLASH)
+        private set
+
+    private val _branding = MutableStateFlow(loadCached(endpoint.host) ?: ServerBranding.FALLBACK)
+    val branding: StateFlow<ServerBranding> = _branding.asStateFlow()
+    private val hadCachedBranding = loadCached(endpoint.host) != null
+
+    /** Branding of every other server the app has met (a Rellm server's items wear its own colors). */
+    private val _others = MutableStateFlow<Map<String, ServerBranding>>(emptyMap())
+    val otherBrandings: StateFlow<Map<String, ServerBranding>> = _others.asStateFlow()
+    private val asked = HashSet<String>()
+    private val askedLock = Mutex()
+
+    private var started = false
+    private var refreshing = false
+    private var lastRefresh = 0L
+
+    fun brandingOf(host: String): ServerBranding? = if (host == endpoint.host) _branding.value else _others.value[host]
+
+    init {
+        accounts.load()
+    }
+
+    // Launch
+
+    fun start() {
+        if (started) return
+        started = true
+        scope.launch {
+            val minimum = launch { delay(MINIMUM_SPLASH_MS) }
+            val first = launch { refresh() }
+            if (!hadCachedBranding) {
+                // First launch on this device: give the server a moment, so even the first screen is branded.
+                kotlinx.coroutines.withTimeoutOrNull(FIRST_LAUNCH_PATIENCE_MS) { first.join() }
+            }
+            minimum.join()
+            phase = Phase.READY
+        }
+    }
+
+    fun refreshIfStale() {
+        if (phase != Phase.READY || System.currentTimeMillis() - lastRefresh < STALE_MS) return
+        scope.launch { refresh() }
+    }
+
+    private suspend fun refresh() {
+        if (refreshing) return
+        refreshing = true
+        try {
+            val fresh = fetchBranding(endpoint)
+            lastRefresh = System.currentTimeMillis()
+            save(endpoint.host, fresh)
+            _branding.value = fresh
+            importFederation(fresh)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Offline or the server is having a moment: keep what we have (cache or defaults) and try again when the app is foregrounded.
+            // Only the kind of failure is logged: a message can carry the failing URL.
+            Log.w(TAG, "branding refresh failed: ${e.javaClass.simpleName}")
+            importFederation(_branding.value)
+        } finally {
+            refreshing = false
+        }
+    }
+
+    private suspend fun fetchBranding(on: ServerEndpoint): ServerBranding =
+        rpc.call("GetServerConfiguration", Empty.getDefaultInstance(), on, null) { ServerBranding.decode(it) }
+
+    private fun importFederation(branding: ServerBranding) {
+        accounts.update { it.applying(branding.federation, endpoint.host) }
+    }
+
+    /** Learns what another server looks like (its colors and name), once per host. */
+    fun learn(host: String) {
+        if (host == endpoint.host) return
+        scope.launch {
+            askedLock.withLock { if (!asked.add(host)) return@launch }
+            val on = ServerEndpoint(host) ?: return@launch
+            val cached = loadCached(host)
+            if (cached != null) _others.update { it + (host to cached) }
+            try {
+                val fresh = fetchBranding(on)
+                save(host, fresh)
+                _others.update { it + (host to fresh) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                askedLock.withLock { asked.remove(host) }
+            }
+        }
+    }
+
+    private fun fileFor(host: String) = File(cacheDir, host.replace(Regex("[^A-Za-z0-9.-]"), "_") + ".json")
+
+    private fun loadCached(host: String): ServerBranding? = runCatching {
+        fileFor(host).takeIf { it.isFile }?.readText()?.let { json.decodeFromString(ServerBranding.serializer(), it) }
+    }.getOrNull()
+
+    private fun save(host: String, branding: ServerBranding) {
+        runCatching { fileFor(host).writeText(json.encodeToString(ServerBranding.serializer(), branding)) }
+    }
+
+    // Data sources
+
+    fun dataSource(host: String = endpoint.host, accountId: String? = null, anonymous: Boolean = false): RellmDataSource =
+        RellmDataSource(ServerEndpoint(host) ?: endpoint, rpc, accounts, accountId, anonymous)
+
+    val mainData: RellmDataSource get() = dataSource()
+
+    companion object {
+        private const val TAG = "Rellm"
+        private const val MINIMUM_SPLASH_MS = 900L
+        private const val FIRST_LAUNCH_PATIENCE_MS = 4000L
+        private const val STALE_MS = 15 * 60 * 1000L
+    }
+}
