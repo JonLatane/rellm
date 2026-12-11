@@ -102,14 +102,40 @@ The upload job uses no third-party action (it holds signing material): `scripts/
 A new release lands as *completed* on the track; if the app is still a draft in the Play Console, Play only accepts `draft` releases --
 finish the app's setup there first.
 
+## Parity with the iOS app
+
+What the Android UI shares with iOS (each part follows the iOS app's rules, which follow the web app's):
+
+* **Accounts panel**: horizontally scrolling server chips and a vertical, reorderable list of account chips in each server's colors
+  (switch, up/down arrows and drag, sign out), expandable rows with *View Profile*, *Edit Profile*, *Server Settings* (admins), storage,
+  subscriptions and AI models; Rellm / Mastodon / Bluesky add forms in sliding tabs; Settings and (admin) Debug tabs.
+* **Messages panel**: unread counts and dots, messages marked read after 3 s on screen (swipe / long-press for *Mark as unread*), tags
+  to approve, Subscriptions and Fulfillment threads with notes, a new-message composer, and the nav button's four corner badges.
+* **Playback**: one `VideoCenter` / `PlaybackCenter` for the whole app -- inline players that move to a mini player when scrolled away and
+  to system Picture in Picture when the app is left, a queue audio player with notification and lock-screen controls, and silent looping
+  `gifv` clips.
+* **Home** is one page: a single search, one merged Countabilibar (mixed event / post / person counts), pinned posts, the events strip
+  and the posts feed. **Events** have Row / List / Grid / Calendar (month, week, day) with the started-or-long filter.
+* **Profiles**: follow states (Follow, Follow Back, Requested, Following / Friends), follower / following / friends lists, follow-request
+  approval, contact details, federated Rellm profiles (linked Mastodon / Bluesky accounts, cross-checked, with unverified warnings),
+  Posts / Events sections, Share and Open in Browser. **Edit Profile** covers picture, username, bio, privacy, email / phone with
+  verification and sign-in use, password change, signed-in devices and account deletion.
+* **Composer** for posts, events and messages: post as any account (Rellm, Mastodon, Bluesky), visibility, attachments (photo picker, file
+  picker or your library, uploaded with progress), tags, event dates and time zone; **My Media** uploads and manages the library.
+* **Event pages**: occasion picker, RSVP form (guests, private note, approval state, attendee lists) and, for the owner, the *Manage*
+  tools: edit, time and place, RSVP settings, recurring occasions, delete occasion / event. **Post pages** have edit (with visibility), tags,
+  moderation and delete.
+* **Starred**: device stars plus a *Server* tab (Mastodon favourites, Bluesky likes) with badges for how many there are.
+* **Server settings** (admins): About, theme colors, each feature's defaults, default permission sets and the Market switch.
+
 ## Differences from the iOS app
 
-* **Market** lists the server's products and sends you to the web to buy: the server has no Google Play Billing (and the iOS app's
-  Apple purchases are an App Store mechanism); nothing is sold in-app.
-* **Messages** polls the server every 30 seconds while the app is open instead of holding the `StreamInbox` stream; Subscriptions /
-  Fulfillment threads aren't ported yet (open them on the web).
-* **Starred**: a device list, plus Mastodon favourites and Bluesky likes (Rellm stars are only counters on the server).
-* **Not ported yet**: media upload in My Media, the tag picker in Create (tags can be approved/rejected in Messages), the server-settings
-  admin editor, year view in Events.
-* **Never run on a device in the build environment**: the code is compiled, linted and unit-tested (core) but UI behavior is untested --
-  expect polish fixes after the first run.
+* **Market** lists the server's products (server picker, your subscriptions, stock) and sends you to the web to buy: the server has no
+  Google Play Billing (and the iOS app's Apple purchases are an App Store mechanism); nothing is sold in-app.
+* **Messages** polls the server every 30 seconds while the app is open instead of holding the `StreamInbox` stream.
+* **Server settings** stop short of the web app's navigation-tab editor, sign-in providers, federation keys, CDN, cluster and custom CSS
+  (edit those on the web).
+* **Not ported yet**: year view in Events; Android's system Picture in Picture can't browse the app while a video floats, so scrolling a
+  playing video away uses the in-app mini player and PiP starts when the app is left.
+* **Never run on a device in the build environment**: the code is compiled, linted (`lintDebug`), built as release bundles for several
+  brands and unit-tested (core) but UI behavior is untested -- expect polish fixes after the first run.
