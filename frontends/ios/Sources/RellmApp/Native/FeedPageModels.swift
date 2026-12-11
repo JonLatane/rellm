@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 /// A feed of posts: the pager that merges every source, the window of it that is on screen, and the Countabilibar's
@@ -29,13 +30,44 @@ final class PostsModel: ObservableObject {
     private var modeChosen = false
     /// What the server says the feed starts as (kept even while "Following" is unavailable, so it applies after signing in).
     private var serverMode: FeedMode?
+    /// What the server itself says the feed starts as, apart from the reader's own "Default Posts Feed" (`UserPreferences`).
+    private var serverBase: FeedMode
+    /// Whether the reader's "Default Posts Feed" decides where the feed starts (the Posts page and Home: yes; a person's profile: no).
+    private let followsDefaultFeed: Bool
+    private var observers: Set<AnyCancellable> = []
 
-    init(session: NativeSession, mode: FeedMode = .recent, filter: FeedAuthorFilter? = nil) {
+    init(session: NativeSession, mode: FeedMode = .recent, filter: FeedAuthorFilter? = nil, followsDefaultFeed: Bool = false) {
         self.session = session
-        self.mode = mode
-        self.serverMode = mode
+        self.serverBase = mode
+        self.followsDefaultFeed = followsDefaultFeed
+        let start = followsDefaultFeed ? session.preferences.defaultFeed(server: mode) : mode
+        self.mode = start
+        self.serverMode = start
         self.filter = filter
-        self.pager = FeedPager(sources: [], order: mode.order)
+        self.pager = FeedPager(sources: [], order: start.order)
+        let prefs = session.preferences
+        // The reader's own choices change what is on screen at once, without asking the servers again: a feed's posts are
+        // filtered as they are shown, so the posts a Debug switch brings back were already loaded.
+        Publishers.Merge(prefs.$showCustomNavPosts.dropFirst().map { _ in () }, prefs.$showSensitiveMediaPosts.dropFirst().map { _ in () })
+            .merge(with: session.serverBrandings.objectWillChange.map { _ in () })
+            .merge(with: session.$mainBranding.dropFirst().map { _ in () })
+            .sink { [weak self] in Task { @MainActor [weak self] in self?.filterChanged() } }
+            .store(in: &observers)
+        if followsDefaultFeed {
+            prefs.$postsSort.dropFirst().sink { [weak self] sort in
+                Task { @MainActor [weak self] in self?.adoptDefault(user: sort) }
+            }.store(in: &observers)
+        }
+    }
+
+    /// What this feed leaves out (see `FeedPostFilter`): its servers' featured posts and sensitive federated media, as the Debug tab says.
+    private var postFilter: FeedPostFilter { session.postFilter(hosts: sources.filter { $0.kind == .rellm }.map(\.host)) }
+
+    private func filterChanged() {
+        guard started else { return }
+        bar.register(postFilter.apply(pager.everything()), sources: sources)
+        recompute()
+        startPump(initial: false)
     }
 
     /// What the feed really asks for under the search and the cutoff (`FeedMode.effective`).
@@ -123,7 +155,14 @@ final class PostsModel: ObservableObject {
     /// How the server says its feed starts (`PostSettings.default_sort`), until the reader has picked a sort of their own.
     /// "Following" needs someone signed in to follow from, so without one the feed starts Recent.
     func applyServerDefault(_ serverMode: FeedMode) {
+        serverBase = serverMode
+        adoptDefault(user: session.preferences.postsSort)
+    }
+
+    /// The feed the page starts on -- the reader's "Default Posts Feed" over the server's choice -- until the reader picks a sort here.
+    private func adoptDefault(user: FeedMode?) {
         guard !modeChosen else { return }
+        let serverMode = followsDefaultFeed ? (user ?? serverBase) : serverBase
         self.serverMode = serverMode
         let wanted = serverMode == .following && !followingAvailable ? FeedMode.recent : serverMode
         guard wanted != mode else { return }
@@ -219,13 +258,14 @@ final class PostsModel: ObservableObject {
         case .failure(let error):
             if error is CancellationError { pager.fail(source, message: "Cancelled") } else { pager.fail(source, message: FeedFailure.message(for: error)) }
         }
-        bar.register(pager.everything(), sources: sources)
+        bar.register(postFilter.apply(pager.everything()), sources: sources)
         recompute()
     }
 
     private func recompute() {
-        shown = bar.filtered(pager.safe())
-        chips = bar.counts(for: pager.everything(), sources: sources)
+        let filter = postFilter
+        shown = bar.filtered(filter.apply(pager.safe()))
+        chips = bar.counts(for: filter.apply(pager.everything()), sources: sources)
     }
 
     // MARK: Countabilibar

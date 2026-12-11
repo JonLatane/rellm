@@ -50,6 +50,12 @@ final class NativeSession: ObservableObject {
     /// The Starred page's data -- on this device and kept on connected Mastodon/Bluesky accounts. Held here, not by the page, so
     /// the server stars are counted (the star button's second badge) before the panel is ever opened, as the web app does.
     private(set) lazy var starredModel = StarredModel(session: self)
+    /// The reader's own settings (the Accounts panel's Settings and Debug tabs): which feed Posts starts on, which networks' links
+    /// embed, and the Debug switches.
+    let preferences: UserPreferences
+    /// What the app's own server looks like and features (set by `AppModel` whenever it changes): its custom tabs' posts are left out
+    /// of its feed.
+    @Published var mainBranding = ServerBranding.fallback
     /// What the other servers look like (the Accounts panel's chips).
     let serverBrandings = ServerBrandingStore()
     /// Mastodon instances' logos (Bluesky's butterfly is drawn in the app).
@@ -69,6 +75,7 @@ final class NativeSession: ObservableObject {
             starred = saved
         }
         inbox = InboxModel()
+        preferences = UserPreferences(defaults: defaults)
         let rpc = RellmRPC()
         self.rpc = rpc
         #if targetEnvironment(macCatalyst)
@@ -95,6 +102,7 @@ final class NativeSession: ObservableObject {
             pendingFederation = nil
             await importFederation(pending)
         }
+        Task { [weak self] in await self?.refreshAdminState() }
         // Not awaited: an unreachable saved server must not hold the app on the splash screen.
         Task { [weak self] in await self?.refreshMediaAuthorization() }
         // The connected Mastodon/Bluesky accounts' stars are counted now, for the star button's second badge.
@@ -255,7 +263,28 @@ final class NativeSession: ObservableObject {
             Task { [weak self] in await self?.refreshMediaAuthorization() }
             // A connected Mastodon/Bluesky account switched on, off or signed out changes the server stars.
             Task { [weak self] in await self?.starredModel.loadServer() }
+            Task { [weak self] in await self?.refreshAdminState() }
         }
+    }
+
+    /// What a feed of these Rellm servers (and any Mastodon/Bluesky source) leaves out right now.
+    func postFilter(hosts: [String]) -> FeedPostFilter {
+        preferences.feedFilter(hosts: hosts, mainHost: mainHost, mainBranding: mainBranding, brandings: serverBrandings)
+    }
+
+    /// Whether any enabled, signed-in Rellm account is an admin of its server (what the Debug tab appears for, as `hasAdminAccount`
+    /// on the web). Looked up per account (remembered, so only a new account is asked); a lookup that fails keeps what was known.
+    func refreshAdminState() async {
+        var isAdmin = false
+        for account in book.rellm where account.enabled && !account.needsPassword {
+            if let known = viewers[account.id] {
+                isAdmin = isAdmin || known.isAdmin
+            } else if let data = dataSource(host: account.host, account: account.id), let viewer = try? await data.viewer() {
+                viewers[account.id] = viewer
+                isAdmin = isAdmin || viewer.isAdmin
+            }
+        }
+        preferences.setHasAdminAccount(isAdmin)
     }
 
     /// A purchase was completed or changed: the Market page and the Accounts panel's subscriptions load again.

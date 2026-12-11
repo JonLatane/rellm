@@ -72,6 +72,7 @@ struct PostCard: View {
             if !post.content.isEmpty { RichBlocksView(blocks: post.content) }
             if !post.media.isEmpty { MediaGrid(media: post.media, sensitive: post.sensitive) }
             if let card = post.card { LinkCardView(card: card) }
+            if depth == 0 { PostEmbedSlot(post: post) }
         }
     }
 

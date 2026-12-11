@@ -76,6 +76,8 @@ struct FeedPost: Identifiable, Equatable, Sendable {
     /// Reposts / boosts.
     var shareCount: Int = 0
     var permalink: URL?
+    /// A Rellm post's own `link` (what it links to or quotes), as written.
+    var link: String?
     var tags: [FeedTag] = []
     var boostedBy: FeedAuthor?
     /// A quoted post or event (shown embedded).

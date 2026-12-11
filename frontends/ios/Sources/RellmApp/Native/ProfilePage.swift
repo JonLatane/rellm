@@ -41,6 +41,7 @@ struct ProfilePage: View {
     var body: some View {
         let model = holder.model(session: session, ref: ref)
         ProfileBody(model: model)
+            .sourceThemed(ref.source(mainHost: session.mainHost))
             .contentMargins(.bottom, barInset, for: .scrollContent)
             .contentMargins(.bottom, barInset, for: .scrollIndicators)
             .barTitle(title)

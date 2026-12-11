@@ -47,6 +47,7 @@ struct FederatedPostPage: View {
     var body: some View {
         let model = holder.model(session: session, source: source, postId: postId)
         Content(model: model)
+            .sourceThemed(source)
             .contentMargins(.bottom, barInset, for: .scrollContent)
             .contentMargins(.bottom, barInset, for: .scrollIndicators)
             .barTitle(source.kind == .bluesky ? "Bluesky Post" : "Mastodon Post")

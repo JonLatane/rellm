@@ -194,6 +194,7 @@ struct EventDetailPage: View {
     var body: some View {
         let model = holder.model(session: session, host: host, eventId: eventId)
         EventDetailContent(model: model)
+            .sourceThemed(host: host)
             .contentMargins(.bottom, barInset, for: .scrollContent)
             .contentMargins(.bottom, barInset, for: .scrollIndicators)
             .barTitle("Event")

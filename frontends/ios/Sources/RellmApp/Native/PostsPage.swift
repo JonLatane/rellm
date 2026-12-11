@@ -107,7 +107,7 @@ struct PostsPage: View {
         private var created: PostsModel?
         func model(session: NativeSession, mode: FeedMode) -> PostsModel {
             if let created { return created }
-            let model = PostsModel(session: session, mode: mode)
+            let model = PostsModel(session: session, mode: mode, followsDefaultFeed: true)
             created = model
             return model
         }

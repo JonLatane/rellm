@@ -138,7 +138,7 @@ struct HomePage: View {
             if let created { return created }
             let hides = branding.hidesStartedOrLongEventsByDefault
             let made = Models(
-                posts: PostsModel(session: session, mode: branding.defaultFeedMode),
+                posts: PostsModel(session: session, mode: branding.defaultFeedMode, followsDefaultFeed: true),
                 strip: EventsModel(
                     session: session, embedded: true, layout: config.stripAsRow ? .row : .calendar, span: config.stripCalendarSpan,
                     hidesStartedOrLong: hides),
