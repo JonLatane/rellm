@@ -634,11 +634,13 @@ struct MessageThreadPage: View {
                 let mine = change.ids.filter { id in self.messages.contains { $0.id == id } }
                 guard !mine.isEmpty else { return }
                 // Left unread in another view while it is on screen here: it stays unread here too, as it would have there.
-                if change.unread { for id in mine where self.onScreen.contains(id) { self.hold(id) } }
+                // (Only a thread that is showing: a hidden one holds nothing.)
+                if change.unread && self.isActive { for id in mine where self.onScreen.contains(id) { self.hold(id) } }
                 withAnimation(.smooth) {
                     self.messages = self.messages.map { message in
                         var message = message
-                        if mine.contains(message.id) { message.read = !change.unread }
+                        // A read of a message this view keeps unread waits for that choice's own write (which follows it in the queue).
+                        if mine.contains(message.id), change.unread || !self.heldUnread.contains(message.id) { message.read = !change.unread }
                         return message
                     }
                 }
@@ -748,6 +750,9 @@ struct MessageThreadPage: View {
             if active {
                 for id in onScreen { startTimer(id) }
             } else {
+                // Hidden (covered by a popover, say): what this view keeps unread is not on screen, so it holds nothing for the
+                // view that is.
+                for id in heldUnread { unhold(id) }
                 for task in timers.values { task.cancel() }
                 timers.removeAll()
             }
@@ -799,15 +804,16 @@ struct MessageThreadPage: View {
                 guard !ids.isEmpty, let data = session.dataSource(host: account.host, account: account.id),
                     (try? await data.markMessages(Array(ids), unread: false)) != nil
                 else { return false }
-                // (And over a read that was already in flight when they chose.)
-                let apply = ids.filter { !heldUnread.contains($0) && !session.inbox.isKeptUnread($0, accountId: accountId) }
-                guard !apply.isEmpty else { return true }
-                session.inbox.mark(apply, unread: false, accountId: account.id, source: ObjectIdentifier(self))
+                // The server has them read, whatever was chosen meanwhile: the ledger and the other views are told so. A message the
+                // reader chose to keep unread meanwhile keeps its dot here until that choice's own write (queued behind this one)
+                // lands, or fails and reconciles to what the server has.
+                session.inbox.mark(ids, unread: false, accountId: account.id, source: ObjectIdentifier(self))
                 markError = nil
+                let shown = ids.filter { !heldUnread.contains($0) && !session.inbox.isKeptUnread($0, accountId: accountId) }
                 withAnimation(.smooth) {
                     messages = messages.map { message in
                         var message = message
-                        if apply.contains(message.id) { message.read = true }
+                        if shown.contains(message.id) { message.read = true }
                         return message
                     }
                 }
@@ -843,7 +849,17 @@ struct MessageThreadPage: View {
                 }
                 return true
             }
-            if !done { unhold(id) }
+            if !done {
+                unhold(id)
+                // It didn't go through: what the server has -- a read that landed meanwhile -- is what shows.
+                if let read = session.inbox.writtenRead(id, accountId: account.id, after: 0) {
+                    messages = messages.map { message in
+                        var message = message
+                        if message.id == id { message.read = read }
+                        return message
+                    }
+                }
+            }
         }
 
         func markLastUnread() async {
