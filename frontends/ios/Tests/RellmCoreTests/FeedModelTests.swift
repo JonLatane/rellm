@@ -252,8 +252,8 @@ final class EventCalendarTests: XCTestCase {
     func testLayoutsOfferedByPageKind() {
         XCTAssertEqual(EventLayout.allowed(embedded: false), [.list, .grid, .row, .calendar])
         XCTAssertEqual(EventLayout.allowed(embedded: true), [.row, .calendar], "a strip is a row or a calendar")
-        XCTAssertEqual(EventLayout.initial(embedded: true), .row)
-        XCTAssertEqual(EventLayout.initial(embedded: false), .list)
+        XCTAssertEqual(EventLayout.initial(embedded: true, prefersCalendar: false), .row)
+        XCTAssertEqual(EventLayout.initial(embedded: false, prefersCalendar: false), .list)
         XCTAssertEqual(EventLayout.allCases.filter(\.showsMonth), [.calendar])
     }
 
