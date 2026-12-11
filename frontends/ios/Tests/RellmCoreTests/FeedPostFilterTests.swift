@@ -44,3 +44,13 @@ final class FeedPostFilterTests: XCTestCase {
         XCTAssertEqual(ServerBranding().customNavPostIds, [])
     }
 }
+
+final class EventLayoutDefaultTests: XCTestCase {
+    /// The web app's `EventsPage.defaultMode`: the calendar while the reader prefers it (the start), else the strip's row / the tab's list.
+    func testInitialLayoutFollowsThePreferenceForCalendar() {
+        XCTAssertEqual(EventLayout.initial(embedded: false), .calendar)
+        XCTAssertEqual(EventLayout.initial(embedded: true), .calendar)
+        XCTAssertEqual(EventLayout.initial(embedded: false, prefersCalendar: false), .list)
+        XCTAssertEqual(EventLayout.initial(embedded: true, prefersCalendar: false), .row)
+    }
+}

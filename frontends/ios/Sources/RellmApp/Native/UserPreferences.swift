@@ -7,11 +7,15 @@ import SwiftUI
 final class UserPreferences: ObservableObject {
     private let defaults: UserDefaults
     private static let sortKey = "rellm.prefs.postsSort.v1"
+    private static let calendarKey = "rellm.prefs.prefersCalendar.v1"
     private static let embedsKey = "rellm.prefs.disabledEmbeds.v1"
 
     /// "Default Posts Feed": the reader's own choice of the feed Posts starts on; nil (never chosen) follows the main server's
     /// `PostSettings.default_sort`.
     @Published private(set) var postsSort: FeedMode?
+    /// Whether the Events page and Home's strip open as the calendar (the web app's `prefersCalendar`, which starts true): set
+    /// whenever the reader switches into or out of the calendar on one of them.
+    @Published private(set) var prefersCalendar: Bool
     /// Networks whose post links the reader doesn't want embedded ("Embed ... Links" switched off).
     @Published private(set) var disabledEmbeds: Set<EmbedNetwork>
 
@@ -24,6 +28,7 @@ final class UserPreferences: ObservableObject {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        prefersCalendar = defaults.object(forKey: Self.calendarKey) as? Bool ?? true
         postsSort = defaults.string(forKey: Self.sortKey).flatMap(FeedMode.init(rawValue:))
         let saved = (defaults.stringArray(forKey: Self.embedsKey) ?? []).compactMap(EmbedNetwork.init(rawValue:))
         disabledEmbeds = Set(saved)
@@ -36,6 +41,12 @@ final class UserPreferences: ObservableObject {
         guard mode != postsSort else { return }
         postsSort = mode
         if let mode { defaults.set(mode.rawValue, forKey: Self.sortKey) } else { defaults.removeObject(forKey: Self.sortKey) }
+    }
+
+    func setPrefersCalendar(_ on: Bool) {
+        guard on != prefersCalendar else { return }
+        prefersCalendar = on
+        defaults.set(on, forKey: Self.calendarKey)
     }
 
     func embedsEnabled(_ network: EmbedNetwork) -> Bool { !disabledEmbeds.contains(network) }

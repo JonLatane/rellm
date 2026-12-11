@@ -69,7 +69,7 @@ struct HomePage: View {
         // Branding can change under a Home that is already showing (the cached copy first, then the live one): the strip
         // follows what the server now starts it as, and keeps a reader's own choice when the change is unrelated.
         .onChange(of: StripDefaults(asRow: config.stripAsRow, span: config.stripCalendarSpan)) { old, new in
-            models.strip.applyServerDefaults(layout: new.asRow ? .row : .calendar, span: new.span)
+            models.strip.applyServerDefaults(layout: Holder.stripLayout(config, session), span: new.span)
         }
         .task(id: config.pinnedPostIds) { await models.pinned.load(ids: config.pinnedPostIds, session: session) }
         // What the server says its feeds start as (the cached copy first, then the live one): the events filter and the sort.
@@ -133,6 +133,13 @@ struct HomePage: View {
             let events: EventsModel
             let pinned: PinnedPostsModel
         }
+        /// What the Home strip opens as, as the web app's `Home_`: the server's own choice (row or calendar) once it has configured
+        /// Home at all, else what the reader last used -- the calendar until they leave it.
+        static func stripLayout(_ config: HomeConfig, _ session: NativeSession) -> EventLayout {
+            if config != HomeConfig() { return config.stripAsRow ? .row : .calendar }
+            return EventLayout.initial(embedded: true, prefersCalendar: session.preferences.prefersCalendar)
+        }
+
         private var created: Models?
         func models(session: NativeSession, config: HomeConfig, span: CalendarSpan?, branding: ServerBranding) -> Models {
             if let created { return created }
@@ -140,10 +147,10 @@ struct HomePage: View {
             let made = Models(
                 posts: PostsModel(session: session, mode: branding.defaultFeedMode, followsDefaultFeed: true),
                 strip: EventsModel(
-                    session: session, embedded: true, layout: config.stripAsRow ? .row : .calendar, span: config.stripCalendarSpan,
-                    hidesStartedOrLong: hides),
+                    session: session, embedded: true, syncsCalendarPreference: true, layout: Self.stripLayout(config, session),
+                    span: config.stripCalendarSpan, hidesStartedOrLong: hides),
                 // The full Events page starts as wide as the server says its calendar does, as the Events tab.
-                events: EventsModel(session: session, span: span, hidesStartedOrLong: hides),
+                events: EventsModel(session: session, syncsCalendarPreference: true, span: span, hidesStartedOrLong: hides),
                 pinned: PinnedPostsModel())
             created = made
             return made

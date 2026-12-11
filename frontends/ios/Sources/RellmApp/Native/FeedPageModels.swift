@@ -342,15 +342,19 @@ final class EventsModel: ObservableObject {
 
     /// An embedded copy (Home, a profile) is a strip: it offers the row and the calendar.
     let embedded: Bool
+    /// Whether the reader's switching into or out of the calendar is remembered (`UserPreferences.prefersCalendar`): the Events
+    /// page and Home's copies do (a profile's strip only reads it).
+    private let syncsCalendarPreference: Bool
 
     init(
-        session: NativeSession, filter: FeedAuthorFilter? = nil, embedded: Bool = false, layout: EventLayout? = nil,
+        session: NativeSession, filter: FeedAuthorFilter? = nil, embedded: Bool = false, syncsCalendarPreference: Bool = false, layout: EventLayout? = nil,
         span: CalendarSpan? = nil, hidesStartedOrLong: Bool = true, calendar: EventCalendar = EventCalendar(), now: Date = Date()
     ) {
         self.hidesStartedOrLong = hidesStartedOrLong
         self.session = session
         self.embedded = embedded
-        self.layout = layout ?? EventLayout.initial(embedded: embedded)
+        self.syncsCalendarPreference = syncsCalendarPreference
+        self.layout = layout ?? EventLayout.initial(embedded: embedded, prefersCalendar: session.preferences.prefersCalendar)
         // The Events tab shows a month; an embedded strip a week, unless the server said otherwise.
         let startSpan = span ?? (embedded ? .week : .month)
         self.span = startSpan
@@ -669,6 +673,16 @@ final class EventsModel: ObservableObject {
             selectedDay = nil
         }
         if changed && reloading { Task { await reload() } }
+    }
+
+    /// The reader picked a layout: it applies now, and -- on the pages that remember it -- going into the calendar (or out of it)
+    /// is what the Events page and Home open as next time.
+    func chooseLayout(_ new: EventLayout) {
+        guard new != layout else { return }
+        let wasCalendar = layout == .calendar
+        layout = new
+        if syncsCalendarPreference && wasCalendar != (new == .calendar) { session.preferences.setPrefersCalendar(new == .calendar) }
+        Task { await reload() }
     }
 
     /// Switches between a month and a week (the strip's calendar), keeping the day on screen.

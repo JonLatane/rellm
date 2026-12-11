@@ -124,7 +124,7 @@ struct EventLayoutPicker: View {
             "Layout",
             selection: Binding(
                 get: { model.layout },
-                set: { model.layout = $0; Task { await model.reload() } })
+                set: { model.chooseLayout($0) })
         ) {
             ForEach(EventLayout.allowed(embedded: model.embedded)) { Text($0.rawValue).tag($0) }
         }
@@ -291,7 +291,7 @@ struct EventsPage: View {
         private var created: EventsModel?
         func model(session: NativeSession, span: CalendarSpan?, hidesStarted: Bool) -> EventsModel {
             if let created { return created }
-            let model = EventsModel(session: session, span: span, hidesStartedOrLong: hidesStarted)
+            let model = EventsModel(session: session, syncsCalendarPreference: true, span: span, hidesStartedOrLong: hidesStarted)
             created = model
             return model
         }
