@@ -311,7 +311,7 @@ private fun MessageThreadPage(account: RellmAccount, thread: MessageThread, inbo
     // The stream says something in this conversation changed (a new message, one read on another device): read it again, once, after a beat
     // (a read mark the thread already shows isn't a change).
     LaunchedEffect(tm) {
-        inbox.messageChanges.filter { it.accountId == account.id && it.groupId == thread.id }
+        inbox.messageChanges.filter { it.accountId == account.id && (it.groupId == null || it.groupId == thread.id) }
             .filter { change -> tm.messages.firstOrNull { it.id == change.messageId }?.let { it.read != change.read } ?: true }
             .collectLatest { delay(400); tm.load(force = true) }
     }

@@ -216,3 +216,39 @@ class CdnClusterFederationTests {
         assertEquals(CalendarDisplayMode.CALENDAR_DISPLAY_WEEK, NavigationDraft().eventsStripMode)
     }
 }
+
+class NavigationReviewTests {
+    @Test fun everyTabTheEditorSavesCarriesAnIcon() {
+        val drafts = listOf(
+            NavigationTabDraft(0, NavigationTabDraft.Target.Page(NavigationTab.EVENTS_TAB)),
+            NavigationTabDraft(1, NavigationTabDraft.Target.Post("p"), path = "story"),
+            NavigationTabDraft(2, NavigationTabDraft.Target.Profile, path = "me"),
+            NavigationTabDraft(3, NavigationTabDraft.Target.Page(NavigationTab.EVENTS_TAB), iconMediaId = "m"),
+            NavigationTabDraft(4, NavigationTabDraft.Target.Page(NavigationTab.EVENTS_TAB), emoji = " 🎉 "),
+        )
+        val protos = drafts.map { it.toProto() }
+        assertTrue(protos.all { it.iconCase != CustomNavigationTab.IconCase.ICON_NOT_SET })
+        assertEquals("📅", protos[0].emojiIcon)
+        assertEquals("📝", protos[1].emojiIcon)
+        assertEquals("👤", protos[2].emojiIcon)
+        assertEquals("m", protos[3].iconMediaId) // a media icon it had stays
+        assertEquals("🎉", protos[4].emojiIcon)
+    }
+
+    @Test fun anEmptySavedTabSetMeansNoTabsAsOnTheWebAndNoSetMeansTheDefaults() {
+        val removedAll = edit { NavigationDraft(tabs = emptyList()).apply(it) }
+        val branding = org.rellm.core.NavigationTabs.from(removedAll.customTabs)
+        assertTrue(branding.customized)
+        assertEquals(emptyList(), branding.effectiveTabs)
+        assertEquals(org.rellm.core.NavigationTab.DEFAULTS, org.rellm.core.NavigationTabs().effectiveTabs)
+    }
+
+    @Test fun restoringTheDefaultTabsKeepsTheStyleAndHome() {
+        val draft = NavigationDraft(style = NavigationTabStyle.NAVIGATION_TAB_TEXT_ONLY, homeTarget = NavigationDraft.HomeTarget.Page(NavigationTab.EVENTS_TAB), isCustomized = true)
+        val restored = draft.withDefaultTabs()
+        assertEquals(NavigationPages.defaultSet, restored.tabs.map { (it.target as NavigationTabDraft.Target.Page).page })
+        assertEquals(draft.style, restored.style)
+        assertEquals(draft.homeTarget, restored.homeTarget)
+        assertEquals(restored.tabs.size, restored.tabs.map { it.id }.toSet().size)
+    }
+}

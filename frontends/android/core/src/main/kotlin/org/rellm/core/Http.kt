@@ -1,6 +1,11 @@
 package org.rellm.core
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.isActive
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.Call
@@ -114,10 +119,25 @@ class OkHttpTransport(private val client: OkHttpClient = defaultClient) : HttpTr
         override val status: Int get() = response.code
         override fun header(name: String): String? = response.header(name)
 
-        override suspend fun read(): ByteArray? = withContext(Dispatchers.IO) {
-            val buffer = ByteArray(8192)
-            val count = source.read(buffer)
-            if (count < 0) null else buffer.copyOf(count)
+        override suspend fun read(): ByteArray? = coroutineScope {
+            val reading = async(Dispatchers.IO) {
+                val buffer = ByteArray(8192)
+                try {
+                    val count = source.read(buffer)
+                    if (count < 0) null else buffer.copyOf(count)
+                } catch (e: IOException) {
+                    // The read ended because the caller was cancelled (and the call with it): that is a cancellation, not a failure to report.
+                    if (!coroutineContext.isActive) throw CancellationException("stream closed") else throw e
+                }
+            }
+            try {
+                reading.await()
+            } catch (e: CancellationException) {
+                // The blocking read can't be interrupted by cancelling the coroutine: cancel the call, so it ends (and the server's slot is let go) now
+                // rather than when the next bytes or the idle timeout arrive. (close() is safe to run again afterwards.)
+                call.cancel()
+                throw e
+            }
         }
 
         override fun close() {

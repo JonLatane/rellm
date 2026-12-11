@@ -56,7 +56,12 @@ class InboxModel(private val app: AppModel) {
     val connecting: Boolean get() = accounts.any { states[it.id] == StreamState.CONNECTING && snapshots[it.id] == null }
 
     /** A message changed in this conversation: an open thread reads it again. */
-    class MessageChange(val accountId: String, val groupId: String, val messageId: String, val read: Boolean?)
+    class MessageChange(val accountId: String, val groupId: String?, val messageId: String, val read: Boolean?) {
+        companion object {
+            /** Everything in the account's inbox was replaced (a snapshot): any open conversation may be out of date. */
+            fun everything(accountId: String) = MessageChange(accountId, null, "", null)
+        }
+    }
     val messageChanges = MutableSharedFlow<MessageChange>(extraBufferCapacity = 64)
 
     private val active = MutableStateFlow(true)
@@ -72,6 +77,8 @@ class InboxModel(private val app: AppModel) {
      */
     private var generation = 0
     private val localChanges = HashMap<String, Int>()
+    /** How many stream frames each account's contents have taken in: a `GetInbox` answer asked for before the stream moved on is out of date too. */
+    private val streamRevisions = HashMap<String, Int>()
     private val adminCheckedAt = HashMap<String, Long>()
     private val contents = HashMap<String, InboxContents>()
     private val cursors = HashMap<String, Timestamp>()
@@ -108,7 +115,7 @@ class InboxModel(private val app: AppModel) {
         snapshots = snapshots.filterKeys { it in keep }
         failed = failed.filter { it in keep }.toSet()
         states = states.filterKeys { it in keep }
-        contents.keys.retainAll(keep); cursors.keys.retainAll(keep); admins.keys.retainAll(keep); adminCheckedAt.keys.retainAll(keep)
+        contents.keys.retainAll(keep); cursors.keys.retainAll(keep); streamRevisions.keys.retainAll(keep); admins.keys.retainAll(keep); adminCheckedAt.keys.retainAll(keep)
     }
 
     /** One account's stream, held open while the app is in front of the reader and for a minute after. */
@@ -135,7 +142,8 @@ class InboxModel(private val app: AppModel) {
             connect = { resume, verify -> data.openInbox(resume, verify) },
             onState = { setState(account.id, it) },
             onFrame = { frame -> handle(account, data, frame) },
-            initialCursor = cursors[account.id],
+            // Resuming needs the contents it continues from: with none held (a snapshot that was never taken in) the stream starts over.
+            initialCursor = cursors[account.id]?.takeIf { contents[account.id] != null },
         )
         loop.run()
         // A server without `StreamInbox`: ask for the snapshot on a timer, as before.
@@ -154,11 +162,13 @@ class InboxModel(private val app: AppModel) {
 
     private suspend fun handle(account: RellmAccount, data: RellmDataSource, frame: rellm.InboxOuterClass.InboxFrame) {
         val id = account.id
-        if (frame.hasCursor()) cursors[id] = frame.cursor
         when {
             frame.hasSnapshot() -> {
                 val mapped = withContext(Dispatchers.Default) { data.contents(frame.snapshot) }
+                val replaced = contents[id] != null
                 contents[id] = mapped
+                // A replacement snapshot (a reset, or a resume that was too old to replay) may carry messages no event announced.
+                if (replaced) messageChanges.tryEmit(MessageChange.everything(id))
             }
             frame.hasEvent() -> {
                 // An event for an account with no snapshot yet is a stale frame: the stream always starts with one (or a replay on top of what is held).
@@ -173,8 +183,11 @@ class InboxModel(private val app: AppModel) {
                     if (group != null) messageChanges.tryEmit(MessageChange(id, group, event.entityId, now?.read))
                 }
             }
-            else -> return // A bare frame is the heartbeat.
+            else -> { if (frame.hasCursor()) cursors[id] = frame.cursor; return } // A bare frame is the heartbeat.
         }
+        // The frame is in: only now does it move the resume point (the stream loop does the same), and make a slower `GetInbox` answer obsolete.
+        if (frame.hasCursor()) cursors[id] = frame.cursor
+        streamRevisions[id] = (streamRevisions[id] ?: 0) + 1
         failed = failed - id
         publish(id)
         markLoaded()
@@ -218,6 +231,7 @@ class InboxModel(private val app: AppModel) {
         generation += 1
         val mine = generation
         val changesAtStart = HashMap(localChanges)
+        val streamAtStart = HashMap(streamRevisions)
         try {
             val results = coroutineScope {
                 targets.map { a -> async { a to (try { app.dataSource(a.host, a.id).inboxContents() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }) } }.awaitAll()
@@ -227,6 +241,8 @@ class InboxModel(private val app: AppModel) {
                 // An account removed while this was in flight stays removed; an answer older than a local change (a read mark) is dropped.
                 if (accounts.none { it.id == id }) continue
                 if ((localChanges[id] ?: 0) != (changesAtStart[id] ?: 0)) continue
+                // The stream took in something while this was on its way: what it holds is newer than this answer.
+                if ((streamRevisions[id] ?: 0) != (streamAtStart[id] ?: 0)) continue
                 if (fresh != null) {
                     contents[id] = fresh
                     failed = failed - id

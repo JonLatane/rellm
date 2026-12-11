@@ -411,9 +411,9 @@ private fun ThemeForm(config: ServerConfiguration, account: org.rellm.core.accou
     }
     Note("Pick images from your media. They must be visible to everyone to be used as a logo.")
     slot?.let { chosen ->
-        MediaAttachDialog(account, picked) {
+        MediaAttachDialog(account, picked, publicImagesOnly = true) {
             slot = null
-            picked.lastOrNull()?.let { item -> scope.launch { saveLogo(chosen, item.mediaId) } }
+            picked.lastOrNull()?.takeIf { it.kind == org.rellm.core.feed.MediaKind.IMAGE && it.visibility == rellm.VisibilityModeration.Visibility.GLOBAL_PUBLIC }?.let { item -> scope.launch { saveLogo(chosen, item.mediaId) } }
             picked.clear()
         }
     }
@@ -426,7 +426,7 @@ private fun ThemeForm(config: ServerConfiguration, account: org.rellm.core.accou
     var adding by remember { mutableStateOf(false) }
     SectionHeader("Navigation", Modifier)
     Choice("Tab style", nav.style, NavigationPages.styles, NavigationPages::styleLabel) { nav = nav.copy(style = it) }
-    if (nav.tabs.isEmpty()) Note("No custom tabs: the server uses its default tabs.")
+    if (nav.tabs.isEmpty()) Note("No tabs: only Home is shown. Add a tab, or restore the default tabs.")
     for (tab in nav.tabs) {
         Row(Modifier.fillMaxWidth().clickable { editing = tab }, verticalAlignment = Alignment.CenterVertically) {
             Text(tab.emoji.ifEmpty { "•" }, Modifier.width(32.dp), fontSize = 20.sp)
@@ -440,6 +440,7 @@ private fun ThemeForm(config: ServerConfiguration, account: org.rellm.core.accou
         }
         HorizontalDivider()
     }
+    TextButton({ nav = nav.withDefaultTabs() }) { Text("Restore Default Tabs") }
     Box {
         OutlinedButton({ adding = true }) { Icon(Icons.Filled.Add, null); Spacer(Modifier.width(6.dp)); Text("Add Tab") }
         DropdownMenu(adding, { adding = false }) {
@@ -470,6 +471,9 @@ private fun ThemeForm(config: ServerConfiguration, account: org.rellm.core.accou
     }
 }
 
+/** For a secret being typed: the keyboard's password mode, so it isn't suggested, learned or auto-corrected. */
+private val SecretKeyboard = KeyboardOptions(autoCorrectEnabled = false, capitalization = KeyboardCapitalization.None, keyboardType = KeyboardType.Password)
+
 @Composable
 private fun NavigationTabDialog(initial: NavigationTabDraft, onDismiss: () -> Unit, onDone: (NavigationTabDraft) -> Unit) {
     var tab by remember { mutableStateOf(initial) }
@@ -485,7 +489,7 @@ private fun NavigationTabDialog(initial: NavigationTabDraft, onDismiss: () -> Un
                     NavigationTabDraft.Target.Profile -> Text("The signed-in person's profile")
                 }
                 SectionHeader("Look", Modifier)
-                OutlinedTextField(tab.emoji, { tab = tab.copy(emoji = it) }, Modifier.fillMaxWidth(), label = { Text("Emoji icon") }, singleLine = true)
+                OutlinedTextField(tab.emoji, { tab = tab.copy(emoji = it) }, Modifier.fillMaxWidth(), label = { Text("Emoji icon") }, placeholder = { Text(tab.defaultIcon) }, singleLine = true)
                 OutlinedTextField(tab.title, { tab = tab.copy(title = it) }, Modifier.fillMaxWidth(), label = { Text("Title (optional)") }, singleLine = true)
                 OutlinedTextField(tab.path, { tab = tab.copy(path = it) }, Modifier.fillMaxWidth(), label = { Text("Path (e.g. events)") }, singleLine = true)
             }
@@ -539,7 +543,7 @@ private fun ProviderCard(spec: ProviderSpec, config: ServerConfiguration, saving
                 OutlinedTextField(
                     draft.text(field.key), { draft = draft.withText(field.key, it) }, Modifier.fillMaxWidth(), label = { Text(field.label) }, singleLine = true,
                     visualTransformation = if (field.secret) PasswordVisualTransformation() else VisualTransformation.None,
-                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, capitalization = KeyboardCapitalization.None, keyboardType = if (field.secret) KeyboardType.Password else KeyboardType.Text),
+                    keyboardOptions = if (field.secret) SecretKeyboard else KeyboardOptions(autoCorrectEnabled = false, capitalization = KeyboardCapitalization.None, keyboardType = KeyboardType.Text),
                 )
             }
             for (switch in spec.switches) ToggleRow(switch.label, draft.switch(switch.key)) { draft = draft.withSwitch(switch.key, it) }
@@ -590,7 +594,7 @@ private fun FederationForm(config: ServerConfiguration, saving: Boolean, error: 
                 }
                 if (which == FederationDraft.Which.MASTODON) {
                     OutlinedTextField(server.appId, { draft = draft.editing(which, server.id) { s -> s.copy(appId = it) } }, Modifier.fillMaxWidth(), label = { Text("App ID") }, singleLine = true, keyboardOptions = noCaps)
-                    OutlinedTextField(server.appSecret, { draft = draft.editing(which, server.id) { s -> s.copy(appSecret = it) } }, Modifier.fillMaxWidth(), label = { Text("App secret (blank keeps the saved one)") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                    OutlinedTextField(server.appSecret, { draft = draft.editing(which, server.id) { s -> s.copy(appSecret = it) } }, Modifier.fillMaxWidth(), label = { Text("App secret (blank keeps the saved one)") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = SecretKeyboard)
                 }
                 if (which == FederationDraft.Which.BLUESKY) OutlinedTextField(server.logoUrl, { draft = draft.editing(which, server.id) { s -> s.copy(logoUrl = it) } }, Modifier.fillMaxWidth(), label = { Text("Logo URL (optional)") }, singleLine = true, keyboardOptions = noCaps)
                 ToggleRow("Configured by default", server.configuredByDefault) { draft = draft.editing(which, server.id) { s -> s.copy(configuredByDefault = it) } }
@@ -605,10 +609,10 @@ private fun FederationForm(config: ServerConfiguration, saving: Boolean, error: 
     hosts("Bluesky servers", "PDS hosts people can sign in with.", FederationDraft.Which.BLUESKY, draft.bluesky, "bsky.social")
     SectionHeader("Facebook", Modifier)
     OutlinedTextField(draft.facebookAppId, { draft = draft.copy(facebookAppId = it) }, Modifier.fillMaxWidth(), label = { Text("App ID") }, singleLine = true, keyboardOptions = noCaps)
-    OutlinedTextField(draft.facebookAppSecret, { draft = draft.copy(facebookAppSecret = it) }, Modifier.fillMaxWidth(), label = { Text("App secret (blank keeps the saved one)") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+    OutlinedTextField(draft.facebookAppSecret, { draft = draft.copy(facebookAppSecret = it) }, Modifier.fillMaxWidth(), label = { Text("App secret (blank keeps the saved one)") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = SecretKeyboard)
     SectionHeader("X (Twitter)", Modifier)
     OutlinedTextField(draft.xClientId, { draft = draft.copy(xClientId = it) }, Modifier.fillMaxWidth(), label = { Text("Client ID") }, singleLine = true, keyboardOptions = noCaps)
-    OutlinedTextField(draft.xClientSecret, { draft = draft.copy(xClientSecret = it) }, Modifier.fillMaxWidth(), label = { Text("Client secret (blank keeps the saved one)") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+    OutlinedTextField(draft.xClientSecret, { draft = draft.copy(xClientSecret = it) }, Modifier.fillMaxWidth(), label = { Text("Client secret (blank keeps the saved one)") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = SecretKeyboard)
     ToggleRow("Allow unsecured federated sign-in from localhost", draft.allowLocalhostAuth) { draft = draft.copy(allowLocalhostAuth = it) }
     Note("For development only.")
     SaveSection(draft != saved, saving, error, notice) {
@@ -643,7 +647,7 @@ private fun ClusterForm(config: ServerConfiguration, saving: Boolean, error: Str
     FormTitle("Cluster")
     OutlinedTextField(draft.namespaceId, { draft = draft.copy(namespaceId = it) }, Modifier.fillMaxWidth(), label = { Text("Namespace ID") }, singleLine = true, keyboardOptions = noCaps)
     OutlinedTextField(draft.conductorHost, { draft = draft.copy(conductorHost = it) }, Modifier.fillMaxWidth(), label = { Text("Conductor host") }, singleLine = true, keyboardOptions = noCaps)
-    OutlinedTextField(draft.sharedSecret, { draft = draft.copy(sharedSecret = it) }, Modifier.fillMaxWidth(), label = { Text("Shared secret") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+    OutlinedTextField(draft.sharedSecret, { draft = draft.copy(sharedSecret = it) }, Modifier.fillMaxWidth(), label = { Text("Shared secret") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = SecretKeyboard)
     Note("Servers in one cluster share heavy work (browsers, ffmpeg, ImageMagick) through the conductor. Needs the cluster-settings permission.")
     SaveSection(draft != saved, saving, error, notice) { val edit = draft; if (save { edit.apply(it) }) saved = edit }
 }

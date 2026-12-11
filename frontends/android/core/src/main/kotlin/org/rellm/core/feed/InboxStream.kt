@@ -85,7 +85,7 @@ class InboxStreamLoop(
     initialCursor: Timestamp? = null,
     private val sleep: suspend (Long) -> Unit = { delay(it) },
 ) {
-    /** Where to resume from: the cursor of the last frame heard (kept by the caller across a pause). */
+    /** Where to resume from: the cursor of the last frame *taken in* (kept by the caller across a pause). */
     var cursor: Timestamp? = initialCursor
         private set
 
@@ -105,8 +105,10 @@ class InboxStreamLoop(
                     while (true) {
                         val frame = connection.next() ?: break
                         if (!gotFrame) { gotFrame = true; onState(StreamState.LIVE) }
-                        if (frame.hasCursor()) cursor = frame.cursor
                         onFrame(frame)
+                        // Only a frame that was taken in moves the resume point: one that failed (or was cut off by a cancel) while being applied is
+                        // asked for again, never skipped.
+                        if (frame.hasCursor()) cursor = frame.cursor
                     }
                 }
             } catch (e: CancellationException) {

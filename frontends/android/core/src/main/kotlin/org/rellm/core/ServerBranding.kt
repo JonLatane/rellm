@@ -144,17 +144,20 @@ enum class CalendarSpan(val raw: Int) {
 /** The server's navigation (`CustomNavigationTabSet`). */
 @Serializable
 data class NavigationTabs(
-    /** Empty means "the server didn't customize": the default Events/Posts/People/About set. */
+    /** The tabs after Home. With [customized] false ("the server didn't customize") the default Events/Posts/People/About set is shown instead. */
     val tabs: List<NavigationTab> = emptyList(),
+    /** The server has its own tab set. One with no tabs in it is an admin who removed them all (as on the web): only Home is shown. */
+    val customized: Boolean = false,
     /** What the Home tab shows, when the server customized it. */
     val home: HomeConfig? = null,
 ) {
     /** The tabs to show, after the always-present Home tab. */
-    val effectiveTabs: List<NavigationTab> get() = tabs.ifEmpty { NavigationTab.DEFAULTS }
+    val effectiveTabs: List<NavigationTab> get() = if (customized) tabs else NavigationTab.DEFAULTS
 
     companion object {
         fun from(set: Sc.CustomNavigationTabSet): NavigationTabs = NavigationTabs(
             tabs = set.tabsList.mapNotNull { NavigationTab.from(it) },
+            customized = true,
             home = if (set.hasHome()) HomeConfig.from(set.home) else null,
         )
     }

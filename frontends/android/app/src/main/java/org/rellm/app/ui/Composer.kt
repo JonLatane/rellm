@@ -402,7 +402,7 @@ fun UserPickerDialog(account: RellmAccount, excluding: Set<String>, selected: Mu
 
 /** Picks (and uploads) media from one account's library to attach. */
 @Composable
-fun MediaAttachDialog(account: RellmAccount, selected: MutableList<MediaItem>, onDone: () -> Unit) {
+fun MediaAttachDialog(account: RellmAccount, selected: MutableList<MediaItem>, publicImagesOnly: Boolean = false, onDone: () -> Unit) {
     val model = LocalModel.current
     val scope = rememberCoroutineScope()
     val media = remember(account.id) { MediaModel(model, account.host, null, account.id) }
@@ -439,9 +439,12 @@ fun MediaAttachDialog(account: RellmAccount, selected: MutableList<MediaItem>, o
                 UploadStatus(uploader)
                 if (missing) ErrorLine("Uploaded, but it isn't showing in your library yet. Pick it from the list when it appears.")
                 media.error?.let { ErrorLine(it, onRetry = media::reload) }
-                if (media.items.isEmpty() && !media.loading) Text("Nothing in your media yet.", color = LocalAppTheme.current.muted)
+                // A logo is shown to everyone (favicons and link previews are served without a visibility check): only images visible to everyone qualify.
+                val shown = if (publicImagesOnly) media.items.filter { it.kind == org.rellm.core.feed.MediaKind.IMAGE && it.visibility == rellm.VisibilityModeration.Visibility.GLOBAL_PUBLIC } else media.items
+                if (publicImagesOnly) Text("Only images visible to everyone are listed.", color = LocalAppTheme.current.muted, fontSize = 12.sp)
+                if (shown.isEmpty() && !media.loading) Text(if (publicImagesOnly) "No public images in your media yet." else "Nothing in your media yet.", color = LocalAppTheme.current.muted)
                 LazyVerticalGrid(GridCells.Adaptive(88.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    gridItems(media.items, key = { it.id }) { item ->
+                    gridItems(shown, key = { it.id }) { item ->
                         val isSelected = selected.any { it.id == item.id }
                         Box(
                             Modifier.size(88.dp).clip(RoundedCornerShape(10.dp)).clickable { if (isSelected) selected.removeAll { it.id == item.id } else selected.add(item) }
@@ -453,7 +456,7 @@ fun MediaAttachDialog(account: RellmAccount, selected: MutableList<MediaItem>, o
                                 tint = if (isSelected) LocalAppTheme.current.tint else androidx.compose.ui.graphics.Color.White, modifier = Modifier.align(Alignment.TopEnd).padding(4.dp),
                             )
                         }
-                        LaunchedEffect(item.id) { if (item.id == media.items.lastOrNull()?.id) media.loadMore() }
+                        LaunchedEffect(item.id) { if (item.id == shown.lastOrNull()?.id) media.loadMore() }
                     }
                 }
             }

@@ -2,6 +2,9 @@ package org.rellm.core.feed
 
 import com.google.protobuf.Timestamp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.DelicateCoroutinesApi
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.rellm.core.ClientException
 import org.rellm.core.GrpcWeb
@@ -44,6 +47,22 @@ class GrpcWebStreamingTests {
         val c = frame(0, "x".toByteArray())
         val joined = GrpcWeb.FrameReader().feed(a + c.copyOf(3))
         assertEquals(1, joined.size)
+    }
+
+    @Test fun aBigFrameInSmallPiecesIsReassembledWithoutRecopyingItEveryTime() {
+        val payload = ByteArray(3 * 1024 * 1024) { (it % 251).toByte() }
+        val bytes = frame(0, payload) + trailers("grpc-status: 0\r\n")
+        val reader = GrpcWeb.FrameReader()
+        val seen = mutableListOf<GrpcWeb.Frame>()
+        val began = System.nanoTime()
+        var at = 0
+        while (at < bytes.size) { val n = minOf(48, bytes.size - at); seen += reader.feed(bytes.copyOfRange(at, at + n)); at += n }
+        val seconds = (System.nanoTime() - began) / 1e9
+        assertEquals(2, seen.size)
+        assertTrue(payload.contentEquals(seen[0].payload))
+        assertEquals(0, reader.pending)
+        // Copying everything received so far on each of 65,000 reads would be tens of gigabytes of copying.
+        assertTrue(seconds < 10, "took $seconds s")
     }
 
     @Test fun anAbsurdLengthIsABrokenStream() {
@@ -222,6 +241,22 @@ class InboxStreamLoopTests {
         assertEquals(listOf(false, true, false), h.verifies.take(3))
     }
 
+    @Test fun aFrameThatFailsWhileBeingTakenInIsAskedForAgain() = runTest {
+        val resumes = mutableListOf<Long?>()
+        var applied = 0
+        val steps = ArrayDeque<() -> InboxConnection>(listOf({ Scripted(listOf(inboxFrame(5))) }, { Scripted(listOf(inboxFrame(5), inboxFrame(8))) }))
+        val loop = InboxStreamLoop(
+            connect = { resume, _ -> resumes += resume?.seconds; (steps.removeFirstOrNull() ?: throw CancellationException("done"))() },
+            onState = { },
+            // The first snapshot can't be applied (its mapping failed): the cursor mustn't move past it.
+            onFrame = { if (applied++ == 0) throw IllegalStateException("could not apply") },
+            sleep = { },
+        )
+        try { loop.run() } catch (_: CancellationException) { }
+        assertEquals(listOf(null, null, 8L), resumes)
+        assertEquals(8L, loop.cursor?.seconds)
+    }
+
     @Test fun aServerWithoutStreamInboxIsLeftAlone() = runTest {
         val unimplemented = Harness(mutableListOf({ throw RpcException(RpcException.UNIMPLEMENTED, null) }))
         unimplemented.loop.run()
@@ -242,5 +277,35 @@ class InboxStreamLoopTests {
         val second = Scripted(emptyList(), NetworkException("down"))
         Harness(mutableListOf({ first }, { second })).runToEnd()
         assertTrue(first.closed && second.closed)
+    }
+}
+
+@OptIn(DelicateCoroutinesApi::class)
+class OkHttpStreamCancellationTests {
+    @Test fun cancellingAReadWhileTheServerIsSilentEndsTheConnectionAtOnce() = kotlinx.coroutines.runBlocking {
+        val server = java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())
+        val closedByClient = java.util.concurrent.CountDownLatch(1)
+        val thread = Thread {
+            try {
+                server.accept().use { socket ->
+                    val input = socket.getInputStream()
+                    // Read the request head, answer with headers only, then say nothing.
+                    val head = StringBuilder()
+                    while (!head.endsWith("\r\n\r\n")) head.append(input.read().toChar())
+                    socket.getOutputStream().apply { write("HTTP/1.1 200 OK\r\nContent-Type: application/grpc-web+proto\r\nTransfer-Encoding: chunked\r\n\r\n".toByteArray()); flush() }
+                    // The client hanging up shows as the end of the stream.
+                    if (input.read() < 0) closedByClient.countDown()
+                }
+            } catch (_: Exception) { closedByClient.countDown() }
+        }.apply { isDaemon = true; start() }
+        try {
+            val stream = org.rellm.core.OkHttpTransport().open(HttpRequest("http://127.0.0.1:${server.localPort}/stream", "POST", body = ByteArray(0)), 60_000)
+            val reading = kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.Default) { stream.read() }
+            kotlinx.coroutines.delay(300)
+            kotlinx.coroutines.withTimeout(5_000) { reading.cancelAndJoin() }
+            // The connection itself goes (not only the coroutine), well before the idle timeout.
+            assertTrue(closedByClient.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            stream.close()
+        } finally { server.close(); thread.join(1000) }
     }
 }

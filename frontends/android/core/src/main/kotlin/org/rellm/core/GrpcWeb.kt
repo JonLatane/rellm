@@ -66,29 +66,59 @@ object GrpcWeb {
         val isCompressed: Boolean get() = flag and 0x01 != 0
     }
 
-    /** Cuts a response that arrives in arbitrary pieces (a server stream) into frames; what is left over waits for the next piece. */
+    /**
+     * Cuts a response that arrives in arbitrary pieces (a server stream) into frames; what is left over waits for the next piece. The unfinished
+     * frame is kept in one buffer that grows by doubling (and is sized for the whole frame once its header is in), so a big frame delivered in
+     * small reads costs a copy of each byte, not of everything received so far for every read.
+     */
     class FrameReader {
-        private var buffer = ByteArray(0)
+        private var buffer = ByteArray(INITIAL)
+        private var start = 0
+        private var end = 0
 
         fun feed(bytes: ByteArray): List<Frame> {
-            buffer = if (buffer.isEmpty()) bytes else buffer + bytes
+            ensureRoom(bytes.size)
+            System.arraycopy(bytes, 0, buffer, end, bytes.size)
+            end += bytes.size
             val frames = mutableListOf<Frame>()
-            var position = 0
-            while (buffer.size - position >= 5) {
-                val flag = buffer[position].toInt() and 0xFF
-                val length = ((buffer[position + 1].toInt() and 0xFF) shl 24) or ((buffer[position + 2].toInt() and 0xFF) shl 16) or
-                    ((buffer[position + 3].toInt() and 0xFF) shl 8) or (buffer[position + 4].toInt() and 0xFF)
+            while (end - start >= 5) {
+                val flag = buffer[start].toInt() and 0xFF
+                val length = ((buffer[start + 1].toInt() and 0xFF) shl 24) or ((buffer[start + 2].toInt() and 0xFF) shl 16) or
+                    ((buffer[start + 3].toInt() and 0xFF) shl 8) or (buffer[start + 4].toInt() and 0xFF)
                 if (length < 0 || length > MAX_FRAME) throw WireException("frame too large")
-                if (length > buffer.size - position - 5) break
-                frames += Frame(flag, buffer.copyOfRange(position + 5, position + 5 + length))
-                position += 5 + length
+                if (length > end - start - 5) {
+                    // The rest of this frame is still to come: make room for all of it now.
+                    ensureRoom(5 + length - (end - start))
+                    break
+                }
+                frames += Frame(flag, buffer.copyOfRange(start + 5, start + 5 + length))
+                start += 5 + length
             }
-            buffer = if (position == 0) buffer else buffer.copyOfRange(position, buffer.size)
+            if (start == end) { start = 0; end = 0 }
             return frames
         }
 
+        /** Room for [extra] more bytes after `end`: by moving what is pending to the front, else by doubling. */
+        private fun ensureRoom(extra: Int) {
+            if (end + extra <= buffer.size) return
+            val pendingBytes = end - start
+            val needed = pendingBytes + extra
+            if (needed <= buffer.size && start > 0) {
+                System.arraycopy(buffer, start, buffer, 0, pendingBytes)
+            } else {
+                var capacity = buffer.size
+                while (capacity < needed) capacity = if (capacity > Int.MAX_VALUE / 2) Int.MAX_VALUE - 8 else capacity * 2
+                val grown = ByteArray(capacity)
+                System.arraycopy(buffer, start, grown, 0, pendingBytes)
+                buffer = grown
+            }
+            start = 0; end = pendingBytes
+        }
+
         /** Bytes received that don't make a whole frame yet. */
-        val pending: Int get() = buffer.size
+        val pending: Int get() = end - start
+
+        private companion object { const val INITIAL = 8192 }
     }
 
     /** More than any inbox frame; a length beyond it is a broken stream, not a big message. */

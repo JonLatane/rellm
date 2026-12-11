@@ -371,6 +371,13 @@ data class NavigationTabDraft(
         Target.Profile -> "Profile"
     }
 
+    /** The icon a tab gets when the admin gave none. */
+    val defaultIcon: String get() = when (target) {
+        is Target.Page -> NavigationPages.defaultEmoji(target.page).ifEmpty { "•" }
+        is Target.Post -> "📝"
+        Target.Profile -> "👤"
+    }
+
     /** A post or profile tab needs a path of its own (a page's falls back to its default); a post tab needs the post. */
     val isComplete: Boolean get() = when (target) {
         is Target.Page -> true
@@ -386,7 +393,8 @@ data class NavigationTabDraft(
             Target.Profile -> tab.isProfile = true
         }
         val emoji = emoji.trim()
-        if (emoji.isNotEmpty()) tab.emojiIcon = emoji else if (iconMediaId != null) tab.iconMediaId = iconMediaId
+        // Every tab carries an icon (the web app skips one without): the chosen emoji, else a media icon it already had, else a default for what it opens.
+        if (emoji.isNotEmpty()) tab.emojiIcon = emoji else if (iconMediaId != null) tab.iconMediaId = iconMediaId else tab.emojiIcon = defaultIcon
         val title = title.trim()
         if (title.isNotEmpty()) tab.title = title
         val path = path.trim()
@@ -434,6 +442,14 @@ data class NavigationDraft(
     fun adding(tab: NavigationTabDraft): NavigationDraft = copy(tabs = tabs + tab.copy(id = nextId), nextId = nextId + 1)
     fun replacing(tab: NavigationTabDraft): NavigationDraft = copy(tabs = tabs.map { if (it.id == tab.id) tab else it })
     fun removing(id: Int): NavigationDraft = copy(tabs = tabs.filterNot { it.id == id })
+
+    /** The tabs the server shows when it has not customized them, in place of the current ones (the style and the home page stay as they are). */
+    fun withDefaultTabs(): NavigationDraft {
+        val defaults = NavigationPages.defaultSet.mapIndexed { index, page ->
+            NavigationTabDraft(nextId + index, NavigationTabDraft.Target.Page(page), NavigationPages.defaultEmoji(page), path = NavigationPages.defaultPath(page))
+        }
+        return copy(tabs = defaults, nextId = nextId + defaults.size)
+    }
 
     /** Moves a row one place ([by] = -1 up, +1 down); a no-op past either end. */
     fun moving(id: Int, by: Int): NavigationDraft {
