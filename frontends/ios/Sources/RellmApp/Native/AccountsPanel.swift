@@ -303,6 +303,18 @@ private struct AccountsPanelContent: View {
         .animatedReorder(rows.map(\.key))
     }
 
+    /// "View Profile" in an account's options: closes the panel and opens the account's own profile page.
+    private func viewProfileButton(_ ref: ProfileRef) -> some View {
+        Button {
+            close()
+            session.pendingRoute = .profile(ref)
+        } label: {
+            Label("View Profile", systemImage: "person.crop.circle")
+        }
+        .buttonStyle(.bordered)
+        .font(.footnote)
+    }
+
     @ViewBuilder
     private func accountChip(_ row: AccountRowKind, index: Int, count: Int) -> some View {
         let book = session.book
@@ -322,14 +334,20 @@ private struct AccountsPanelContent: View {
                     move: { delta in Task { await model.moveAccount(id, by: delta) } },
                     drop: { dragged in Task { await model.moveAccount(dragged, onto: id) } },
                     removeTitle: "Sign out", remove: { Task { await model.signOut(account) } },
-                    expandable: account.enabled && !account.needsPassword,
+                    expandable: true,
                     expanded: expandedAccount == id,
                     toggleExpanded: { withAnimation(Motion.smooth) { expandedAccount = expandedAccount == id ? nil : id } }
                 ) {
-                    RellmAccountDetails(
-                        account: account, details: details,
-                        openMyMedia: session.mediaAccounts.contains(where: { $0.id == account.id }) ? { myMediaFor = account } : nil,
-                        openMarket: navigator.canOpen(.market) ? { close(); navigator.open(.market) } : nil)
+                    VStack(alignment: .leading, spacing: 10) {
+                        viewProfileButton(.rellm(username: account.username, host: account.host))
+                        // (Storage, subscriptions and AI models are the account's own: not for one that is off or signed out.)
+                        if account.enabled && !account.needsPassword {
+                            RellmAccountDetails(
+                                account: account, details: details,
+                                openMyMedia: session.mediaAccounts.contains(where: { $0.id == account.id }) ? { myMediaFor = account } : nil,
+                                openMarket: navigator.canOpen(.market) ? { close(); navigator.open(.market) } : nil)
+                        }
+                    }
                 }
             }
         case .mastodon(let id):
@@ -346,8 +364,12 @@ private struct AccountsPanelContent: View {
                     move: { delta in Task { await model.moveAccount(id, by: delta) } },
                     drop: { dragged in Task { await model.moveAccount(dragged, onto: id) } },
                     removeTitle: "Disconnect", remove: { Task { await model.disconnect(account) } },
-                    expandable: false, expanded: false, toggleExpanded: {}
-                ) { EmptyView() }
+                    expandable: true,
+                    expanded: expandedAccount == id,
+                    toggleExpanded: { withAnimation(Motion.smooth) { expandedAccount = expandedAccount == id ? nil : id } }
+                ) {
+                    viewProfileButton(.mastodon(username: account.username, instance: account.instanceHost))
+                }
             }
         case .bluesky(let id):
             if let account = book.bluesky.first(where: { $0.id == id }) {
@@ -361,8 +383,12 @@ private struct AccountsPanelContent: View {
                     move: { delta in Task { await model.moveAccount(id, by: delta) } },
                     drop: { dragged in Task { await model.moveAccount(dragged, onto: id) } },
                     removeTitle: "Disconnect", remove: { Task { await model.removeLocal(id: id) } },
-                    expandable: false, expanded: false, toggleExpanded: {}
-                ) { EmptyView() }
+                    expandable: true,
+                    expanded: expandedAccount == id,
+                    toggleExpanded: { withAnimation(Motion.smooth) { expandedAccount = expandedAccount == id ? nil : id } }
+                ) {
+                    viewProfileButton(.bluesky(handle: account.handle))
+                }
             }
         }
     }
