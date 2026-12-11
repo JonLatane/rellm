@@ -321,6 +321,11 @@ class RellmDataSource(
         return adapter.post(call("UpdatePost", post.build()) { Posts.Post.parseFrom(it) })
     }
 
+    /** Changes the moderation status only (an admin or a moderator). */
+    suspend fun moderate(postId: String, to: VisibilityModeration.Moderation) {
+        call("UpdatePost", currentPost(postId).toBuilder().setModeration(to).build()) { }
+    }
+
     suspend fun deletePost(id: String) {
         call("DeletePost", Posts.Post.newBuilder().setId(id).build()) { }
     }

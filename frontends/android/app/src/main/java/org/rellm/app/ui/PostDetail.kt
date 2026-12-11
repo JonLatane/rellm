@@ -66,6 +66,8 @@ fun PostDetailPage(host: String, postId: String) {
     var replyTo by remember(postId) { mutableStateOf<RellmDataSource.PostThread?>(null) }
     var editing by remember { mutableStateOf<RellmDataSource.PostThread?>(null) }
     var deleting by remember { mutableStateOf<RellmDataSource.PostThread?>(null) }
+    var tagging by remember { mutableStateOf<RellmDataSource.PostThread?>(null) }
+    var actionError by remember { mutableStateOf<String?>(null) }
     val book by model.accounts.bookFlow.collectAsState()
     val account = book.activeRellmAccount(host)
     val data = remember(host, account?.id) { model.dataSource(host) }
@@ -89,7 +91,7 @@ fun PostDetailPage(host: String, postId: String) {
                     LazyColumn(Modifier.fillMaxSize()) {
                         item("post") {
                             SourceCard(s.value.post.source) { _ ->
-                                Column { PostBody(s.value.post, Int.MAX_VALUE, showActions = false); DetailActions(s.value, viewer, onReply = { replyTo = s.value }, onEdit = { editing = s.value }, onDelete = { deleting = s.value }) }
+                                Column { PostBody(s.value.post, Int.MAX_VALUE, showActions = false); DetailActions(s.value, viewer, onTags = { tagging = s.value }, onModerate = { status -> scope.launch { try { data.moderate(s.value.id, status); load() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { actionError = writeFailure(e) } } }, onReply = { replyTo = s.value }, onEdit = { editing = s.value }, onDelete = { deleting = s.value }) }
                             }
                         }
                         item("replies-title") { if (s.value.replies.isNotEmpty()) SectionHeader("${s.value.replyTotal} ${if (s.value.replyTotal == 1) "Reply" else "Replies"}") }
@@ -114,6 +116,18 @@ fun PostDetailPage(host: String, postId: String) {
             editing = null
             load()
         }
+    }
+    actionError?.let { message ->
+        AlertDialog(onDismissRequest = { actionError = null }, title = { Text("Couldn't do that") }, text = { Text(message) }, confirmButton = { TextButton(onClick = { actionError = null }) { Text("OK") } })
+    }
+    tagging?.let { target ->
+        if (account != null) {
+            val tagged = remember(target.id) { androidx.compose.runtime.mutableStateListOf<org.rellm.core.feed.FeedAuthor>().also { list -> list.addAll(target.post.tags.filter { it.status != org.rellm.core.feed.FeedTag.Status.REJECTED }.map { it.user }) } }
+            UserPickerDialog(account, setOf(target.editable.authorId), tagged, "Edit Tags") {
+                tagging = null
+                scope.launch { try { data.setTags(target.id, tagged.map { it.id }); load() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { actionError = writeFailure(e) } }
+            }
+        } else tagging = null
     }
     deleting?.let { target ->
         AlertDialog(
@@ -151,14 +165,21 @@ private fun androidx.compose.foundation.lazy.LazyListScope.replyItems(
 @Composable
 private fun DetailActions(
     thread: RellmDataSource.PostThread, viewer: RellmDataSource.Viewer?, onReply: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit,
+    onTags: (() -> Unit)? = null, onModerate: ((VisibilityModeration.Moderation) -> Unit)? = null,
 ) {
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) { PostActions(thread.post, onReply = onReply) }
-        if (viewer?.canEdit(thread.editable.authorId) == true) Box {
+        if (viewer != null && viewer.canEdit(thread.editable.authorId)) Box {
             IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
             DropdownMenu(menu, { menu = false }) {
                 DropdownMenuItem(text = { Text("Edit") }, leadingIcon = { Icon(Icons.Filled.Edit, null) }, onClick = { menu = false; onEdit() })
+                if (onTags != null) DropdownMenuItem(text = { Text("Edit Tags") }, onClick = { menu = false; onTags() })
+                if (onModerate != null && viewer.can(rellm.Permissions.Permission.MODERATE_POSTS)) {
+                    for ((label, status) in listOf("Unmoderated" to VisibilityModeration.Moderation.UNMODERATED, "Pending" to VisibilityModeration.Moderation.PENDING, "Approved" to VisibilityModeration.Moderation.APPROVED, "Rejected" to VisibilityModeration.Moderation.REJECTED)) {
+                        DropdownMenuItem(text = { Text("Moderation: $label") }, onClick = { menu = false; onModerate(status) })
+                    }
+                }
                 DropdownMenuItem(text = { Text("Delete") }, leadingIcon = { Icon(Icons.Filled.Delete, null) }, onClick = { menu = false; onDelete() })
             }
         }
@@ -208,6 +229,7 @@ internal fun PostEditDialog(editable: RellmDataSource.EditablePost, heading: Str
     var title by remember { mutableStateOf(editable.title) }
     var content by remember { mutableStateOf(editable.content) }
     var link by remember { mutableStateOf(editable.link) }
+    var visibility by remember { mutableStateOf(org.rellm.core.feed.VisibilityChoice.of(editable.visibility) ?: org.rellm.core.feed.VisibilityChoice.SERVER_PUBLIC) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -218,6 +240,7 @@ internal fun PostEditDialog(editable: RellmDataSource.EditablePost, heading: Str
                 OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("Title") }, singleLine = true)
                 OutlinedTextField(content, { content = it }, Modifier.fillMaxWidth(), label = { Text("Content (Markdown)") }, minLines = 4, maxLines = 10)
                 OutlinedTextField(link, { link = it }, Modifier.fillMaxWidth(), label = { Text("Link") }, singleLine = true)
+                VisibilityField(visibility) { visibility = it }
                 error?.let { Text(it, color = androidx.compose.material3.MaterialTheme.colorScheme.error) }
             }
         },
@@ -225,7 +248,7 @@ internal fun PostEditDialog(editable: RellmDataSource.EditablePost, heading: Str
             TextButton(enabled = !saving, onClick = {
                 saving = true; error = null
                 scope.launch {
-                    try { onSave(editable.copy(title = title, content = content, link = link)) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { error = writeFailure(e); saving = false }
+                    try { onSave(editable.copy(title = title, content = content, link = link, visibility = visibility.proto)) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { error = writeFailure(e); saving = false }
                 }
             }) { Text(if (saving) "Saving…" else "Save") }
         },
