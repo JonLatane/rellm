@@ -72,9 +72,26 @@ class MainActivity : ComponentActivity() {
         handle(intent)
     }
 
-    /** The finish of a Mastodon sign-in arrives as `<application ID>:/oauth/mastodon?code=...`. */
+    /**
+     * What the system hands the app: the finish of a Mastodon sign-in (`<application ID>:/oauth/mastodon?code=...`), a link to a post or event on
+     * this app's server, or something shared to it (text, a link, pictures, videos), which starts a post.
+     */
     private fun handle(intent: Intent?) {
-        val data = intent?.data ?: return
-        if (data.scheme == packageName && data.path == "/oauth/mastodon") model.mastodonCallback(data)
+        intent ?: return
+        val data = intent.data
+        when (intent.action) {
+            Intent.ACTION_VIEW -> {
+                if (data == null) return
+                if (data.scheme == packageName && data.path == "/oauth/mastodon") model.mastodonCallback(data)
+                else if (data.scheme == "https") model.openIncomingLink(data.toString())
+            }
+            Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> {
+                val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.isNotBlank() }
+                @Suppress("DEPRECATION")
+                val files = if (intent.action == Intent.ACTION_SEND) listOfNotNull(intent.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM))
+                    else intent.getParcelableArrayListExtra<android.net.Uri>(Intent.EXTRA_STREAM).orEmpty()
+                if (text != null || files.isNotEmpty()) model.shareIn(AppModel.SharedContent(text, files.take(10)))
+            }
+        }
     }
 }

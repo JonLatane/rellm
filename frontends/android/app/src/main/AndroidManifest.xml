@@ -41,6 +41,31 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="${oauthScheme}" android:path="/oauth/mastodon" tools:ignore="AppLinkUrlError" />
             </intent-filter>
+            <!-- Links to this server's posts and events open in the app (when the person lets the app handle them: no domain verification is claimed). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="${serverHost}" android:pathPrefix="/post/" />
+                <data android:scheme="https" android:host="${serverHost}" android:pathPrefix="/event/" />
+                <data android:scheme="https" android:host="www.${serverHost}" android:pathPrefix="/post/" />
+                <data android:scheme="https" android:host="www.${serverHost}" android:pathPrefix="/event/" />
+            </intent-filter>
+
+            <!-- Sharing text, a link or pictures and videos to the app starts a post with them. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="video/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="video/*" />
+            </intent-filter>
         </activity>
 
         <!-- Hands a downloaded copy of a media file to the share sheet (and nothing else). -->

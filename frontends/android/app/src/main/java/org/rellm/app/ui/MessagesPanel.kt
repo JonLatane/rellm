@@ -141,7 +141,7 @@ fun MessagesPanel() {
     val inbox = rememberInbox()
     val model = LocalModel.current
     val nav = LocalNav.current
-    var tab by remember { mutableStateOf(MessagesTab.MESSAGES) }
+    var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(MessagesTab.MESSAGES) }
     var open by remember { mutableStateOf<OpenThread?>(null) }
     val active = rememberAppActive()
     LaunchedEffect(active) { inbox.isActive = active; if (active) inbox.refresh() }

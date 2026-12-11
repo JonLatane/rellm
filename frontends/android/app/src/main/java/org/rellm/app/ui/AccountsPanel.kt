@@ -147,6 +147,8 @@ private fun TopPanel(target: Panel?, onDismiss: () -> Unit, content: @Composable
     // Once the exit has played out, nothing is left composed.
     LaunchedEffect(visible.isIdle, visible.currentState) { if (visible.isIdle && !visible.currentState) shown = null }
     val panel = shown ?: return
+    // A draft being written isn't thrown away by a stray tap outside: the composer has its own close button.
+    val scrimDismisses = panel != Panel.CREATE
     androidx.compose.ui.window.Dialog(
         onDismissRequest = onDismiss,
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
@@ -157,7 +159,7 @@ private fun TopPanel(target: Panel?, onDismiss: () -> Unit, content: @Composable
             val scrim by transition.animateFloat({ tween(200) }, label = "scrim") { if (it) 0.28f else 0f }
             Box(
                 Modifier.fillMaxSize().background(Color.Black.copy(alpha = scrim)).imePadding()
-                    .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null, onClick = onDismiss),
+                    .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null, enabled = scrimDismisses, onClick = onDismiss),
             ) {
                 androidx.compose.animation.AnimatedVisibility(
                     visibleState = visible,
@@ -341,7 +343,7 @@ fun AccountsPanel() {
     val nav = LocalNav.current
     val theme = LocalAppTheme.current
     val admins by model.adminHosts.collectAsState()
-    var tab by remember { mutableStateOf(AccountsTab.ACCOUNTS) }
+    var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(AccountsTab.ACCOUNTS) }
     val tabs = if (admins.isNotEmpty()) AccountsTab.entries else listOf(AccountsTab.ACCOUNTS, AccountsTab.SETTINGS)
     LaunchedEffect(admins) { if (admins.isEmpty() && tab == AccountsTab.DEBUG) tab = AccountsTab.ACCOUNTS }
     Column(Modifier.fillMaxWidth().heightIn(max = 640.dp)) {

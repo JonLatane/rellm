@@ -287,6 +287,19 @@ class AppModel(context: Context) {
     fun mastodonCallback(uri: android.net.Uri) { _mastodonCallback.value = uri }
     fun consumeMastodonCallback() { _mastodonCallback.value = null }
 
+    /** A link to this server's post or event that the system handed to the app (read once by the shell). */
+    private val _incomingLink = MutableStateFlow<String?>(null)
+    val incomingLink: StateFlow<String?> = _incomingLink.asStateFlow()
+    fun openIncomingLink(url: String) { _incomingLink.value = url }
+    fun consumeIncomingLink() { _incomingLink.value = null }
+
+    /** What another app shared to this one: text or a link, and/or files to upload. */
+    data class SharedContent(val text: String?, val files: List<android.net.Uri>)
+    private val _incomingShare = MutableStateFlow<SharedContent?>(null)
+    val incomingShare: StateFlow<SharedContent?> = _incomingShare.asStateFlow()
+    fun shareIn(content: SharedContent) { _incomingShare.value = content }
+    fun consumeIncomingShare() { _incomingShare.value = null }
+
     // Data sources
 
     fun dataSource(host: String = endpoint.host, accountId: String? = null, anonymous: Boolean = false): RellmDataSource =

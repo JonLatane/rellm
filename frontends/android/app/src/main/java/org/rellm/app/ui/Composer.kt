@@ -92,7 +92,7 @@ import java.time.format.FormatStyle
 
 /** What the create sheet is open for (a person's page asks for a message to them; the Messages panel for a new message). */
 sealed interface ComposerRequest {
-    data class Post(val host: String? = null) : ComposerRequest
+    data class Post(val host: String? = null, val text: String? = null, val files: List<android.net.Uri> = emptyList()) : ComposerRequest
     data class Event(val host: String? = null) : ComposerRequest
     data class Message(val host: String? = null, val to: List<FeedAuthor> = emptyList()) : ComposerRequest
 }
@@ -129,10 +129,13 @@ fun CreatePanel() {
         ?: targets.firstOrNull { it is Target.Rellm && it.account.host == model.endpoint.host }
         ?: targets.firstOrNull()
     var title by remember { mutableStateOf("") }
-    var content by remember { mutableStateOf("") }
+    // Something shared from another app: a lone link becomes the post's link, any other text its body.
+    val shared = request as? ComposerRequest.Post
+    val sharedLink = shared?.text?.trim()?.takeIf { Regex("^https?://\\S+$").matches(it) }
+    var content by remember { mutableStateOf(if (sharedLink == null) shared?.text.orEmpty() else "") }
     // A message is private: its draft is never what a post or event sends, and the other way round.
     var messageBody by remember { mutableStateOf("") }
-    var link by remember { mutableStateOf("") }
+    var link by remember { mutableStateOf(sharedLink.orEmpty()) }
     var subject by remember { mutableStateOf("") }
     var location by remember { mutableStateOf("") }
     var rsvps by remember { mutableStateOf(true) }
@@ -145,7 +148,8 @@ fun CreatePanel() {
     val tagged = remember { mutableStateListOf<FeedAuthor>() }
     val recipients = remember { mutableStateListOf<FeedAuthor>().also { list -> (request as? ComposerRequest.Message)?.to?.let(list::addAll) } }
     var picking by remember { mutableStateOf(false) }
-    var attaching by remember { mutableStateOf(false) }
+    var attaching by remember { mutableStateOf(shared?.files?.isNotEmpty() == true) }
+    val sharedFiles = remember { shared?.files.orEmpty() }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val rellmTarget = target as? Target.Rellm
@@ -154,6 +158,10 @@ fun CreatePanel() {
     LaunchedEffect(rellmTarget?.account?.id) { if (attached.isNotEmpty() || tagged.isNotEmpty() || (requiredHost == null && recipients.isNotEmpty())) { attached.clear(); tagged.clear(); if (requiredHost == null) recipients.clear() } }
 
     Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(when (kind) { Kind.POST -> "New Post"; Kind.EVENT -> "New Event"; Kind.MESSAGE -> "New Message" }, style = androidx.compose.material3.MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            IconButton({ nav.closePanel() }) { Icon(Icons.Filled.Close, "Close") }
+        }
         if (target == null) { EmptyState("Sign in first", "Posting, events and messages need an account on a Rellm server."); OutlinedButton({ nav.open(Panel.ACCOUNTS) }) { Text("Open Accounts") }; return@Column }
         val missing = requiredHost?.takeIf { host -> rellmTarget?.account?.host != host }
         if (missing != null) { ErrorLine("Sign in to $missing to message them."); return@Column }
@@ -258,7 +266,7 @@ fun CreatePanel() {
         val list = if (kind == Kind.MESSAGE) recipients else tagged
         UserPickerDialog(rellmTarget.account, setOf(rellmTarget.account.userId), list, if (kind == Kind.MESSAGE) "Send to" else "Tag people", onCancel = { picking = false }) { picking = false }
     }
-    if (attaching && rellmTarget != null) MediaAttachDialog(rellmTarget.account, attached) { attaching = false }
+    if (attaching && rellmTarget != null) MediaAttachDialog(rellmTarget.account, attached, uploadFirst = sharedFiles) { attaching = false }
 }
 
 @Composable
@@ -402,7 +410,7 @@ fun UserPickerDialog(account: RellmAccount, excluding: Set<String>, selected: Mu
 
 /** Picks (and uploads) media from one account's library to attach. */
 @Composable
-fun MediaAttachDialog(account: RellmAccount, selected: MutableList<MediaItem>, publicImagesOnly: Boolean = false, onDone: () -> Unit) {
+fun MediaAttachDialog(account: RellmAccount, selected: MutableList<MediaItem>, publicImagesOnly: Boolean = false, uploadFirst: List<android.net.Uri> = emptyList(), onDone: () -> Unit) {
     val model = LocalModel.current
     val scope = rememberCoroutineScope()
     val media = remember(account.id) { MediaModel(model, account.host, null, account.id) }
@@ -428,6 +436,8 @@ fun MediaAttachDialog(account: RellmAccount, selected: MutableList<MediaItem>, p
     }
     val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { upload(it) }
     val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { upload(it) }
+    // Files shared from another app go up as soon as the dialog opens.
+    LaunchedEffect(Unit) { upload(uploadFirst) }
     AlertDialog(
         onDismissRequest = onDone, title = { Text("Add media") },
         text = {

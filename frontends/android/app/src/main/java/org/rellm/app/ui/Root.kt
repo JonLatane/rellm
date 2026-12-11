@@ -169,7 +169,9 @@ fun Splash(model: AppModel, branding: ServerBranding) {
 fun Shell(model: AppModel, branding: ServerBranding) {
     val theme = LocalAppTheme.current
     val tabs = remember(branding) { tabsOf(branding) }
-    val nav = remember { Nav { tabs.size } }.also { it.mainHost = model.endpoint.host }
+    // The tab being read survives the system killing the app in the background (the pages' own state doesn't).
+    val nav = androidx.compose.runtime.saveable.rememberSaveable(saver = androidx.compose.runtime.saveable.Saver<Nav, Int>(save = { it.selectedTab }, restore = { saved -> Nav { tabs.size }.also { it.selectedTab = saved } })) { Nav { tabs.size } }
+        .also { it.mainHost = model.endpoint.host }
     val context = LocalContext.current
     val wide = LocalConfiguration.current.screenWidthDp >= 720
     if (nav.selectedTab >= tabs.size) nav.selectedTab = 0
@@ -184,6 +186,11 @@ fun Shell(model: AppModel, branding: ServerBranding) {
     // The browser handing a Mastodon sign-in back (even to an app started fresh by it) opens the Accounts panel, which finishes it.
     val mastodonCallback by model.mastodonCallback.collectAsState()
     LaunchedEffect(mastodonCallback) { if (mastodonCallback != null) nav.open(Panel.ACCOUNTS) }
+    // A link to a post or event on this server opens in the app; what another app shared starts a post.
+    val incomingLink by model.incomingLink.collectAsState()
+    LaunchedEffect(incomingLink) { incomingLink?.let { model.consumeIncomingLink(); nav.openLink(it) } }
+    val incomingShare by model.incomingShare.collectAsState()
+    LaunchedEffect(incomingShare) { incomingShare?.let { model.consumeIncomingShare(); nav.compose(ComposerRequest.Post(text = it.text, files = it.files)) } }
     BackHandler(enabled = nav.panel != null || nav.current.isNotEmpty() || nav.selectedTab != 0) {
         when {
             nav.panel != null -> nav.closePanel()

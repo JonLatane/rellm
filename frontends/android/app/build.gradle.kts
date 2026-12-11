@@ -106,6 +106,7 @@ android {
         resValue("string", "app_name", brandValue("appName"))
         // The OAuth redirect (Mastodon sign-in) is `<application ID>:/oauth/mastodon`, so each brand has its own scheme.
         manifestPlaceholders["oauthScheme"] = brandApplicationId
+        manifestPlaceholders["serverHost"] = brandServerHost
         buildConfigField("String", "SERVER_HOST", "\"$brandServerHost\"")
         buildConfigField("String", "BRAND", "\"$brandName\"")
         buildConfigField("String", "APP_NAME", "\"${brandValue("appName")}\"")

@@ -229,7 +229,7 @@ private fun MediaTabPage(key: String) {
     val model = LocalModel.current
     val book by model.accounts.bookFlow.collectAsState()
     val signedIn = book.rellm.any { it.enabled && !it.needsPassword }
-    var section by remember { mutableStateOf(MediaSection.VIDEO) }
+    var section by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(MediaSection.VIDEO) }
     if (!signedIn && section == MediaSection.MINE) section = MediaSection.VIDEO
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

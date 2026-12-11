@@ -119,6 +119,18 @@ What the Android UI shares with iOS (each part follows the iOS app's rules, whic
   subscriptions and AI models; Rellm / Mastodon / Bluesky add forms in sliding tabs; Settings and (admin) Debug tabs.
 * **Messages panel**: unread counts and dots, messages marked read after 3 s on screen (long-press for *Mark as unread*), tags
   to approve, Subscriptions and Fulfillment threads with notes, a new-message composer, and the nav button's four corner badges.
+* **Shell** (the iOS app's look, with Android parts): the Countabilibar is pinned under the app bar (`TopBarAccessory`), which eases its color and
+  lifts once the page under it is scrolled; Accounts / Messages / Starred / Create drop from under the bar as a springy card over a dimmed page
+  (back, a tap outside -- not for the composer, which has its own close button -- or a drag on the handle closes it); a sideways swipe on a
+  tab's page moves to the next/previous tab (the page follows the finger, rubber-bands past the ends, and whatever scrolls sideways itself --
+  the calendar, photo pager, chip rows -- takes the drag first); the bottom navigation is a floating pill; scrolling chip rows fade at their
+  edges. Links to this server's `/post/` and `/event/` open in the app, and text, links, pictures and videos shared to the app start a post.
+* **Media**: the Video, Audio and Images tabs read every server that is on (`MediaFeedState`: per-server paging, a failed server named, a search
+  merged by rank); the Media tab has Video / Audio / Images / My Media sections; image tiles are captioned (title, author, server); the photo
+  gallery has a details panel and loads more as the end nears; a file is fetched by the app and handed to the share sheet -- the account's
+  token never goes into a link given to the browser; My Media has upload, kind filter and per-item *Edit Details* / *Delete*.
+* **Calendar preview**: tapping an event in the calendar opens its card between its neighbors' (`EventCalendar.previewWindow`), with
+  previous / next and a slider.
 * **Playback**: one `VideoCenter` / `PlaybackCenter` for the whole app -- inline players that move to a mini player when scrolled away and
   to system Picture in Picture when the app is left, a queue audio player with notification and lock-screen controls, and silent looping
   `gifv` clips.
@@ -155,8 +167,11 @@ What the Android UI shares with iOS (each part follows the iOS app's rules, whic
 
 * **Market** lists the server's products (server picker, your subscriptions, stock) and sends you to the web to buy: the server has no
   Google Play Billing (and the iOS app's Apple purchases are an App Store mechanism); nothing is sold in-app.
+* **Glass**: the iOS bars are Liquid Glass (blurred, translucent); Android's are solid bars in the server's colors, since Compose has no backdrop blur
+  without a library. The panels are top-anchored cards rather than Android's usual bottom sheets, to match iOS.
+* **Year view**: neither app has one yet (the web app does).
 * **Server settings** leave the custom CSS to the web app, as the iOS app does.
-* **Not ported yet**: year view in Events; Android's system Picture in Picture can't browse the app while a video floats, so scrolling a
+* **Not ported yet**: Android's system Picture in Picture can't browse the app while a video floats, so scrolling a
   playing video away uses the in-app mini player and PiP starts when the app is left.
 * **Never run on a device in the build environment**: the code is compiled, linted (`lintDebug`), built as release bundles for several
   brands and unit-tested (core) but UI behavior is untested -- expect polish fixes after the first run.
