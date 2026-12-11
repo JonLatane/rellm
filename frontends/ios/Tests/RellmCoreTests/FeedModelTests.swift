@@ -46,6 +46,24 @@ final class FeedPagerTests: XCTestCase {
         XCTAssertTrue(pager.isFinished)
     }
 
+    /// A Rellm server whose branding isn't known yet is *held*: loaded, but out of the merge, so a held source whose first page is
+    /// newer than everything else neither blanks the other sources nor gets paged until it is let go.
+    func testAHeldSourceNeitherBlanksTheOthersNorIsPaged() {
+        var pager = FeedPager(sources: [rellmA, mastodon])
+        pager.land(rellmA, posts: [post("a9", rellmA, at: 900), post("a8", rellmA, at: 800)], next: "2")
+        pager.land(mastodon, posts: [post("m3", mastodon, at: 300), post("m2", mastodon, at: 200)], next: nil)
+        // Unheld, rellmA's page still owes posts older than 800, so nothing of mastodon's (all older) can be shown yet.
+        XCTAssertEqual(pager.safe().map(\.sourceId), ["a9", "a8"])
+        pager.held = [rellmA]
+        XCTAssertEqual(pager.safe().map(\.sourceId), ["m3", "m2"], "the others show without waiting for it")
+        XCTAssertNil(pager.sourceToLoadNext(), "a held source isn't paged until it is let go")
+        XCTAssertEqual(pager.everything().map(\.sourceId), ["m3", "m2"], "its posts aren't counted either")
+        XCTAssertFalse(pager.isFinished, "it still has pages the feed will take")
+        pager.held = []
+        XCTAssertEqual(pager.sourceToLoadNext(), rellmA)
+        XCTAssertEqual(pager.safe().map(\.sourceId), ["a9", "a8"])
+    }
+
     func testAFailedSourceStopsHoldingTheListBack() {
         var pager = FeedPager(sources: [rellmA, mastodon])
         pager.land(rellmA, posts: [post("a1", rellmA, at: 100)], next: "2")
@@ -252,8 +270,8 @@ final class EventCalendarTests: XCTestCase {
     func testLayoutsOfferedByPageKind() {
         XCTAssertEqual(EventLayout.allowed(embedded: false), [.list, .grid, .row, .calendar])
         XCTAssertEqual(EventLayout.allowed(embedded: true), [.row, .calendar], "a strip is a row or a calendar")
-        XCTAssertEqual(EventLayout.initial(embedded: true), .row)
-        XCTAssertEqual(EventLayout.initial(embedded: false), .list)
+        XCTAssertEqual(EventLayout.initial(embedded: true, prefersCalendar: false), .row)
+        XCTAssertEqual(EventLayout.initial(embedded: false, prefersCalendar: false), .list)
         XCTAssertEqual(EventLayout.allCases.filter(\.showsMonth), [.calendar])
     }
 

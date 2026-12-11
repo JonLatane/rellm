@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 /// A feed of posts: the pager that merges every source, the window of it that is on screen, and the Countabilibar's
@@ -29,13 +30,58 @@ final class PostsModel: ObservableObject {
     private var modeChosen = false
     /// What the server says the feed starts as (kept even while "Following" is unavailable, so it applies after signing in).
     private var serverMode: FeedMode?
+    /// What the server itself says the feed starts as, apart from the reader's own "Default Posts Feed" (`UserPreferences`).
+    private var serverBase: FeedMode
+    /// Whether the reader's "Default Posts Feed" decides where the feed starts (the Posts page and Home: yes; a person's profile: no).
+    private let followsDefaultFeed: Bool
+    private var observers: Set<AnyCancellable> = []
 
-    init(session: NativeSession, mode: FeedMode = .recent, filter: FeedAuthorFilter? = nil) {
+    init(session: NativeSession, mode: FeedMode = .recent, filter: FeedAuthorFilter? = nil, followsDefaultFeed: Bool = false) {
         self.session = session
-        self.mode = mode
-        self.serverMode = mode
+        self.serverBase = mode
+        self.followsDefaultFeed = followsDefaultFeed
+        let start = followsDefaultFeed ? session.preferences.defaultFeed(server: mode) : mode
+        self.mode = start
+        self.serverMode = start
         self.filter = filter
-        self.pager = FeedPager(sources: [], order: mode.order)
+        self.pager = FeedPager(sources: [], order: start.order)
+        let prefs = session.preferences
+        // The reader's own choices change what is on screen at once, without asking the servers again: a feed's posts are
+        // filtered as they are shown, so the posts a Debug switch brings back were already loaded.
+        Publishers.Merge(prefs.$showCustomNavPosts.dropFirst().map { _ in () }, prefs.$showSensitiveMediaPosts.dropFirst().map { _ in () })
+            .merge(with: session.serverBrandings.objectWillChange.map { _ in () })
+            .merge(with: session.$mainBranding.dropFirst().map { _ in () })
+            .sink { [weak self] in Task { @MainActor [weak self] in self?.filterChanged() } }
+            .store(in: &observers)
+        if followsDefaultFeed {
+            prefs.$postsSort.dropFirst().sink { [weak self] sort in
+                Task { @MainActor [weak self] in self?.adoptDefault(user: sort) }
+            }.store(in: &observers)
+        }
+    }
+
+    /// What this feed leaves out (see `FeedPostFilter`): its servers' featured posts and sensitive federated media, as the Debug tab says.
+    private var postFilter: FeedPostFilter { session.postFilter(hosts: sources.filter { $0.kind == .rellm }.map(\.host)) }
+
+    /// The Rellm servers this feed found no branding of when it started (see `applyHold`).
+    private var brandingAwaited: Set<String> = []
+
+    /// A server whose branding is still being read for the first time can't have its featured posts left out yet: its source is
+    /// *held* in the pager (loaded, but out of the merge) until the branding answers -- or fails, when its posts show as they are --
+    /// so those posts never flash in and then vanish, and neither it nor its pages hold back the other sources.
+    private func applyHold() {
+        let store = session.serverBrandings
+        let waiting = brandingAwaited.filter { store.branding(for: $0) == nil && !store.unreachable.contains($0) }
+        let held = Set(pager.feeds.map(\.source).filter { $0.kind == .rellm && waiting.contains($0.host) })
+        if held != pager.held { pager.held = held }
+    }
+
+    private func filterChanged() {
+        guard started else { return }
+        applyHold()
+        bar.register(postFilter.apply(pager.everything()), sources: sources)
+        recompute()
+        startPump(initial: false)
     }
 
     /// What the feed really asks for under the search and the cutoff (`FeedMode.effective`).
@@ -77,6 +123,9 @@ final class PostsModel: ObservableObject {
         let sources = FeedLoader.sources(book: session.book, mainHost: session.mainHost, mode: effectiveMode, filter: filter)
         pager = FeedPager(sources: sources, order: mode.order(search: activeSearch, before: before))
         pager.ignored = bar.hiddenSources
+        let store = session.serverBrandings
+        brandingAwaited = Set(sources.filter { $0.kind == .rellm }.map(\.host).filter { store.branding(for: $0) == nil })
+        applyHold()
         window.reset()
         hasLoaded = false
         recompute()
@@ -123,7 +172,14 @@ final class PostsModel: ObservableObject {
     /// How the server says its feed starts (`PostSettings.default_sort`), until the reader has picked a sort of their own.
     /// "Following" needs someone signed in to follow from, so without one the feed starts Recent.
     func applyServerDefault(_ serverMode: FeedMode) {
+        serverBase = serverMode
+        adoptDefault(user: session.preferences.postsSort)
+    }
+
+    /// The feed the page starts on -- the reader's "Default Posts Feed" over the server's choice -- until the reader picks a sort here.
+    private func adoptDefault(user: FeedMode?) {
         guard !modeChosen else { return }
+        let serverMode = followsDefaultFeed ? (user ?? serverBase) : serverBase
         self.serverMode = serverMode
         let wanted = serverMode == .following && !followingAvailable ? FeedMode.recent : serverMode
         guard wanted != mode else { return }
@@ -156,7 +212,14 @@ final class PostsModel: ObservableObject {
     private func pump(generation gen: Int, initial: Bool) async {
         isLoading = true
         defer { if generation == gen { isLoading = false } }
-        if initial { await loadFirstPages(gen) }
+        if initial {
+            // The featured posts a server keeps out of its feeds come from its branding (`FeedPostFilter`). Asking never delays the
+            // first pages (a server the app has no copy of is held meanwhile, `applyHold`); one it has is asked again in the background.
+            let hosts = sources.filter { $0.kind == .rellm }.map(\.host)
+            let store = session.serverBrandings
+            Task { await store.refresh(hosts) }
+            await loadFirstPages(gen)
+        }
         while !Task.isCancelled, generation == gen {
             guard window.wantsMoreLoaded(shown), let source = pager.sourceToLoadNext() else { break }
             await loadPage(source, gen)
@@ -219,13 +282,14 @@ final class PostsModel: ObservableObject {
         case .failure(let error):
             if error is CancellationError { pager.fail(source, message: "Cancelled") } else { pager.fail(source, message: FeedFailure.message(for: error)) }
         }
-        bar.register(pager.everything(), sources: sources)
+        bar.register(postFilter.apply(pager.everything()), sources: sources)
         recompute()
     }
 
     private func recompute() {
-        shown = bar.filtered(pager.safe())
-        chips = bar.counts(for: pager.everything(), sources: sources)
+        let filter = postFilter
+        shown = bar.filtered(filter.apply(pager.safe()))
+        chips = bar.counts(for: filter.apply(pager.everything()), sources: sources)
     }
 
     // MARK: Countabilibar
@@ -302,15 +366,19 @@ final class EventsModel: ObservableObject {
 
     /// An embedded copy (Home, a profile) is a strip: it offers the row and the calendar.
     let embedded: Bool
+    /// Whether the reader's switching into or out of the calendar is remembered (`UserPreferences.prefersCalendar`): the Events
+    /// page and Home's copies do (a profile's strip only reads it).
+    private let syncsCalendarPreference: Bool
 
     init(
-        session: NativeSession, filter: FeedAuthorFilter? = nil, embedded: Bool = false, layout: EventLayout? = nil,
+        session: NativeSession, filter: FeedAuthorFilter? = nil, embedded: Bool = false, syncsCalendarPreference: Bool = false, layout: EventLayout? = nil,
         span: CalendarSpan? = nil, hidesStartedOrLong: Bool = true, calendar: EventCalendar = EventCalendar(), now: Date = Date()
     ) {
         self.hidesStartedOrLong = hidesStartedOrLong
         self.session = session
         self.embedded = embedded
-        self.layout = layout ?? EventLayout.initial(embedded: embedded)
+        self.syncsCalendarPreference = syncsCalendarPreference
+        self.layout = layout ?? EventLayout.initial(embedded: embedded, prefersCalendar: session.preferences.prefersCalendar)
         // The Events tab shows a month; an embedded strip a week, unless the server said otherwise.
         let startSpan = span ?? (embedded ? .week : .month)
         self.span = startSpan
@@ -629,6 +697,16 @@ final class EventsModel: ObservableObject {
             selectedDay = nil
         }
         if changed && reloading { Task { await reload() } }
+    }
+
+    /// The reader picked a layout: it applies now, and -- on the pages that remember it -- going into the calendar (or out of it)
+    /// is what the Events page and Home open as next time.
+    func chooseLayout(_ new: EventLayout) {
+        guard new != layout else { return }
+        let wasCalendar = layout == .calendar
+        layout = new
+        if syncsCalendarPreference && wasCalendar != (new == .calendar) { session.preferences.setPrefersCalendar(new == .calendar) }
+        Task { await reload() }
     }
 
     /// Switches between a month and a week (the strip's calendar), keeping the day on screen.

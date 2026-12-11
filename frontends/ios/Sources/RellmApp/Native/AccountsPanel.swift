@@ -79,6 +79,47 @@ private struct AccountsPanelContent: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+            AccountsTabs(preferences: session.preferences) { accountsTab }
+        }
+        .frame(maxWidth: 400)
+        .frame(maxHeight: maxHeight)
+        .fixedSize(horizontal: false, vertical: true)
+        // The whole card fades in and out (`liquidGlassCard`).
+        .liquidGlassCard(cornerRadius: 26, isPresented: isOpen)
+        .overlay {
+            if model.isBusy && isOpen {
+                ProgressView().padding().background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12)).transition(.opacity)
+            }
+        }
+        .animation(Motion.smooth, value: model.isBusy)
+        .offset(y: dragY)
+        .opacity(1 - min(0.5, Double(dragY) / 400))
+        // (Each time it opens: a reader with no account goes straight to the form, and other servers' branding is refreshed.)
+        .onChange(of: isOpen, initial: true) { _, open in
+            if open {
+                if session.book.isEmpty { form.open = true }
+            } else {
+                // Closed (the panel stays built): nothing typed in a password field stays behind for whoever opens it next.
+                form.password = ""
+                form.appPassword = ""
+                // ... and a field still being edited doesn't keep the keyboard up behind the hidden card.
+                resignTextFocusEverywhere()
+            }
+        }
+        .task(id: OpenKey(open: isOpen, servers: session.rellmServers)) {
+            guard isOpen else { return }
+            await brandings.refresh(session.rellmServers.filter { $0 != session.mainHost })
+            await logos.refreshMastodon(session.book.browsedMastodon + session.book.mastodon.map(\.instanceHost))
+        }
+        .sheet(item: $myMediaFor) { account in
+            MyMediaSheet(account: account) { myMediaFor = nil }
+        }
+        .modifier(VideoSheetFlag(sheetUp: myMediaFor != nil))
+        .accessibilityAction(.escape) { close() }
+    }
+
+    /// The servers, the accounts, and -- pinned under them -- the way to add either.
+    @ViewBuilder private var accountsTab: some View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     if session.storageProblem {
@@ -116,42 +157,6 @@ private struct AccountsPanelContent: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 16)
             .animation(Motion.smooth, value: model.message)
-        }
-        .frame(maxWidth: 400)
-        .frame(maxHeight: maxHeight)
-        .fixedSize(horizontal: false, vertical: true)
-        // The whole card fades in and out (`liquidGlassCard`).
-        .liquidGlassCard(cornerRadius: 26, isPresented: isOpen)
-        .overlay {
-            if model.isBusy && isOpen {
-                ProgressView().padding().background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12)).transition(.opacity)
-            }
-        }
-        .animation(Motion.smooth, value: model.isBusy)
-        .offset(y: dragY)
-        .opacity(1 - min(0.5, Double(dragY) / 400))
-        // (Each time it opens: a reader with no account goes straight to the form, and other servers' branding is refreshed.)
-        .onChange(of: isOpen, initial: true) { _, open in
-            if open {
-                if session.book.isEmpty { form.open = true }
-            } else {
-                // Closed (the panel stays built): nothing typed in a password field stays behind for whoever opens it next.
-                form.password = ""
-                form.appPassword = ""
-                // ... and a field still being edited doesn't keep the keyboard up behind the hidden card.
-                resignTextFocusEverywhere()
-            }
-        }
-        .task(id: OpenKey(open: isOpen, servers: session.rellmServers)) {
-            guard isOpen else { return }
-            await brandings.refresh(session.rellmServers.filter { $0 != session.mainHost })
-            await logos.refreshMastodon(session.book.browsedMastodon + session.book.mastodon.map(\.instanceHost))
-        }
-        .sheet(item: $myMediaFor) { account in
-            MyMediaSheet(account: account) { myMediaFor = nil }
-        }
-        .modifier(VideoSheetFlag(sheetUp: myMediaFor != nil))
-        .accessibilityAction(.escape) { close() }
     }
 
     /// A grab bar and the title. Dragging it *down* pulls the card down and, far enough (or flicked), closes it; sideways and

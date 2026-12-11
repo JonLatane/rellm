@@ -209,8 +209,11 @@ enum EventLayout: String, CaseIterable, Identifiable, Sendable {
     /// offer the row and the calendar.
     static func allowed(embedded: Bool) -> [EventLayout] { embedded ? [.row, .calendar] : [.list, .grid, .row, .calendar] }
 
-    /// What an embedded copy opens in, and the Events tab.
-    static func initial(embedded: Bool) -> EventLayout { embedded ? .row : .list }
+    /// What a copy opens in, as the web app's `EventsPage.defaultMode`: the calendar while the reader prefers it (they do until
+    /// they switch out of it on the Events page or Home), else the strip's row, else the Events tab's list.
+    static func initial(embedded: Bool, prefersCalendar: Bool = true) -> EventLayout {
+        prefersCalendar ? .calendar : (embedded ? .row : .list)
+    }
 
     /// The calendar needs the month on screen; every other layout is "what's coming".
     var showsMonth: Bool { self == .calendar }

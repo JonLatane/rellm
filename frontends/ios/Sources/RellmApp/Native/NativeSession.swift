@@ -50,6 +50,12 @@ final class NativeSession: ObservableObject {
     /// The Starred page's data -- on this device and kept on connected Mastodon/Bluesky accounts. Held here, not by the page, so
     /// the server stars are counted (the star button's second badge) before the panel is ever opened, as the web app does.
     private(set) lazy var starredModel = StarredModel(session: self)
+    /// The reader's own settings (the Accounts panel's Settings and Debug tabs): which feed Posts starts on, which networks' links
+    /// embed, and the Debug switches.
+    let preferences: UserPreferences
+    /// What the app's own server looks like and features (set by `AppModel` whenever it changes): its custom tabs' posts are left out
+    /// of its feed.
+    @Published var mainBranding = ServerBranding.fallback
     /// What the other servers look like (the Accounts panel's chips).
     let serverBrandings = ServerBrandingStore()
     /// Mastodon instances' logos (Bluesky's butterfly is drawn in the app).
@@ -60,6 +66,8 @@ final class NativeSession: ObservableObject {
     @Published private(set) var marketRevision = 0
     private let defaults: UserDefaults
     private var viewers: [String: Viewer] = [:]
+    /// Bumped by every `refreshAdminState`, so a lookup that finishes after the accounts changed again publishes nothing.
+    private var adminRefreshGeneration = 0
     private static let starredKey = "rellm.starred.v1"
 
     init(endpoint: ServerEndpoint, store: any SecretStore = KeychainSecretStore(), defaults: UserDefaults = .standard) {
@@ -69,6 +77,7 @@ final class NativeSession: ObservableObject {
             starred = saved
         }
         inbox = InboxModel()
+        preferences = UserPreferences(defaults: defaults)
         let rpc = RellmRPC()
         self.rpc = rpc
         #if targetEnvironment(macCatalyst)
@@ -95,6 +104,7 @@ final class NativeSession: ObservableObject {
             pendingFederation = nil
             await importFederation(pending)
         }
+        Task { [weak self] in await self?.refreshAdminState() }
         // Not awaited: an unreachable saved server must not hold the app on the splash screen.
         Task { [weak self] in await self?.refreshMediaAuthorization() }
         // The connected Mastodon/Bluesky accounts' stars are counted now, for the star button's second badge.
@@ -255,7 +265,51 @@ final class NativeSession: ObservableObject {
             Task { [weak self] in await self?.refreshMediaAuthorization() }
             // A connected Mastodon/Bluesky account switched on, off or signed out changes the server stars.
             Task { [weak self] in await self?.starredModel.loadServer() }
+            Task { [weak self] in await self?.refreshAdminState() }
         }
+    }
+
+    /// Where "Share" and "Open in browser" send a post: a Rellm post's own page, and a Mastodon or Bluesky post's page on *this app's
+    /// Rellm site* (which links on to the network), not the network's own server.
+    func webLink(for post: FeedPost) -> URL? {
+        if let path = RellmWebLinks.postPath(source: post.source, id: post.sourceId), let url = endpoint.url(path: path) { return url }
+        return post.permalink
+    }
+
+    /// The same for a profile: a Mastodon or Bluesky one on this app's Rellm site, a Rellm user's on `fallback` (their own server's page).
+    func webLink(forProfile ref: ProfileRef?, fallback: URL?) -> URL? {
+        if let ref, let path = RellmWebLinks.profilePath(ref), let url = endpoint.url(path: path) { return url }
+        return fallback
+    }
+
+    /// What a feed of these Rellm servers (and any Mastodon/Bluesky source) leaves out right now.
+    func postFilter(hosts: [String]) -> FeedPostFilter {
+        preferences.feedFilter(hosts: hosts, mainHost: mainHost, mainBranding: mainBranding, brandings: serverBrandings)
+    }
+
+    /// Whether any enabled, signed-in Rellm account is an admin of its server (what the Debug tab appears for, as `hasAdminAccount`
+    /// on the web). Looked up per account (remembered, so only a new account is asked); a lookup that fails keeps what was known.
+    func refreshAdminState() async {
+        adminRefreshGeneration += 1
+        let generation = adminRefreshGeneration
+        let eligible = book.rellm.filter { $0.enabled && !$0.needsPassword }
+        // An account that signed out, was switched off or lost its session is forgotten, so signing in again (where the server may
+        // have changed the account's role meanwhile) asks the server afresh instead of trusting the old answer.
+        let eligibleIds = Set(eligible.map(\.id))
+        viewers = viewers.filter { eligibleIds.contains($0.key) }
+        var isAdmin = false
+        for account in eligible {
+            if let known = viewers[account.id] {
+                isAdmin = isAdmin || known.isAdmin
+            } else if let data = dataSource(host: account.host, account: account.id), let viewer = try? await data.viewer() {
+                // A newer refresh has begun since (the accounts changed while this was asking): its answer is the one that counts.
+                guard generation == adminRefreshGeneration else { return }
+                viewers[account.id] = viewer
+                isAdmin = isAdmin || viewer.isAdmin
+            }
+            guard generation == adminRefreshGeneration else { return }
+        }
+        preferences.setHasAdminAccount(isAdmin)
     }
 
     /// A purchase was completed or changed: the Market page and the Accounts panel's subscriptions load again.

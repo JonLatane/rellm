@@ -102,6 +102,8 @@ struct SourceCardBackground: ViewModifier {
             .background(base, in: RoundedRectangle(cornerRadius: radius))
             .overlay(RoundedRectangle(cornerRadius: radius).strokeBorder(style.border, lineWidth: lineWidth))
             .environment(\.appTheme, style.theme)
+            // The system's own links, buttons and switches follow the item's server too, not the server being viewed.
+            .tint(style.theme.accent)
     }
 }
 
@@ -165,5 +167,42 @@ struct SourceLabel: View {
             .frame(width: logoSize, height: logoSize)
             .background(style.primary, in: RoundedRectangle(cornerRadius: style.circularLogo ? logoSize / 2 : logoSize * 0.2))
             .accessibilityHidden(true)
+    }
+}
+
+// MARK: - A whole page wears its content's server
+
+/// A page about one source's content -- a profile, a post, an event -- wears that source's theme for everything *in* it: the
+/// links, buttons, switches and accents (`\.appTheme` for the app's own colored views, `.tint` for the system's `Link`,
+/// `Button` and `Toggle`). The web app does it with the page's hostname class, so a Bull City Social profile read from the
+/// Oak City app has Bull City's blue links, not Oak City's green. The page's own top bar is outside the modifier (it is the
+/// app's server's, as the web app's nav is).
+private struct SourceThemedPage: ViewModifier {
+    let source: FeedSource
+
+    func body(content: Content) -> some View {
+        SourceStyled(source: source) { style in
+            content
+                .environment(\.appTheme, style.theme)
+                .tint(style.theme.accent)
+        }
+    }
+}
+
+extension View {
+    /// Themes this page's content by `source`'s server (see `SourceThemedPage`).
+    func sourceThemed(_ source: FeedSource) -> some View { modifier(SourceThemedPage(source: source)) }
+    /// ... for a Rellm server's content.
+    func sourceThemed(host: String) -> some View { sourceThemed(FeedSource(kind: .rellm, host: host)) }
+}
+
+extension ProfileRef {
+    /// The source a profile is of (`mainHost` for a Rellm profile that names no server).
+    func source(mainHost: String) -> FeedSource {
+        switch self {
+        case .rellm(_, let host): return FeedSource(kind: .rellm, host: host ?? mainHost)
+        case .mastodon(_, let instance): return FeedSource(kind: .mastodon, host: instance)
+        case .bluesky: return .bluesky
+        }
     }
 }

@@ -41,6 +41,7 @@ struct ProfilePage: View {
     var body: some View {
         let model = holder.model(session: session, ref: ref)
         ProfileBody(model: model)
+            .sourceThemed(ref.source(mainHost: session.mainHost))
             .contentMargins(.bottom, barInset, for: .scrollContent)
             .contentMargins(.bottom, barInset, for: .scrollIndicators)
             .barTitle(title)
@@ -151,8 +152,12 @@ struct ProfileLoaded: View {
                 }
             }
             if !summary.bio.isEmpty { RichBlocksView(blocks: summary.bio) }
-            if let url = summary.webURL {
-                Link(destination: url) { Label("Open in browser", systemImage: "safari") }.font(.subheadline)
+            if let url = session.webLink(forProfile: summary.author.profile, fallback: summary.webURL) {
+                HStack(spacing: 16) {
+                    ShareLink(item: url) { Label("Share", systemImage: "square.and.arrow.up") }
+                    BrowserLink("Open in Browser", url: url)
+                }
+                .font(.subheadline)
             }
         }
         .padding(14)

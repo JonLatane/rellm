@@ -92,7 +92,7 @@ struct RellmAdapter: Sendable {
             createdAt: (post.hasPublishedAt ? post.publishedAt : post.createdAt).date, title: title, content: content,
             media: post.media.compactMap(feedMedia),
             replyCount: Int(post.replyCount), likeCount: Int(post.unauthenticatedStarCount), shareCount: 0,
-            permalink: permalink, tags: post.tags.map(tag),
+            permalink: permalink, link: post.hasLink && !post.link.isEmpty ? post.link : nil, tags: post.tags.map(tag),
             quoted: post.hasQuotedPost ? [self.post(post.quotedPost)] : [])
     }
 

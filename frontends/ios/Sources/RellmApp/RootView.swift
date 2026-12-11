@@ -495,6 +495,9 @@ private struct TabPage: View {
         .environment(
             \.openURL,
             OpenURLAction { url in
+                // A link under the finger of a tab swipe (the pages move with it, so to the link the touch never moved) isn't
+                // a tap: the same rule as the cards' `onTapGesture`s, for every link -- a post's text, a People row, a button.
+                if TabSwipeGuard.swallowsTap { return .handled }
                 // A mention opens the person's profile inside the app, a link to a post or event of one of the reader's servers
                 // opens it here too; everything else goes to the browser.
                 if let route = session.route(for: url) {

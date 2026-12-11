@@ -31,10 +31,9 @@ struct EventsCalendarView: View {
                 // after: the month by whole months, the week by days (up to a week), the day by days.
                 switch model.span {
                 case .month: MonthGrid(model: model, pager: pager, strip: strip, palette: palette, open: open)
-                case .week: TimeGridSection(model: model, pager: pager, strip: strip, days: model.panDays, visibleStart: 7, visibleCount: 7, palette: palette, open: open, showDay: { if !pager.busy { model.showDay($0) } })
+                case .week: TimeGridSection(model: model, pager: pager, strip: strip, days: model.panDays, visibleStart: 7, visibleCount: 7, palette: palette, open: open, showDay: { if pager.tapsAllowed { model.showDay($0) } })
                 case .day: TimeGridSection(model: model, pager: pager, strip: strip, days: model.panDays, visibleStart: 1, visibleCount: 1, palette: palette, open: open, showDay: nil)
                 }
-                if model.isLoading { ProgressView() }
                 if !model.failedHosts.isEmpty {
                     Label("Couldn't load events from \(model.failedHosts.joined(separator: ", "))", systemImage: "exclamationmark.circle")
                         .font(.caption).foregroundStyle(.secondary)
@@ -55,6 +54,17 @@ struct EventsCalendarView: View {
                     Spacer()
                     Button { step(1) } label: { Image(systemName: "chevron.right").frame(width: 36, height: 32) }
                         .accessibilityLabel("Next \(spanName)")
+                }
+                // The loading spinner sits in the header, just left of the right arrow, always laid out and only faded: it never
+                // moves anything around it.
+                .overlay(alignment: .trailing) {
+                    ProgressView()
+                        .controlSize(.small)
+                        .opacity(model.isLoading ? 1 : 0)
+                        .padding(.trailing, 40)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                        .animation(.easeInOut(duration: 0.25), value: model.isLoading)
                 }
                 HStack(spacing: 10) {
                     Button("Today") { goToToday() }.font(.subheadline).buttonStyle(.bordered).controlSize(.small)
@@ -141,6 +151,8 @@ struct EventsCalendarView: View {
         }
 
         private func open(_ event: FeedEvent) {
+            // A sweep through the calendar that happens to end (or begin) on an event is not a tap on it.
+            guard !pager.swallowsTap, !TabSwipeGuard.swallowsTap else { return }
             let window = model.calendar.previewWindow(of: model.events, around: event.id)
             guard !window.isEmpty else { return }
             withAnimation(Motion.smooth) {
@@ -223,6 +235,7 @@ private struct MonthGrid: View {
     }
 
     private func panChanged(_ drag: DragGesture.Value) {
+        pager.dragMoved()
         guard !pager.busy, model.jump == nil else { return }
         if panIsSideways == nil { panIsSideways = abs(drag.translation.width) > abs(drag.translation.height) }
         guard panIsSideways == true else { return }
@@ -230,6 +243,7 @@ private struct MonthGrid: View {
     }
 
     private func panCancelled() {
+        pager.dragEnded()
         guard panIsSideways != nil else { return }
         panIsSideways = nil
         if !pager.busy { withAnimation(Motion.smooth(duration: 0.2)) { pager.pan = 0 } }
@@ -237,6 +251,7 @@ private struct MonthGrid: View {
 
     /// Lets go on the month it is nearest -- or, flicked, the next one in that direction.
     private func panEnded(_ drag: DragGesture.Value) {
+        pager.dragEnded()
         defer { panIsSideways = nil }
         guard panIsSideways == true, !pager.busy, model.jump == nil else { return }
         let momentum = drag.predictedEndTranslation.width - drag.translation.width
@@ -249,7 +264,7 @@ private struct MonthGrid: View {
 
     private func cell(_ day: CalendarDay) -> some View {
         VStack(spacing: 2) {
-            Button { if !pager.busy { model.showDay(day.date) } } label: {
+            Button { if pager.tapsAllowed { model.showDay(day.date) } } label: {
                 Text("\(model.calendar.calendar.component(.day, from: day.date))")
                     .font(.caption.weight(day.isToday ? .bold : .regular))
                     .foregroundStyle(day.isToday ? theme.onBar : (day.inMonth ? Color.primary : Color.secondary.opacity(0.6)))
@@ -261,7 +276,7 @@ private struct MonthGrid: View {
             .accessibilityHint("Shows this day")
             ForEach(day.events.prefix(chipLimit)) { event in chip(event) }
             if day.events.count > chipLimit {
-                Button { if !pager.busy { model.showDay(day.date) } } label: {
+                Button { if pager.tapsAllowed { model.showDay(day.date) } } label: {
                     Text("+\(day.events.count - chipLimit) more").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
@@ -371,6 +386,7 @@ private struct TimeGridSection: View {
     // MARK: Panning
 
     private func panChanged(_ drag: DragGesture.Value) {
+        pager.dragMoved()
         guard !pager.busy, model.jump == nil else { return }
         if panIsSideways == nil { panIsSideways = abs(drag.translation.width) > abs(drag.translation.height) }
         guard panIsSideways == true else { return }
@@ -378,6 +394,7 @@ private struct TimeGridSection: View {
     }
 
     private func panCancelled() {
+        pager.dragEnded()
         guard panIsSideways != nil else { return }
         panIsSideways = nil
         if !pager.busy { withAnimation(Motion.smooth(duration: 0.2)) { pager.pan = 0 } }
@@ -386,6 +403,7 @@ private struct TimeGridSection: View {
     /// Lets go on the nearest day -- or, flicked, a week away -- and then (once it has slid there) moves the calendar to it,
     /// with the strip back at rest, so nothing visibly changes.
     private func panEnded(_ drag: DragGesture.Value) {
+        pager.dragEnded()
         defer { panIsSideways = nil }
         guard panIsSideways == true, !pager.busy, model.jump == nil else { return }
         let travelled = pager.pan
@@ -622,6 +640,14 @@ final class CalendarPager: ObservableObject {
     private(set) var busy = false
     /// How many times the calendar has moved by a slide (the hours stay where the reader scrolled them from then on).
     private(set) var commitCount = 0
+    /// Taps are ignored until this moment: forever while a drag is on the calendar, a moment past its end -- a finger that sweeps
+    /// across an event is swiping, not tapping it (the buttons under a simultaneous drag still fire when it lifts).
+    private var swallowTapsUntil: Date = .distantPast
+    var swallowsTap: Bool { Date() < swallowTapsUntil }
+    /// Nothing is sliding and no sweep has just happened.
+    var tapsAllowed: Bool { !busy && !swallowsTap }
+    func dragMoved() { swallowTapsUntil = .distantFuture }
+    func dragEnded() { swallowTapsUntil = Date().addingTimeInterval(0.4) }
 
     /// Slides a page `direction` (1: the next) and then runs `commit` (which moves the calendar there).
     func slide(_ direction: Int, commit: @escaping () -> Void) {

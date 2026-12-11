@@ -106,6 +106,7 @@ struct PostDetailPage: View {
     var body: some View {
         let model = holder.model(session: session, host: host, postId: postId)
         PostDetailContent(model: model)
+            .sourceThemed(host: host)
             .contentMargins(.bottom, barInset, for: .scrollContent)
             .contentMargins(.bottom, barInset, for: .scrollIndicators)
             .barTitle("Post")
@@ -198,7 +199,10 @@ private struct PostDetailContent: View {
 
     private func actions(_ thread: PostThread) -> some View {
         HStack(spacing: 10) {
-            if let link = thread.post.permalink { ShareLink(item: link) { Label("Share", systemImage: "square.and.arrow.up") } }
+            if let link = session.webLink(for: thread.post) {
+                ShareLink(item: link) { Label("Share", systemImage: "square.and.arrow.up") }
+                BrowserLink("Open in Browser", url: link)
+            }
             if model.canEdit(thread.editable) {
                 Menu {
                     Button { editing = thread.editable } label: { Label("Edit", systemImage: "pencil") }

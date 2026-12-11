@@ -32,7 +32,12 @@ struct FeedPager: Equatable, Sendable {
     var order: FeedOrder = .recency
     /// Sources the reader unchecked in the Countabilibar: not shown, not loaded, and they never hold the list back.
     var ignored: Set<FeedSource> = []
-    private var active: [SourceFeed] { feeds.filter { !ignored.contains($0.source) } }
+    /// Sources whose posts must wait for something outside the feed (a Rellm server's branding, which says which of its posts it
+    /// features): they are still loaded -- the first page -- but, like an `ignored` one, take no part in what is safe to show or what
+    /// to fetch next, so they neither blank the other sources nor get paged while their posts can't be shown. Letting go of one
+    /// (`held` shrinks) puts it back in the merge.
+    var held: Set<FeedSource> = []
+    private var active: [SourceFeed] { feeds.filter { !ignored.contains($0.source) && !held.contains($0.source) } }
 
     /// `FeedPost.id`s that are the same post twice (a Rellm post quoted twice, ...) are shown once.
     var deduplicate = true
@@ -153,7 +158,8 @@ struct FeedPager: Equatable, Sendable {
     }
 
     /// Every source is in and out of pages (or failed).
-    var isFinished: Bool { active.allSatisfy { $0.started && !$0.loading && !$0.hasMore } }
+    /// (A held source isn't finished: it has pages the feed will take once it is let go.)
+    var isFinished: Bool { feeds.filter { !ignored.contains($0.source) }.allSatisfy { $0.started && !$0.loading && !$0.hasMore } }
     var isLoading: Bool { feeds.contains { $0.loading } }
     var failures: [(source: FeedSource, message: String)] { feeds.compactMap { f in f.failure.map { (f.source, $0) } } }
     var loadedCount: Int { feeds.reduce(0) { $0 + $1.posts.count } }

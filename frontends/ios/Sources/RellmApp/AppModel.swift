@@ -43,7 +43,9 @@ final class AppModel: ObservableObject {
     let endpoint: ServerEndpoint
 
     @Published private(set) var phase: Phase = .splash
-    @Published private(set) var branding: ServerBranding
+    @Published private(set) var branding: ServerBranding {
+        didSet { session.mainBranding = branding }
+    }
     /// The server's square logos (`[false]` light, `[true]` dark), when loaded.
     @Published private(set) var logos: [Bool: UIImage] = [:]
     @Published private(set) var tabItems: [AppTabItem] = []
@@ -80,6 +82,7 @@ final class AppModel: ObservableObject {
         let cached = cache.load(for: configuration.endpoint)
         self.hadCachedBranding = cached != nil
         self.branding = cached ?? .fallback
+        session.mainBranding = branding
         applyCachedImages()
         rebuildTabItems()
     }
