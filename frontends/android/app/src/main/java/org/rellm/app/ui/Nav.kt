@@ -41,6 +41,8 @@ class Nav(val tabCount: () -> Int) {
     var selectedTab by mutableIntStateOf(0)
     private val stacks = HashMap<Int, SnapshotStateList<Route>>()
     var panel by mutableStateOf<Panel?>(null)
+    /** What the create sheet opens for (read once by the sheet). */
+    var composer by mutableStateOf<ComposerRequest?>(null)
     /** Set to open a link outside the app (the root turns it into a Custom Tab). */
     var externalLink by mutableStateOf<String?>(null)
     var mainHost: String = ""
@@ -69,6 +71,9 @@ class Nav(val tabCount: () -> Int) {
     }
 
     fun open(panel: Panel) { this.panel = panel }
+
+    /** Opens the create sheet for a post, an event, or a message to someone. */
+    fun compose(request: ComposerRequest) { composer = request; panel = Panel.CREATE }
     fun closePanel() { panel = null }
 
     /** Opens a link: a Rellm post/event/profile in the app, anything else in the browser. */

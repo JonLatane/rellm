@@ -248,3 +248,36 @@ class FederatedProfilesTests {
         assertEquals(setOf("a.example/alt"), filter.unverifiedKeys)
     }
 }
+
+class MediaUploadTests {
+    @Test fun filenamesAreMadeHeaderSafe() {
+        assertEquals("photo.jpg", MediaUpload.headerSafe("photo.jpg"))
+        assertEquals("caf_.png", MediaUpload.headerSafe("café.png"))
+        assertEquals("a_b", MediaUpload.headerSafe("a\nb"))
+        assertEquals("upload", MediaUpload.headerSafe("   "))
+        assertEquals(120, MediaUpload.headerSafe("x".repeat(500)).length)
+    }
+
+    @Test fun refusalsAreExplained() {
+        assertEquals("That file is over your storage limit.", MediaUpload.failureMessage(413))
+        assertEquals("You're not allowed to upload here.", MediaUpload.failureMessage(403))
+        assertEquals("The server refused that file.", MediaUpload.failureMessage(422))
+        assertEquals("The upload failed. Try again.", MediaUpload.failureMessage(502))
+    }
+
+    @Test fun progressIsByBytes() {
+        val progress = UploadProgress(listOf(100, 300))
+        assertEquals(0.0, progress.fraction(0, 0), 1e-9)
+        assertEquals(0.125, progress.fraction(0, 50), 1e-9)
+        assertEquals(0.25, progress.fraction(1, 0), 1e-9)
+        assertEquals(0.625, progress.fraction(1, 150), 1e-9)
+        assertEquals(1.0, progress.fraction(1, 9999), 1e-9)
+        assertEquals(1.0, UploadProgress(emptyList()).fraction(0, 0), 1e-9)
+        assertEquals("62%", UploadProgress.percent(0.625))
+    }
+
+    @Test fun visibilityRoundTrips() {
+        for (choice in VisibilityChoice.entries) assertEquals(choice, VisibilityChoice.of(choice.proto))
+        assertNull(VisibilityChoice.of(null))
+    }
+}

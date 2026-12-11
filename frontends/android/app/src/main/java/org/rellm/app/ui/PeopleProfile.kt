@@ -44,6 +44,7 @@ import org.rellm.core.federation.array
 import org.rellm.core.federation.get
 import org.rellm.core.federation.int
 import org.rellm.core.federation.text
+import org.rellm.core.feed.FeedAuthor
 import org.rellm.core.feed.FeedAuthorFilter
 import org.rellm.core.feed.FeedSource
 import org.rellm.core.feed.FeedUser
@@ -276,6 +277,9 @@ fun ProfilePage(ref: ProfileRef) {
                         }
                         if (following) OutlinedButton(action, enabled = !busy) { Text("Following") } else Button(action, enabled = !busy) { Text("Follow") }
                     }
+                    if (profile.canFollow && ref is ProfileRef.Rellm && profile.userId != null) OutlinedButton({
+                        nav.compose(ComposerRequest.Message(host, listOf(FeedAuthor(profile.userId, source, profile.name, profile.handle, profile.avatarUrl, ref))))
+                    }) { Text("Message") }
                     if (profile.self) OutlinedButton({ book.rellmAccounts(host).firstOrNull { it.enabled }?.let { nav.push(Route.EditProfile(it.id)) } }) { Text("Edit Profile") }
                     profile.webUrl?.let { url ->
                         val context = androidx.compose.ui.platform.LocalContext.current

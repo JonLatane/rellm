@@ -223,6 +223,21 @@ fun MyMediaPage() {
         if (accounts.size > 1) Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (a in accounts) FilterChip(a.id == account.id, { chosen = a.id }, label = { Text("${a.shownName} · ${a.host}") })
         }
+        val uploader = remember { MediaUploader(model) }
+        val scope = rememberCoroutineScope()
+        val mediaModel = remember(account.id) { model.pageModel("media:mine:${account.id}") { MediaModel(model, account.host, null, account.id) } }
+        fun upload(uris: List<android.net.Uri>) {
+            if (uris.isEmpty()) return
+            scope.launch { if (uploader.upload(uris, account).isNotEmpty()) mediaModel.reload() }
+        }
+        val photos = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia(20)) { upload(it) }
+        val files = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()) { upload(it) }
+        val busy = uploader.state is MediaUploader.State.Uploading
+        Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton({ photos.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }, enabled = !busy) { Text("Upload Photos & Videos") }
+            OutlinedButton({ files.launch(arrayOf("*/*")) }, enabled = !busy) { Text("Upload Files") }
+        }
+        UploadStatus(uploader, Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
         MediaPage("mine:${account.id}", null, account.host, account.id, "My Media")
     }
 }

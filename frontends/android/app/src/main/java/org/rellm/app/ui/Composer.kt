@@ -1,0 +1,449 @@
+package org.rellm.app.ui
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.Sell
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberTimePickerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.rellm.core.accounts.RellmAccount
+import org.rellm.core.feed.FeedAuthor
+import org.rellm.core.feed.FeedFailure
+import org.rellm.core.feed.FeedUser
+import org.rellm.core.feed.MediaItem
+import org.rellm.core.feed.RellmDataSource
+import org.rellm.core.feed.VisibilityChoice
+import rellm.Users
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+
+/** What the create sheet is open for (a person's page asks for a message to them; the Messages panel for a new message). */
+sealed interface ComposerRequest {
+    data class Post(val host: String? = null) : ComposerRequest
+    data class Event(val host: String? = null) : ComposerRequest
+    data class Message(val host: String? = null, val to: List<FeedAuthor> = emptyList()) : ComposerRequest
+}
+
+private sealed interface Target {
+    val id: String
+    val label: String
+    data class Rellm(val account: RellmAccount) : Target { override val id get() = account.id; override val label get() = "${account.shownName} · ${account.host}" }
+    data class Mastodon(val accountId: String, val handle: String) : Target { override val id get() = accountId; override val label get() = handle }
+    data class Bluesky(val accountId: String, val handle: String) : Target { override val id get() = accountId; override val label get() = "@$handle" }
+}
+
+private enum class Kind(val label: String) { POST("Post"), EVENT("Event"), MESSAGE("Message") }
+
+/** The create sheet: a post, an event or a message as one of the reader's Rellm accounts -- or a post to a connected Mastodon or Bluesky account. */
+@Composable
+fun CreatePanel() {
+    val model = LocalModel.current
+    val nav = LocalNav.current
+    val book by model.accounts.bookFlow.collectAsState()
+    val scope = rememberCoroutineScope()
+    val inbox = rememberInbox()
+    val request = remember { nav.composer.also { nav.composer = null } }
+    val targets = book.rellm.filter { it.enabled && !it.needsPassword }.map { Target.Rellm(it) } +
+        book.enabledMastodon.map { Target.Mastodon(it.id, it.handle) } + book.enabledBluesky.map { Target.Bluesky(it.id, it.handle) }
+    var kind by remember { mutableStateOf(when (request) { is ComposerRequest.Event -> Kind.EVENT; is ComposerRequest.Message -> Kind.MESSAGE; else -> Kind.POST }) }
+    val wantedHost = when (request) { is ComposerRequest.Post -> request.host; is ComposerRequest.Event -> request.host; is ComposerRequest.Message -> request.host; null -> null }
+    // People picked on a server mean someone there: a message to them can only be sent from an account on that server.
+    val requiredHost = (request as? ComposerRequest.Message)?.takeIf { it.to.isNotEmpty() }?.host
+    var chosen by remember { mutableStateOf<String?>(null) }
+    val target = targets.firstOrNull { it.id == chosen }
+        ?: targets.firstOrNull { it is Target.Rellm && it.account.host == (requiredHost ?: wantedHost) && model.accounts.book.activeRellmAccount(it.account.host)?.id == it.account.id }
+        ?: targets.firstOrNull { it is Target.Rellm && it.account.host == (requiredHost ?: wantedHost) }
+        ?: targets.firstOrNull { it is Target.Rellm && it.account.host == model.endpoint.host }
+        ?: targets.firstOrNull()
+    var title by remember { mutableStateOf("") }
+    var content by remember { mutableStateOf("") }
+    var link by remember { mutableStateOf("") }
+    var subject by remember { mutableStateOf("") }
+    var location by remember { mutableStateOf("") }
+    var rsvps by remember { mutableStateOf(true) }
+    var visibility by remember { mutableStateOf(VisibilityChoice.GLOBAL_PUBLIC) }
+    val zoneState = remember { mutableStateOf<ZoneId>(ZoneId.systemDefault()) }
+    val zone = zoneState.value
+    var starts by remember { mutableStateOf(LocalDateTime.of(LocalDate.now(), LocalTime.of(LocalTime.now().hour, 0)).plusHours(1)) }
+    var ends by remember { mutableStateOf(starts.plusHours(1)) }
+    val attached = remember { mutableStateListOf<MediaItem>() }
+    val tagged = remember { mutableStateListOf<FeedAuthor>() }
+    val recipients = remember { mutableStateListOf<FeedAuthor>().also { list -> (request as? ComposerRequest.Message)?.to?.let(list::addAll) } }
+    var picking by remember { mutableStateOf(false) }
+    var attaching by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val rellmTarget = target as? Target.Rellm
+
+    // The people and files picked belong to the server they were picked on.
+    LaunchedEffect(rellmTarget?.account?.host) { if (attached.isNotEmpty() || tagged.isNotEmpty() || (requiredHost == null && recipients.isNotEmpty())) { attached.clear(); tagged.clear(); if (requiredHost == null) recipients.clear() } }
+
+    Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (target == null) { EmptyState("Sign in first", "Posting, events and messages need an account on a Rellm server."); OutlinedButton({ nav.open(Panel.ACCOUNTS) }) { Text("Open Accounts") }; return@Column }
+        val missing = requiredHost?.takeIf { host -> rellmTarget?.account?.host != host }
+        if (missing != null) { ErrorLine("Sign in to $missing to message them."); return@Column }
+        SectionHeader(if (kind == Kind.MESSAGE) "Send as" else "Post as", Modifier.padding(horizontal = 0.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (t in targets) {
+                if (requiredHost != null && !(t is Target.Rellm && t.account.host == requiredHost)) continue
+                if (kind != Kind.POST && t !is Target.Rellm) continue
+                FilterChip(t.id == target.id, { chosen = t.id }, label = { Text(t.label, maxLines = 1) })
+            }
+        }
+        if (target is Target.Rellm) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (k in Kind.entries) FilterChip(kind == k, { kind = k; error = null }, label = { Text(k.label) })
+        } else kind = Kind.POST
+
+        when (kind) {
+            Kind.MESSAGE -> {
+                SectionHeader("To", Modifier.padding(horizontal = 0.dp))
+                PeopleList(recipients, "Add people", Icons.Filled.PersonAdd) { picking = true }
+                OutlinedTextField(subject, { subject = it }, label = { Text("Subject (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(content, { content = it }, label = { Text("Message") }, minLines = 4, modifier = Modifier.fillMaxWidth())
+            }
+            else -> {
+                if (target is Target.Rellm) OutlinedTextField(title, { title = it }, label = { Text(if (kind == Kind.EVENT) "Title" else "Title (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    content, { content = it },
+                    label = { Text(when { target !is Target.Rellm -> "What's happening?"; kind == Kind.EVENT -> "Description"; else -> "What's on your mind?" }) },
+                    supportingText = if (target is Target.Rellm) ({ Text("Markdown. Mention people with @username.") }) else null,
+                    minLines = 4, modifier = Modifier.fillMaxWidth(),
+                )
+                if (target is Target.Rellm && kind == Kind.POST) OutlinedTextField(link, { link = it }, label = { Text("Link (optional)") }, singleLine = true, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth())
+                if (kind == Kind.EVENT) {
+                    OutlinedTextField(location, { location = it }, label = { Text("Location") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    SectionHeader("When", Modifier.padding(horizontal = 0.dp))
+                    DateTimeField("Starts", starts, zone) { picked ->
+                        // Moving the start moves the end with it, so the length is kept.
+                        val length = java.time.Duration.between(starts, ends).coerceAtLeast(java.time.Duration.ZERO)
+                        starts = picked; ends = picked.plus(length)
+                    }
+                    DateTimeField("Ends", ends, zone) { ends = it }
+                    TimeZoneField(zoneState)
+                    Row(verticalAlignment = Alignment.CenterVertically) { Text("Allow RSVPs", Modifier.weight(1f)); Switch(rsvps, { rsvps = it }) }
+                }
+                if (target is Target.Rellm) {
+                    VisibilityField(visibility) { visibility = it }
+                    SectionHeader("Attachments", Modifier.padding(horizontal = 0.dp))
+                    for (item in attached.toList()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MediaThumb(item, Modifier.size(44.dp).clip(RoundedCornerShape(6.dp)))
+                        Text(item.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        IconButton({ attached.remove(item) }) { Icon(Icons.Filled.Close, "Remove ${item.title}") }
+                    }
+                    OutlinedButton({ attaching = true }) { Icon(Icons.Filled.AttachFile, null, Modifier.size(18.dp)); Text("  Add media") }
+                    if (kind == Kind.POST) {
+                        SectionHeader("Tag people", Modifier.padding(horizontal = 0.dp))
+                        PeopleList(tagged, "Tag someone", Icons.Filled.Sell) { picking = true }
+                    }
+                }
+            }
+        }
+        error?.let { ErrorLine(it) }
+        val canSend = !busy && when (kind) {
+            Kind.MESSAGE -> recipients.isNotEmpty() && content.isNotBlank()
+            Kind.EVENT -> title.isNotBlank() && !ends.isBefore(starts)
+            Kind.POST -> content.isNotBlank() || (target is Target.Rellm && (title.isNotBlank() || link.isNotBlank() || attached.isNotEmpty()))
+        }
+        Button({
+            busy = true; error = null
+            scope.launch {
+                try {
+                    when (target) {
+                        is Target.Rellm -> {
+                            val account = target.account
+                            val ds = model.dataSource(account.host, account.id)
+                            when (kind) {
+                                Kind.MESSAGE -> {
+                                    ds.sendMessage(recipients.map { it.id }, subject, content.trim())
+                                    nav.closePanel()
+                                    inbox.refresh()
+                                }
+                                Kind.EVENT -> {
+                                    val draft = RellmDataSource.PostDraft(title = title, content = content, visibility = visibility.proto, mediaIds = attached.map { it.mediaId })
+                                    val created = ds.createEvent(RellmDataSource.EventDraft(draft, starts.atZone(zone).toInstant(), ends.atZone(zone).toInstant(), zone.id, location, rsvps), account.userId)
+                                    nav.closePanel(); nav.push(Route.Event(account.host, created.id))
+                                }
+                                Kind.POST -> {
+                                    val draft = RellmDataSource.PostDraft(title = title, content = content, link = link, visibility = visibility.proto, mediaIds = attached.map { it.mediaId }, taggedUserIds = tagged.map { it.id })
+                                    val created = ds.createPost(draft, account.userId)
+                                    nav.closePanel(); nav.push(Route.Post(account.host, created.sourceId))
+                                }
+                            }
+                        }
+                        is Target.Mastodon -> { model.accounts.performMastodon(target.accountId) { a -> model.accounts.mastodonApi.post(a.instanceHost, a.accessToken, content.trim()) }; nav.closePanel() }
+                        is Target.Bluesky -> { model.accounts.performBluesky(target.accountId) { a -> model.accounts.blueskyApi.createPost(a.pdsHost, a.accessJwt, a.did, content.trim()) }; nav.closePanel() }
+                    }
+                    model.dropPageModels("posts:"); model.dropPageModels("events:")
+                } catch (e: CancellationException) { throw e } catch (e: Exception) { error = FeedFailure.message(e) } finally { busy = false }
+            }
+        }, enabled = canSend, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "Sending…" else when (kind) { Kind.MESSAGE -> "Send"; Kind.EVENT -> "Create Event"; Kind.POST -> "Post" }) }
+    }
+
+    if (picking && rellmTarget != null) {
+        val list = if (kind == Kind.MESSAGE) recipients else tagged
+        UserPickerDialog(rellmTarget.account, setOf(rellmTarget.account.userId), list, if (kind == Kind.MESSAGE) "Send to" else "Tag people") { picking = false }
+    }
+    if (attaching && rellmTarget != null) MediaAttachDialog(rellmTarget.account, attached) { attaching = false }
+}
+
+@Composable
+private fun PeopleList(people: MutableList<FeedAuthor>, addLabel: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onAdd: () -> Unit) {
+    for (person in people.toList()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Avatar(person, 28.dp)
+        Text(person.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        IconButton({ people.remove(person) }) { Icon(Icons.Filled.Close, "Remove ${person.name}") }
+    }
+    OutlinedButton(onAdd) { Icon(icon, null, Modifier.size(18.dp)); Text("  $addLabel") }
+}
+
+@Composable
+private fun VisibilityField(value: VisibilityChoice, onChange: (VisibilityChoice) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Column {
+        Box {
+            OutlinedButton({ open = true }, Modifier.fillMaxWidth()) { Text("Who can see it: ${value.label}", Modifier.weight(1f)) }
+            DropdownMenu(open, { open = false }) {
+                for (choice in VisibilityChoice.entries) DropdownMenuItem(text = { Column { Text(choice.label); Text(choice.summary, fontSize = 12.sp, color = LocalAppTheme.current.muted) } }, onClick = { open = false; onChange(choice) })
+            }
+        }
+        Text(value.summary, fontSize = 12.sp, color = LocalAppTheme.current.muted, modifier = Modifier.padding(start = 4.dp, top = 2.dp))
+    }
+}
+
+private val DISPLAY = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
+
+/** A date and time, each picked in its own dialog (in the event's time zone). */
+@Composable
+private fun DateTimeField(label: String, value: LocalDateTime, zone: ZoneId, onChange: (LocalDateTime) -> Unit) {
+    var step by remember { mutableStateOf(0) }
+    var pickedDate by remember { mutableStateOf(value.toLocalDate()) }
+    OutlinedButton({ pickedDate = value.toLocalDate(); step = 1 }, Modifier.fillMaxWidth().semantics { contentDescription = "$label ${DISPLAY.format(value)}" }) {
+        Text(label, Modifier.weight(1f)); Text(DISPLAY.format(value))
+    }
+    if (step == 1) {
+        val state = rememberDatePickerState(initialSelectedDateMillis = value.toLocalDate().atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
+        DatePickerDialog(
+            onDismissRequest = { step = 0 },
+            confirmButton = { TextButton({ state.selectedDateMillis?.let { pickedDate = Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate() }; step = 2 }) { Text("Next") } },
+            dismissButton = { TextButton({ step = 0 }) { Text("Cancel") } },
+        ) { DatePicker(state) }
+    }
+    if (step == 2) {
+        val state = rememberTimePickerState(initialHour = value.hour, initialMinute = value.minute, is24Hour = android.text.format.DateFormat.is24HourFormat(androidx.compose.ui.platform.LocalContext.current))
+        AlertDialog(
+            onDismissRequest = { step = 0 }, title = { Text("$label — ${zone.id}") }, text = { TimePicker(state) },
+            confirmButton = { TextButton({ onChange(LocalDateTime.of(pickedDate, LocalTime.of(state.hour, state.minute))); step = 0 }) { Text("OK") } },
+            dismissButton = { TextButton({ step = 0 }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+private fun TimeZoneField(zone: androidx.compose.runtime.MutableState<ZoneId>) {
+    var open by remember { mutableStateOf(false) }
+    OutlinedButton({ open = true }, Modifier.fillMaxWidth()) { Text("Time zone", Modifier.weight(1f)); Text(zone.value.id) }
+    if (open) {
+        var query by remember { mutableStateOf("") }
+        val zones = remember { ZoneId.getAvailableZoneIds().filter { '/' in it && !it.startsWith("Etc/") && !it.startsWith("SystemV/") }.sorted() }
+        AlertDialog(
+            onDismissRequest = { open = false }, title = { Text("Time zone") },
+            text = {
+                Column {
+                    OutlinedTextField(query, { query = it }, label = { Text("Search") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                        items(zones.filter { it.contains(query.trim().replace(' ', '_'), ignoreCase = true) }, key = { it }) { id ->
+                            Text(id, Modifier.fillMaxWidth().clickable { zone.value = ZoneId.of(id); open = false }.padding(vertical = 10.dp), fontWeight = if (id == zone.value.id) androidx.compose.ui.text.font.FontWeight.Bold else null)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton({ open = false }) { Text("Close") } },
+        )
+    }
+}
+
+@Composable
+fun MediaThumb(item: MediaItem, modifier: Modifier = Modifier) {
+    val model = LocalModel.current
+    Box(modifier.background(LocalAppTheme.current.surfaceVariant), Alignment.Center) {
+        if (item.thumbnailUrl != null) AsyncImage(model.authorize(item.thumbnailUrl!!), item.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        else Text(when (item.kind) { org.rellm.core.feed.MediaKind.VIDEO -> "🎬"; org.rellm.core.feed.MediaKind.AUDIO -> "🎵"; org.rellm.core.feed.MediaKind.IMAGE -> "🖼️"; else -> "📄" }, fontSize = 20.sp)
+    }
+}
+
+// Pickers
+
+/** Picks people on one server (to tag, to message), with a search that waits for the typing to settle. */
+@Composable
+fun UserPickerDialog(account: RellmAccount, excluding: Set<String>, selected: MutableList<FeedAuthor>, title: String, onDone: () -> Unit) {
+    val model = LocalModel.current
+    var query by remember { mutableStateOf("") }
+    var results by remember { mutableStateOf<List<FeedUser>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var failed by remember { mutableStateOf(false) }
+    LaunchedEffect(query) {
+        if (query.isNotEmpty()) delay(250)
+        loading = true; failed = false
+        try {
+            val text = query.trim()
+            results = model.dataSource(account.host, account.id).users(if (text.isEmpty()) Users.UserListingType.EVERYONE else Users.UserListingType.USERS_TEXT_SEARCH, text.ifEmpty { null }).users
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { results = emptyList(); failed = true }
+        loading = false
+    }
+    AlertDialog(
+        onDismissRequest = onDone, title = { Text(title) },
+        text = {
+            Column(Modifier.heightIn(max = 420.dp)) {
+                PageSearchField(query, { query = it }, "Search people")
+                if (failed) ErrorLine("Couldn't search people. Try again.")
+                if (loading) Loading(Modifier.fillMaxWidth().padding(8.dp))
+                LazyColumn {
+                    items(results.filter { it.author.id !in excluding }, key = { it.listId }) { user ->
+                        val isSelected = selected.any { it.id == user.author.id }
+                        Row(
+                            Modifier.fillMaxWidth().clickable { if (isSelected) selected.removeAll { it.id == user.author.id } else selected.add(user.author) }.padding(vertical = 6.dp)
+                                .semantics { contentDescription = user.author.name + if (isSelected) ", selected" else "" },
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Avatar(user.author, 36.dp)
+                            Column(Modifier.weight(1f)) {
+                                Text(user.author.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(user.author.handle, fontSize = 12.sp, color = LocalAppTheme.current.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            if (isSelected) Icon(Icons.Filled.CheckCircle, null, tint = LocalAppTheme.current.tint)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onDone) { Text("Done") } },
+    )
+}
+
+/** Picks (and uploads) media from one account's library to attach. */
+@Composable
+fun MediaAttachDialog(account: RellmAccount, selected: MutableList<MediaItem>, onDone: () -> Unit) {
+    val model = LocalModel.current
+    val scope = rememberCoroutineScope()
+    val media = remember(account.id) { MediaModel(model, account.host, null, account.id) }
+    val uploader = remember { MediaUploader(model) }
+    LaunchedEffect(media) { media.reload() }
+    fun upload(uris: List<android.net.Uri>) {
+        if (uris.isEmpty()) return
+        scope.launch {
+            val ids = uploader.upload(uris, account).toSet()
+            if (ids.isNotEmpty()) {
+                media.reload()
+                // What was just uploaded (by its IDs, not "whatever is new") is attached straight away.
+                delay(600)
+                for (item in media.items.filter { it.mediaId in ids }) if (selected.none { it.id == item.id }) selected.add(item)
+            }
+        }
+    }
+    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { upload(it) }
+    val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { upload(it) }
+    AlertDialog(
+        onDismissRequest = onDone, title = { Text("Add media") },
+        text = {
+            Column(Modifier.heightIn(max = 480.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton({ photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }, enabled = uploader.state !is MediaUploader.State.Uploading) { Icon(Icons.Filled.PhotoLibrary, null, Modifier.size(18.dp)); Text("  Photos") }
+                    OutlinedButton({ files.launch(arrayOf("*/*")) }, enabled = uploader.state !is MediaUploader.State.Uploading) { Icon(Icons.Filled.AttachFile, null, Modifier.size(18.dp)); Text("  Files") }
+                }
+                UploadStatus(uploader)
+                media.error?.let { ErrorLine(it, onRetry = media::reload) }
+                if (media.items.isEmpty() && !media.loading) Text("Nothing in your media yet.", color = LocalAppTheme.current.muted)
+                LazyVerticalGrid(GridCells.Adaptive(88.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    gridItems(media.items, key = { it.id }) { item ->
+                        val isSelected = selected.any { it.id == item.id }
+                        Box(
+                            Modifier.size(88.dp).clip(RoundedCornerShape(10.dp)).clickable { if (isSelected) selected.removeAll { it.id == item.id } else selected.add(item) }
+                                .semantics { contentDescription = item.title + if (isSelected) ", selected" else "" },
+                        ) {
+                            MediaThumb(item, Modifier.fillMaxSize())
+                            Icon(
+                                if (isSelected) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked, null,
+                                tint = if (isSelected) LocalAppTheme.current.tint else androidx.compose.ui.graphics.Color.White, modifier = Modifier.align(Alignment.TopEnd).padding(4.dp),
+                            )
+                        }
+                        LaunchedEffect(item.id) { if (item.id == media.items.lastOrNull()?.id) media.loadMore() }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onDone) { Text("Done") } },
+    )
+}

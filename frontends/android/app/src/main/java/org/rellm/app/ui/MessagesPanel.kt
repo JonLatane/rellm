@@ -35,6 +35,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Check
@@ -181,6 +182,7 @@ private fun MessagesContent(inbox: InboxModel, tab: MessagesTab, setTab: (Messag
     val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxWidth()) {
         TabChipRow(shownTabs, shown, ::count, setTab, Modifier.padding(vertical = 6.dp))
+        if (shown == MessagesTab.MESSAGES) TextButton({ nav.compose(ComposerRequest.Message()) }, Modifier.padding(horizontal = 8.dp)) { Icon(Icons.Filled.Edit, null, Modifier.size(16.dp)); Text("  New Message") }
         PullToRefreshBox(inbox.loading, { scope.launch { inbox.refresh() } }, Modifier.weight(1f)) {
             // Fulfillment is the admin accounts' tab: another account's orders don't make a plain account's section an (empty) queue.
             val onTab = accounts.filter { a ->
