@@ -65,6 +65,13 @@ class GrpcWebStreamingTests {
         assertTrue(seconds < 10, "took $seconds s")
     }
 
+    @Test fun aHeaderThatOnlyDeclaresABigFrameReservesNothing() {
+        val reader = GrpcWeb.FrameReader()
+        // 64 MiB declared, nothing delivered: no frame, five bytes pending, and the next bytes still complete a small frame later.
+        assertEquals(0, reader.feed(byteArrayOf(0, 0x04, 0, 0, 0)).size)
+        assertEquals(5, reader.pending)
+    }
+
     @Test fun anAbsurdLengthIsABrokenStream() {
         assertFailsWith<GrpcWeb.WireException> { GrpcWeb.FrameReader().feed(byteArrayOf(0, 0x7f, 0, 0, 0)) }
     }

@@ -68,8 +68,8 @@ object GrpcWeb {
 
     /**
      * Cuts a response that arrives in arbitrary pieces (a server stream) into frames; what is left over waits for the next piece. The unfinished
-     * frame is kept in one buffer that grows by doubling (and is sized for the whole frame once its header is in), so a big frame delivered in
-     * small reads costs a copy of each byte, not of everything received so far for every read.
+     * frame is kept in one buffer that grows by doubling as bytes arrive, so a big frame delivered in small reads costs about a copy of each byte,
+     * not of everything received so far for every read.
      */
     class FrameReader {
         private var buffer = ByteArray(INITIAL)
@@ -86,11 +86,9 @@ object GrpcWeb {
                 val length = ((buffer[start + 1].toInt() and 0xFF) shl 24) or ((buffer[start + 2].toInt() and 0xFF) shl 16) or
                     ((buffer[start + 3].toInt() and 0xFF) shl 8) or (buffer[start + 4].toInt() and 0xFF)
                 if (length < 0 || length > MAX_FRAME) throw WireException("frame too large")
-                if (length > end - start - 5) {
-                    // The rest of this frame is still to come: make room for all of it now.
-                    ensureRoom(5 + length - (end - start))
-                    break
-                }
+                // The rest of this frame is still to come. (Room is made only for bytes that have arrived: a header that merely *declares* a big
+                // frame reserves nothing, so a server can't make the app allocate by promising data.)
+                if (length > end - start - 5) break
                 frames += Frame(flag, buffer.copyOfRange(start + 5, start + 5 + length))
                 start += 5 + length
             }

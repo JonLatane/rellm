@@ -222,7 +222,8 @@ class AccountsController(private val app: AppModel) {
 
     suspend fun finishMastodon(callback: android.net.Uri): Boolean = run {
         val query = callback.queryParameterNames.associateWith { callback.getQueryParameter(it).orEmpty() }
-        app.accounts.finishPendingMastodon(query)
+        // The stored request is spent as it is read, so the exchange itself is never cancelled half way (the panel closing, say).
+        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { app.accounts.finishPendingMastodon(query) }
     }
 
     suspend fun loadDetails(account: org.rellm.core.accounts.RellmAccount) {
@@ -326,8 +327,8 @@ private fun AccountsAndServers() {
     val callback by model.mastodonCallback.collectAsState()
     LaunchedEffect(callback) {
         val uri = callback ?: return@LaunchedEffect
-        model.consumeMastodonCallback()
-        if (controller.finishMastodon(uri)) form = form.copy(instance = "", open = false)
+        // Cleared only once the exchange is over: clearing it first changes this effect's key and would cancel the exchange that is running.
+        try { if (controller.finishMastodon(uri)) form = form.copy(instance = "", open = false) } finally { model.consumeMastodonCallback() }
     }
 
     fun lookFor(host: String): ServerLook {
