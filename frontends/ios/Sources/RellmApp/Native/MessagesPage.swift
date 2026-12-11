@@ -501,7 +501,9 @@ struct MessageThreadPage: View {
                     .accessibilityLabel("Send")
                 }
                 .padding(10)
-                if let error = error ?? model.markError { ErrorLine(message: error).padding(.horizontal, 12).padding(.bottom, 8) }
+                // (A failed reply and a failed "Mark as unread" are each shown: one doesn't hide the other.)
+                if let error { ErrorLine(message: error).padding(.horizontal, 12).padding(.bottom, 8) }
+                if let markError = model.markError { ErrorLine(message: markError).padding(.horizontal, 12).padding(.bottom, 8) }
             }
             .clearingBarAndKeyboard()
             // (On the popover's glass the reply box is a blur of it instead of a solid page color.)
@@ -722,6 +724,7 @@ struct MessageThreadPage: View {
                 let apply = ids.subtracting(heldUnread)
                 guard !apply.isEmpty else { return true }
                 session.inbox.mark(apply, unread: false, accountId: account.id)
+                markError = nil
                 noteWritten(apply)
                 withAnimation(.smooth) {
                     messages = messages.map { message in
@@ -742,8 +745,10 @@ struct MessageThreadPage: View {
             let onScreenNow = onScreen.contains(id)
             if onScreenNow { heldUnread.insert(id) }
             timers.removeValue(forKey: id)?.cancel()
-            markError = nil
             let done = await serialized { [self] in
+                // (Cleared when this write's turn comes, not when it was asked for: one queued behind a write that fails must
+                // not wipe that failure before it is shown, and a success leaves no stale one.)
+                markError = nil
                 do {
                     try await data.markMessages([id], unread: true)
                 } catch {

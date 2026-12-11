@@ -216,8 +216,9 @@ final class FederatedProfileRequestTests: XCTestCase {
         let asked = try Rellm_GetUsersRequest(serializedBytes: fake.calls("GetUsers")[0].body)
         XCTAssertEqual(asked.userID, "u9")
         XCTAssertEqual(asked.username, "")
-        let url = try XCTUnwrap(ProfileRef.rellmUser(id: "u9", host: "b.example").url)
-        XCTAssertEqual(ProfileRef(url: url), .rellmUser(id: "u9", host: "b.example"))
+        for ref in [ProfileRef.rellmUser(id: "u9", host: "b.example"), .rellmUser(id: "u9", host: "b.example", accountId: "rellm:b.example:u9")] {
+            XCTAssertEqual(ref.url.flatMap { ProfileRef(url: $0) }, ref)
+        }
     }
 
     func testEventsOfSeveralAccountsOnOneServerAreMerged() async throws {

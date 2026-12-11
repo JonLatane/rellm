@@ -200,7 +200,8 @@ private struct MainTabs: View {
                     .padding(.top, 4 + safeTop)
                     .padding(.bottom, max(safeBottom, 8))
                     .disabled(session.eventPreview != nil)
-                    .accessibilityHidden(session.eventPreview != nil)
+                    // (Nor reachable by VoiceOver under a preview or the Messages/Starred popover, which is modal.)
+                    .accessibilityHidden(session.eventPreview != nil || session.panel != nil)
                     .transition(.move(edge: .leading).combined(with: .opacity))
                 }
                 ZStack(alignment: wide ? .bottomLeading : .bottom) {

@@ -210,7 +210,6 @@ struct RellmDataSource: Sendable {
         hasNextPage(reported: response.hasHasNextPage_p ? response.hasNextPage_p : nil, count: response.users.count, pageSize: usersPageSize)
     }
 
-    /// One user by username (a profile page).
     /// A user by their stable ID.
     func user(id: String) async throws -> FeedUser? {
         var request = Rellm_GetUsersRequest()
@@ -220,6 +219,7 @@ struct RellmDataSource: Sendable {
         return response.users.first { $0.id == id }.map(adapter.user)
     }
 
+    /// One user by username (a profile page).
     func user(username: String) async throws -> FeedUser? {
         var request = Rellm_GetUsersRequest()
         request.username = username
