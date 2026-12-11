@@ -141,6 +141,11 @@ class AppModel(context: Context) {
         }
     }
 
+    /** Reads the server's branding again now (after an admin saved its settings). */
+    fun refreshNow() {
+        if (phase == Phase.READY) scope.launch { refresh() }
+    }
+
     fun refreshIfStale() {
         if (phase != Phase.READY || System.currentTimeMillis() - lastRefresh < STALE_MS) return
         scope.launch { refresh() }

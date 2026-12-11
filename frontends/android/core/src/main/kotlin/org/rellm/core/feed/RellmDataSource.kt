@@ -750,6 +750,13 @@ class RellmDataSource(
         call("GetMarketProducts", Market.GetMarketProductsRequest.getDefaultInstance()) { Market.GetMarketProductsResponse.parseFrom(it) }
             .marketProductsList.map(MarketAdapter::product).filter { !it.delisted }
 
+    /** Reads the configuration afresh, lets [edit] change it, and saves it (`ConfigureServer` replaces the whole configuration). The saved configuration comes back. */
+    suspend fun configureServer(edit: (ServerConfigurationOuterClass.ServerConfiguration.Builder) -> Unit): ServerConfigurationOuterClass.ServerConfiguration {
+        val builder = serverConfiguration().toBuilder()
+        edit(builder)
+        return call("ConfigureServer", builder.build()) { ServerConfigurationOuterClass.ServerConfiguration.parseFrom(it) }
+    }
+
     /** Whether the server's Market is open (a server that doesn't say is taken to be open). */
     suspend fun marketEnabled(): Boolean = serverConfiguration().let { !it.hasMarketSettings() || it.marketSettings.enabled }
 

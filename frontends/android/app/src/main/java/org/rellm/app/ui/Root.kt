@@ -368,6 +368,7 @@ private fun routeTitle(route: Route): String = when (route) {
     Route.MyMedia -> "My Media"
     Route.Sessions -> "Sessions"
     is Route.EditProfile -> "Edit Profile"
+    is Route.ServerSettings -> "Server Settings"
     Route.Settings -> "Settings"
 }
 

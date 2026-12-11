@@ -570,6 +570,10 @@ private fun RellmAccountDetails(account: org.rellm.core.accounts.RellmAccount, c
             val marketIndex = tabs.indexOfFirst { (it.target as? org.rellm.core.NavigationTab.Target.Page)?.page == PredefinedPage.MARKET }
             if (marketIndex >= 0) OutlinedButton({ nav.select(marketIndex) }) { Text("Market") }
         }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton({ nav.closePanel(); nav.push(Route.EditProfile(account.id)) }) { Text("Edit Profile") }
+            if (account.host in LocalModel.current.adminHosts.collectAsState().value) OutlinedButton({ nav.closePanel(); nav.push(Route.ServerSettings(account.host)) }) { Text("Server Settings") }
+        }
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("Subscriptions", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
             when {

@@ -381,3 +381,65 @@ class FollowStateTests {
         assertTrue(FollowState.FRIENDS.isFollowing && !FollowState.REQUESTED.isFollowing)
     }
 }
+
+class ServerSettingsTests {
+    @Test
+    fun aboutBlankClearsAndTheRestIsKept() {
+        val start = rellm.ServerConfigurationOuterClass.ServerConfiguration.newBuilder()
+        start.serverInfo = rellm.ServerConfigurationOuterClass.ServerInfo.newBuilder().setName("Old").setShortName("O").setPrivacyPolicy("keep me").build()
+        ServerAboutDraft(name = "New", shortName = "  ", description = "About us", privacyPolicy = "keep me").apply(start)
+        val out = ServerAboutDraft.of(start.build())
+        assertEquals("New", out.name)
+        assertEquals("", out.shortName)
+        assertFalse(start.serverInfo.hasShortName())
+        assertEquals("About us", out.description)
+        assertEquals("keep me", out.privacyPolicy)
+    }
+
+    @Test
+    fun featureDraftsRoundTripAndLeaveOtherFeaturesAlone() {
+        val config = rellm.ServerConfigurationOuterClass.ServerConfiguration.newBuilder()
+        val draft = FeatureDraft(visible = false, aliasSingular = " Note ", aliasPlural = "Notes", enableReplies = false, defaultSort = DefaultPostsSortAlias.POPULAR)
+        draft.apply(config, FeatureKind.POSTS)
+        val saved = FeatureDraft.of(config.build(), FeatureKind.POSTS)
+        assertFalse(saved.visible)
+        assertEquals("Note", saved.aliasSingular)
+        assertFalse(saved.enableReplies)
+        assertEquals(DefaultPostsSortAlias.POPULAR, saved.defaultSort)
+        // Events keep their own defaults.
+        
+        val events = FeatureDraft(calendarLookbackDays = "14", showStartedOrLongEventsByDefault = true)
+        events.apply(config, FeatureKind.EVENTS)
+        assertEquals("14", FeatureDraft.of(config.build(), FeatureKind.EVENTS).calendarLookbackDays)
+        assertEquals("Note", FeatureDraft.of(config.build(), FeatureKind.POSTS).aliasSingular)
+        FeatureDraft(calendarLookbackDays = "soon").apply(config, FeatureKind.EVENTS)
+        assertEquals("", FeatureDraft.of(config.build(), FeatureKind.EVENTS).calendarLookbackDays)
+    }
+
+    @Test
+    fun byteUnitsAreBinaryAndRefuseNonsense() {
+        assertEquals(1L shl 30, ByteUnit.GIGABYTES.bytesForText("1"))
+        assertEquals((1.5 * (1L shl 30)).toLong(), ByteUnit.GIGABYTES.bytesForText("1,5"))
+        assertNull(ByteUnit.MEGABYTES.bytesForText("-3"))
+        assertNull(ByteUnit.MEGABYTES.bytesForText("lots"))
+        assertNull(ByteUnit.GIGABYTES.bytesForText("1e30"))
+        assertEquals("3" to ByteUnit.GIGABYTES, ByteUnit.display(3L shl 30))
+        assertEquals("512" to ByteUnit.MEGABYTES, ByteUnit.display(512L shl 20))
+        assertEquals("1.50" to ByteUnit.GIGABYTES, ByteUnit.display((1.5 * (1L shl 30)).toLong()))
+    }
+
+    @Test
+    fun colorsAndPermissions() {
+        assertEquals(0xFF336699.toInt(), ServerColorValue.argb("#369"))
+        assertEquals("#336699", ServerColorValue.hex(0xFF336699.toInt()))
+        assertNull(ServerColorValue.argb("blue"))
+        assertEquals("View Users", PermissionSet.label(rellm.Permissions.Permission.VIEW_USERS))
+        assertTrue(rellm.Permissions.Permission.ADMIN in PermissionSet.grantable)
+        val config = rellm.ServerConfigurationOuterClass.ServerConfiguration.newBuilder()
+        PermissionSet.STANDARD.set(listOf(rellm.Permissions.Permission.VIEW_POSTS), config)
+        assertEquals(listOf(rellm.Permissions.Permission.VIEW_POSTS), PermissionSet.STANDARD.permissions(config.build()))
+        assertTrue(PermissionSet.BASIC.permissions(config.build()).isEmpty())
+    }
+}
+
+private object DefaultPostsSortAlias { val POPULAR = rellm.ServerConfigurationOuterClass.DefaultPostsSort.DEFAULT_POSTS_SORT_POPULAR }
