@@ -63,6 +63,10 @@ import org.rellm.core.feed.SourceKind
 @Composable
 fun Panels(model: AppModel) {
     val nav = LocalNav.current
+    val inbox = rememberInbox()
+    val book by model.accounts.bookFlow.collectAsState()
+    // The inbox is read in the background so the nav bar's badges stay current.
+    LaunchedEffect(book.rellm.map { it.id to (it.enabled && !it.needsPassword) }) { inbox.run() }
     val panel = nav.panel ?: return
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = { nav.closePanel() }, sheetState = state, containerColor = LocalAppTheme.current.background, contentColor = LocalAppTheme.current.text) {
