@@ -1,5 +1,6 @@
 import AVFoundation
 import AVKit
+import Combine
 import MediaPlayer
 import SwiftUI
 
@@ -1180,11 +1181,18 @@ private struct InlineControls: View {
 }
 
 /// The player behind a `GifvPlayer`: a muted, repeating clip with a player of its own (it shares nothing with `VideoCenter`), made
-/// only while the clip is on screen and released as soon as it is not, so a feed of GIFs never decodes them all at once.
+/// only while the clip is wanted on screen and released as soon as it is not, so a feed of GIFs never decodes them all at once.
+/// The clip is checked (playable, a real duration) *before* a looper is made: `AVPlayerLooper` raises an Objective-C exception
+/// for a zero-length item, which a remote server could otherwise use to crash the app.
 @MainActor
 private final class GifvLoop: ObservableObject {
+    enum State { case idle, loading, playing, failed }
+
     let player = AVQueuePlayer()
     private var looper: AVPlayerLooper?
+    private var checking: Task<Void, Never>?
+    private var statusWatch: AnyCancellable?
+    @Published private(set) var state = State.idle
     @Published private(set) var isPaused = false
 
     init() {
@@ -1195,24 +1203,59 @@ private final class GifvLoop: ObservableObject {
         player.audiovisualBackgroundPlaybackPolicy = .pauses
     }
 
+    /// Starts (or, after a failure, retries) the clip; does nothing while it is already loading or playing.
     func load(_ url: URL) {
-        guard looper == nil else { return }
-        looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: url))
+        guard looper == nil, checking == nil else { return }
+        state = .loading
+        let asset = AVURLAsset(url: url)
+        checking = Task { [weak self] in
+            var usable = false
+            do {
+                let (playable, duration) = try await asset.load(.isPlayable, .duration)
+                usable = playable && duration.isNumeric && duration.seconds.isFinite && duration.seconds > 0.05
+            } catch {
+                usable = false
+            }
+            // (Cancelled -- unloaded, scrolled away -- or released: a late answer starts nothing.)
+            guard let self, !Task.isCancelled else { return }
+            self.checking = nil
+            guard usable else { self.state = .failed; return }
+            let looper = AVPlayerLooper(player: self.player, templateItem: AVPlayerItem(asset: asset))
+            self.looper = looper
+            self.statusWatch = looper.publisher(for: \.status)
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] status in
+                    if status == .failed { self?.fail() }
+                }
+            self.state = .playing
+            if !self.isPaused { self.player.play() }
+        }
     }
 
-    func play() { isPaused = false; player.play() }
-    func pause() { player.pause() }
-
     func toggle() {
+        guard state == .playing else { return }
         isPaused.toggle()
         if isPaused { player.pause() } else { player.play() }
     }
 
-    func unload() {
-        player.pause()
+    private func fail() {
+        release()
+        state = .failed
+    }
+
+    private func release() {
+        checking?.cancel()
+        checking = nil
+        statusWatch = nil
         looper?.disableLooping()
         looper = nil
+        player.pause()
         player.removeAllItems()
+    }
+
+    func unload() {
+        release()
+        state = .idle
     }
 }
 
@@ -1245,16 +1288,24 @@ struct GifvPlayer: View {
     let item: MediaItem
     var aspectRatio: Double?
     var alt = ""
+    /// The post's sensitive-content warning is still up: nothing is fetched or decoded behind it.
+    var concealed = false
     @StateObject private var loop = GifvLoop()
     @Environment(\.tabIsSelected) private var tabIsSelected
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var inViewport = true
-    /// Whether it has been played at all (with Reduce Motion, only after a tap).
-    @State private var started = false
+    /// The reader tapped it to play with Reduce Motion on (autoplaying never counts, so turning Reduce Motion on stops a clip
+    /// that was only autoplaying).
+    @State private var optedIn = false
 
     private var ratio: Double { aspectRatio.map { min(max($0, 0.6), 2.2) } ?? 16 / 9 }
-    private var shouldRun: Bool { inViewport && tabIsSelected && scenePhase == .active }
+    /// Whether the clip should be running now: on screen, on the showing tab, the app active, not under a warning, and -- with
+    /// Reduce Motion -- only once the reader asked.
+    private var wantsPlayback: Bool {
+        inViewport && tabIsSelected && scenePhase == .active && !concealed && (!reduceMotion || optedIn)
+    }
+    private var showsSurface: Bool { loop.state == .playing || loop.state == .loading }
 
     var body: some View {
         ZStack {
@@ -1263,8 +1314,10 @@ struct GifvPlayer: View {
                     if case .success(let image) = phase { image.resizable().scaledToFit() } else { Color.clear }
                 }
             }
-            if started { GifvSurface(player: loop.player) }
-            if (reduceMotion && !started) || loop.isPaused {
+            if showsSurface { GifvSurface(player: loop.player) }
+            if loop.state == .failed {
+                Image(systemName: "arrow.clockwise.circle.fill").font(.system(size: 44)).foregroundStyle(.white).shadow(radius: 4)
+            } else if (reduceMotion && !optedIn) || loop.isPaused {
                 Image(systemName: "play.circle.fill").font(.system(size: 44)).foregroundStyle(.white).shadow(radius: 4)
             }
         }
@@ -1274,28 +1327,20 @@ struct GifvPlayer: View {
         .clipped()
         .contentShape(Rectangle())
         .onTapGesture {
-            guard !TabSwipeGuard.swallowsTap, let url = item.fileURL else { return }
-            if !started {
-                started = true
+            guard !TabSwipeGuard.swallowsTap, !concealed, let url = item.fileURL else { return }
+            if loop.state == .failed {
+                // A failed clip tries again.
+                loop.unload()
                 loop.load(url)
-                loop.play()
+            } else if reduceMotion && !optedIn {
+                optedIn = true
             } else {
                 loop.toggle()
             }
         }
         .modifier(ScrolledAway { inViewport = $0 })
-        .onChange(of: shouldRun, initial: true) { _, run in
-            guard let url = item.fileURL else { return }
-            if run {
-                // (Reduce Motion: it stays a still until the reader taps it.)
-                guard !reduceMotion || started else { return }
-                started = true
-                loop.load(url)
-                if !loop.isPaused { loop.play() }
-            } else if started {
-                loop.unload()
-                started = reduceMotion ? false : started
-            }
+        .onChange(of: wantsPlayback, initial: true) { _, run in
+            if run, let url = item.fileURL { loop.load(url) } else { loop.unload() }
         }
         .onDisappear { loop.unload() }
         .accessibilityElement(children: .ignore)

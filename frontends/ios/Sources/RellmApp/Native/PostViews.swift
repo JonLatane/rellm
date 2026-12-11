@@ -286,7 +286,7 @@ struct MediaGrid: View {
         ZStack {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 6) {
                 ForEach(Array(media.enumerated()), id: \.offset) { index, item in
-                    MediaTile(item: item, single: media.count == 1, source: source, hostKey: "\(location)|\(scope)#\(index)") { opened in
+                    MediaTile(item: item, single: media.count == 1, source: source, hostKey: "\(location)|\(scope)#\(index)", concealed: hidden) { opened in
                         viewing = MediaItem(attachment: opened, source: source)
                     }
                 }
@@ -313,6 +313,8 @@ private struct MediaTile: View {
     let source: FeedSource
     /// The inline player's identity (see `MediaGrid.scope`).
     let hostKey: String
+    /// The sensitive-content warning is still up over the grid.
+    let concealed: Bool
     /// Opens a photo in the post's gallery.
     let openImage: (FeedMedia) -> Void
     @EnvironmentObject private var playback: PlaybackCenter
@@ -330,7 +332,9 @@ private struct MediaTile: View {
                 .accessibilityLabel(item.alt.isEmpty ? "Image" : item.alt)
         case .video where item.isLooping:
             // A Mastodon gifv: a silent clip that loops by itself, like the GIF it came from.
-            GifvPlayer(item: MediaItem(attachment: item, source: source), aspectRatio: item.aspectRatio, alt: item.alt)
+            GifvPlayer(item: MediaItem(attachment: item, source: source), aspectRatio: item.aspectRatio, alt: item.alt, concealed: concealed)
+                // (A refreshed post whose clip at this position changed starts that one, not the old file.)
+                .id(item.url)
         case .video:
             // Plays right in the post, moves to Picture in Picture as the post scrolls away, and expands to the viewer.
             InlineVideoPlayer(item: MediaItem(attachment: item, source: source), hostKey: hostKey, aspectRatio: item.aspectRatio, alt: item.alt)
