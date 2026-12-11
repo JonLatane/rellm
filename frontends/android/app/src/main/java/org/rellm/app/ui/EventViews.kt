@@ -1,5 +1,13 @@
 package org.rellm.app.ui
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.shape.CircleShape
+import kotlinx.coroutines.launch
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.draw.alpha
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.tween
@@ -117,7 +125,7 @@ fun EventsBody(events: EventsModel, modifier: Modifier = Modifier) {
             EventLayout.ROW -> EventRow(events)
         }
     }
-    preview?.let { EventPreview(it) { preview = null } }
+    preview?.let { EventPreview(events.shown, it.id, events.calendar) { preview = null } }
 }
 
 /** The layout buttons of an events list. */
@@ -224,15 +232,52 @@ fun EventCard(event: FeedEvent, calendar: org.rellm.core.feed.EventCalendar = or
     }
 }
 
+/**
+ * What a tap on a calendar event opens, as the web app's `calendarPreviewModalView`: the event's card in the middle of a row of its neighbors'
+ * cards (the events before it to the left, after it to the right), with previous / next buttons and a slider along the top to move through
+ * them, and a close button. Tapping outside closes it.
+ */
 @Composable
-private fun EventPreview(event: FeedEvent, onDismiss: () -> Unit) {
-    val nav = LocalNav.current
-    AlertDialog(
-        onDismissRequest = onDismiss, confirmButton = { TextButton(onClick = { onDismiss(); nav.push(routeOf(event)) }) { Text("Open") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } },
-        text = { EventCard(event, onClick = { onDismiss(); nav.push(routeOf(event)) }) },
-        containerColor = LocalAppTheme.current.background,
-    )
+private fun EventPreview(events: List<FeedEvent>, selectedId: String, calendar: org.rellm.core.feed.EventCalendar, onDismiss: () -> Unit) {
+    val window = remember(events, selectedId) { calendar.previewWindow(events, selectedId) }
+    if (window.isEmpty()) { onDismiss(); return }
+    val theme = LocalAppTheme.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val pager = androidx.compose.foundation.pager.rememberPagerState(initialPage = window.indexOfFirst { it.id == selectedId }.coerceAtLeast(0)) { window.size }
+    fun seek(page: Int) { scope.launch { pager.animateScrollToPage(page.coerceIn(0, window.lastIndex)) } }
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        androidx.compose.foundation.layout.BoxWithConstraints(
+            Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.4f)).clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null, onClick = onDismiss),
+        ) {
+            val screenWidth = maxWidth
+            val cardWidth = minOf(screenWidth - 56.dp, 380.dp)
+            Column(Modifier.fillMaxSize().systemBarsPadding().padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    Modifier.widthIn(max = 420.dp).fillMaxWidth().padding(horizontal = 16.dp).clip(CircleShape).background(theme.background.copy(alpha = 0.94f)).padding(horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton({ seek(pager.currentPage - 1) }, enabled = pager.currentPage > 0) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Previous event") }
+                    androidx.compose.material3.Slider(
+                        pager.currentPage.toFloat(), { seek(it.toInt().coerceIn(0, window.lastIndex)) }, Modifier.weight(1f),
+                        valueRange = 0f..maxOf(1, window.lastIndex).toFloat(), steps = maxOf(0, window.lastIndex - 1), enabled = window.size > 1,
+                    )
+                    IconButton({ seek(pager.currentPage + 1) }, enabled = pager.currentPage < window.lastIndex) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next event") }
+                    IconButton(onDismiss) { Icon(Icons.Filled.Close, "Close") }
+                }
+                androidx.compose.foundation.pager.HorizontalPager(
+                    pager, Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = (screenWidth - cardWidth) / 2),
+                    pageSize = androidx.compose.foundation.pager.PageSize.Fixed(cardWidth), pageSpacing = 12.dp, verticalAlignment = Alignment.Top,
+                ) { page ->
+                    val event = window[page]
+                    Column(
+                        Modifier.width(cardWidth).alpha(if (page == pager.currentPage) 1f else 0.7f).clip(RoundedCornerShape(14.dp)).background(theme.background)
+                            .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) {}
+                            .verticalScroll(androidx.compose.foundation.rememberScrollState()),
+                    ) { EventCard(event, calendar) }
+                }
+            }
+        }
+    }
 }
 
 // The calendar: a month of day cells, or a week/day time grid

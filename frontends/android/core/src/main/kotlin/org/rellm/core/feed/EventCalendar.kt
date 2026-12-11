@@ -140,6 +140,17 @@ class EventCalendar(val zone: ZoneId = ZoneId.systemDefault(), val firstDay: Day
         return text
     }
 
+    /**
+     * What the calendar's preview overlay pages through: [events] in time order, cut to [radius] on either side of the one tapped ([id]).
+     * Empty if that event isn't among them.
+     */
+    fun previewWindow(events: List<FeedEvent>, id: String, radius: Int = 5): List<FeedEvent> {
+        val sorted = events.sortedWith(compareBy<FeedEvent> { it.startsAt }.thenBy { it.endsAt }.thenBy { it.id })
+        val index = sorted.indexOfFirst { it.id == id }
+        if (index < 0) return emptyList()
+        return sorted.subList(maxOf(0, index - radius), minOf(sorted.size - 1, index + radius) + 1)
+    }
+
     /** Events not yet over (or on `now`'s day), in start order. */
     fun upcoming(events: List<FeedEvent>, now: Instant): List<FeedEvent> =
         events.filter { it.endsAt >= now || dayOf(it.startsAt) == dayOf(now) }.sortedWith(compareBy<FeedEvent> { it.startsAt }.thenBy { it.id })

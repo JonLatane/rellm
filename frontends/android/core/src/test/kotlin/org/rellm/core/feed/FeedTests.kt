@@ -513,3 +513,18 @@ class MediaFeedStateTests {
         assertEquals(emptyList<String>(), state.items.map { it.id })
     }
 }
+
+class PreviewWindowTests {
+    private fun event(n: Int) = FeedEvent(
+        id = "e$n", eventId = "e$n", occasionId = "o", source = FeedSource(SourceKind.RELLM, "a.example"),
+        author = FeedAuthor(id = "u", source = FeedSource(SourceKind.RELLM, "a.example"), name = "U", handle = "u"), title = "Event $n", content = emptyList(),
+        startsAt = Instant.ofEpochSecond(1000L * n), endsAt = Instant.ofEpochSecond(1000L * n + 60),
+    )
+
+    @Test fun cutsToTheRadiusAroundTheTappedEventInTimeOrder() {
+        val events = (0..20).map(::event)
+        assertEquals((5..15).map { "e$it" }, EventCalendar().previewWindow(events.reversed(), "e10", 5).map { it.id })
+        assertEquals((0..6).map { "e$it" }, EventCalendar().previewWindow(events, "e1", 5).map { it.id })
+        assertEquals(emptyList<String>(), EventCalendar().previewWindow(events, "nope").map { it.id })
+    }
+}
