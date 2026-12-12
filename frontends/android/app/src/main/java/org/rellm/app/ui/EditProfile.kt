@@ -92,10 +92,9 @@ fun EditProfilePage(accountId: String) {
     suspend fun load() {
         try { apply(data.ownProfile()) } catch (e: CancellationException) { throw e } catch (e: Exception) { loadFailed = original == null }
     }
-    // After a contact is verified the baseline is refreshed and so is the verified contact. Every other field keeps what the reader typed, but one they
-    // haven't touched follows the fresh baseline too: left at the old value it would read as an edit, and a save would undo what another device
-    // changed meanwhile.
-    suspend fun reloadContact(emailToo: Boolean) {
+    // After a contact is verified the baseline is refreshed. Every field keeps what the reader typed, but one they haven't touched follows the fresh
+    // baseline: left at the old value it would read as an edit, and a save would undo what another device changed meanwhile.
+    suspend fun reloadContact() {
         try {
             val fresh = data.ownProfile()
             val old = original
@@ -107,9 +106,14 @@ fun EditProfilePage(accountId: String) {
                 if (visibility == (old.visibility ?: VisibilityChoice.SERVER_PUBLIC)) visibility = fresh.visibility ?: VisibilityChoice.SERVER_PUBLIC
                 if (approves == old.approvesFollowers) approves = fresh.approvesFollowers
                 if (tagFreely == old.friendsTagFreely) tagFreely = fresh.friendsTagFreely
-                if (emailToo) { if (phone.change(old.phone) == null) phone = ContactFields(fresh.phone) } else if (email.change(old.email) == null) email = ContactFields(fresh.email)
+                // Both contacts, the verified one included: what the reader changed while the code was on its way (its visibility, its consent, even
+                // its number) is kept, and what they didn't follows the server.
+                email = email.rebased(old.email, fresh.email)
+                phone = phone.rebased(old.phone, fresh.phone)
+            } else {
+                email = ContactFields(fresh.email)
+                phone = ContactFields(fresh.phone)
             }
-            if (emailToo) email = ContactFields(fresh.email) else phone = ContactFields(fresh.phone)
         } catch (e: CancellationException) { throw e } catch (_: Exception) { }
     }
     LaunchedEffect(accountId) { load() }
@@ -158,8 +162,8 @@ fun EditProfilePage(accountId: String) {
             ToggleRow("Approve people who follow me", approves) { approves = it }
             ToggleRow("Friends can tag me without asking", tagFreely) { tagFreely = it }
 
-            ContactSection("Email", "mailto:", email, base.email, KeyboardType.Email, data, { email = it }, { notice = it }, { error = it }) { scope.launch { reloadContact(true) } }
-            ContactSection("Phone", "tel:", phone, base.phone, KeyboardType.Phone, data, { phone = it }, { notice = it }, { error = it }) { scope.launch { reloadContact(false) } }
+            ContactSection("Email", "mailto:", email, base.email, KeyboardType.Email, data, { email = it }, { notice = it }, { error = it }) { scope.launch { reloadContact() } }
+            ContactSection("Phone", "tel:", phone, base.phone, KeyboardType.Phone, data, { phone = it }, { notice = it }, { error = it }) { scope.launch { reloadContact() } }
             notice?.let { Text("✓ $it", fontSize = 13.sp) }
             error?.let { ErrorLine(it) }
 

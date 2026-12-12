@@ -87,12 +87,29 @@ class Nav(val tabCount: () -> Int) {
 
     fun open(panel: Panel) { this.panel = panel }
 
-    /** Opens the create sheet for a post, an event, or a message to someone. */
-    fun compose(request: ComposerRequest) { composer = request; composeCount++; panel = Panel.CREATE }
+    /**
+     * Opens the create sheet for a post, an event, or a message to someone. If the sheet is open with a draft in it (a share arriving while someone
+     * writes), the request waits in [waitingCompose] for them to replace the draft or keep it.
+     */
+    fun compose(request: ComposerRequest) {
+        if (panel == Panel.CREATE && composerDirty) { waitingCompose = request; return }
+        startComposing(request)
+    }
 
-    /** How many times [compose] was asked: the sheet starts afresh for each request, even one that arrives while it is already open (a share). */
+    private fun startComposing(request: ComposerRequest) { waitingCompose = null; composerDirty = false; composer = request; composeCount++; panel = Panel.CREATE }
+
+    /** How many times the sheet was started: it starts afresh for each request, even one that arrives while it is already open (a share). */
     var composeCount by mutableIntStateOf(0)
         private set
+
+    /** Whether the open create sheet holds something the reader wrote or picked (it says so as they edit). */
+    var composerDirty by mutableStateOf(false)
+
+    /** A request that arrived while the sheet held a draft: [replaceDraft] starts it, [keepDraft] drops it. */
+    var waitingCompose by mutableStateOf<ComposerRequest?>(null)
+        private set
+    fun replaceDraft() { waitingCompose?.let(::startComposing) }
+    fun keepDraft() { waitingCompose = null }
     fun closePanel() { panel = null }
 
     /** Opens a link: a Rellm post/event/profile in the app, anything else in the browser. */

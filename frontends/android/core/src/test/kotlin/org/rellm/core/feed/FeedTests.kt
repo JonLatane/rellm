@@ -9,6 +9,7 @@ import java.time.ZoneId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -351,6 +352,21 @@ class ProfileEditTests {
         assertNull(changed.useForSignIn)
         assertEquals(ProfileChange.ContactChange.Remove, ContactFields(detail.email).copy(value = " ").change(detail.email))
         assertNull(ContactFields().change(null))
+    }
+
+    @Test
+    fun aContactRebasedAfterVerificationKeepsWhatTheReaderEditedAndFollowsTheRest() {
+        val old = ContactDetail("a@b.co", VisibilityChoice.PRIVATE, verified = false, useForSignIn = false, consent = false)
+        val fresh = old.copy(verified = true, useForSignIn = true)
+        // Untouched: all of it follows the server.
+        assertEquals(ContactFields(fresh), ContactFields(old).rebased(old, fresh))
+        // Visibility and consent set before verifying stay set; sign-in, untouched, follows the server.
+        val edited = ContactFields(old).copy(visibility = VisibilityChoice.SERVER_PUBLIC, consent = true)
+        assertEquals(ContactFields("a@b.co", VisibilityChoice.SERVER_PUBLIC, useForSignIn = true, consent = true), edited.rebased(old, fresh))
+        // A new address typed while the code was on its way is kept, and still reads as a change.
+        val retyped = ContactFields(old).copy(value = "c@d.co")
+        assertEquals("c@d.co", retyped.rebased(old, fresh).value)
+        assertNotNull(retyped.rebased(old, fresh).change(fresh))
     }
 
     @Test

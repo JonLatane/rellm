@@ -156,6 +156,24 @@ fun CreatePanel() {
     var error by remember { mutableStateOf<String?>(null) }
     val rellmTarget = target as? Target.Rellm
 
+    // Tells the sheet's owner whether there is a draft to lose, so a share arriving now asks before replacing it.
+    val initialContent = remember { content }
+    val initialLink = remember { link }
+    val initialRecipients = remember { recipients.size }
+    val dirty = title.isNotBlank() || content != initialContent || messageBody.isNotBlank() || link != initialLink || subject.isNotBlank() ||
+        location.isNotBlank() || attached.isNotEmpty() || tagged.isNotEmpty() || recipients.size != initialRecipients
+    androidx.compose.runtime.SideEffect { nav.composerDirty = dirty }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { nav.composerDirty = false } }
+    nav.waitingCompose?.let { waiting ->
+        AlertDialog(
+            onDismissRequest = { nav.keepDraft() },
+            title = { Text("Replace your draft?") },
+            text = { Text(if (waiting is ComposerRequest.Post && (waiting.text != null || waiting.files.isNotEmpty())) "Something was shared with the app. Start a new post with it, discarding what you've written here?" else "Start a new one, discarding what you've written here?") },
+            confirmButton = { TextButton({ nav.replaceDraft() }) { Text("Replace draft") } },
+            dismissButton = { TextButton({ nav.keepDraft() }) { Text("Keep draft") } },
+        )
+    }
+
     // The people and files picked belong to the account they were picked as (its library, its server's people).
     LaunchedEffect(rellmTarget?.account?.id) { if (attached.isNotEmpty() || tagged.isNotEmpty() || (requiredHost == null && recipients.isNotEmpty())) { attached.clear(); tagged.clear(); if (requiredHost == null) recipients.clear() } }
 

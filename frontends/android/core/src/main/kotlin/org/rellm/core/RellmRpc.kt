@@ -117,8 +117,11 @@ class RellmRpc(
         // The standing approval that lets these requests reach the reader's network, if one does: what they connect is closed if it is withdrawn.
         // During a sign-in (`approving`) the server being signed in to approves them for that call only.
         val via = RellmServerClient.privateApprovalVia(backend, on.host, trust, discovery.delegated)
+        // Standing or one-time, never "approved" by itself: a withdrawal between reading `via` and asking whether it stands leaves neither, and the
+        // requests are judged by the guard as unapproved.
         val standingVia = via?.takeIf { trust.standing(it) }
-        return Route(known?.takeIf { it in allowed }?.let { listOf(it) } ?: allowed, cacheKey, generation, via != null, standingVia)
+        val oneTime = via != null && trust.oneTime(via)
+        return Route(known?.takeIf { it in allowed }?.let { listOf(it) } ?: allowed, cacheKey, generation, standingVia != null || oneTime, standingVia)
     }
 
     private suspend fun remember(route: Route, authority: String) {
@@ -245,7 +248,7 @@ class RellmServerClient(
         val response = try {
             // The frontend's own address is approved for the reader's network when the reader approved it. A standing approval needs no flag (the
             // guard knows it, and closes what it allowed if it goes); a sign-in's one-time approval does.
-            val oneTime = trust.contains(endpoint.host) && !trust.standing(endpoint.host)
+            val oneTime = trust.oneTime(endpoint.host)
             transport.send(HttpRequest(endpoint.url("/backend_host"), "GET", mapOf("Accept" to "text/plain"), null, timeoutMs, privateApproved = oneTime))
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e

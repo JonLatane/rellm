@@ -23,6 +23,21 @@ data class ContactFields(
 ) {
     constructor(detail: ContactDetail?) : this(detail?.value ?: "", detail?.visibility ?: VisibilityChoice.PRIVATE, detail?.useForSignIn ?: false, detail?.consent ?: false)
 
+    /**
+     * These fields moved onto a fresh copy of the saved contact (after a verification, say): each one the reader hasn't touched since [old] follows
+     * [fresh], each they edited keeps their edit -- so another device's change isn't undone by a save, and an edit made meanwhile isn't lost.
+     */
+    fun rebased(old: ContactDetail?, fresh: ContactDetail?): ContactFields {
+        val was = ContactFields(old)
+        val now = ContactFields(fresh)
+        return ContactFields(
+            value = if (value == was.value) now.value else value,
+            visibility = if (visibility == was.visibility) now.visibility else visibility,
+            useForSignIn = if (useForSignIn == was.useForSignIn) now.useForSignIn else useForSignIn,
+            consent = if (consent == was.consent) now.consent else consent,
+        )
+    }
+
     /** The change that turns [original] into this, if there is one. */
     fun change(original: ContactDetail?): ProfileChange.ContactChange? {
         val trimmed = value.trim()

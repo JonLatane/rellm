@@ -205,7 +205,8 @@ fun Throwable.isPrivateAddressRefusal(): Boolean {
  * The iOS app's `PrivateAddressGuard` + `AddressCheckingRelay`; OkHttp lets the check sit in the socket itself ([GuardedSocketFactory]).
  */
 class PrivateAddressGuard(val trust: DestinationTrust = DestinationTrust.shared) {
-    private val watched = java.util.Collections.newSetFromMap(java.util.WeakHashMap<GuardedSocket, Boolean>())
+    /** Connections a standing approval allowed, each with that approval: closed when it is withdrawn. Weak, so a dropped connection isn't kept. */
+    private val watched = java.util.WeakHashMap<java.net.Socket, String>()
 
     init {
         // Off the caller's thread (the app changes approvals on its main thread, where closing sockets isn't allowed).
@@ -239,18 +240,33 @@ class PrivateAddressGuard(val trust: DestinationTrust = DestinationTrust.shared)
         // a connection to it is used only as a proxy.
         if (SystemProxies.isProxy(authority)) return
         if (DestinationPolicy.isPublicAddress(address)) return
-        // Judged and registered in one step, under the lock revoke() takes after an approval changes: a withdrawal either comes first (refused
-        // here) or finds this socket registered (and closes it, before or after it connects).
+        watch(socket, authority, approved, via)
+    }
+
+    /**
+     * A request for [authority] -- plainly on the reader's network, a private IP literal or a name that isn't public -- is about to go through a
+     * proxy over [connection]: allowed only by an approval, like a direct connection, and the connection (the tunnel or proxy socket) is closed
+     * when the standing approval that allowed it is withdrawn. A proxied connection can be reused by later requests, so judging only when the
+     * proxy was chosen would let a tunnel outlast its approval.
+     */
+    internal fun admitProxied(connection: java.net.Socket, authority: String, approved: String?, via: String?) =
+        watch(connection, DestinationPolicy.authority(authority), approved, via)
+
+    /**
+     * Judges and registers in one step, under the lock revoke() takes after an approval changes: a withdrawal either comes first (refused here)
+     * or finds the connection registered (and closes it, before or after it connects).
+     */
+    private fun watch(connection: java.net.Socket, authority: String, approved: String?, via: String?) {
         synchronized(watched) {
             val standing = approval(authority, approved, via) ?: throw PrivateAddressRefusedException()
-            if (standing.isEmpty()) return
-            socket.authority = standing
-            watched += socket
+            if (standing.isNotEmpty()) watched[connection] = standing
         }
     }
 
     private fun revoke() {
-        val gone = synchronized(watched) { watched.filter { s -> s.authority?.let { !trust.allowsPrivateAddresses(it) } ?: false }.also { watched.removeAll(it.toSet()) } }
+        val gone = synchronized(watched) {
+            watched.filterValues { !trust.allowsPrivateAddresses(it) }.keys.toList().also { it.forEach(watched::remove) }
+        }
         gone.forEach { runCatching { it.close() } }
     }
 
@@ -269,18 +285,25 @@ class PrivateApproval(val authority: String, val via: String?)
 /**
  * Judges every request again on the connection OkHttp is about to send it over -- a fresh one, a pooled one, or an HTTP/2 connection coalesced from
  * another name with the same address and a certificate that covers both -- so a connection made under one authority's approval never carries a
- * request for another authority that may not reach that address. A connection through a proxy was judged when the proxy was chosen
- * ([SystemProxies]); a direct one to the proxy's own address gets no exemption here. A network interceptor, so it sees every hop of a redirect.
+ * request for another authority that may not reach that address. Through a proxy, a public-looking origin is the proxy's to resolve
+ * ([SystemProxies]), while one plainly on the reader's network needs its approval on every request and is closed with it; a direct
+ * connection to the proxy's own address gets no exemption here. A network interceptor, so it sees every hop of a redirect.
  */
 class ExchangeGuard : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
         val route = chain.connection()?.route() ?: return chain.proceed(request)
         val guard = (route.address.socketFactory as? GuardedSocketFactory)?.guard ?: return chain.proceed(request)
+        val approval = request.tag(PrivateApproval::class.java)
+        val authority = DestinationPolicy.address(request.url)
         if (route.proxy.type() == java.net.Proxy.Type.DIRECT) {
             val address = route.socketAddress.address ?: throw PrivateAddressRefusedException()
-            val approval = request.tag(PrivateApproval::class.java)
-            if (!guard.allows(DestinationPolicy.address(request.url), address, approval?.authority, approval?.via)) throw PrivateAddressRefusedException()
+            if (!guard.allows(authority, address, approval?.authority, approval?.via)) throw PrivateAddressRefusedException()
+        } else if (!DestinationPolicy.isPublic(request.url.host)) {
+            // Through a proxy the proxy connects, out of the socket check's sight: an origin plainly on the reader's network still needs its approval
+            // now, on this connection (which may be a tunnel opened under an approval since withdrawn), and the connection is closed if it goes.
+            val connection = chain.connection()?.socket() ?: throw PrivateAddressRefusedException()
+            guard.admitProxied(connection, authority, approval?.authority, approval?.via)
         }
         return chain.proceed(request)
     }
@@ -328,9 +351,6 @@ class GuardedSocketFactory private constructor(internal val guard: PrivateAddres
 
 /** A plain socket whose connect is judged by the guard first (OkHttp layers TLS over it afterwards). */
 internal class GuardedSocket(private val guard: PrivateAddressGuard, private val approved: String?, private val via: String?) : java.net.Socket() {
-    /** The standing approval that allowed it to reach a private address, if one did: it is closed when that approval is withdrawn. */
-    @Volatile var authority: String? = null
-
     override fun connect(endpoint: java.net.SocketAddress?, timeout: Int) {
         guard.admit(this, endpoint, approved, via)
         super.connect(endpoint, timeout)
@@ -457,6 +477,13 @@ class DestinationTrust(servers: List<String> = emptyList(), networkHosts: List<S
         val wanted = DestinationPolicy.authority(host)
         return (standingServers ?: servers).any { DestinationPolicy.authority(it) == wanted }
     }
+
+    /**
+     * Whether [host] is approved only by the one act [including] added it for. Never true of the shared trust, so a withdrawal racing a request
+     * can't turn a standing approval into this unwatched kind: it is either still standing (and watched) or gone.
+     */
+    @Synchronized
+    fun oneTime(host: String): Boolean = standingServers != null && contains(host) && !standing(host)
 
     /** Whether [host] (at its port, 443 when none) is one of them. */
     @Synchronized

@@ -87,7 +87,8 @@ fun HomePage() {
             PostsList(posts, showHeader = true, pinBar = true, leading = { PinnedPostsSection(pinned) }, onRefresh = { posts.reload(); scopeLoad(pinned, home) })
         }
         is HomeConfig.Target.Post -> Column(Modifier.fillMaxSize()) {
-            if (home.showsEventsStrip) HomeStrip(strip, search, Modifier.heightIn(max = 420.dp))
+            // No Countabilibar on this Home to carry the strip's failures: the strip shows them itself.
+            if (home.showsEventsStrip) HomeStrip(strip, search, Modifier.heightIn(max = 420.dp), showsErrors = true)
             Box(Modifier.weight(1f).fillMaxWidth()) { PostDetailPage(model.endpoint.host, target.id) }
         }
         HomeConfig.Target.Feed -> {
@@ -119,9 +120,9 @@ fun HomePage() {
 
 private fun scopeLoad(pinned: PinnedPostsModel, home: HomeConfig) { pinned.reloadSoon(home.pinnedPostIds) }
 
-/** The events strip with its header: filter, layout picker, subscribe, "maximize". */
+/** The events strip with its header: filter, layout picker, subscribe, "maximize" -- and its failures, when [showsErrors] (no Countabilibar shows them). */
 @Composable
-private fun HomeStrip(strip: EventsModel, search: androidx.compose.runtime.MutableState<String>, modifier: Modifier) {
+private fun HomeStrip(strip: EventsModel, search: androidx.compose.runtime.MutableState<String>, modifier: Modifier, showsErrors: Boolean = false) {
     val model = LocalModel.current
     val book by model.accounts.bookFlow.collectAsState()
     LaunchedEffect(book) { strip.start(); if (strip.sources.isNotEmpty()) strip.reload() }
@@ -132,6 +133,7 @@ private fun HomeStrip(strip: EventsModel, search: androidx.compose.runtime.Mutab
             ExportButton(org.rellm.core.feed.FeedExportTarget.of(false, null, null, model.endpoint.host))
         }
         if (strip.loading) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
+        if (showsErrors) for (host in strip.failedHosts) ErrorLine(strip.failureLine(host), onRetry = strip::reload)
         EventsBody(strip, Modifier.fillMaxWidth().height(if (strip.layout == EventLayout.CALENDAR) 360.dp else 230.dp))
     }
 }

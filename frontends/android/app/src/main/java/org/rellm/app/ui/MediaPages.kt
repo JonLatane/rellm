@@ -99,6 +99,9 @@ class MediaModel(private val app: AppModel, private val host: String?, val kind:
         private set
     var more by mutableStateOf(false)
         private set
+    /** Which listing [items] belong to: it changes with every reload (a new search, a refresh, another kind). */
+    var listing by androidx.compose.runtime.mutableIntStateOf(0)
+        private set
     /** Narrows My Media to one kind (the media pages themselves have a fixed one). */
     var kindFilter by mutableStateOf<MediaKind?>(null)
         private set
@@ -126,6 +129,7 @@ class MediaModel(private val app: AppModel, private val host: String?, val kind:
 
     fun reload() {
         val mine = ++generation
+        listing = mine
         activeSearch = search.trim()
         activeKind = effectiveKind
         state.reset(sources(), ranked = activeSearch.isNotEmpty())
@@ -336,7 +340,7 @@ private fun MediaListPage(media: MediaModel, manage: Boolean, title: String?) {
         // (Reads the model's items as they stand, so what loads while swiping in the gallery joins it.)
         val images = media.items.filter { it.kind == MediaKind.IMAGE }
         val start = images.indexOfFirst { it.id == current.id }.coerceAtLeast(0)
-        MediaGallery(images, start, media.more, media::loadMoreImages) { viewing = null }
+        MediaGallery(images, media.listing, start, media.more, media::loadMoreImages) { viewing = null }
     }
     editing?.let { item ->
         var name by remember(item) { mutableStateOf(item.name ?: "") }
@@ -460,11 +464,15 @@ private fun MediaRow(item: RellmMedia, management: Management?, open: () -> Unit
 
 /** Photos over the whole screen, with each one's details and a share button; more load as the end nears. */
 @Composable
-private fun MediaGallery(latest: List<RellmMedia>, start: Int, hasMore: Boolean, loadMore: () -> Unit, onClose: () -> Unit) {
+private fun MediaGallery(latest: List<RellmMedia>, listing: Int, start: Int, hasMore: Boolean, loadMore: () -> Unit, onClose: () -> Unit) {
     // The photos in the order they had when the gallery opened, newly loaded ones after them: another server's next page can sort a photo in
-    // ahead of the one being looked at, which would otherwise move every page (and Details/Share) one along under the reader.
+    // ahead of the one being looked at, which would otherwise move every page (and Details/Share) one along under the reader. Only pages of the
+    // listing it opened on join it: once a search (or a refresh) replaces that listing, the gallery keeps what it has and pages no further.
+    val openedOn = remember { listing }
+    val current = listing == openedOn
     var images by remember { mutableStateOf(latest) }
     LaunchedEffect(latest) {
+        if (listing != openedOn) return@LaunchedEffect
         val current = latest.associateBy { it.id }
         val known = images.mapTo(HashSet()) { it.id }
         images = images.map { current[it.id] ?: it } + latest.filter { it.id !in known }
@@ -475,7 +483,7 @@ private fun MediaGallery(latest: List<RellmMedia>, start: Int, hasMore: Boolean,
     var sharing by remember { mutableStateOf(false) }
     ImageGallery(
         images.map { it.viewUrl ?: it.fileUrl ?: "" }, images.map { it.title }, start,
-        onPage = { page -> if (hasMore && page >= images.size - 3) loadMore() },
+        onPage = { page -> if (current && hasMore && page >= images.size - 3) loadMore() },
         actions = { page ->
             val item = images.getOrNull(page)
             if (item != null) IconButton(onClick = {

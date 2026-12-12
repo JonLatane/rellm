@@ -383,7 +383,10 @@ class DestinationPolicyTests {
     }
 
     /** A chain whose connection is to [socket] through [proxy], made by [factory]: what [ExchangeGuard] sees for [request]. */
-    private fun exchange(request: okhttp3.Request, socket: java.net.InetSocketAddress, factory: GuardedSocketFactory, proxy: java.net.Proxy = java.net.Proxy.NO_PROXY): Boolean {
+    private fun exchange(
+        request: okhttp3.Request, socket: java.net.InetSocketAddress, factory: GuardedSocketFactory, proxy: java.net.Proxy = java.net.Proxy.NO_PROXY,
+        connectionSocket: java.net.Socket = java.net.Socket(),
+    ): Boolean {
         val address = okhttp3.Address(
             request.url.host, request.url.port, okhttp3.Dns.SYSTEM, factory, null, null, null, okhttp3.Authenticator.NONE, proxy,
             listOf(okhttp3.Protocol.HTTP_1_1), listOf(okhttp3.ConnectionSpec.CLEARTEXT), java.net.ProxySelector.of(null),
@@ -391,7 +394,7 @@ class DestinationPolicyTests {
         val route = okhttp3.Route(address, proxy, socket)
         val connection = object : okhttp3.Connection {
             override fun route() = route
-            override fun socket(): java.net.Socket = throw UnsupportedOperationException()
+            override fun socket(): java.net.Socket = connectionSocket
             override fun handshake(): okhttp3.Handshake? = null
             override fun protocol() = okhttp3.Protocol.HTTP_1_1
         }
@@ -427,7 +430,33 @@ class DestinationPolicyTests {
         val public = java.net.InetSocketAddress(java.net.InetAddress.getByAddress("other.example", byteArrayOf(93, 184.toByte(), 216.toByte(), 34)), 443)
         assertTrue(exchange(request("other.example"), public, factory), "a public address needs nothing")
         val proxy = java.net.Proxy(java.net.Proxy.Type.HTTP, java.net.InetSocketAddress.createUnresolved("10.0.0.1", 3128))
-        assertTrue(exchange(request("other.example"), java.net.InetSocketAddress(java.net.InetAddress.getByAddress(byteArrayOf(10, 0, 0, 1)), 3128), factory, proxy), "through the device's proxy, judged when the proxy was chosen")
+        assertTrue(exchange(request("other.example"), java.net.InetSocketAddress(java.net.InetAddress.getByAddress(byteArrayOf(10, 0, 0, 1)), 3128), factory, proxy), "a public-looking name is the proxy's to resolve")
+    }
+
+    @Test fun aProxiedConnectionToThePrivateNetworkNeedsItsApprovalOnEveryRequestAndClosesWithIt() {
+        val trust = DestinationTrust(listOf("dev.local:8000"))
+        val factory = GuardedSocketFactory.of(PrivateAddressGuard(trust))
+        val proxyAddress = java.net.InetSocketAddress(java.net.InetAddress.getByAddress(byteArrayOf(10, 0, 0, 1)), 3128)
+        val proxy = java.net.Proxy(java.net.Proxy.Type.HTTP, java.net.InetSocketAddress.createUnresolved("10.0.0.1", 3128))
+        val tunnel = java.net.Socket()
+        assertTrue(exchange(okhttp3.Request.Builder().url("https://dev.local:8000/").build(), proxyAddress, factory, proxy, tunnel), "approved")
+        assertFalse(exchange(okhttp3.Request.Builder().url("https://printer.local/").build(), proxyAddress, factory, proxy), "not approved")
+        assertFalse(exchange(okhttp3.Request.Builder().url("http://192.168.1.9/").build(), proxyAddress, factory, proxy), "a private literal")
+        // The tunnel the approval allowed is closed when it is withdrawn, and a pooled one opened under it is refused from then on.
+        trust.set(emptyList())
+        val deadline = System.currentTimeMillis() + 5_000
+        while (!tunnel.isClosed && System.currentTimeMillis() < deadline) Thread.sleep(20)
+        assertTrue(tunnel.isClosed)
+        assertFalse(exchange(okhttp3.Request.Builder().url("https://dev.local:8000/").build(), proxyAddress, factory, proxy))
+    }
+
+    @Test fun onlyASignInsOwnTrustHasOneTimeApprovals() {
+        val shared = DestinationTrust(listOf("dev.local:8000"))
+        assertFalse(shared.oneTime("dev.local:8000"), "standing")
+        assertFalse(shared.oneTime("nas.local"), "not approved at all: never one-time on the shared trust, whatever a race reads")
+        val signingIn = shared.including("nas.local")
+        assertTrue(signingIn.oneTime("nas.local"))
+        assertFalse(signingIn.oneTime("dev.local:8000"))
     }
 
     @Test fun onlyAPublicLookingOrApprovedOriginIsLeftToAProxy() {
