@@ -1,5 +1,9 @@
 import XCTest
 
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
 @testable import RellmCore
 
 final class DestinationPolicyTests: XCTestCase {
@@ -90,5 +94,55 @@ final class DestinationPolicyTests: XCTestCase {
         XCTAssertEqual(sources.map(\.id), ["rellm:a.example"], "dev.local was added switched off, so a profile can't make the app read it")
         book.setPaused(false, FeedSource(kind: .rellm, host: "dev.local"))
         XCTAssertEqual(FeedLoader.sources(book: book, mainHost: "a.example", mode: .recent, filter: filter).map(\.id), ["rellm:a.example", "rellm:dev.local"])
+    }
+
+    /// A transport whose answers claim to come from `from` (as after a redirect).
+    private struct RedirectedTransport: HTTPTransport {
+        let from: String
+        let body: String
+        func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+            (Data(body.utf8), HTTPURLResponse(url: URL(string: "https://\(from)/backend_host")!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: [:])!)
+        }
+    }
+
+    func testAPublicHopCannotHandAPrivateFrontendsLookupToAnotherPrivateBackend() async {
+        // the private frontend's lookup was redirected to a public server, which names a different private backend
+        let hijacked = RedirectedTransport(from: "public.example", body: "192.168.1.99:27707")
+        let host = await RellmServerClient(transport: hijacked).backendHost(for: ServerEndpoint("192.168.1.5:8000")!)
+        XCTAssertEqual(host, "192.168.1.5:8000", "the answer didn't come from the approved frontend")
+        let direct = RedirectedTransport(from: "192.168.1.5:8000", body: "192.168.1.9:27707")
+        let ok = await RellmServerClient(transport: direct).backendHost(for: ServerEndpoint("192.168.1.5:8000")!)
+        XCTAssertEqual(ok, "192.168.1.9:27707", "an answer from the frontend itself still delegates")
+        let publicName = RedirectedTransport(from: "public.example", body: "backend.public.example")
+        let named = await RellmServerClient(transport: publicName).backendHost(for: ServerEndpoint("192.168.1.5:8000")!)
+        XCTAssertEqual(named, "backend.public.example", "a public backend is always fine")
+    }
+
+    func testAPrivateHostIsOnlyAskedForBrandingOnThePortItWasApprovedAt() async {
+        let transport = FakeTransport { _ in (Data(), 404, [:]) }
+        _ = try? await RellmServerClient(transport: transport).fetchBranding(backendHost: "192.168.1.5")
+        XCTAssertEqual(transport.requests.compactMap(\.url?.port), [443], "no probing of the usual gRPC port on a private address")
+        let open = FakeTransport { _ in (Data(), 404, [:]) }
+        _ = try? await RellmServerClient(transport: open).fetchBranding(backendHost: "public.example")
+        XCTAssertEqual(open.requests.compactMap(\.url?.port), [27707, 443], "a public server is probed as always")
+    }
+
+    func testAServerOnlyTheRecommendationsAddedIsNoApprovalToContactAPrivateAddress() {
+        var defaults = FederationDefaults()
+        defaults.servers = [FederationDefaults.Entry(host: "dev.local", configured: true, pinned: true), FederationDefaults.Entry(host: "b.example", configured: true, pinned: true)]
+        var book = AccountBook()
+        book.apply(defaults, main: "a.example")
+        XCTAssertEqual(book.rellmServers(main: "a.example"), ["a.example", "dev.local", "b.example"])
+        XCTAssertEqual(book.approvedRellmServers(main: "a.example"), ["a.example"], "pinned or not, recommendations don't count")
+        // the reader adding a server of their own does
+        book.extraServers.append("nas.local")
+        XCTAssertEqual(book.approvedRellmServers(main: "a.example"), ["a.example", "nas.local"])
+        // ... and so does signing in to a recommended one (account row from the app's own types)
+        let account = RellmAccount(host: "dev.local", userId: "u", username: "me", refreshToken: "r")
+        book.rellm.append(account)
+        XCTAssertEqual(book.approvedRellmServers(main: "a.example"), ["a.example", "dev.local", "nas.local"])
+        // a switched-off server is never approval
+        book.setPaused(true, FeedSource(kind: .rellm, host: "nas.local"))
+        XCTAssertEqual(book.approvedRellmServers(main: "a.example"), ["a.example", "dev.local"])
     }
 }

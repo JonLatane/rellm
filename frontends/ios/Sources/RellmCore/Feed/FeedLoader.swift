@@ -106,7 +106,7 @@ struct FeedLoader: Sendable {
             // A profile reads only the networks the person is on.
             // A linked profile's server is somewhere the profile *named*: it is read only if it is a public address or a server the
             // reader has switched on (`DestinationPolicy`) -- the person's own server is where the reader opened them.
-            let trusted = book.rellmServers(main: mainHost).filter { $0 == mainHost || !book.isPaused(FeedSource(kind: .rellm, host: $0)) }
+            let trusted = book.approvedRellmServers(main: mainHost)
             for host in filter.rellmHosts where filter.isOwnHost(host) || DestinationPolicy.allows(host, trusted: trusted) {
                 result.append(FeedSource(kind: .rellm, host: host))
             }

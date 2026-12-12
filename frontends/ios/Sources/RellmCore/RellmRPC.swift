@@ -47,7 +47,9 @@ final class RellmRPC: Sendable {
         let body = GrpcWeb.requestBody(message: payload)
         let backend = await locator.backend(for: endpoint) { await RellmServerClient(transport: self.transport).backendHost(for: endpoint) }
         let known = await locator.authority(for: backend)
-        let candidates = known.map { [$0] } ?? (backend.contains(":") ? [backend] : RellmServerClient.grpcPorts.map { "\(backend):\($0)" })
+        // A private address is only ever asked at the port it was approved at (443 when none is written): the usual gRPC port
+        // is probed on public servers alone.
+        let candidates = known.map { [$0] } ?? (backend.contains(":") ? [backend] : DestinationPolicy.isPublic(backend) ? RellmServerClient.grpcPorts.map { "\(backend):\($0)" } : ["\(backend):443"])
 
         var lastError: Error = RellmClientError.emptyResponse
         for (index, authority) in candidates.enumerated() {

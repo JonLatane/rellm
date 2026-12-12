@@ -66,8 +66,12 @@ enum DestinationPolicy {
     /// Whether a server at `frontend` may name `backend` as where its gRPC lives (`/backend_host`): a public name, the same
     /// address, or any when the frontend is itself a private address -- those are only ever reached because the reader
     /// configured them (a development or LAN server whose backend is another port or machine on the same network).
-    static func allowsBackend(frontend: String, named backend: String) -> Bool {
-        isPublic(backend) || !isPublic(frontend) || authority(frontend) == authority(backend)
+    /// `answeredFrom` is the address that actually sent the answer: a private frontend whose lookup was redirected to someone
+    /// else gets no say over private backends.
+    static func allowsBackend(frontend: String, named backend: String, answeredFrom: String? = nil) -> Bool {
+        if isPublic(backend) || authority(frontend) == authority(backend) { return true }
+        if let answeredFrom, authority(answeredFrom) != authority(frontend) { return false }
+        return !isPublic(frontend)
     }
 }
 

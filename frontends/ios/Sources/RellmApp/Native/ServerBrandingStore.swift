@@ -10,9 +10,6 @@ final class ServerBrandingStore: ObservableObject {
     @Published private(set) var unreachable: Set<String> = []
     private let cache: BrandingCache
     private let client = RellmServerClient()
-    /// Whether a host may be contacted (`NativeSession.mayContact`): a server a post or profile only *names* is not asked for its
-    /// branding if it isn't a public address or one the reader has on.
-    var mayContact: (String) -> Bool = { _ in true }
     private var fetchedAt: [String: Date] = [:]
     private var inFlight: Set<String> = []
     private static let staleAfter: TimeInterval = 15 * 60
@@ -37,7 +34,7 @@ final class ServerBrandingStore: ObservableObject {
         var started: [Task<Void, Never>] = []
         for host in hosts {
             if let at = fetchedAt[host], !force, Date().timeIntervalSince(at) < Self.staleAfter { continue }
-            guard let endpoint = ServerEndpoint(host), mayContact(endpoint.host), inFlight.insert(host).inserted else { continue }
+            guard inFlight.insert(host).inserted, let endpoint = ServerEndpoint(host) else { continue }
             started.append(
                 Task { [client, cache] in
                     let branding = try? await client.fetchBranding(for: endpoint)

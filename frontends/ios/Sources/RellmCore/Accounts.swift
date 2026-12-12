@@ -63,6 +63,9 @@ struct AccountBook: Codable, Equatable, Sendable {
     var version = 1
     /// Rellm servers the reader has added besides the app's own (which is always there), in the order shown.
     var extraServers: [String] = []
+    /// Of `extraServers`, the ones the server's recommendations added (`apply`) rather than the reader: they are not approval to
+    /// contact a private address (`approvedRellmServers`) until the reader signs in to them.
+    var autoAddedServers: [String] = []
     var rellm: [RellmAccount] = []
     var mastodon: [MastodonAccount] = []
     var bluesky: [BlueskyAccount] = []
@@ -88,6 +91,7 @@ struct AccountBook: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
         extraServers = try c.decodeIfPresent([String].self, forKey: .extraServers) ?? []
+        autoAddedServers = try c.decodeIfPresent([String].self, forKey: .autoAddedServers) ?? []
         rellm = try c.decodeIfPresent([RellmAccount].self, forKey: .rellm) ?? []
         mastodon = try c.decodeIfPresent([MastodonAccount].self, forKey: .mastodon) ?? []
         bluesky = try c.decodeIfPresent([BlueskyAccount].self, forKey: .bluesky) ?? []
@@ -129,6 +133,16 @@ struct AccountBook: Codable, Equatable, Sendable {
     func rellmServers(main: String) -> [String] {
         var seen = Set<String>()
         return ([main] + extraServers).filter { seen.insert($0).inserted }
+    }
+
+    /// The Rellm servers the reader has approved contacting even at a private address (`DestinationPolicy`): the app's own, and
+    /// those they added or signed in to that are switched on -- not one the server's recommendations added, however it is pinned.
+    func approvedRellmServers(main: String) -> [String] {
+        rellmServers(main: main).filter { host in
+            if host == main { return true }
+            if isPaused(FeedSource(kind: .rellm, host: host)) { return false }
+            return !autoAddedServers.contains(host) || rellm.contains { $0.host == host && !$0.needsPassword }
+        }
     }
 
     func isPaused(_ source: FeedSource) -> Bool { pausedSources.contains(source.id) }
@@ -198,6 +212,7 @@ struct AccountBook: Codable, Equatable, Sendable {
             // A server the reader already added keeps whatever state they gave it: only a new one starts switched off.
             if !extraServers.contains(entry.host) {
                 extraServers.append(entry.host)
+                autoAddedServers.append(entry.host)
                 if !entry.pinned { setPaused(true, FeedSource(kind: .rellm, host: entry.host)) }
             }
         }

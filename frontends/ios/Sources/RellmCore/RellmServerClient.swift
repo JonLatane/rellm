@@ -52,7 +52,8 @@ struct RellmServerClient: Sendable {
         else { return endpoint.host }
         // The server names its own backend, but a public server can't point the app at a private address (a private one is the
         // reader's own, configured server: it may name a sibling).
-        guard DestinationPolicy.allowsBackend(frontend: endpoint.host, named: resolved.host) else { return endpoint.host }
+        let answeredFrom = response.url.flatMap { url in url.host.map { "\($0):\(url.port ?? 443)" } }
+        guard DestinationPolicy.allowsBackend(frontend: endpoint.host, named: resolved.host, answeredFrom: answeredFrom) else { return endpoint.host }
         return resolved.host
     }
 
@@ -76,7 +77,8 @@ struct RellmServerClient: Sendable {
     func fetchBranding(backendHost backend: String, ports: [Int] = RellmServerClient.grpcPorts) async throws
         -> ServerBranding
     {
-        let authorities = backend.contains(":") ? [backend] : ports.map { "\(backend):\($0)" }
+        // (A private address is only asked at the port it was approved at -- 443 when none is written.)
+        let authorities = backend.contains(":") ? [backend] : DestinationPolicy.isPublic(backend) ? ports.map { "\(backend):\($0)" } : ["\(backend):443"]
         var lastError: Error = RellmClientError.emptyResponse
         for (index, authority) in authorities.enumerated() {
             let isLast = index == authorities.count - 1
