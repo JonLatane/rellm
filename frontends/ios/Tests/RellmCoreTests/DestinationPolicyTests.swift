@@ -153,31 +153,42 @@ final class DestinationPolicyTests: XCTestCase {
         XCTAssertEqual(literal, .refused)
     }
 
-    func testAnApprovedRequestIsAskedAgainAsAnOrdinaryOneWhereItsServerRedirects() {
-        let post = { () -> URLRequest in
-            var r = URLRequest(url: URL(string: "https://old.example/rellm.Rellm/Login")!)
-            r.httpMethod = "POST"
-            r.httpBody = Data([1, 2, 3])
-            r.setValue("application/grpc-web+proto", forHTTPHeaderField: "Content-Type")
-            return r
-        }()
-        func response(_ status: Int, _ location: String) -> HTTPURLResponse {
-            HTTPURLResponse(url: post.url!, statusCode: status, httpVersion: nil, headerFields: ["Location": location])!
+    func testOnlyAnAnonymousReadIsAskedAgainWhereAnApprovedServerRedirects() {
+        let get = URLRequest(url: URL(string: "https://old.example/backend_host")!)
+        func response(_ status: Int, _ location: String, from url: URL = URL(string: "https://old.example/backend_host")!) -> HTTPURLResponse {
+            HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: ["Location": location])!
         }
-        // A server that moved keeps the call as it was (307/308)...
-        let moved = URLSessionTransport.crossAuthorityRedirect(post, response(308, "https://new.example/rellm.Rellm/Login"))
-        XCTAssertEqual(moved?.url?.absoluteString, "https://new.example/rellm.Rellm/Login")
-        XCTAssertEqual(moved?.httpMethod, "POST")
-        XCTAssertEqual(moved?.httpBody, Data([1, 2, 3]))
-        // ...a 303 becomes a GET, as URLSession would send it...
-        let seeOther = URLSessionTransport.crossAuthorityRedirect(post, response(303, "https://new.example/done"))
-        XCTAssertEqual(seeOther?.httpMethod, "GET")
-        XCTAssertNil(seeOther?.httpBody)
+        // A server that moved still answers discovery and branding...
+        let moved = URLSessionTransport.crossAuthorityRedirect(get, response(308, "https://new.example/backend_host"))
+        XCTAssertEqual(moved?.url?.absoluteString, "https://new.example/backend_host")
+        XCTAssertEqual(moved?.httpMethod, "GET")
+        XCTAssertNotNil(URLSessionTransport.crossAuthorityRedirect(get, response(302, "https://old.example:8443/x")), "another port is another authority")
+        // ...but credentials stay with the server they were addressed to: a sign-in's body, a signed-in call's token.
+        var login = URLRequest(url: URL(string: "https://old.example/rellm.Rellm/Login")!)
+        login.httpMethod = "POST"
+        login.httpBody = Data([1, 2, 3])
+        for status in [301, 302, 303, 307, 308] {
+            XCTAssertNil(URLSessionTransport.crossAuthorityRedirect(login, response(status, "https://new.example/rellm.Rellm/Login")))
+        }
+        var signedIn = get
+        signedIn.setValue("token", forHTTPHeaderField: "Authorization")
+        XCTAssertNil(URLSessionTransport.crossAuthorityRedirect(signedIn, response(307, "https://new.example/backend_host")))
+        // A hop is judged from the URL that issued it: another authority's private name is refused (whatever approval it has of its
+        // own), and so is a downgrade to http.
+        XCTAssertNil(URLSessionTransport.crossAuthorityRedirect(get, response(307, "https://nas.local/backend_host")))
+        XCTAssertNil(URLSessionTransport.crossAuthorityRedirect(get, response(307, "https://192.168.1.9/backend_host")))
+        XCTAssertNil(URLSessionTransport.crossAuthorityRedirect(get, response(307, "http://new.example/backend_host")))
+        let devServer = URLRequest(url: URL(string: "http://nas.local:8000/backend_host")!)
+        XCTAssertNotNil(URLSessionTransport.crossAuthorityRedirect(devServer, response(302, "http://new.example/x", from: devServer.url!)))
+        // After a same-authority hop the redirect comes from where that hop landed.
+        let landed = URL(string: "https://old.example:8443/elsewhere")!
+        XCTAssertNil(URLSessionTransport.crossAuthorityRedirect(get, response(307, "next", from: landed)), "relative: same authority as the issuer")
+        XCTAssertEqual(URLSessionTransport.crossAuthorityRedirect(get, response(307, "https://old.example/x", from: landed))?.url?.absoluteString,
+            "https://old.example/x", "back to the first URL's authority is another authority than the issuer's")
         // ...and a redirect within the same authority, or a non-redirect, is not one.
-        XCTAssertNil(URLSessionTransport.crossAuthorityRedirect(post, response(307, "/elsewhere")))
-        XCTAssertNil(URLSessionTransport.crossAuthorityRedirect(post, response(307, "https://old.example:443/x")))
-        XCTAssertNil(URLSessionTransport.crossAuthorityRedirect(post, response(200, "https://new.example/")))
-        XCTAssertNotNil(URLSessionTransport.crossAuthorityRedirect(post, response(307, "https://old.example:8443/x")), "another port is another authority")
+        XCTAssertNil(URLSessionTransport.crossAuthorityRedirect(get, response(307, "/elsewhere")))
+        XCTAssertNil(URLSessionTransport.crossAuthorityRedirect(get, response(307, "https://old.example:443/x")))
+        XCTAssertNil(URLSessionTransport.crossAuthorityRedirect(get, response(200, "https://new.example/")))
     }
 
     func testAScopedIPv6AddressIsJudgedByItsAddress() {

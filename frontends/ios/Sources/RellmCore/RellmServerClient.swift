@@ -56,8 +56,9 @@ struct URLSessionTransport: HTTPTransport {
             let (data, response) = try await route.session.data(for: request)
             guard let http = response as? HTTPURLResponse else { throw RellmClientError.notHTTP }
             // An approved request follows no redirect to another authority itself (its approval is for that one authority, and its direct
-            // session can't judge where another would connect). It is asked again there as an ordinary request -- through the relay, or
-            // checked -- so a server that moved to a new public name still answers, and a hop into the reader's network is still refused.
+            // session can't judge where another would connect). An anonymous read is asked again there as an ordinary request -- through
+            // the relay, or checked -- so discovery and branding of a server that moved to a new public name still answer, and a hop
+            // into the reader's network is still refused; anything carrying credentials gets the redirect (`crossAuthorityRedirect`).
             if privateApproved, let next = Self.crossAuthorityRedirect(request, http) {
                 return try await send(next, privateApproved: false)
             }
@@ -76,24 +77,29 @@ struct URLSessionTransport: HTTPTransport {
 }
 
 extension URLSessionTransport {
-    /// The request `response` redirects `request` to, when it is a redirect to another authority (what `URLSession` would have sent:
-    /// 307/308 keep the method and body, 301/302/303 turn anything but GET/HEAD into a GET without one); nil otherwise.
+    /// The request to send where `response` redirects `request` to another authority, or nil if it isn't one or mustn't be followed.
+    /// Only an anonymous read is asked again: a GET or HEAD with no `Authorization` header and no body. A sign-in, a token
+    /// exchange or a signed-in call carries credentials meant for the server it was addressed to, so its redirect is the answer
+    /// (passing the address checks doesn't make another server the right one to hand credentials to). The hop has to pass
+    /// `DestinationPolicy.allowsRedirect` from the URL that issued it (`response.url`, after any same-authority hops), so
+    /// another authority's private name is refused even if that authority has an approval of its own. An `https` request
+    /// isn't followed to `http`.
     static func crossAuthorityRedirect(_ request: URLRequest, _ response: HTTPURLResponse) -> URLRequest? {
-        guard [301, 302, 303, 307, 308].contains(response.statusCode), let from = request.url,
+        let method = request.httpMethod?.uppercased() ?? "GET"
+        guard [301, 302, 303, 307, 308].contains(response.statusCode), method == "GET" || method == "HEAD",
+            request.value(forHTTPHeaderField: "Authorization") == nil, request.httpBody == nil, request.httpBodyStream == nil,
+            let from = response.url ?? request.url, let fromScheme = from.scheme?.lowercased(),
             let location = response.value(forHTTPHeaderField: "Location"), let to = URL(string: location, relativeTo: from)?.absoluteURL,
-            let scheme = to.scheme?.lowercased(), scheme == "https" || scheme == "http", let fromHost = from.host, let toHost = to.host
+            let scheme = to.scheme?.lowercased(), scheme == "https" || (scheme == "http" && fromScheme == "http"),
+            let fromHost = from.host, let toHost = to.host
         else { return nil }
         func port(_ url: URL) -> Int { url.port ?? (url.scheme?.lowercased() == "http" ? 80 : 443) }
-        guard PrivateAddressGuard.authority(fromHost, port(from)) != PrivateAddressGuard.authority(toHost, port(to)) else { return nil }
+        let fromAddress = "\(fromHost):\(port(from))", toAddress = "\(toHost):\(port(to))"
+        guard PrivateAddressGuard.authority(fromHost, port(from)) != PrivateAddressGuard.authority(toHost, port(to)),
+            DestinationPolicy.allowsRedirect(from: fromAddress, to: toAddress)
+        else { return nil }
         var next = request
         next.url = to
-        let method = request.httpMethod?.uppercased() ?? "GET"
-        if response.statusCode != 307, response.statusCode != 308, method != "GET", method != "HEAD" {
-            next.httpMethod = "GET"
-            next.httpBody = nil
-            next.setValue(nil, forHTTPHeaderField: "Content-Type")
-            next.setValue(nil, forHTTPHeaderField: "Content-Length")
-        }
         return next
     }
 }
