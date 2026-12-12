@@ -6,30 +6,49 @@ import FoundationNetworking
 /// The one thing the client needs from the network, so tests can stand in for it.
 protocol HTTPTransport: Sendable {
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse)
+    /// `privateApproved`: the caller's own policy already approved this request's authority for the reader's network -- an approved
+    /// server, the backend it names, a server the reader is signing in to this once -- so it may be on a private address and the
+    /// address check is skipped for it (never for a redirect to another authority).
+    func send(_ request: URLRequest, privateApproved: Bool) async throws -> (Data, HTTPURLResponse)
+}
+
+extension HTTPTransport {
+    func send(_ request: URLRequest, privateApproved: Bool) async throws -> (Data, HTTPURLResponse) { try await send(request) }
 }
 
 struct URLSessionTransport: HTTPTransport {
-    private let route: @Sendable () -> GuardedNetwork.Route
+    private let route: @Sendable (_ privateApproved: Bool) -> GuardedNetwork.Route
     private let addressGuard: PrivateAddressGuard
 
-    /// The app's sessions (`GuardedNetwork.route`): through the address-checking relay where it runs.
+    /// The app's sessions (`GuardedNetwork.route`): through the address-checking relay where it runs; a request already approved for
+    /// the reader's network goes direct (any address is fine for it, and redirects to another host are still checked).
     init() {
-        route = GuardedNetwork.route
+        route = { $0 ? GuardedNetwork.Route(session: GuardedNetwork.direct, relay: nil) : GuardedNetwork.route() }
         addressGuard = .shared
     }
 
     /// One fixed session (tests): `relay` is the relay it goes through, if any.
     init(session: URLSession, relay: AddressCheckingRelay? = nil, guard addressGuard: PrivateAddressGuard = .shared) {
-        route = { GuardedNetwork.Route(session: session, relay: relay) }
+        route = { GuardedNetwork.Route(session: session, relay: $0 ? nil : relay) }
         self.addressGuard = addressGuard
     }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        let route = route()
+        try await send(request, privateApproved: false)
+    }
+
+    func send(_ request: URLRequest, privateApproved: Bool) async throws -> (Data, HTTPURLResponse) {
+        let route = route(privateApproved)
         let host = request.url?.host
-        // A public-looking name that resolves into the reader's network isn't asked (unless the reader approved that host): the relay
-        // refuses it where the connection is made; without one it is looked up first.
-        if route.relay == nil, let host, !(await addressGuard.permits(host: host)) { throw RellmClientError.destinationRefused }
+        // A public-looking name that resolves into the reader's network isn't asked (unless the reader approved that authority): the
+        // relay refuses it where the connection is made; without one it is looked up first.
+        if !privateApproved, route.relay == nil, let url = request.url, let host {
+            switch await addressGuard.check(host: host, port: url.port ?? (url.scheme == "http" ? 80 : 443)) {
+            case .connect: break
+            case .refused: throw RellmClientError.destinationRefused
+            case .unresolved: throw URLError(.cannotFindHost)
+            }
+        }
         do {
             let (data, response) = try await route.session.data(for: request)
             guard let http = response as? HTTPURLResponse else { throw RellmClientError.notHTTP }
@@ -78,6 +97,17 @@ struct RellmServerClient: Sendable {
         DestinationPolicy.isPublic(backend) || trust.contains(frontend) || trust.contains(backend)
     }
 
+    /// Whether a request to `backend` (reached through `frontend`) is approved for the reader's network by the reader's own choice, so
+    /// the transport needn't check its addresses (`HTTPTransport.send(_:privateApproved:)`): an approved backend; an approved frontend's
+    /// own machine on another port (its gRPC port); or whatever an approved *private* frontend -- the reader's own LAN server -- names
+    /// as its backend (`DestinationPolicy.allowsBackend` only lets it name one). A backend a public frontend names is checked like any
+    /// other name.
+    static func mayUsePrivateAddresses(backend: String, frontend: String, trust: DestinationTrust) -> Bool {
+        if trust.contains(backend) { return true }
+        guard trust.contains(frontend) else { return false }
+        return DestinationPolicy.hostname(backend) == DestinationPolicy.hostname(frontend) || !DestinationPolicy.isPublic(frontend)
+    }
+
     /// The host gRPC should be sent to for `endpoint`. Any trouble resolving it -- a server too old to have the
     /// endpoint, an empty or nonsensical answer -- means "the server itself", as for the web clients.
     func backendHost(for endpoint: ServerEndpoint) async -> String {
@@ -86,7 +116,7 @@ struct RellmServerClient: Sendable {
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = "GET"
         request.setValue("text/plain", forHTTPHeaderField: "Accept")
-        guard let (data, response) = try? await transport.send(request), response.statusCode == 200,
+        guard let (data, response) = try? await transport.send(request, privateApproved: trust.contains(endpoint.host)), response.statusCode == 200,
             let text = String(data: data, encoding: .utf8), let resolved = ServerEndpoint(text)
         else { return endpoint.host }
         // The server names its own backend, but a public server can't point the app at a private address (a private one is the
@@ -100,8 +130,10 @@ struct RellmServerClient: Sendable {
     /// are public (they're what a logged-out visitor's browser gets), and secrets are never serialized to clients.
     func fetchBranding(for endpoint: ServerEndpoint) async throws -> ServerBranding {
         let backend = await backendHost(for: endpoint)
-        guard Self.permits(backend: backend, frontend: endpoint.host, trust: trust) else { throw RellmClientError.emptyResponse }
-        return try await fetchBranding(backendHost: backend, ports: Self.ports(backend: backend, frontend: endpoint.host, trust: trust))
+        guard Self.permits(backend: backend, frontend: endpoint.host, trust: trust) else { throw RellmClientError.destinationRefused }
+        return try await fetchBranding(
+            backendHost: backend, ports: Self.ports(backend: backend, frontend: endpoint.host, trust: trust),
+            privateApproved: Self.mayUsePrivateAddresses(backend: backend, frontend: endpoint.host, trust: trust))
     }
 
     /// Where a Rellm backend serves gRPC-Web over TLS, in the order the web clients try them (Elm's `candidatePorts`):
@@ -114,8 +146,8 @@ struct RellmServerClient: Sendable {
     static let probeTimeout: TimeInterval = 4
 
     /// `GetServerConfiguration` from an already-resolved `backendHost`, on the first of `ports` that answers as a
-    /// gRPC-Web server. A backend host that names its own port is used as given.
-    func fetchBranding(backendHost backend: String, ports: [Int] = RellmServerClient.grpcPorts) async throws
+    /// gRPC-Web server. A backend host that names its own port is used as given. `privateApproved`: see `HTTPTransport`.
+    func fetchBranding(backendHost backend: String, ports: [Int] = RellmServerClient.grpcPorts, privateApproved: Bool = false) async throws
         -> ServerBranding
     {
         let authorities = backend.contains(":") ? [backend] : ports.map { "\(backend):\($0)" }
@@ -123,7 +155,8 @@ struct RellmServerClient: Sendable {
         for (index, authority) in authorities.enumerated() {
             let isLast = index == authorities.count - 1
             do {
-                return try await fetchBranding(authority: authority, timeout: isLast ? timeout : min(timeout, Self.probeTimeout))
+                return try await fetchBranding(
+                    authority: authority, timeout: isLast ? timeout : min(timeout, Self.probeTimeout), privateApproved: privateApproved)
             } catch let error as RellmClientError {
                 // The server *is* a gRPC server and said no: another port won't change its answer.
                 if case .grpcStatus = error { throw error }
@@ -135,7 +168,7 @@ struct RellmServerClient: Sendable {
         throw lastError
     }
 
-    private func fetchBranding(authority: String, timeout: TimeInterval) async throws -> ServerBranding {
+    private func fetchBranding(authority: String, timeout: TimeInterval, privateApproved: Bool) async throws -> ServerBranding {
         guard let url = URL(string: "https://\(authority)/rellm.Rellm/GetServerConfiguration") else {
             throw RellmClientError.emptyResponse
         }
@@ -147,7 +180,7 @@ struct RellmServerClient: Sendable {
         // `google.protobuf.Empty` is a zero-length message.
         request.httpBody = GrpcWeb.requestBody(message: [])
 
-        let (data, response) = try await transport.send(request)
+        let (data, response) = try await transport.send(request, privateApproved: privateApproved)
         guard response.statusCode == 200 else { throw RellmClientError.httpStatus(response.statusCode) }
         // A refusal can arrive "trailers-only": the status in the headers and no body at all.
         if let headerStatus = response.value(forHTTPHeaderField: "grpc-status").flatMap({ Int($0) }), headerStatus != 0 {

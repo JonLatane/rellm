@@ -141,7 +141,8 @@ final class AppModel: ObservableObject {
         }
         do {
             let backend = await client.backendHost(for: endpoint)
-            let fresh = try await client.fetchBranding(backendHost: backend)
+            // The app's own server: the reader's configuration, so it may be on their network (a development server).
+            let fresh = try await client.fetchBranding(backendHost: backend, privateApproved: true)
             lastSuccessfulRefresh = Date()
             cache.save(fresh, for: endpoint)
             if fresh != branding {

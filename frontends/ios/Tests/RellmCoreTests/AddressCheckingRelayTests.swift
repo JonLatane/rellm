@@ -80,7 +80,7 @@ final class AddressCheckingRelayTests: XCTestCase {
     func testOnlyTheOneLookupItMadeDecidesAndItConnectsThere() throws {
         let echo = try EchoServer()
         defer { echo.stop() }
-        let trust = DestinationTrust(["approved.example:8443"])
+        let trust = DestinationTrust(["approved.example:\(echo.port)"])
         let relay = try AddressCheckingRelay(guard: PrivateAddressGuard(trust: trust, resolve: resolver))
         defer { relay.stop() }
 
@@ -111,24 +111,30 @@ final class AddressCheckingRelayTests: XCTestCase {
 
         let (gone, other) = try ask(relay, "CONNECT gone.example:443 HTTP/1.1\r\n\r\n")
         _ = Darwinish.close(other)
-        XCTAssertEqual(gone, "HTTP/1.1 403 Forbidden", "a name that doesn't resolve isn't reached either")
+        XCTAssertEqual(gone, "HTTP/1.1 502 Bad Gateway", "a name that doesn't resolve isn't reached either")
+        XCTAssertFalse(relay.refusedRecently("gone.example"), "but that is an outage, not a private address")
 
-        trust.setNetworkHosts(["rebind.example"])
+        trust.setNetworkHosts(["rebind.example:\(echo.port)"])
         let (approved, third) = try ask(relay, "CONNECT rebind.example:\(echo.port) HTTP/1.1\r\n\r\n")
         _ = Darwinish.close(third)
         XCTAssertEqual(approved, "HTTP/1.1 200 Connection Established", "the reader's own Mastodon/Bluesky host may be private")
         XCTAssertFalse(relay.refusedRecently("rebind.example"), "allowing it forgets the refusal")
     }
 
-    func testAnIPLiteralIsLeftToTheNameRuleAndAnythingButConnectIsRefused() throws {
+    func testAPrivateIPLiteralNeedsApprovalOfThatPortAndAnythingButConnectIsRefused() throws {
         let echo = try EchoServer()
         defer { echo.stop() }
-        let relay = try AddressCheckingRelay(guard: PrivateAddressGuard(trust: DestinationTrust(), resolve: PrivateAddressGuard.systemResolve))
+        let trust = DestinationTrust()
+        let relay = try AddressCheckingRelay(guard: PrivateAddressGuard(trust: trust, resolve: PrivateAddressGuard.systemResolve))
         defer { relay.stop() }
 
         let (literal, socket) = try ask(relay, "CONNECT 127.0.0.1:\(echo.port) HTTP/1.1\r\n\r\n")
         _ = Darwinish.close(socket)
-        XCTAssertEqual(literal, "HTTP/1.1 200 Connection Established", "the name rule (`DestinationPolicy`) decides literals, before this")
+        XCTAssertEqual(literal, "HTTP/1.1 403 Forbidden", "not every caller applies the name rule first")
+        trust.set(["127.0.0.1:\(echo.port)"])
+        let (approved, approvedSocket) = try ask(relay, "CONNECT 127.0.0.1:\(echo.port) HTTP/1.1\r\n\r\n")
+        _ = Darwinish.close(approvedSocket)
+        XCTAssertEqual(approved, "HTTP/1.1 200 Connection Established")
 
         let (get, other) = try ask(relay, "GET http://127.0.0.1:\(echo.port)/ HTTP/1.1\r\n\r\n")
         _ = Darwinish.close(other)
@@ -142,16 +148,17 @@ final class AddressCheckingRelayTests: XCTestCase {
             case "approved.example", "rebind.example": return [[192, 168, 1, 1]]
             case "mixed.example": return [[93, 184, 216, 34], [10, 0, 0, 1]]
             case "public.example": return [[93, 184, 216, 34]]
-            case "::1": return [[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]]
+            case "2606:4700::1111": return [[0x26, 0x06, 0x47, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x11, 0x11]]
             default: return nil
             }
         }
-        XCTAssertEqual(guardian.addresses(for: "public.example"), [[93, 184, 216, 34]])
-        XCTAssertEqual(guardian.addresses(for: "approved.example"), [[192, 168, 1, 1]])
-        XCTAssertNil(guardian.addresses(for: "rebind.example"))
-        XCTAssertNil(guardian.addresses(for: "mixed.example"))
-        XCTAssertNil(guardian.addresses(for: "gone.example"))
-        XCTAssertEqual(guardian.addresses(for: "[::1]")?.count, 1)
+        XCTAssertEqual(guardian.decision(host: "public.example", port: 443), .connect([[93, 184, 216, 34]]))
+        XCTAssertEqual(guardian.decision(host: "approved.example", port: 443), .connect([[192, 168, 1, 1]]))
+        XCTAssertEqual(guardian.decision(host: "approved.example", port: 8443), .refused, "approval is per port")
+        XCTAssertEqual(guardian.decision(host: "rebind.example", port: 443), .refused)
+        XCTAssertEqual(guardian.decision(host: "mixed.example", port: 443), .refused)
+        XCTAssertEqual(guardian.decision(host: "gone.example", port: 443), .unresolved)
+        XCTAssertEqual(guardian.decision(host: "[2606:4700::1111]", port: 443).allows, true)
     }
 
     #if canImport(Network)
@@ -159,9 +166,10 @@ final class AddressCheckingRelayTests: XCTestCase {
     func testTheAppsSessionTunnelsThroughTheRelayUnderTheRealHostName() async throws {
         let echo = try EchoServer()
         defer { echo.stop() }
-        let trust = DestinationTrust(["approved.example"])
+        let trust = DestinationTrust()
         let guardian = PrivateAddressGuard(trust: trust, resolve: resolver)
         let relay = try AddressCheckingRelay(guard: guardian)
+        trust.set(["approved.example:\(echo.port)"])
         defer { relay.stop() }
         let session = try XCTUnwrap(RelayedSessions.make(port: relay.port))
         let transport = URLSessionTransport(session: session, relay: relay, guard: guardian)

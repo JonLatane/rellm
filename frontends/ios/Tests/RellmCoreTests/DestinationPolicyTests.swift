@@ -4,6 +4,8 @@ import XCTest
 import FoundationNetworking
 #endif
 
+import SwiftProtobuf
+
 @testable import RellmCore
 
 final class DestinationPolicyTests: XCTestCase {
@@ -411,25 +413,121 @@ final class DestinationPolicyTests: XCTestCase {
             case "rebind.example", "approved.example", "mastodon.home.example": return [[192, 168, 1, 1]]
             case "mixed.example": return [[10, 0, 0, 1], [93, 184, 216, 34]]
             case "gone.example": return nil
+            case "192.168.1.1": return [[192, 168, 1, 1]]
             default: return [[93, 184, 216, 34]]
             }
         }
-        let trust = DestinationTrust(["approved.example:8443"], networkHosts: ["mastodon.home.example"])
+        let trust = DestinationTrust(["approved.example:8443", "192.168.1.1:8443"], networkHosts: ["mastodon.home.example"])
         let guardian = PrivateAddressGuard(trust: trust, resolve: resolver)
-        let rebind = await guardian.permits(host: "rebind.example")
-        XCTAssertFalse(rebind)
-        let mixed = await guardian.permits(host: "mixed.example")
-        XCTAssertFalse(mixed, "the system may pick the private one, so any private address refuses")
-        let gone = await guardian.permits(host: "gone.example")
-        XCTAssertFalse(gone)
-        let open = await guardian.permits(host: "public.example")
-        XCTAssertTrue(open)
-        let approved = await guardian.permits(host: "approved.example")
-        XCTAssertTrue(approved, "an approved server may be on the reader's network, whatever its port")
-        let mastodon = await guardian.permits(host: "Mastodon.Home.Example")
-        XCTAssertTrue(mastodon, "so may the reader's own Mastodon instance")
-        let literal = await guardian.permits(host: "192.168.1.1")
-        XCTAssertTrue(literal, "an IP literal is the name rule's business, not looked up")
+        func check(_ host: String, _ port: Int = 443) async -> PrivateAddressGuard.Decision { await guardian.check(host: host, port: port) }
+        let rebind = await check("rebind.example")
+        XCTAssertEqual(rebind, .refused)
+        let mixed = await check("mixed.example")
+        XCTAssertEqual(mixed, .refused, "the system may pick the private one, so any private address refuses")
+        let gone = await check("gone.example")
+        XCTAssertEqual(gone, .unresolved, "an outage isn't a private address: approving it wouldn't help")
+        let open = await check("public.example")
+        XCTAssertEqual(open, .connect([[93, 184, 216, 34]]))
+        let approved = await check("approved.example", 8443)
+        XCTAssertEqual(approved, .connect([[192, 168, 1, 1]]), "an approved server may be on the reader's network")
+        let otherPort = await check("approved.example", 22)
+        XCTAssertEqual(otherPort, .refused, "approving one port of a machine doesn't open its others")
+        let mastodon = await check("Mastodon.Home.Example")
+        XCTAssertTrue(mastodon.allows, "so may the reader's own Mastodon instance")
+        let literal = await check("192.168.1.1")
+        XCTAssertEqual(literal, .refused, "a private literal is refused like a private answer: not every caller applies the name rule first")
+        let approvedLiteral = await check("192.168.1.1", 8443)
+        XCTAssertTrue(approvedLiteral.allows)
         XCTAssertTrue(trust.including("signin.example").allowsPrivateAddresses("signin.example"))
+        XCTAssertFalse(trust.including("signin.example").allowsPrivateAddresses("signin.example:8443"))
+    }
+
+    func testOnlyGlobalUnicastIPv6IsPublic() {
+        func v6(_ groups: [UInt16]) -> [UInt8] { groups.flatMap { [UInt8($0 >> 8), UInt8($0 & 0xff)] } }
+        let notPublic: [[UInt16]] = [
+            [0x0064, 0xff9b, 0x0001, 0, 0, 0, 0x0808, 0x0808],  // local-use translation
+            [0x2001, 0x0002, 0, 0, 0, 0, 0, 1],  // benchmarking
+            [0x2001, 0, 0x4136, 0xe378, 0x8000, 0x63bf, 0x3fff, 0xfdd2],  // Teredo
+            [0x0100, 0, 0, 0, 0, 0, 0, 1],  // discard-only
+            [0xfec0, 0, 0, 0, 0, 0, 0, 1],  // deprecated site-local
+            [0x4000, 0, 0, 0, 0, 0, 0, 1],  // unassigned
+        ]
+        for groups in notPublic { XCTAssertFalse(DestinationPolicy.isPublicAddress(v6(groups)), "\(groups)") }
+        for groups: [UInt16] in [[0x2a00, 0x1450, 0, 0, 0, 0, 0, 0x200e], [0x2001, 0x4860, 0, 0, 0, 0, 0, 0x8888], [0x2001, 0x0200, 0, 0, 0, 0, 0, 1]] {
+            XCTAssertTrue(DestinationPolicy.isPublicAddress(v6(groups)), "\(groups)")
+        }
+    }
+
+    /// Records whether each request was sent as already approved for the reader's network.
+    private final class ApprovalRecorder: HTTPTransport, @unchecked Sendable {
+        private let lock = NSLock()
+        private(set) var sent: [(authority: String, approved: Bool)] = []
+        func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) { try await send(request, privateApproved: false) }
+        func send(_ request: URLRequest, privateApproved: Bool) async throws -> (Data, HTTPURLResponse) {
+            let url = request.url!
+            lock.withLock { sent.append(("\(url.host!):\(url.port ?? 443)", privateApproved)) }
+            return (Data(), HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)!)
+        }
+    }
+
+    func testTheCallersApprovalReachesTheAddressCheckButOnlyForWhatItApproved() async {
+        let trust = DestinationTrust(["rellm.home.example"])
+        XCTAssertTrue(RellmServerClient.mayUsePrivateAddresses(backend: "rellm.home.example", frontend: "rellm.home.example", trust: trust))
+        XCTAssertTrue(RellmServerClient.mayUsePrivateAddresses(backend: "rellm.home.example:27707", frontend: "rellm.home.example", trust: trust),
+                      "the approved frontend's own gRPC port")
+        XCTAssertFalse(RellmServerClient.mayUsePrivateAddresses(backend: "backend.example", frontend: "rellm.home.example", trust: trust),
+                       "a backend a public frontend names is checked like any name")
+        let lan = DestinationTrust(["rellm.lan"])
+        XCTAssertTrue(RellmServerClient.mayUsePrivateAddresses(backend: "backend.lan", frontend: "rellm.lan", trust: lan),
+                      "an approved private frontend's sibling")
+        XCTAssertFalse(RellmServerClient.mayUsePrivateAddresses(backend: "rellm.home.example", frontend: "other.example", trust: DestinationTrust()))
+
+        // A sign-in approves its server for that call: its requests go out approved, a feed read of it doesn't.
+        let recorder = ApprovalRecorder()
+        let rpc = RellmRPC(transport: recorder, trust: DestinationTrust())
+        let endpoint = ServerEndpoint("recommended.example")!
+        let _: Google_Protobuf_Empty? = try? await rpc.call("Login", Google_Protobuf_Empty(), on: endpoint, approving: true)
+        XCTAssertFalse(recorder.sent.isEmpty)
+        XCTAssertTrue(recorder.sent.allSatisfy(\.approved), "\(recorder.sent)")
+        let ordinary = ApprovalRecorder()
+        let _: Google_Protobuf_Empty? = try? await RellmRPC(transport: ordinary, trust: DestinationTrust()).call("GetPosts", Google_Protobuf_Empty(), on: endpoint)
+        XCTAssertFalse(ordinary.sent.isEmpty)
+        XCTAssertTrue(ordinary.sent.allSatisfy { !$0.approved }, "\(ordinary.sent)")
+    }
+
+    func testARefusalSaysSoRatherThanLookingEmpty() async {
+        do {
+            let _: Google_Protobuf_Empty = try await RellmRPC(transport: ApprovalRecorder(), trust: DestinationTrust())
+                .call("GetPosts", Google_Protobuf_Empty(), on: ServerEndpoint("192.168.1.9")!)
+            XCTFail("a private address nobody approved must not be asked")
+        } catch {
+            XCTAssertEqual(error as? RellmClientError, .destinationRefused)
+        }
+        do {
+            _ = try await RellmServerClient(transport: ApprovalRecorder(), trust: DestinationTrust()).fetchBranding(for: ServerEndpoint("192.168.1.9")!)
+            XCTFail("nor its branding")
+        } catch {
+            XCTAssertEqual(error as? RellmClientError, .destinationRefused)
+        }
+    }
+
+    func testOnlyMastodonInstancesTheReaderChoseMayBeOnTheirNetwork() throws {
+        var book = AccountBook()
+        book.apply(FederationDefaults(mastodon: [.init(host: "recommended.social", pinned: true)]), main: "rellm.org")
+        XCTAssertEqual(book.browsedMastodon, ["recommended.social"])
+        XCTAssertFalse(book.approvedNetworkHosts.contains("recommended.social"), "a recommendation alone approves nothing")
+        let before = book.feedContext
+        book.autoAddedMastodon.removeAll { $0 == "recommended.social" }  // the reader adds it themself
+        XCTAssertTrue(book.approvedNetworkHosts.contains("recommended.social"))
+        XCTAssertNotEqual(book.feedContext, before, "approving it reloads the feeds that refused it")
+        book.browsedMastodon.append("mine.social")
+        XCTAssertTrue(book.approvedNetworkHosts.contains("mine.social"))
+
+        // A book saved before the mark existed: what a recommendation added counts as recommended.
+        var old = try JSONSerialization.jsonObject(with: JSONEncoder().encode(book)) as! [String: Any]
+        old["autoAddedMastodon"] = nil
+        old["browsedMastodon"] = ["recommended.social", "mine.social"]
+        let decoded = try JSONDecoder().decode(AccountBook.self, from: JSONSerialization.data(withJSONObject: old))
+        XCTAssertEqual(decoded.autoAddedMastodon, ["recommended.social"])
     }
 }

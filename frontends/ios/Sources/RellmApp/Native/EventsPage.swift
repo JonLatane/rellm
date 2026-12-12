@@ -32,7 +32,7 @@ struct EventsContent: View {
                         chips: model.chips, hasHidden: model.bar.hasHidden,
                         toggleSource: { model.toggle(source: $0) }, toggleAuthor: { model.toggle(author: $0) },
                         showAll: { Task { await model.showAllAndReload() } },
-                        failures: model.failedHosts.map { (FeedSource(kind: .rellm, host: $0), "Couldn't load") })
+                        failures: model.failures)
                 }
             }
             switch model.layout {
@@ -255,7 +255,7 @@ struct EventsBarAccessory: View {
             chips: model.chips, hasHidden: model.bar.hasHidden,
             toggleSource: { model.toggle(source: $0) }, toggleAuthor: { model.toggle(author: $0) },
             showAll: { Task { await model.showAllAndReload() } },
-            failures: model.failedHosts.map { (FeedSource(kind: .rellm, host: $0), "Couldn't load") },
+            failures: model.failures,
             inset: CountabilibarView.inBar)
     }
 }

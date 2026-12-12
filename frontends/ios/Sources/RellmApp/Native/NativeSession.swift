@@ -15,7 +15,7 @@ final class NativeSession: ObservableObject {
         didSet {
             DestinationTrust.shared.set(book.approvedRellmServers(main: endpoint.host))
             // The reader's own Mastodon instances and Bluesky PDS may sit on their network too (`PrivateAddressGuard`).
-            DestinationTrust.shared.setNetworkHosts(book.mastodon.map(\.instanceHost) + book.bluesky.map(\.pdsHost))
+            DestinationTrust.shared.setNetworkHosts(book.approvedNetworkHosts)
         }
     }
     @Published private(set) var isLoaded = false

@@ -11,13 +11,14 @@ import Glibc
 /// Closes the DNS-rebinding gap `PrivateAddressGuard` alone leaves: `URLSession` has no hook for name resolution, so a check made
 /// before a request can't stop the session's *own* lookup, a moment later, from getting a different (private) answer. So the
 /// app's sessions don't resolve names at all: they are pointed at this HTTP `CONNECT` proxy on 127.0.0.1 (`GuardedNetwork`), which
-/// resolves each name once, applies the guard's rule to what it got (`PrivateAddressGuard.addresses(for:)`), and connects to exactly
+/// resolves each name once, applies the guard's rule to what it got (`PrivateAddressGuard.decision(host:port:)`), and connects to exactly
 /// those addresses. TLS still runs end to end between the session and the server, under the real host name (SNI and certificate
 /// checks are untouched); the relay only ever sees ciphertext. It is the counterpart of the Android app's OkHttp `Dns` hook.
 ///
 /// It speaks only `CONNECT` (the app speaks only HTTPS), listens only on loopback, and holds at most `maxConnections` tunnels; a
 /// refused name is answered `403` and remembered for a moment (`refusedRecently`) so the transport can report
-/// `RellmClientError.destinationRefused` rather than the session's generic proxy error. Another process on the device could also
+/// `RellmClientError.destinationRefused` rather than the session's generic proxy error; one that doesn't resolve is a `502`, not a
+/// refusal (approving it wouldn't help). Another process on the device could also
 /// reach a loopback port, but it gains nothing it doesn't already have: the relay connects only where the guard allows.
 final class AddressCheckingRelay: @unchecked Sendable {
     static let maxConnections = 128
@@ -163,15 +164,22 @@ final class AddressCheckingRelay: @unchecked Sendable {
             return
         }
         let name = DestinationPolicy.hostname(target.host)
-        guard let addresses = addressGuard.addresses(for: target.host) else {
+        let addresses: [[UInt8]]
+        switch addressGuard.decision(host: target.host, port: Int(target.port)) {
+        case .connect(let checked):
+            addresses = checked
+            lock.withLock { _ = refused.removeValue(forKey: name) }
+        case .refused:
             lock.withLock {
                 if refused.count > 256 { refused.removeAll() }
                 refused[name] = Date()
             }
             reply(client, "403 Forbidden")
             return
+        case .unresolved:
+            reply(client, "502 Bad Gateway")
+            return
         }
-        lock.withLock { _ = refused.removeValue(forKey: name) }
         guard let upstream = Sockets.connect(to: addresses, port: target.port, timeoutMillis: Self.setupTimeout * 1000) else {
             reply(client, "502 Bad Gateway")
             return

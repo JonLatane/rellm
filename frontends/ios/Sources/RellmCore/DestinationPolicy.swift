@@ -88,6 +88,11 @@ enum DestinationPolicy {
         if b[0] == 0x20 && b[1] == 0x02 { return isPublicV4(Array(b[2..<6])) }  // 6to4
         if b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b && b[4..<12].allSatisfy({ $0 == 0 }) { return isPublicV4(Array(b[12..<16])) }  // NAT64
         if b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x0d && b[3] == 0xb8 { return false }  // documentation
+        // Beyond those, only global unicast (2000::/3) is public -- and not its IETF special-purpose block 2001::/23 (Teredo,
+        // benchmarking, ORCHID...). Everything else (64:ff9b:1::/48 local-use translation, 100::/64 discard, the deprecated site-local
+        // fec0::/10, unassigned space) isn't somewhere a public server lives.
+        if (b[0] & 0xe0) != 0x20 { return false }
+        if b[0] == 0x20 && b[1] == 0x01 && b[2] < 0x02 { return false }  // 2001:0000::/23
         return true
     }
 
@@ -144,7 +149,7 @@ final class PublicRedirectsDelegate: NSObject, URLSessionTaskDelegate, @unchecke
             return "\(host):\(url.port ?? (url.scheme == "http" ? 80 : 443))"
         }
         guard let to = address(request.url), DestinationPolicy.allowsRedirect(from: address(response.url) ?? "", to: to),
-            let host = request.url?.host
+            let url = request.url, let host = url.host
         else {
             completionHandler(nil)  // not followed: the redirect response itself is the answer
             return
@@ -154,7 +159,8 @@ final class PublicRedirectsDelegate: NSObject, URLSessionTaskDelegate, @unchecke
         if sameAddress || !checksAddresses { completionHandler(request); return }
         // URLSession calls the handler once, from any thread; the box only carries it to the task (not every SDK marks it Sendable).
         let reply = RedirectReply(completionHandler)
-        Task { reply.send(await PrivateAddressGuard.shared.permits(host: host) ? request : nil) }
+        let port = url.port ?? (url.scheme == "http" ? 80 : 443)
+        Task { reply.send(await PrivateAddressGuard.shared.check(host: host, port: port).allows ? request : nil) }
     }
 }
 
@@ -167,9 +173,10 @@ private final class RedirectReply: @unchecked Sendable {
 /// Applies the address rule to what a name resolves to: a host the reader hasn't approved (`DestinationTrust.allowsPrivateAddresses`)
 /// is contacted only when every address it resolves to is public, so a public-looking name from someone else's data (a linked
 /// profile, a backend a server names, a redirect, a Bluesky PDS) can't point the app at the reader's own network. The
-/// `AddressCheckingRelay` applies it to the one lookup each connection is made from (`addresses(for:)`), so a name that changes
-/// its answer (DNS rebinding) can't slip past; `permits` is the same rule checked before a request, for a session that can't
-/// go through the relay (where a lookup made afterwards by `URLSession` itself isn't covered).
+/// `AddressCheckingRelay` applies it to the one lookup each connection is made from (`decision(host:port:)`), so a name that
+/// changes its answer (DNS rebinding) can't slip past; `check` is the same rule before a request, for a session that can't go
+/// through the relay (where a lookup made afterwards by `URLSession` itself isn't covered). A request whose authority the caller's
+/// own policy already approved for the reader's network (`HTTPTransport.send(_:privateApproved:)`) skips it.
 struct PrivateAddressGuard: Sendable {
     static let shared = PrivateAddressGuard()
 
@@ -182,34 +189,34 @@ struct PrivateAddressGuard: Sendable {
         self.resolve = resolve
     }
 
-    /// Whether `host` (a bare name or address, as a URL's `host` gives it) may be contacted. An IP literal is the name rule's
-    /// business (`DestinationPolicy.allows`), so only names are looked up here; one that doesn't resolve is refused (the request would
-    /// fail anyway).
-    func permits(host: String) async -> Bool {
-        let name = DestinationPolicy.hostname(host)
-        if Self.isLiteral(name) || trust.allowsPrivateAddresses(name) { return true }
-        let resolve = self.resolve
-        let addresses = await Task.detached { resolve(name) }.value
-        return Self.allowed(addresses)
+    /// What the rule says about connecting to `host` (a bare name or an IP literal, an IPv6 one with or without brackets) at `port`.
+    enum Decision: Equatable, Sendable {
+        /// These addresses, from the one lookup the decision was made on.
+        case connect([[UInt8]])
+        /// The host resolves into the reader's network and that authority isn't approved: nothing may be sent.
+        case refused
+        /// It doesn't resolve at all: an outage or a typo, which approving it wouldn't change.
+        case unresolved
+
+        var allows: Bool { if case .connect = self { return true } else { return false } }
     }
 
-    /// The addresses to connect to for `host` (a bare name or address; an IPv6 literal with or without brackets), from one lookup,
-    /// or nil when the rule refuses it or it doesn't resolve. Blocking: the relay calls it on its own thread.
-    func addresses(for host: String) -> [[UInt8]]? {
+    /// The decision for `host` at `port`, from one lookup. Approval is by authority (`host:port`), so approving one port of a
+    /// machine doesn't approve its others. An IP literal is judged like any name -- a private one only where that authority is
+    /// approved -- since not every caller applies the name rule (`DestinationPolicy.allows`) first. Blocking: the relay calls it
+    /// on its own threads; `check` is the same from async code.
+    func decision(host: String, port: Int) -> Decision {
         var name = DestinationPolicy.hostname(host)
         if name.hasPrefix("["), name.hasSuffix("]") { name = String(name.dropFirst().dropLast()) }
-        guard !name.isEmpty, let addresses = resolve(name), !addresses.isEmpty else { return nil }
-        if Self.isLiteral(name) || trust.allowsPrivateAddresses(name) { return addresses }
-        return Self.allowed(addresses) ? addresses : nil
+        guard !name.isEmpty, let addresses = resolve(name), !addresses.isEmpty else { return .unresolved }
+        let authority = name.contains(":") ? "[\(name)]:\(port)" : "\(name):\(port)"
+        if trust.allowsPrivateAddresses(authority) || addresses.allSatisfy(DestinationPolicy.isPublicAddress) { return .connect(addresses) }
+        return .refused
     }
 
-    private static func isLiteral(_ name: String) -> Bool {
-        name.isEmpty || name.hasPrefix("[") || name.contains(":") || name.split(separator: ".").allSatisfy({ $0.allSatisfy(\.isNumber) })
-    }
-
-    private static func allowed(_ addresses: [[UInt8]]?) -> Bool {
-        guard let addresses, !addresses.isEmpty else { return false }
-        return addresses.allSatisfy(DestinationPolicy.isPublicAddress)
+    func check(host: String, port: Int) async -> Decision {
+        let guardian = self
+        return await Task.detached { guardian.decision(host: host, port: port) }.value
     }
 
     /// `getaddrinfo`: the addresses the system resolves `host` to, in network byte order.
@@ -259,19 +266,20 @@ final class DestinationTrust: @unchecked Sendable {
 
     init(_ servers: [String] = [], networkHosts: [String] = []) {
         self.servers = servers
-        self.networkHosts = Set(networkHosts.map { DestinationPolicy.hostname($0) })
+        self.networkHosts = Set(networkHosts.map { DestinationPolicy.authority($0) })
     }
 
     /// Other hosts the reader configured themselves -- their Mastodon accounts' instances, their Bluesky accounts' PDS -- which may
     /// resolve to private addresses (a self-hosted instance on the reader's network) like the approved servers.
     func setNetworkHosts(_ hosts: [String]) {
-        lock.withLock { networkHosts = Set(hosts.map { DestinationPolicy.hostname($0) }) }
+        lock.withLock { networkHosts = Set(hosts.map { DestinationPolicy.authority($0) }) }
     }
 
-    /// Whether `hostname` (a bare name, as a lookup sees it) is one the reader approved, so its private addresses may be used.
-    func allowsPrivateAddresses(_ hostname: String) -> Bool {
-        let name = DestinationPolicy.hostname(hostname)
-        return lock.withLock { networkHosts.contains(name) || servers.contains { DestinationPolicy.hostname($0) == name } }
+    /// Whether `authority` (`host:port`, 443 when no port) is one the reader approved, so its private addresses may be used: by the
+    /// exact authority, so approving one port of a machine doesn't open its others.
+    func allowsPrivateAddresses(_ authority: String) -> Bool {
+        let wanted = DestinationPolicy.authority(authority)
+        return lock.withLock { networkHosts.contains(wanted) || servers.contains { DestinationPolicy.authority($0) == wanted } }
     }
 
     /// Replaces the approved servers. `generation` goes up only when the set really changed, so what was learned under the old

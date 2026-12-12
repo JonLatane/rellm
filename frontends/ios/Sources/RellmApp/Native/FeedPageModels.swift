@@ -351,6 +351,12 @@ final class EventsModel: ObservableObject {
     @Published private(set) var chips: [Countabilibar.SourceCount] = []
     @Published private(set) var isLoading = false
     @Published private(set) var failedHosts: [String] = []
+    /// Why each of `failedHosts` failed, as its chip says it ("Private address: add it to read it", "Offline"...).
+    @Published private(set) var failureMessages: [String: String] = [:]
+    /// The chips' failures: each failed server with what went wrong.
+    var failures: [(source: FeedSource, message: String)] {
+        failedHosts.map { (FeedSource(kind: .rellm, host: $0), failureMessages[$0] ?? "Couldn't load") }
+    }
     /// What is in the search field; the events follow it 311 ms after typing stops (`activeSearch`).
     @Published private(set) var searchText = ""
     /// "Events After": show what is still going on after this moment (instead of now).
@@ -465,6 +471,7 @@ final class EventsModel: ObservableObject {
         let gen = generation
         isLoading = true
         failedHosts = []
+        failureMessages = [:]
         // The calendar shows the month's grid; every other layout shows what's coming.
         let from = referenceDate
         var range = layout.showsMonth ? calendar.range(of: month, span: span) : (from.addingTimeInterval(-86_400))..<(from.addingTimeInterval(86_400 * Double(EventLayout.upcomingDays)))
@@ -500,7 +507,7 @@ final class EventsModel: ObservableObject {
         // The pages either side, once the one on screen is in.
         for neighbor in neighbors {
             await fetch(range: neighbor, sources: sources) { source, result in
-                if gen == self.generation, let result { self.merge(result, into: source, covering: neighbor) }
+                if gen == self.generation, case .success(let result) = result { self.merge(result, into: source, covering: neighbor) }
             }
             guard gen == generation else { return }
             recompute()
@@ -540,16 +547,16 @@ final class EventsModel: ObservableObject {
     }
 
     /// Asks each server for the events in `range`, handing each one's answer over as it arrives.
-    private func fetch(range: Range<Date>, sources: [FeedSource], onResult: (FeedSource, RellmDataSource.EventsResult?) -> Void) async {
+    private func fetch(range: Range<Date>, sources: [FeedSource], onResult: (FeedSource, Result<RellmDataSource.EventsResult, Error>) -> Void) async {
         let search = activeSearch
         let cutoff = endsAfter
         let session = self.session
         let filter = self.filter
         let bar = self.bar
-        await withTaskGroup(of: (FeedSource, RellmDataSource.EventsResult?).self) { group in
+        await withTaskGroup(of: (FeedSource, Result<RellmDataSource.EventsResult, Error>).self) { group in
             for source in sources {
                 group.addTask {
-                    guard let data = await session.dataSource(host: source.host) else { return (source, nil) }
+                    guard let data = await session.dataSource(host: source.host) else { return (source, .failure(RellmClientError.emptyResponse)) }
                     var request = RellmDataSource.EventsRequest()
                     // The calendar's visible range is intersected with the reader's "Events After" cutoff.
                     request.endsAfter = max(range.lowerBound, cutoff ?? range.lowerBound)
@@ -557,7 +564,11 @@ final class EventsModel: ObservableObject {
                     request.excludedAuthorUserIds = bar.excludedAuthorIds(for: source)
                     request.searchText = search
                     // (A profile and its linked profiles on this server: one request each, merged.)
-                    return (source, try? await data.eventsListing(request, authors: filter?.rellmUserIds(on: source.host) ?? []))
+                    do {
+                        return (source, .success(try await data.eventsListing(request, authors: filter?.rellmUserIds(on: source.host) ?? [])))
+                    } catch {
+                        return (source, .failure(error))
+                    }
                 }
             }
             for await (source, result) in group { onResult(source, result) }
@@ -577,7 +588,7 @@ final class EventsModel: ObservableObject {
             loadedRange = min(current.lowerBound, range.lowerBound)..<max(current.upperBound, range.upperBound)
         }
         await fetch(range: page, sources: sources) { source, result in
-            if gen == generation, let result { merge(result, into: source, covering: page) }
+            if gen == generation, case .success(let result) = result { merge(result, into: source, covering: page) }
         }
         guard gen == generation else { return }
         recompute()
@@ -601,9 +612,16 @@ final class EventsModel: ObservableObject {
 
     /// `merging`: the calendar moved a little (its pages were already loaded), so the answer is added to what is there rather than
     /// replacing it -- the neighbor pages keep their events while the new page's come in.
-    private func record(_ source: FeedSource, _ result: RellmDataSource.EventsResult?, generation gen: Int, merging: Bool = false) {
+    private func record(_ source: FeedSource, _ outcome: Result<RellmDataSource.EventsResult, Error>, generation gen: Int, merging: Bool = false) {
         guard gen == generation else { return }
-        guard let result else { failedHosts.append(source.host); return }
+        let result: RellmDataSource.EventsResult
+        switch outcome {
+        case .success(let answer): result = answer
+        case .failure(let error):
+            failedHosts.append(source.host)
+            failureMessages[source.host] = FeedFailure.message(for: error)
+            return
+        }
         if merging, let range = fetching { merge(result, into: source, covering: range) } else { loaded[source] = result.events }
     }
 
@@ -790,6 +808,12 @@ final class UsersModel: ObservableObject {
     @Published private(set) var isLoading = false
     /// Servers that didn't answer the last request.
     @Published private(set) var failedHosts: [String] = []
+    /// Why each of `failedHosts` failed, as its chip says it ("Private address: add it to read it", "Offline"...).
+    @Published private(set) var failureMessages: [String: String] = [:]
+    /// The chips' failures: each failed server with what went wrong.
+    var failures: [(source: FeedSource, message: String)] {
+        failedHosts.map { (FeedSource(kind: .rellm, host: $0), failureMessages[$0] ?? "Couldn't load") }
+    }
     @Published private(set) var hasMore = false
     @Published var search = ""
 
@@ -799,6 +823,8 @@ final class UsersModel: ObservableObject {
         var page = 0
         var hasMore = true
         var failed = false
+        /// What the chip says about the failure.
+        var failure: String?
         /// A request for the next page is out (so nothing asks again).
         var loading = false
         /// Who the reader was on that server when it was asked: what people are visible, and whom they are followed by, depends on it.
@@ -834,6 +860,7 @@ final class UsersModel: ObservableObject {
         activeSearch = search
         feeds = [:]
         failedHosts = []
+        failureMessages = [:]
         recompute()
         await load(sources.filter { bar.shouldFetch($0) })
     }
@@ -883,14 +910,16 @@ final class UsersModel: ObservableObject {
         }
         guard !asked.isEmpty else { return }
         recompute()
-        await withTaskGroup(of: (FeedSource, Int, Int, RellmDataSource.UsersResult?).self) { group in
+        await withTaskGroup(of: (FeedSource, Int, Int, Result<RellmDataSource.UsersResult, Error>).self) { group in
             for (source, page, viewer, ticket) in asked {
                 group.addTask {
                     // As the account the feed was reserved for (never whichever is active when the request goes out: if that
                     // session has ended the request fails rather than being answered as a guest).
                     let guest = viewer == Self.anonymous
-                    guard let data = await session.dataSource(host: source.host, account: guest ? nil : viewer, anonymous: guest) else { return (source, page, ticket, nil) }
-                    return (source, page, ticket, try? await data.users(search: search, page: page))
+                    guard let data = await session.dataSource(host: source.host, account: guest ? nil : viewer, anonymous: guest) else {
+                        return (source, page, ticket, .failure(RellmClientError.emptyResponse))
+                    }
+                    do { return (source, page, ticket, .success(try await data.users(search: search, page: page))) } catch { return (source, page, ticket, .failure(error)) }
                 }
             }
             for await (source, page, ticket, result) in group {
@@ -898,14 +927,17 @@ final class UsersModel: ObservableObject {
                 // is dropped.
                 guard gen == generation, var feed = feeds[source], feed.ticket == ticket, feed.viewer == viewer(on: source) else { continue }
                 feed.loading = false
-                if let result {
+                switch result {
+                case .success(let result):
                     let known = Set(feed.users.map(\.id))
                     feed.users += result.users.filter { !known.contains($0.id) }
                     feed.hasMore = result.hasMore
                     feed.page = page + 1
                     feed.failed = false
-                } else {
+                    feed.failure = nil
+                case .failure(let error):
                     feed.failed = true
+                    feed.failure = FeedFailure.message(for: error)
                 }
                 feeds[source] = feed
                 recompute()
@@ -926,6 +958,7 @@ final class UsersModel: ObservableObject {
         users = bar.filtered(mixed)
         chips = bar.sourceCounts(for: mixed, sources: order)
         failedHosts = order.filter { feeds[$0]?.failed == true }.map(\.host)
+        failureMessages = Dictionary(uniqueKeysWithValues: order.compactMap { source in feeds[source]?.failure.map { (source.host, $0) } })
         hasMore = order.contains { bar.shouldFetch($0) && (feeds[$0]?.hasMore ?? false) }
         isLoading = order.contains { feeds[$0]?.loading == true }
     }

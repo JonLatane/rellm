@@ -210,7 +210,9 @@ struct HomeCountabilibar: View {
         // A calendar lists its own failures under itself; the bar speaks for the other layouts.
         if usesStrip && strip.layout != .calendar { hosts += strip.failedHosts }
         if usesEvents && events.layout != .calendar { hosts += events.failedHosts.filter { !hosts.contains($0) } }
-        all += hosts.map { (source: FeedSource(kind: .rellm, host: $0), message: "Couldn't load events") }
+        // A reason worth saying ("Private address: add it to read it", "Offline") is said; anything else stays "Couldn't load events".
+        let reasons = strip.failureMessages.merging(events.failureMessages) { first, _ in first }.filter { $0.value != "Couldn't load" }
+        all += hosts.map { (source: FeedSource(kind: .rellm, host: $0), message: reasons[$0] ?? "Couldn't load events") }
         return all
     }
 

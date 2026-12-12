@@ -59,7 +59,10 @@ final class RellmRPC: Sendable {
         } else {
             backend = await RellmServerClient(transport: transport, trust: trust).backendHost(for: endpoint)
         }
-        guard RellmServerClient.permits(backend: backend, frontend: endpoint.host, trust: trust) else { throw RellmClientError.emptyResponse }
+        guard RellmServerClient.permits(backend: backend, frontend: endpoint.host, trust: trust) else { throw RellmClientError.destinationRefused }
+        // Approved for the reader's network by this call's own trust (a sign-in's one-call approval included), so the transport's
+        // address check needn't refuse it.
+        let privateApproved = RellmServerClient.mayUsePrivateAddresses(backend: backend, frontend: endpoint.host, trust: trust)
         // What this frontend may be asked at: a port the backend names, else the ports its approval allows. What was learned about
         // the backend -- possibly through another frontend with more approval -- is used only if it is among them.
         let ports = RellmServerClient.ports(backend: backend, frontend: endpoint.host, trust: trust)
@@ -74,7 +77,7 @@ final class RellmRPC: Sendable {
             let isLast = index == candidates.count - 1
             do {
                 let response: Response = try await send(
-                    method, body: body, authority: authority, accessToken: accessToken,
+                    method, body: body, authority: authority, accessToken: accessToken, privateApproved: privateApproved,
                     timeout: isLast ? timeout : min(timeout, RellmServerClient.probeTimeout))
                 if let generation { await locator.remember(authority: authority, for: cacheKey, generation: generation) }
                 return response
@@ -90,7 +93,7 @@ final class RellmRPC: Sendable {
     }
 
     private func send<Response: SwiftProtobuf.Message>(
-        _ method: String, body: Data, authority: String, accessToken: String?, timeout: TimeInterval
+        _ method: String, body: Data, authority: String, accessToken: String?, privateApproved: Bool, timeout: TimeInterval
     ) async throws -> Response {
         guard let url = URL(string: "https://\(authority)/rellm.Rellm/\(method)") else { throw RellmClientError.emptyResponse }
         var request = URLRequest(url: url, timeoutInterval: timeout)
@@ -101,7 +104,7 @@ final class RellmRPC: Sendable {
         if let accessToken, !accessToken.isEmpty { request.setValue(accessToken, forHTTPHeaderField: "Authorization") }
         request.httpBody = body
 
-        let (data, response) = try await transport.send(request)
+        let (data, response) = try await transport.send(request, privateApproved: privateApproved)
         guard response.statusCode == 200 else { throw RellmClientError.httpStatus(response.statusCode) }
         // A refusal can arrive "trailers-only": the status in the headers and no body at all.
         if let status = response.value(forHTTPHeaderField: "grpc-status").flatMap({ Int($0) }), status != 0 {
