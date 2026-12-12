@@ -51,6 +51,8 @@ targets:
         DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER: NO
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
         CODE_SIGN_ENTITLEMENTS[sdk=macosx*]: Resources/Rellm.macOS.entitlements
+        CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]: Resources/Rellm.iOS.entitlements
+        CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]: Resources/Rellm.iOS.entitlements
         ENABLE_HARDENED_RUNTIME[sdk=macosx*]: YES
     info:
       path: Generated/Info.plist

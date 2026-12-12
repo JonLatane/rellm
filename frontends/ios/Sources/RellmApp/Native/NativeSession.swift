@@ -38,6 +38,8 @@ final class NativeSession: ObservableObject {
     @Published var eventPreview: EventPreview?
     /// A page for the selected tab to push (what a popover's "maximize" or a tap inside it asks for).
     @Published var pendingRoute: AppRoute?
+    /// Told when accounts were signed in or out or switched on or off, and once the saved ones are loaded (push registration follows them).
+    var onAccountsChanged: (() -> Void)?
     /// What the composer sheet is open for, if it is.
     @Published var composer: ComposerRequest?
     /// Bumped when the reader creates or deletes something, so the feeds on screen load again.
@@ -96,6 +98,7 @@ final class NativeSession: ObservableObject {
         book = await accounts.book
         storageProblem = await accounts.storageProblem
         isLoaded = true
+        onAccountsChanged?()
         inbox.startPolling()
         // Transactions that finished while the app was closed (or outside a purchase) are handed to their servers.
         purchases.start()
@@ -266,6 +269,7 @@ final class NativeSession: ObservableObject {
             // A connected Mastodon/Bluesky account switched on, off or signed out changes the server stars.
             Task { [weak self] in await self?.starredModel.loadServer() }
             Task { [weak self] in await self?.refreshAdminState() }
+            onAccountsChanged?()
         }
     }
 

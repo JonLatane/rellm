@@ -33,6 +33,10 @@ actor AccountService {
     private let deviceName: String?
     /// One refresh at a time per account: concurrent callers wait for it and share its result.
     private var refreshes: [String: (approving: Bool, task: Task<String, Error>)] = [:]
+    /// What this launch has told each server about the push device (see `syncPush`).
+    private(set) var pushRegistrations = PushRegistrations()
+    /// This install's APNs token, once the app has one (set by `syncPush`).
+    private(set) var pushDevice: PushDevice?
 
     init(
         store: any SecretStore, rpc: RellmRPC = RellmRPC(), mastodon: MastodonAPI = MastodonAPI(), bluesky: BlueskyAPI = BlueskyAPI(),
@@ -45,6 +49,12 @@ actor AccountService {
         self.deviceName = deviceName
         self.now = now
     }
+
+    var rpcClient: RellmRPC { rpc }
+    func setPushDevice(_ device: PushDevice?) { pushDevice = device }
+    func notePushRegistered(_ accountId: String, _ device: PushDevice) { pushRegistrations.didRegister(accountId, device) }
+    func notePushUnregistered(_ accountId: String) { pushRegistrations.didUnregister(accountId) }
+    func notePushForgotten(_ accountId: String) { pushRegistrations.forget(accountId) }
 
     // MARK: Persistence
 
@@ -210,6 +220,13 @@ actor AccountService {
             for approving in [false, true] {
                 do {
                     let token = try await accessToken(for: accountId, approving: approving)
+                    // This device stops getting the account's pushes (best effort: the session ending below does the same).
+                    if let device = pushDevice {
+                        var unregister = Rellm_UnregisterApnsDeviceRequest()
+                        unregister.deviceToken = device.token
+                        let _: Google_Protobuf_Empty? = try? await rpc.call(
+                            "UnregisterApnsDevice", unregister, on: endpoint, accessToken: token, approving: approving)
+                    }
                     let _: Google_Protobuf_Empty = try await rpc.call(
                         "DeleteRefreshToken", Rellm_DeleteRefreshTokenRequest(), on: endpoint, accessToken: token, approving: approving)
                     break
@@ -223,6 +240,7 @@ actor AccountService {
             }
         }
         book.rellm.removeAll { $0.id == accountId }
+        pushRegistrations.forget(accountId)
         save()
     }
 
@@ -255,7 +273,7 @@ actor AccountService {
         update { if !$0.extraServers.contains(endpoint.host) { $0.extraServers.append(endpoint.host) } }
     }
 
-    private func endpoint(_ host: String) throws -> ServerEndpoint {
+    func endpoint(_ host: String) throws -> ServerEndpoint {
         guard let endpoint = ServerEndpoint(host) else { throw AccountError.unknownAccount }
         return endpoint
     }
