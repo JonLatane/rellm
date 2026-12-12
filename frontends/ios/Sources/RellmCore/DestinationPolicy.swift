@@ -15,8 +15,9 @@ import Glibc
 /// the explicit local configuration which lets a development server on a private address work.
 ///
 /// This is a check on the *name*: it refuses IP literals, single-label and reserved names (`localhost`, `*.local`, `*.internal`, ...).
-/// A public-looking name that *resolves* to a private address is refused separately, before the request is sent
-/// (`PrivateAddressGuard`, in `URLSessionTransport` and on redirects).
+/// A public-looking name that *resolves* to a private address is refused separately, where the connection is made
+/// (`PrivateAddressGuard`, applied by the `AddressCheckingRelay` the app's sessions connect through, or before each request and
+/// redirect where the relay can't run).
 enum DestinationPolicy {
     /// Name suffixes that never mean a public host.
     private static let reservedSuffixes: Set<String> = [
@@ -126,7 +127,12 @@ enum DestinationPolicy {
 /// A session whose redirects follow `DestinationPolicy.allowsRedirect`: a public server can't send the app on to an address on
 /// the reader's own network.
 final class PublicRedirectsDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    static let shared: URLSession = URLSession(configuration: .default, delegate: PublicRedirectsDelegate(), delegateQueue: nil)
+    /// Whether a redirect to another host has its addresses checked here (a session that doesn't go through the relay).
+    let checksAddresses: Bool
+
+    init(checksAddresses: Bool) {
+        self.checksAddresses = checksAddresses
+    }
 
     func urlSession(
         _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
@@ -145,7 +151,7 @@ final class PublicRedirectsDelegate: NSObject, URLSessionTaskDelegate, @unchecke
         }
         // A public-looking name that resolves to a private address isn't followed either.
         let sameAddress = address(response.url).map { DestinationPolicy.authority($0) == DestinationPolicy.authority(to) } ?? false
-        if sameAddress { completionHandler(request); return }
+        if sameAddress || !checksAddresses { completionHandler(request); return }
         // URLSession calls the handler once, from any thread; the box only carries it to the task (not every SDK marks it Sendable).
         let reply = RedirectReply(completionHandler)
         Task { reply.send(await PrivateAddressGuard.shared.permits(host: host) ? request : nil) }
@@ -158,11 +164,12 @@ private final class RedirectReply: @unchecked Sendable {
     func send(_ request: URLRequest?) { handler(request) }
 }
 
-/// Applies the address rule to what a name resolves to, before a request is sent: a host the reader hasn't approved
-/// (`DestinationTrust.allowsPrivateAddresses`) is asked only when every address it resolves to is public, so a public-looking name
-/// from someone else's data (a linked profile, a backend a server names, a redirect, a Bluesky PDS) can't point the app at the
-/// reader's own network. `URLSession` looks the name up again when it connects, so a name that changes its answer within that
-/// moment (DNS rebinding with a zero TTL) isn't caught; the Android app, whose HTTP client takes the checked addresses, closes that.
+/// Applies the address rule to what a name resolves to: a host the reader hasn't approved (`DestinationTrust.allowsPrivateAddresses`)
+/// is contacted only when every address it resolves to is public, so a public-looking name from someone else's data (a linked
+/// profile, a backend a server names, a redirect, a Bluesky PDS) can't point the app at the reader's own network. The
+/// `AddressCheckingRelay` applies it to the one lookup each connection is made from (`addresses(for:)`), so a name that changes
+/// its answer (DNS rebinding) can't slip past; `permits` is the same rule checked before a request, for a session that can't
+/// go through the relay (where a lookup made afterwards by `URLSession` itself isn't covered).
 struct PrivateAddressGuard: Sendable {
     static let shared = PrivateAddressGuard()
 
@@ -180,10 +187,27 @@ struct PrivateAddressGuard: Sendable {
     /// fail anyway).
     func permits(host: String) async -> Bool {
         let name = DestinationPolicy.hostname(host)
-        if name.isEmpty || name.hasPrefix("[") || name.contains(":") || name.split(separator: ".").allSatisfy({ $0.allSatisfy(\.isNumber) }) { return true }
-        if trust.allowsPrivateAddresses(name) { return true }
+        if Self.isLiteral(name) || trust.allowsPrivateAddresses(name) { return true }
         let resolve = self.resolve
         let addresses = await Task.detached { resolve(name) }.value
+        return Self.allowed(addresses)
+    }
+
+    /// The addresses to connect to for `host` (a bare name or address; an IPv6 literal with or without brackets), from one lookup,
+    /// or nil when the rule refuses it or it doesn't resolve. Blocking: the relay calls it on its own thread.
+    func addresses(for host: String) -> [[UInt8]]? {
+        var name = DestinationPolicy.hostname(host)
+        if name.hasPrefix("["), name.hasSuffix("]") { name = String(name.dropFirst().dropLast()) }
+        guard !name.isEmpty, let addresses = resolve(name), !addresses.isEmpty else { return nil }
+        if Self.isLiteral(name) || trust.allowsPrivateAddresses(name) { return addresses }
+        return Self.allowed(addresses) ? addresses : nil
+    }
+
+    private static func isLiteral(_ name: String) -> Bool {
+        name.isEmpty || name.hasPrefix("[") || name.contains(":") || name.split(separator: ".").allSatisfy({ $0.allSatisfy(\.isNumber) })
+    }
+
+    private static func allowed(_ addresses: [[UInt8]]?) -> Bool {
         guard let addresses, !addresses.isEmpty else { return false }
         return addresses.allSatisfy(DestinationPolicy.isPublicAddress)
     }

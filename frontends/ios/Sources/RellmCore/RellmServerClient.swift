@@ -9,18 +9,35 @@ protocol HTTPTransport: Sendable {
 }
 
 struct URLSessionTransport: HTTPTransport {
-    let session: URLSession
+    private let route: @Sendable () -> GuardedNetwork.Route
+    private let addressGuard: PrivateAddressGuard
 
-    init(session: URLSession = PublicRedirectsDelegate.shared) {
-        self.session = session
+    /// The app's sessions (`GuardedNetwork.route`): through the address-checking relay where it runs.
+    init() {
+        route = GuardedNetwork.route
+        addressGuard = .shared
+    }
+
+    /// One fixed session (tests): `relay` is the relay it goes through, if any.
+    init(session: URLSession, relay: AddressCheckingRelay? = nil, guard addressGuard: PrivateAddressGuard = .shared) {
+        route = { GuardedNetwork.Route(session: session, relay: relay) }
+        self.addressGuard = addressGuard
     }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        // A public-looking name that resolves into the reader's network isn't asked (unless the reader approved that host).
-        if let host = request.url?.host, !(await PrivateAddressGuard.shared.permits(host: host)) { throw RellmClientError.destinationRefused }
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse else { throw RellmClientError.notHTTP }
-        return (data, http)
+        let route = route()
+        let host = request.url?.host
+        // A public-looking name that resolves into the reader's network isn't asked (unless the reader approved that host): the relay
+        // refuses it where the connection is made; without one it is looked up first.
+        if route.relay == nil, let host, !(await addressGuard.permits(host: host)) { throw RellmClientError.destinationRefused }
+        do {
+            let (data, response) = try await route.session.data(for: request)
+            guard let http = response as? HTTPURLResponse else { throw RellmClientError.notHTTP }
+            return (data, http)
+        } catch {
+            if let relay = route.relay, let host, relay.refusedRecently(host) { throw RellmClientError.destinationRefused }
+            throw error
+        }
     }
 }
 

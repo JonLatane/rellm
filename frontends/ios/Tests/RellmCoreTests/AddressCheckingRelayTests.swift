@@ -1,0 +1,187 @@
+import XCTest
+
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
+
+@testable import RellmCore
+
+/// A loopback TCP server that keeps what it was sent and echoes it back.
+private final class EchoServer: @unchecked Sendable {
+    let port: UInt16
+    private let socket: Int32
+    private let lock = NSLock()
+    private var received: [UInt8] = []
+
+    init() throws {
+        (socket, port) = try AddressCheckingRelay.listen(preferring: 0)
+        Thread { [self] in
+            while true {
+                let client = accept(socket, nil, nil)
+                guard client >= 0 else { return }
+                Sockets.noSigPipe(client)
+                Thread { [self] in
+                    defer { _ = Darwinish.close(client) }
+                    var buffer = [UInt8](repeating: 0, count: 4096)
+                    while true {
+                        let count = buffer.withUnsafeMutableBytes { recv(client, $0.baseAddress, $0.count, 0) }
+                        guard count > 0 else { return }
+                        lock.withLock { received += buffer[0..<count] }
+                        guard Sockets.sendAll(client, buffer[0..<count]) else { return }
+                    }
+                }.start()
+            }
+        }.start()
+    }
+
+    var bytes: [UInt8] { lock.withLock { received } }
+
+    func stop() {
+        _ = shutdown(socket, Int32(SHUT_RDWR))
+        _ = Darwinish.close(socket)
+    }
+}
+
+final class AddressCheckingRelayTests: XCTestCase {
+    private let resolver: @Sendable (String) -> [[UInt8]]? = { name in
+        switch name {
+        case "approved.example", "rebind.example", "127.0.0.1": return [[127, 0, 0, 1]]
+        default: return nil
+        }
+    }
+
+    /// Sends `request` to the relay; the status line of its answer, and the open socket.
+    private func ask(_ relay: AddressCheckingRelay, _ request: String) throws -> (String, Int32) {
+        let socket = try XCTUnwrap(Sockets.connect(to: [[127, 0, 0, 1]], port: relay.port, timeoutMillis: 2000))
+        Sockets.noSigPipe(socket)
+        Sockets.setTimeouts(socket, seconds: 5)
+        XCTAssertTrue(Sockets.sendAll(socket, Array(request.utf8)))
+        let (header, _) = try XCTUnwrap(Sockets.readHeader(socket, limit: 4096, within: 5))
+        return (String(header.split(separator: "\r\n").first ?? ""), socket)
+    }
+
+    func testTheRequestLineMustBeAConnectToAHostAndPort() {
+        XCTAssertEqual(AddressCheckingRelay.connectTarget("CONNECT rellm.org:443 HTTP/1.1\r\nHost: rellm.org:443").map { "\($0.host) \($0.port)" }, "rellm.org 443")
+        XCTAssertEqual(AddressCheckingRelay.connectTarget("CONNECT [2001:db8::1]:27707 HTTP/1.1").map { "\($0.host) \($0.port)" }, "2001:db8::1 27707")
+        for bad in [
+            "GET http://rellm.org/ HTTP/1.1", "CONNECT rellm.org HTTP/1.1", "CONNECT rellm.org:0 HTTP/1.1", "CONNECT rellm.org:70000 HTTP/1.1",
+            "CONNECT :443 HTTP/1.1", "CONNECT rel lm.org:443 HTTP/1.1", "CONNECT a/b:443 HTTP/1.1", "CONNECT [zz]:443 HTTP/1.1",
+            "CONNECT rellm.org:443 SPDY/3", "",
+        ] {
+            XCTAssertNil(AddressCheckingRelay.connectTarget(bad), bad)
+        }
+    }
+
+    func testOnlyTheOneLookupItMadeDecidesAndItConnectsThere() throws {
+        let echo = try EchoServer()
+        defer { echo.stop() }
+        let trust = DestinationTrust(["approved.example:8443"])
+        let relay = try AddressCheckingRelay(guard: PrivateAddressGuard(trust: trust, resolve: resolver))
+        defer { relay.stop() }
+
+        let (status, socket) = try ask(relay, "CONNECT approved.example:\(echo.port) HTTP/1.1\r\nHost: approved.example\r\n\r\n")
+        defer { _ = Darwinish.close(socket) }
+        XCTAssertEqual(status, "HTTP/1.1 200 Connection Established", "an approved host may be on the reader's network")
+        XCTAssertTrue(Sockets.sendAll(socket, Array("hello".utf8)))
+        var buffer = [UInt8](repeating: 0, count: 16)
+        let count = buffer.withUnsafeMutableBytes { recv(socket, $0.baseAddress, $0.count, 0) }
+        XCTAssertEqual(count, 5)
+        XCTAssertEqual(Array(buffer.prefix(5)), Array("hello".utf8), "the tunnel carries bytes both ways")
+        XCTAssertEqual(echo.bytes, Array("hello".utf8))
+        XCTAssertFalse(relay.refusedRecently("approved.example"))
+    }
+
+    func testAPublicLookingNameThatResolvesPrivatelyIsRefusedAndNeverConnected() throws {
+        let echo = try EchoServer()
+        defer { echo.stop() }
+        let trust = DestinationTrust()
+        let relay = try AddressCheckingRelay(guard: PrivateAddressGuard(trust: trust, resolve: resolver))
+        defer { relay.stop() }
+
+        let (status, socket) = try ask(relay, "CONNECT rebind.example:\(echo.port) HTTP/1.1\r\n\r\n")
+        _ = Darwinish.close(socket)
+        XCTAssertEqual(status, "HTTP/1.1 403 Forbidden")
+        XCTAssertTrue(relay.refusedRecently("Rebind.Example"), "so the transport can say why")
+        XCTAssertTrue(echo.bytes.isEmpty)
+
+        let (gone, other) = try ask(relay, "CONNECT gone.example:443 HTTP/1.1\r\n\r\n")
+        _ = Darwinish.close(other)
+        XCTAssertEqual(gone, "HTTP/1.1 403 Forbidden", "a name that doesn't resolve isn't reached either")
+
+        trust.setNetworkHosts(["rebind.example"])
+        let (approved, third) = try ask(relay, "CONNECT rebind.example:\(echo.port) HTTP/1.1\r\n\r\n")
+        _ = Darwinish.close(third)
+        XCTAssertEqual(approved, "HTTP/1.1 200 Connection Established", "the reader's own Mastodon/Bluesky host may be private")
+        XCTAssertFalse(relay.refusedRecently("rebind.example"), "allowing it forgets the refusal")
+    }
+
+    func testAnIPLiteralIsLeftToTheNameRuleAndAnythingButConnectIsRefused() throws {
+        let echo = try EchoServer()
+        defer { echo.stop() }
+        let relay = try AddressCheckingRelay(guard: PrivateAddressGuard(trust: DestinationTrust(), resolve: PrivateAddressGuard.systemResolve))
+        defer { relay.stop() }
+
+        let (literal, socket) = try ask(relay, "CONNECT 127.0.0.1:\(echo.port) HTTP/1.1\r\n\r\n")
+        _ = Darwinish.close(socket)
+        XCTAssertEqual(literal, "HTTP/1.1 200 Connection Established", "the name rule (`DestinationPolicy`) decides literals, before this")
+
+        let (get, other) = try ask(relay, "GET http://127.0.0.1:\(echo.port)/ HTTP/1.1\r\n\r\n")
+        _ = Darwinish.close(other)
+        XCTAssertEqual(get, "HTTP/1.1 400 Bad Request")
+    }
+
+    func testTheGuardGivesTheAddressesItCheckedAndNothingWhenItRefuses() {
+        let trust = DestinationTrust(["approved.example"])
+        let guardian = PrivateAddressGuard(trust: trust) { name in
+            switch name {
+            case "approved.example", "rebind.example": return [[192, 168, 1, 1]]
+            case "mixed.example": return [[93, 184, 216, 34], [10, 0, 0, 1]]
+            case "public.example": return [[93, 184, 216, 34]]
+            case "::1": return [[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]]
+            default: return nil
+            }
+        }
+        XCTAssertEqual(guardian.addresses(for: "public.example"), [[93, 184, 216, 34]])
+        XCTAssertEqual(guardian.addresses(for: "approved.example"), [[192, 168, 1, 1]])
+        XCTAssertNil(guardian.addresses(for: "rebind.example"))
+        XCTAssertNil(guardian.addresses(for: "mixed.example"))
+        XCTAssertNil(guardian.addresses(for: "gone.example"))
+        XCTAssertEqual(guardian.addresses(for: "[::1]")?.count, 1)
+    }
+
+    #if canImport(Network)
+    /// The real thing: `URLSession` itself sends its connections through the relay, so its own name lookup never happens.
+    func testTheAppsSessionTunnelsThroughTheRelayUnderTheRealHostName() async throws {
+        let echo = try EchoServer()
+        defer { echo.stop() }
+        let trust = DestinationTrust(["approved.example"])
+        let guardian = PrivateAddressGuard(trust: trust, resolve: resolver)
+        let relay = try AddressCheckingRelay(guard: guardian)
+        defer { relay.stop() }
+        let session = try XCTUnwrap(RelayedSessions.make(port: relay.port))
+        let transport = URLSessionTransport(session: session, relay: relay, guard: guardian)
+
+        var refused = URLRequest(url: try XCTUnwrap(URL(string: "https://rebind.example:\(echo.port)/")))
+        refused.timeoutInterval = 10
+        do {
+            _ = try await transport.send(refused)
+            XCTFail("a name resolving privately must not be reached")
+        } catch {
+            XCTAssertEqual(error as? RellmClientError, .destinationRefused, "\(error)")
+        }
+
+        // The echo server is no TLS server, so this request fails -- after its ClientHello, naming the real host, came through.
+        var tunneled = URLRequest(url: try XCTUnwrap(URL(string: "https://approved.example:\(echo.port)/")))
+        tunneled.timeoutInterval = 10
+        _ = try? await transport.send(tunneled)
+        let hello = echo.bytes
+        XCTAssertEqual(hello.first, 0x16, "a TLS handshake record arrived through the tunnel")
+        XCTAssertNotNil(hello.firstRange(of: Array("approved.example".utf8)), "with the real host name as its SNI")
+    }
+    #endif
+}
