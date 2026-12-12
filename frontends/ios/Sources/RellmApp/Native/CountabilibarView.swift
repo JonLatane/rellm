@@ -64,7 +64,8 @@ struct CountabilibarView: View {
             .accessibilityLabel(chip.isHidden ? "Show \(chip.title)" : "Hide \(chip.title)")
             let label = HStack(spacing: 4) {
                 SourceLabel(style: style, logoSize: 22)
-                Text("\(chip.count)").monospacedDigit().foregroundStyle(.secondary)
+                // ("3 events, 5 posts" where the count mixes kinds -- Home counts its events and its posts together.)
+                Text(chip.label).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
                 if showsAuthors && chip.hiddenAuthorCount > 0 {
                     Text("−\(chip.hiddenAuthorCount)").font(.caption2).foregroundStyle(.orange)
                 }
@@ -74,12 +75,12 @@ struct CountabilibarView: View {
                     withAnimation(Motion.smooth) { expanded = expanded == chip.id ? nil : chip.id }
                 } label: { label }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("\(chip.title), \(chip.count) \(noun)")
+                    .accessibilityLabel("\(chip.title), \(chip.spoken(noun: noun))")
             } else {
                 // (Nothing to open: the count is plain content, not a control.)
                 label
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("\(chip.title), \(chip.count) \(noun)")
+                    .accessibilityLabel("\(chip.title), \(chip.spoken(noun: noun))")
             }
         }
         .font(.subheadline)
@@ -97,7 +98,9 @@ struct CountabilibarView: View {
         }
         .frame(height: min(CGFloat(chip.authors.count) * 30 + 20, 200))
         .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
-        .foregroundStyle(.primary)
+        // The system's label colors, named outright: the bar paints its content in the server's contrast color (for its own
+        // tinted glass), and a bare `.primary` here would be a shade of *that* -- dark text on this dark list, or light on light.
+        .foregroundStyle(Color.primary)
     }
 
     private func authorRows(_ chip: Countabilibar.SourceCount) -> some View {
@@ -108,15 +111,15 @@ struct CountabilibarView: View {
                         Image(systemName: entry.isHidden ? "square" : "checkmark.square.fill")
                             .foregroundStyle(entry.isHidden ? Color.secondary : theme.accent)
                         AvatarView(url: entry.author.avatarURL, name: entry.author.name, size: 22)
-                        Text(entry.author.name).lineLimit(1)
+                        Text(entry.author.name).lineLimit(1).foregroundStyle(Color.primary)
                         Spacer()
-                        Text("\(entry.count)").monospacedDigit().foregroundStyle(.secondary)
+                        Text(entry.label).monospacedDigit().foregroundStyle(Color.secondary).lineLimit(1)
                     }
                     .font(.subheadline)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("\(entry.isHidden ? "Show" : "Hide") \(entry.author.name), \(entry.count) posts")
+                .accessibilityLabel("\(entry.isHidden ? "Show" : "Hide") \(entry.author.name), \(CountKind.spoken(total: entry.count, kinds: entry.kinds, noun: noun))")
             }
         }
         .padding(10)

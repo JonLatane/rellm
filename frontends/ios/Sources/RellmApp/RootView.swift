@@ -200,7 +200,8 @@ private struct MainTabs: View {
                     .padding(.top, 4 + safeTop)
                     .padding(.bottom, max(safeBottom, 8))
                     .disabled(session.eventPreview != nil)
-                    .accessibilityHidden(session.eventPreview != nil)
+                    // (Nor reachable by VoiceOver under a preview or the Messages/Starred popover, which is modal.)
+                    .accessibilityHidden(session.eventPreview != nil || session.panel != nil)
                     .transition(.move(edge: .leading).combined(with: .opacity))
                 }
                 ZStack(alignment: wide ? .bottomLeading : .bottom) {
@@ -244,10 +245,10 @@ private struct MainTabs: View {
                             .onTapGesture { withAnimation(Motion.panel) { session.panel = nil } }
                             .allowsHitTesting(panelOpen)
                             .accessibilityHidden(true)
-                        // Just below the top bar (the status bar's room, then its row).
-                        // (With the keyboard up, the reply being typed matters more than the bar's Countabilibar: the card starts under the bare row
-                        // and so keeps the room above the keyboard.)
-                        let top = safeTop + TopBarMetrics.height + (keyboard.height > 0 ? 0 : session.topBarExtra) + 2
+                        // Just below the top bar's title row (the status bar's room, then its row). The card drops over the bar's
+                        // Countabilibar, when the page has one, rather than under it: it is in front of the whole bar, and so keeps the
+                        // room (with the keyboard up, the room above the keyboard).
+                        let top = safeTop + TopBarMetrics.height + 2
                         // Room is left below it and to its left (`PanelMargins`) -- touching there closes it.
                         // What sits in front of the card at the bottom: the bar and, when something plays, the mini player.
                         let chrome = (wide ? safeBottom + 12 : NavBarMetrics.top(safeBottom: safeBottom) + 12) + (playback.current != nil ? 64 : 0)
@@ -354,6 +355,8 @@ private struct MainTabs: View {
     private func pages(size: CGSize, barInset: CGFloat) -> some View {
         let items = model.tabItems
         let selected = items.firstIndex { $0.id == selection } ?? 0
+        // Something laid over the whole app: the page under it is still mounted (and selected), but nobody is reading it.
+        let covered = session.panel != nil || session.accountsOpen || session.eventPreview != nil
         return ZStack {
             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                 Group {
@@ -362,6 +365,7 @@ private struct MainTabs: View {
                             if pushed { pushedTabs.insert(item.id) } else { pushedTabs.remove(item.id) }
                         })
                         .environment(\.tabIsSelected, item.id == selection)
+                        .environment(\.tabIsFront, item.id == selection && !covered)
                         .mediaScope("tab:\(item.id)")
                     } else {
                         Color.clear
@@ -370,7 +374,7 @@ private struct MainTabs: View {
                 .frame(width: size.width, height: size.height)
                 .offset(x: CGFloat(index - selected) * size.width + dragOffset)
                 .allowsHitTesting(index == selected && !session.accountsOpen && session.panel == nil && session.eventPreview == nil)
-                .accessibilityHidden(index != selected)
+                .accessibilityHidden(index != selected || covered)
             }
         }
         .frame(width: size.width, height: size.height)

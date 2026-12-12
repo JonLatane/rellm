@@ -21,16 +21,37 @@ struct ProfileLoader: Sendable {
 
     func load(_ ref: ProfileRef) async throws -> ProfileSummary {
         switch ref {
-        case .rellm(let username, let host): return try await rellm(username: username, host: host ?? mainHost)
+        case .rellm(let username, let host): return try await rellm(username: username, id: nil, host: host ?? mainHost)
+        case .rellmUser(let id, let host, let accountId): return try await rellm(username: nil, id: id, host: host, accountId: accountId)
         case .mastodon(let username, let instance): return try await mastodon(username: username, instance: instance)
         case .bluesky(let handle): return try await bluesky(handle: handle)
         }
     }
 
-    private func rellm(username: String, host: String) async throws -> ProfileSummary {
+    private func rellm(username: String?, id: String?, host: String, accountId: String? = nil) async throws -> ProfileSummary {
         guard let endpoint = ServerEndpoint(host) else { throw ProfileError.notFound }
-        let source = RellmDataSource(endpoint: endpoint, rpc: rpc, accounts: accounts)
-        guard let user = try await source.user(username: username) else { throw ProfileError.notFound }
+        // Read as the pinned account only while it can act: one that has since been switched off or signed out would make the
+        // data source refuse before asking, though the profile is readable without it.
+        var pinned = accountId
+        if let id = accountId {
+            let book = await accounts.book
+            if !book.rellm.contains(where: { $0.id == id && $0.host == endpoint.host && $0.enabled && !$0.needsPassword }) { pinned = nil }
+        }
+        func lookup(as account: String?) async throws -> FeedUser? {
+            let source = RellmDataSource(endpoint: endpoint, rpc: rpc, accounts: accounts, accountId: account)
+            if let id { return try await source.user(id: id) }
+            if let username { return try await source.user(username: username) }
+            return nil
+        }
+        let found: FeedUser?
+        do {
+            found = try await lookup(as: pinned)
+        } catch AccountError.sessionEnded where pinned != nil {
+            // The book said the account could act, but refreshing its token found the session over (revoked, or expired since):
+            // the profile is still readable without it. (Only this read falls back; writes and private reads never do.)
+            found = try await lookup(as: nil)
+        }
+        guard let user = found else { throw ProfileError.notFound }
         return ProfileSummary(
             author: user.author,
             bio: MarkdownParser(base: endpoint.url(path: "/"), emoji: [:]).parse(user.bio).map { $0.resolvingLocalHost(endpoint.host) },

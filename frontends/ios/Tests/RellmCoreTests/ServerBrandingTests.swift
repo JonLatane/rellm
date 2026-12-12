@@ -182,14 +182,16 @@ final class FederationDefaultsTests: XCTestCase {
     func testApplyAddsRecommendedServersOnce() {
         let defaults = FederationDefaults(
             servers: [.init(host: "pinned.example", configured: false, pinned: true), .init(host: "quiet.example", configured: true), .init(host: "main.example", configured: true, pinned: true), .init(host: "no.example")],
-            mastodon: [.init(host: "mastodon.social", configured: true)],
+            mastodon: [.init(host: "mastodon.social", configured: true), .init(host: "pinned.social", pinned: true)],
             bluesky: [.init(host: "first.example", configured: true), .init(host: "pinned.example", pinned: true)])
         var book = AccountBook()
         XCTAssertTrue(book.apply(defaults, main: "main.example"))
         XCTAssertEqual(book.extraServers, ["pinned.example", "quiet.example"], "the main server and unrecommended ones aren't added")
         XCTAssertFalse(book.isPaused(FeedSource(kind: .rellm, host: "pinned.example")))
         XCTAssertTrue(book.isPaused(FeedSource(kind: .rellm, host: "quiet.example")), "configured but not pinned: added, not shown")
-        XCTAssertEqual(book.browsedMastodon, ["mastodon.social"])
+        XCTAssertEqual(book.browsedMastodon, ["mastodon.social", "pinned.social"])
+        XCTAssertTrue(book.isPaused(FeedSource(kind: .mastodon, host: "mastodon.social")), "configured but not pinned: added, not shown")
+        XCTAssertFalse(book.isPaused(FeedSource(kind: .mastodon, host: "pinned.social")))
         XCTAssertEqual(book.browsedBluesky, "pinned.example", "the pinned AppView wins")
 
         // The reader removes one; the next launch must not bring it back.
@@ -210,6 +212,14 @@ final class FederationDefaultsTests: XCTestCase {
         book.apply(FederationDefaults(servers: [.init(host: "quiet.example", configured: true)]), main: "main.example")
         XCTAssertFalse(book.isPaused(FeedSource(kind: .rellm, host: "quiet.example")), "the reader's own server keeps its state")
         XCTAssertEqual(book.extraServers, ["quiet.example"])
+    }
+
+    func testARecommendationDoesNotSwitchOffAMastodonInstanceTheReaderAlreadyBrowses() {
+        var book = AccountBook()
+        book.browsedMastodon = ["mastodon.social"]
+        book.apply(FederationDefaults(mastodon: [.init(host: "mastodon.social", configured: true)]), main: "main.example")
+        XCTAssertFalse(book.isPaused(FeedSource(kind: .mastodon, host: "mastodon.social")), "the reader's own instance keeps its state")
+        XCTAssertEqual(book.browsedMastodon, ["mastodon.social"])
     }
 
     func testAMastodonInstanceTheReaderIsSignedInToIsNotAlsoBrowsed() {

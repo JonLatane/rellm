@@ -54,6 +54,8 @@ extension AccountService {
                 book.mastodon[index] = account
             } else {
                 book.mastodon.append(account)
+                // A new account is on, so its instance is: one a recommendation added switched off would otherwise read nothing.
+                book.setPaused(false, FeedSource(kind: .mastodon, host: account.instanceHost))
             }
         }
         return account

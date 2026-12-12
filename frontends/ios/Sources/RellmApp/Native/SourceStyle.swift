@@ -78,9 +78,10 @@ struct SourceStyled<Content: View>: View {
         var body: some View {
             content(SourceStyle.resolve(source, mainHost: session.mainHost, mainBranding: app.branding, brandings: brandings, logos: logos, dark: scheme == .dark))
                 // A server whose content is on screen is asked for its branding (the store keeps what it has, dedupes the
-                // requests of every card from one server, and doesn't re-ask within 15 minutes).
+                // requests of every card from one server, and doesn't re-ask within 15 minutes) -- unless it is a server that is only
+                // *named* (a profile's link) and isn't a public address or one the reader approved (`NativeSession.mayContact`).
                 .task(id: source) {
-                    if source.kind == .rellm, source.host != session.mainHost { await brandings.refresh([source.host]) }
+                    if source.kind == .rellm, source.host != session.mainHost, session.mayContact(host: source.host) { await brandings.refresh([source.host]) }
                     if source.kind == .mastodon { await logos.refreshMastodon([source.host]) }
                 }
         }
@@ -201,6 +202,7 @@ extension ProfileRef {
     func source(mainHost: String) -> FeedSource {
         switch self {
         case .rellm(_, let host): return FeedSource(kind: .rellm, host: host ?? mainHost)
+        case .rellmUser(_, let host, _): return FeedSource(kind: .rellm, host: host)
         case .mastodon(_, let instance): return FeedSource(kind: .mastodon, host: instance)
         case .bluesky: return .bluesky
         }

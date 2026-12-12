@@ -206,9 +206,6 @@ struct NativeTopBar: View {
     @EnvironmentObject private var sidebar: SidebarState
     @Environment(\.appTheme) private var theme
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.tabIsSelected) private var tabIsSelected
-    /// How tall the accessory is now: what the Messages/Starred popovers (which drop from under the bar) have to clear.
-    @State private var accessoryHeight: CGFloat = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -217,24 +214,12 @@ struct NativeTopBar: View {
                 accessory.view
                     .foregroundStyle(theme.onBar)
                     .transition(.opacity)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { accessoryHeight = $0 }
             }
         }
         .animation(Motion.smooth(duration: 0.3), value: accessory?.id)
-        // The selected tab's bar tells the session how much taller than a bare row it is.
-        .onChange(of: tabIsSelected, initial: true) { _, _ in publishAccessoryHeight() }
-        .onChange(of: accessoryHeight) { _, _ in publishAccessoryHeight() }
-        .onChange(of: accessory == nil) { _, _ in publishAccessoryHeight() }
-        .onChange(of: covered) { _, _ in publishAccessoryHeight() }
         .padding(.bottom, TopBarMetrics.fade)
         .background(TopBarBackdrop(scrolled: scrolled))
         .tint(theme.onBar)
-    }
-
-    private func publishAccessoryHeight() {
-        guard tabIsSelected else { return }
-        let height = accessory == nil || covered ? 0 : accessoryHeight
-        if session.topBarExtra != height { session.topBarExtra = height }
     }
 
     private var row: some View {
@@ -467,6 +452,7 @@ struct TopPanelCard: View {
                 .environment(\.inGlassPanel, true)
                 // The pages inside stay built while it is closed: they read this to know nothing is on screen (a thread's read timers).
                 .environment(\.tabIsSelected, isOpen)
+                .environment(\.tabIsFront, isOpen)
                 .mediaScope("panel")
                 .environment(\.statusInset, 0)
                 .environment(\.panelActions, PanelActions(maximize: maximizeRoute))
@@ -480,6 +466,8 @@ struct TopPanelCard: View {
         .clipShape(RoundedRectangle(cornerRadius: Self.corner, style: .continuous))
         .shadow(color: .black.opacity(isOpen ? 0.25 : 0), radius: 18, y: 8)
         .accessibilityAction(.escape) { close() }
+        // While open it is all VoiceOver reads: what it covers (the bar's filters, the page) is out of reach, as it is for touch.
+        .accessibilityAddTraits(isOpen ? .isModal : [])
         // Escape on a hardware keyboard closes it too (the close button this replaced was its only focusable way out).
         .background(Button("Close", action: close).keyboardShortcut(.escape, modifiers: []).opacity(0).accessibilityHidden(true))
     }

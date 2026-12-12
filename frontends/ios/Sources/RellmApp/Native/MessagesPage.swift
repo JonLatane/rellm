@@ -21,6 +21,61 @@ final class InboxModel: ObservableObject {
     private var generation = 0
     private var localChanges: [String: Int] = [:]
 
+    /// Every read/unread the reader makes, for the other views of the same conversation (the popover's thread and the page it
+    /// was maximized into each hold a `ThreadModel`; a write in one must show in the other).
+    struct ReadChange { let ids: Set<String>; let unread: Bool; let accountId: String; let source: ObjectIdentifier? }
+    let readChanges = PassthroughSubject<ReadChange, Never>()
+
+    // MARK: Read state shared by every view of a conversation
+    //
+    // The popover's thread and the page it was maximized into each hold a `ThreadModel`; what the reader does to a message's read
+    // state is kept here, per account, so the two agree: a ledger of the last read/unread written for a message (a history read
+    // that began before it mustn't put its older state over it, even for a message that wasn't loaded yet when it was written),
+    // the messages the reader has chosen to keep unread, and one queue for the writes, so a "mark unread" in one view can't be
+    // overtaken by an automatic read from the other.
+    private(set) var ledgerRevision = 0
+    private var ledger: [String: [String: (read: Bool, revision: Int)]] = [:]
+    private static let ledgerLimit = 4000
+    private var keptUnread: [String: [String: Int]] = [:]
+    private var lastWrite: [String: Task<Void, Never>] = [:]
+
+    /// What was last written for a message after `revision` (nil: nothing since).
+    func writtenRead(_ id: String, accountId: String, after revision: Int) -> Bool? {
+        guard let entry = ledger[accountId]?[id], entry.revision > revision else { return nil }
+        return entry.read
+    }
+
+    private func recordWrite(_ ids: Set<String>, read: Bool, accountId: String) {
+        ledgerRevision += 1
+        var entries = ledger[accountId] ?? [:]
+        for id in ids { entries[id] = (read, ledgerRevision) }
+        if entries.count > Self.ledgerLimit {
+            // Bounded: what only a very old history read could still need goes first.
+            let keep = entries.sorted { $0.value.revision > $1.value.revision }.prefix(Self.ledgerLimit / 2)
+            entries = Dictionary(uniqueKeysWithValues: keep.map { ($0.key, $0.value) })
+        }
+        ledger[accountId] = entries
+    }
+
+    /// The reader chose to keep this message unread: no view marks it read until every view that chose that lets go.
+    func keepUnread(_ id: String, accountId: String) { keptUnread[accountId, default: [:]][id, default: 0] += 1 }
+    func releaseUnread(_ id: String, accountId: String) {
+        guard let count = keptUnread[accountId]?[id] else { return }
+        if count <= 1 { keptUnread[accountId]?[id] = nil } else { keptUnread[accountId]?[id] = count - 1 }
+    }
+    func isKeptUnread(_ id: String, accountId: String) -> Bool { keptUnread[accountId]?[id] != nil }
+
+    /// Runs a read-state write after the ones before it for the account, in whichever view they were made.
+    func serializedWrite(accountId: String, _ work: @escaping @MainActor () async -> Bool) async -> Bool {
+        let previous = lastWrite[accountId]
+        let result = Task { @MainActor () -> Bool in
+            await previous?.value
+            return await work()
+        }
+        lastWrite[accountId] = Task { _ = await result.value }
+        return await result.value
+    }
+
     func attach(_ session: NativeSession) { self.session = session }
 
     func startPolling() {
@@ -136,7 +191,9 @@ final class InboxModel: ObservableObject {
     }
 
     /// Shows messages as read (or unread) at once; the server is told by the caller.
-    func mark(_ ids: Set<String>, unread: Bool, accountId: String) {
+    func mark(_ ids: Set<String>, unread: Bool, accountId: String, source: ObjectIdentifier? = nil) {
+        recordWrite(ids, read: !unread, accountId: accountId)
+        readChanges.send(ReadChange(ids: ids, unread: unread, accountId: accountId, source: source))
         guard var snapshot = snapshots[accountId] else { return }
         localChanges[accountId, default: 0] += 1
         snapshot.threads = snapshot.threads.map { thread in
@@ -435,7 +492,7 @@ struct MessageThreadPage: View {
     let thread: MessageThread
     @EnvironmentObject private var session: NativeSession
     @Environment(\.appTheme) private var theme
-    @Environment(\.tabIsSelected) private var tabIsSelected
+    @Environment(\.tabIsFront) private var tabIsFront
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var holder = Holder()
     @State private var reply = ""
@@ -462,7 +519,7 @@ struct MessageThreadPage: View {
                         }
                         ForEach(model.messages) { message in
                             let mine = message.sender?.id == account.userId
-                            MessageBubble(message: message, mine: mine, unread: !mine && !message.read) {
+                            MessageBubble(message: message, mine: mine, unread: !message.read) {
                                 Task { await model.markUnread(message.id) }
                             }
                             .id(message.id)
@@ -501,7 +558,9 @@ struct MessageThreadPage: View {
                     .accessibilityLabel("Send")
                 }
                 .padding(10)
+                // (A failed reply and a failed "Mark as unread" are each shown: one doesn't hide the other.)
                 if let error { ErrorLine(message: error).padding(.horizontal, 12).padding(.bottom, 8) }
+                if let markError = model.markError { ErrorLine(message: markError).padding(.horizontal, 12).padding(.bottom, 8) }
             }
             .clearingBarAndKeyboard()
             // (On the popover's glass the reply box is a blur of it instead of a solid page color.)
@@ -517,11 +576,12 @@ struct MessageThreadPage: View {
         .panelMaximize(.messageThread(accountId: account.id, threadId: thread.id))
         .task { await model.load() }
         // Nothing is read while the app isn't in front of the reader; messages still on screen start their time again.
-        // (Nor while its tab isn't the one showing, or its popover is closed: a thread stays built there -- `tabIsSelected`.)
-        .onChange(of: scenePhase) { _, phase in model.setActive(phase == .active && tabIsSelected) }
-        .onChange(of: tabIsSelected) { _, selected in model.setActive(scenePhase == .active && selected) }
+        // (Nor while its tab isn't the one showing, something is laid over it, or its popover is closed: a thread stays built
+        // there -- `tabIsFront`.)
+        .onChange(of: scenePhase) { _, phase in model.setActive(phase == .active && tabIsFront) }
+        .onChange(of: tabIsFront) { _, front in model.setActive(scenePhase == .active && front) }
         .onDisappear { model.setActive(false) }
-        .onAppear { model.setActive(scenePhase == .active && tabIsSelected) }
+        .onAppear { model.setActive(scenePhase == .active && tabIsFront) }
     }
 
     private func send(_ model: ThreadModel) async {
@@ -545,6 +605,8 @@ struct MessageThreadPage: View {
         @Published private(set) var messages: [MessageItem]
         @Published private(set) var loading = false
         @Published private(set) var loadingOlder = false
+        /// Why the last "Mark as unread" didn't go through (nil: it did, or none was tried).
+        @Published private(set) var markError: String?
         /// Where the conversation's older messages continue (nil: what is shown reaches its start, or the history isn't loaded yet).
         @Published private(set) var older: RellmDataSource.MessageHistoryCursor?
         var hasOlder: Bool { older != nil }
@@ -552,6 +614,7 @@ struct MessageThreadPage: View {
         private let account: RellmAccount
         private let groupId: String
         private var started = false
+        private var readChangeSubscription: AnyCancellable?
         /// Whether `messages` is the conversation's loaded history rather than only the inbox's preview of it.
         @Published private(set) var loadedHistory = false
         private var loadGeneration = 0
@@ -563,6 +626,25 @@ struct MessageThreadPage: View {
             self.account = account
             self.groupId = thread.id
             messages = thread.messages
+            // A read or unread made in another view of this conversation: shown here too, and newer than any history read still
+            // on its way (the inbox's ledger). Ours already applied itself.
+            readChangeSubscription = session.inbox.readChanges.sink { [weak self] change in
+                guard let self, change.accountId == self.account.id, change.source != ObjectIdentifier(self) else { return }
+                // (A message not loaded yet is covered by the inbox's ledger when its history lands, `overlayWrites`.)
+                let mine = change.ids.filter { id in self.messages.contains { $0.id == id } }
+                guard !mine.isEmpty else { return }
+                // Left unread in another view while it is on screen here: it stays unread here too, as it would have there.
+                // (Only a thread that is showing: a hidden one holds nothing.)
+                if change.unread && self.isActive { for id in mine where self.onScreen.contains(id) { self.hold(id) } }
+                withAnimation(.smooth) {
+                    self.messages = self.messages.map { message in
+                        var message = message
+                        // A read of a message this view keeps unread waits for that choice's own write (which follows it in the queue).
+                        if mine.contains(message.id), change.unread || !self.heldUnread.contains(message.id) { message.read = !change.unread }
+                        return message
+                    }
+                }
+            }
         }
 
         func load(force: Bool = false) async {
@@ -580,9 +662,12 @@ struct MessageThreadPage: View {
                 inFlight -= 1
                 loading = inFlight > 0
             }
+            let revisionAtStart = session.inbox.ledgerRevision
             let result = try? await data.messageHistory(groupId: groupId)
             guard generation > appliedGeneration else { return }
-            if let loaded = result, !loaded.messages.isEmpty {
+            if var loaded = result, !loaded.messages.isEmpty {
+                // What the reader did to a message's read state since this was asked for is newer than what it says.
+                overlayWrites(on: &loaded.messages, since: revisionAtStart)
                 let fresh = Set(loaded.messages.map(\.id))
                 let heldOlder = messages.filter { !fresh.contains($0.id) }
                 if loadedHistory, heldOlder.count < messages.count {
@@ -610,11 +695,22 @@ struct MessageThreadPage: View {
             else { return }
             loadingOlder = true
             defer { loadingOlder = false }
-            guard let loaded = try? await data.messageHistory(groupId: groupId, from: cursor) else { return }
+            let revisionAtStart = session.inbox.ledgerRevision
+            guard var loaded = try? await data.messageHistory(groupId: groupId, from: cursor) else { return }
+            overlayWrites(on: &loaded.messages, since: revisionAtStart)
             // Already in the server's order (oldest first): put what's new above what is shown, no re-sorting on whole seconds.
             let known = Set(messages.map(\.id))
             messages = loaded.messages.filter { !known.contains($0.id) } + messages
             older = loaded.older
+        }
+
+        /// What the reader did to a message's read state since a history read was asked for is newer than what it says.
+        private func overlayWrites(on loaded: inout [MessageItem], since revision: Int) {
+            for index in loaded.indices {
+                if let read = session.inbox.writtenRead(loaded[index].id, accountId: account.id, after: revision) {
+                    loaded[index].read = read
+                }
+            }
         }
 
         // MARK: Reading
@@ -624,12 +720,17 @@ struct MessageThreadPage: View {
         /// The messages on screen now (their rows are in the visible part of the list), whether or not they are unread.
         private var onScreen: Set<String> = []
         /// A message the reader marked unread while it was on screen stays unread until it has left the screen and come back.
+        /// (Also kept in the inbox, so the reader's other view of this conversation doesn't mark it read either.)
         private var heldUnread: Set<String> = []
+        private func hold(_ id: String) {
+            if heldUnread.insert(id).inserted { session.inbox.keepUnread(id, accountId: account.id) }
+        }
+        private func unhold(_ id: String) {
+            if heldUnread.remove(id) != nil { session.inbox.releaseUnread(id, accountId: account.id) }
+        }
         private var timers: [String: Task<Void, Never>] = [:]
         /// How many times marking a message read has failed while it stayed on screen (a brief outage is tried again, a few times).
         private var failures: [String: Int] = [:]
-        /// Writes to the server run one after another, so a "mark unread" can never be overtaken by a read that was already on its way.
-        private var lastWrite: Task<Void, Never>?
         private var isActive = true
 
         func appeared(_ id: String) {
@@ -639,7 +740,7 @@ struct MessageThreadPage: View {
 
         func disappeared(_ id: String) {
             onScreen.remove(id)
-            heldUnread.remove(id)
+            unhold(id)
             failures.removeValue(forKey: id)
             timers.removeValue(forKey: id)?.cancel()
         }
@@ -649,6 +750,9 @@ struct MessageThreadPage: View {
             if active {
                 for id in onScreen { startTimer(id) }
             } else {
+                // Hidden (covered by a popover, say): what this view keeps unread is not on screen, so it holds nothing for the
+                // view that is.
+                for id in heldUnread { unhold(id) }
                 for task in timers.values { task.cancel() }
                 timers.removeAll()
             }
@@ -656,7 +760,10 @@ struct MessageThreadPage: View {
 
         private func isUnread(_ id: String) -> Bool {
             guard let message = messages.first(where: { $0.id == id }) else { return false }
-            return !message.read && message.sender?.id != account.userId
+            // As the web app's `Messages.isUnread`: no read by the viewer. (The server leaves a sent message unread for its sender
+            // too, and counts it in the badge, so it must be markable -- and show it -- like any other; in a conversation with
+            // oneself every message is one's own.)
+            return !message.read
         }
 
         private func startTimer(_ id: String) {
@@ -677,14 +784,10 @@ struct MessageThreadPage: View {
             }
         }
 
+        /// Writes to the server run one after another -- across every view of the account's conversations -- so a "mark unread"
+        /// can never be overtaken by a read that was already on its way.
         private func serialized(_ work: @escaping @MainActor () async -> Bool) async -> Bool {
-            let previous = lastWrite
-            let result = Task { @MainActor () -> Bool in
-                await previous?.value
-                return await work()
-            }
-            lastWrite = Task { _ = await result.value }
-            return await result.value
+            await session.inbox.serializedWrite(accountId: account.id, work)
         }
 
         /// Whether the messages were marked read (false: nothing to do, or the write failed).
@@ -696,18 +799,21 @@ struct MessageThreadPage: View {
                 // conversation, whose own write lands first or after: only what is still on screen in a showing thread is read, so
                 // a view that has since closed (a popover that was maximized) never sends a read of its own. (A skip, not a failure.)
                 guard isActive else { return true }
-                let ids = requested.subtracting(heldUnread).filter { onScreen.contains($0) }
+                let accountId = account.id
+                let ids = requested.filter { onScreen.contains($0) && !heldUnread.contains($0) && !session.inbox.isKeptUnread($0, accountId: accountId) }
                 guard !ids.isEmpty, let data = session.dataSource(host: account.host, account: account.id),
                     (try? await data.markMessages(Array(ids), unread: false)) != nil
                 else { return false }
-                // (And over a read that was already in flight when they chose.)
-                let apply = ids.subtracting(heldUnread)
-                guard !apply.isEmpty else { return true }
-                session.inbox.mark(apply, unread: false, accountId: account.id)
+                // The server has them read, whatever was chosen meanwhile: the ledger and the other views are told so. A message the
+                // reader chose to keep unread meanwhile keeps its dot here until that choice's own write (queued behind this one)
+                // lands, or fails and reconciles to what the server has.
+                session.inbox.mark(ids, unread: false, accountId: account.id, source: ObjectIdentifier(self))
+                markError = nil
+                let shown = ids.filter { !heldUnread.contains($0) && !session.inbox.isKeptUnread($0, accountId: accountId) }
                 withAnimation(.smooth) {
                     messages = messages.map { message in
                         var message = message
-                        if apply.contains(message.id) { message.read = true }
+                        if shown.contains(message.id) { message.read = true }
                         return message
                     }
                 }
@@ -721,11 +827,19 @@ struct MessageThreadPage: View {
             // Before the write, so a read timer about to fire (or one waiting its turn) stands down; it only holds while the
             // message is on screen -- one that isn't gets its time when it next appears.
             let onScreenNow = onScreen.contains(id)
-            if onScreenNow { heldUnread.insert(id) }
+            if onScreenNow { hold(id) }
             timers.removeValue(forKey: id)?.cancel()
             let done = await serialized { [self] in
-                guard (try? await data.markMessages([id], unread: true)) != nil else { return false }
-                session.inbox.mark([id], unread: true, accountId: account.id)
+                // (Cleared when this write's turn comes, not when it was asked for: one queued behind a write that fails must
+                // not wipe that failure before it is shown, and a success leaves no stale one.)
+                markError = nil
+                do {
+                    try await data.markMessages([id], unread: true)
+                } catch {
+                    markError = WriteFailure.message(for: error)
+                    return false
+                }
+                session.inbox.mark([id], unread: true, accountId: account.id, source: ObjectIdentifier(self))
                 withAnimation(.smooth) {
                     messages = messages.map { message in
                         var message = message
@@ -735,11 +849,22 @@ struct MessageThreadPage: View {
                 }
                 return true
             }
-            if !done { heldUnread.remove(id) }
+            if !done {
+                unhold(id)
+                // It didn't go through: what the server has -- a read that landed meanwhile -- is what shows.
+                if let read = session.inbox.writtenRead(id, accountId: account.id, after: 0) {
+                    messages = messages.map { message in
+                        var message = message
+                        if message.id == id { message.read = read }
+                        return message
+                    }
+                }
+            }
         }
 
         func markLastUnread() async {
-            guard let last = messages.last(where: { $0.sender?.id != account.userId }) else { return }
+            // The newest message from someone else, else (a conversation with oneself) simply the newest.
+            guard let last = messages.last(where: { $0.sender?.id != account.userId }) ?? messages.last else { return }
             await markUnread(last.id)
         }
     }
@@ -766,7 +891,7 @@ struct MessageThreadPage: View {
 private struct MessageBubble: View {
     let message: MessageItem
     let mine: Bool
-    /// Not read yet, and not the reader's own.
+    /// Not read yet by the reader (the reader's own messages included, as the server counts them).
     let unread: Bool
     let markUnread: () -> Void
     @Environment(\.appTheme) private var theme
@@ -777,7 +902,7 @@ private struct MessageBubble: View {
     var body: some View {
         ZStack(alignment: .trailing) {
             // What the swipe is for, revealed behind the message.
-            if !mine && !unread && dragX < -8 {
+            if !unread && dragX < -8 {
                 Label("Mark unread", systemImage: "envelope.badge")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(dragX <= -Self.trigger ? theme.accent : Color.secondary)
@@ -791,13 +916,13 @@ private struct MessageBubble: View {
         }
         .animation(.smooth(duration: 0.2), value: unread)
         .contextMenu {
-            if !mine && !unread {
+            if !unread {
                 Button { markUnread() } label: { Label("Mark as unread", systemImage: "envelope.badge") }
             }
         }
         .accessibilityElement(children: .combine)
         .accessibilityValue(unread ? "Unread" : "")
-        .accessibilityAction(named: "Mark as unread") { if !mine && !unread { markUnread() } }
+        .accessibilityAction(named: "Mark as unread") { if !unread { markUnread() } }
     }
 
     private var bubble: some View {
@@ -824,7 +949,15 @@ private struct MessageBubble: View {
                 .overlay {
                     if unread { RoundedRectangle(cornerRadius: 14).strokeBorder(theme.accent.opacity(0.7), lineWidth: 1.5) }
                 }
-                Text(message.createdAt, format: .dateTime.month(.abbreviated).day().hour().minute()).font(.caption2).foregroundStyle(.secondary)
+                HStack(spacing: 5) {
+                    // (The sender's own name isn't shown on their bubble, so their unread dot sits by the time instead.)
+                    if mine && unread {
+                        Circle().fill(theme.accent).frame(width: 8, height: 8)
+                            .transition(.scale.combined(with: .opacity))
+                            .accessibilityHidden(true)
+                    }
+                    Text(message.createdAt, format: .dateTime.month(.abbreviated).day().hour().minute()).font(.caption2).foregroundStyle(.secondary)
+                }
             }
             if !mine { Spacer(minLength: 40) }
         }
@@ -835,11 +968,11 @@ private struct MessageBubble: View {
     private var swipe: some Gesture {
         DragGesture(minimumDistance: 18, coordinateSpace: .local)
             .onChanged { drag in
-                guard !mine, !unread, abs(drag.translation.width) > abs(drag.translation.height) * 1.6 else { return }
+                guard !unread, abs(drag.translation.width) > abs(drag.translation.height) * 1.6 else { return }
                 dragX = min(0, max(-Self.trigger * 1.4, drag.translation.width))
             }
             .onEnded { drag in
-                let triggered = !mine && !unread && drag.translation.width <= -Self.trigger
+                let triggered = !unread && drag.translation.width <= -Self.trigger
                     && abs(drag.translation.width) > abs(drag.translation.height) * 1.6
                 withAnimation(.snappy(duration: 0.25)) { dragX = 0 }
                 if triggered { markUnread() }

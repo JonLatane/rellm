@@ -56,6 +56,9 @@ struct RichStyle: OptionSet, Equatable, Sendable {
 enum ProfileRef: Equatable, Hashable, Sendable {
     /// A user of a Rellm server; `host` nil = the server the content is from.
     case rellm(username: String, host: String?)
+    /// A user of a Rellm server by their stable ID (a name can change hands; the Accounts panel's "View Profile" uses this).
+    /// `accountId`: read it as that signed-in account (one's own profile, which a Limited-visibility account may see only as itself).
+    case rellmUser(id: String, host: String, accountId: String? = nil)
     case mastodon(username: String, instance: String)
     case bluesky(handle: String)
 }
@@ -101,6 +104,9 @@ extension ProfileRef {
         case .rellm(let username, let host):
             components.queryItems = [URLQueryItem(name: "kind", value: "rellm"), URLQueryItem(name: "user", value: username)]
                 + (host.map { [URLQueryItem(name: "host", value: $0)] } ?? [])
+        case .rellmUser(let id, let host, let accountId):
+            components.queryItems = [URLQueryItem(name: "kind", value: "rellm-id"), URLQueryItem(name: "user", value: id), URLQueryItem(name: "host", value: host)]
+                + (accountId.map { [URLQueryItem(name: "as", value: $0)] } ?? [])
         case .mastodon(let username, let instance):
             components.queryItems = [URLQueryItem(name: "kind", value: "mastodon"), URLQueryItem(name: "user", value: username), URLQueryItem(name: "host", value: instance)]
         case .bluesky(let handle):
@@ -115,6 +121,9 @@ extension ProfileRef {
         guard let user = value("user") else { return nil }
         switch value("kind") {
         case "rellm": self = .rellm(username: user, host: value("host"))
+        case "rellm-id":
+            guard let host = value("host") else { return nil }
+            self = .rellmUser(id: user, host: host, accountId: value("as"))
         case "mastodon":
             guard let host = value("host") else { return nil }
             self = .mastodon(username: user, instance: host)

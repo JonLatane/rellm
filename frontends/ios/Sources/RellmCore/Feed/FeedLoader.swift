@@ -44,6 +44,44 @@ struct FeedAuthorFilter: Equatable, Sendable {
     var mastodonInstance: String?
     var mastodonAccountId: String?
     var blueskyActor: String?
+    /// Other Rellm profiles the person has linked (`User.federated_profiles`) whose posts and events are read along with theirs
+    /// -- on other servers, or other accounts on the same one. Each is `verified` only when it links back (`FederatedProfiles`).
+    var federated: [FederatedRellmAuthor] = []
+
+    /// Every Rellm user id this profile reads on `host`: the person's own first, then the linked ones there (once each).
+    func rellmUserIds(on host: String) -> [String] {
+        var ids: [String] = []
+        if let rellmHost, let rellmUserId, FederatedProfiles.sameHost(rellmHost, host) { ids.append(rellmUserId) }
+        for author in federated where FederatedProfiles.sameHost(author.host, host) && !ids.contains(author.userId) { ids.append(author.userId) }
+        return ids
+    }
+
+    /// The Rellm servers this profile is read from: the person's own, then the linked ones (once each).
+    var rellmHosts: [String] {
+        var hosts: [String] = []
+        func add(_ host: String) { if !hosts.contains(where: { FederatedProfiles.sameHost($0, host) }) { hosts.append(host) } }
+        if let rellmHost, rellmUserId != nil { add(rellmHost) }
+        for author in federated { add(author.host) }
+        return hosts
+    }
+
+    /// Whether `host` is the server the person's own profile is on (not one only a linked profile named).
+    func isOwnHost(_ host: String) -> Bool {
+        rellmUserId != nil && rellmHost.map { FederatedProfiles.sameHost($0, host) } == true
+    }
+
+    /// Whether something by `userId` on `host` comes from a linked profile that doesn't link back (never the person's own).
+    func isUnverified(host: String, userId: String) -> Bool {
+        federated.contains { !$0.verified && $0.userId == userId && FederatedProfiles.sameHost($0.host, host) }
+            && !(rellmUserId == userId && rellmHost.map { FederatedProfiles.sameHost($0, host) } == true)
+    }
+}
+
+/// One extra Rellm profile a profile page also reads (`FeedAuthorFilter.federated`).
+struct FederatedRellmAuthor: Equatable, Hashable, Sendable {
+    var host: String
+    var userId: String
+    var verified: Bool
 }
 
 /// Decides which sources a feed reads, and loads one page of one source. All the network rules (which timeline,
@@ -66,7 +104,12 @@ struct FeedLoader: Sendable {
         var result: [FeedSource] = []
         if let filter {
             // A profile reads only the networks the person is on.
-            if let host = filter.rellmHost, filter.rellmUserId != nil { result.append(FeedSource(kind: .rellm, host: host)) }
+            // A linked profile's server is somewhere the profile *named*: it is read only if it is a public address or a server the
+            // reader has switched on (`DestinationPolicy`) -- the person's own server is where the reader opened them.
+            let trusted = book.approvedRellmServers(main: mainHost)
+            for host in filter.rellmHosts where filter.isOwnHost(host) || DestinationPolicy.allows(host, trusted: trusted) {
+                result.append(FeedSource(kind: .rellm, host: host))
+            }
             if let instance = filter.mastodonInstance, filter.mastodonAccountId != nil { result.append(FeedSource(kind: .mastodon, host: instance)) }
             if filter.blueskyActor != nil { result.append(.bluesky) }
             return result
@@ -105,6 +148,9 @@ struct FeedLoader: Sendable {
     struct Page: Sendable {
         var posts: [FeedPost]
         var next: String?
+        /// For a page that merges several accounts on one server (each paged on its own): the ids of those with more to give
+        /// (`SourceFeed.unfinishedAuthors`); nil for a single stream.
+        var unfinishedAuthors: [String]?
     }
 
     /// One page of `source`. `search` is a text search (Rellm servers and Bluesky search; a Mastodon timeline can't be searched
@@ -154,10 +200,52 @@ struct FeedLoader: Sendable {
         request.page = page
         request.excludedAuthorUserIds = excluded
         request.searchText = search
-        if let filter, filter.rellmHost == source.host { request.authorUserId = filter.rellmUserId }
-        let result = try await RellmDataSource(endpoint: endpoint, rpc: rpc, accounts: accounts).posts(request)
+        let data = RellmDataSource(endpoint: endpoint, rpc: rpc, accounts: accounts)
         let next = pin.map { "\(page + 1)@\(Int($0.timeIntervalSince1970))" } ?? String(page + 1)
-        return Page(posts: result.posts, next: result.hasMore ? next : nil)
+        let ids = filter?.rellmUserIds(on: source.host) ?? []
+        guard ids.count > 1 else {
+            request.authorUserId = ids.first
+            let result = try await data.posts(request)
+            return Page(posts: result.posts, next: result.hasMore ? next : nil)
+        }
+        // A profile and its linked profiles on this one server: each account is asked for its own page and the answers merged,
+        // newest first. Each keeps its own place (`m:2,-,0`: the next page of each, `-` = read to the end), so one that fails
+        // for a reason that may pass (a timeout) is asked for the same page again next time instead of being skipped, while
+        // one that can't be read at all (a private account, a missing one) is dropped. All of them failing is the failure.
+        let suffix = pin.map { "@\(Int($0.timeIntervalSince1970))" } ?? ""
+        var pages = Self.authorPages(parts.first, count: ids.count)
+        var posts: [FeedPost] = []
+        var failure: Error?
+        var answered = false
+        var seen = Set<String>()
+        for (index, id) in ids.enumerated() {
+            guard let own = pages[index] else { continue }
+            var one = request
+            one.authorUserId = id
+            one.page = own
+            do {
+                let result = try await data.posts(one)
+                answered = true
+                pages[index] = result.hasMore ? own + 1 : nil
+                posts += result.posts.filter { seen.insert($0.id).inserted }
+            } catch {
+                failure = failure ?? error
+                if let rpc = error as? RPCError, [RPCError.notFound, RPCError.permissionDenied].contains(rpc.code) { pages[index] = nil }
+            }
+        }
+        if !answered, let failure { throw failure }
+        posts.sort { $0.sortDate > $1.sortDate }
+        guard pages.contains(where: { $0 != nil }) else { return Page(posts: posts, next: nil) }
+        let unfinished = ids.indices.filter { pages[$0] != nil }.map { ids[$0] }
+        return Page(posts: posts, next: "m:" + pages.map { $0.map(String.init) ?? "-" }.joined(separator: ",") + suffix, unfinishedAuthors: unfinished)
+    }
+
+    /// Where each of `count` accounts on one server is: a plain page number (a feed's first request, or one that read a single
+    /// account) applies to all of them; `m:2,-,0` is each one's own next page, `-` meaning it has been read to the end.
+    static func authorPages(_ cursor: String?, count: Int) -> [Int?] {
+        guard let cursor, cursor.hasPrefix("m:") else { return Array(repeating: Int(cursor ?? "0") ?? 0, count: count) }
+        let parts = cursor.dropFirst(2).split(separator: ",", omittingEmptySubsequences: false).map { Int($0) }
+        return (0..<count).map { $0 < parts.count ? parts[$0] : nil }
     }
 
     private func mastodonPage(_ source: FeedSource, _ mode: FeedMode, _ cursor: String?, _ filter: FeedAuthorFilter?, _ before: Date?) async throws -> Page {

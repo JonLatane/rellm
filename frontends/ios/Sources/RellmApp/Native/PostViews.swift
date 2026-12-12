@@ -62,6 +62,7 @@ struct PostCard: View {
         .padding(depth == 0 ? 14 : 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .modifier(PostCardChrome(style: style, quotedTheme: theme))
+        .modifier(OptionalUnverifiedWarning(author: depth == 0 ? post.author : nil))
         .contentShape(RoundedRectangle(cornerRadius: depth == 0 ? 16 : 12))
         .onTapGesture { if !TabSwipeGuard.swallowsTap, let route { openRoute(route) } }
         .accessibilityElement(children: .contain)
@@ -115,6 +116,14 @@ struct PostCard: View {
         Label("\(count)", systemImage: symbol)
             .labelStyle(.titleAndIcon)
             .accessibilityLabel("\(count) \(label)")
+    }
+}
+
+/// The warning on a top-level post by a linked profile that doesn't link back (a quoted post has none).
+private struct OptionalUnverifiedWarning: ViewModifier {
+    let author: FeedAuthor?
+    @ViewBuilder func body(content: Content) -> some View {
+        if let author { content.unverifiedWarning(for: author) } else { content }
     }
 }
 

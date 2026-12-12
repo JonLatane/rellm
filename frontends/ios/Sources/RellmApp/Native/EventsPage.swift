@@ -182,6 +182,7 @@ struct EventTile: View {
             .padding(10)
             .frame(maxWidth: .infinity, minHeight: 150, alignment: .topLeading)
             .sourceCard(style, radius: 14)
+            .unverifiedWarning(for: event.author)
             .contentShape(RoundedRectangle(cornerRadius: 14))
         }
         .buttonStyle(.plain)
@@ -238,6 +239,7 @@ struct EventCard: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .sourceCard(style, radius: 16)
+        .unverifiedWarning(for: event.author)
         .contentShape(RoundedRectangle(cornerRadius: 16))
         .onTapGesture { if !TabSwipeGuard.swallowsTap, event.source.kind == .rellm { openRoute(.event(host: event.source.host, id: event.eventId)) } }
         .accessibilityElement(children: .contain)

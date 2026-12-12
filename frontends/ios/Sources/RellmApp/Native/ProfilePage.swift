@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 /// Loads a `ProfileRef` and keeps its result for the page.
@@ -52,7 +53,8 @@ struct ProfilePage: View {
     private var title: String {
         switch ref {
         case .rellm(let username, _), .mastodon(let username, _): return "@" + username
-        case .bluesky(let handle): return "@" + handle
+        case .rellmUser: return "Profile"
+        case .bluesky(let handle): return handle.hasPrefix("did:") ? "Profile" : "@" + handle
         }
     }
 
@@ -110,6 +112,7 @@ struct ProfileLoaded: View {
             VStack(alignment: .leading, spacing: 12) {
                 header
                 if summary.isRellm { RellmProfileSection(summary: summary) }
+                if let federated = models.federated { FederatedProfilesSection(model: federated) }
                 if summary.isRellm {
                     HStack(spacing: 10) {
                         Picker("Show", selection: $section) { ForEach(FeedSection.allCases) { Text($0.rawValue).tag($0) } }
@@ -135,9 +138,13 @@ struct ProfileLoaded: View {
             .padding(.top, 8)
         }
         .reportsScroll()
+        // Cards by a linked profile that doesn't link back carry a warning.
+        .environment(\.unverifiedAuthors, models.posts.filter?.unverifiedKeys ?? [])
         .refreshable {
+            await models.federated?.load(force: true)
             if section == .posts { await models.posts.refresh() } else { await models.events.reload() }
         }
+        .task { await models.federated?.load() }
         .onChange(of: app.branding.hidesStartedOrLongEventsByDefault) { _, hides in models.events.applyFilterDefault(hides) }
     }
 
@@ -168,13 +175,33 @@ struct ProfileLoaded: View {
 
     @MainActor
     final class Holder: ObservableObject {
-        struct Models { let posts: PostsModel; let events: EventsModel }
+        struct Models {
+            let posts: PostsModel
+            let events: EventsModel
+            /// A Rellm person's linked profiles (nil for a Mastodon or Bluesky profile).
+            let federated: FederatedProfilesModel?
+        }
         private var created: Models?
+        private var wiring: AnyCancellable?
         func models(session: NativeSession, summary: ProfileSummary, hidesStarted: Bool) -> Models {
             if let created { return created }
-            let made = Models(
-                posts: PostsModel(session: session, filter: summary.filter),
-                events: EventsModel(session: session, filter: summary.filter, embedded: true, hidesStartedOrLong: hidesStarted))
+            let posts = PostsModel(session: session, filter: summary.filter)
+            let events = EventsModel(session: session, filter: summary.filter, embedded: true, hidesStartedOrLong: hidesStarted)
+            var federated: FederatedProfilesModel?
+            if summary.isRellm, let host = summary.filter.rellmHost, let userId = summary.filter.rellmUserId {
+                let model = FederatedProfilesModel(session: session, host: host, userId: userId)
+                federated = model
+                // The feeds read the linked profiles along with the person's own, as the profiles load and the switch is flipped.
+                wiring = model.$profiles.map(\.authors).removeDuplicates().sink { [weak posts, weak events, weak self] authors in
+                    Task { @MainActor [weak posts, weak events, weak self] in
+                        posts?.setFederated(authors)
+                        await events?.setFederated(authors)
+                        // (The cards' unverified warnings read the feeds' filter.)
+                        self?.objectWillChange.send()
+                    }
+                }
+            }
+            let made = Models(posts: posts, events: events, federated: federated)
             created = made
             return made
         }

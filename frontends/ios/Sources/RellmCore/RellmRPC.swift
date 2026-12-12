@@ -31,23 +31,43 @@ struct RPCError: Error, Equatable, Sendable {
 final class RellmRPC: Sendable {
     let transport: any HTTPTransport
     let timeout: TimeInterval
+    let trust: DestinationTrust
     private let locator: AuthorityCache
 
-    init(transport: any HTTPTransport = URLSessionTransport(), timeout: TimeInterval = 20) {
+    init(transport: any HTTPTransport = URLSessionTransport(), timeout: TimeInterval = 20, trust: DestinationTrust = .shared) {
         self.transport = transport
         self.timeout = timeout
+        self.trust = trust
         self.locator = AuthorityCache()
     }
 
     /// A unary call. `accessToken` goes in the `authorization` header exactly as it is (no `Bearer`).
     func call<Request: SwiftProtobuf.Message, Response: SwiftProtobuf.Message>(
-        _ method: String, _ request: Request, on endpoint: ServerEndpoint, accessToken: String? = nil
+        _ method: String, _ request: Request, on endpoint: ServerEndpoint, accessToken: String? = nil, approving: Bool = false
     ) async throws -> Response {
         let payload: [UInt8] = try request.serializedBytes()
         let body = GrpcWeb.requestBody(message: payload)
-        let backend = await locator.backend(for: endpoint) { await RellmServerClient(transport: self.transport).backendHost(for: endpoint) }
-        let known = await locator.authority(for: backend)
-        let candidates = known.map { [$0] } ?? (backend.contains(":") ? [backend] : RellmServerClient.grpcPorts.map { "\(backend):\($0)" })
+        // `approving`: the reader themself is signing in to (or creating an account on) this server, which approves it for this
+        // call -- before there is an account to approve it. That call uses and teaches the caches nothing.
+        let trust = approving ? self.trust.including(endpoint.host) : self.trust
+        let generation = approving ? nil : trust.generation
+        let backend: String
+        if let generation {
+            backend = await locator.backend(for: endpoint, generation: generation) {
+                await RellmServerClient(transport: self.transport, trust: trust).backendHost(for: endpoint)
+            }
+        } else {
+            backend = await RellmServerClient(transport: transport, trust: trust).backendHost(for: endpoint)
+        }
+        guard RellmServerClient.permits(backend: backend, frontend: endpoint.host, trust: trust) else { throw RellmClientError.emptyResponse }
+        // What this frontend may be asked at: a port the backend names, else the ports its approval allows. What was learned about
+        // the backend -- possibly through another frontend with more approval -- is used only if it is among them.
+        let ports = RellmServerClient.ports(backend: backend, frontend: endpoint.host, trust: trust)
+        let allowed = backend.contains(":") ? [backend] : ports.map { "\(backend):\($0)" }
+        // Learned per frontend as well as per backend, so what one frontend's approval taught never decides for another's.
+        let cacheKey = "\(endpoint.host)|\(backend)"
+        let known = generation == nil ? nil : await locator.authority(for: cacheKey, generation: generation!)
+        let candidates = known.flatMap { allowed.contains($0) ? [$0] : nil } ?? allowed
 
         var lastError: Error = RellmClientError.emptyResponse
         for (index, authority) in candidates.enumerated() {
@@ -56,11 +76,11 @@ final class RellmRPC: Sendable {
                 let response: Response = try await send(
                     method, body: body, authority: authority, accessToken: accessToken,
                     timeout: isLast ? timeout : min(timeout, RellmServerClient.probeTimeout))
-                await locator.remember(authority: authority, for: backend)
+                if let generation { await locator.remember(authority: authority, for: cacheKey, generation: generation) }
                 return response
             } catch let error as RPCError {
                 // The server *is* a gRPC server and said no: another port won't change its answer.
-                await locator.remember(authority: authority, for: backend)
+                if let generation { await locator.remember(authority: authority, for: cacheKey, generation: generation) }
                 throw error
             } catch {
                 lastError = error
@@ -94,19 +114,34 @@ final class RellmRPC: Sendable {
     }
 }
 
-/// What `RellmRPC` learned about where each server's gRPC lives.
+/// What `RellmRPC` learned about where each server's gRPC lives -- under one state of the reader's approvals
+/// (`DestinationTrust.generation`): when they change, everything learned under the old state is dropped, and a lookup that
+/// began under an older state never writes into the newer one.
 private actor AuthorityCache {
+    private var generation = 0
     private var backends: [String: String] = [:]
     private var authorities: [String: String] = [:]
 
-    func backend(for endpoint: ServerEndpoint, resolve: () async -> String) async -> String {
-        if let known = backends[endpoint.host] { return known }
+    /// Moves to `generation` (clearing what was learned) if it is newer; false for a stale one.
+    private func current(_ generation: Int) -> Bool {
+        if generation > self.generation {
+            self.generation = generation
+            backends = [:]
+            authorities = [:]
+        }
+        return generation == self.generation
+    }
+
+    func backend(for endpoint: ServerEndpoint, generation: Int, resolve: () async -> String) async -> String {
+        if current(generation), let known = backends[endpoint.host] { return known }
         let resolved = await resolve()
-        backends[endpoint.host] = resolved
+        if current(generation) { backends[endpoint.host] = resolved }
         return resolved
     }
 
-    func authority(for backend: String) -> String? { authorities[backend] }
+    func authority(for backend: String, generation: Int) -> String? { current(generation) ? authorities[backend] : nil }
 
-    func remember(authority: String, for backend: String) { authorities[backend] = authority }
+    func remember(authority: String, for backend: String, generation: Int) {
+        if current(generation) { authorities[backend] = authority }
+    }
 }
