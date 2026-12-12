@@ -315,6 +315,9 @@ final class NativeSession: ObservableObject {
         preferences.setHasAdminAccount(isAdmin)
     }
 
+    /// Whether the account is an admin of its server, as `refreshAdminState` last learned (false until it has).
+    func isAdmin(accountId: String) -> Bool { viewers[accountId]?.isAdmin == true }
+
     /// A purchase was completed or changed: the Market page and the Accounts panel's subscriptions load again.
     func marketChanged() {
         marketRevision += 1

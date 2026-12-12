@@ -117,3 +117,40 @@ final class ContactSignInTests: XCTestCase {
         XCTAssertEqual(after, [.password, .email])
     }
 }
+
+/// The admin's list of every account's sessions (`GetAccountSessions`).
+final class AccountSessionsTests: XCTestCase {
+    func testAdminListingIsReadAsTheAdmin() async throws {
+        let fake = FakeRellm()
+        fake.on("GetAccountSessions") { (call: FakeRellm.Call) -> Rellm_GetAccountSessionsResponse in
+            let request = try! Rellm_GetAccountSessionsRequest(serializedBytes: call.body)
+            var response = Rellm_GetAccountSessionsResponse()
+            var entry = Rellm_AccountSessions()
+            entry.user.userID = "u9"
+            entry.user.username = "someone"
+            entry.lastActiveAt = Google_Protobuf_Timestamp(date: Date(timeIntervalSince1970: 500))
+            var device = Rellm_RefreshTokenMetadata()
+            device.id = 4
+            device.deviceName = "Firefox 127 on Android 14"
+            entry.sessions = [device]
+            response.accounts = [entry]
+            response.hasMore_p = request.limit < 2
+            return response
+        }
+        let accounts = AccountService(store: InMemorySecretStore(), rpc: RellmRPC(transport: fake), deviceName: nil)
+        var admin = RellmAccount(host: "rellm.example", userId: "a1", username: "admin", displayName: nil, avatarMediaId: nil, refreshToken: "r")
+        admin.accessToken = "admin-token"
+        admin.accessTokenExpiresAt = Date().addingTimeInterval(600)
+        let added = admin
+        await accounts.update { $0.rellm = [added] }
+        let data = RellmDataSource(endpoint: ServerEndpoint("rellm.example")!, rpc: RellmRPC(transport: fake), accounts: accounts, accountId: admin.id)
+
+        let listing = try await data.accountSessions(limit: 1)
+        XCTAssertTrue(listing.hasMore)
+        XCTAssertEqual(listing.accounts.map(\.author.id), ["u9"])
+        XCTAssertEqual(listing.accounts.first?.author.handle, "@someone@rellm.example")
+        XCTAssertEqual(listing.accounts.first?.lastActiveAt, Date(timeIntervalSince1970: 500))
+        XCTAssertEqual(listing.accounts.first?.sessions.map(\.deviceName), ["Firefox 127 on Android 14"])
+        XCTAssertEqual(fake.calls("GetAccountSessions").map(\.authorization), ["admin-token"])
+    }
+}
