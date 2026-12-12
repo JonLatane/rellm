@@ -43,12 +43,24 @@ final class RellmRPC: Sendable {
 
     /// A unary call. `accessToken` goes in the `authorization` header exactly as it is (no `Bearer`).
     func call<Request: SwiftProtobuf.Message, Response: SwiftProtobuf.Message>(
-        _ method: String, _ request: Request, on endpoint: ServerEndpoint, accessToken: String? = nil
+        _ method: String, _ request: Request, on endpoint: ServerEndpoint, accessToken: String? = nil, approving: Bool = false
     ) async throws -> Response {
         let payload: [UInt8] = try request.serializedBytes()
         let body = GrpcWeb.requestBody(message: payload)
-        let backend = await locator.backend(for: endpoint) { await RellmServerClient(transport: self.transport, trust: self.trust).backendHost(for: endpoint) }
-        let known = await locator.authority(for: backend)
+        // `approving`: the reader themself is signing in to (or creating an account on) this server, which approves it for this
+        // call -- before there is an account to approve it. That call uses and teaches the caches nothing.
+        let trust = approving ? self.trust.including(endpoint.host) : self.trust
+        let generation = approving ? nil : trust.generation
+        let backend: String
+        if let generation {
+            backend = await locator.backend(for: endpoint, generation: generation) {
+                await RellmServerClient(transport: self.transport, trust: trust).backendHost(for: endpoint)
+            }
+        } else {
+            backend = await RellmServerClient(transport: transport, trust: trust).backendHost(for: endpoint)
+        }
+        guard RellmServerClient.permits(backend: backend, frontend: endpoint.host, trust: trust) else { throw RellmClientError.emptyResponse }
+        let known = generation == nil ? nil : await locator.authority(for: backend, generation: generation!)
         // A private address that isn't approved is only ever asked at 443: the usual gRPC port is probed on public servers and
         // approved ones alone.
         let ports = RellmServerClient.ports(backend: backend, frontend: endpoint.host, trust: trust)
@@ -61,11 +73,11 @@ final class RellmRPC: Sendable {
                 let response: Response = try await send(
                     method, body: body, authority: authority, accessToken: accessToken,
                     timeout: isLast ? timeout : min(timeout, RellmServerClient.probeTimeout))
-                await locator.remember(authority: authority, for: backend)
+                if let generation { await locator.remember(authority: authority, for: backend, generation: generation) }
                 return response
             } catch let error as RPCError {
                 // The server *is* a gRPC server and said no: another port won't change its answer.
-                await locator.remember(authority: authority, for: backend)
+                if let generation { await locator.remember(authority: authority, for: backend, generation: generation) }
                 throw error
             } catch {
                 lastError = error
@@ -99,19 +111,34 @@ final class RellmRPC: Sendable {
     }
 }
 
-/// What `RellmRPC` learned about where each server's gRPC lives.
+/// What `RellmRPC` learned about where each server's gRPC lives -- under one state of the reader's approvals
+/// (`DestinationTrust.generation`): when they change, everything learned under the old state is dropped, and a lookup that
+/// began under an older state never writes into the newer one.
 private actor AuthorityCache {
+    private var generation = 0
     private var backends: [String: String] = [:]
     private var authorities: [String: String] = [:]
 
-    func backend(for endpoint: ServerEndpoint, resolve: () async -> String) async -> String {
-        if let known = backends[endpoint.host] { return known }
+    /// Moves to `generation` (clearing what was learned) if it is newer; false for a stale one.
+    private func current(_ generation: Int) -> Bool {
+        if generation > self.generation {
+            self.generation = generation
+            backends = [:]
+            authorities = [:]
+        }
+        return generation == self.generation
+    }
+
+    func backend(for endpoint: ServerEndpoint, generation: Int, resolve: () async -> String) async -> String {
+        if current(generation), let known = backends[endpoint.host] { return known }
         let resolved = await resolve()
-        backends[endpoint.host] = resolved
+        if current(generation) { backends[endpoint.host] = resolved }
         return resolved
     }
 
-    func authority(for backend: String) -> String? { authorities[backend] }
+    func authority(for backend: String, generation: Int) -> String? { current(generation) ? authorities[backend] : nil }
 
-    func remember(authority: String, for backend: String) { authorities[backend] = authority }
+    func remember(authority: String, for backend: String, generation: Int) {
+        if current(generation) { authorities[backend] = authority }
+    }
 }

@@ -48,6 +48,11 @@ enum DestinationPolicy {
         return "\(name):\(port)"
     }
 
+    /// The port `host` is reached at: its own, else HTTPS's 443.
+    static func port(_ host: String) -> Int {
+        Int(authority(host).split(separator: ":").last ?? "") ?? 443
+    }
+
     /// Whether the app may contact `host` by itself: a public name, or one of the servers the reader trusts (their own and the
     /// ones they have switched on -- a recommendation they never enabled doesn't count), at that port.
     static func allows<S: Sequence>(_ host: String, trusted: S) -> Bool where S.Element == String {
@@ -75,7 +80,9 @@ enum DestinationPolicy {
     static func allowsBackend(frontend: String, named backend: String, answeredFrom: String? = nil, frontendTrusted: Bool) -> Bool {
         if isPublic(backend) || authority(frontend) == authority(backend) { return true }
         if let answeredFrom, authority(answeredFrom) != authority(frontend) { return false }
-        return frontendTrusted
+        // Only an approved *private* frontend (the reader's own dev/LAN server) may name another private address: a public server,
+        // even one the reader trusts (the app's own), never points the app inside their network.
+        return frontendTrusted && !isPublic(frontend)
     }
 }
 
@@ -109,10 +116,27 @@ final class DestinationTrust: @unchecked Sendable {
 
     private let lock = NSLock()
     private var servers: [String] = []
+    private var changes = 0
 
     init(_ servers: [String] = []) { self.servers = servers }
 
-    func set(_ servers: [String]) { lock.withLock { self.servers = servers } }
+    /// Replaces the approved servers. `generation` goes up only when the set really changed, so what was learned under the old
+    /// approval (`RellmRPC`'s backend and port caches) can be dropped.
+    func set(_ servers: [String]) {
+        lock.withLock {
+            let old = Set(self.servers.map { DestinationPolicy.authority($0) })
+            self.servers = servers
+            if Set(servers.map { DestinationPolicy.authority($0) }) != old { changes += 1 }
+        }
+    }
+
+    /// How many times the approved set has changed.
+    var generation: Int { lock.withLock { changes } }
+
+    /// The same approvals plus `host`: what one explicit action by the reader (signing in to a server) is allowed to reach.
+    func including(_ host: String) -> DestinationTrust {
+        DestinationTrust(lock.withLock { servers } + [host])
+    }
 
     /// Whether `host` (at its port, 443 when none) is one of them.
     func contains(_ host: String) -> Bool {

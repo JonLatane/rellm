@@ -64,6 +64,7 @@ final class AccountsModel: ObservableObject {
         _ = await run {
             await session.accounts.update { book in
                 book.extraServers.removeAll { $0 == host }
+                book.autoAddedServers.removeAll { $0 == host }
                 book.setPaused(false, FeedSource(kind: .rellm, host: host))
             }
         }

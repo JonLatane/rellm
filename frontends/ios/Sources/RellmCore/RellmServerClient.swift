@@ -49,10 +49,19 @@ struct RellmServerClient: Sendable {
         DestinationPolicy.isPublic(backend) || trust.contains(frontend) || trust.contains(backend) ? grpcPorts : [443]
     }
 
+    /// Whether the app may ask `backend` (reached through `frontend`) at all, by itself: a public name, an approved one, or a
+    /// private address at HTTPS's own 443. A private address that isn't approved is never sent a request at some other
+    /// explicit port (`192.168.1.5:8000`), whether it is the frontend being asked for its backend or the backend itself.
+    static func permits(backend: String, frontend: String, trust: DestinationTrust) -> Bool {
+        DestinationPolicy.isPublic(backend) || trust.contains(frontend) || trust.contains(backend)
+            || DestinationPolicy.port(backend) == 443
+    }
+
     /// The host gRPC should be sent to for `endpoint`. Any trouble resolving it -- a server too old to have the
     /// endpoint, an empty or nonsensical answer -- means "the server itself", as for the web clients.
     func backendHost(for endpoint: ServerEndpoint) async -> String {
-        guard let url = endpoint.url(path: "/backend_host") else { return endpoint.host }
+        guard Self.permits(backend: endpoint.host, frontend: endpoint.host, trust: trust),
+            let url = endpoint.url(path: "/backend_host") else { return endpoint.host }
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = "GET"
         request.setValue("text/plain", forHTTPHeaderField: "Accept")
@@ -70,6 +79,7 @@ struct RellmServerClient: Sendable {
     /// are public (they're what a logged-out visitor's browser gets), and secrets are never serialized to clients.
     func fetchBranding(for endpoint: ServerEndpoint) async throws -> ServerBranding {
         let backend = await backendHost(for: endpoint)
+        guard Self.permits(backend: backend, frontend: endpoint.host, trust: trust) else { throw RellmClientError.emptyResponse }
         return try await fetchBranding(backendHost: backend, ports: Self.ports(backend: backend, frontend: endpoint.host, trust: trust))
     }
 

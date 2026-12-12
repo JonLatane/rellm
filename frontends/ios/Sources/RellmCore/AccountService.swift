@@ -93,7 +93,7 @@ actor AccountService {
         credentials.password = password
         if let deviceName { credentials.deviceName = deviceName }
         login.usernamePassword = credentials
-        let response: Rellm_RefreshTokenResponse = try await rpc.call("Login", login, on: try endpoint(host))
+        let response: Rellm_RefreshTokenResponse = try await rpc.call("Login", login, on: try endpoint(host), approving: true)
         return try adopt(response, host: host)
     }
 
@@ -103,7 +103,7 @@ actor AccountService {
         request.username = username
         request.password = password
         if let deviceName { request.deviceName = deviceName }
-        let response: Rellm_RefreshTokenResponse = try await rpc.call("CreateAccount", request, on: try endpoint(host))
+        let response: Rellm_RefreshTokenResponse = try await rpc.call("CreateAccount", request, on: try endpoint(host), approving: true)
         return try adopt(response, host: host)
     }
 
@@ -215,7 +215,11 @@ actor AccountService {
 
     func addServer(_ host: String) {
         guard let endpoint = ServerEndpoint(host) else { return }
-        update { if !$0.extraServers.contains(endpoint.host) { $0.extraServers.append(endpoint.host) } }
+        update {
+            if !$0.extraServers.contains(endpoint.host) { $0.extraServers.append(endpoint.host) }
+            // The reader adding it themself is approval, even for a server a recommendation had added before.
+            $0.autoAddedServers.removeAll { $0 == endpoint.host }
+        }
     }
 
     private func endpoint(_ host: String) throws -> ServerEndpoint {
