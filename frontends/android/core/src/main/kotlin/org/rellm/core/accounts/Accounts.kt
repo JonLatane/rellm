@@ -177,9 +177,12 @@ data class AccountBook(
         }
         for (entry in defaults.mastodon) {
             if (!entry.added || !take("mastodon:${entry.host}")) continue
-            // An instance the reader is already signed in to needs no separate entry.
+            // An instance the reader is already signed in to needs no separate entry; one they already browse keeps its state.
             if (entry.host !in book.browsedMastodon && book.mastodon.none { it.instanceHost == entry.host }) {
                 book = book.copy(browsedMastodon = book.browsedMastodon + entry.host)
+                // As the web app does (`enabled = pinned_by_default`): a `configured` instance that isn't `pinned` is added but starts switched
+                // off, for the reader to opt into.
+                if (!entry.pinned) book = book.withPaused(true, FeedSource(SourceKind.MASTODON, entry.host))
             }
         }
         // One Bluesky source shows at a time: the first pinned AppView, else the first configured one.

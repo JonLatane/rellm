@@ -16,6 +16,8 @@ import kotlinx.serialization.json.Json
 import org.rellm.core.RellmRpc
 import org.rellm.core.RpcException
 import org.rellm.core.ServerEndpoint
+import org.rellm.core.feed.FeedSource
+import org.rellm.core.feed.SourceKind
 import org.rellm.core.federation.BlueskyApi
 import org.rellm.core.federation.BlueskyException
 import org.rellm.core.federation.MastodonAdapter
@@ -133,7 +135,10 @@ class AccountService(
             if (existing != null) {
                 account = account.copy(enabled = existing.enabled)
                 book.copy(rellm = book.rellm.map { if (it.id == account.id) account else it })
-            } else book.copy(rellm = book.rellm + account)
+            } else {
+                // A new account is on, so its server is: one a recommendation added switched off would otherwise read nothing.
+                book.copy(rellm = book.rellm + account).withPaused(false, FeedSource(SourceKind.RELLM, account.host))
+            }
         }
         return account
     }
@@ -289,7 +294,10 @@ class AccountService(
             if (existing != null) {
                 account = account.copy(enabled = existing.enabled)
                 book.copy(mastodon = book.mastodon.map { if (it.id == account.id) account else it })
-            } else book.copy(mastodon = book.mastodon + account)
+            } else {
+                // A new account is on, so its instance is: one a recommendation added switched off would otherwise read nothing.
+                book.copy(mastodon = book.mastodon + account).withPaused(false, FeedSource(SourceKind.MASTODON, account.instanceHost))
+            }
         }
         return account
     }
