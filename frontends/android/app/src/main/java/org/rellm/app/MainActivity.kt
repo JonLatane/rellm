@@ -56,6 +56,18 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Before Android 12 the system doesn't enter Picture in Picture on its own when the app is left: do it for a playing video. */
+    /** Ctrl+1...Ctrl+9 open the first nine tabs and Ctrl+Shift+S shows or hides the sidebar (the iOS app's Cmd+1...9 and Ctrl+Cmd+S), with a keyboard attached. */
+    override fun onKeyShortcut(keyCode: Int, event: android.view.KeyEvent): Boolean {
+        if (!event.isCtrlPressed) return super.onKeyShortcut(keyCode, event)
+        when {
+            keyCode in android.view.KeyEvent.KEYCODE_1..android.view.KeyEvent.KEYCODE_9 && !event.isShiftPressed ->
+                model.shortcuts.tryEmit(keyCode - android.view.KeyEvent.KEYCODE_1)
+            keyCode == android.view.KeyEvent.KEYCODE_S && event.isShiftPressed -> model.shortcuts.tryEmit(org.rellm.app.SHORTCUT_SIDEBAR)
+            else -> return super.onKeyShortcut(keyCode, event)
+        }
+        return true
+    }
+
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) model.video.enterSystemPip(this)

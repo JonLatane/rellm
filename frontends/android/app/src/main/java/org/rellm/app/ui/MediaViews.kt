@@ -310,8 +310,9 @@ fun GifvPlayer(item: RellmMedia, modifier: Modifier = Modifier, aspect: Float = 
             addListener(object : Player.Listener {
                 override fun onPlaybackStateChanged(state: Int) {
                     if (state == Player.STATE_READY) {
-                        // (Zero would make the loop restart continuously, and a remote server chooses the length: a GIF frame is never shorter than 0.01 s.)
-                        if (duration in 1 until MIN_GIF_MS) { failed = true } else playing = true
+                        // A finite length of at least 0.01 s (no GIF frame is shorter): zero or a few microseconds would make the loop restart
+                        // continuously, an unknown length (C.TIME_UNSET, a stream) never loops at all -- and a remote server chooses it.
+                        if (duration == androidx.media3.common.C.TIME_UNSET || duration < MIN_GIF_MS) { failed = true } else playing = true
                     }
                 }
                 override fun onPlayerError(error: androidx.media3.common.PlaybackException) { failed = true }

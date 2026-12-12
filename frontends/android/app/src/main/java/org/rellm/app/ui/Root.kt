@@ -37,6 +37,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.automirrored.filled.MenuOpen
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
@@ -173,7 +177,19 @@ fun Shell(model: AppModel, branding: ServerBranding) {
     val nav = androidx.compose.runtime.saveable.rememberSaveable(saver = androidx.compose.runtime.saveable.Saver<Nav, Int>(save = { it.selectedTab }, restore = { saved -> Nav { tabs.size }.also { it.selectedTab = saved } })) { Nav { tabs.size } }
         .also { it.mainHost = model.endpoint.host }
     val context = LocalContext.current
-    val wide = LocalConfiguration.current.screenWidthDp >= 720
+    // A wide window (a tablet, a phone on its side, a desktop window) gets a sidebar in place of the bottom bar -- from 700 dp, the iOS app's width.
+    val wide = LocalConfiguration.current.screenWidthDp >= 700
+    val railShown = wide && model.prefs.sidebarExpanded
+    val currentWide by androidx.compose.runtime.rememberUpdatedState(wide)
+    val tabCount by androidx.compose.runtime.rememberUpdatedState(tabs.size)
+    LaunchedEffect(model) {
+        model.shortcuts.collect { key ->
+            when {
+                key == org.rellm.app.SHORTCUT_SIDEBAR -> if (currentWide) model.prefs.chooseSidebarExpanded(!model.prefs.sidebarExpanded)
+                key in 0 until tabCount -> nav.select(key)
+            }
+        }
+    }
     if (nav.selectedTab >= tabs.size) nav.selectedTab = 0
 
     // External links open in a Custom Tab; the app's own addresses never get here (Nav.openLink handles them).
@@ -203,11 +219,14 @@ fun Shell(model: AppModel, branding: ServerBranding) {
         Scaffold(
             containerColor = theme.background,
             contentWindowInsets = WindowInsets(0),
-            topBar = { AppTopBar(model, branding, tabs) },
+            topBar = { AppTopBar(model, branding, tabs, wide = wide, railShown = railShown) },
             bottomBar = { Column { AudioMiniPlayer(); if (!wide) AppBottomBar(branding, tabs, model) } },
         ) { padding ->
             Row(Modifier.fillMaxSize().padding(padding)) {
-                if (wide) AppRail(branding, tabs, model)
+                androidx.compose.animation.AnimatedVisibility(
+                    railShown, enter = androidx.compose.animation.expandHorizontally() + androidx.compose.animation.fadeIn(),
+                    exit = androidx.compose.animation.shrinkHorizontally() + androidx.compose.animation.fadeOut(),
+                ) { AppRail(branding, tabs, model) }
                 Box(Modifier.weight(1f).fillMaxSize()) {
                     Content(tabs, Modifier.tabSwipe(tabs.size))
                     // A video whose post has scrolled away carries on in a small window over the page.
@@ -292,7 +311,7 @@ private fun Modifier.tabSwipe(count: Int): Modifier {
 }
 
 @Composable
-private fun AppTopBar(model: AppModel, branding: ServerBranding, tabs: List<AppTab>) {
+private fun AppTopBar(model: AppModel, branding: ServerBranding, tabs: List<AppTab>, wide: Boolean = false, railShown: Boolean = false) {
     val theme = LocalAppTheme.current
     val nav = LocalNav.current
     val badges by model.badges.collectAsState()
@@ -316,12 +335,19 @@ private fun AppTopBar(model: AppModel, branding: ServerBranding, tabs: List<AppT
         colors = TopAppBarDefaults.topAppBarColors(containerColor = barColor, titleContentColor = theme.onPrimary, actionIconContentColor = theme.onPrimary, navigationIconContentColor = theme.onPrimary),
         title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium) },
         navigationIcon = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+            // With the sidebar folded away, its button comes back here (as on iOS).
+            if (wide && !railShown) IconButton(onClick = { model.prefs.chooseSidebarExpanded(true) }) { Icon(Icons.AutoMirrored.Filled.MenuOpen, "Show sidebar") }
             if (route != null) {
                 IconButton(onClick = { nav.pop() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+            } else if (tab != null && tab.id != "home") {
+                // A tab's first page wears the tab's own icon (the server's emoji or image, else the page's symbol); Home wears the server's logo.
+                Box(Modifier.padding(start = 14.dp, end = 4.dp).size(30.dp), contentAlignment = Alignment.Center) { TabIcon(tab, model) }
             } else if (logo != null) {
                 AsyncImage(logo, null, Modifier.padding(start = 14.dp, end = 4.dp).size(30.dp).clip(RoundedCornerShape(7.dp)))
             } else {
                 Image(painterResource(R.drawable.brand_logo), null, Modifier.padding(start = 14.dp, end = 4.dp).size(30.dp).clip(RoundedCornerShape(7.dp)))
+            }
             }
         },
         actions = {
@@ -329,10 +355,13 @@ private fun AppTopBar(model: AppModel, branding: ServerBranding, tabs: List<AppT
             CountedIcon(Icons.Filled.Email, "Messages", badges.messages, badges.tags, { nav.open(Panel.MESSAGES) }, bottomStart = badges.notes, topStart = badges.adminNotes, busy = book.rellm.any { it.enabled && !it.needsPassword } && !inboxLoaded)
             CountedIcon(Icons.Filled.Star, "Starred", badges.starsHere, badges.starsServer, { nav.open(Panel.STARRED) }, bottomEndMore = badges.starsServerMore, bottomEndBusy = badges.starsLoading && badges.starsServer == 0)
             IconButton(onClick = { nav.open(Panel.CREATE) }) { Icon(Icons.Filled.Add, "Create") }
-            if (signedIn) {
-                IconButton(onClick = { nav.open(Panel.ACCOUNTS) }) { AccountsMenuIcon(book, model) }
-            } else {
-                TextButton(onClick = { nav.open(Panel.ACCOUNTS) }) { Text("Login", color = theme.onPrimary) }
+            // With the sidebar open, Accounts lives at its foot instead.
+            if (!railShown) {
+                if (signedIn) {
+                    IconButton(onClick = { nav.open(Panel.ACCOUNTS) }) { AccountsMenuIcon(book, model) }
+                } else {
+                    TextButton(onClick = { nav.open(Panel.ACCOUNTS) }) { Text("Login", color = theme.onPrimary) }
+                }
             }
         },
     )
@@ -416,19 +445,33 @@ private fun AppBottomBar(branding: ServerBranding, tabs: List<AppTab>, model: Ap
 private fun AppRail(branding: ServerBranding, tabs: List<AppTab>, model: AppModel) {
     val theme = LocalAppTheme.current
     val nav = LocalNav.current
-    NavigationRail(containerColor = theme.nav, contentColor = theme.onNav) {
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
+    val book by model.accounts.bookFlow.collectAsState()
+    val signedIn = book.rellm.any { it.enabled && !it.needsPassword } || book.enabledMastodon.isNotEmpty() || book.enabledBluesky.isNotEmpty()
+    val itemColors = NavigationRailItemDefaults.colors(
+        selectedIconColor = theme.onNav, selectedTextColor = theme.onNav, unselectedIconColor = theme.onNav.copy(alpha = 0.65f), unselectedTextColor = theme.onNav.copy(alpha = 0.65f),
+        indicatorColor = theme.onNav.copy(alpha = 0.16f),
+    )
+    // The iOS sidebar's counterpart: a button at the top folds it away, the tabs scroll when there are more than fit, and Accounts sits at its foot.
+    NavigationRail(
+        containerColor = theme.nav, contentColor = theme.onNav,
+        header = { IconButton(onClick = { model.prefs.chooseSidebarExpanded(false) }) { Icon(Icons.AutoMirrored.Filled.MenuOpen, "Hide sidebar", Modifier.graphicsLayer { scaleX = -1f }) } },
+    ) {
+        Column(Modifier.weight(1f).verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             tabs.forEachIndexed { index, tab ->
                 NavigationRailItem(
                     selected = nav.selectedTab == index, onClick = { nav.select(index) },
                     icon = { TabIcon(tab, model) }, label = { Text(tab.title, maxLines = 1, fontSize = 11.sp) },
-                    colors = NavigationRailItemDefaults.colors(
-                        selectedIconColor = theme.onNav, selectedTextColor = theme.onNav, unselectedIconColor = theme.onNav.copy(alpha = 0.65f), unselectedTextColor = theme.onNav.copy(alpha = 0.65f),
-                        indicatorColor = theme.onNav.copy(alpha = 0.16f),
-                    ),
+                    colors = itemColors,
                 )
             }
         }
+        HorizontalDivider(Modifier.width(56.dp).padding(vertical = 4.dp), color = theme.onNav.copy(alpha = 0.2f))
+        NavigationRailItem(
+            selected = nav.panel == Panel.ACCOUNTS, onClick = { nav.open(Panel.ACCOUNTS) },
+            icon = { if (signedIn) AccountsMenuIcon(book, model) else Icon(Icons.Filled.AccountCircle, null) },
+            label = { Text(if (signedIn) "Accounts" else "Login", maxLines = 1, fontSize = 11.sp) },
+            colors = itemColors, modifier = Modifier.padding(bottom = 8.dp),
+        )
     }
 }
 

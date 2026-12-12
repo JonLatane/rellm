@@ -30,6 +30,12 @@ class Prefs(context: Context) {
     var homePinnedCollapsed by mutableStateOf(prefs.getBoolean("homePinnedCollapsed", false))
         private set
 
+    /** Whether the wide layout's sidebar is open (it can be folded away completely; the choice is remembered, as on iOS). */
+    var sidebarExpanded by mutableStateOf(prefs.getBoolean("sidebarExpanded", true))
+        private set
+
+    fun chooseSidebarExpanded(value: Boolean) { sidebarExpanded = value; prefs.edit().putBoolean("sidebarExpanded", value).apply() }
+
     fun chooseHomePinnedCollapsed(value: Boolean) { homePinnedCollapsed = value; prefs.edit().putBoolean("homePinnedCollapsed", value).apply() }
 
     fun choosePrefersCalendar(value: Boolean) { prefersCalendar = value; prefs.edit().putBoolean("prefersCalendar", value).apply() }

@@ -294,6 +294,9 @@ class AppModel(context: Context) {
     fun consumeMastodonCallback() { _mastodonCallback.value = null }
 
     /** A link to this server's post or event that the system handed to the app (read once by the shell). */
+    /** A keyboard shortcut (Ctrl+1...Ctrl+9: a tab, by position; [SHORTCUT_SIDEBAR]: show or hide the wide layout's sidebar). */
+    val shortcuts = kotlinx.coroutines.flow.MutableSharedFlow<Int>(extraBufferCapacity = 4)
+
     private val _incomingLink = MutableStateFlow<String?>(null)
     val incomingLink: StateFlow<String?> = _incomingLink.asStateFlow()
     fun openIncomingLink(url: String) { _incomingLink.value = url }
@@ -335,3 +338,6 @@ class AppModel(context: Context) {
         private const val STALE_MS = 15 * 60 * 1000L
     }
 }
+
+/** [AppModel.shortcuts]: Ctrl+Shift+S, show or hide the sidebar. */
+const val SHORTCUT_SIDEBAR = -1
