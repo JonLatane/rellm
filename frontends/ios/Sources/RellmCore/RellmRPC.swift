@@ -47,6 +47,41 @@ final class RellmRPC: Sendable {
     ) async throws -> Response {
         let payload: [UInt8] = try request.serializedBytes()
         let body = GrpcWeb.requestBody(message: payload)
+        let route = try await route(to: endpoint, approving: approving)
+        let candidates = route.candidates
+
+        var lastError: Error = RellmClientError.emptyResponse
+        for (index, authority) in candidates.enumerated() {
+            let isLast = index == candidates.count - 1
+            do {
+                let response: Response = try await send(
+                    method, body: body, authority: authority, accessToken: accessToken,
+                    timeout: isLast ? timeout : min(timeout, RellmServerClient.probeTimeout))
+                await route.learned(authority, locator)
+                return response
+            } catch let error as RPCError {
+                // The server *is* a gRPC server and said no: another port won't change its answer.
+                await route.learned(authority, locator)
+                throw error
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError
+    }
+
+    /// Where calls to a server go: the backend's addresses to try, in order, and how to remember the one that answered.
+    private struct Route {
+        var candidates: [String]
+        var cacheKey: String
+        var generation: Int?
+
+        func learned(_ authority: String, _ locator: AuthorityCache) async {
+            if let generation { await locator.remember(authority: authority, for: cacheKey, generation: generation) }
+        }
+    }
+
+    private func route(to endpoint: ServerEndpoint, approving: Bool) async throws -> Route {
         // `approving`: the reader themself is signing in to (or creating an account on) this server, which approves it for this
         // call -- before there is an account to approve it. That call uses and teaches the caches nothing.
         let trust = approving ? self.trust.including(endpoint.host) : self.trust
@@ -68,20 +103,43 @@ final class RellmRPC: Sendable {
         let cacheKey = "\(endpoint.host)|\(backend)"
         let known = generation == nil ? nil : await locator.authority(for: cacheKey, generation: generation!)
         let candidates = known.flatMap { allowed.contains($0) ? [$0] : nil } ?? allowed
+        return Route(candidates: candidates, cacheKey: cacheKey, generation: generation)
+    }
 
+    /// A server-streaming call (`StreamInbox`): the stream of its messages, which ends when the server ends it -- throwing the
+    /// `RPCError` its trailers carry, if any -- or when the body goes quiet for `idleTimeout`. Opening it probes the backend's
+    /// ports as a unary call does; a refusal before any message (trailers-only) is thrown here.
+    func serverStream<Request: SwiftProtobuf.Message, Response: SwiftProtobuf.Message>(
+        _ method: String, _ request: Request, on endpoint: ServerEndpoint, accessToken: String? = nil, idleTimeout: TimeInterval = 75
+    ) async throws -> AsyncThrowingStream<Response, Error> {
+        let payload: [UInt8] = try request.serializedBytes()
+        let body = GrpcWeb.requestBody(message: payload)
+        var route = try await route(to: endpoint, approving: false)
+        if route.candidates.count > 1 {
+            // The port isn't known yet. A stream's timeout is how long it may stay quiet, so it can't probe with a short one:
+            // a small unary call finds the port first, and the stream goes straight there.
+            // (A refusal still teaches the port: it came from the gRPC server.)
+            do { let _: Rellm_GetServiceVersionResponse = try await call("GetServiceVersion", Google_Protobuf_Empty(), on: endpoint) } catch is RPCError {}
+            route = try await self.route(to: endpoint, approving: false)
+        }
         var lastError: Error = RellmClientError.emptyResponse
-        for (index, authority) in candidates.enumerated() {
-            let isLast = index == candidates.count - 1
+        for authority in route.candidates {
+            guard let url = URL(string: "https://\(authority)/rellm.Rellm/\(method)") else { continue }
+            var http = URLRequest(url: url, timeoutInterval: idleTimeout)
+            Self.prepare(&http, body: body, accessToken: accessToken)
             do {
-                let response: Response = try await send(
-                    method, body: body, authority: authority, accessToken: accessToken,
-                    timeout: isLast ? timeout : min(timeout, RellmServerClient.probeTimeout))
-                if let generation { await locator.remember(authority: authority, for: cacheKey, generation: generation) }
-                return response
+                let (response, chunks) = try await transport.stream(http)
+                guard response.statusCode == 200 else { throw RellmClientError.httpStatus(response.statusCode) }
+                await route.learned(authority, locator)
+                if let status = response.value(forHTTPHeaderField: "grpc-status").flatMap({ Int($0) }), status != 0 {
+                    throw RPCError(code: status, message: response.value(forHTTPHeaderField: "grpc-message"))
+                }
+                return Self.messages(of: chunks, as: Response.self)
             } catch let error as RPCError {
-                // The server *is* a gRPC server and said no: another port won't change its answer.
-                if let generation { await locator.remember(authority: authority, for: cacheKey, generation: generation) }
                 throw error
+            } catch RellmClientError.httpStatus(let status) where [404, 405, 501].contains(status) {
+                // The server answered, but has no such method: another port won't have it either.
+                throw RellmClientError.httpStatus(status)
             } catch {
                 lastError = error
             }
@@ -89,17 +147,53 @@ final class RellmRPC: Sendable {
         throw lastError
     }
 
-    private func send<Response: SwiftProtobuf.Message>(
-        _ method: String, body: Data, authority: String, accessToken: String?, timeout: TimeInterval
-    ) async throws -> Response {
-        guard let url = URL(string: "https://\(authority)/rellm.Rellm/\(method)") else { throw RellmClientError.emptyResponse }
-        var request = URLRequest(url: url, timeoutInterval: timeout)
+    /// The decoded messages of a streamed body, ending with its trailers' status (an error unless it is 0).
+    private static func messages<Response: SwiftProtobuf.Message>(
+        of chunks: AsyncThrowingStream<[UInt8], Error>, as _: Response.Type
+    ) -> AsyncThrowingStream<Response, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                var reader = GrpcWeb.FrameReader()
+                do {
+                    for try await chunk in chunks {
+                        for frame in try reader.feed(chunk) {
+                            switch frame {
+                            case .message(let bytes):
+                                continuation.yield(try Response(serializedBytes: bytes))
+                            case .trailers(let trailers):
+                                if let status = trailers["grpc-status"].flatMap({ Int($0) }), status != 0 {
+                                    throw RPCError(code: status, message: trailers["grpc-message"])
+                                }
+                                continuation.finish()
+                                return
+                            }
+                        }
+                    }
+                    // Ended with no trailers: the connection closed under it.
+                    continuation.finish(throwing: RellmClientError.emptyResponse)
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    private static func prepare(_ request: inout URLRequest, body: Data, accessToken: String?) {
         request.httpMethod = "POST"
         request.setValue(GrpcWeb.contentType, forHTTPHeaderField: "Content-Type")
         request.setValue(GrpcWeb.contentType, forHTTPHeaderField: "Accept")
         request.setValue("1", forHTTPHeaderField: "X-Grpc-Web")
         if let accessToken, !accessToken.isEmpty { request.setValue(accessToken, forHTTPHeaderField: "Authorization") }
         request.httpBody = body
+    }
+
+    private func send<Response: SwiftProtobuf.Message>(
+        _ method: String, body: Data, authority: String, accessToken: String?, timeout: TimeInterval
+    ) async throws -> Response {
+        guard let url = URL(string: "https://\(authority)/rellm.Rellm/\(method)") else { throw RellmClientError.emptyResponse }
+        var request = URLRequest(url: url, timeoutInterval: timeout)
+        Self.prepare(&request, body: body, accessToken: accessToken)
 
         let (data, response) = try await transport.send(request)
         guard response.statusCode == 200 else { throw RellmClientError.httpStatus(response.statusCode) }

@@ -97,6 +97,7 @@ final class NativeSession: ObservableObject {
         storageProblem = await accounts.storageProblem
         isLoaded = true
         inbox.startPolling()
+        inbox.syncStreams()
         // Transactions that finished while the app was closed (or outside a purchase) are handed to their servers.
         purchases.start()
         // What the server recommended before the accounts finished loading is taken up now.
@@ -258,6 +259,8 @@ final class NativeSession: ObservableObject {
         if latest != book { withAnimation(Motion.smooth) { book = latest } }
         let problem = await accounts.storageProblem
         if problem != storageProblem { storageProblem = problem }
+        // An account signed in, out, switched on or off opens or closes its inbox stream.
+        inbox.syncStreams()
         // Signing in/out or disabling an account changes whose private media can be shown.
         if accountsChanged {
             mediaEpoch += 1

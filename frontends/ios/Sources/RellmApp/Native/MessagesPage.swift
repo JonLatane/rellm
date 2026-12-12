@@ -1,17 +1,37 @@
 import Combine
 import SwiftUI
 
-/// The reader's messages and tag approvals, for every account they have signed in. Asked for again every half minute
-/// while the app is in use, when the page opens, and after anything the reader does here. (The web app holds a stream
-/// open instead; the same `GetInbox` snapshot is what the stream starts with.)
+/// The reader's messages and tag approvals, for every account they have signed in -- kept live by one `StreamInbox` stream per
+/// account, as the web app's `Shared.InboxStreams` does (`InboxStream.swift`: a snapshot, then an event per change, resumed from
+/// the last cursor after a reconnect). An account whose stream isn't delivering -- still connecting, between reconnects, or on a
+/// server too old to have `StreamInbox` -- is read with `GetInbox` instead: every half minute while the app is in use, when the
+/// page opens, and after anything the reader does here.
 @MainActor
 final class InboxModel: ObservableObject {
     @Published private(set) var snapshots: [String: InboxSnapshot] = [:]
     @Published private(set) var failed: Set<String> = []
     @Published private(set) var loading = false
     @Published private(set) var hasLoaded = false
-    /// The app is in front of the reader: only then is the inbox asked for on a timer.
-    var isActive = true
+    /// The app is in front of the reader: only then is the inbox asked for on a timer, and the streams are closed a minute after it
+    /// stops being (a glance at the app switcher costs no reconnect).
+    var isActive = true {
+        didSet {
+            guard isActive != oldValue else { return }
+            pauseTask?.cancel()
+            pauseTask = nil
+            if isActive {
+                syncStreams()
+            } else {
+                pauseTask = Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(60))
+                    guard !Task.isCancelled, let self else { return }
+                    self.pauseTask = nil
+                    self.syncStreams()
+                }
+            }
+        }
+    }
+    private var pauseTask: Task<Void, Never>?
     private weak var session: NativeSession?
     private var poller: Task<Void, Never>?
     private static let interval: Duration = .seconds(30)
@@ -78,6 +98,168 @@ final class InboxModel: ObservableObject {
 
     func attach(_ session: NativeSession) { self.session = session }
 
+    // MARK: Live streams
+
+    private struct LiveStream {
+        let task: Task<Void, Never>
+        let host: String
+        let generation: Int
+    }
+    private var streams: [String: LiveStream] = [:]
+    /// Each account's inbox as its stream told it, and where to resume from -- kept while a stream is paused or reconnecting.
+    private var streamStates: [String: InboxState] = [:]
+    private var cursors: [String: Date] = [:]
+    /// Accounts whose current connection has delivered: their inbox comes from the stream, not from `refresh()`.
+    private(set) var live: Set<String> = []
+    /// Accounts on a server without `StreamInbox` (until they sign in again).
+    private var unsupported: Set<String> = []
+    private var streamGeneration = 0
+    private var publishing: Set<String> = []
+    private var publishSequence: [String: Int] = [:]
+    private var appliedSequence: [String: Int] = [:]
+
+    /// Opens a stream for each signed-in, enabled account (while the app is in use, or less than a minute after it stopped being),
+    /// and closes those of accounts that are gone. Called when the accounts change and when the app comes and goes.
+    func syncStreams() {
+        guard let session else { return }
+        let accounts = session.rellmAccounts
+        let paused = !isActive && pauseTask == nil
+        let wanted = paused ? [] : accounts
+        for (id, stream) in streams where !wanted.contains(where: { $0.id == id && $0.host == stream.host }) {
+            stream.task.cancel()
+            streams[id] = nil
+            live.remove(id)
+        }
+        for id in Set(streamStates.keys).union(cursors.keys).union(unsupported) where !accounts.contains(where: { $0.id == id }) {
+            streamStates[id] = nil
+            cursors[id] = nil
+            unsupported.remove(id)
+        }
+        for account in wanted where streams[account.id] == nil && !unsupported.contains(account.id) {
+            guard let endpoint = ServerEndpoint(account.host) else { continue }
+            streamGeneration += 1
+            let generation = streamGeneration
+            let connection = InboxStreamConnection(accounts: session.accounts, rpc: session.rpc, accountId: account.id, endpoint: endpoint)
+            let task = Task { [weak self] in await self?.runStream(connection, generation: generation) }
+            streams[account.id] = LiveStream(task: task, host: account.host, generation: generation)
+        }
+    }
+
+    private func isCurrent(_ accountId: String, _ generation: Int) -> Bool { streams[accountId]?.generation == generation }
+
+    /// One account's stream, reconnecting by the web app's rules (`InboxStreamPolicy`) until it is closed.
+    private func runStream(_ connection: InboxStreamConnection, generation: Int) async {
+        let accountId = connection.accountId
+        var failures = 0
+        while !Task.isCancelled, isCurrent(accountId, generation) {
+            let resume = streamStates[accountId] != nil ? cursors[accountId] : nil
+            let end = await connection.run(resumeFrom: resume) { [weak self] frame in
+                await self?.receive(frame, accountId: accountId, generation: generation)
+            }
+            guard !Task.isCancelled, isCurrent(accountId, generation) else { return }
+            live.remove(accountId)
+            failures = end.delivered ? 0 : failures + 1
+            switch InboxStreamPolicy.next(after: end, failures: failures) {
+            case .reconnect:
+                continue
+            case .wait(let seconds):
+                try? await Task.sleep(for: .seconds(seconds))
+            case .unsupported:
+                unsupported.insert(accountId)
+                streams[accountId] = nil
+                return
+            case .sessionEnded:
+                streams[accountId] = nil
+                await session?.reload()
+                return
+            }
+        }
+    }
+
+    private func receive(_ frame: Rellm_InboxFrame, accountId: String, generation: Int) {
+        guard isCurrent(accountId, generation) else { return }
+        if frame.hasCursor { cursors[accountId] = frame.cursor.date }
+        var changed = !live.contains(accountId)
+        live.insert(accountId)
+        if frame.hasSnapshot {
+            streamStates[accountId] = InboxState(frame.snapshot)
+            changed = true
+        }
+        if frame.hasEvent, var state = streamStates[accountId] {
+            state.apply(frame.event)
+            streamStates[accountId] = state
+            changed = true
+        }
+        if changed, streamStates[accountId] != nil { schedulePublish(accountId, generation: generation) }
+    }
+
+    /// Shows the stream's state, at most every 150 ms however fast its frames come (a resumed stream replays a burst of events,
+    /// and each showing re-reads every message's Markdown).
+    private func schedulePublish(_ accountId: String, generation: Int) {
+        guard publishing.insert(accountId).inserted else { return }
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(150))
+            await self?.publish(accountId, generation: generation)
+        }
+    }
+
+    private func publish(_ accountId: String, generation: Int) async {
+        publishing.remove(accountId)
+        guard isCurrent(accountId, generation), let state = streamStates[accountId], let session,
+              let account = session.rellmAccounts.first(where: { $0.id == accountId }),
+              let data = session.dataSource(host: account.host, account: accountId)
+        else { return }
+        publishSequence[accountId, default: 0] += 1
+        let sequence = publishSequence[accountId]!
+        let checkAdmin = state.inbox.fulfillmentSubscriptions.isEmpty && needsAdminCheck(accountId)
+        var snapshot = await data.snapshot(of: state.inbox, checkAdmin: checkAdmin)
+        // A slower showing of an older state never lands over a newer one, nor over a closed stream.
+        guard isCurrent(accountId, generation), sequence > appliedSequence[accountId, default: 0],
+              session.rellmAccounts.contains(where: { $0.id == accountId })
+        else { return }
+        appliedSequence[accountId] = sequence
+        if snapshot.isAdmin == nil {
+            snapshot.isAdmin = snapshots[accountId]?.isAdmin
+        } else if checkAdmin {
+            adminCheckedAt[accountId] = Date()
+        }
+        snapshots[accountId] = withRecentWrites(snapshot, accountId: accountId)
+        failed.remove(accountId)
+        hasLoaded = true
+    }
+
+    private func needsAdminCheck(_ accountId: String) -> Bool {
+        snapshots[accountId]?.isAdmin == nil || Date().timeIntervalSince(adminCheckedAt[accountId] ?? .distantPast) > Self.adminRecheck
+    }
+
+    // What the reader just did, laid over what a stream shows until the server's own event for it has had time to arrive: a frame
+    // already on its way when the reader read a message or resolved a tag would otherwise show the old state for a moment.
+    private var recentReads: [String: [String: (read: Bool, at: Date)]] = [:]
+    private var recentTagRemovals: [String: [String: Date]] = [:]
+    private static let recentWriteWindow: TimeInterval = 5
+
+    private func withRecentWrites(_ snapshot: InboxSnapshot, accountId: String) -> InboxSnapshot {
+        let cutoff = Date().addingTimeInterval(-Self.recentWriteWindow)
+        recentReads[accountId] = recentReads[accountId]?.filter { $0.value.at > cutoff }
+        recentTagRemovals[accountId] = recentTagRemovals[accountId]?.filter { $0.value > cutoff }
+        var snapshot = snapshot
+        if let reads = recentReads[accountId], !reads.isEmpty {
+            snapshot.threads = snapshot.threads.map { thread in
+                var thread = thread
+                thread.messages = thread.messages.map { message in
+                    var message = message
+                    if let write = reads[message.id] { message.read = write.read }
+                    return message
+                }
+                return thread
+            }
+        }
+        if let removed = recentTagRemovals[accountId], !removed.isEmpty {
+            snapshot.tags.removeAll { removed[$0.id] != nil }
+        }
+        return snapshot
+    }
+
     func startPolling() {
         poller?.cancel()
         poller = Task { [weak self] in
@@ -140,9 +322,11 @@ final class InboxModel: ObservableObject {
 
     func refresh() async {
         guard let session else { return }
-        let accounts = session.rellmAccounts
-        snapshots = snapshots.filter { id, _ in accounts.contains { $0.id == id } }
-        failed = failed.filter { id in accounts.contains { $0.id == id } }
+        let signedIn = session.rellmAccounts
+        snapshots = snapshots.filter { id, _ in signedIn.contains { $0.id == id } }
+        failed = failed.filter { id in signedIn.contains { $0.id == id } }
+        // An account whose stream is delivering is already up to date.
+        let accounts = signedIn.filter { !live.contains($0.id) }
         guard !accounts.isEmpty else {
             hasLoaded = true
             return
@@ -172,8 +356,9 @@ final class InboxModel: ObservableObject {
                 }
             }
             for await (id, snapshot) in group {
-                // An account removed while this was in flight stays removed.
-                guard session.rellmAccounts.contains(where: { $0.id == id }) else { continue }
+                // An account removed while this was in flight stays removed, and one whose stream began delivering meanwhile
+                // keeps what the stream says.
+                guard session.rellmAccounts.contains(where: { $0.id == id }), !live.contains(id) else { continue }
                 guard mine == generation, localChanges[id, default: 0] == changesAtStart[id, default: 0] else { continue }
                 if var snapshot {
                     if snapshot.isAdmin == nil {
@@ -193,6 +378,8 @@ final class InboxModel: ObservableObject {
     /// Shows messages as read (or unread) at once; the server is told by the caller.
     func mark(_ ids: Set<String>, unread: Bool, accountId: String, source: ObjectIdentifier? = nil) {
         recordWrite(ids, read: !unread, accountId: accountId)
+        let now = Date()
+        for id in ids { recentReads[accountId, default: [:]][id] = (!unread, now) }
         readChanges.send(ReadChange(ids: ids, unread: unread, accountId: accountId, source: source))
         guard var snapshot = snapshots[accountId] else { return }
         localChanges[accountId, default: 0] += 1
@@ -209,6 +396,7 @@ final class InboxModel: ObservableObject {
     }
 
     func removeTag(_ tag: TagItem, accountId: String) {
+        recentTagRemovals[accountId, default: [:]][tag.id] = Date()
         guard var snapshot = snapshots[accountId] else { return }
         localChanges[accountId, default: 0] += 1
         snapshot.tags.removeAll { $0.id == tag.id }

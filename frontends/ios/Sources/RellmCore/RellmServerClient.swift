@@ -6,6 +6,20 @@ import FoundationNetworking
 /// The one thing the client needs from the network, so tests can stand in for it.
 protocol HTTPTransport: Sendable {
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse)
+    /// A response whose body arrives over time (a gRPC server stream): the status and headers as soon as they come, then the
+    /// body in pieces. The request's `timeoutInterval` is how long the body may go quiet before the stream fails.
+    func stream(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<[UInt8], Error>)
+}
+
+extension HTTPTransport {
+    /// For transports that can't stream (test fakes; Linux, whose `URLSession` has no `bytes(for:)`): the whole body, once.
+    func stream(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<[UInt8], Error>) {
+        let (data, response) = try await send(request)
+        return (response, AsyncThrowingStream { continuation in
+            continuation.yield([UInt8](data))
+            continuation.finish()
+        })
+    }
 }
 
 struct URLSessionTransport: HTTPTransport {
@@ -20,6 +34,47 @@ struct URLSessionTransport: HTTPTransport {
         guard let http = response as? HTTPURLResponse else { throw RellmClientError.notHTTP }
         return (data, http)
     }
+
+    #if !canImport(FoundationNetworking)
+        /// The body handed on a gRPC-Web frame at a time (a frame is only useful whole, and each is passed on the moment its last
+        /// byte arrives, so a stream's events aren't held back waiting for more bytes). Cancelling the consumer cancels the request.
+        func stream(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<[UInt8], Error>) {
+            let (bytes, response) = try await session.bytes(for: request)
+            guard let http = response as? HTTPURLResponse else {
+                bytes.task.cancel()
+                throw RellmClientError.notHTTP
+            }
+            let stream = AsyncThrowingStream<[UInt8], Error> { continuation in
+                let reader = Task {
+                    var pending: [UInt8] = []
+                    var needed = 5
+                    do {
+                        for try await byte in bytes {
+                            pending.append(byte)
+                            guard pending.count == needed else { continue }
+                            if needed == 5 {
+                                let length = (Int(pending[1]) << 24) | (Int(pending[2]) << 16) | (Int(pending[3]) << 8) | Int(pending[4])
+                                needed = 5 + length
+                                if length > 0 { continue }
+                            }
+                            continuation.yield(pending)
+                            pending = []
+                            needed = 5
+                        }
+                        if !pending.isEmpty { continuation.yield(pending) }
+                        continuation.finish()
+                    } catch {
+                        continuation.finish(throwing: error)
+                    }
+                }
+                continuation.onTermination = { _ in
+                    reader.cancel()
+                    bytes.task.cancel()
+                }
+            }
+            return (http, stream)
+        }
+    #endif
 }
 
 enum RellmClientError: Error, Equatable {

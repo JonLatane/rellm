@@ -67,4 +67,46 @@ enum GrpcWeb {
         }
         return trailers
     }
+
+    /// One frame of a gRPC-Web response: a message, or the trailers that end it.
+    enum Frame: Equatable {
+        case message([UInt8])
+        case trailers([String: String])
+    }
+
+    /// Reads a response's frames as its bytes arrive (a server stream's do, over minutes): bytes in, the frames they complete out.
+    struct FrameReader {
+        private var buffer: [UInt8] = []
+        /// The largest frame accepted (a whole `Inbox` snapshot is well under this).
+        static let maxFrame = 16 * 1024 * 1024
+
+        init() {}
+
+        /// Whether bytes of an unfinished frame are held: a body that ends here was cut off.
+        var hasPartialFrame: Bool { !buffer.isEmpty }
+
+        mutating func feed<Bytes: Sequence>(_ bytes: Bytes) throws -> [Frame] where Bytes.Element == UInt8 {
+            buffer.append(contentsOf: bytes)
+            var frames: [Frame] = []
+            var position = 0
+            while buffer.count - position >= 5 {
+                let flag = buffer[position]
+                let length =
+                    (Int(buffer[position + 1]) << 24) | (Int(buffer[position + 2]) << 16)
+                    | (Int(buffer[position + 3]) << 8) | Int(buffer[position + 4])
+                guard length <= Self.maxFrame else { throw WireError.truncated }
+                guard buffer.count - position - 5 >= length else { break }
+                let payload = Array(buffer[(position + 5)..<(position + 5 + length)])
+                position += 5 + length
+                if flag & 0x80 != 0 {
+                    frames.append(.trailers(parseTrailers(payload)))
+                } else {
+                    guard flag & 0x01 == 0 else { throw WireError.compressedFrame }
+                    frames.append(.message(payload))
+                }
+            }
+            if position > 0 { buffer.removeFirst(position) }
+            return frames
+        }
+    }
 }

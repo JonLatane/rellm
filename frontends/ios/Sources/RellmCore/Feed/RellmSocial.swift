@@ -101,10 +101,15 @@ extension RellmAdapter {
 }
 
 extension RellmDataSource {
-    /// Messages and tag approvals in one read (the `GetInbox` snapshot). The web app keeps this live with a stream; the app
-    /// asks again when the page appears, on pull-to-refresh and while it is open.
+    /// Messages and tag approvals in one read (the `GetInbox` snapshot): what the app reads for an account whose `StreamInbox`
+    /// stream isn't delivering (connecting, reconnecting, or a server too old to have it).
     func inbox(checkAdmin: Bool = true) async throws -> InboxSnapshot {
         let response: Rellm_Inbox = try await call("GetInbox", Rellm_GetInboxRequest())
+        return await snapshot(of: response, checkAdmin: checkAdmin)
+    }
+
+    /// What the Messages page shows of an `Inbox` -- a `GetInbox` answer, or a stream's state (`InboxState`).
+    func snapshot(of response: Rellm_Inbox, checkAdmin: Bool) async -> InboxSnapshot {
         let adapter = await adapter()
         // Orders in the answer mean an admin asked; with none, the account's permissions say (an admin of a quiet server
         // still has a Fulfillment tab to open) -- looked up only when asked to, and nil when that fails, never "not an admin".
