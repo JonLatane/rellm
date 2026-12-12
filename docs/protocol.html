@@ -259,13 +259,22 @@ svg { z-index: 99; position: fixed; border: 0px; top: 0px; right: 0; }
             <p><a href="#rellm-PushSubscription">PushSubscription</a></p>
           </li>
           <li>
+            <p><a href="#rellm-RegisterApnsDeviceRequest">RegisterApnsDeviceRequest</a></p>
+          </li>
+          <li>
             <p><a href="#rellm-RegisterPushSubscriptionRequest">RegisterPushSubscriptionRequest</a></p>
           </li>
           <li>
             <p><a href="#rellm-SendMessageRequest">SendMessageRequest</a></p>
           </li>
           <li>
+            <p><a href="#rellm-UnregisterApnsDeviceRequest">UnregisterApnsDeviceRequest</a></p>
+          </li>
+          <li>
             <p><a href="#rellm-UnregisterPushSubscriptionRequest">UnregisterPushSubscriptionRequest</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-ApnsEnvironment">ApnsEnvironment</a></p>
           </li>
           <li>
             <p><a href="#rellm-MessageListingType">MessageListingType</a></p>
@@ -2304,6 +2313,18 @@ directory</a> is (<code>{name}</code> denotes a
           <td><a href="#rellm-GetPushSubscriptionStatusRequest">GetPushSubscriptionStatusRequest</a></td>
           <td><a href="#rellm-GetPushSubscriptionStatusResponse">GetPushSubscriptionStatusResponse</a></td>
           <td>Checks whether the calling user specifically (not just "some account on this browser") has a <a href="#rellm-PushSubscription"><code>PushSubscription</code></a> registered for <code>endpoint</code>. <em>Authenticated.</em> Exists because a browser only ever exposes its own subscription's <code>endpoint</code>/keys, never <em>who</em> on the server side is registered against it - multiple local accounts on the same server can share one browser subscription (see <a href="#grpc-api-RegisterPushSubscription"><code>RegisterPushSubscription</code></a>'s own doc comment), so knowing the endpoint alone isn't enough to know which of them are actually notified by it.</td>
+        </tr>
+        <tr>
+          <td>RegisterApnsDevice</td>
+          <td><a href="#rellm-RegisterApnsDeviceRequest">RegisterApnsDeviceRequest</a></td>
+          <td><a href="#google-protobuf-Empty">.google.protobuf.Empty</a></td>
+          <td>Registers (or re-registers) a device running the native Rellm app (an Apple Push Notification service device token), so new Messages and fulfillment notes push a notification to it as <a href="#grpc-api-RegisterPushSubscription"><code>RegisterPushSubscription</code></a>'s browsers do. <em>Authenticated.</em> The same token can be registered for several accounts (one per signed-in account on the device); re-registering updates it in place. Like Web Push registration this isn't an error when the server has no APNs credentials configured (<code>APNS_KEY_ID</code>, <code>APNS_TEAM_ID</code> and <code>APNS_PRIVATE_KEY</code> in its environment): nothing is sent until it has.</td>
+        </tr>
+        <tr>
+          <td>UnregisterApnsDevice</td>
+          <td><a href="#rellm-UnregisterApnsDeviceRequest">UnregisterApnsDeviceRequest</a></td>
+          <td><a href="#google-protobuf-Empty">.google.protobuf.Empty</a></td>
+          <td>Unregisters a device token for the calling user, e.g. on sign-out. <em>Authenticated.</em> Not an error if it isn't registered.</td>
         </tr>
         <tr>
           <td>CreateFollow</td>
@@ -5847,6 +5868,42 @@ directory</a> is (<code>{name}</code> denotes a
         </tr>
       </tbody>
     </table>
+    <p><a name="rellm-RegisterApnsDeviceRequest"></a></p>
+    <h3 id="registerapnsdevicerequest"><a class="anchor" aria-hidden="true" tabindex="-1" href="#registerapnsdevicerequest"><span class="octicon octicon-link"></span></a>RegisterApnsDeviceRequest</h3>
+    <p>
+      Registers (or re-registers) an iPhone, iPad or Mac running the native Rellm app to get push notifications for the current
+      user. See <a href="#grpc-api-RegisterApnsDevice"><code>RegisterApnsDevice</code></a>'s own RPC doc comment.
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Label</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>device_token</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>The device token iOS hands the app (<code>didRegisterForRemoteNotificationsWithDeviceToken</code>), as lowercase hex.</td>
+        </tr>
+        <tr>
+          <td>bundle_id</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>The app's bundle identifier (the push's <code>apns-topic</code>): one app per brand serves many servers, and each has its own.</td>
+        </tr>
+        <tr>
+          <td>environment</td>
+          <td><a href="#rellm-ApnsEnvironment">ApnsEnvironment</a></td>
+          <td></td>
+          <td></td>
+        </tr>
+      </tbody>
+    </table>
     <p><a name="rellm-RegisterPushSubscriptionRequest"></a></p>
     <h3 id="registerpushsubscriptionrequest"><a class="anchor" aria-hidden="true" tabindex="-1" href="#registerpushsubscriptionrequest"><span class="octicon octicon-link"></span></a>RegisterPushSubscriptionRequest</h3>
     <p>
@@ -5920,6 +5977,30 @@ directory</a> is (<code>{name}</code> denotes a
         </tr>
       </tbody>
     </table>
+    <p><a name="rellm-UnregisterApnsDeviceRequest"></a></p>
+    <h3 id="unregisterapnsdevicerequest"><a class="anchor" aria-hidden="true" tabindex="-1" href="#unregisterapnsdevicerequest"><span class="octicon octicon-link"></span></a>UnregisterApnsDeviceRequest</h3>
+    <p>
+      Unregisters a device token for the current user, e.g. on sign-out. See
+      <a href="#grpc-api-UnregisterApnsDevice"><code>UnregisterApnsDevice</code></a>'s own RPC doc comment.
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Label</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>device_token</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>The device token to unregister, as previously passed to <a href="#grpc-api-RegisterApnsDevice"><code>RegisterApnsDevice</code></a>.</td>
+        </tr>
+      </tbody>
+    </table>
     <p><a name="rellm-UnregisterPushSubscriptionRequest"></a></p>
     <h3 id="unregisterpushsubscriptionrequest"><a class="anchor" aria-hidden="true" tabindex="-1" href="#unregisterpushsubscriptionrequest"><span class="octicon octicon-link"></span></a>UnregisterPushSubscriptionRequest</h3>
     <p>
@@ -5942,6 +6023,33 @@ directory</a> is (<code>{name}</code> denotes a
           <td><a href="#string">string</a></td>
           <td></td>
           <td>The Web Push subscription endpoint URL to unregister, as previously passed to <a href="#grpc-api-RegisterPushSubscription"><code>RegisterPushSubscription</code></a>.</td>
+        </tr>
+      </tbody>
+    </table>
+    <p><a name="rellm-ApnsEnvironment"></a></p>
+    <h3 id="apnsenvironment"><a class="anchor" aria-hidden="true" tabindex="-1" href="#apnsenvironment"><span class="octicon octicon-link"></span></a>ApnsEnvironment</h3>
+    <p>
+      Which Apple Push Notification service a device token belongs to: a build signed for the App Store / TestFlight gets
+      production tokens, one run from Xcode gets sandbox tokens, and a token only works against the service that issued it.
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Number</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>APNS_PRODUCTION</td>
+          <td>0</td>
+          <td>Builds from TestFlight or the App Store (<code>aps-environment</code> = <code>production</code>).</td>
+        </tr>
+        <tr>
+          <td>APNS_SANDBOX</td>
+          <td>1</td>
+          <td>Builds run from Xcode (<code>aps-environment</code> = <code>development</code>).</td>
         </tr>
       </tbody>
     </table>
