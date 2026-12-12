@@ -367,6 +367,12 @@ class ProfileEditTests {
         val retyped = ContactFields(old).copy(value = "c@d.co")
         assertEquals("c@d.co", retyped.rebased(old, fresh).value)
         assertNotNull(retyped.rebased(old, fresh).change(fresh))
+        // Settings chosen for one address never move to another: if another device replaced the saved address meanwhile, all of it follows the server.
+        val replaced = fresh.copy(value = "e@f.co", visibility = VisibilityChoice.PRIVATE, consent = false)
+        assertEquals(ContactFields(replaced), edited.rebased(old, replaced))
+        // ...unless the reader typed an address of their own, which keeps the settings they chose with it.
+        val typed = edited.copy(value = "g@h.co")
+        assertEquals(typed, typed.rebased(old, replaced))
     }
 
     @Test

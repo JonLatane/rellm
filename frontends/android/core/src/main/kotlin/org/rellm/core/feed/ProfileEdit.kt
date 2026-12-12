@@ -24,14 +24,18 @@ data class ContactFields(
     constructor(detail: ContactDetail?) : this(detail?.value ?: "", detail?.visibility ?: VisibilityChoice.PRIVATE, detail?.useForSignIn ?: false, detail?.consent ?: false)
 
     /**
-     * These fields moved onto a fresh copy of the saved contact (after a verification, say): each one the reader hasn't touched since [old] follows
-     * [fresh], each they edited keeps their edit -- so another device's change isn't undone by a save, and an edit made meanwhile isn't lost.
+     * These fields moved onto a fresh copy of the saved contact (after a verification, say). A contact is one thing: the reader's visibility and
+     * consent were chosen for one address, so they never move to another. If the reader typed another address, all of this stays as it is; if
+     * the saved address changed under them (another device), all of it follows [fresh]; only when it is still the same address does each setting
+     * the reader hasn't touched follow [fresh] on its own (sign-in, say, which the verification may just have switched on).
      */
     fun rebased(old: ContactDetail?, fresh: ContactDetail?): ContactFields {
         val was = ContactFields(old)
         val now = ContactFields(fresh)
+        if (value != was.value) return this
+        if (was.value != now.value) return now
         return ContactFields(
-            value = if (value == was.value) now.value else value,
+            value = now.value,
             visibility = if (visibility == was.visibility) now.visibility else visibility,
             useForSignIn = if (useForSignIn == was.useForSignIn) now.useForSignIn else useForSignIn,
             consent = if (consent == was.consent) now.consent else consent,

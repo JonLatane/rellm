@@ -3,6 +3,8 @@ package org.rellm.app.ui
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -133,7 +135,10 @@ private fun HomeStrip(strip: EventsModel, search: androidx.compose.runtime.Mutab
             ExportButton(org.rellm.core.feed.FeedExportTarget.of(false, null, null, model.endpoint.host))
         }
         if (strip.loading) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
-        if (showsErrors) for (host in strip.failedHosts) ErrorLine(strip.failureLine(host), onRetry = strip::reload)
+        // However many servers fail, the lines take at most a little of the room (and scroll), so the post below keeps its space.
+        if (showsErrors && strip.failedHosts.isNotEmpty()) Column(Modifier.heightIn(max = 96.dp).verticalScroll(rememberScrollState())) {
+            for (host in strip.failedHosts) ErrorLine(strip.failureLine(host), onRetry = strip::reload)
+        }
         EventsBody(strip, Modifier.fillMaxWidth().height(if (strip.layout == EventLayout.CALENDAR) 360.dp else 230.dp))
     }
 }
