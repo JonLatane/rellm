@@ -182,6 +182,12 @@ final class DestinationPolicyTests: XCTestCase {
         XCTAssertEqual(movedBranding?.httpMethod, "POST")
         XCTAssertEqual(movedBranding?.httpBody, GrpcWeb.requestBody(message: []))
         XCTAssertNil(URLSessionTransport.crossAuthorityRedirect(branding, response(303, "https://new.example/x", from: brandingURL)), "a 303 would turn it into a GET: not the call")
+        // Not when an earlier hop already changed the call (a same-authority 303 made it a GET), nor for another RPC with an empty request.
+        let hop = URL(string: "https://old.example:27707/elsewhere")!
+        XCTAssertNil(URLSessionTransport.crossAuthorityRedirect(branding, response(307, "https://new.example/x", from: hop)))
+        var posts = branding
+        posts.url = URL(string: "https://old.example:27707/rellm.Rellm/GetPosts")!
+        XCTAssertNil(URLSessionTransport.crossAuthorityRedirect(posts, response(307, "https://new.example/x", from: posts.url!)))
         var notEmpty = branding
         notEmpty.httpBody = GrpcWeb.requestBody(message: [1, 2, 3])
         XCTAssertNil(URLSessionTransport.crossAuthorityRedirect(notEmpty, response(308, "https://new.example/x", from: brandingURL)))

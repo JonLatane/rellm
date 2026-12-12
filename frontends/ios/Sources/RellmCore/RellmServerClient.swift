@@ -89,7 +89,11 @@ extension URLSessionTransport {
     static func crossAuthorityRedirect(_ request: URLRequest, _ response: HTTPURLResponse) -> URLRequest? {
         let method = request.httpMethod?.uppercased() ?? "GET"
         let plainRead = (method == "GET" || method == "HEAD") && request.httpBody == nil
+        // Only that call, and only when this redirect came straight from the URL it was sent to: an earlier same-authority hop (a 303)
+        // may already have turned it into a GET without a body, which the original POST must not be put back over. Another RPC whose
+        // request is also an empty message (an unfiltered first page of posts) is not it.
         let emptyCall = method == "POST" && [307, 308].contains(response.statusCode) && request.httpBody == GrpcWeb.requestBody(message: [])
+            && request.url?.path == "/rellm.Rellm/GetServerConfiguration" && response.url == request.url
         guard [301, 302, 303, 307, 308].contains(response.statusCode), plainRead || emptyCall,
             request.value(forHTTPHeaderField: "Authorization") == nil, request.httpBodyStream == nil,
             let from = response.url ?? request.url, let fromScheme = from.scheme?.lowercased(),
