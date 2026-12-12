@@ -46,6 +46,30 @@ final class FeedPagerTests: XCTestCase {
         XCTAssertTrue(pager.isFinished)
     }
 
+    /// One server page that merges a profile with the profiles it links: the account that has run out of posts (or reached far
+    /// back) must not let the others' next page land above posts already shown.
+    func testAMergedPageIsOnlySafeDownToTheNewestUnfinishedAccount() {
+        var pager = FeedPager(sources: [rellmA])
+        // "busy" has 900 and 800 and more to come; "quiet" is read to the end, all the way back to 100.
+        pager.land(
+            rellmA, posts: [post("b9", rellmA, at: 900, by: "busy"), post("q8", rellmA, at: 850, by: "quiet"), post("b8", rellmA, at: 800, by: "busy"), post("q1", rellmA, at: 100, by: "quiet")],
+            next: "m:1,-", unfinishedAuthors: ["busy"])
+        XCTAssertEqual(pager.safe().map(\.sourceId), ["b9", "q8", "b8"], "the quiet account's 100 waits: busy still owes posts older than 800")
+        XCTAssertEqual(pager.sorted().count, 4)
+        // busy's next page lands inside the gap, and what was shown stays where it was.
+        pager.land(
+            rellmA, posts: [post("b9", rellmA, at: 900, by: "busy"), post("q8", rellmA, at: 850, by: "quiet"), post("b8", rellmA, at: 800, by: "busy"), post("q1", rellmA, at: 100, by: "quiet"), post("b7", rellmA, at: 700, by: "busy"), post("b2", rellmA, at: 200, by: "busy")],
+            next: nil)
+        XCTAssertEqual(pager.safe().map(\.sourceId), ["b9", "q8", "b8", "b7", "b2", "q1"])
+    }
+
+    func testAnUnfinishedAccountWithNothingLoadedHoldsTheMergedPageBack() {
+        var pager = FeedPager(sources: [rellmA])
+        pager.land(rellmA, posts: [post("q8", rellmA, at: 850, by: "quiet")], next: "m:-,0", unfinishedAuthors: ["busy"])
+        XCTAssertEqual(pager.safe().map(\.sourceId), [], "an account that hasn't been heard from could owe anything")
+        XCTAssertEqual(pager.sourceToLoadNext(), rellmA)
+    }
+
     /// A Rellm server whose branding isn't known yet is *held*: loaded, but out of the merge, so a held source whose first page is
     /// newer than everything else neither blanks the other sources nor gets paged until it is let go.
     func testAHeldSourceNeitherBlanksTheOthersNorIsPaged() {

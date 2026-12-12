@@ -348,9 +348,10 @@ final class NativeSession: ObservableObject {
     }
 
     /// Like `dataSource(host:)` for a host that came from someone else's data: nil unless it is a server address, never the main
-    /// server in its place.
+    /// server in its place, and nil for a private or local address the reader hasn't configured themselves
+    /// (`DestinationPolicy`), so a profile can't make the app call a service on the reader's network.
     func strictDataSource(host: String) -> RellmDataSource? {
-        guard let endpoint = ServerEndpoint(host) else { return nil }
+        guard let endpoint = ServerEndpoint(host), DestinationPolicy.allows(endpoint.host, configured: rellmServers) else { return nil }
         return RellmDataSource(endpoint: endpoint, rpc: rpc, accounts: accounts)
     }
 

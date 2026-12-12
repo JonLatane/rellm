@@ -16,6 +16,11 @@ struct SourceFeed: Equatable, Sendable {
     var loading = false
     /// A localized failure to show on that source's chip; the feed keeps going without it.
     var failure: String?
+    /// When one response merges several accounts that are paged separately (a profile and the profiles it links, all on one
+    /// server), the ids of the accounts that still have pages to give; nil for a source that is one stream. The source's
+    /// frontier is then how far the *newest-reaching* of those has got, not its oldest post overall: a finished or far-back
+    /// account's old post must not let another account's next page land above what is already shown.
+    var unfinishedAuthors: [String]?
 
     var hasMore: Bool { started && next != nil && failure == nil }
     var isLoaded: Bool { started && !loading }
@@ -58,12 +63,13 @@ struct FeedPager: Equatable, Sendable {
     }
 
     /// Records a page. `replacing` starts the source over (a refresh).
-    mutating func land(_ source: FeedSource, posts: [FeedPost], next: String?, replacing: Bool = false) {
+    mutating func land(_ source: FeedSource, posts: [FeedPost], next: String?, replacing: Bool = false, unfinishedAuthors: [String]? = nil) {
         guard let i = index(of: source) else { return }
         if replacing { feeds[i].posts = [] }
         var known = Set(feeds[i].posts.map(\.id))
         feeds[i].posts += posts.filter { known.insert($0.id).inserted }
         feeds[i].next = next
+        feeds[i].unfinishedAuthors = unfinishedAuthors
         feeds[i].started = true
         feeds[i].loading = false
         feeds[i].failure = nil
@@ -92,7 +98,15 @@ struct FeedPager: Equatable, Sendable {
     /// How far one source's loaded posts reach (its last post's rank / oldest time), `nil` if it has none.
     private func frontier(of feed: SourceFeed) -> (rank: Int, millis: Double)? {
         guard !feed.posts.isEmpty else { return nil }
-        return (feed.posts.count - 1, feed.posts.map { $0.sortDate.timeIntervalSince1970 }.min() ?? 0)
+        let rank = feed.posts.count - 1
+        if let authors = feed.unfinishedAuthors, !authors.isEmpty {
+            // Each unfinished account owes posts older than its own oldest, so the list is only safe down to the *newest* of
+            // those (one with nothing loaded yet could owe anything: nothing is safe until it has been heard from).
+            var oldest: [String: Double] = [:]
+            for post in feed.posts { oldest[post.author.id] = min(oldest[post.author.id] ?? .infinity, post.sortDate.timeIntervalSince1970) }
+            return (rank, authors.map { oldest[$0] ?? .infinity }.max() ?? 0)
+        }
+        return (rank, feed.posts.map { $0.sortDate.timeIntervalSince1970 }.min() ?? 0)
     }
 
     /// Frontiers of the sources that still have pages to give.

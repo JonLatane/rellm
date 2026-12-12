@@ -11,7 +11,7 @@ protocol HTTPTransport: Sendable {
 struct URLSessionTransport: HTTPTransport {
     let session: URLSession
 
-    init(session: URLSession = .shared) {
+    init(session: URLSession = PublicRedirectsDelegate.shared) {
         self.session = session
     }
 
@@ -50,6 +50,9 @@ struct RellmServerClient: Sendable {
         guard let (data, response) = try? await transport.send(request), response.statusCode == 200,
             let text = String(data: data, encoding: .utf8), let resolved = ServerEndpoint(text)
         else { return endpoint.host }
+        // The server names its own backend, but it can't point the app at a private address: only a public name, or the host
+        // it was already asked on, is taken.
+        guard DestinationPolicy.allowsRedirect(from: endpoint.host, to: resolved.host) else { return endpoint.host }
         return resolved.host
     }
 
