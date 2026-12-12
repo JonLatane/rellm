@@ -41,8 +41,10 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="${oauthScheme}" android:path="/oauth/mastodon" tools:ignore="AppLinkUrlError" />
             </intent-filter>
-            <!-- Links to this server's posts and events open in the app (when the person lets the app handle them: no domain verification is claimed). -->
-            <intent-filter>
+            <!-- Links to this server's posts and events open in the app. Verified (the app is the links' default handler on Android 12+) once the
+                 server publishes /.well-known/assetlinks.json naming the app's signing certificate; until then the reader can turn on "Open
+                 supported links" for the app, and a failed verification leaves the links exactly as they were without it. -->
+            <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />

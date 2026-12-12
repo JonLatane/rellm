@@ -174,13 +174,17 @@ class AccountService(
         }
         if (!mine) {
             // A request that needs approval (a sign-out) joins an ordinary one, but if that one fails -- it may only have lacked the permission -- it
-            // asks again itself, once the first has been cleared (a replacement somebody else already installed is joined by the retry).
-            if (!approving || runningApproves) return running.await()
+            // asks again itself, once the first has been cleared (a replacement somebody else already installed is joined by the retry). Anyone
+            // whose refresh was abandoned by its owner (that caller went away) asks again too: the owner's cancellation isn't theirs.
             try {
                 return running.await()
+            } catch (e: RefreshAbandoned) {
+                lock.withLock { if (refreshes[accountId]?.second === running) refreshes.remove(accountId) }
+                return refresh(accountId, approving)
             } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
+                throw e // this caller's own cancellation
             } catch (e: Exception) {
+                if (!approving || runningApproves) throw e
                 lock.withLock { if (refreshes[accountId]?.second === running) refreshes.remove(accountId) }
                 return refresh(accountId, approving = true)
             }
@@ -190,6 +194,10 @@ class AccountService(
             val token = refreshNow(account, approving)
             running.complete(token)
             return token
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // Those waiting on it are still there: they don't inherit this caller's cancellation, they ask again.
+            running.completeExceptionally(RefreshAbandoned())
+            throw e
         } catch (e: Throwable) {
             running.completeExceptionally(e)
             throw e
@@ -242,8 +250,15 @@ class AccountService(
         if (!account.needsPassword) {
             for (approving in listOf(false, true)) {
                 try {
-                    val token = accessToken(accountId, approving)
-                    rpc.callUnit("DeleteRefreshToken", Authentication.DeleteRefreshTokenRequest.getDefaultInstance(), endpoint(account.host), token, approving)
+                    suspend fun delete(token: String) =
+                        rpc.callUnit("DeleteRefreshToken", Authentication.DeleteRefreshTokenRequest.getDefaultInstance(), endpoint(account.host), token, approving)
+                    try {
+                        delete(accessToken(accountId, approving))
+                    } catch (e: RpcException) {
+                        // The stored access token is no good (expired early, revoked): the session itself may still be live, so end it with a fresh one.
+                        if (!e.isInvalidAuthToken) throw e
+                        delete(refresh(accountId, approving))
+                    }
                     break
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
@@ -258,6 +273,9 @@ class AccountService(
         }
         update { it.copy(rellm = it.rellm.filter { a -> a.id != accountId }) }
     }
+
+    /** A refresh whose caller went away before it finished: whoever was waiting on it asks again. */
+    private class RefreshAbandoned : Exception("refresh abandoned")
 
     /** Forgets an account whose user was just deleted (there is no session left to sign out of). */
     fun forgetRellm(accountId: String) = update { it.copy(rellm = it.rellm.filter { a -> a.id != accountId }) }
@@ -313,13 +331,19 @@ class AccountService(
      * whatever the outcome: an authorization code can't be redeemed twice) and for [PENDING_SIGN_IN_MS] after it began.
      */
     suspend fun finishPendingMastodon(callbackQuery: Map<String, String>): MastodonAccount {
-        val stored = synchronized(this) {
-            val text = runCatching { pendingStore?.read() }.getOrNull()
+        // The saved request is used up only by the callback it was made for (its `state`): a stale tab's or a forged callback -- any app can open
+        // this redirect -- is refused and leaves a newer sign-in waiting for its own. An expired or unreadable one is cleared.
+        val pending = synchronized(this) {
+            val stored = runCatching { pendingStore?.read() }.getOrNull()
+            val pending = stored?.let { runCatching { json.decodeFromString(PendingMastodon.serializer(), it) }.getOrNull() }
+            if (pending == null || now() - pending.startedAt !in 0..PENDING_SIGN_IN_MS) {
+                if (stored != null) runCatching { pendingStore?.write(null) }
+                throw AccountException(AccountError.NO_PENDING_SIGN_IN)
+            }
+            if (callbackQuery["state"] != pending.request.state) throw MastodonException(MastodonException.Kind.MALFORMED)
             runCatching { pendingStore?.write(null) }
-            text
+            pending
         }
-        val pending = stored?.let { runCatching { json.decodeFromString(PendingMastodon.serializer(), it) }.getOrNull() }
-        if (pending == null || now() - pending.startedAt !in 0..PENDING_SIGN_IN_MS) throw AccountException(AccountError.NO_PENDING_SIGN_IN)
         return finishMastodon(pending.request, callbackQuery)
     }
 

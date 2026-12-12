@@ -65,7 +65,8 @@ workflow changes: core + app unit tests, lint and a debug build and an unsigned 
 push, or a manual run of `main`) it also signs each brand's bundle with that brand's **upload key** and uploads it to Google Play (track
 `internal`, or `alpha`/`beta` from a manual run; production is promoted by hand in Play Console). Other branches and PRs never reach the secrets.
 The **version code** is `1000 + 10 x run number + (attempt - 1)`: it only goes up, a re-run of a run gets a code of its own (Play refuses a
-code it has seen), and codes below 1000 stay free for a first upload made by hand. A brand whose secrets aren't set logs a notice and skips
+code it has seen; a run has room for 10 attempts, and an 11th stops rather than reuse a code -- start a new run then), and codes below 1000
+stay free for a first upload made by hand. A brand whose secrets aren't set logs a notice and skips
 the upload. (The server's own CI/CD ignores changes that are only under `frontends/android/**` and this workflow.)
 
 ### One-time Play Console setup (per brand)
@@ -125,7 +126,9 @@ What the Android UI shares with iOS (each part follows the iOS app's rules, whic
   tab's page moves to the next/previous tab (the page follows the finger, rubber-bands past the ends, and whatever scrolls sideways itself --
   the calendar, photo pager, chip rows -- takes the drag first); the bottom navigation is a floating pill holding every tab in one sideways-scrolling strip (as iOS's `TabStrip`: centered
   when they fit, the ends fade when they don't, and the selected tab scrolls to the middle -- no "More" overflow); scrolling chip rows fade at their
-  edges. Links to this server's `/post/` and `/event/` open in the app, and text, links, pictures and videos shared to the app start a post.
+  edges. Links to this server's `/post/` and `/event/` open in the app (the filter claims `autoVerify`, but the server doesn't publish a
+  `/.well-known/assetlinks.json` with the Play signing fingerprint yet, so until it does Android 12+ opens them in the browser unless the reader
+  turns on "Open supported links" for the app), and text, links, pictures and videos shared to the app start a post.
   Each tab's first page shows the tab's icon at the left of the bar (Home: the server's logo). From 700 dp wide the bottom pill becomes a
   sidebar (a navigation rail) whose tabs scroll when there are more than fit, with Accounts at its foot and a button at its top that folds it
   away (remembered; the bar then shows a button to bring it back, and Accounts); with a keyboard, Ctrl+1...Ctrl+9 open the first nine tabs and

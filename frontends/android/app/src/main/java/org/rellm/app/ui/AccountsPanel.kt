@@ -125,7 +125,7 @@ fun Panels(model: AppModel) {
             Panel.ACCOUNTS -> AccountsPanel()
             Panel.MESSAGES -> MessagesPanel()
             Panel.STARRED -> StarredPanel()
-            Panel.CREATE -> CreatePanel()
+            Panel.CREATE -> androidx.compose.runtime.key(nav.composeCount) { CreatePanel() }
         }
     }
 }
@@ -386,7 +386,8 @@ private fun AccountsAndServers() {
     val servers = book.rellmServers(main)
 
     LaunchedEffect(servers) { model.refreshBrandings(servers) }
-    LaunchedEffect(book.browsedMastodon, book.mastodon) { model.refreshMastodonLogos(book.browsedMastodon + book.mastodon.map { it.instanceHost }) }
+    val logoHosts = book.mastodonLogoHosts
+    LaunchedEffect(logoHosts) { model.refreshMastodonLogos(logoHosts) }
     // The finish of a Mastodon sign-in arrives as a redirect to the app.
     val callback by model.mastodonCallback.collectAsState()
     LaunchedEffect(callback) {

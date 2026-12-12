@@ -333,11 +333,116 @@ class DestinationPolicyTests {
 
     @Test fun approvalReachesTheSocketOnlyForApprovedRellmRoutes() {
         val trust = DestinationTrust(listOf("dev.local:8000", "rellm.org"))
-        assertTrue(RellmServerClient.mayUsePrivateAddresses("dev.local", "dev.local:8000", trust), "an approved frontend's own host, at its gRPC ports")
-        assertTrue(RellmServerClient.mayUsePrivateAddresses("nas.local", "dev.local:8000", trust), "a sibling an approved private frontend names")
-        assertFalse(RellmServerClient.mayUsePrivateAddresses("nas.local", "rellm.org", trust), "a public server never names a private one")
-        assertFalse(RellmServerClient.mayUsePrivateAddresses("dev.local", "unapproved.example", trust))
-        assertTrue(RellmServerClient.mayUsePrivateAddresses("rellm.org", "rellm.org", trust))
+        assertTrue(RellmServerClient.mayUsePrivateAddresses("dev.local", "dev.local:8000", trust, delegated = false), "an approved frontend's own host, at its gRPC ports")
+        assertTrue(RellmServerClient.mayUsePrivateAddresses("nas.local", "dev.local:8000", trust, delegated = true), "a sibling an approved private frontend names")
+        assertFalse(RellmServerClient.mayUsePrivateAddresses("nas.local", "rellm.org", trust, delegated = true), "a public server never names a private one")
+        assertFalse(RellmServerClient.mayUsePrivateAddresses("dev.local", "unapproved.example", trust, delegated = true))
+        assertTrue(RellmServerClient.mayUsePrivateAddresses("rellm.org", "rellm.org", trust, delegated = false))
+        assertEquals("dev.local:8000", RellmServerClient.privateApprovalVia("nas.local", "dev.local:8000", trust, delegated = true), "the frontend's approval is what it rests on")
+    }
+
+    @Test fun onlyTheFrontendItselfDelegatesItsNetworkToABackend() = runBlocking {
+        val trust = DestinationTrust(listOf("192.168.1.5:8000"))
+        val frontend = ServerEndpoint("192.168.1.5:8000")!!
+        // The frontend answered: its sibling inherits its approval.
+        val own = RellmServerClient(Fake("192.168.1.5:8000") { text("backend.example") }, trust = trust).discover(frontend)
+        assertEquals(RellmServerClient.Discovery("backend.example", delegated = true), own)
+        assertTrue(RellmServerClient.mayUsePrivateAddresses(own.backend, frontend.host, trust, own.delegated))
+        // A public server the lookup was redirected to may name a public backend, but that backend gets none of the frontend's approval (a
+        // public-looking name of its choosing that resolves inside the reader's network stays subject to the socket check).
+        val redirected = RellmServerClient(Fake("public.example") { text("backend.example") }, trust = trust).discover(frontend)
+        assertEquals(RellmServerClient.Discovery("backend.example", delegated = false), redirected)
+        assertFalse(RellmServerClient.mayUsePrivateAddresses(redirected.backend, frontend.host, trust, redirected.delegated))
+    }
+
+    @Test fun aConnectionAnApprovalMadeIsNotReusedWithoutIt() = LoopbackServer().use { server ->
+        val p = server.port
+        val t = transport(DestinationTrust())
+        runBlocking {
+            assertEquals(200, t.send(HttpRequest("http://127.0.0.1:$p/", privateApproved = true)).status, "approved for this call")
+        }
+        // The approved call's connection is still pooled; a request without the approval must neither reuse it nor open its own.
+        refused { t.send(HttpRequest("http://127.0.0.1:$p/")) }
+        assertEquals(1, server.requests.get())
+    }
+
+    @Test fun aConnectionAllowedThroughAFrontendsApprovalClosesWhenThatApprovalGoes() = LoopbackServer().use { server ->
+        val trust = DestinationTrust(listOf("dev.example:8000"))
+        val guard = PrivateAddressGuard(trust)
+        val socket = GuardedSocketFactory.of(guard).approving("127.0.0.1:${server.port}", via = "dev.example:8000").createSocket("127.0.0.1", server.port)
+        assertTrue(socket.isConnected)
+        trust.set(emptyList())
+        val deadline = System.currentTimeMillis() + 5_000
+        while (!socket.isClosed && System.currentTimeMillis() < deadline) Thread.sleep(20)
+        assertTrue(socket.isClosed, "the frontend's approval, which this backend's rested on, is gone")
+        // And a new one isn't made under it.
+        try {
+            GuardedSocketFactory.of(guard).approving("127.0.0.1:${server.port}", via = "dev.example:8000").createSocket("127.0.0.1", server.port)
+            fail("expected a refusal")
+        } catch (e: PrivateAddressRefusedException) {}
+    }
+
+    /** A chain whose connection is to [socket] through [proxy], made by [factory]: what [ExchangeGuard] sees for [request]. */
+    private fun exchange(request: okhttp3.Request, socket: java.net.InetSocketAddress, factory: GuardedSocketFactory, proxy: java.net.Proxy = java.net.Proxy.NO_PROXY): Boolean {
+        val address = okhttp3.Address(
+            request.url.host, request.url.port, okhttp3.Dns.SYSTEM, factory, null, null, null, okhttp3.Authenticator.NONE, proxy,
+            listOf(okhttp3.Protocol.HTTP_1_1), listOf(okhttp3.ConnectionSpec.CLEARTEXT), java.net.ProxySelector.of(null),
+        )
+        val route = okhttp3.Route(address, proxy, socket)
+        val connection = object : okhttp3.Connection {
+            override fun route() = route
+            override fun socket(): java.net.Socket = throw UnsupportedOperationException()
+            override fun handshake(): okhttp3.Handshake? = null
+            override fun protocol() = okhttp3.Protocol.HTTP_1_1
+        }
+        var proceeded = false
+        val chain = object : okhttp3.Interceptor.Chain {
+            override fun request() = request
+            override fun proceed(request: okhttp3.Request): okhttp3.Response {
+                proceeded = true
+                return okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1).code(200).message("OK").build()
+            }
+            override fun connection() = connection
+            override fun call(): okhttp3.Call = throw UnsupportedOperationException()
+            override fun connectTimeoutMillis() = 0
+            override fun withConnectTimeout(timeout: Int, unit: java.util.concurrent.TimeUnit) = this
+            override fun readTimeoutMillis() = 0
+            override fun withReadTimeout(timeout: Int, unit: java.util.concurrent.TimeUnit) = this
+            override fun writeTimeoutMillis() = 0
+            override fun withWriteTimeout(timeout: Int, unit: java.util.concurrent.TimeUnit) = this
+        }
+        return try { ExchangeGuard().intercept(chain); proceeded } catch (e: PrivateAddressRefusedException) { false }
+    }
+
+    @Test fun aRequestIsJudgedAgainOnTheConnectionItIsGiven() {
+        val trust = DestinationTrust(listOf("approved.example"))
+        val factory = GuardedSocketFactory.of(PrivateAddressGuard(trust))
+        val lan = java.net.InetSocketAddress(java.net.InetAddress.getByAddress("approved.example", byteArrayOf(192.toByte(), 168.toByte(), 1, 5)), 443)
+        fun request(host: String) = okhttp3.Request.Builder().url("https://$host/").build()
+        assertTrue(exchange(request("approved.example"), lan, factory), "the approved name, on its own connection")
+        // An HTTP/2 connection coalesced from the approved name (same address, a certificate covering both) never carries another name's request.
+        assertFalse(exchange(request("other.example"), lan, factory))
+        val tagged = request("other.example").newBuilder().tag(PrivateApproval::class.java, PrivateApproval("other.example:443", null)).build()
+        assertTrue(exchange(tagged, lan, factory), "unless its caller approved that name")
+        val public = java.net.InetSocketAddress(java.net.InetAddress.getByAddress("other.example", byteArrayOf(93, 184.toByte(), 216.toByte(), 34)), 443)
+        assertTrue(exchange(request("other.example"), public, factory), "a public address needs nothing")
+        val proxy = java.net.Proxy(java.net.Proxy.Type.HTTP, java.net.InetSocketAddress.createUnresolved("10.0.0.1", 3128))
+        assertTrue(exchange(request("other.example"), java.net.InetSocketAddress(java.net.InetAddress.getByAddress(byteArrayOf(10, 0, 0, 1)), 3128), factory, proxy), "through the device's proxy, judged when the proxy was chosen")
+    }
+
+    @Test fun onlyAPublicLookingOrApprovedOriginIsLeftToAProxy() {
+        val previous = SystemProxies.trust
+        try {
+            SystemProxies.trust = DestinationTrust(listOf("dev.local:8000"))
+            assertTrue(SystemProxies.mayProxy(URI("https://rellm.org/")))
+            assertTrue(SystemProxies.mayProxy(URI("https://dev.local:8000/")), "approved")
+            assertFalse(SystemProxies.mayProxy(URI("https://dev.local:8001/")), "another port of it")
+            assertFalse(SystemProxies.mayProxy(URI("http://192.168.1.1/")))
+            assertFalse(SystemProxies.mayProxy(URI("https://[fd00::1]/")))
+            assertFalse(SystemProxies.mayProxy(URI("https://printer.local/")))
+        } finally {
+            SystemProxies.trust = previous
+        }
     }
 
     @Test fun recommendedInstancesAreNoApprovalUntilTheReaderAddsThem() {

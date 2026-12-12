@@ -460,7 +460,15 @@ private fun MediaRow(item: RellmMedia, management: Management?, open: () -> Unit
 
 /** Photos over the whole screen, with each one's details and a share button; more load as the end nears. */
 @Composable
-private fun MediaGallery(images: List<RellmMedia>, start: Int, hasMore: Boolean, loadMore: () -> Unit, onClose: () -> Unit) {
+private fun MediaGallery(latest: List<RellmMedia>, start: Int, hasMore: Boolean, loadMore: () -> Unit, onClose: () -> Unit) {
+    // The photos in the order they had when the gallery opened, newly loaded ones after them: another server's next page can sort a photo in
+    // ahead of the one being looked at, which would otherwise move every page (and Details/Share) one along under the reader.
+    var images by remember { mutableStateOf(latest) }
+    LaunchedEffect(latest) {
+        val current = latest.associateBy { it.id }
+        val known = images.mapTo(HashSet()) { it.id }
+        images = images.map { current[it.id] ?: it } + latest.filter { it.id !in known }
+    }
     val model = LocalModel.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()

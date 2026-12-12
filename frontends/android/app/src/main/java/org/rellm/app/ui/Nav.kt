@@ -88,7 +88,11 @@ class Nav(val tabCount: () -> Int) {
     fun open(panel: Panel) { this.panel = panel }
 
     /** Opens the create sheet for a post, an event, or a message to someone. */
-    fun compose(request: ComposerRequest) { composer = request; panel = Panel.CREATE }
+    fun compose(request: ComposerRequest) { composer = request; composeCount++; panel = Panel.CREATE }
+
+    /** How many times [compose] was asked: the sheet starts afresh for each request, even one that arrives while it is already open (a share). */
+    var composeCount by mutableIntStateOf(0)
+        private set
     fun closePanel() { panel = null }
 
     /** Opens a link: a Rellm post/event/profile in the app, anything else in the browser. */

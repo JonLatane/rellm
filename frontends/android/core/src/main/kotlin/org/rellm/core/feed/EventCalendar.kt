@@ -179,7 +179,9 @@ fun EventCalendar.timeGridDay(date: LocalDate, events: List<FeedEvent>): TimeGri
         val s = wallMinute(e.startsAt)
         val en = wallMinute(maxOf(e.endsAt, e.startsAt))
         Triple(e, s, maxOf(en, s + 30).coerceAtMost(24 * 60))
-    }
+    }.sortedWith(compareBy<Triple<FeedEvent, Int, Int>>({ it.second }, { it.third }, { it.first.id }))
+    // ...and clustered in that order: on the night the clocks fall back, an event in the repeated hour starts *later* than one in the first
+    // occurrence but at an *earlier* wall minute than ones after it, so start-time order would close a cluster it still overlaps.
     // Overlapping events share the width: group into clusters, give each event the first free lane in its cluster.
     val slots = mutableListOf<TimeSlot>()
     var cluster = mutableListOf<Triple<FeedEvent, Int, Int>>()

@@ -9,6 +9,7 @@ import org.rellm.core.federation.MastodonApi
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 class PendingSignInTests {
@@ -54,17 +55,19 @@ class PendingSignInTests {
         assertEquals(AccountError.NO_PENDING_SIGN_IN, again.error)
     }
 
-    @Test fun aWrongStateOrAnOldRequestIsRefusedAndForgotten() = runBlocking {
+    @Test fun aWrongStateIsRefusedButLeavesTheSignInWaitingAndAnOldRequestIsForgotten() = runBlocking {
         val pending = MemoryStore()
         val s = service(pending) { 1_000L }
         s.beginMastodon("social.example.com", "org.rellm.app:/oauth/mastodon", "Rellm", null)
+        // A stale tab's or a forged callback doesn't use up the sign-in its own callback is still on the way to finish.
         assertFailsWith<Exception> { s.finishPendingMastodon(mapOf("code" to "abc", "state" to "someone else's")) }
-        assertNull(pending.text)
+        assertNotNull(pending.text)
 
         val old = MemoryStore()
         val request = service(old) { 1_000L }.beginMastodon("social.example.com", "org.rellm.app:/oauth/mastodon", "Rellm", null)
         val late = service(old) { 1_000L + AccountService.PENDING_SIGN_IN_MS + 1 }
         val expired = assertFailsWith<AccountException> { late.finishPendingMastodon(mapOf("code" to "abc", "state" to request.state)) }
         assertEquals(AccountError.NO_PENDING_SIGN_IN, expired.error)
+        assertNull(old.text, "an expired request is cleared")
     }
 }

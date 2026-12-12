@@ -29,15 +29,23 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         model = (application as RellmApplication).model
         model.start()
-        handle(intent)
+        // A launch intent is handled once: not again when the activity is recreated (rotation, a process brought back), nor when it is relaunched
+        // from Recents -- where the intent is the original one, so a finished share would start another post, or an old link override where the
+        // reader had got to.
+        if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) handle(intent)
         // Background audio shows a media notification, which Android 13+ allows only with the notification permission: ask the first time audio starts.
         val askForNotifications = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
+        // Asked once, ever: whatever the reader answers (or if they dismiss it) is respected, and choosing audio again doesn't ask again -- playback
+        // works without it, and they can grant it in the system settings.
+        val prompts = getSharedPreferences("prompts", MODE_PRIVATE)
         lifecycleScope.launch {
             model.wantsNotificationPermission.collect { wants ->
-                if (wants && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                if (wants && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !prompts.getBoolean(NOTIFICATIONS_ASKED, false) &&
                     checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
-                ) askForNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-                // Once per start of the app: a refusal is respected (Android stops showing the prompt after two).
+                ) {
+                    prompts.edit().putBoolean(NOTIFICATIONS_ASKED, true).apply()
+                    askForNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                }
                 if (wants) model.wantsNotificationPermission.value = false
             }
         }
@@ -98,12 +106,19 @@ class MainActivity : ComponentActivity() {
                 else if (data.scheme == "https") model.openIncomingLink(data.toString())
             }
             Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> {
-                val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.isNotBlank() }
-                @Suppress("DEPRECATION")
-                val files = if (intent.action == Intent.ACTION_SEND) listOfNotNull(intent.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM))
-                    else intent.getParcelableArrayListExtra<android.net.Uri>(Intent.EXTRA_STREAM).orEmpty()
+                // Any app can send to this activity: what it sends is read defensively -- text as any CharSequence (styled text too), files only
+                // as URIs of the declared type -- and a malformed extra is a share with nothing in it, not a crash.
+                val text = runCatching { intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() }.getOrNull()?.takeIf { it.isNotBlank() }
+                val files = runCatching {
+                    if (intent.action == Intent.ACTION_SEND) listOfNotNull(androidx.core.content.IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, android.net.Uri::class.java))
+                    else androidx.core.content.IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, android.net.Uri::class.java).orEmpty().filterNotNull()
+                }.getOrDefault(emptyList())
                 if (text != null || files.isNotEmpty()) model.shareIn(AppModel.SharedContent(text, files.take(10)))
             }
         }
+    }
+
+    private companion object {
+        const val NOTIFICATIONS_ASKED = "notificationsAsked"
     }
 }

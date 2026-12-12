@@ -128,6 +128,16 @@ data class AccountBook(
             return mastodon.map { it.instanceHost } + browsedMastodon.filter { it !in auto } + bluesky.map { it.pdsHost }
         }
 
+    /**
+     * The Mastodon instances whose logo (`/api/v2/instance`) the app may ask for: those of the reader's accounts, and the ones they read anonymously
+     * that are switched on or that they added themselves -- not a recommendation they have never switched on, which gets no request at all.
+     */
+    val mastodonLogoHosts: List<String>
+        get() {
+            val auto = autoAddedInstances
+            return (mastodon.map { it.instanceHost } + browsedMastodon.filter { it !in auto || !isPaused(FeedSource(SourceKind.MASTODON, it)) }).distinct()
+        }
+
     /** The reader adding a Mastodon instance to read: approval, even for one a recommendation had added before; switched on, even if they paused it. */
     fun withMastodonBrowsed(host: String): AccountBook {
         val already = host in browsedMastodon || enabledMastodon.any { it.instanceHost == host }

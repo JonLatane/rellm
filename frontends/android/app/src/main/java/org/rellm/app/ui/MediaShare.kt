@@ -14,20 +14,27 @@ import java.util.UUID
 /**
  * Sharing a media file: the app fetches it itself and hands the local copy to the system share sheet (open in another app, save, send). The
  * account's token only ever goes to the server it belongs to -- never into a link given to the browser, where it would sit in the address bar
- * and history -- and the copy lives in the cache only until the next share, so private media doesn't pile up on the device.
+ * and history -- and each copy lives in the cache for [KEEP_MS] (long enough for the app it was handed to to read it, however many other shares
+ * follow), then goes with the next share, so private media doesn't pile up on the device.
  */
 object MediaShare {
+    private const val KEEP_MS = 60 * 60_000L
+
     private val client by lazy { org.rellm.core.OkHttpTransport.defaultClient.newBuilder().callTimeout(java.time.Duration.ofMinutes(10)).build() }
 
     /** The file as a content URI for the share sheet, or null when it couldn't be fetched. */
     suspend fun export(context: Context, app: AppModel, item: MediaItem): android.net.Uri? = withContext(Dispatchers.IO) {
         val url = item.fileUrl ?: return@withContext null
         val root = File(context.cacheDir, "shared_media")
-        root.deleteRecursively() // what the last share left
+        // What earlier shares left, once their recipients have had their chance (each share has its own folder, so this never touches one still
+        // being written or not yet read).
+        val now = System.currentTimeMillis()
+        root.listFiles()?.filter { share -> now - share.walk().maxOf { it.lastModified() } > KEEP_MS }?.forEach { it.deleteRecursively() }
+        val folder = File(root, UUID.randomUUID().toString())
         try {
-            val folder = File(root, UUID.randomUUID().toString()).also { it.mkdirs() }
+            folder.mkdirs()
             client.newCall(Request.Builder().url(app.authorize(url)).build()).execute().use { response ->
-                if (!response.isSuccessful) return@withContext null
+                if (!response.isSuccessful) { folder.deleteRecursively(); return@withContext null }
                 // The title is what the person named it and may carry no extension; the served name says what kind of file it is.
                 val served = response.header("Content-Disposition")?.let { Regex("filename=\"?([^\";]+)\"?").find(it)?.groupValues?.get(1) }
                     ?: url.substringBefore('?').substringAfterLast('/')
@@ -39,9 +46,10 @@ object MediaShare {
                 FileProvider.getUriForFile(context, "${context.packageName}.shared", file)
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
+            folder.deleteRecursively()
             throw e
         } catch (_: Exception) {
-            root.deleteRecursively()
+            folder.deleteRecursively()
             null
         }
     }

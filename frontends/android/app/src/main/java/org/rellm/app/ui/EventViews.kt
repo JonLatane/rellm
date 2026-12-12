@@ -239,8 +239,12 @@ fun EventCard(event: FeedEvent, calendar: org.rellm.core.feed.EventCalendar = or
  */
 @Composable
 private fun EventPreview(events: List<FeedEvent>, selectedId: String, calendar: org.rellm.core.feed.EventCalendar, onDismiss: () -> Unit) {
-    val window = remember(events, selectedId) { calendar.previewWindow(events, selectedId) }
+    // The neighbours as they were when the preview opened (a reload or search rebuilding them would move every page under the pager), each kept up
+    // to date from the latest events by id.
+    val opened = remember(selectedId) { calendar.previewWindow(events, selectedId) }
+    val window = remember(opened, events) { val current = events.associateBy { it.id }; opened.map { current[it.id] ?: it } }
     if (window.isEmpty()) { onDismiss(); return }
+    val nav = LocalNav.current
     val theme = LocalAppTheme.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val pager = androidx.compose.foundation.pager.rememberPagerState(initialPage = window.indexOfFirst { it.id == selectedId }.coerceAtLeast(0)) { window.size }
@@ -273,7 +277,10 @@ private fun EventPreview(events: List<FeedEvent>, selectedId: String, calendar: 
                         Modifier.width(cardWidth).alpha(if (page == pager.currentPage) 1f else 0.7f).clip(RoundedCornerShape(14.dp)).background(theme.background)
                             .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) {}
                             .verticalScroll(androidx.compose.foundation.rememberScrollState()),
-                    ) { EventCard(event, calendar) }
+                    ) {
+                        // The preview is its own window, over the app: opening the event's page closes it, or the page would open unseen behind it.
+                        EventCard(event, calendar, onClick = { onDismiss(); nav.push(routeOf(event)) })
+                    }
                 }
             }
         }

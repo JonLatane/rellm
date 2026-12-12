@@ -75,14 +75,14 @@ class RellmRpc(
     // What was learned about where each server's gRPC lives -- under one state of the reader's approvals (DestinationTrust.generation): when
     // they change, everything learned under the old state is dropped, and a lookup that began under an older state never writes into the newer.
     private var generation = 0
-    private val backends = HashMap<String, String>()
+    private val backends = HashMap<String, RellmServerClient.Discovery>()
     private val authorities = HashMap<String, String>()
 
     /**
      * Where to send a call to [on]: the authorities to try in order, and the cache key / generation to remember the one that answers under (none
-     * when [approving]). [privateApproved]: the approval these requests carry for the reader's network ([HttpRequest.privateApproved]).
+     * when [approving]). [privateApproved]/[approvedVia]: the approval these requests carry for the reader's network ([HttpRequest.privateApproved]).
      */
-    private class Route(val candidates: List<String>, val cacheKey: String, val generation: Int?, val privateApproved: Boolean)
+    private class Route(val candidates: List<String>, val cacheKey: String, val generation: Int?, val privateApproved: Boolean, val approvedVia: String?)
 
     /** Moves to [generation] (clearing what was learned) if it is newer; false for a stale one. Call with [lock] held. */
     private fun current(generation: Int): Boolean {
@@ -99,13 +99,14 @@ class RellmRpc(
         // there is an account to approve it. That call uses and teaches the caches nothing.
         val trust = if (approving) trust.including(on.host) else trust
         val generation = if (approving) null else trust.generation
-        val backend = if (generation != null) {
-            lock.withLock { if (current(generation)) backends[on.host] else null } ?: RellmServerClient(transport, trust = trust).backendHost(on).also { resolved ->
+        val discovery = if (generation != null) {
+            lock.withLock { if (current(generation)) backends[on.host] else null } ?: RellmServerClient(transport, trust = trust).discover(on).also { resolved ->
                 lock.withLock { if (current(generation)) backends[on.host] = resolved }
             }
         } else {
-            RellmServerClient(transport, trust = trust).backendHost(on)
+            RellmServerClient(transport, trust = trust).discover(on)
         }
+        val backend = discovery.backend
         if (!RellmServerClient.permits(backend, on.host, trust)) throw DestinationRefusedException()
         // What this frontend may be asked at: a port the backend names, else the ports its approval allows. What was learned about the backend --
         // possibly through another frontend with more approval -- is used only if it is among them.
@@ -113,7 +114,11 @@ class RellmRpc(
         // Learned per frontend as well as per backend, so what one frontend's approval taught never decides for another's.
         val cacheKey = "${on.host}|$backend"
         val known = generation?.let { g -> lock.withLock { if (current(g)) authorities[cacheKey] else null } }
-        return Route(known?.takeIf { it in allowed }?.let { listOf(it) } ?: allowed, cacheKey, generation, RellmServerClient.mayUsePrivateAddresses(backend, on.host, trust))
+        // The standing approval that lets these requests reach the reader's network, if one does: what they connect is closed if it is withdrawn.
+        // During a sign-in (`approving`) the server being signed in to approves them for that call only.
+        val via = RellmServerClient.privateApprovalVia(backend, on.host, trust, discovery.delegated)
+        val standingVia = via?.takeIf { trust.standing(it) }
+        return Route(known?.takeIf { it in allowed }?.let { listOf(it) } ?: allowed, cacheKey, generation, via != null, standingVia)
     }
 
     private suspend fun remember(route: Route, authority: String) {
@@ -131,7 +136,7 @@ class RellmRpc(
         for ((index, authority) in candidates.withIndex()) {
             val isLast = index == candidates.lastIndex
             try {
-                val result = send(method, body, authority, accessToken, if (isLast) timeoutMs else minOf(timeoutMs, PROBE_TIMEOUT_MS), route.privateApproved, parse)
+                val result = send(method, body, authority, accessToken, if (isLast) timeoutMs else minOf(timeoutMs, PROBE_TIMEOUT_MS), route, parse)
                 remember(route, authority)
                 return result
             } catch (e: RpcException) {
@@ -165,7 +170,7 @@ class RellmRpc(
             if (!accessToken.isNullOrEmpty()) headers["Authorization"] = accessToken
             var http: HttpStream? = null
             try {
-                http = transport.open(HttpRequest("https://$authority/rellm.Rellm/$method", "POST", headers, body, if (isLast) timeoutMs else minOf(timeoutMs, PROBE_TIMEOUT_MS), route.privateApproved), idleTimeoutMs)
+                http = transport.open(HttpRequest("https://$authority/rellm.Rellm/$method", "POST", headers, body, if (isLast) timeoutMs else minOf(timeoutMs, PROBE_TIMEOUT_MS), route.privateApproved, route.approvedVia), idleTimeoutMs)
                 if (http.status != 200) throw HttpStatusException(http.status)
                 // A refusal can arrive "trailers-only": the status in the headers and no body at all.
                 val headerStatus = http.header("grpc-status")?.toIntOrNull()
@@ -193,11 +198,11 @@ class RellmRpc(
     }
 
     private suspend fun <R> send(
-        method: String, body: ByteArray, authority: String, accessToken: String?, timeoutMs: Long, privateApproved: Boolean, parse: (ByteArray) -> R,
+        method: String, body: ByteArray, authority: String, accessToken: String?, timeoutMs: Long, route: Route, parse: (ByteArray) -> R,
     ): R {
         val headers = mutableMapOf("Content-Type" to GrpcWeb.CONTENT_TYPE, "Accept" to GrpcWeb.CONTENT_TYPE, "X-Grpc-Web" to "1")
         if (!accessToken.isNullOrEmpty()) headers["Authorization"] = accessToken
-        val response = transport.send(HttpRequest("https://$authority/rellm.Rellm/$method", "POST", headers, body, timeoutMs, privateApproved))
+        val response = transport.send(HttpRequest("https://$authority/rellm.Rellm/$method", "POST", headers, body, timeoutMs, route.privateApproved, route.approvedVia))
         if (response.status != 200) throw ClientException("http ${response.status}")
         // A refusal can arrive "trailers-only": the status in the headers and no body at all.
         response.header("grpc-status")?.toIntOrNull()?.let { if (it != 0) throw RpcException(it, response.header("grpc-message")) }
@@ -225,23 +230,37 @@ class RellmServerClient(
      * The host gRPC should be sent to for [endpoint]. Any trouble resolving it -- a server too old to have the
      * endpoint, an empty or nonsensical answer -- means "the server itself", as for the web clients.
      */
-    suspend fun backendHost(endpoint: ServerEndpoint): String {
-        if (!permits(endpoint.host, endpoint.host, trust)) return endpoint.host
+    suspend fun backendHost(endpoint: ServerEndpoint): String = discover(endpoint).backend
+
+    /**
+     * Where [frontend]'s gRPC lives: [backend], and whether the frontend *itself* gave that answer ([delegated]) -- not a server its lookup was
+     * redirected to, which may name a public backend but whose answer carries none of the frontend's approval for the reader's network.
+     */
+    data class Discovery(val backend: String, val delegated: Boolean)
+
+    /** [backendHost], saying who answered. */
+    suspend fun discover(endpoint: ServerEndpoint): Discovery {
+        val itself = Discovery(endpoint.host, delegated = false)
+        if (!permits(endpoint.host, endpoint.host, trust)) return itself
         val response = try {
-            // The frontend's own address is approved for the reader's network when the reader approved it (here: including a sign-in's approval).
-            transport.send(HttpRequest(endpoint.url("/backend_host"), "GET", mapOf("Accept" to "text/plain"), null, timeoutMs, privateApproved = trust.contains(endpoint.host)))
+            // The frontend's own address is approved for the reader's network when the reader approved it. A standing approval needs no flag (the
+            // guard knows it, and closes what it allowed if it goes); a sign-in's one-time approval does.
+            val oneTime = trust.contains(endpoint.host) && !trust.standing(endpoint.host)
+            transport.send(HttpRequest(endpoint.url("/backend_host"), "GET", mapOf("Accept" to "text/plain"), null, timeoutMs, privateApproved = oneTime))
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            return endpoint.host
+            return itself
         }
-        if (response.status != 200) return endpoint.host
-        val resolved = ServerEndpoint(response.text())?.host ?: return endpoint.host
+        if (response.status != 200) return itself
+        val resolved = ServerEndpoint(response.text())?.host ?: return itself
         // The server names its own backend, but a public server can't point the app at a private address (a private one is the reader's own,
         // configured server: it may name a sibling) -- and only if the answer came from the frontend itself, not a server it redirected to.
         val answeredFrom = response.url?.toHttpUrlOrNull()?.let { DestinationPolicy.address(it) }
-        if (!DestinationPolicy.allowsBackend(endpoint.host, resolved, answeredFrom, trust.contains(endpoint.host))) return endpoint.host
-        return resolved
+        if (!DestinationPolicy.allowsBackend(endpoint.host, resolved, answeredFrom, trust.contains(endpoint.host))) return itself
+        // No final URL known (a transport that doesn't say) is not the frontend vouching for it.
+        val delegated = answeredFrom != null && DestinationPolicy.authority(answeredFrom) == DestinationPolicy.authority(endpoint.host)
+        return Discovery(resolved, delegated)
     }
 
     companion object {
@@ -260,13 +279,21 @@ class RellmServerClient(
         /**
          * Whether gRPC requests to [backend] (reached through [frontend]) may connect to a private address -- at any of the ports tried there --
          * so the transport needn't refuse them ([HttpRequest.privateApproved]): an approved backend; an approved frontend's own host; or the
-         * backend an approved *private* frontend names (a sibling on the reader's network, `DestinationPolicy.allowsBackend`). A public name that
-         * merely resolves privately gets nothing here, and neither does what a public server names.
+         * backend an approved *private* frontend itself names (a sibling on the reader's network, `DestinationPolicy.allowsBackend`). A public name
+         * that merely resolves privately gets nothing here, and neither does what a public server names or what a redirect target names.
          */
-        fun mayUsePrivateAddresses(backend: String, frontend: String, trust: DestinationTrust): Boolean {
-            if (trust.contains(backend)) return true
-            if (!trust.contains(frontend)) return false
-            return DestinationPolicy.hostname(backend) == DestinationPolicy.hostname(frontend) || !DestinationPolicy.isPublic(frontend)
+        fun mayUsePrivateAddresses(backend: String, frontend: String, trust: DestinationTrust, delegated: Boolean): Boolean =
+            privateApprovalVia(backend, frontend, trust, delegated) != null
+
+        /**
+         * The approval [mayUsePrivateAddresses] rests on: the backend's own, else the frontend's -- for its own host at another port, or for the
+         * sibling it named, only when it named it itself ([delegated]: a server the lookup was redirected to inherits nothing). Null: none.
+         */
+        fun privateApprovalVia(backend: String, frontend: String, trust: DestinationTrust, delegated: Boolean): String? {
+            if (trust.contains(backend)) return backend
+            if (!trust.contains(frontend)) return null
+            if (DestinationPolicy.hostname(backend) == DestinationPolicy.hostname(frontend)) return frontend
+            return frontend.takeIf { delegated && !DestinationPolicy.isPublic(frontend) }
         }
     }
 

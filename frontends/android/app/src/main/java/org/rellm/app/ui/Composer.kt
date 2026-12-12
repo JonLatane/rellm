@@ -136,6 +136,8 @@ fun CreatePanel() {
     // A message is private: its draft is never what a post or event sends, and the other way round.
     var messageBody by remember { mutableStateOf("") }
     var link by remember { mutableStateOf(sharedLink.orEmpty()) }
+    // Only a Rellm post has a link field: posting a shared link from a Mastodon or Bluesky account puts it in the text instead.
+    LaunchedEffect(target) { if (target != null && target !is Target.Rellm && link.isNotBlank() && content.isBlank()) { content = link; link = "" } }
     var subject by remember { mutableStateOf("") }
     var location by remember { mutableStateOf("") }
     var rsvps by remember { mutableStateOf(true) }
@@ -408,9 +410,15 @@ fun UserPickerDialog(account: RellmAccount, excluding: Set<String>, selected: Mu
     )
 }
 
-/** Picks (and uploads) media from one account's library to attach. */
+/**
+ * Picks (and uploads) media from one account's library to attach. With [onCancel], dismissing it (Back, a tap outside, Cancel) is that and not
+ * [onDone] -- for a pick that takes effect at once, such as a server's logo.
+ */
 @Composable
-fun MediaAttachDialog(account: RellmAccount, selected: MutableList<MediaItem>, publicImagesOnly: Boolean = false, uploadFirst: List<android.net.Uri> = emptyList(), onDone: () -> Unit) {
+fun MediaAttachDialog(
+    account: RellmAccount, selected: MutableList<MediaItem>, publicImagesOnly: Boolean = false, uploadFirst: List<android.net.Uri> = emptyList(),
+    onCancel: (() -> Unit)? = null, onDone: () -> Unit,
+) {
     val model = LocalModel.current
     val scope = rememberCoroutineScope()
     val media = remember(account.id) { MediaModel(model, account.host, null, account.id) }
@@ -431,7 +439,8 @@ fun MediaAttachDialog(account: RellmAccount, selected: MutableList<MediaItem>, p
         if (uris.isEmpty()) return
         scope.launch {
             val ids = uploader.upload(uris, account).toSet()
-            if (ids.isNotEmpty()) { missing = false; pending = ids; media.reload() }
+            // Added to what is still awaited: an earlier batch the library hasn't shown yet stays awaited.
+            if (ids.isNotEmpty()) { missing = false; pending = pending + ids; media.reload() }
         }
     }
     val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { upload(it) }
@@ -440,7 +449,7 @@ fun MediaAttachDialog(account: RellmAccount, selected: MutableList<MediaItem>, p
     // because the dialog opened (a draft closed without posting leaves nothing behind).
     var shared by remember { mutableStateOf(uploadFirst) }
     AlertDialog(
-        onDismissRequest = onDone, title = { Text("Add media") },
+        onDismissRequest = onCancel ?: onDone, title = { Text("Add media") },
         text = {
             Column(Modifier.heightIn(max = 480.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -478,5 +487,6 @@ fun MediaAttachDialog(account: RellmAccount, selected: MutableList<MediaItem>, p
             }
         },
         confirmButton = { TextButton(onDone) { Text("Done") } },
+        dismissButton = onCancel?.let { cancel -> { TextButton(cancel) { Text("Cancel") } } },
     )
 }

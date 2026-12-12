@@ -34,7 +34,8 @@ class PlaybackService : MediaSessionService() {
      */
     private class ControllerGate(private val ownPackage: String) : MediaSession.Callback {
         override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult = when {
-            controller.packageName == ownPackage -> MediaSession.ConnectionResult.AcceptedResultBuilder(session).build()
+            // By uid, which the system vouches for (a package name a controller supplies may be any app's): only this app's own process.
+            controller.uid == android.os.Process.myUid() && controller.packageName == ownPackage -> MediaSession.ConnectionResult.AcceptedResultBuilder(session).build()
             controller.isTrusted -> MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailablePlayerCommands(
                     MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()

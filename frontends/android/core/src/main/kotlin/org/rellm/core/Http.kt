@@ -8,6 +8,7 @@ import kotlinx.coroutines.isActive
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -24,7 +25,9 @@ import kotlin.coroutines.resumeWithException
  * One HTTP request, in the least that every client in the app needs. Header names are case-insensitive. [privateApproved]: the caller's own policy
  * already approved this URL's authority (`host:port`) for the reader's network -- an approved server's gRPC port, the backend an approved private
  * frontend names, the server or instance the reader is signing in to -- so it may be connected to at a private address ([PrivateAddressGuard]).
- * It covers that one authority only: a redirect elsewhere is judged on its own.
+ * It covers that one authority only: a redirect elsewhere is judged on its own. [approvedVia]: the standing approval the caller's comes from (an
+ * approved frontend, for its sibling backend or another port): what it connects lasts only as long as that approval does. Null with
+ * [privateApproved] is the reader's own one-time act (signing in), which outlasts nothing.
  */
 class HttpRequest(
     val url: String,
@@ -33,6 +36,7 @@ class HttpRequest(
     val body: ByteArray? = null,
     val timeoutMs: Long = 20_000,
     val privateApproved: Boolean = false,
+    val approvedVia: String? = null,
 )
 
 /** [url] is where the answer actually came from (after any redirects), when the transport knows it. */
@@ -115,13 +119,21 @@ class OkHttpTransport(private val client: OkHttpClient = defaultClient) : HttpTr
         return OkHttpStream(call, response)
     }
 
-    /** Connects [request] through the sockets that allow its own authority at a private address, when its caller approved it (the client's own otherwise). */
-    private fun OkHttpClient.Builder.approving(request: HttpRequest, built: Request): OkHttpClient.Builder =
-        (client.socketFactory as? GuardedSocketFactory)?.takeIf { request.privateApproved }?.let { socketFactory(it.approving(DestinationPolicy.address(built.url))) } ?: this
+    /**
+     * Connects [request] through the sockets that allow its own authority at a private address, when its caller approved it (the client's own
+     * otherwise) -- in that approval's own connection pool, so nothing without it reuses what it connected.
+     */
+    private fun OkHttpClient.Builder.approving(request: HttpRequest, built: Request): OkHttpClient.Builder {
+        val factory = (client.socketFactory as? GuardedSocketFactory)?.takeIf { request.privateApproved } ?: return this
+        val approving = factory.approving(DestinationPolicy.address(built.url), request.approvedVia)
+        return socketFactory(approving).connectionPool(approving.pool)
+    }
 
     private fun buildRequest(request: HttpRequest): Request {
         val builder = Request.Builder().url(request.url)
         request.headers.forEach { (k, v) -> builder.header(k, v) }
+        // What ExchangeGuard reads to judge the request on the connection it gets (a redirect elsewhere keeps the tag, which names only this authority).
+        if (request.privateApproved) request.url.toHttpUrlOrNull()?.let { builder.tag(PrivateApproval::class.java, PrivateApproval(DestinationPolicy.address(it), request.approvedVia)) }
         val body = request.body?.toRequestBody(request.headers.entries.firstOrNull { it.key.equals("content-type", true) }?.value?.toMediaTypeOrNull())
         builder.method(request.method, body ?: if (request.method == "POST" || request.method == "PUT" || request.method == "PATCH") ByteArray(0).toRequestBody(null) else null)
         return builder.build()
@@ -167,6 +179,8 @@ class OkHttpTransport(private val client: OkHttpClient = defaultClient) : HttpTr
                 .followRedirects(true)
                 // A public server can't redirect the app to an address on the reader's own network (DestinationPolicy).
                 .addNetworkInterceptor(PublicRedirectsInterceptor())
+                // Every request judged again on the connection it is about to use (pooled, coalesced): see ExchangeGuard.
+                .addNetworkInterceptor(ExchangeGuard())
                 // ... nor an address there at all -- a public-looking name that resolves to one, or an IP literal -- unless the reader approved
                 // that authority (PrivateAddressGuard, checked as each socket connects).
                 .dns(NameKeepingDns())

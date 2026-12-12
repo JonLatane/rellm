@@ -198,7 +198,9 @@ fun Throwable.isPrivateAddressRefusal(): Boolean {
  * ([HttpRequest.privateApproved]). So a public-looking name from someone else's data (a linked profile, a backend a server names, a redirect, a
  * Bluesky PDS) can't point the app at the reader's network -- nor an IP literal, which OkHttp never asks [Dns] about -- and approving one port of a
  * machine doesn't open its others. It judges the very address the socket is about to connect to (from the one lookup OkHttp made), so a name that
- * changes its answer (DNS rebinding) can't slip past. A connection that an approval allowed is closed when that approval is withdrawn.
+ * changes its answer (DNS rebinding) can't slip past; [ExchangeGuard] judges each request again on the connection it is about to use, so a pooled
+ * or coalesced connection serves only what may reach its address. A connection that a standing approval allowed -- the reader's own, or the one a
+ * caller's approval came from ([HttpRequest.approvedVia]) -- is closed when that approval is withdrawn.
  *
  * The iOS app's `PrivateAddressGuard` + `AddressCheckingRelay`; OkHttp lets the check sit in the socket itself ([GuardedSocketFactory]).
  */
@@ -210,26 +212,41 @@ class PrivateAddressGuard(val trust: DestinationTrust = DestinationTrust.shared)
         trust.onApprovalChange { revoker.execute(::revoke) }
     }
 
-    /** Whether a connection to [address] for [authority] (`host:port`, as the URL named it) may be made; [approved] is the one the request's caller approved. */
-    fun allows(authority: String, address: InetAddress, approved: String? = null): Boolean =
-        DestinationPolicy.isPublicAddress(address) || trust.allowsPrivateAddresses(authority) ||
-            (approved != null && DestinationPolicy.authority(approved) == DestinationPolicy.authority(authority))
+    /**
+     * Whether a request for [authority] (`host:port`, as the URL named it) may use a connection to [address]. [approved] is the authority the
+     * request's caller approved, and [via] the standing approval that approval came from (null: the reader's one explicit act, such as signing in).
+     */
+    fun allows(authority: String, address: InetAddress, approved: String? = null, via: String? = null): Boolean =
+        DestinationPolicy.isPublicAddress(address) || approval(DestinationPolicy.authority(authority), approved, via) != null
+
+    /**
+     * What lets a private connection for [authority] be made: the standing approval to watch it under, "" for the caller's one-time approval,
+     * null when nothing does.
+     */
+    private fun approval(authority: String, approved: String?, via: String?): String? {
+        if (approved != null && DestinationPolicy.authority(approved) == authority && (via == null || trust.allowsPrivateAddresses(via))) return via ?: ""
+        return authority.takeIf { trust.allowsPrivateAddresses(it) }
+    }
 
     /** Called by a socket about to connect: throws [PrivateAddressRefusedException] if it may not. */
-    internal fun admit(socket: GuardedSocket, endpoint: java.net.SocketAddress?, approved: String?) {
+    internal fun admit(socket: GuardedSocket, endpoint: java.net.SocketAddress?, approved: String?, via: String?) {
         val target = endpoint as? java.net.InetSocketAddress ?: throw PrivateAddressRefusedException()
         // An address nobody resolved would be resolved by the socket itself, out of this rule's sight; OkHttp always hands over resolved ones.
         val address = target.address ?: throw PrivateAddressRefusedException()
         // `hostString` is the name the address was looked up for (no reverse lookup), or the literal itself.
         val authority = DestinationPolicy.authority("${bracketed(target.hostString)}:${target.port}")
-        // The device's own HTTP proxy (from the system settings, never from anyone's data) may well be on the reader's network.
+        // The device's own proxy (from the system settings, never from anyone's data) may well be on the reader's network. ExchangeGuard makes sure
+        // a connection to it is used only as a proxy.
         if (SystemProxies.isProxy(authority)) return
         if (DestinationPolicy.isPublicAddress(address)) return
-        if (approved != null && DestinationPolicy.authority(approved) == authority) return
-        if (!trust.allowsPrivateAddresses(authority)) throw PrivateAddressRefusedException()
-        // Allowed by the reader's standing approval: closed if they withdraw it.
-        socket.authority = authority
-        synchronized(watched) { watched += socket }
+        // Judged and registered in one step, under the lock revoke() takes after an approval changes: a withdrawal either comes first (refused
+        // here) or finds this socket registered (and closes it, before or after it connects).
+        synchronized(watched) {
+            val standing = approval(authority, approved, via) ?: throw PrivateAddressRefusedException()
+            if (standing.isEmpty()) return
+            socket.authority = standing
+            watched += socket
+        }
     }
 
     private fun revoke() {
@@ -242,13 +259,39 @@ class PrivateAddressGuard(val trust: DestinationTrust = DestinationTrust.shared)
 
         private val revoker = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "private-address-revoker").apply { isDaemon = true } }
 
-        private fun bracketed(host: String) = if (host.contains(':') && !host.startsWith("[")) "[$host]" else host
+        internal fun bracketed(host: String) = if (host.contains(':') && !host.startsWith("[")) "[$host]" else host
     }
 }
 
-/** Makes the sockets OkHttp connects through, each checked by [guard] as it connects. [approved]: the one authority this factory's requests approve. */
-class GuardedSocketFactory private constructor(private val guard: PrivateAddressGuard, private val approved: String?) : javax.net.SocketFactory() {
-    override fun createSocket(): java.net.Socket = GuardedSocket(guard, approved)
+/** A request's caller approved [authority] for the reader's network, for as long as the standing approval of [via] lasts (null: this request only). */
+class PrivateApproval(val authority: String, val via: String?)
+
+/**
+ * Judges every request again on the connection OkHttp is about to send it over -- a fresh one, a pooled one, or an HTTP/2 connection coalesced from
+ * another name with the same address and a certificate that covers both -- so a connection made under one authority's approval never carries a
+ * request for another authority that may not reach that address. A connection through a proxy was judged when the proxy was chosen
+ * ([SystemProxies]); a direct one to the proxy's own address gets no exemption here. A network interceptor, so it sees every hop of a redirect.
+ */
+class ExchangeGuard : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val request = chain.request()
+        val route = chain.connection()?.route() ?: return chain.proceed(request)
+        val guard = (route.address.socketFactory as? GuardedSocketFactory)?.guard ?: return chain.proceed(request)
+        if (route.proxy.type() == java.net.Proxy.Type.DIRECT) {
+            val address = route.socketAddress.address ?: throw PrivateAddressRefusedException()
+            val approval = request.tag(PrivateApproval::class.java)
+            if (!guard.allows(DestinationPolicy.address(request.url), address, approval?.authority, approval?.via)) throw PrivateAddressRefusedException()
+        }
+        return chain.proceed(request)
+    }
+}
+
+/**
+ * Makes the sockets OkHttp connects through, each checked by [guard] as it connects. [approved]: the one authority this factory's requests approve,
+ * [via]: the standing approval that one comes from.
+ */
+class GuardedSocketFactory private constructor(internal val guard: PrivateAddressGuard, private val approved: String?, private val via: String?) : javax.net.SocketFactory() {
+    override fun createSocket(): java.net.Socket = GuardedSocket(guard, approved, via)
     override fun createSocket(host: String, port: Int): java.net.Socket = createSocket().apply { connect(java.net.InetSocketAddress(host, port)) }
     override fun createSocket(host: String, port: Int, localHost: InetAddress?, localPort: Int): java.net.Socket =
         createSocket().apply { bind(java.net.InetSocketAddress(localHost, localPort)); connect(java.net.InetSocketAddress(host, port)) }
@@ -259,28 +302,37 @@ class GuardedSocketFactory private constructor(private val guard: PrivateAddress
     private val approvingFactories = java.util.concurrent.ConcurrentHashMap<String, GuardedSocketFactory>()
 
     /**
-     * For requests whose caller approved [authority] for the reader's network: the same guard, plus that one authority. One per authority, so those
-     * requests pool connections among themselves only.
+     * The connections made for this factory's approval. OkHttp's pool doesn't tell connections apart by socket factory, so requests with an approval
+     * of their own get a pool of their own: a connection one approval allowed is never reused by a request without it.
      */
-    fun approving(authority: String): GuardedSocketFactory =
-        DestinationPolicy.authority(authority).let { key -> approvingFactories.getOrPut(key) { GuardedSocketFactory(guard, key) } }
+    val pool: okhttp3.ConnectionPool by lazy { okhttp3.ConnectionPool() }
+
+    /**
+     * For requests whose caller approved [authority] for the reader's network -- for as long as [via]'s standing approval lasts, or (null) for this
+     * one act of the reader's: the same guard, plus that one authority. One per approval, so those requests pool connections among themselves only.
+     */
+    fun approving(authority: String, via: String? = null): GuardedSocketFactory {
+        val key = DestinationPolicy.authority(authority)
+        val standing = via?.let { DestinationPolicy.authority(it) }
+        return approvingFactories.getOrPut("$key|${standing.orEmpty()}") { GuardedSocketFactory(guard, key, standing) }
+    }
 
     companion object {
         /** For every request without an approval of its own. One instance, so OkHttp pools connections across requests. */
-        val shared by lazy { GuardedSocketFactory(PrivateAddressGuard.shared, null) }
+        val shared by lazy { GuardedSocketFactory(PrivateAddressGuard.shared, null, null) }
 
         /** One for its own [guard] (tests). */
-        fun of(guard: PrivateAddressGuard) = GuardedSocketFactory(guard, null)
+        fun of(guard: PrivateAddressGuard) = GuardedSocketFactory(guard, null, null)
     }
 }
 
 /** A plain socket whose connect is judged by the guard first (OkHttp layers TLS over it afterwards). */
-internal class GuardedSocket(private val guard: PrivateAddressGuard, private val approved: String?) : java.net.Socket() {
-    /** The approved private authority it connected to, if a standing approval is what allowed it. */
+internal class GuardedSocket(private val guard: PrivateAddressGuard, private val approved: String?, private val via: String?) : java.net.Socket() {
+    /** The standing approval that allowed it to reach a private address, if one did: it is closed when that approval is withdrawn. */
     @Volatile var authority: String? = null
 
     override fun connect(endpoint: java.net.SocketAddress?, timeout: Int) {
-        guard.admit(this, endpoint, approved)
+        guard.admit(this, endpoint, approved, via)
         super.connect(endpoint, timeout)
     }
 }
@@ -300,28 +352,48 @@ class NameKeepingDns(private val resolver: Dns = Dns.SYSTEM) : Dns {
 
 /**
  * The device's proxy settings, passed through to OkHttp, noting which proxies they named: the one private address the guard lets any request
- * reach is the proxy the reader's own device is configured to use.
+ * reach is the proxy the reader's own device is configured to use -- one it named within the last [PROXY_MEMORY_MS], so a proxy the device no longer
+ * uses (another network, settings changed) stops being one.
+ *
+ * Behind a proxy it is the proxy that resolves the name and connects, out of the guard's sight (an HTTP proxy's socket is the proxy's, a SOCKS one
+ * isn't made by the app's socket factory at all). So an origin that is plainly on the reader's network -- an IP literal there, or a name that isn't
+ * public (`localhost`, `printer.local`, a bare machine name) -- and that the reader hasn't approved is sent direct instead, where the guard refuses it
+ * (or admits it, for a caller's one-time approval). A public-looking name is judged by the proxy alone: like the iOS app behind a proxy, a public name
+ * that the proxy resolves to a private address is not caught.
  */
 object SystemProxies : java.net.ProxySelector() {
-    private val seen = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val seen = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private const val PROXY_MEMORY_MS = 120_000L
+
+    /** Whose approvals decide which origins may go through a proxy (the shared ones; tests swap theirs in). */
+    @Volatile internal var trust: DestinationTrust = DestinationTrust.shared
 
     override fun select(uri: java.net.URI?): List<java.net.Proxy> {
         val proxies = getDefault()?.takeIf { it !== this }?.select(uri) ?: listOf(java.net.Proxy.NO_PROXY)
+        if (proxies.all { it.type() == java.net.Proxy.Type.DIRECT }) return proxies
+        if (uri != null && !mayProxy(uri)) return listOf(java.net.Proxy.NO_PROXY)
+        val now = System.currentTimeMillis()
         for (proxy in proxies) {
             val address = proxy.address() as? java.net.InetSocketAddress ?: continue
-            seen += DestinationPolicy.authority("${bracket(address.hostString)}:${address.port}")
-            address.address?.hostAddress?.let { seen += DestinationPolicy.authority("${bracket(it.substringBefore('%'))}:${address.port}") }
+            seen[DestinationPolicy.authority("${PrivateAddressGuard.bracketed(address.hostString)}:${address.port}")] = now
+            address.address?.hostAddress?.let { seen[DestinationPolicy.authority("${PrivateAddressGuard.bracketed(it.substringBefore('%'))}:${address.port}")] = now }
         }
         return proxies
+    }
+
+    /** Whether [uri]'s origin may be left to a proxy: a public-looking name, or an approved authority. */
+    internal fun mayProxy(uri: java.net.URI): Boolean {
+        val host = uri.host ?: return false
+        if (DestinationPolicy.isPublic(host)) return true
+        val port = if (uri.port > 0) uri.port else if (uri.scheme.equals("http", true)) 80 else 443
+        return trust.allowsPrivateAddresses("${PrivateAddressGuard.bracketed(host.removeSurrounding("[", "]"))}:$port")
     }
 
     override fun connectFailed(uri: java.net.URI?, sa: java.net.SocketAddress?, ioe: IOException?) {
         getDefault()?.takeIf { it !== this }?.connectFailed(uri, sa, ioe)
     }
 
-    internal fun isProxy(authority: String): Boolean = authority in seen
-
-    private fun bracket(host: String) = if (host.contains(':') && !host.startsWith("[")) "[$host]" else host
+    internal fun isProxy(authority: String): Boolean = seen[authority]?.let { System.currentTimeMillis() - it < PROXY_MEMORY_MS } ?: false
 }
 
 /**
@@ -329,7 +401,7 @@ object SystemProxies : java.net.ProxySelector() {
  * may name a sibling backend, and the usual gRPC ports are probed on a private address, only for these. The app keeps it current as the accounts
  * change; a public server never needs it.
  */
-class DestinationTrust(servers: List<String> = emptyList(), networkHosts: List<String> = emptyList()) {
+class DestinationTrust(servers: List<String> = emptyList(), networkHosts: List<String> = emptyList(), private val standingServers: List<String>? = null) {
     private var servers: List<String> = servers
     private var networkHosts: Set<String> = networkHosts.map { DestinationPolicy.authority(it) }.toSet()
     private var changes = 0
@@ -377,7 +449,14 @@ class DestinationTrust(servers: List<String> = emptyList(), networkHosts: List<S
 
     /** The same approvals plus [host]: what one explicit action by the reader (signing in to a server) is allowed to reach. */
     @Synchronized
-    fun including(host: String): DestinationTrust = DestinationTrust(servers + host, networkHosts.toList())
+    fun including(host: String): DestinationTrust = DestinationTrust(servers + host, networkHosts.toList(), standingServers = servers)
+
+    /** Whether [host] is approved for good -- not only by the one act [including] added it for. */
+    @Synchronized
+    fun standing(host: String): Boolean {
+        val wanted = DestinationPolicy.authority(host)
+        return (standingServers ?: servers).any { DestinationPolicy.authority(it) == wanted }
+    }
 
     /** Whether [host] (at its port, 443 when none) is one of them. */
     @Synchronized

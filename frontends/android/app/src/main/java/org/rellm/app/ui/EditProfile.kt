@@ -92,11 +92,23 @@ fun EditProfilePage(accountId: String) {
     suspend fun load() {
         try { apply(data.ownProfile()) } catch (e: CancellationException) { throw e } catch (e: Exception) { loadFailed = original == null }
     }
-    // After a contact is verified only the verified contact's fields and the baseline are refreshed -- the rest of the form keeps what is being typed.
+    // After a contact is verified the baseline is refreshed and so is the verified contact. Every other field keeps what the reader typed, but one they
+    // haven't touched follows the fresh baseline too: left at the old value it would read as an edit, and a save would undo what another device
+    // changed meanwhile.
     suspend fun reloadContact(emailToo: Boolean) {
         try {
             val fresh = data.ownProfile()
+            val old = original
             original = fresh
+            if (old != null) {
+                if (realName == old.realName) realName = fresh.realName
+                if (username == old.username) username = fresh.username
+                if (bio == old.bio) bio = fresh.bio
+                if (visibility == (old.visibility ?: VisibilityChoice.SERVER_PUBLIC)) visibility = fresh.visibility ?: VisibilityChoice.SERVER_PUBLIC
+                if (approves == old.approvesFollowers) approves = fresh.approvesFollowers
+                if (tagFreely == old.friendsTagFreely) tagFreely = fresh.friendsTagFreely
+                if (emailToo) { if (phone.change(old.phone) == null) phone = ContactFields(fresh.phone) } else if (email.change(old.email) == null) email = ContactFields(fresh.email)
+            }
             if (emailToo) email = ContactFields(fresh.email) else phone = ContactFields(fresh.phone)
         } catch (e: CancellationException) { throw e } catch (_: Exception) { }
     }
@@ -174,7 +186,7 @@ fun EditProfilePage(accountId: String) {
 
     if (pickingAvatar) {
         val picked = remember { mutableStateListOf<MediaItem>() }
-        MediaAttachDialog(account, picked) {
+        MediaAttachDialog(account, picked, onCancel = { pickingAvatar = false }) {
             pickingAvatar = false
             picked.firstOrNull { it.kind == org.rellm.core.feed.MediaKind.IMAGE }?.let { avatar = AvatarEdit.Picked(it) }
         }

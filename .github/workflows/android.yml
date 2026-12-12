@@ -184,10 +184,14 @@ jobs:
           RUN_NUMBER: ${{ github.run_number }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
-          # 1000 + 10 x run number + (attempt - 1, at most 9): below 1000 stays free for a first upload made by hand, each push is
-          # higher than the last, and re-running a run (a new attempt, the same run number) can't repeat a code Play has already seen.
-          attempt=$(( RUN_ATTEMPT > 10 ? 10 : RUN_ATTEMPT ))
-          echo "code=$(( 1000 + RUN_NUMBER * 10 + attempt - 1 ))" >> "$GITHUB_OUTPUT"
+          # 1000 + 10 x run number + (attempt - 1): below 1000 stays free for a first upload made by hand, each push is higher than the
+          # last, and re-running a run (a new attempt, the same run number) can't repeat a code Play has already seen. A run has room for
+          # 10 attempts; past that its code would run into the next run's, so it stops rather than reuse one (start a new run instead).
+          if [ "$RUN_ATTEMPT" -gt 10 ]; then
+            echo "::error::Attempt $RUN_ATTEMPT of run $RUN_NUMBER has no version code left; start a new run (workflow_dispatch) instead."
+            exit 1
+          fi
+          echo "code=$(( 1000 + RUN_NUMBER * 10 + RUN_ATTEMPT - 1 ))" >> "$GITHUB_OUTPUT"
 
       - name: Build the signed bundle
         if: steps.credentials.outputs.ready == 'true'

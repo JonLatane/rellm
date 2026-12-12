@@ -268,11 +268,14 @@ class RellmDataSource(
     data class EditablePost(
         val id: String, val authorId: String, val title: String, val content: String, val link: String,
         val visibility: VisibilityModeration.Visibility?, val moderation: VisibilityModeration.Moderation, val mediaIds: List<String>, val replyToPostId: String?,
+        /** An event's or occasion's own post: `MODERATE_EVENTS` moderates it as well as `MODERATE_POSTS` (the server's `UpdatePost` rule). */
+        val isEventPost: Boolean = false,
     ) {
         constructor(post: Posts.Post) : this(
             post.id, if (post.hasAuthor()) post.author.userId else "", if (post.hasTitle()) post.title else "", if (post.hasContent()) post.content else "",
             if (post.hasLink()) post.link else "", post.visibility.takeIf { it != VisibilityModeration.Visibility.VISIBILITY_UNKNOWN && it != VisibilityModeration.Visibility.UNRECOGNIZED },
             post.moderation, post.mediaList.map { it.id }, if (post.hasReplyToPostId()) post.replyToPostId else null,
+            post.context == Posts.PostContext.EVENT || post.context == Posts.PostContext.OCCASION,
         )
     }
 

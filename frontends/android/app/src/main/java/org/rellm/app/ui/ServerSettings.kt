@@ -411,7 +411,8 @@ private fun ThemeForm(config: ServerConfiguration, account: org.rellm.core.accou
     }
     Note("Pick images from your media. They must be visible to everyone to be used as a logo.")
     slot?.let { chosen ->
-        MediaAttachDialog(account, picked, publicImagesOnly = true) {
+        // Only Done publishes the pick: Back, a tap outside or Cancel leaves the logo as it was.
+        MediaAttachDialog(account, picked, publicImagesOnly = true, onCancel = { slot = null; picked.clear() }) {
             slot = null
             picked.lastOrNull()?.takeIf { it.kind == org.rellm.core.feed.MediaKind.IMAGE && it.visibility == rellm.VisibilityModeration.Visibility.GLOBAL_PUBLIC }?.let { item -> scope.launch { saveLogo(chosen, item.mediaId) } }
             picked.clear()

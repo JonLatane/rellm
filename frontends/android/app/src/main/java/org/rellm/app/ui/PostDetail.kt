@@ -172,7 +172,8 @@ private fun DetailActions(
         Box(Modifier.weight(1f)) { PostActions(thread.post, onReply = onReply) }
         // A moderator who isn't the author (or an admin) can't edit or delete the post, but can still moderate it.
         val canEditPost = viewer != null && viewer.canEdit(thread.editable.authorId)
-        val canModerate = viewer != null && onModerate != null && viewer.can(rellm.Permissions.Permission.MODERATE_POSTS)
+        val canModerate = viewer != null && onModerate != null && (viewer.can(rellm.Permissions.Permission.MODERATE_POSTS) ||
+            (thread.editable.isEventPost && viewer.can(rellm.Permissions.Permission.MODERATE_EVENTS)))
         if (canEditPost || canModerate) Box {
             IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
             DropdownMenu(menu, { menu = false }) {

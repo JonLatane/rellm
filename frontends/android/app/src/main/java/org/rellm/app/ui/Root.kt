@@ -410,10 +410,14 @@ private fun AppBottomBar(branding: ServerBranding, tabs: List<AppTab>, model: Ap
     var stripWidth by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     // A pill floating over the page's background rather than a bar across the whole width (the iOS app's floating tab bar). As on iOS every
     // tab is in one strip: few tabs sit in the middle, more than fit scroll sideways (fading at the ends), and the selected one is kept in view.
-    LaunchedEffect(nav.selectedTab, stripWidth, spans[nav.selectedTab]) {
+    val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+    LaunchedEffect(nav.selectedTab, stripWidth, spans[nav.selectedTab], rtl) {
         val (x, w) = spans[nav.selectedTab] ?: return@LaunchedEffect
         if (stripWidth == 0) return@LaunchedEffect
-        scroll.animateScrollTo((x + w / 2 - stripWidth / 2).coerceIn(0, scroll.maxValue))
+        // A tab's position is measured from the left; a right-to-left strip scrolls from its right end (0 = scrolled to the start, on the right).
+        val center = x + w / 2
+        val fromStart = if (rtl) scroll.maxValue + stripWidth - center else center
+        scroll.animateScrollTo((fromStart - stripWidth / 2).coerceIn(0, scroll.maxValue))
     }
     Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp)) {
         Surface(color = theme.nav, contentColor = theme.onNav, shape = RoundedCornerShape(28.dp), shadowElevation = 10.dp, modifier = Modifier.fillMaxWidth().height(64.dp)) {
@@ -468,7 +472,9 @@ private fun AppRail(branding: ServerBranding, tabs: List<AppTab>, model: AppMode
         indicatorColor = theme.onNav.copy(alpha = 0.16f),
     )
     // The iOS sidebar's counterpart: a button at the top folds it away, the tabs scroll when there are more than fit, and Accounts sits at its foot.
+    // At most a narrow column, whatever the server names its tabs or the reader's font scale: a long title is cut short, never the page.
     NavigationRail(
+        modifier = Modifier.widthIn(max = 96.dp),
         containerColor = theme.nav, contentColor = theme.onNav,
         header = { IconButton(onClick = { model.prefs.chooseSidebarExpanded(false) }) { Icon(Icons.AutoMirrored.Filled.MenuOpen, "Hide sidebar", Modifier.graphicsLayer { scaleX = -1f }) } },
     ) {
@@ -476,7 +482,7 @@ private fun AppRail(branding: ServerBranding, tabs: List<AppTab>, model: AppMode
             tabs.forEachIndexed { index, tab ->
                 NavigationRailItem(
                     selected = nav.selectedTab == index, onClick = { nav.select(index) },
-                    icon = { TabIcon(tab, model) }, label = { Text(tab.title, maxLines = 1, fontSize = 11.sp) },
+                    icon = { TabIcon(tab, model) }, label = { Text(tab.title, maxLines = 1, fontSize = 11.sp, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
                     colors = itemColors,
                 )
             }
@@ -485,7 +491,7 @@ private fun AppRail(branding: ServerBranding, tabs: List<AppTab>, model: AppMode
         NavigationRailItem(
             selected = nav.panel == Panel.ACCOUNTS, onClick = { nav.open(Panel.ACCOUNTS) },
             icon = { if (signedIn) AccountsMenuIcon(book, model) else Icon(Icons.Filled.AccountCircle, null) },
-            label = { Text(if (signedIn) "Accounts" else "Login", maxLines = 1, fontSize = 11.sp) },
+            label = { Text(if (signedIn) "Accounts" else "Login", maxLines = 1, fontSize = 11.sp, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
             colors = itemColors, modifier = Modifier.padding(bottom = 8.dp),
         )
     }
