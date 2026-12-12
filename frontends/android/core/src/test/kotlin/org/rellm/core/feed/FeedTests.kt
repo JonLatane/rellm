@@ -367,6 +367,10 @@ class ProfileEditTests {
         val retyped = ContactFields(old).copy(value = "c@d.co")
         assertEquals("c@d.co", retyped.rebased(old, fresh).value)
         assertNotNull(retyped.rebased(old, fresh).change(fresh))
+        // A stray space after the saved address isn't a typed one: sign-in still follows the server, and a save sends no stale flag.
+        val spaced = ContactFields(old).copy(value = "a@b.co ")
+        assertTrue(spaced.rebased(old, fresh).useForSignIn)
+        assertNull(spaced.rebased(old, fresh).change(fresh))
         // Settings chosen for one address never move to another: if another device replaced the saved address meanwhile, all of it follows the server.
         val replaced = fresh.copy(value = "e@f.co", visibility = VisibilityChoice.PRIVATE, consent = false)
         assertEquals(ContactFields(replaced), edited.rebased(old, replaced))

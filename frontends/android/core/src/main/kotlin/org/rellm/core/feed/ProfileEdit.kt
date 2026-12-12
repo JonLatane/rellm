@@ -32,8 +32,9 @@ data class ContactFields(
     fun rebased(old: ContactDetail?, fresh: ContactDetail?): ContactFields {
         val was = ContactFields(old)
         val now = ContactFields(fresh)
-        if (value != was.value) return this
-        if (was.value != now.value) return now
+        // Compared as `change` does, trimmed: a stray space after the saved address isn't a typed address.
+        if (value.trim() != was.value.trim()) return this
+        if (was.value.trim() != now.value.trim()) return now
         return ContactFields(
             value = now.value,
             visibility = if (visibility == was.visibility) now.visibility else visibility,
