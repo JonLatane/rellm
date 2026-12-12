@@ -138,12 +138,12 @@ final class PublicRedirectsDelegate: NSObject, URLSessionTaskDelegate, @unchecke
     enum Addresses: Sendable {
         /// Not here: the session's connections go through the `AddressCheckingRelay`, which judges every one.
         case relayed
-        /// Looked up before it is followed (a session that can't go through the relay). Behind a system proxy, which resolves names
-        /// itself (a name may resolve only there), only an IP literal is judged.
+        /// Looked up before it is followed (a session that can't go through the relay); behind a system proxy, a name that doesn't
+        /// resolve here is left to the proxy (`PrivateAddressGuard.proxiedCheck`).
         case checked
-        /// Not followed at all: the session carries requests approved for the reader's network by their caller, an approval for
-        /// that one authority, and it connects directly -- a check made before following couldn't stop its own later lookup from
-        /// getting another answer.
+        /// Not followed by the session: it carries requests approved for the reader's network by their caller, an approval for that
+        /// one authority, and it connects directly -- a check made before following couldn't stop its own later lookup from getting
+        /// another answer. `URLSessionTransport` asks the new address again as an ordinary request (relayed or checked) instead.
         case sameAuthorityOnly
     }
 
@@ -177,14 +177,17 @@ final class PublicRedirectsDelegate: NSObject, URLSessionTaskDelegate, @unchecke
         case .sameAuthorityOnly:
             completionHandler(nil)
         case .checked:
-            if GuardedNetwork.systemProxyIsConfigured() {
-                completionHandler(PrivateAddressGuard.shared.literalDecision(host: host, port: port) == .refused ? nil : request)
-                return
-            }
-            // A public-looking name that resolves to a private address isn't followed either. URLSession calls the handler once,
-            // from any thread; the box only carries it to the task (not every SDK marks it Sendable).
+            // A public-looking name that resolves to a private address isn't followed either (behind a system proxy too, which may not
+            // carry this hop: `proxiedCheck`). URLSession calls the handler once, from any thread; the box only carries it to the task
+            // (not every SDK marks it Sendable).
             let reply = RedirectReply(completionHandler)
-            Task { reply.send(await PrivateAddressGuard.shared.check(host: host, port: port).allows ? request : nil) }
+            let proxied = GuardedNetwork.systemProxyIsConfigured()
+            Task {
+                let decision = proxied
+                    ? await PrivateAddressGuard.shared.proxiedCheck(host: host, port: port)
+                    : await PrivateAddressGuard.shared.check(host: host, port: port)
+                reply.send(decision.allows ? request : nil)
+            }
         }
     }
 }
@@ -268,6 +271,16 @@ struct PrivateAddressGuard: Sendable {
     func check(host: String, port: Int) async -> Decision {
         let guardian = self
         return await Task.detached { guardian.decision(host: host, port: port) }.value
+    }
+
+    /// The rule while a system proxy is configured. Whether a request actually goes through it isn't known here (an exclusion or a
+    /// PAC file's `DIRECT` sends it straight out), so a name is still looked up: one that resolves into the reader's network is refused
+    /// unless approved, as without a proxy. A name that doesn't resolve here may be one only the proxy can resolve, so it is let through
+    /// (`.connect([])`): if the system sends it direct after all, it fails to resolve there too. An IP literal needs no lookup.
+    func proxiedCheck(host: String, port: Int) async -> Decision {
+        if let literal = literalDecision(host: host, port: port) { return literal }
+        let decision = await check(host: host, port: port)
+        return decision == .unresolved ? .connect([]) : decision
     }
 
     /// `getaddrinfo`: the addresses the system resolves `host` to, in network byte order -- an IPv6 address with an interface scope

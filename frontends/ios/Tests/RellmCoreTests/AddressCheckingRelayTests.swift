@@ -231,12 +231,32 @@ final class AddressCheckingRelayTests: XCTestCase {
     }
 
     func testAConnectAttemptEndsWhenTheClientHangsUp() throws {
-        // 10.255.255.1 is unroutable: the attempt would wait out its whole deadline.
+        // A connection attempt that stays pending, on any runner: a local listener whose accept queue is full drops further connection
+        // requests (the attempt keeps retrying), where an outside address could be rejected at once and make the test pass vacuously.
+        let (listener, port) = try AddressCheckingRelay.listen(preferring: 0)
+        defer { _ = Darwinish.close(listener) }
+        _ = Darwinish.listen(listener, 0)
+        var filling: [Int32] = []
+        defer { filling.forEach { _ = Darwinish.close($0) } }
+        let (idle0, idle1) = try socketPair()
+        defer { _ = Darwinish.close(idle0); _ = Darwinish.close(idle1) }
+        var pending = false
+        for _ in 0..<64 {
+            let started = Date()
+            if let socket = Sockets.connect(to: [[127, 0, 0, 1]], port: port, timeoutMillis: 600, unless: idle0) {
+                filling.append(socket)
+            } else if Date().timeIntervalSince(started) >= 0.5 {
+                pending = true  // the queue is full: this one waited out its deadline
+                break
+            }
+        }
+        guard pending else { throw XCTSkip("couldn't fill a listener's accept queue on this runner") }
+
         let (pair0, pair1) = try socketPair()
         defer { _ = Darwinish.close(pair0) }
         let start = Date()
         DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { _ = Darwinish.close(pair1) }
-        XCTAssertNil(Sockets.connect(to: [[10, 255, 255, 1]], port: 9, timeoutMillis: 5000, unless: pair0))
+        XCTAssertNil(Sockets.connect(to: [[127, 0, 0, 1]], port: port, timeoutMillis: 5000, unless: pair0))
         XCTAssertLessThan(Date().timeIntervalSince(start), 3, "it gave up when the client left, not at the deadline")
     }
 

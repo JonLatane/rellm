@@ -133,6 +133,53 @@ final class DestinationPolicyTests: XCTestCase {
         XCTAssertEqual(addressGuard.literalDecision(host: "8.8.8.8", port: 443), .connect([[8, 8, 8, 8]]))
     }
 
+    func testBehindASystemProxyANameThatResolvesPrivatelyIsStillRefused() async {
+        // A proxy exclusion or a PAC file's DIRECT can send the request straight out, so a name that resolves into the reader's network
+        // is refused whether or not a proxy is configured; one that doesn't resolve here is the proxy's to resolve.
+        let addressGuard = PrivateAddressGuard(trust: DestinationTrust(["approved.example"])) { name in
+            switch name {
+            case "rebind.example", "approved.example": return [[192, 168, 1, 1]]
+            case "public.example": return [[93, 184, 216, 34]]
+            default: return nil
+            }
+        }
+        let refused = await addressGuard.proxiedCheck(host: "rebind.example", port: 443)
+        XCTAssertEqual(refused, .refused)
+        let approved = await addressGuard.proxiedCheck(host: "approved.example", port: 443)
+        XCTAssertEqual(approved, .connect([[192, 168, 1, 1]]))
+        let proxyOnly = await addressGuard.proxiedCheck(host: "proxy-only.example", port: 443)
+        XCTAssertEqual(proxyOnly, .connect([]), "not resolvable here: left to the proxy")
+        let literal = await addressGuard.proxiedCheck(host: "10.0.0.1", port: 443)
+        XCTAssertEqual(literal, .refused)
+    }
+
+    func testAnApprovedRequestIsAskedAgainAsAnOrdinaryOneWhereItsServerRedirects() {
+        let post = { () -> URLRequest in
+            var r = URLRequest(url: URL(string: "https://old.example/rellm.Rellm/Login")!)
+            r.httpMethod = "POST"
+            r.httpBody = Data([1, 2, 3])
+            r.setValue("application/grpc-web+proto", forHTTPHeaderField: "Content-Type")
+            return r
+        }()
+        func response(_ status: Int, _ location: String) -> HTTPURLResponse {
+            HTTPURLResponse(url: post.url!, statusCode: status, httpVersion: nil, headerFields: ["Location": location])!
+        }
+        // A server that moved keeps the call as it was (307/308)...
+        let moved = URLSessionTransport.crossAuthorityRedirect(post, response(308, "https://new.example/rellm.Rellm/Login"))
+        XCTAssertEqual(moved?.url?.absoluteString, "https://new.example/rellm.Rellm/Login")
+        XCTAssertEqual(moved?.httpMethod, "POST")
+        XCTAssertEqual(moved?.httpBody, Data([1, 2, 3]))
+        // ...a 303 becomes a GET, as URLSession would send it...
+        let seeOther = URLSessionTransport.crossAuthorityRedirect(post, response(303, "https://new.example/done"))
+        XCTAssertEqual(seeOther?.httpMethod, "GET")
+        XCTAssertNil(seeOther?.httpBody)
+        // ...and a redirect within the same authority, or a non-redirect, is not one.
+        XCTAssertNil(URLSessionTransport.crossAuthorityRedirect(post, response(307, "/elsewhere")))
+        XCTAssertNil(URLSessionTransport.crossAuthorityRedirect(post, response(307, "https://old.example:443/x")))
+        XCTAssertNil(URLSessionTransport.crossAuthorityRedirect(post, response(200, "https://new.example/")))
+        XCTAssertNotNil(URLSessionTransport.crossAuthorityRedirect(post, response(307, "https://old.example:8443/x")), "another port is another authority")
+    }
+
     func testAScopedIPv6AddressIsJudgedByItsAddress() {
         let linkLocal: [UInt8] = [0xfe, 0x80] + Array(repeating: 0, count: 13) + [1] + [0, 0, 0, 3]
         XCTAssertFalse(DestinationPolicy.isPublicAddress(linkLocal))
@@ -179,6 +226,19 @@ final class DestinationPolicyTests: XCTestCase {
         let book = try JSONDecoder().decode(AccountBook.self, from: Data(old.utf8))
         XCTAssertEqual(book.autoAddedServers, ["dev.local"])
         XCTAssertEqual(book.approvedRellmServers(main: "a.example"), ["a.example", "mine.example"])
+    }
+
+    func testApprovingARecommendedServerChangesWhatTheFeedsWatch() {
+        // The feeds reload on `feedContext`: a recommended server the reader then adds (clearing its mark) must change it, or a source
+        // refused while it was only recommended would stay failed until something else reloaded.
+        var book = AccountBook()
+        book.extraServers = ["192.168.1.5:8000"]
+        book.autoAddedServers = ["192.168.1.5:8000"]
+        let before = book.feedContext
+        XCTAssertFalse(book.approvedRellmServers(main: "rellm.org").contains("192.168.1.5:8000"))
+        book.autoAddedServers.removeAll()
+        XCTAssertTrue(book.approvedRellmServers(main: "rellm.org").contains("192.168.1.5:8000"))
+        XCTAssertNotEqual(book.feedContext, before)
     }
 
     func testAServerOnlyTheRecommendationsAddedIsNoApprovalToContactAPrivateAddress() {

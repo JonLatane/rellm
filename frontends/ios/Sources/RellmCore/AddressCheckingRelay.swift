@@ -445,7 +445,8 @@ enum Sockets {
     }
 
     /// `sendAll` for the tunnel: a peer that has stopped reading is waited for in `poll` a second at a time, asking `keepGoing` each
-    /// time (so a withdrawn approval ends even a backed-up tunnel), and given up on after `limitMillis`.
+    /// time (so a withdrawn approval ends even a backed-up tunnel), and given up on after `limitMillis`. The socket must be non-blocking
+    /// (`pump` makes it so): Darwin's `send` can still wait out the socket's send timeout with `MSG_DONTWAIT` alone.
     static func sendAll(_ socket: Int32, _ bytes: ArraySlice<UInt8>, limitMillis: Int32, while keepGoing: () -> Bool) -> Bool {
         var offset = bytes.startIndex
         var waited: Int32 = 0
@@ -574,6 +575,12 @@ enum Sockets {
     /// Copies bytes both ways until either side closes or errs, nothing moves for `idleMillis`, or `keepGoing` (asked about once a
     /// second) says no.
     static func pump(_ a: Int32, _ b: Int32, idleMillis: Int32, while keepGoing: () -> Bool = { true }) {
+        // Nothing here may block: every wait is a `poll` that comes back to `keepGoing` at least once a second. (Both sockets are closed
+        // when the tunnel ends, so their flags needn't be put back.)
+        for socket in [a, b] {
+            let flags = fcntl(socket, F_GETFL, 0)
+            if flags >= 0 { _ = fcntl(socket, F_SETFL, flags | O_NONBLOCK) }
+        }
         var buffer = [UInt8](repeating: 0, count: 64 * 1024)
         var pollers = [pollfd(fd: a, events: Int16(POLLIN), revents: 0), pollfd(fd: b, events: Int16(POLLIN), revents: 0)]
         var idle: Int32 = 0
@@ -595,7 +602,7 @@ enum Sockets {
                 let from = index == 0 ? a : b
                 let to = index == 0 ? b : a
                 let count = buffer.withUnsafeMutableBytes { recv(from, $0.baseAddress, $0.count, 0) }
-                if count < 0, errno == EINTR { continue }
+                if count < 0, errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK { continue }
                 guard count > 0, sendAll(to, buffer[0..<count], limitMillis: 60_000, while: keepGoing) else { return }
             }
         }

@@ -41,13 +41,13 @@ struct URLSessionTransport: HTTPTransport {
         let route = route(privateApproved)
         let host = request.url?.host
         // A public-looking name that resolves into the reader's network isn't asked (unless the reader approved that authority): the
-        // relay refuses it where the connection is made; without one it is looked up first -- except behind a system proxy, which
-        // resolves names itself (a name may resolve only there), where only an IP literal can be judged.
+        // relay refuses it where the connection is made; without one it is looked up first -- behind a system proxy too, which may not
+        // carry this request (an exclusion, a PAC file's DIRECT), though a name only the proxy can resolve is let through (`proxiedCheck`).
         if !privateApproved, route.relay == nil, let url = request.url, let host {
             let port = url.port ?? (url.scheme == "http" ? 80 : 443)
-            let decision = route.proxied ? addressGuard.literalDecision(host: host, port: port) : await addressGuard.check(host: host, port: port)
+            let decision = route.proxied ? await addressGuard.proxiedCheck(host: host, port: port) : await addressGuard.check(host: host, port: port)
             switch decision {
-            case .connect, nil: break
+            case .connect: break
             case .refused: throw RellmClientError.destinationRefused
             case .unresolved: throw URLError(.cannotFindHost)
             }
@@ -55,6 +55,12 @@ struct URLSessionTransport: HTTPTransport {
         do {
             let (data, response) = try await route.session.data(for: request)
             guard let http = response as? HTTPURLResponse else { throw RellmClientError.notHTTP }
+            // An approved request follows no redirect to another authority itself (its approval is for that one authority, and its direct
+            // session can't judge where another would connect). It is asked again there as an ordinary request -- through the relay, or
+            // checked -- so a server that moved to a new public name still answers, and a hop into the reader's network is still refused.
+            if privateApproved, let next = Self.crossAuthorityRedirect(request, http) {
+                return try await send(next, privateApproved: false)
+            }
             return (data, http)
         } catch {
             // The relay's refusal reaches the session as a generic proxy failure: it is reported as one only for the connection that
@@ -66,6 +72,29 @@ struct URLSessionTransport: HTTPTransport {
             }
             throw error
         }
+    }
+}
+
+extension URLSessionTransport {
+    /// The request `response` redirects `request` to, when it is a redirect to another authority (what `URLSession` would have sent:
+    /// 307/308 keep the method and body, 301/302/303 turn anything but GET/HEAD into a GET without one); nil otherwise.
+    static func crossAuthorityRedirect(_ request: URLRequest, _ response: HTTPURLResponse) -> URLRequest? {
+        guard [301, 302, 303, 307, 308].contains(response.statusCode), let from = request.url,
+            let location = response.value(forHTTPHeaderField: "Location"), let to = URL(string: location, relativeTo: from)?.absoluteURL,
+            let scheme = to.scheme?.lowercased(), scheme == "https" || scheme == "http", let fromHost = from.host, let toHost = to.host
+        else { return nil }
+        func port(_ url: URL) -> Int { url.port ?? (url.scheme?.lowercased() == "http" ? 80 : 443) }
+        guard PrivateAddressGuard.authority(fromHost, port(from)) != PrivateAddressGuard.authority(toHost, port(to)) else { return nil }
+        var next = request
+        next.url = to
+        let method = request.httpMethod?.uppercased() ?? "GET"
+        if response.statusCode != 307, response.statusCode != 308, method != "GET", method != "HEAD" {
+            next.httpMethod = "GET"
+            next.httpBody = nil
+            next.setValue(nil, forHTTPHeaderField: "Content-Type")
+            next.setValue(nil, forHTTPHeaderField: "Content-Length")
+        }
+        return next
     }
 }
 
