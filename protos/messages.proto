@@ -209,6 +209,32 @@ message GetPushSubscriptionStatusResponse {
   bool registered = 1;
 }
 
+// Which Apple Push Notification service a device token belongs to: a build signed for the App Store / TestFlight gets
+// production tokens, one run from Xcode gets sandbox tokens, and a token only works against the service that issued it.
+enum ApnsEnvironment {
+  // Builds from TestFlight or the App Store (`aps-environment` = `production`).
+  APNS_PRODUCTION = 0;
+  // Builds run from Xcode (`aps-environment` = `development`).
+  APNS_SANDBOX = 1;
+}
+
+// Registers (or re-registers) an iPhone, iPad or Mac running the native Rellm app to get push notifications for the current
+// user. See [`RegisterApnsDevice`](#grpc-api-RegisterApnsDevice)'s own RPC doc comment.
+message RegisterApnsDeviceRequest {
+  // The device token iOS hands the app (`didRegisterForRemoteNotificationsWithDeviceToken`), as lowercase hex.
+  string device_token = 1;
+  // The app's bundle identifier (the push's `apns-topic`): one app per brand serves many servers, and each has its own.
+  string bundle_id = 2;
+  ApnsEnvironment environment = 3;
+}
+
+// Unregisters a device token for the current user, e.g. on sign-out. See
+// [`UnregisterApnsDevice`](#grpc-api-UnregisterApnsDevice)'s own RPC doc comment.
+message UnregisterApnsDeviceRequest {
+  // The device token to unregister, as previously passed to [`RegisterApnsDevice`](#grpc-api-RegisterApnsDevice).
+  string device_token = 1;
+}
+
 enum MessageListingType {
   // Gets messages sent to the current user, and messages (purportedly) sent by the user.
   PERSONAL_MESSAGES = 0;
