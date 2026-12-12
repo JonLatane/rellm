@@ -114,11 +114,10 @@ class DestinationPolicyTests {
         }
     }
 
-    @Test fun anUnapprovedPrivateAddressIsOnlyAskedOn443AndNeverAtAnExplicitPort() = runBlocking {
+    @Test fun anUnapprovedPrivateAddressIsNeverSentAnything() = runBlocking {
         val none = Fake { notFound }
         login(RellmRpc(none, trust = DestinationTrust()), "192.168.1.5")
-        assertTrue(none.urls.isNotEmpty())
-        assertFalse(27707 in none.ports, "no probing of 27707 on an unapproved private address")
+        assertTrue(none.urls.isEmpty(), "not even at 443 (a pinned private recommendation reads nothing until the reader adds it or signs in)")
         val approved = Fake { notFound }
         login(RellmRpc(approved, trust = DestinationTrust(listOf("192.168.1.5"))), "192.168.1.5")
         assertTrue(27707 in approved.ports, "a private deployment the reader approved still uses its gRPC port")
@@ -137,7 +136,7 @@ class DestinationPolicyTests {
         val signIn = Fake { notFound }
         login(RellmRpc(signIn, trust = DestinationTrust()), "192.168.1.5:8000", approving = true)
         assertTrue(signIn.urls.isNotEmpty())
-        assertTrue(RellmServerClient.permits("192.168.1.5:443", "192.168.1.5", DestinationTrust()))
+        assertFalse(RellmServerClient.permits("192.168.1.5:443", "192.168.1.5", DestinationTrust()))
         assertTrue(RellmServerClient.permits("192.168.1.5:8000", "192.168.1.5:8000", DestinationTrust(listOf("192.168.1.5:8000"))))
     }
 
@@ -149,7 +148,7 @@ class DestinationPolicyTests {
         }
         val rpc = RellmRpc(said, trust = trust)
         login(rpc, "192.168.1.5")
-        assertFalse(27707 in said.ports, "unapproved: 443 only")
+        assertTrue(said.urls.isEmpty(), "unapproved: nothing at all")
         trust.set(listOf("192.168.1.5"))
         login(rpc, "192.168.1.5")
         assertTrue(27707 in said.ports, "approval gained: the gRPC port is tried, not the remembered fallback")
@@ -159,7 +158,7 @@ class DestinationPolicyTests {
         trust.set(emptyList())
         val revoked = said.urls.size
         login(rpc, "192.168.1.5")
-        assertFalse(27707 in said.ports.drop(revoked), "approval revoked: the remembered 27707 isn't used")
+        assertEquals(revoked, said.urls.size, "approval revoked: nothing is sent, the remembered port isn't used")
     }
 
     @Test fun aProfileDoesNotMakeTheFeedsReadAPrivateServerItNames() {
@@ -200,6 +199,36 @@ class DestinationPolicyTests {
         val book = Json { ignoreUnknownKeys = true }.decodeFromString(AccountBook.serializer(), old)
         assertEquals(listOf("dev.local"), book.autoAdded)
         assertEquals(listOf("a.example", "mine.example"), book.approvedRellmServers("a.example"))
+    }
+
+    @Test fun anAddressIsPublicOnlyOutsidePrivateLoopbackAndReservedRanges() {
+        fun ip(text: String) = java.net.InetAddress.getByName(text)
+        for (private in listOf(
+            "127.0.0.1", "10.1.2.3", "172.16.0.1", "172.31.255.255", "192.168.0.10", "169.254.169.254", "100.64.0.1", "0.0.0.0", "224.0.0.1", "255.255.255.255",
+            "198.18.0.1", "::1", "::", "fe80::1", "fd00::1", "fc00::1", "::ffff:10.0.0.1", "::10.0.0.1", "2002:0a00:0001::", "64:ff9b::a00:1", "2001:db8::1",
+        )) assertFalse(DestinationPolicy.isPublicAddress(ip(private)), private)
+        for (public in listOf("8.8.8.8", "1.1.1.1", "172.32.0.1", "100.128.0.1", "2606:4700::1111", "2002:0808:0808::", "64:ff9b::808:808")) {
+            assertTrue(DestinationPolicy.isPublicAddress(ip(public)), public)
+        }
+    }
+
+    @Test fun aPublicLookingNameThatResolvesPrivatelyIsRefusedUnlessTheReaderApprovedIt() {
+        val resolver = okhttp3.Dns { name ->
+            when (name) {
+                "rebind.example" -> listOf(java.net.InetAddress.getByName("192.168.1.1"))
+                "mixed.example" -> listOf(java.net.InetAddress.getByName("10.0.0.1"), java.net.InetAddress.getByName("93.184.216.34"))
+                else -> listOf(java.net.InetAddress.getByName("93.184.216.34"))
+            }
+        }
+        val trust = DestinationTrust(listOf("approved.example:8443"), networkHosts = listOf("mastodon.home.example"))
+        val guard = PrivateAddressGuard(trust, resolver)
+        try { guard.lookup("rebind.example"); fail("expected a refusal") } catch (e: java.net.UnknownHostException) {}
+        assertEquals(listOf("93.184.216.34"), guard.lookup("mixed.example").map { it.hostAddress }, "only the public address is used")
+        assertEquals(listOf("93.184.216.34"), guard.lookup("public.example").map { it.hostAddress })
+        val approvedResolver = okhttp3.Dns { listOf(java.net.InetAddress.getByName("192.168.1.9")) }
+        assertEquals(1, PrivateAddressGuard(trust, approvedResolver).lookup("approved.example").size, "an approved server may be on the reader's network")
+        assertEquals(1, PrivateAddressGuard(trust, approvedResolver).lookup("mastodon.home.example").size, "so may the reader's own Mastodon instance")
+        assertTrue(trust.including("signin.example").allowsPrivateAddresses("signin.example"))
     }
 
     @Test fun trustGenerationMovesOnlyWhenTheSetChanges() {

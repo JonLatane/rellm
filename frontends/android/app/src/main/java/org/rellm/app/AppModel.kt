@@ -130,7 +130,11 @@ class AppModel(context: Context) {
     init {
         // What the app may contact by itself at a private address (DestinationPolicy): its own server, and those the reader added or signed in to.
         DestinationTrust.shared.set(listOf(endpoint.host))
-        accounts.onChange = { DestinationTrust.shared.set(it.approvedRellmServers(endpoint.host)) }
+        accounts.onChange = { book ->
+            DestinationTrust.shared.set(book.approvedRellmServers(endpoint.host))
+            // The reader's own Mastodon instances and Bluesky PDS may sit on their network too (PrivateAddressGuard).
+            DestinationTrust.shared.setNetworkHosts(book.mastodon.map { it.instanceHost } + book.bluesky.map { it.pdsHost })
+        }
         accounts.load()
         refreshStarBadges()
         scope.launch {

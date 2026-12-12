@@ -24,6 +24,9 @@ class RpcException(val code: Int, val serverMessage: String?) : Exception("gRPC 
 
 open class ClientException(message: String) : Exception(message)
 
+/** The call would have gone to a private address the reader hasn't added or signed in to (`DestinationPolicy`): nothing was sent. */
+class DestinationRefusedException : ClientException("destination refused")
+
 /** The server answered a call with an HTTP error that never reached gRPC (404/405/501: a server that predates the method, or isn't a Rellm server). */
 class HttpStatusException(val status: Int) : ClientException("http $status")
 
@@ -100,7 +103,7 @@ class RellmRpc(
         } else {
             RellmServerClient(transport, trust = trust).backendHost(on)
         }
-        if (!RellmServerClient.permits(backend, on.host, trust)) throw ClientException("destination refused")
+        if (!RellmServerClient.permits(backend, on.host, trust)) throw DestinationRefusedException()
         // What this frontend may be asked at: a port the backend names, else the ports its approval allows. What was learned about the backend --
         // possibly through another frontend with more approval -- is used only if it is among them.
         val allowed = if (backend.contains(":")) listOf(backend) else RellmServerClient.ports(backend, on.host, trust).map { "$backend:$it" }
@@ -242,11 +245,12 @@ class RellmServerClient(
             if (DestinationPolicy.isPublic(backend) || trust.contains(frontend) || trust.contains(backend)) RellmRpc.GRPC_PORTS else listOf(443)
 
         /**
-         * Whether the app may ask [backend] (reached through [frontend]) at all, by itself: a public name, an approved one, or a private address at
-         * HTTPS's own 443. An unapproved private address is never sent a request at some other explicit port (`192.168.1.5:8000`).
+         * Whether the app may ask [backend] (reached through [frontend]) at all, by itself: a public name or an approved one. An unapproved private
+         * address -- one only the server's recommendations added, say -- is never sent anything, at any port (stricter than the iOS app, which
+         * still allows such an address at 443); the reader's own sign-in there approves it for that call (`approving`).
          */
         fun permits(backend: String, frontend: String, trust: DestinationTrust): Boolean =
-            DestinationPolicy.isPublic(backend) || trust.contains(frontend) || trust.contains(backend) || DestinationPolicy.port(backend) == 443
+            DestinationPolicy.isPublic(backend) || trust.contains(frontend) || trust.contains(backend)
     }
 
     /** Raw bytes of an image (logo, tab icon); null on any failure -- images are never worth an error. */

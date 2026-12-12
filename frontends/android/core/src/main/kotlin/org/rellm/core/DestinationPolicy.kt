@@ -1,7 +1,12 @@
 package org.rellm.core
 
+import okhttp3.Dns
 import okhttp3.Interceptor
 import okhttp3.Response
+import java.net.Inet4Address
+import java.net.Inet6Address
+import java.net.InetAddress
+import java.net.UnknownHostException
 
 /**
  * Where the app may reach out to *on its own*: a host that arrives in someone else's data -- a profile's linked profiles, the backend a server
@@ -10,8 +15,9 @@ import okhttp3.Response
  * server, one they added or signed in to) is always allowed: that is the explicit local configuration which lets a development server on a
  * private address work.
  *
- * This is a check on the *name*: it refuses IP literals, single-label and reserved names (`localhost`, `*.local`, `*.internal`, ...), and does
- * not resolve DNS, so a public name that resolves to a private address is not caught here. (The iOS app's `DestinationPolicy`; keep them in step.)
+ * This is a check on the *name*: it refuses IP literals, single-label and reserved names (`localhost`, `*.local`, `*.internal`, ...). A public
+ * name that *resolves* to a private address is caught when it is looked up, by [PrivateAddressGuard] (the iOS app's `DestinationPolicy` has
+ * only the name check). Keep the two apps' name rules in step.
  */
 object DestinationPolicy {
     /** Name suffixes that never mean a public host. */
@@ -82,6 +88,36 @@ object DestinationPolicy {
         return frontendTrusted && !isPublic(frontend)
     }
 
+    /**
+     * Whether an address the app connected to is on the public internet: not loopback, link-local, private (10/8, 172.16/12, 192.168/16,
+     * fc00::/7), carrier-grade NAT (100.64/10), unspecified, multicast, reserved (0/8, 240/4, benchmarking 198.18/15) -- nor an IPv4 address
+     * like those carried in IPv6 (IPv4-compatible, 6to4, NAT64 64:ff9b::/96).
+     */
+    fun isPublicAddress(address: InetAddress): Boolean {
+        if (address.isAnyLocalAddress || address.isLoopbackAddress || address.isLinkLocalAddress || address.isSiteLocalAddress || address.isMulticastAddress) return false
+        val b = address.address.map { it.toInt() and 0xff }
+        if (address is Inet4Address) return isPublicV4(b)
+        if (address is Inet6Address && b.size == 16) {
+            if ((b[0] and 0xfe) == 0xfc) return false // unique local
+            if (b.subList(0, 12).all { it == 0 }) return isPublicV4(b.subList(12, 16)) // IPv4-compatible
+            if (b[0] == 0x20 && b[1] == 0x02) return isPublicV4(b.subList(2, 6)) // 6to4
+            if (b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b && b.subList(4, 12).all { it == 0 }) return isPublicV4(b.subList(12, 16)) // NAT64
+            if (b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x0d && b[3] == 0xb8) return false // documentation
+        }
+        return true
+    }
+
+    private fun isPublicV4(b: List<Int>): Boolean = when {
+        b[0] == 0 || b[0] == 10 || b[0] == 127 || b[0] >= 224 -> false
+        b[0] == 100 && (b[1] and 0xc0) == 64 -> false
+        b[0] == 169 && b[1] == 254 -> false
+        b[0] == 172 && (b[1] and 0xf0) == 16 -> false
+        b[0] == 192 && b[1] == 168 -> false
+        b[0] == 192 && b[1] == 0 && b[2] == 0 -> false
+        b[0] == 198 && (b[1] == 18 || b[1] == 19) -> false
+        else -> true
+    }
+
     /** `host:port` as OkHttp sees an address (IPv6 literals in brackets, so they never read as a name with a port). */
     internal fun address(url: okhttp3.HttpUrl): String = (if (url.host.contains(':')) "[${url.host}]" else url.host) + ":" + url.port
 }
@@ -102,13 +138,42 @@ class PublicRedirectsInterceptor : Interceptor {
 }
 
 /**
+ * Applies the address rule to what a name resolves to: a host the reader hasn't approved ([DestinationTrust.allowsPrivateAddresses]) is
+ * connected to only at its public addresses, so a public-looking name from someone else's data (a linked profile, a backend a server names, a
+ * redirect, a Bluesky PDS) can't point the app at the reader's own network. OkHttp connects to exactly the addresses returned here, so there is
+ * no second lookup to race. (Behind an HTTP proxy the proxy resolves names and this isn't asked.)
+ */
+class PrivateAddressGuard(private val trust: DestinationTrust = DestinationTrust.shared, private val resolver: Dns = Dns.SYSTEM) : Dns {
+    override fun lookup(hostname: String): List<InetAddress> {
+        val addresses = resolver.lookup(hostname)
+        if (trust.allowsPrivateAddresses(hostname)) return addresses
+        return addresses.filter(DestinationPolicy::isPublicAddress).ifEmpty { throw UnknownHostException("only private addresses") }
+    }
+}
+
+/**
  * The private servers the reader has approved (`AccountBook.approvedRellmServers`), as the network layer needs to know them: a private frontend
  * may name a sibling backend, and the usual gRPC ports are probed on a private address, only for these. The app keeps it current as the accounts
  * change; a public server never needs it.
  */
-class DestinationTrust(servers: List<String> = emptyList()) {
+class DestinationTrust(servers: List<String> = emptyList(), networkHosts: List<String> = emptyList()) {
     private var servers: List<String> = servers
+    private var networkHosts: Set<String> = networkHosts.map { DestinationPolicy.hostname(it) }.toSet()
     private var changes = 0
+
+    /**
+     * Other hosts the reader configured themselves -- the instances of their Mastodon accounts, their Bluesky accounts' PDS -- which may resolve
+     * to private addresses (a self-hosted instance on the reader's network) like the approved servers.
+     */
+    @Synchronized
+    fun setNetworkHosts(hosts: List<String>) { networkHosts = hosts.map { DestinationPolicy.hostname(it) }.toSet() }
+
+    /** Whether [hostname] (a bare name, as a DNS lookup sees it) is one the reader approved, so its private addresses may be used. */
+    @Synchronized
+    fun allowsPrivateAddresses(hostname: String): Boolean {
+        val name = DestinationPolicy.hostname(hostname)
+        return name in networkHosts || servers.any { DestinationPolicy.hostname(it) == name }
+    }
 
     /** Replaces the approved servers. [generation] goes up only when the set really changed, so what was learned under the old approval can be dropped. */
     @Synchronized
@@ -123,7 +188,7 @@ class DestinationTrust(servers: List<String> = emptyList()) {
 
     /** The same approvals plus [host]: what one explicit action by the reader (signing in to a server) is allowed to reach. */
     @Synchronized
-    fun including(host: String): DestinationTrust = DestinationTrust(servers + host)
+    fun including(host: String): DestinationTrust = DestinationTrust(servers + host, networkHosts.toList())
 
     /** Whether [host] (at its port, 443 when none) is one of them. */
     @Synchronized

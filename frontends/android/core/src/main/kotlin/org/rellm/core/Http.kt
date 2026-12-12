@@ -155,6 +155,8 @@ class OkHttpTransport(private val client: OkHttpClient = defaultClient) : HttpTr
                 .followRedirects(true)
                 // A public server can't redirect the app to an address on the reader's own network (DestinationPolicy).
                 .addNetworkInterceptor(PublicRedirectsInterceptor())
+                // ... nor a public-looking name that resolves to one (PrivateAddressGuard), unless the reader approved that host.
+                .dns(PrivateAddressGuard())
                 .build()
         }
     }
