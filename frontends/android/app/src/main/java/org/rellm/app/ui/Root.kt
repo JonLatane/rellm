@@ -4,6 +4,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Surface
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -54,7 +59,6 @@ import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhotoLibrary
@@ -63,14 +67,9 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Article
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
@@ -405,39 +404,56 @@ private fun CountedIcon(
 private fun AppBottomBar(branding: ServerBranding, tabs: List<AppTab>, model: AppModel) {
     val theme = LocalAppTheme.current
     val nav = LocalNav.current
-    var more by remember { mutableStateOf(false) }
-    val visible = if (tabs.size <= 5) tabs else tabs.take(4)
-    val overflow = if (tabs.size <= 5) emptyList() else tabs.drop(4)
-    // A pill floating over the page's background rather than a bar across the whole width (the iOS app's floating tab bar).
+    val scroll = androidx.compose.foundation.rememberScrollState()
+    // Where each tab sits in the strip, to bring the selected one to the middle.
+    val spans = remember(tabs.size) { androidx.compose.runtime.mutableStateMapOf<Int, Pair<Int, Int>>() }
+    var stripWidth by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    // A pill floating over the page's background rather than a bar across the whole width (the iOS app's floating tab bar). As on iOS every
+    // tab is in one strip: few tabs sit in the middle, more than fit scroll sideways (fading at the ends), and the selected one is kept in view.
+    LaunchedEffect(nav.selectedTab, stripWidth, spans[nav.selectedTab]) {
+        val (x, w) = spans[nav.selectedTab] ?: return@LaunchedEffect
+        if (stripWidth == 0) return@LaunchedEffect
+        scroll.animateScrollTo((x + w / 2 - stripWidth / 2).coerceIn(0, scroll.maxValue))
+    }
     Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp)) {
-    Surface(color = theme.nav, contentColor = theme.onNav, shape = RoundedCornerShape(28.dp), shadowElevation = 10.dp, modifier = Modifier.fillMaxWidth()) {
-    NavigationBar(containerColor = Color.Transparent, contentColor = theme.onNav, tonalElevation = 0.dp, windowInsets = WindowInsets(0), modifier = Modifier.height(64.dp)) {
-        visible.forEachIndexed { index, tab ->
-            NavigationBarItem(
-                selected = nav.selectedTab == index, onClick = { nav.select(index) },
-                icon = { TabIcon(tab, model) }, label = { Text(tab.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 11.sp) },
-                colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = theme.onNav, selectedTextColor = theme.onNav, unselectedIconColor = theme.onNav.copy(alpha = 0.65f), unselectedTextColor = theme.onNav.copy(alpha = 0.65f),
-                    indicatorColor = theme.onNav.copy(alpha = 0.16f),
-                ),
-            )
-        }
-        if (overflow.isNotEmpty()) {
-            NavigationBarItem(
-                selected = nav.selectedTab >= 4, onClick = { more = true },
-                icon = {
-                    Box { Icon(Icons.Filled.MoreHoriz, "More")
-                        DropdownMenu(more, { more = false }) {
-                            overflow.forEachIndexed { i, tab -> DropdownMenuItem(text = { Text(tab.title) }, leadingIcon = { TabIcon(tab, model, tint = false) }, onClick = { more = false; nav.select(4 + i) }) }
+        Surface(color = theme.nav, contentColor = theme.onNav, shape = RoundedCornerShape(28.dp), shadowElevation = 10.dp, modifier = Modifier.fillMaxWidth().height(64.dp)) {
+            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { stripWidth = it.size.width }) {
+                val minWidth = maxWidth
+                Row(
+                    Modifier.fillMaxSize().fadingHorizontalScroll(14.dp, scroll),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        Modifier.widthIn(min = minWidth).padding(horizontal = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        tabs.forEachIndexed { index, tab ->
+                            val selected = nav.selectedTab == index
+                            Column(
+                                Modifier
+                                    .onGloballyPositioned { spans[index] = it.positionInParent().x.toInt() to it.size.width }
+                                    .padding(horizontal = 1.dp)
+                                    .clip(RoundedCornerShape(24.dp))
+                                    .background(if (selected) theme.onNav.copy(alpha = 0.16f) else Color.Transparent)
+                                    .clickable(onClickLabel = tab.title) { nav.select(index) }
+                                    .semantics { this.selected = selected; role = androidx.compose.ui.semantics.Role.Tab }
+                                    .widthIn(min = 64.dp)
+                                    .height(52.dp)
+                                    .padding(horizontal = 10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+                            ) {
+                                androidx.compose.runtime.CompositionLocalProvider(
+                                    androidx.compose.material3.LocalContentColor provides if (selected) theme.onNav else theme.onNav.copy(alpha = 0.65f),
+                                ) {
+                                    Box(Modifier.size(26.dp), contentAlignment = Alignment.Center) { TabIcon(tab, model) }
+                                    Text(tab.title, maxLines = 1, fontSize = 11.sp, fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal)
+                                }
+                            }
                         }
                     }
-                },
-                label = { Text("More", fontSize = 11.sp) },
-                colors = NavigationBarItemDefaults.colors(selectedIconColor = theme.onNav, selectedTextColor = theme.onNav, unselectedIconColor = theme.onNav.copy(alpha = 0.65f), unselectedTextColor = theme.onNav.copy(alpha = 0.65f), indicatorColor = theme.onNav.copy(alpha = 0.16f)),
-            )
+                }
+            }
         }
-    }
-    }
     }
 }
 

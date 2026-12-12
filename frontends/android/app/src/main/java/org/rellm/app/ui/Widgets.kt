@@ -266,8 +266,7 @@ fun SourceThemed(source: FeedSource?, content: @Composable () -> Unit) {
 
 /** A row that scrolls sideways, with edges that fade out where there is more to scroll to (the iOS chip rows' edge fades). */
 @Composable
-fun Modifier.fadingHorizontalScroll(fade: androidx.compose.ui.unit.Dp = 20.dp): Modifier {
-    val scroll = rememberScrollState()
+fun Modifier.fadingHorizontalScroll(fade: androidx.compose.ui.unit.Dp = 20.dp, scroll: androidx.compose.foundation.ScrollState = rememberScrollState()): Modifier {
     val px = with(androidx.compose.ui.platform.LocalDensity.current) { fade.toPx() }
     return this
         .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }

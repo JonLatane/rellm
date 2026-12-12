@@ -123,7 +123,8 @@ What the Android UI shares with iOS (each part follows the iOS app's rules, whic
   lifts once the page under it is scrolled; Accounts / Messages / Starred / Create drop from under the bar as a springy card over a dimmed page
   (back, a tap outside -- not for the composer, which has its own close button -- or a drag on the handle closes it); a sideways swipe on a
   tab's page moves to the next/previous tab (the page follows the finger, rubber-bands past the ends, and whatever scrolls sideways itself --
-  the calendar, photo pager, chip rows -- takes the drag first); the bottom navigation is a floating pill; scrolling chip rows fade at their
+  the calendar, photo pager, chip rows -- takes the drag first); the bottom navigation is a floating pill holding every tab in one sideways-scrolling strip (as iOS's `TabStrip`: centered
+  when they fit, the ends fade when they don't, and the selected tab scrolls to the middle -- no "More" overflow); scrolling chip rows fade at their
   edges. Links to this server's `/post/` and `/event/` open in the app, and text, links, pictures and videos shared to the app start a post.
   Each tab's first page shows the tab's icon at the left of the bar (Home: the server's logo). From 700 dp wide the bottom pill becomes a
   sidebar (a navigation rail) whose tabs scroll when there are more than fit, with Accounts at its foot and a button at its top that folds it
@@ -170,10 +171,10 @@ What the Android UI shares with iOS (each part follows the iOS app's rules, whic
   reserved names such as `localhost`, `*.local`, `*.internal`; a check on the name, not DNS). The app's own server and the servers the
   reader added or signed in to that are switched on (`AccountBook.approvedRellmServers`; a server only the recommendations added,
   `autoAddedServers`, doesn't count until signed in to) are always allowed, at their port. An unapproved private address is sent nothing at
-  all (its chip says "Private address: add it to read it"; the iOS app still allows one at 443), and a public-looking name is connected to
+  all (its chip says "Private address: add it to read it"; the same on iOS), and a public-looking name is connected to
   only at its public addresses unless the reader approved that host (`PrivateAddressGuard`, OkHttp's DNS: no second lookup to race; the
   reader's own Mastodon instances and Bluesky PDS count as approved; behind an HTTP proxy the proxy resolves names and this isn't asked
-  -- the iOS app has only the name check); a public server can't name a private backend nor redirect there
+  -- iOS checks the resolved addresses before each request instead, which leaves a DNS-rebinding window); a public server can't name a private backend nor redirect there
   (`PublicRedirectsInterceptor`); signing in, creating an account and signing out approve the account's server for that call only
   (`approving`). What `RellmRpc` learned about backends and ports is dropped whenever the approvals change (`DestinationTrust.generation`).
 * **Read state**: a history read that began before a read/unread was written never puts its older state over it, and a failed *Mark as
