@@ -1,3 +1,4 @@
+use diesel::Connection;
 use tonic::{Code, Status};
 
 use crate::db_connection::PgPooledConnection;
@@ -27,12 +28,29 @@ pub fn register_apns_device(
     }
     let sandbox = request.environment() == ApnsEnvironment::ApnsSandbox;
     let device_token = request.device_token.clone();
-    models::upsert_apns_device(
-        &models::NewApnsDevice { user_id: user.id, device_token: request.device_token, bundle_id: request.bundle_id, sandbox },
-        conn,
-    )?;
-    models::trim_apns_devices(user.id, &device_token, MAX_APNS_DEVICES_PER_USER, conn)?;
-    Ok(())
+    let new_device = models::NewApnsDevice { user_id: user.id, device_token: request.device_token, bundle_id: request.bundle_id, sandbox };
+    // One account's registrations are changed one at a time, all or nothing: the token is put in as the *newest* row (a phone
+    // that registers again is the one in use, so a full account sheds its least recently registered devices, never it), and the
+    // trim that follows sees exactly this state -- two registrations at the limit can't each pick a different row to drop for
+    // the same overflow, and a failed trim doesn't leave the registration committed behind a failed RPC.
+    let mut failure: Option<Status> = None;
+    let outcome = conn.transaction::<(), diesel::result::Error, _>(|conn| {
+        let step = (|| {
+            models::lock_apns_devices_of(user.id, conn)?;
+            models::delete_apns_device(user.id, &device_token, conn)?;
+            models::upsert_apns_device(&new_device, conn)?;
+            models::trim_apns_devices(user.id, &device_token, MAX_APNS_DEVICES_PER_USER, conn)
+        })();
+        step.map_err(|status| {
+            failure = Some(status);
+            diesel::result::Error::RollbackTransaction
+        })
+    });
+    match (outcome, failure) {
+        (_, Some(status)) => Err(status),
+        (Err(_), None) => Err(Status::new(Code::Internal, "error_registering_apns_device")),
+        (Ok(()), None) => Ok(()),
+    }
 }
 
 /// How many devices one account keeps registered (a notification fans out to each).

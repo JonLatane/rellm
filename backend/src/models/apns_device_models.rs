@@ -77,7 +77,17 @@ pub fn delete_apns_device_if_unchanged(device: &ApnsDevice, conn: &mut PgPooledC
     Ok(())
 }
 
-/// Keeps at most `keep` devices for `user_id`: the oldest registrations (lowest id) beyond that go, never `except_token`
+/// Takes a transaction-scoped advisory lock on `user_id`'s device list: registrations (and their trims) for one account run one
+/// at a time, for as long as the enclosing transaction lasts.
+pub fn lock_apns_devices_of(user_id: i64, conn: &mut PgPooledConnection) -> Result<(), Status> {
+    sql_query("SELECT pg_advisory_xact_lock(hashtext($1))")
+        .bind::<sql_types::Text, _>(format!("apns_devices:{user_id}"))
+        .execute(conn)
+        .map(|_| ())
+        .map_err(|_| Status::new(Code::Internal, "error_registering_apns_device"))
+}
+
+/// Keeps at most `keep` devices for `user_id`: the least recently registered (lowest id: a registration is always a fresh row) beyond that go, never `except_token`
 /// (the one being registered now). A reinstalled app registers a new token each time, so old ones pile up until Apple calls
 /// them dead; this bounds what a notification to one user fans out to.
 pub fn trim_apns_devices(user_id: i64, except_token: &str, keep: i64, conn: &mut PgPooledConnection) -> Result<(), Status> {

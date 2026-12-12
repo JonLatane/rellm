@@ -133,3 +133,24 @@ fn an_account_keeps_at_most_a_set_number_of_devices_the_newest_ones() {
         Ok(())
     });
 }
+
+#[test]
+fn a_device_that_registers_again_is_the_last_to_be_shed_at_the_cap() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        let user = create_user(conn, "apns_recent");
+        let cap = crate::rpcs::MAX_APNS_DEVICES_PER_USER as usize;
+        let tokens: Vec<String> = (0..cap + 1).map(|i| format!("{:02x}", i).repeat(32)).collect();
+        for t in &tokens[..cap] {
+            register_apns_device(request(t, ApnsEnvironment::ApnsProduction), &user, conn)?;
+        }
+        // The first phone registered is the one in use: it registers again, then one more device arrives over the limit.
+        register_apns_device(request(&tokens[0], ApnsEnvironment::ApnsProduction), &user, conn)?;
+        register_apns_device(request(&tokens[cap], ApnsEnvironment::ApnsProduction), &user, conn)?;
+        let kept: Vec<String> = models::get_apns_devices_for_users(&[user.id], conn)?.into_iter().map(|d| d.device_token).collect();
+        assert_eq!(kept.len(), cap);
+        assert!(kept.contains(&tokens[0]), "the phone that just registered again stays");
+        assert!(!kept.contains(&tokens[1]), "the least recently registered goes instead");
+        Ok(())
+    });
+}
