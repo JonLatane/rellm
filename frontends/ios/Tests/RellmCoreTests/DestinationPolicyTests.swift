@@ -173,6 +173,21 @@ final class DestinationPolicyTests: XCTestCase {
         var signedIn = get
         signedIn.setValue("token", forHTTPHeaderField: "Authorization")
         XCTAssertNil(URLSessionTransport.crossAuthorityRedirect(signedIn, response(307, "https://new.example/backend_host")))
+        // The anonymous branding call (a POST of the empty gRPC-Web message) follows a 307/308 too, as the same call; any other body doesn't.
+        var branding = URLRequest(url: URL(string: "https://old.example:27707/rellm.Rellm/GetServerConfiguration")!)
+        branding.httpMethod = "POST"
+        branding.httpBody = GrpcWeb.requestBody(message: [])
+        let brandingURL = branding.url!
+        let movedBranding = URLSessionTransport.crossAuthorityRedirect(branding, response(308, "https://new.example/rellm.Rellm/GetServerConfiguration", from: brandingURL))
+        XCTAssertEqual(movedBranding?.httpMethod, "POST")
+        XCTAssertEqual(movedBranding?.httpBody, GrpcWeb.requestBody(message: []))
+        XCTAssertNil(URLSessionTransport.crossAuthorityRedirect(branding, response(303, "https://new.example/x", from: brandingURL)), "a 303 would turn it into a GET: not the call")
+        var notEmpty = branding
+        notEmpty.httpBody = GrpcWeb.requestBody(message: [1, 2, 3])
+        XCTAssertNil(URLSessionTransport.crossAuthorityRedirect(notEmpty, response(308, "https://new.example/x", from: brandingURL)))
+        var signedBranding = branding
+        signedBranding.setValue("token", forHTTPHeaderField: "Authorization")
+        XCTAssertNil(URLSessionTransport.crossAuthorityRedirect(signedBranding, response(308, "https://new.example/x", from: brandingURL)))
         // A hop is judged from the URL that issued it: another authority's private name is refused (whatever approval it has of its
         // own), and so is a downgrade to http.
         XCTAssertNil(URLSessionTransport.crossAuthorityRedirect(get, response(307, "https://nas.local/backend_host")))

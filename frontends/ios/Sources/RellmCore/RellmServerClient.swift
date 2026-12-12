@@ -78,7 +78,9 @@ struct URLSessionTransport: HTTPTransport {
 
 extension URLSessionTransport {
     /// The request to send where `response` redirects `request` to another authority, or nil if it isn't one or mustn't be followed.
-    /// Only an anonymous read is asked again: a GET or HEAD with no `Authorization` header and no body. A sign-in, a token
+    /// Only an anonymous read is asked again: a GET or HEAD with no `Authorization` header and no body -- or, for a 307/308 (which keep
+    /// the method and body), the anonymous `GetServerConfiguration` call, a POST whose whole body is the empty gRPC-Web message (it holds
+    /// nothing to protect, and a server that moved should still answer branding). A sign-in, a token
     /// exchange or a signed-in call carries credentials meant for the server it was addressed to, so its redirect is the answer
     /// (passing the address checks doesn't make another server the right one to hand credentials to). The hop has to pass
     /// `DestinationPolicy.allowsRedirect` from the URL that issued it (`response.url`, after any same-authority hops), so
@@ -86,8 +88,10 @@ extension URLSessionTransport {
     /// isn't followed to `http`.
     static func crossAuthorityRedirect(_ request: URLRequest, _ response: HTTPURLResponse) -> URLRequest? {
         let method = request.httpMethod?.uppercased() ?? "GET"
-        guard [301, 302, 303, 307, 308].contains(response.statusCode), method == "GET" || method == "HEAD",
-            request.value(forHTTPHeaderField: "Authorization") == nil, request.httpBody == nil, request.httpBodyStream == nil,
+        let plainRead = (method == "GET" || method == "HEAD") && request.httpBody == nil
+        let emptyCall = method == "POST" && [307, 308].contains(response.statusCode) && request.httpBody == GrpcWeb.requestBody(message: [])
+        guard [301, 302, 303, 307, 308].contains(response.statusCode), plainRead || emptyCall,
+            request.value(forHTTPHeaderField: "Authorization") == nil, request.httpBodyStream == nil,
             let from = response.url ?? request.url, let fromScheme = from.scheme?.lowercased(),
             let location = response.value(forHTTPHeaderField: "Location"), let to = URL(string: location, relativeTo: from)?.absoluteURL,
             let scheme = to.scheme?.lowercased(), scheme == "https" || (scheme == "http" && fromScheme == "http"),
