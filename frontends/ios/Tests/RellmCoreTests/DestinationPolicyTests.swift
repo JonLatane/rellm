@@ -348,9 +348,10 @@ final class DestinationPolicyTests: XCTestCase {
         book.rellm = [account]
         let seeded = book
         await service.update { $0 = seeded }
-        let refreshing = Task { try? await service.accessToken(for: account.id) }
+        let accountId = account.id
+        let refreshing = Task { try? await service.accessToken(for: accountId) }
         try? await Task.sleep(nanoseconds: 150_000_000)
-        let signingOut = Task { await service.signOut(accountId: account.id) }
+        let signingOut = Task { await service.signOut(accountId: accountId) }
         try? await Task.sleep(nanoseconds: 150_000_000)
         gate.signal()
         _ = await refreshing.value
