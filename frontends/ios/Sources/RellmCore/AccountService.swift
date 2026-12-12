@@ -149,6 +149,9 @@ actor AccountService {
             // one fails -- it may only have lacked the permission -- it asks again itself, once the first has been cleared.
             if !approving || running.approving { return try await running.task.value }
             if let token = try? await running.task.value { return token }
+            // Clear the failed one ourselves if its owner hasn't yet (so this can't await the same failure again); a replacement
+            // somebody else already installed is joined by the retry.
+            if refreshes[accountId]?.task == running.task { refreshes[accountId] = nil }
             return try await refresh(accountId, approving: true)
         }
         guard let account = book.rellm.first(where: { $0.id == accountId }) else { throw AccountError.unknownAccount }

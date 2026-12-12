@@ -330,4 +330,38 @@ final class DestinationPolicyTests: XCTestCase {
         let after = await service.book
         XCTAssertTrue(after.rellm.isEmpty)
     }
+
+    func testSigningOutWhileAnOrdinaryRefreshFailsStillFinishes() async {
+        // an ordinary refresh is in flight (held up, then it fails) when the reader signs out: the sign-out joins it, finds it
+        // failed, redoes it with approval and goes on to forget the account
+        let gate = DispatchSemaphore(value: 0)
+        let first = LockedFlag()
+        let transport = FakeTransport { request in
+            if request.url?.path.hasSuffix("AccessToken") == true, first.takeFirst() { _ = gate.wait(timeout: .now() + 1) }
+            throw URLError(.cannotConnectToHost)
+        }
+        let service = AccountService(store: InMemorySecretStore(), rpc: RellmRPC(transport: transport, trust: DestinationTrust()))
+        var account = RellmAccount(host: "public.example", userId: "u", username: "me", refreshToken: "r")
+        account.accessToken = "old"
+        account.accessTokenExpiresAt = Date().addingTimeInterval(-60)
+        var book = AccountBook()
+        book.rellm = [account]
+        let seeded = book
+        await service.update { $0 = seeded }
+        let refreshing = Task { try? await service.accessToken(for: account.id) }
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        let signingOut = Task { await service.signOut(accountId: account.id) }
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        gate.signal()
+        _ = await refreshing.value
+        await signingOut.value
+        let after = await service.book
+        XCTAssertTrue(after.rellm.isEmpty, "the sign-out finished and forgot the account")
+    }
+
+    private final class LockedFlag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var taken = false
+        func takeFirst() -> Bool { lock.withLock { defer { taken = true }; return !taken } }
+    }
 }
