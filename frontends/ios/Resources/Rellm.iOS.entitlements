@@ -9,7 +9,7 @@
        Domains capability. -->
   <key>com.apple.developer.associated-domains</key>
   <array>
-    <string>applinks:$(BRAND_SERVER_HOST)</string>
+    <string>applinks:$(BRAND_ASSOCIATED_DOMAIN)</string>
   </array>
 </dict>
 </plist>

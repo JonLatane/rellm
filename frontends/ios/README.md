@@ -354,7 +354,7 @@ Products are bought with the App Store (StoreKit 2) -- the app never sends anyon
 A link to the brand's server -- `https://<BRAND_SERVER_HOST>/post/<id>`, `/event/<id>` or `/messages` -- opens in the app instead of
 Safari. Two halves, both needed:
 
-* **The app** has the Associated Domains entitlement `applinks:$(BRAND_SERVER_HOST)` (`Resources/Rellm.iOS.entitlements`, and the Mac
+* **The app** has the Associated Domains entitlement `applinks:$(BRAND_ASSOCIATED_DOMAIN)` (the server host without a port, which `generate.sh` derives: Apple associates a domain, never a host:port) (`Resources/Rellm.iOS.entitlements`, and the Mac
   version's) and routes what `.onOpenURL` hands it through `AppRoute` (`AppModel.open`; a link that launches the app waits for the
   accounts to load). A link to a server the reader doesn't have goes to the browser. Every brand's App ID needs the **Associated
   Domains** capability in the Apple Developer portal (and its provisioning profile regenerated).
