@@ -207,12 +207,19 @@ struct HomeCountabilibar: View {
         var all: [(source: FeedSource, message: String)] = usesPosts ? posts.failures : []
         // The strip and the full Events page can both fail on the same server: list it once.
         var hosts: [String] = []
-        // A calendar lists its own failures under itself; the bar speaks for the other layouts.
-        if usesStrip && strip.layout != .calendar { hosts += strip.failedHosts }
-        if usesEvents && events.layout != .calendar { hosts += events.failedHosts.filter { !hosts.contains($0) } }
         // A reason worth saying ("Private address: add it to read it", "Offline") is said; anything else stays "Couldn't load events".
-        let reasons = strip.failureMessages.merging(events.failureMessages) { first, _ in first }.filter { $0.value != "Couldn't load" }
-        all += hosts.map { (source: FeedSource(kind: .rellm, host: $0), message: reasons[$0] ?? "Couldn't load events") }
+        // Each host's reason comes from the model it is listed for, never from one that isn't showing.
+        func line(_ host: String, _ reasons: [String: String]) -> (source: FeedSource, message: String) {
+            let reason = reasons[host].flatMap { $0 == "Couldn't load" ? nil : $0 }
+            return (source: FeedSource(kind: .rellm, host: host), message: reason ?? "Couldn't load events")
+        }
+        // A calendar lists its own failures under itself; the bar speaks for the other layouts.
+        if usesStrip && strip.layout != .calendar {
+            for host in strip.failedHosts where !hosts.contains(host) { hosts.append(host); all.append(line(host, strip.failureMessages)) }
+        }
+        if usesEvents && events.layout != .calendar {
+            for host in events.failedHosts where !hosts.contains(host) { hosts.append(host); all.append(line(host, events.failureMessages)) }
+        }
         return all
     }
 

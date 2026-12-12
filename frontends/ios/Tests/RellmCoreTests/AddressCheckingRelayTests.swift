@@ -186,6 +186,66 @@ final class AddressCheckingRelayTests: XCTestCase {
         XCTAssertEqual(count, 0, "a pooled connection can't outlive the approval it was opened on")
     }
 
+    func testABackedUpTunnelStillClosesWhenItsApprovalGoes() throws {
+        // The upstream side never reads: the relay's send to it backs up, and withdrawing the approval must still end the tunnel.
+        let (silent, silentPort) = try AddressCheckingRelay.listen(preferring: 0)
+        defer { _ = Darwinish.close(silent) }
+        let trust = DestinationTrust(["approved.example:\(silentPort)"])
+        let relay = try AddressCheckingRelay(guard: PrivateAddressGuard(trust: trust, resolve: resolver))
+        defer { relay.stop() }
+        let (status, socket) = try ask(relay, "CONNECT approved.example:\(silentPort) HTTP/1.1\r\n\r\n")
+        defer { _ = Darwinish.close(socket) }
+        XCTAssertEqual(status, "HTTP/1.1 200 Connection Established")
+        let flags = fcntl(socket, F_GETFL, 0)
+        _ = fcntl(socket, F_SETFL, flags | O_NONBLOCK)
+        let chunk = [UInt8](repeating: 7, count: 64 * 1024)
+        let fillUntil = Date().addingTimeInterval(3)
+        while Date() < fillUntil { if !Sockets.sendAll(socket, chunk) { break } }
+        _ = fcntl(socket, F_SETFL, flags)
+        trust.set([])
+        // The relay is waiting to send; it notices within a second or two and closes the client side.
+        Sockets.setTimeouts(socket, seconds: 5)
+        let start = Date()
+        var buffer = [UInt8](repeating: 0, count: 16)
+        let count = buffer.withUnsafeMutableBytes { recv(socket, $0.baseAddress, $0.count, 0) }
+        XCTAssertLessThanOrEqual(count, 0, "closed, not left waiting for the peer to read")
+        XCTAssertLessThan(Date().timeIntervalSince(start), 4.5)
+    }
+
+    func testConnectionsThatNeverAskCannotKeepTheAppOut() throws {
+        let echo = try EchoServer()
+        defer { echo.stop() }
+        let relay = try AddressCheckingRelay(guard: PrivateAddressGuard(trust: DestinationTrust(["approved.example:\(echo.port)"]), resolve: resolver))
+        defer { relay.stop() }
+        // More silent connections than there are waiting slots...
+        var idle: [Int32] = []
+        for _ in 0..<(AddressCheckingRelay.maxWaiting + 8) {
+            if let socket = Sockets.connect(to: [[127, 0, 0, 1]], port: relay.port, timeoutMillis: 2000) { idle.append(socket) }
+        }
+        defer { idle.forEach { _ = Darwinish.close($0) } }
+        usleep(200_000)
+        // ... and the app's own request still gets through.
+        let (status, socket) = try ask(relay, "CONNECT approved.example:\(echo.port) HTTP/1.1\r\n\r\n")
+        _ = Darwinish.close(socket)
+        XCTAssertEqual(status, "HTTP/1.1 200 Connection Established")
+    }
+
+    func testAConnectAttemptEndsWhenTheClientHangsUp() throws {
+        // 10.255.255.1 is unroutable: the attempt would wait out its whole deadline.
+        let (pair0, pair1) = try socketPair()
+        defer { _ = Darwinish.close(pair0) }
+        let start = Date()
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { _ = Darwinish.close(pair1) }
+        XCTAssertNil(Sockets.connect(to: [[10, 255, 255, 1]], port: 9, timeoutMillis: 5000, unless: pair0))
+        XCTAssertLessThan(Date().timeIntervalSince(start), 3, "it gave up when the client left, not at the deadline")
+    }
+
+    private func socketPair() throws -> (Int32, Int32) {
+        var fds: [Int32] = [0, 0]
+        guard socketpair(AF_UNIX, Sockets.stream, 0, &fds) == 0 else { throw RelayError.cannotListen }
+        return (fds[0], fds[1])
+    }
+
     func testTheGuardGivesTheAddressesItCheckedAndNothingWhenItRefuses() {
         let trust = DestinationTrust(["approved.example"])
         let guardian = PrivateAddressGuard(trust: trust) { name in

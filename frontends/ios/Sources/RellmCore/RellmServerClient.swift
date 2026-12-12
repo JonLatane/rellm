@@ -21,9 +21,9 @@ struct URLSessionTransport: HTTPTransport {
     private let addressGuard: PrivateAddressGuard
 
     /// The app's sessions (`GuardedNetwork.route`): through the address-checking relay where it runs; a request already approved for
-    /// the reader's network goes direct (any address is fine for it, and redirects to another host are still checked).
+    /// the reader's network goes direct (any address is fine for that authority) and follows no redirect to another one.
     init() {
-        route = { $0 ? GuardedNetwork.Route(session: GuardedNetwork.direct, relay: nil) : GuardedNetwork.route() }
+        route = { $0 ? GuardedNetwork.Route(session: GuardedNetwork.approved, relay: nil) : GuardedNetwork.route() }
         addressGuard = .shared
     }
 
@@ -41,10 +41,13 @@ struct URLSessionTransport: HTTPTransport {
         let route = route(privateApproved)
         let host = request.url?.host
         // A public-looking name that resolves into the reader's network isn't asked (unless the reader approved that authority): the
-        // relay refuses it where the connection is made; without one it is looked up first.
+        // relay refuses it where the connection is made; without one it is looked up first -- except behind a system proxy, which
+        // resolves names itself (a name may resolve only there), where only an IP literal can be judged.
         if !privateApproved, route.relay == nil, let url = request.url, let host {
-            switch await addressGuard.check(host: host, port: url.port ?? (url.scheme == "http" ? 80 : 443)) {
-            case .connect: break
+            let port = url.port ?? (url.scheme == "http" ? 80 : 443)
+            let decision = route.proxied ? addressGuard.literalDecision(host: host, port: port) : await addressGuard.check(host: host, port: port)
+            switch decision {
+            case .connect, nil: break
             case .refused: throw RellmClientError.destinationRefused
             case .unresolved: throw URLError(.cannotFindHost)
             }
@@ -54,7 +57,13 @@ struct URLSessionTransport: HTTPTransport {
             guard let http = response as? HTTPURLResponse else { throw RellmClientError.notHTTP }
             return (data, http)
         } catch {
-            if let relay = route.relay, let host, relay.refusedRecently(host) { throw RellmClientError.destinationRefused }
+            // The relay's refusal reaches the session as a generic proxy failure: it is reported as one only for the connection that
+            // failed (`failingURL`: after a redirect, the hop that was refused), never for a cancellation or a timeout.
+            if let relay = route.relay, let urlError = error as? URLError, urlError.code != .cancelled, urlError.code != .timedOut,
+                let failing = (urlError.failingURL ?? request.url)?.host, relay.refusedRecently(failing)
+            {
+                throw RellmClientError.destinationRefused
+            }
             throw error
         }
     }
@@ -102,38 +111,57 @@ struct RellmServerClient: Sendable {
     /// own machine on another port (its gRPC port); or whatever an approved *private* frontend -- the reader's own LAN server -- names
     /// as its backend (`DestinationPolicy.allowsBackend` only lets it name one). A backend a public frontend names is checked like any
     /// other name.
-    static func mayUsePrivateAddresses(backend: String, frontend: String, trust: DestinationTrust) -> Bool {
+    ///
+    /// `delegated`: the frontend itself named this backend (`Discovery.delegated`). A sibling on another machine is approved only
+    /// then: a frontend whose `/backend_host` was redirected to someone else gives that someone no say over the reader's network.
+    static func mayUsePrivateAddresses(backend: String, frontend: String, trust: DestinationTrust, delegated: Bool) -> Bool {
         if trust.contains(backend) { return true }
         guard trust.contains(frontend) else { return false }
-        return DestinationPolicy.hostname(backend) == DestinationPolicy.hostname(frontend) || !DestinationPolicy.isPublic(frontend)
+        if DestinationPolicy.hostname(backend) == DestinationPolicy.hostname(frontend) { return true }
+        return delegated && !DestinationPolicy.isPublic(frontend)
+    }
+
+    /// Where a frontend's gRPC lives, and whether the frontend itself said so (`/backend_host` answered by that very authority, not
+    /// by a server it redirected to).
+    struct Discovery: Equatable, Sendable {
+        let backend: String
+        let delegated: Bool
     }
 
     /// The host gRPC should be sent to for `endpoint`. Any trouble resolving it -- a server too old to have the
     /// endpoint, an empty or nonsensical answer -- means "the server itself", as for the web clients.
     func backendHost(for endpoint: ServerEndpoint) async -> String {
+        await discover(endpoint).backend
+    }
+
+    /// `backendHost(for:)`, with where the answer came from.
+    func discover(_ endpoint: ServerEndpoint) async -> Discovery {
+        let itself = Discovery(backend: endpoint.host, delegated: false)
         guard Self.permits(backend: endpoint.host, frontend: endpoint.host, trust: trust),
-            let url = endpoint.url(path: "/backend_host") else { return endpoint.host }
+            let url = endpoint.url(path: "/backend_host") else { return itself }
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = "GET"
         request.setValue("text/plain", forHTTPHeaderField: "Accept")
         guard let (data, response) = try? await transport.send(request, privateApproved: trust.contains(endpoint.host)), response.statusCode == 200,
             let text = String(data: data, encoding: .utf8), let resolved = ServerEndpoint(text)
-        else { return endpoint.host }
+        else { return itself }
         // The server names its own backend, but a public server can't point the app at a private address (a private one is the
         // reader's own, configured server: it may name a sibling).
         let answeredFrom = response.url.flatMap { url in url.host.map { "\($0):\(url.port ?? 443)" } }
-        guard DestinationPolicy.allowsBackend(frontend: endpoint.host, named: resolved.host, answeredFrom: answeredFrom, frontendTrusted: trust.contains(endpoint.host)) else { return endpoint.host }
-        return resolved.host
+        guard DestinationPolicy.allowsBackend(frontend: endpoint.host, named: resolved.host, answeredFrom: answeredFrom, frontendTrusted: trust.contains(endpoint.host)) else { return itself }
+        let delegated = answeredFrom.map { DestinationPolicy.authority($0) == DestinationPolicy.authority(endpoint.host) } ?? false
+        return Discovery(backend: resolved.host, delegated: delegated)
     }
 
     /// `GetServerConfiguration`, reduced to what the app displays. Anonymous: the colors, name, logo and tabs
     /// are public (they're what a logged-out visitor's browser gets), and secrets are never serialized to clients.
     func fetchBranding(for endpoint: ServerEndpoint) async throws -> ServerBranding {
-        let backend = await backendHost(for: endpoint)
+        let found = await discover(endpoint)
+        let backend = found.backend
         guard Self.permits(backend: backend, frontend: endpoint.host, trust: trust) else { throw RellmClientError.destinationRefused }
         return try await fetchBranding(
             backendHost: backend, ports: Self.ports(backend: backend, frontend: endpoint.host, trust: trust),
-            privateApproved: Self.mayUsePrivateAddresses(backend: backend, frontend: endpoint.host, trust: trust))
+            privateApproved: Self.mayUsePrivateAddresses(backend: backend, frontend: endpoint.host, trust: trust, delegated: found.delegated))
     }
 
     /// Where a Rellm backend serves gRPC-Web over TLS, in the order the web clients try them (Elm's `candidatePorts`):

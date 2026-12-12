@@ -26,8 +26,14 @@ import Glibc
 /// refusal (approving it wouldn't help).
 final class AddressCheckingRelay: @unchecked Sendable {
     static let maxConnections = 128
+    /// Connections that haven't presented the credential yet. Past this many, the oldest waiting one is dropped: the app's own
+    /// session sends its `CONNECT` the moment it connects, so another local process that opens connections and sends nothing (or
+    /// a bad credential) can't keep the app's tunnels out.
+    static let maxWaiting = 32
     static let headerLimit = 8192
-    /// How long the request line may take to arrive, and the upstream connection to open.
+    /// How long the `CONNECT` request may take to arrive.
+    static let headerTimeout: Int32 = 3
+    /// How long the upstream connection may take to open, across all of a name's addresses.
     static let setupTimeout: Int32 = 10
     /// A tunnel with no traffic either way for this long is closed (the session reopens one when it needs it).
     static let idleTimeoutMillis: Int32 = 300_000
@@ -42,6 +48,9 @@ final class AddressCheckingRelay: @unchecked Sendable {
     private var boundPort: UInt16 = 0
     private var stopped = false
     private var open = 0
+    /// Accepted connections still waiting for their request, oldest first (removed under the lock before they are closed, so a
+    /// descriptor here is always still open).
+    private var waiting: [Int32] = []
     private var refused: [String: Date] = [:]
 
     init(guard addressGuard: PrivateAddressGuard = .shared) throws {
@@ -116,6 +125,12 @@ final class AddressCheckingRelay: @unchecked Sendable {
         while true {
             let (socket, isStopped) = lock.withLock { (listener, stopped) }
             if isStopped { return }
+            // A listen that failed to come back leaves no socket: try again in a moment, never `accept` on a stale descriptor.
+            if socket < 0 {
+                relisten()
+                usleep(200_000)
+                continue
+            }
             let client = accept(socket, nil, nil)
             if client < 0 {
                 if errno == EINTR { continue }
@@ -128,47 +143,47 @@ final class AddressCheckingRelay: @unchecked Sendable {
                 continue
             }
             failures = 0
-            let admitted: Bool = lock.withLock {
-                guard open < Self.maxConnections else { return false }
-                open += 1
-                return true
-            }
-            guard admitted else {
-                Sockets.noSigPipe(client)
-                Sockets.sendAll(client, Array("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8))
-                _ = Darwinish.close(client)
-                continue
+            Sockets.noSigPipe(client)
+            lock.withLock {
+                if waiting.count >= Self.maxWaiting {
+                    // Ends the oldest one's wait for a request (its own thread closes it).
+                    _ = shutdown(waiting.removeFirst(), Int32(SHUT_RDWR))
+                }
+                waiting.append(client)
             }
             Thread { [self] in
                 defer {
+                    lock.withLock { waiting.removeAll { $0 == client } }
                     _ = Darwinish.close(client)
-                    lock.withLock { open -= 1 }
                 }
                 serve(client)
             }.start()
         }
     }
 
+    /// Listens again after the listening socket stopped working. Only the accept thread calls it; the old socket is taken out of
+    /// the shared state before it is closed, so nothing can close it a second time once the system has reused its number.
     private func relisten() {
-        let (old, port) = lock.withLock { (listener, boundPort) }
+        let (old, port): (Int32, UInt16) = lock.withLock {
+            defer { listener = -1 }
+            return (listener, boundPort)
+        }
         if old >= 0 { _ = Darwinish.close(old) }
         guard let (socket, newPort) = (try? Self.listen(preferring: port)) ?? (try? Self.listen(preferring: 0)) else { return }
-        lock.withLock {
-            if stopped {
-                _ = Darwinish.close(socket)
-            } else {
-                listener = socket
-                boundPort = newPort
-            }
+        let keep: Bool = lock.withLock {
+            guard !stopped else { return false }
+            listener = socket
+            boundPort = newPort
+            return true
         }
+        if !keep { _ = Darwinish.close(socket) }
     }
 
     // MARK: - One tunnel
 
     private func serve(_ client: Int32) {
-        Sockets.noSigPipe(client)
-        Sockets.setTimeouts(client, seconds: Self.setupTimeout)
-        guard let (request, extra) = Sockets.readHeader(client, limit: Self.headerLimit, within: TimeInterval(Self.setupTimeout)),
+        Sockets.setTimeouts(client, seconds: Self.headerTimeout)
+        guard let (request, extra) = Sockets.readHeader(client, limit: Self.headerLimit, within: TimeInterval(Self.headerTimeout)),
             let target = Self.connectTarget(request)
         else {
             reply(client, "400 Bad Request")
@@ -181,6 +196,18 @@ final class AddressCheckingRelay: @unchecked Sendable {
                 + "Content-Length: 0\r\nConnection: close\r\n\r\n").utf8))
             return
         }
+        // Authenticated: from here it holds one of the tunnel slots instead of a waiting one.
+        let admitted: Bool = lock.withLock {
+            waiting.removeAll { $0 == client }
+            guard open < Self.maxConnections else { return false }
+            open += 1
+            return true
+        }
+        guard admitted else {
+            reply(client, "503 Service Unavailable")
+            return
+        }
+        defer { lock.withLock { open -= 1 } }
         let name = DestinationPolicy.hostname(target.host)
         let authority = PrivateAddressGuard.authority(target.host, Int(target.port))
         let trust = addressGuard.trust
@@ -201,7 +228,8 @@ final class AddressCheckingRelay: @unchecked Sendable {
             reply(client, "502 Bad Gateway")
             return
         }
-        guard let upstream = Sockets.connect(to: addresses, port: target.port, timeoutMillis: Self.setupTimeout * 1000) else {
+        Sockets.setTimeouts(client, seconds: Self.setupTimeout)
+        guard let upstream = Sockets.connect(to: addresses, port: target.port, timeoutMillis: Self.setupTimeout * 1000, unless: client) else {
             reply(client, "502 Bad Gateway")
             return
         }
@@ -222,7 +250,8 @@ final class AddressCheckingRelay: @unchecked Sendable {
             reply(client, "403 Forbidden")
             return
         }
-        // From here a read waits in `poll` (the idle limit); a send to a side that has stopped reading gives up after a minute.
+        // From here a read waits in `poll` (the idle limit); a send to a side that has stopped reading waits in `poll` too, checking
+        // the approval as it waits, and gives up after a minute.
         Sockets.setTimeouts(client, seconds: 60)
         Sockets.setTimeouts(upstream, seconds: 60)
         guard Sockets.sendAll(client, Array("HTTP/1.1 200 Connection Established\r\n\r\n".utf8)) else { return }
@@ -286,6 +315,8 @@ enum GuardedNetwork {
         let session: URLSession
         /// The relay `session` goes through, if any.
         let relay: AddressCheckingRelay?
+        /// A system proxy carries it (and resolves its names): only an IP literal can be judged before it is sent.
+        var proxied = false
     }
 
     static let relay: AddressCheckingRelay? = {
@@ -296,14 +327,20 @@ enum GuardedNetwork {
         #endif
     }()
 
-    static let direct = URLSession(configuration: .default, delegate: PublicRedirectsDelegate(checksAddresses: true), delegateQueue: nil)
+    static let direct = URLSession(configuration: .default, delegate: PublicRedirectsDelegate(addresses: .checked), delegateQueue: nil)
+
+    /// For requests their caller approved for the reader's network (`HTTPTransport.send(_:privateApproved:)`): direct, and following
+    /// no redirect to another authority, since the approval is for that one authority and nothing here judges where it connects.
+    static let approved = URLSession(
+        configuration: .default, delegate: PublicRedirectsDelegate(addresses: .sameAuthorityOnly), delegateQueue: nil)
 
     private static let sessions = RelayedSessions()
 
     /// The route a request takes now.
     static func route() -> Route {
-        guard let relay, !systemProxyIsConfigured(), let session = sessions.session(through: relay) else {
-            return Route(session: direct, relay: nil)
+        let proxied = systemProxyIsConfigured()
+        guard let relay, !proxied, let session = sessions.session(through: relay) else {
+            return Route(session: direct, relay: nil, proxied: proxied)
         }
         return Route(session: session, relay: relay)
     }
@@ -312,7 +349,7 @@ enum GuardedNetwork {
         #if canImport(Darwin)
         guard let settings = CFNetworkCopySystemProxySettings()?.takeRetainedValue() as? [String: Any] else { return false }
         func on(_ key: String) -> Bool { (settings[key] as? NSNumber)?.boolValue ?? false }
-        return on("HTTPSEnable") || on("HTTPEnable") || on("ProxyAutoConfigEnable") || on("ProxyAutoDiscoveryEnable")
+        return on("HTTPSEnable") || on("HTTPEnable") || on("SOCKSEnable") || on("ProxyAutoConfigEnable") || on("ProxyAutoDiscoveryEnable")
         #else
         return false
         #endif
@@ -407,6 +444,34 @@ enum Sockets {
         return true
     }
 
+    /// `sendAll` for the tunnel: a peer that has stopped reading is waited for in `poll` a second at a time, asking `keepGoing` each
+    /// time (so a withdrawn approval ends even a backed-up tunnel), and given up on after `limitMillis`.
+    static func sendAll(_ socket: Int32, _ bytes: ArraySlice<UInt8>, limitMillis: Int32, while keepGoing: () -> Bool) -> Bool {
+        var offset = bytes.startIndex
+        var waited: Int32 = 0
+        while offset < bytes.endIndex {
+            let sent = bytes[offset...].withUnsafeBytes { buffer -> Int in
+                #if canImport(Glibc)
+                return send(socket, buffer.baseAddress, buffer.count, Int32(MSG_NOSIGNAL | MSG_DONTWAIT))
+                #else
+                return send(socket, buffer.baseAddress, buffer.count, MSG_DONTWAIT)
+                #endif
+            }
+            if sent > 0 {
+                offset += sent
+                waited = 0
+                continue
+            }
+            if sent < 0, errno == EINTR { continue }
+            guard sent < 0, errno == EAGAIN || errno == EWOULDBLOCK else { return false }
+            guard keepGoing(), waited < limitMillis else { return false }
+            var poller = pollfd(fd: socket, events: Int16(POLLOUT), revents: 0)
+            let ready = poll(&poller, 1, 1000)
+            if ready == 0 { waited += 1000 } else if ready < 0, errno != EINTR { return false }
+        }
+        return true
+    }
+
     /// Reads up to the end of an HTTP header (`\r\n\r\n`): the header text and any bytes that came after it.
     static func readHeader(_ socket: Int32, limit: Int, within seconds: TimeInterval) -> (String, [UInt8])? {
         let deadline = Date().addingTimeInterval(seconds)
@@ -427,10 +492,15 @@ enum Sockets {
         return nil
     }
 
-    /// A connected blocking socket to the first of `addresses` (4 or 16 bytes each) that answers at `port` in time.
-    static func connect(to addresses: [[UInt8]], port: UInt16, timeoutMillis: Int32) -> Int32? {
+    /// A connected blocking socket to the first of `addresses` (4 or 16 bytes each; 20 for IPv6 with its scope) that answers at
+    /// `port`, all within `timeoutMillis`. With `client` (the relay's own client), it gives up as soon as that client hangs up: a
+    /// request that timed out on the app's side doesn't keep trying addresses in a slot someone else needs.
+    static func connect(to addresses: [[UInt8]], port: UInt16, timeoutMillis: Int32, unless client: Int32? = nil) -> Int32? {
+        let deadline = Date().addingTimeInterval(Double(timeoutMillis) / 1000)
         for bytes in addresses {
-            guard bytes.count == 4 || bytes.count == 16 else { continue }
+            guard bytes.count == 4 || bytes.count == 16 || bytes.count == 20 else { continue }
+            let remaining = Int32(deadline.timeIntervalSinceNow * 1000)
+            guard remaining > 0 else { return nil }
             let socket = Darwinish.socket(bytes.count == 4 ? AF_INET : AF_INET6, stream, 0)
             guard socket >= 0 else { continue }
             let flags = fcntl(socket, F_GETFL, 0)
@@ -451,7 +521,10 @@ enum Sockets {
                 var address = sockaddr_in6()
                 address.sin6_family = sa_family_t(AF_INET6)
                 address.sin6_port = port.bigEndian
-                withUnsafeMutableBytes(of: &address.sin6_addr) { $0.copyBytes(from: bytes) }
+                withUnsafeMutableBytes(of: &address.sin6_addr) { $0.copyBytes(from: bytes[0..<16]) }
+                if bytes.count == 20 {
+                    address.sin6_scope_id = UInt32(bigEndian: bytes[16..<20].withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) })
+                }
                 #if canImport(Darwin)
                 address.sin6_len = UInt8(MemoryLayout<sockaddr_in6>.size)
                 #endif
@@ -460,12 +533,32 @@ enum Sockets {
                 }
             }
             var connected = result == 0
+            var clientGone = false
             if !connected, errno == EINPROGRESS {
-                var poller = pollfd(fd: socket, events: Int16(POLLOUT), revents: 0)
-                if poll(&poller, 1, timeoutMillis) > 0 {
-                    var error: Int32 = 0
-                    var length = socklen_t(MemoryLayout<Int32>.size)
-                    connected = getsockopt(socket, SOL_SOCKET, SO_ERROR, &error, &length) == 0 && error == 0
+                var watchClient = client != nil
+                while true {
+                    let wait = Int32(deadline.timeIntervalSinceNow * 1000)
+                    guard wait > 0 else { break }
+                    var pollers = [pollfd(fd: socket, events: Int16(POLLOUT), revents: 0)]
+                    if watchClient, let client { pollers.append(pollfd(fd: client, events: Int16(POLLIN), revents: 0)) }
+                    let ready = poll(&pollers, nfds_t(pollers.count), wait)
+                    if ready < 0, errno == EINTR { continue }
+                    guard ready > 0 else { break }
+                    if pollers.count > 1, pollers[1].revents != 0, let client {
+                        // The client spoke or left before the tunnel was up: a hang-up ends the attempt, early bytes just wait.
+                        var probe: UInt8 = 0
+                        if recv(client, &probe, 1, Int32(MSG_PEEK | MSG_DONTWAIT)) == 0 {
+                            clientGone = true
+                            break
+                        }
+                        watchClient = false
+                    }
+                    if pollers[0].revents != 0 {
+                        var error: Int32 = 0
+                        var length = socklen_t(MemoryLayout<Int32>.size)
+                        connected = getsockopt(socket, SOL_SOCKET, SO_ERROR, &error, &length) == 0 && error == 0
+                        break
+                    }
                 }
             }
             if connected {
@@ -473,6 +566,7 @@ enum Sockets {
                 return socket
             }
             _ = Darwinish.close(socket)
+            if clientGone { return nil }
         }
         return nil
     }
@@ -502,7 +596,7 @@ enum Sockets {
                 let to = index == 0 ? b : a
                 let count = buffer.withUnsafeMutableBytes { recv(from, $0.baseAddress, $0.count, 0) }
                 if count < 0, errno == EINTR { continue }
-                guard count > 0, sendAll(to, buffer[0..<count]) else { return }
+                guard count > 0, sendAll(to, buffer[0..<count], limitMillis: 60_000, while: keepGoing) else { return }
             }
         }
     }

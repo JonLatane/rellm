@@ -13,6 +13,6 @@ func relayedSession(port: UInt16, username: String, password: String) -> URLSess
     let configuration = URLSessionConfiguration.default
     configuration.proxyConfigurations = [proxy]
     // The relay checks the address of every connection, a redirect's included, so redirects need only the name rule.
-    return URLSession(configuration: configuration, delegate: PublicRedirectsDelegate(checksAddresses: false), delegateQueue: nil)
+    return URLSession(configuration: configuration, delegate: PublicRedirectsDelegate(addresses: .relayed), delegateQueue: nil)
 }
 #endif

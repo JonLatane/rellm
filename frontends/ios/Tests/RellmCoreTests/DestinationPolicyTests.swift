@@ -111,6 +111,35 @@ final class DestinationPolicyTests: XCTestCase {
         }
     }
 
+    func testOnlyTheFrontendItselfDelegatesItsNetworkToABackend() async {
+        let trust = DestinationTrust(["rellm.lan"])
+        // the approved LAN frontend's lookup was redirected to a public server, which names a public-looking backend
+        let redirected = await RellmServerClient(transport: RedirectedTransport(from: "public.example", body: "backend.public.example"), trust: trust)
+            .discover(ServerEndpoint("rellm.lan")!)
+        XCTAssertEqual(redirected, RellmServerClient.Discovery(backend: "backend.public.example", delegated: false))
+        XCTAssertFalse(RellmServerClient.mayUsePrivateAddresses(backend: redirected.backend, frontend: "rellm.lan", trust: trust, delegated: redirected.delegated),
+                       "so its addresses are checked like any name's")
+        let itself = await RellmServerClient(transport: RedirectedTransport(from: "rellm.lan", body: "backend.public.example"), trust: trust)
+            .discover(ServerEndpoint("rellm.lan")!)
+        XCTAssertEqual(itself, RellmServerClient.Discovery(backend: "backend.public.example", delegated: true))
+    }
+
+    func testBehindASystemProxyOnlyALiteralIsJudged() {
+        let addressGuard = PrivateAddressGuard(trust: DestinationTrust(["192.168.1.5:8000"]), resolve: { _ in nil })
+        XCTAssertNil(addressGuard.literalDecision(host: "proxy-only.example", port: 443), "a name is the proxy's to resolve")
+        XCTAssertEqual(addressGuard.literalDecision(host: "192.168.1.5", port: 443), .refused)
+        XCTAssertEqual(addressGuard.literalDecision(host: "192.168.1.5", port: 8000), .connect([[192, 168, 1, 5]]))
+        XCTAssertEqual(addressGuard.literalDecision(host: "[::1]", port: 443), .refused)
+        XCTAssertEqual(addressGuard.literalDecision(host: "8.8.8.8", port: 443), .connect([[8, 8, 8, 8]]))
+    }
+
+    func testAScopedIPv6AddressIsJudgedByItsAddress() {
+        let linkLocal: [UInt8] = [0xfe, 0x80] + Array(repeating: 0, count: 13) + [1] + [0, 0, 0, 3]
+        XCTAssertFalse(DestinationPolicy.isPublicAddress(linkLocal))
+        let global: [UInt8] = [0x26, 0x06, 0x47, 0] + Array(repeating: 0, count: 12) + [0, 0, 0, 3]
+        XCTAssertTrue(DestinationPolicy.isPublicAddress(global))
+    }
+
     func testAPublicHopCannotHandAPrivateFrontendsLookupToAnotherPrivateBackend() async {
         // the private frontend's lookup was redirected to a public server, which names a different private backend
         let trust = DestinationTrust(["192.168.1.5:8000"])
@@ -472,15 +501,17 @@ final class DestinationPolicyTests: XCTestCase {
 
     func testTheCallersApprovalReachesTheAddressCheckButOnlyForWhatItApproved() async {
         let trust = DestinationTrust(["rellm.home.example"])
-        XCTAssertTrue(RellmServerClient.mayUsePrivateAddresses(backend: "rellm.home.example", frontend: "rellm.home.example", trust: trust))
-        XCTAssertTrue(RellmServerClient.mayUsePrivateAddresses(backend: "rellm.home.example:27707", frontend: "rellm.home.example", trust: trust),
+        XCTAssertTrue(RellmServerClient.mayUsePrivateAddresses(backend: "rellm.home.example", frontend: "rellm.home.example", trust: trust, delegated: true))
+        XCTAssertTrue(RellmServerClient.mayUsePrivateAddresses(backend: "rellm.home.example:27707", frontend: "rellm.home.example", trust: trust, delegated: true),
                       "the approved frontend's own gRPC port")
-        XCTAssertFalse(RellmServerClient.mayUsePrivateAddresses(backend: "backend.example", frontend: "rellm.home.example", trust: trust),
+        XCTAssertFalse(RellmServerClient.mayUsePrivateAddresses(backend: "backend.example", frontend: "rellm.home.example", trust: trust, delegated: true),
                        "a backend a public frontend names is checked like any name")
         let lan = DestinationTrust(["rellm.lan"])
-        XCTAssertTrue(RellmServerClient.mayUsePrivateAddresses(backend: "backend.lan", frontend: "rellm.lan", trust: lan),
-                      "an approved private frontend's sibling")
-        XCTAssertFalse(RellmServerClient.mayUsePrivateAddresses(backend: "rellm.home.example", frontend: "other.example", trust: DestinationTrust()))
+        XCTAssertTrue(RellmServerClient.mayUsePrivateAddresses(backend: "backend.lan", frontend: "rellm.lan", trust: lan, delegated: true),
+                      "an approved private frontend's sibling, named by the frontend itself")
+        XCTAssertFalse(RellmServerClient.mayUsePrivateAddresses(backend: "backend.lan", frontend: "rellm.lan", trust: lan, delegated: false),
+                       "... not one a server it redirected its lookup to named")
+        XCTAssertFalse(RellmServerClient.mayUsePrivateAddresses(backend: "rellm.home.example", frontend: "other.example", trust: DestinationTrust(), delegated: true))
 
         // A sign-in approves its server for that call: its requests go out approved, a feed read of it doesn't.
         let recorder = ApprovalRecorder()

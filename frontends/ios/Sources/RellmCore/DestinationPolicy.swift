@@ -77,6 +77,8 @@ enum DestinationPolicy {
     /// benchmarking 198.18/15, IPv6 documentation) -- nor an IPv4 address like those carried in IPv6 (mapped, compatible, 6to4, NAT64).
     static func isPublicAddress(_ bytes: [UInt8]) -> Bool {
         if bytes.count == 4 { return isPublicV4(bytes) }
+        // An IPv6 address with its interface scope (`PrivateAddressGuard.systemResolve`): the address is the first 16 bytes.
+        if bytes.count == 20 { return isPublicAddress(Array(bytes[0..<16])) }
         guard bytes.count == 16 else { return false }
         let b = bytes
         if b.allSatisfy({ $0 == 0 }) || (b[0..<15].allSatisfy { $0 == 0 } && b[15] == 1) { return false }  // :: and ::1
@@ -132,11 +134,23 @@ enum DestinationPolicy {
 /// A session whose redirects follow `DestinationPolicy.allowsRedirect`: a public server can't send the app on to an address on
 /// the reader's own network.
 final class PublicRedirectsDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    /// Whether a redirect to another host has its addresses checked here (a session that doesn't go through the relay).
-    let checksAddresses: Bool
+    /// How a redirect to another authority is judged beyond the name rule.
+    enum Addresses: Sendable {
+        /// Not here: the session's connections go through the `AddressCheckingRelay`, which judges every one.
+        case relayed
+        /// Looked up before it is followed (a session that can't go through the relay). Behind a system proxy, which resolves names
+        /// itself (a name may resolve only there), only an IP literal is judged.
+        case checked
+        /// Not followed at all: the session carries requests approved for the reader's network by their caller, an approval for
+        /// that one authority, and it connects directly -- a check made before following couldn't stop its own later lookup from
+        /// getting another answer.
+        case sameAuthorityOnly
+    }
 
-    init(checksAddresses: Bool) {
-        self.checksAddresses = checksAddresses
+    let addresses: Addresses
+
+    init(addresses: Addresses) {
+        self.addresses = addresses
     }
 
     func urlSession(
@@ -154,13 +168,24 @@ final class PublicRedirectsDelegate: NSObject, URLSessionTaskDelegate, @unchecke
             completionHandler(nil)  // not followed: the redirect response itself is the answer
             return
         }
-        // A public-looking name that resolves to a private address isn't followed either.
         let sameAddress = address(response.url).map { DestinationPolicy.authority($0) == DestinationPolicy.authority(to) } ?? false
-        if sameAddress || !checksAddresses { completionHandler(request); return }
-        // URLSession calls the handler once, from any thread; the box only carries it to the task (not every SDK marks it Sendable).
-        let reply = RedirectReply(completionHandler)
+        if sameAddress { completionHandler(request); return }
         let port = url.port ?? (url.scheme == "http" ? 80 : 443)
-        Task { reply.send(await PrivateAddressGuard.shared.check(host: host, port: port).allows ? request : nil) }
+        switch addresses {
+        case .relayed:
+            completionHandler(request)
+        case .sameAuthorityOnly:
+            completionHandler(nil)
+        case .checked:
+            if GuardedNetwork.systemProxyIsConfigured() {
+                completionHandler(PrivateAddressGuard.shared.literalDecision(host: host, port: port) == .refused ? nil : request)
+                return
+            }
+            // A public-looking name that resolves to a private address isn't followed either. URLSession calls the handler once,
+            // from any thread; the box only carries it to the task (not every SDK marks it Sendable).
+            let reply = RedirectReply(completionHandler)
+            Task { reply.send(await PrivateAddressGuard.shared.check(host: host, port: port).allows ? request : nil) }
+        }
     }
 }
 
@@ -221,12 +246,32 @@ struct PrivateAddressGuard: Sendable {
         return name.contains(":") ? "[\(name)]:\(port)" : "\(name):\(port)"
     }
 
+    /// The rule for an IP literal, which needs no lookup: `.refused` for a private one whose authority isn't approved, `.connect`
+    /// for any other literal, and `nil` for a name (where a system proxy resolves names, a name is its business).
+    func literalDecision(host: String, port: Int) -> Decision? {
+        var name = DestinationPolicy.hostname(host)
+        if name.hasPrefix("["), name.hasSuffix("]") { name = String(name.dropFirst().dropLast()) }
+        guard let bytes = Self.literalBytes(name) else { return nil }
+        if DestinationPolicy.isPublicAddress(bytes) || trust.allowsPrivateAddresses(Self.authority(name, port)) { return .connect([bytes]) }
+        return .refused
+    }
+
+    /// The bytes of an IPv4 (dotted quad) or IPv6 literal, parsed without any lookup; nil for anything else.
+    static func literalBytes(_ text: String) -> [UInt8]? {
+        var v4 = in_addr()
+        if inet_pton(AF_INET, text, &v4) == 1 { return withUnsafeBytes(of: &v4) { Array($0) } }
+        var v6 = in6_addr()
+        if inet_pton(AF_INET6, text, &v6) == 1 { return withUnsafeBytes(of: &v6) { Array($0) } }
+        return nil
+    }
+
     func check(host: String, port: Int) async -> Decision {
         let guardian = self
         return await Task.detached { guardian.decision(host: host, port: port) }.value
     }
 
-    /// `getaddrinfo`: the addresses the system resolves `host` to, in network byte order.
+    /// `getaddrinfo`: the addresses the system resolves `host` to, in network byte order -- an IPv6 address with an interface scope
+    /// (a link-local or mDNS answer) as its 16 bytes followed by the 4 of its scope ID, which the connection needs.
     @Sendable static func systemResolve(_ host: String) -> [[UInt8]]? {
         var hints = addrinfo()
         hints.ai_family = AF_UNSPEC
@@ -250,7 +295,10 @@ struct PrivateAddressGuard: Sendable {
                 } else if info.pointee.ai_family == AF_INET6 {
                     address.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { pointer in
                         var raw = pointer.pointee.sin6_addr
-                        addresses.append(withUnsafeBytes(of: &raw) { Array($0) })
+                        var bytes = withUnsafeBytes(of: &raw) { Array($0) }
+                        let scope = pointer.pointee.sin6_scope_id
+                        if scope != 0 { bytes += withUnsafeBytes(of: scope.bigEndian) { Array($0) } }
+                        addresses.append(bytes)
                     }
                 }
             }
