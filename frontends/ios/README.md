@@ -153,7 +153,7 @@ Sources/RellmCore/      protobuf + gRPC-Web, accounts, Mastodon/Bluesky clients,
 Sources/RellmApp/       the SwiftUI app: splash, glass navigation bar, Native/ (pages, Accounts panel, Keychain store)
 Tests/RellmCoreTests/   unit tests (incl. a ServerConfiguration encoded by real protoc from protos/)
 Brands/<brand>/         one white-label: brand.xcconfig, AppIcon.png; optional Logo.png, LaunchImage.png, AppIconMac.png
-Resources/              the Mac version's entitlements (App Sandbox)
+Resources/              the entitlements: the iOS build's (Associated Domains, for universal links) and the Mac version's (App Sandbox)
 project.yml             XcodeGen spec; the .xcodeproj is generated, never committed
 scripts/generate.sh     validates a brand, writes Generated/ (assets, xcconfig) and runs XcodeGen
 scripts/generate-protos.sh   regenerates Sources/RellmCore/Protos from ../../protos (needs protoc at protos/PROTOC_VERSION)
@@ -348,3 +348,19 @@ Products are bought with the App Store (StoreKit 2) -- the app never sends anyon
 * App Store subscriptions are billed and cancelled by Apple: the server refuses to cancel them (`manage_in_app_store`), and
   the app links to the App Store's subscription settings instead. Server admins set the App Store Server Notifications V2
   URL of the app to `https://<server>/webhooks/apple`, which keeps renewals, expiry and refunds current without the app.
+
+## Universal links
+
+A link to the brand's server -- `https://<BRAND_SERVER_HOST>/post/<id>`, `/event/<id>` or `/messages` -- opens in the app instead of
+Safari. Two halves, both needed:
+
+* **The app** has the Associated Domains entitlement `applinks:$(BRAND_SERVER_HOST)` (`Resources/Rellm.iOS.entitlements`, and the Mac
+  version's) and routes what `.onOpenURL` hands it through `AppRoute` (`AppModel.open`; a link that launches the app waits for the
+  accounts to load). A link to a server the reader doesn't have goes to the browser. Every brand's App ID needs the **Associated
+  Domains** capability in the Apple Developer portal (and its provisioning profile regenerated).
+* **The server** must say which apps may claim its links: set `APPLE_APP_IDS` (comma-separated `<TeamID>.<bundle id>`, e.g.
+  `DEF123GHIJ.org.rellm.app`) and it serves `/.well-known/apple-app-site-association` (404 while unset). In Kubernetes that is the
+  optional `rellm-ios-app` secret's `app-ids` key. Apple's CDN fetches the file once per install or update, so a change reaches
+  devices slowly; the app only claims `/post/*`, `/event/*` and `/messages` (a username or custom tab path stays in Safari).
+
+None of this has been run on a device: CI only compiles the app.
