@@ -755,6 +755,31 @@ struct AddFormState: Equatable {
     var instance = ""
     var handle = ""
     var appPassword = ""
+    /// Text/email code sign-in (`ContactSignIn.swift`): the method picked, the phone number or email typed, the consent box,
+    /// the code, and the challenge once a code has been sent. `codeRequest` counts requests, so a reply to one the form has
+    /// moved on from (another method picked, the code step backed out of) is dropped -- the web app's `replyIsCurrent`.
+    var loginMethod: ContactLoginMethod = .password
+    var contact = ""
+    var consent = false
+    var code = ""
+    var challenge: VerificationChallenge?
+    var codeRequest = 0
+
+    /// Picks a sign-in method. Each has its own contact value and consent (agreeing to a text isn't agreeing to an email),
+    /// so nothing carries over.
+    mutating func pick(_ method: ContactLoginMethod) {
+        guard method != loginMethod else { return }
+        loginMethod = method
+        resetCode(keepContact: false)
+    }
+
+    /// Backs out of the code step (or clears it all), abandoning any request in flight.
+    mutating func resetCode(keepContact: Bool) {
+        if !keepContact { contact = ""; consent = false }
+        code = ""
+        challenge = nil
+        codeRequest += 1
+    }
 
     mutating func select(network: Network, host: String) {
         withAnimation(Motion.smooth) {
@@ -779,6 +804,8 @@ private struct AddAccountOrServer: View {
     let servers: [String]
     let lookFor: (String) -> ServerLook
     @EnvironmentObject private var session: NativeSession
+    /// The sign-in methods each server offered (`AccountsModel.loginMethods`), asked once per server.
+    @State private var methodsByHost: [String: [ContactLoginMethod]] = [:]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -859,27 +886,155 @@ private struct AddAccountOrServer: View {
             if knownServer {
                 // Username, Password and the buttons appear (and go) together, the form growing (shrinking) around them.
                 VStack(alignment: .leading, spacing: 10) {
-                    TextField("Username", text: $state.username)
-                        .textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled()
-                        .textFieldStyle(.roundedBorder)
-                    SecureField("Password", text: $state.password).textContentType(.password).textFieldStyle(.roundedBorder)
-                    HStack(spacing: 8) {
-                        Button { Task { await signIn(create: false) } } label: {
-                            Text("Log In").font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 9)
+                    // Password / Text message / Email, when the server offers more than the password.
+                    if methods.count > 1 {
+                        Picker("Sign in with", selection: Binding(get: { method }, set: { picked in withAnimation(Motion.smooth) { state.pick(picked) } })) {
+                            ForEach(methods) { Text($0.label).tag($0) }
                         }
-                        .buttonStyle(ThemedButtonStyle(look: look))
-                        Button { Task { await signIn(create: true) } } label: {
-                            Text("Create Account").font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 9)
-                        }
-                        .buttonStyle(ThemedButtonStyle(look: look, filled: false))
+                        .pickerStyle(.segmented)
+                        .disabled(model.isBusy)
+                        .blocksTabSwipe()
                     }
-                    .disabled(state.username.isEmpty || state.password.isEmpty || model.isBusy)
+                    if method == .password {
+                        passwordFields
+                    } else {
+                        codeFields
+                    }
                 }
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
         .animation(Motion.smooth, value: knownServer)
         .animation(Motion.smooth, value: showsAddServer)
+        .animation(Motion.smooth, value: method)
+        .animation(Motion.smooth, value: state.challenge)
+        .task(id: knownServer ? normalized(state.server) : "") {
+            guard knownServer else { return }
+            let host = normalized(state.server)
+            if methodsByHost[host] == nil { methodsByHost[host] = await model.loginMethods(host: host) }
+        }
+    }
+
+    /// The ways the typed server lets people sign in (just the password until it has said).
+    private var methods: [ContactLoginMethod] { methodsByHost[normalized(state.server)] ?? [.password] }
+
+    /// The method in use: the one picked, if the typed server offers it.
+    private var method: ContactLoginMethod { methods.contains(state.loginMethod) ? state.loginMethod : .password }
+
+    @ViewBuilder
+    private var passwordFields: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            TextField("Username", text: $state.username)
+                .textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled()
+                .textFieldStyle(.roundedBorder)
+            SecureField("Password", text: $state.password).textContentType(.password).textFieldStyle(.roundedBorder)
+            HStack(spacing: 8) {
+                Button { Task { await signIn(create: false) } } label: {
+                    Text("Log In").font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 9)
+                }
+                .buttonStyle(ThemedButtonStyle(look: look))
+                Button { Task { await signIn(create: true) } } label: {
+                    Text("Create Account").font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 9)
+                }
+                .buttonStyle(ThemedButtonStyle(look: look, filled: false))
+            }
+            .disabled(state.username.isEmpty || state.password.isEmpty || model.isBusy)
+        }
+    }
+
+    /// Text/email sign-in: the phone number or email and the consent box, then -- once a code is sent -- the code, its
+    /// expiry and "Resend code" (counting down until the server allows another), as the web app's `ContactAuthView`.
+    @ViewBuilder
+    private var codeFields: some View {
+        if let challenge = state.challenge {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("We sent a code to \(ContactAuth.sentToLabel(challenge.sentTo)). Enter it to sign in.")
+                    .font(.footnote)
+                TextField("6-digit code", text: Binding(get: { state.code }, set: { state.code = ContactAuth.sanitizeCode($0) }))
+                    .textContentType(.oneTimeCode).keyboardType(.numberPad)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { Task { await submitCode() } }
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    VStack(alignment: .leading, spacing: 8) {
+                        if let note = ContactAuth.expiryNote(challenge, now: context.date) {
+                            Text(note).font(.caption).foregroundStyle(.secondary)
+                        }
+                        HStack(spacing: 8) {
+                            Button { Task { await submitCode() } } label: {
+                                Text("Log In").font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 9)
+                            }
+                            .buttonStyle(ThemedButtonStyle(look: look))
+                            .disabled(!ContactAuth.codeIsComplete(state.code) || model.isBusy)
+                            let wait = ContactAuth.resendSecondsLeft(challenge, now: context.date)
+                            Button { Task { await sendCode() } } label: {
+                                Text(wait > 0 ? "Resend (\(ContactAuth.formatCountdown(wait)))" : "Resend Code")
+                                    .font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 9)
+                                    .monospacedDigit()
+                            }
+                            .buttonStyle(ThemedButtonStyle(look: look, filled: false))
+                            .disabled(wait > 0 || model.isBusy)
+                        }
+                    }
+                }
+                Button(method == .sms ? "Use a different number" : "Use a different address") {
+                    withAnimation(Motion.smooth) { state.resetCode(keepContact: true) }
+                }
+                .font(.footnote)
+                .disabled(model.isBusy)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                if method == .sms {
+                    TextField("Phone number", text: $state.contact)
+                        .textContentType(.telephoneNumber).keyboardType(.phonePad)
+                        .textFieldStyle(.roundedBorder)
+                    Text("Include your country code, like +19195551234.").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    TextField("Email", text: $state.contact)
+                        .textContentType(.emailAddress).keyboardType(.emailAddress)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .textFieldStyle(.roundedBorder)
+                }
+                Toggle(isOn: $state.consent) {
+                    Text(ContactAuth.consentText(method)).font(.caption)
+                }
+                .toggleStyle(.switch)
+                Button { Task { await sendCode() } } label: {
+                    Text(model.isBusy ? "Sending…" : "Send Code").font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 9)
+                }
+                .buttonStyle(ThemedButtonStyle(look: look))
+                .disabled(!ContactAuth.canSendCode(method: method, contact: state.contact, consent: state.consent) || model.isBusy)
+            }
+        }
+    }
+
+    /// The first phase (and "Resend Code"): asks the server to send a code.
+    private func sendCode() async {
+        guard let contact = ContactAuth.contact(method: method, typed: state.contact) else { return }
+        let host = normalized(state.server)
+        state.codeRequest += 1
+        let request = state.codeRequest
+        let step = await model.codeSignIn(host: host, contact: contact, code: nil, consent: state.consent)
+        guard state.codeRequest == request, case .challenge(let challenge) = step else { return }
+        withAnimation(Motion.smooth) {
+            state.code = ""
+            state.challenge = challenge
+        }
+    }
+
+    /// The second phase: signs in with the code.
+    private func submitCode() async {
+        guard ContactAuth.codeIsComplete(state.code), !model.isBusy,
+              let contact = ContactAuth.contact(method: method, typed: state.contact) else { return }
+        let host = normalized(state.server)
+        state.codeRequest += 1
+        let request = state.codeRequest
+        let step = await model.codeSignIn(host: host, contact: contact, code: state.code, consent: state.consent)
+        guard state.codeRequest == request, step == .signedIn else { return }
+        withAnimation(Motion.smooth) {
+            state.resetCode(keepContact: false)
+            state.open = false
+        }
     }
 
     /// The "Add Server" button is offered for a server the app doesn't know yet.

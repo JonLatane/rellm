@@ -97,6 +97,28 @@ actor AccountService {
         return try adopt(response, host: host)
     }
 
+    /// Signs in with a one-time code texted or emailed to a verified contact method (`ContactSignIn.swift`): with no `code`
+    /// the server sends one and this answers `.challenge`; repeated with the code, it signs in. `consent` is the form's
+    /// "I agree to receive sign-in codes" box, sent on both phases.
+    func signIn(host: String, contact: ContactLogin, code: String?, consent: Bool) async throws -> ContactSignInResult {
+        let login = ContactAuth.loginRequest(contact, code: code, consent: consent, deviceName: deviceName)
+        let response: Rellm_RefreshTokenResponse = try await rpc.call("Login", login, on: try endpoint(host), approving: true)
+        if response.hasVerificationChallenge && response.refreshToken.token.isEmpty {
+            return .challenge(VerificationChallenge(response.verificationChallenge))
+        }
+        return .signedIn(try adopt(response, host: host))
+    }
+
+    /// The ways a server lets people sign in (`ContactAuth.loginMethods`). Asked of a server the reader is signing in to,
+    /// so like `Login` it is one approved call; a server that can't say offers the password alone.
+    func loginMethods(host: String) async -> [ContactLoginMethod] {
+        guard let endpoint = try? endpoint(host),
+              let configuration: Rellm_ServerConfiguration = try? await rpc.call(
+                "GetServerConfiguration", Google_Protobuf_Empty(), on: endpoint, approving: true)
+        else { return [.password] }
+        return ContactAuth.loginMethods(features: configuration.authenticationFeatures, protocols: configuration.supportedContactProtocols)
+    }
+
     @discardableResult
     func createAccount(host: String, username: String, password: String) async throws -> RellmAccount {
         var request = Rellm_CreateAccountRequest()
