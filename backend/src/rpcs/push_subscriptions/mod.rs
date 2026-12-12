@@ -8,7 +8,7 @@ mod get_push_subscription_status;
 pub use get_push_subscription_status::get_push_subscription_status;
 
 mod register_apns_device;
-pub use register_apns_device::register_apns_device;
+pub use register_apns_device::{MAX_APNS_DEVICES_PER_USER, register_apns_device};
 
 mod unregister_apns_device;
 pub use unregister_apns_device::unregister_apns_device;

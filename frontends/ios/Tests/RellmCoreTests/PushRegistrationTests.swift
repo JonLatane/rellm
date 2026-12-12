@@ -35,7 +35,9 @@ final class PushPlanTests: XCTestCase {
         state.didRegister(a.id, device)
         var renewed = device
         renewed.token = String(repeating: "cd", count: 32)
-        XCTAssertEqual(state.plan(accounts: [a], device: renewed, enabled: true), [.register(accountId: a.id)])
+        XCTAssertEqual(
+            state.plan(accounts: [a], device: renewed, enabled: true),
+            [.replace(accountId: a.id, oldToken: device.token), .register(accountId: a.id)], "the old token comes off the server first")
 
         var off = a
         off.enabled = false
@@ -50,6 +52,18 @@ final class PushPlanTests: XCTestCase {
         state.didRegister(a.id, device)
         XCTAssertEqual(state.plan(accounts: [a], device: device, enabled: false), [.unregister(accountId: a.id)])
         XCTAssertEqual(state.plan(accounts: [a], device: nil, enabled: true), [], "no token yet (permission not given)")
+    }
+}
+
+final class PushEnvironmentTests: XCTestCase {
+    func testTheProfilesApsEnvironmentDecidesTheService() {
+        func profile(_ environment: String) -> Data {
+            Data("garbage<?xml?><plist><dict><key>Entitlements</key><dict><key>aps-environment</key>\n\t<string>\(environment)</string></dict></dict></plist>tail".utf8)
+        }
+        XCTAssertEqual(PushEnvironment.isSandbox(provisioningProfile: profile("development")), true)
+        XCTAssertEqual(PushEnvironment.isSandbox(provisioningProfile: profile("production")), false)
+        XCTAssertNil(PushEnvironment.isSandbox(provisioningProfile: profile("other")))
+        XCTAssertNil(PushEnvironment.isSandbox(provisioningProfile: Data("<plist><dict></dict></plist>".utf8)))
     }
 }
 
@@ -103,6 +117,30 @@ final class PushSyncTests: XCTestCase {
 
         await accounts.syncPush(device: device, enabled: false)
         XCTAssertEqual(fake.calls("UnregisterApnsDevice").count, 2, "the one still registered; the other already was")
+    }
+
+    func testARegistrationFinishingAfterASignOutIsNotRemembered() async throws {
+        let fake = FakeRellm()
+        let (accounts, rellm) = try await signedIn(fake)
+        let id = rellm[0].id
+        let epoch = await accounts.pushEpoch(id)
+        await accounts.signOut(accountId: id)
+        // The registration that was in flight when the reader signed out lands late.
+        await accounts.notePushRegistered(id, device, epoch: epoch)
+        let registrations = await accounts.pushRegistrations
+        XCTAssertNil(registrations.registered[id], "a signed-back-in account must register again")
+    }
+
+    func testANewTokenTakesTheOldOneOffEveryAccountFirst() async throws {
+        let fake = FakeRellm()
+        let (accounts, _) = try await signedIn(fake)
+        var old = device
+        old.token = String(repeating: "cd", count: 32)
+        await accounts.syncPush(device: device, enabled: true, retiring: old)
+        let removed = fake.calls("UnregisterApnsDevice").map { try? Rellm_UnregisterApnsDeviceRequest(serializedBytes: $0.body).deviceToken }
+        XCTAssertEqual(removed.count, 2)
+        XCTAssertTrue(removed.allSatisfy { $0 == old.token })
+        XCTAssertEqual(fake.calls("RegisterApnsDevice").count, 2)
     }
 
     func testAFailedRegistrationIsRetriedAtTheNextSync() async throws {

@@ -97,14 +97,39 @@ fn a_malformed_token_or_bundle_is_refused() {
 }
 
 #[test]
-fn a_dead_token_is_pruned_by_id() {
+fn a_dead_token_is_pruned_unless_the_app_corrected_it_meanwhile() {
     let mut conn = test_conn();
     conn.test_transaction::<_, tonic::Status, _>(|conn| {
         let user = create_user(conn, "apns_prune");
         register_apns_device(request(&token("ef"), ApnsEnvironment::ApnsProduction), &user, conn)?;
-        let device = models::get_apns_devices_for_users(&[user.id], conn)?.remove(0);
-        models::delete_apns_device_by_id(device.id, conn)?;
+        let sent = models::get_apns_devices_for_users(&[user.id], conn)?.remove(0);
+
+        // The app re-registers the same token for the sandbox while Apple's refusal of the production push is in flight.
+        register_apns_device(request(&token("ef"), ApnsEnvironment::ApnsSandbox), &user, conn)?;
+        models::delete_apns_device_if_unchanged(&sent, conn)?;
+        assert_eq!(models::get_apns_devices_for_users(&[user.id], conn)?.len(), 1, "the corrected row stays");
+
+        let current = models::get_apns_devices_for_users(&[user.id], conn)?.remove(0);
+        models::delete_apns_device_if_unchanged(&current, conn)?;
         assert!(models::get_apns_devices_for_users(&[user.id], conn)?.is_empty());
+        Ok(())
+    });
+}
+
+#[test]
+fn an_account_keeps_at_most_a_set_number_of_devices_the_newest_ones() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        let user = create_user(conn, "apns_cap");
+        let cap = crate::rpcs::MAX_APNS_DEVICES_PER_USER as usize;
+        let tokens: Vec<String> = (0..cap + 3).map(|i| format!("{:02x}", i).repeat(32)).collect();
+        for t in &tokens {
+            register_apns_device(request(t, ApnsEnvironment::ApnsProduction), &user, conn)?;
+        }
+        let kept: Vec<String> = models::get_apns_devices_for_users(&[user.id], conn)?.into_iter().map(|d| d.device_token).collect();
+        assert_eq!(kept.len(), cap);
+        assert!(kept.contains(tokens.last().unwrap()), "the one just registered is kept");
+        assert!(!kept.contains(&tokens[0]), "the oldest goes");
         Ok(())
     });
 }

@@ -17,8 +17,17 @@ final class PushCenter: ObservableObject {
 
     private weak var app: AppModel?
     private var device: PushDevice?
+    /// The token the last launch that got one registered (kept on the device): it is what a sign-out can still take off a server before
+    /// Apple has handed this launch its token, and what a changed token retires.
+    private static let savedDeviceKey = "rellm.push.device.v1"
+    private var savedDevice: PushDevice? {
+        get { UserDefaults.standard.data(forKey: Self.savedDeviceKey).flatMap { try? JSONDecoder().decode(PushDevice.self, from: $0) } }
+        set { UserDefaults.standard.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.savedDeviceKey) }
+    }
+    private var foregroundObserver: NSObjectProtocol?
     /// A notification tapped before the app was ready to show where it points (a cold launch from it).
     private var tappedWhileLaunching = false
+    private var retiring: PushDevice?
     private var syncing = false
     private var syncAgain = false
 
@@ -29,6 +38,12 @@ final class PushCenter: ObservableObject {
         guard self.app == nil else { return }
         self.app = app
         app.session.onAccountsChanged = { [weak self] in self?.accountsChanged() }
+        // (The token the last launch had, until this one's arrives: a sign-out in the meantime still takes it off the server.)
+        if let saved = savedDevice { Task { await app.session.accounts.setPushDevice(saved) } }
+        // Permission can be changed in the Settings app while this one is away; coming back reads it again.
+        foregroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main
+        ) { [weak self] _ in Task { @MainActor in self?.accountsChanged() } }
         accountsChanged()
     }
 
@@ -57,18 +72,20 @@ final class PushCenter: ObservableObject {
         }
         authorization = settings.authorizationStatus
         let allowed = [.authorized, .provisional, .ephemeral].contains(settings.authorizationStatus)
-        if wantsPush, allowed { UIApplication.shared.registerForRemoteNotifications() }
+        // The token is asked for even while pushes are off (or not allowed): without it an earlier registration -- one whose unregister
+        // failed, say -- could never be taken off a server again. Asking is silent; nothing is shown unless permission was given.
+        if wantsPush ? allowed : true { UIApplication.shared.registerForRemoteNotifications() }
         await syncServers()
     }
 
     /// Apple handed over this install's token.
     func didRegister(deviceToken: Data) {
-        #if DEBUG
-        let sandbox = true  // a build run from Xcode gets development tokens
-        #else
-        let sandbox = false
-        #endif
-        device = PushDevice(deviceToken: deviceToken, bundleId: Bundle.main.bundleIdentifier ?? "", sandbox: sandbox)
+        let new = PushDevice(deviceToken: deviceToken, bundleId: Bundle.main.bundleIdentifier ?? "", sandbox: Self.usesSandbox)
+        let previous = savedDevice
+        device = new
+        savedDevice = new
+        // A token that differs from the last launch's retires that one (which a server may still hold).
+        if let previous, previous != new { retiring = previous }
         Task { await syncServers() }
     }
 
@@ -83,9 +100,26 @@ final class PushCenter: ObservableObject {
         syncing = true
         repeat {
             syncAgain = false
-            await session.accounts.syncPush(device: device, enabled: wantsPush)
+            let old = retiring
+            await session.accounts.syncPush(device: device, enabled: wantsPush, retiring: old)
+            if retiring == old { retiring = nil }
         } while syncAgain
         syncing = false
+    }
+
+    /// Whether this build's token is for Apple's sandbox push service: what the provisioning profile it was signed with says
+    /// (`aps-environment`), not whether it is a debug build -- a Release build run from Xcode still gets a development token. A build
+    /// with no embedded profile (TestFlight, the App Store) is production.
+    private static var usesSandbox: Bool {
+        if let path = Bundle.main.path(forResource: "embedded", ofType: "mobileprovision"), let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
+           let sandbox = PushEnvironment.isSandbox(provisioningProfile: data) {
+            return sandbox
+        }
+        #if DEBUG
+        return true
+        #else
+        return false
+        #endif
     }
 
     // MARK: Taps

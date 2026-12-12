@@ -61,11 +61,38 @@ pub fn get_apns_devices_for_users(user_ids: &[i64], conn: &mut PgPooledConnectio
         .map_err(|_| Status::new(Code::Internal, "error_loading_apns_devices"))
 }
 
-/// Deletes one row by id: Apple said its token is dead (the app was uninstalled, or the token belongs to
-/// another environment/app), so it stops being tried on every future notification.
-pub fn delete_apns_device_by_id(id: i64, conn: &mut PgPooledConnection) -> Result<(), Status> {
-    delete(apns_devices::table.filter(apns_devices::id.eq(id)))
-        .execute(conn)
-        .map_err(|_| Status::new(Code::Internal, "error_pruning_apns_device"))?;
+/// Deletes the row only if it still says what it said when the push was sent (Apple said that token, for that bundle and
+/// environment, is dead): the app re-registering a corrected bundle or environment in the meantime keeps the same row, and the
+/// old refusal must not delete it. The device then stops being tried on every future notification.
+pub fn delete_apns_device_if_unchanged(device: &ApnsDevice, conn: &mut PgPooledConnection) -> Result<(), Status> {
+    delete(
+        apns_devices::table
+            .filter(apns_devices::id.eq(device.id))
+            .filter(apns_devices::device_token.eq(&device.device_token))
+            .filter(apns_devices::bundle_id.eq(&device.bundle_id))
+            .filter(apns_devices::sandbox.eq(device.sandbox)),
+    )
+    .execute(conn)
+    .map_err(|_| Status::new(Code::Internal, "error_pruning_apns_device"))?;
+    Ok(())
+}
+
+/// Keeps at most `keep` devices for `user_id`: the oldest registrations (lowest id) beyond that go, never `except_token`
+/// (the one being registered now). A reinstalled app registers a new token each time, so old ones pile up until Apple calls
+/// them dead; this bounds what a notification to one user fans out to.
+pub fn trim_apns_devices(user_id: i64, except_token: &str, keep: i64, conn: &mut PgPooledConnection) -> Result<(), Status> {
+    let ids: Vec<i64> = apns_devices::table
+        .filter(apns_devices::user_id.eq(user_id))
+        .filter(apns_devices::device_token.ne(except_token))
+        .order(apns_devices::id.desc())
+        .select(apns_devices::id)
+        .offset((keep - 1).max(0))
+        .load(conn)
+        .map_err(|_| Status::new(Code::Internal, "error_trimming_apns_devices"))?;
+    if !ids.is_empty() {
+        delete(apns_devices::table.filter(apns_devices::id.eq_any(ids)))
+            .execute(conn)
+            .map_err(|_| Status::new(Code::Internal, "error_trimming_apns_devices"))?;
+    }
     Ok(())
 }

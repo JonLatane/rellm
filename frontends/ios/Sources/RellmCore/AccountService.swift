@@ -37,6 +37,9 @@ actor AccountService {
     private(set) var pushRegistrations = PushRegistrations()
     /// This install's APNs token, once the app has one (set by `syncPush`).
     private(set) var pushDevice: PushDevice?
+    /// Bumped when an account's push registration is torn down (sign-out), so a registration that was still in flight can't be
+    /// recorded afterwards as if it stood: the same account signing back in would then skip registering.
+    private var pushEpochs: [String: Int] = [:]
 
     init(
         store: any SecretStore, rpc: RellmRPC = RellmRPC(), mastodon: MastodonAPI = MastodonAPI(), bluesky: BlueskyAPI = BlueskyAPI(),
@@ -52,9 +55,17 @@ actor AccountService {
 
     var rpcClient: RellmRPC { rpc }
     func setPushDevice(_ device: PushDevice?) { pushDevice = device }
-    func notePushRegistered(_ accountId: String, _ device: PushDevice) { pushRegistrations.didRegister(accountId, device) }
     func notePushUnregistered(_ accountId: String) { pushRegistrations.didUnregister(accountId) }
-    func notePushForgotten(_ accountId: String) { pushRegistrations.forget(accountId) }
+    func notePushForgotten(_ accountId: String) {
+        pushEpochs[accountId, default: 0] += 1
+        pushRegistrations.forget(accountId)
+    }
+    func pushEpoch(_ accountId: String) -> Int { pushEpochs[accountId, default: 0] }
+    /// Records a registration only if the account's push state is still the one it was made under.
+    func notePushRegistered(_ accountId: String, _ device: PushDevice, epoch: Int) {
+        guard pushEpoch(accountId) == epoch else { return }
+        pushRegistrations.didRegister(accountId, device)
+    }
 
     // MARK: Persistence
 
@@ -240,7 +251,7 @@ actor AccountService {
             }
         }
         book.rellm.removeAll { $0.id == accountId }
-        pushRegistrations.forget(accountId)
+        notePushForgotten(accountId)
         save()
     }
 

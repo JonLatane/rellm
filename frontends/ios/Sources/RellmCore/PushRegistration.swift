@@ -6,7 +6,7 @@ import SwiftProtobuf
 // counterpart of the web app's Web Push subscription. Which accounts are registered is decided here, as a pure plan.
 
 /// This install's APNs registration: the token iOS handed the app, the app (the push's topic) and the environment it belongs to.
-struct PushDevice: Equatable, Sendable {
+struct PushDevice: Equatable, Sendable, Codable {
     /// Lowercase hex, as `RegisterApnsDevice` takes it.
     var token: String
     var bundleId: String
@@ -27,6 +27,27 @@ struct PushDevice: Equatable, Sendable {
 enum PushAction: Equatable, Sendable {
     case register(accountId: String)
     case unregister(accountId: String)
+    /// The account has this launch's earlier token registered, and the token has changed: take the old one off.
+    case replace(accountId: String, oldToken: String)
+}
+
+/// Which Apple push service a build's token belongs to: the one its provisioning profile's `aps-environment` names (an Xcode run is
+/// signed for `development`, the sandbox; TestFlight and the App Store carry no embedded profile and are production). The Swift
+/// `DEBUG` flag says nothing of it -- a Release build run from Xcode still gets a development token.
+enum PushEnvironment {
+    /// `true` for the sandbox, `false` for production, `nil` when the profile doesn't say.
+    static func isSandbox(provisioningProfile data: Data) -> Bool? {
+        // (A profile is a signed blob with its property list inside as plain text.)
+        let text = String(decoding: data, as: UTF8.self)
+        guard let key = text.range(of: "<key>aps-environment</key>") else { return nil }
+        let rest = text[key.upperBound...].prefix(120)
+        guard let open = rest.range(of: "<string>"), let close = rest.range(of: "</string>"), open.upperBound <= close.lowerBound else { return nil }
+        switch rest[open.upperBound..<close.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines) {
+        case "development": return true
+        case "production": return false
+        default: return nil
+        }
+    }
 }
 
 /// What this launch has told each server about the device, so a sync only sends what changed.
@@ -43,7 +64,10 @@ struct PushRegistrations: Equatable, Sendable {
         var actions: [PushAction] = []
         for account in accounts where !account.needsPassword {
             if enabled && account.enabled {
-                if registered[account.id] != device { actions.append(.register(accountId: account.id)) }
+                if registered[account.id] != device {
+                    if let old = registered[account.id], old.token != device.token { actions.append(.replace(accountId: account.id, oldToken: old.token)) }
+                    actions.append(.register(accountId: account.id))
+                }
             } else if !off.contains(account.id) {
                 actions.append(.unregister(accountId: account.id))
             }
@@ -72,8 +96,13 @@ extension AccountService {
     /// Registers `device` with every signed-in, switched-on Rellm account's server and unregisters it from the others (all of
     /// them when `enabled` is false). Best effort: a server that can't be reached is tried again at the next sync (an account
     /// change, or the next launch), and a failure never reaches the reader -- a missing push is not worth an error.
-    func syncPush(device: PushDevice?, enabled: Bool) async {
+    /// `retiring` is the token an earlier launch registered, when Apple has since handed out a different one: it is taken off every
+    /// signed-in account's server first, so the old row doesn't keep being pushed to (and never lingers once nothing refers to it).
+    func syncPush(device: PushDevice?, enabled: Bool, retiring: PushDevice? = nil) async {
         setPushDevice(device)
+        if let retiring, retiring.token != device?.token {
+            for account in book.rellm where !account.needsPassword { _ = await unregisterCall(token: retiring.token, accountId: account.id) }
+        }
         for action in pushRegistrations.plan(accounts: book.rellm, device: device, enabled: enabled) {
             guard let device else { return }
             switch action {
@@ -82,22 +111,46 @@ extension AccountService {
                 request.deviceToken = device.token
                 request.bundleID = device.bundleId
                 request.environment = device.sandbox ? .apnsSandbox : .apnsProduction
-                if await pushCall("RegisterApnsDevice", request, accountId: accountId) { notePushRegistered(accountId, device) }
+                let epoch = pushEpoch(accountId)
+                if await pushCall("RegisterApnsDevice", request, accountId: accountId) { notePushRegistered(accountId, device, epoch: epoch) }
+            case .replace(let accountId, let old):
+                // (A token that changed within this launch: the old one comes off the server before the new one goes on.)
+                _ = await unregisterCall(token: old, accountId: accountId)
             case .unregister(let accountId):
-                var request = Rellm_UnregisterApnsDeviceRequest()
-                request.deviceToken = device.token
-                if await pushCall("UnregisterApnsDevice", request, accountId: accountId) { notePushUnregistered(accountId) }
+                if await unregisterCall(token: device.token, accountId: accountId) { notePushUnregistered(accountId) }
             }
         }
     }
 
     /// Tells the account's server this device no longer takes pushes for it (sign-out); best effort.
     func unregisterPush(device: PushDevice?, accountId: String) async {
-        guard let device else { return }
-        var request = Rellm_UnregisterApnsDeviceRequest()
-        request.deviceToken = device.token
-        _ = await pushCall("UnregisterApnsDevice", request, accountId: accountId)
         notePushForgotten(accountId)
+        guard let device else { return }
+        _ = await unregisterCall(token: device.token, accountId: accountId)
+    }
+
+    /// Takes a device token off an account's server. Removing a registration only ever *stops* notifications, so -- like a deliberate
+    /// sign-out -- it reaches the server whatever its approval (a private server the reader switched off included), for this call
+    /// only: the ordinary route is tried first, and only an attempt that never reached the server is repeated with the approval.
+    private func unregisterCall(token: String, accountId: String) async -> Bool {
+        guard let host = book.rellm.first(where: { $0.id == accountId })?.host, let endpoint = try? endpoint(host) else { return false }
+        var request = Rellm_UnregisterApnsDeviceRequest()
+        request.deviceToken = token
+        let rpc = rpcClient
+        for approving in [false, true] {
+            do {
+                let access = try await accessToken(for: accountId, approving: approving)
+                let _: Google_Protobuf_Empty = try await rpc.call("UnregisterApnsDevice", request, on: endpoint, accessToken: access, approving: approving)
+                return true
+            } catch is RPCError {
+                return false  // the server answered
+            } catch AccountError.sessionEnded, AccountError.unknownAccount {
+                return false
+            } catch {
+                continue
+            }
+        }
+        return false
     }
 
     private func pushCall<M: SwiftProtobuf.Message>(_ method: String, _ request: M, accountId: String) async -> Bool {

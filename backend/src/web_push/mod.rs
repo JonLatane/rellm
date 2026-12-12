@@ -144,18 +144,22 @@ async fn send_message_notifications(
     let body = build_body(content.subject.as_deref(), &content.body_text);
     let icon = build_icon_url(frontend_host.as_deref(), content.sender_avatar_media_id);
 
+    // (A browser-side problem -- a blank or invalid signing key -- is logged and leaves the native devices below to be notified.)
     if let (Some(web_push_config), false) = (web_push_config.as_ref(), subscriptions.is_empty()) {
-        let sender = PushSender::new(web_push_config)?;
-        let payload = serde_json::to_vec(&PushPayload {
+        match (PushSender::new(web_push_config), serde_json::to_vec(&PushPayload {
             title: title.clone(),
             body: body.clone(),
             url: url.clone(),
             icon,
             host: frontend_host.clone(),
-        })
-        .map_err(|e| e.to_string())?;
-        for subscription in subscriptions {
-            sender.send(&subscription, &payload, &mut conn).await;
+        })) {
+            (Ok(sender), Ok(payload)) => {
+                for subscription in subscriptions {
+                    sender.send(&subscription, &payload, &mut conn).await;
+                }
+            }
+            (Err(error), _) => log::warn!("Web Push not sent: {}", error),
+            (_, Err(error)) => log::warn!("Web Push not sent: {}", error),
         }
     }
 
@@ -323,20 +327,30 @@ async fn send_fulfillment_note_notifications(
         fulfillment_note_url(frontend_host.as_deref(), user_id == content.buyer_id, &content.buyer_username, &content.subscription_id)
     };
 
+    // (A browser-side problem is logged and leaves the native devices below to be notified.)
     if let (Some(web_push_config), false) = (web_push_config.as_ref(), subscriptions.is_empty()) {
-        let sender = PushSender::new(web_push_config)?;
-        for subscription in subscriptions {
-            let payload = serde_json::to_vec(&PushPayload {
-                title: title.clone(),
-                body: body.clone(),
-                url: url_for(subscription.user_id),
-                icon: None,
-                // `host` makes an open tab refresh that server's Messages *and* Fulfillment threads
-                // (`MessagesPage.PushNotificationReceived`), so the unread badge updates live.
-                host: frontend_host.clone(),
-            })
-            .map_err(|e| e.to_string())?;
-            sender.send(&subscription, &payload, &mut conn).await;
+        match PushSender::new(web_push_config) {
+            Ok(sender) => {
+                for subscription in subscriptions {
+                    let payload = match serde_json::to_vec(&PushPayload {
+                        title: title.clone(),
+                        body: body.clone(),
+                        url: url_for(subscription.user_id),
+                        icon: None,
+                        // `host` makes an open tab refresh that server's Messages *and* Fulfillment threads
+                        // (`MessagesPage.PushNotificationReceived`), so the unread badge updates live.
+                        host: frontend_host.clone(),
+                    }) {
+                        Ok(payload) => payload,
+                        Err(error) => {
+                            log::warn!("Web Push not sent: {}", error);
+                            continue;
+                        }
+                    };
+                    sender.send(&subscription, &payload, &mut conn).await;
+                }
+            }
+            Err(error) => log::warn!("Web Push not sent: {}", error),
         }
     }
 

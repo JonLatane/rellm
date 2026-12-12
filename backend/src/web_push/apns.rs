@@ -29,7 +29,7 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::{Engine, prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD}};
 use ring::rand::SystemRandom;
@@ -121,8 +121,8 @@ pub struct ApnsNotification {
 impl ApnsNotification {
     /// The JSON body of the push: Apple's own `aps` dictionary plus `url` and `host` for the app.
     pub fn payload(&self) -> Vec<u8> {
-        let build = |body: &str| {
-            let mut aps = json!({ "alert": { "title": self.title, "body": body }, "sound": "default" });
+        let build = |title: &str, body: &str| {
+            let mut aps = json!({ "alert": { "title": title, "body": body }, "sound": "default" });
             if let Some(host) = &self.host {
                 aps["thread-id"] = json!(host);
             }
@@ -135,10 +135,17 @@ impl ApnsNotification {
             }
             serde_json::to_vec(&payload).unwrap_or_default()
         };
-        let mut bytes = build(&self.body);
+        let mut bytes = build(&self.title, &self.body);
         if bytes.len() > MAX_PAYLOAD_BYTES {
             let shortened: String = self.body.chars().take(200).collect();
-            bytes = build(&shortened);
+            bytes = build(&self.title, &shortened);
+        }
+        // A title can be long on its own (a message between many addresses): halve it, and drop the body, until the whole fits.
+        let mut keep = self.title.chars().count();
+        while bytes.len() > MAX_PAYLOAD_BYTES && keep > 0 {
+            keep /= 2;
+            let title: String = self.title.chars().take(keep).collect();
+            bytes = build(&title, "");
         }
         bytes
     }
@@ -210,11 +217,12 @@ pub enum Delivery {
 
 impl Delivery {
     /// A token is dead when it was never valid, belongs to an uninstalled app (410), or is for another
-    /// app/environment than the device row says; everything else may be about this server or this moment.
+    /// app/environment than the device row says; everything else may be about this server or this moment
+    /// (`TopicDisallowed` -- our key may not send to that app -- is ours to fix, not the device's fault).
     pub fn classify(status: u16, reason: Option<&str>) -> Self {
         match (status, reason.unwrap_or("")) {
             (200, _) => Delivery::Delivered,
-            (410, _) | (_, "Unregistered") | (_, "BadDeviceToken") | (_, "DeviceTokenNotForTopic") | (_, "TopicDisallowed") => Delivery::Dead,
+            (410, _) | (_, "Unregistered") | (_, "BadDeviceToken") | (_, "DeviceTokenNotForTopic") => Delivery::Dead,
             _ => Delivery::Failed,
         }
     }
@@ -240,7 +248,13 @@ impl ApnsSender {
             .get_or_init(|| {
                 let credentials = ApnsCredentials::from_env()?;
                 crate::init_crypto();
-                let client = match reqwest::Client::builder().build() {
+                // (Bounded: a stalled HTTP/2 request to Apple must not hold a fan-out -- and the pooled database connection it
+                // runs on -- for ever.)
+                let client = match reqwest::Client::builder()
+                    .connect_timeout(Duration::from_secs(5))
+                    .timeout(Duration::from_secs(10))
+                    .build()
+                {
                     Ok(client) => client,
                     Err(error) => {
                         log::warn!("APNs client could not be built: {:?}", crate::logic::log_redaction::safe_error(&error));
@@ -256,13 +270,15 @@ impl ApnsSender {
         SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
     }
 
-    fn provider_token(&self, now: u64, force_new: bool) -> Result<String, String> {
+    /// The provider token to send with. `rejected` is one Apple just called expired: it is replaced -- but only if it is still the
+    /// token in use, so requests that were all refused with the same one share a single replacement (Apple limits how often a
+    /// provider token may change).
+    fn provider_token(&self, now: u64, rejected: Option<&str>) -> Result<String, String> {
         let mut cached = self.token.lock().map_err(|_| "poisoned".to_string())?;
-        if !force_new {
-            if let Some((token, issued)) = cached.as_ref() {
-                if now.saturating_sub(*issued) < PROVIDER_TOKEN_LIFETIME_SECS {
-                    return Ok(token.clone());
-                }
+        if let Some((token, issued)) = cached.as_ref() {
+            let usable = now.saturating_sub(*issued) < PROVIDER_TOKEN_LIFETIME_SECS && rejected != Some(token.as_str());
+            if usable {
+                return Ok(token.clone());
             }
         }
         let token = self.credentials.provider_token(now)?;
@@ -274,14 +290,16 @@ impl ApnsSender {
     /// replaced and the push tried once more.
     pub async fn deliver(&self, device_token: &str, bundle_id: &str, sandbox: bool, payload: &[u8]) -> Delivery {
         let now = Self::now();
+        let mut rejected: Option<String> = None;
         for attempt in 0..2 {
-            let provider_token = match self.provider_token(now, attempt > 0) {
+            let provider_token = match self.provider_token(now, rejected.as_deref()) {
                 Ok(token) => token,
                 Err(error) => {
                     log::warn!("APNs: {}", error);
                     return Delivery::Failed;
                 }
             };
+            let request_token = provider_token.clone();
             let request = ApnsRequest {
                 host: if sandbox { SANDBOX_HOST } else { PRODUCTION_HOST },
                 device_token: device_token.to_string(),
@@ -293,6 +311,7 @@ impl ApnsSender {
             match self.transport.send(request).await {
                 Ok(response) => {
                     if response.reason.as_deref() == Some("ExpiredProviderToken") && attempt == 0 {
+                        rejected = Some(request_token);
                         continue;
                     }
                     let outcome = Delivery::classify(response.status, response.reason.as_deref());
@@ -314,7 +333,8 @@ impl ApnsSender {
     /// one bad device must not stop the rest of a fan-out.
     pub async fn send(&self, device: &models::ApnsDevice, payload: &[u8], conn: &mut PgPooledConnection) {
         if self.deliver(&device.device_token, &device.bundle_id, device.sandbox, payload).await == Delivery::Dead {
-            if let Err(error) = models::delete_apns_device_by_id(device.id, conn) {
+            // (Only the row as it was sent: one the app has corrected meanwhile -- same token, new bundle or environment -- stays.)
+            if let Err(error) = models::delete_apns_device_if_unchanged(device, conn) {
                 log::warn!("Failed to prune dead APNs device {}: {:?}", device.id, crate::logic::log_redaction::safe_error(&error));
             }
         }
@@ -394,12 +414,27 @@ mod tests {
     }
 
     #[test]
+    fn a_huge_title_is_cut_too_so_apple_never_refuses_the_whole_alert() {
+        let notification = ApnsNotification {
+            title: "To: someone@example.com, ".repeat(400),
+            body: "hello".into(),
+            url: Some("https://rellm.org/messages".into()),
+            host: Some("rellm.org".into()),
+        };
+        let bytes = notification.payload();
+        assert!(bytes.len() <= MAX_PAYLOAD_BYTES, "{} bytes", bytes.len());
+        let payload: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(payload["url"], "https://rellm.org/messages", "the deep link survives");
+        assert!(payload["aps"]["alert"]["title"].as_str().unwrap().starts_with("To: someone@example.com"));
+    }
+
+    #[test]
     fn only_a_token_apple_calls_dead_is_pruned() {
         assert_eq!(Delivery::classify(200, None), Delivery::Delivered);
         assert_eq!(Delivery::classify(410, Some("Unregistered")), Delivery::Dead);
         assert_eq!(Delivery::classify(400, Some("BadDeviceToken")), Delivery::Dead);
         assert_eq!(Delivery::classify(400, Some("DeviceTokenNotForTopic")), Delivery::Dead);
-        assert_eq!(Delivery::classify(403, Some("TopicDisallowed")), Delivery::Dead);
+        assert_eq!(Delivery::classify(403, Some("TopicDisallowed")), Delivery::Failed, "our key's reach, not the device");
         assert_eq!(Delivery::classify(403, Some("InvalidProviderToken")), Delivery::Failed, "our key, not the device");
         assert_eq!(Delivery::classify(429, Some("TooManyRequests")), Delivery::Failed);
         assert_eq!(Delivery::classify(503, Some("ServiceUnavailable")), Delivery::Failed);
