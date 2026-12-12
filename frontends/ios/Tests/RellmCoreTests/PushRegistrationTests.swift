@@ -168,6 +168,32 @@ final class PushSyncTests: XCTestCase {
         XCTAssertEqual(book.rellm.count, 1)
     }
 
+    func testASignOutWaitsForARegistrationStillInFlightSoTheUnregisterIsTheLastWord() async throws {
+        let fake = FakeRellm()
+        let (accounts, rellm) = try await signedIn(fake)
+        let order = Order()
+        let started = Flag()
+        fake.on("RegisterApnsDevice") { call in
+            started.set(true)
+            Thread.sleep(forTimeInterval: 0.4)  // the write is still on its way to the server
+            order.add("register")
+            return .success([])
+        }
+        fake.on("UnregisterApnsDevice") { _ in order.add("unregister"); return .success([]) }
+        let pushDevice = device
+        let sync = Task { await accounts.syncPush(device: pushDevice, enabled: true) }
+        while !started.isSet { try await Task.sleep(for: .milliseconds(5)) }
+        await accounts.signOut(accountId: rellm[0].id)
+        await sync.value
+        let values = order.values
+        let first = try XCTUnwrap(values.firstIndex(of: "register"))
+        let unregister = try XCTUnwrap(values.firstIndex(of: "unregister"))
+        XCTAssertLessThan(first, unregister, "an unregister that overtook the registration would leave the row behind")
+        // And once signing out, no new registration starts for that account.
+        let registrations = await accounts.pushRegistrations
+        XCTAssertNil(registrations.registered[rellm[0].id])
+    }
+
     private final class Order: @unchecked Sendable {
         private let lock = NSLock()
         private var items: [String] = []

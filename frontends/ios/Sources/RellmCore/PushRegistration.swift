@@ -111,8 +111,14 @@ extension AccountService {
                 request.deviceToken = device.token
                 request.bundleID = device.bundleId
                 request.environment = device.sandbox ? .apnsSandbox : .apnsProduction
+                // (Not for an account being signed out; and a sign-out waits for this call, `beginPushTeardown`.)
+                guard !isPushSigningOut(accountId) else { continue }
                 let epoch = pushEpoch(accountId)
-                if await pushCall("RegisterApnsDevice", request, accountId: accountId) { notePushRegistered(accountId, device, epoch: epoch) }
+                let registering = Task { await self.pushCall("RegisterApnsDevice", request, accountId: accountId) }
+                setPushRegistering(accountId, registering)
+                let done = await registering.value
+                setPushRegistering(accountId, nil)
+                if done { notePushRegistered(accountId, device, epoch: epoch) }
             case .replace(let accountId, let old):
                 // (A token that changed within this launch: the old one comes off the server before the new one goes on.)
                 _ = await unregisterCall(token: old, accountId: accountId)
@@ -124,7 +130,8 @@ extension AccountService {
 
     /// Tells the account's server this device no longer takes pushes for it (sign-out); best effort.
     func unregisterPush(device: PushDevice?, accountId: String) async {
-        notePushForgotten(accountId)
+        await beginPushTeardown(accountId)
+        defer { endPushTeardown(accountId) }
         guard let device else { return }
         _ = await unregisterCall(token: device.token, accountId: accountId)
     }
@@ -140,7 +147,13 @@ extension AccountService {
         for approving in [false, true] {
             do {
                 let access = try await accessToken(for: accountId, approving: approving)
-                let _: Google_Protobuf_Empty = try await rpc.call("UnregisterApnsDevice", request, on: endpoint, accessToken: access, approving: approving)
+                do {
+                    let _: Google_Protobuf_Empty = try await rpc.call("UnregisterApnsDevice", request, on: endpoint, accessToken: access, approving: approving)
+                } catch let error as RPCError where error.isInvalidAuthToken {
+                    // The server refused a token this side still thought good: one fresh token, as every other call does.
+                    let fresh = try await refresh(accountId, approving: approving)
+                    let _: Google_Protobuf_Empty = try await rpc.call("UnregisterApnsDevice", request, on: endpoint, accessToken: fresh, approving: approving)
+                }
                 return true
             } catch is RPCError {
                 return false  // the server answered

@@ -40,6 +40,11 @@ actor AccountService {
     /// Bumped when an account's push registration is torn down (sign-out), so a registration that was still in flight can't be
     /// recorded afterwards as if it stood: the same account signing back in would then skip registering.
     private var pushEpochs: [String: Int] = [:]
+    /// The registration call being made for an account right now, so a sign-out can wait for it to finish (a server write still
+    /// in flight would otherwise land *after* the unregister and recreate the row), and the accounts being signed out, which
+    /// start no new registration.
+    private var pushRegistering: [String: Task<Bool, Never>] = [:]
+    private var pushSigningOut: Set<String> = []
 
     init(
         store: any SecretStore, rpc: RellmRPC = RellmRPC(), mastodon: MastodonAPI = MastodonAPI(), bluesky: BlueskyAPI = BlueskyAPI(),
@@ -61,6 +66,16 @@ actor AccountService {
         pushRegistrations.forget(accountId)
     }
     func pushEpoch(_ accountId: String) -> Int { pushEpochs[accountId, default: 0] }
+    func isPushSigningOut(_ accountId: String) -> Bool { pushSigningOut.contains(accountId) }
+    func setPushRegistering(_ accountId: String, _ task: Task<Bool, Never>?) { pushRegistering[accountId] = task }
+    /// Starts an account's push teardown (sign-out): no new registration begins, and one already on its way finishes first, so the
+    /// unregister that follows is the last word on the server.
+    func beginPushTeardown(_ accountId: String) async {
+        pushSigningOut.insert(accountId)
+        notePushForgotten(accountId)
+        if let inFlight = pushRegistering[accountId] { _ = await inFlight.value }
+    }
+    func endPushTeardown(_ accountId: String) { pushSigningOut.remove(accountId) }
     /// Records a registration only if the account's push state is still the one it was made under.
     func notePushRegistered(_ accountId: String, _ device: PushDevice, epoch: Int) {
         guard pushEpoch(accountId) == epoch else { return }
@@ -164,7 +179,7 @@ actor AccountService {
         return try await refresh(accountId, approving: approving)
     }
 
-    private func refresh(_ accountId: String, approving: Bool = false) async throws -> String {
+    func refresh(_ accountId: String, approving: Bool = false) async throws -> String {
         if let running = refreshes[accountId] {
             // One refresh at a time per account. A request that needs approval (a sign-out) joins an ordinary one, but if that
             // one fails -- it may only have lacked the permission -- it asks again itself, once the first has been cleared.
@@ -223,6 +238,8 @@ actor AccountService {
     /// working) and forgets it here, whatever the server says.
     func signOut(accountId: String) async {
         guard let account = book.rellm.first(where: { $0.id == accountId }) else { return }
+        await beginPushTeardown(accountId)
+        defer { endPushTeardown(accountId) }
         // The reader's own deliberate sign-out reaches the account's server whatever its approval (a paused private one too), for
         // this call only: the session must end there, not just here. The ordinary route is tried first (it keeps what is known
         // about the backend); only an attempt that never reached the server -- not one the server answered -- is repeated with
