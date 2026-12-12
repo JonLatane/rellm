@@ -244,4 +244,44 @@ final class DestinationPolicyTests: XCTestCase {
         XCTAssertEqual(after.autoAddedServers, [])
         XCTAssertTrue(after.approvedRellmServers(main: "a.example").contains("dev.local"))
     }
+
+    func testOneFrontendsApprovalNeverDecidesAnotherFrontendsPort() async {
+        // two frontends name the same portless backend; only one is approved
+        let said = FakeTransport { request in
+            request.url?.path == "/backend_host" ? (Data("shared.lan".utf8), 200, [:]) : (Data(), 200, ["grpc-status": "16", "grpc-message": "x"])
+        }
+        let rpc = RellmRPC(transport: said, trust: DestinationTrust(["192.168.1.5"]))
+        func ask(_ host: String) async { let _: Rellm_RefreshTokenResponse? = try? await rpc.call("Login", Rellm_LoginRequest(), on: ServerEndpoint(host)!) }
+        await ask("192.168.1.5")  // approved: its backend answers on 27707, which is remembered
+        let before = said.requests.count
+        await ask("192.168.1.6")  // not approved: 443 only, whatever the other learned
+        let later = said.requests.dropFirst(before).filter { $0.url?.path != "/backend_host" }
+        XCTAssertFalse(later.contains { $0.url?.port == 27707 }, "an unapproved frontend is asked at 443 only")
+    }
+
+    func testSigningOutReachesThePausedServerForThatCallOnly() async {
+        let said = FakeTransport { _ in (Data(), 200, ["grpc-status": "0"]) }
+        let rpc = RellmRPC(transport: said, trust: DestinationTrust())
+        let _: Rellm_RefreshTokenResponse? = try? await rpc.call("DeleteRefreshToken", Rellm_DeleteRefreshTokenRequest(), on: ServerEndpoint("192.168.1.5:8000")!, approving: true)
+        XCTAssertTrue(said.requests.contains { $0.url?.port == 8000 }, "the reader's own sign-out is sent")
+        let plain = FakeTransport { _ in (Data(), 200, [:]) }
+        let _: Rellm_RefreshTokenResponse? = try? await RellmRPC(transport: plain, trust: DestinationTrust()).call("X", Rellm_LoginRequest(), on: ServerEndpoint("192.168.1.5:8000")!)
+        XCTAssertTrue(plain.requests.isEmpty, "and nothing else is")
+    }
+
+    func testSigningInKeepsARecommendationsMarkSoSigningOutRevokesApproval() async {
+        var defaults = FederationDefaults()
+        defaults.servers = [FederationDefaults.Entry(host: "dev.local", configured: true, pinned: true)]
+        var book = AccountBook()
+        book.apply(defaults, main: "a.example")
+        let service = AccountService(store: InMemorySecretStore(), rpc: RellmRPC(transport: FakeTransport { _ in (Data(), 404, [:]) }))
+        let seeded = book
+        await service.update { $0 = seeded }
+        await service.rememberServer("dev.local")
+        let remembered = await service.book
+        XCTAssertEqual(remembered.autoAddedServers, ["dev.local"], "a login's server note doesn't approve a recommendation for good")
+        await service.rememberServer("mine.example")
+        let after = await service.book
+        XCTAssertTrue(after.extraServers.contains("mine.example"))
+    }
 }

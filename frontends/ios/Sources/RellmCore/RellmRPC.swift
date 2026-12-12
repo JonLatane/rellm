@@ -60,11 +60,14 @@ final class RellmRPC: Sendable {
             backend = await RellmServerClient(transport: transport, trust: trust).backendHost(for: endpoint)
         }
         guard RellmServerClient.permits(backend: backend, frontend: endpoint.host, trust: trust) else { throw RellmClientError.emptyResponse }
-        let known = generation == nil ? nil : await locator.authority(for: backend, generation: generation!)
-        // A private address that isn't approved is only ever asked at 443: the usual gRPC port is probed on public servers and
-        // approved ones alone.
+        // What this frontend may be asked at: a port the backend names, else the ports its approval allows. What was learned about
+        // the backend -- possibly through another frontend with more approval -- is used only if it is among them.
         let ports = RellmServerClient.ports(backend: backend, frontend: endpoint.host, trust: trust)
-        let candidates = known.map { [$0] } ?? (backend.contains(":") ? [backend] : ports.map { "\(backend):\($0)" })
+        let allowed = backend.contains(":") ? [backend] : ports.map { "\(backend):\($0)" }
+        // Learned per frontend as well as per backend, so what one frontend's approval taught never decides for another's.
+        let cacheKey = "\(endpoint.host)|\(backend)"
+        let known = generation == nil ? nil : await locator.authority(for: cacheKey, generation: generation!)
+        let candidates = known.flatMap { allowed.contains($0) ? [$0] : nil } ?? allowed
 
         var lastError: Error = RellmClientError.emptyResponse
         for (index, authority) in candidates.enumerated() {
@@ -73,11 +76,11 @@ final class RellmRPC: Sendable {
                 let response: Response = try await send(
                     method, body: body, authority: authority, accessToken: accessToken,
                     timeout: isLast ? timeout : min(timeout, RellmServerClient.probeTimeout))
-                if let generation { await locator.remember(authority: authority, for: backend, generation: generation) }
+                if let generation { await locator.remember(authority: authority, for: cacheKey, generation: generation) }
                 return response
             } catch let error as RPCError {
                 // The server *is* a gRPC server and said no: another port won't change its answer.
-                if let generation { await locator.remember(authority: authority, for: backend, generation: generation) }
+                if let generation { await locator.remember(authority: authority, for: cacheKey, generation: generation) }
                 throw error
             } catch {
                 lastError = error

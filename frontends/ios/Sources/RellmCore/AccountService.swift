@@ -132,7 +132,7 @@ actor AccountService {
     }
 
     /// A usable access token for the account, refreshing it first if it is missing or about to expire.
-    func accessToken(for accountId: String) async throws -> String {
+    func accessToken(for accountId: String, approving: Bool = false) async throws -> String {
         guard let account = book.rellm.first(where: { $0.id == accountId }) else { throw AccountError.unknownAccount }
         if account.needsPassword { throw AccountError.sessionEnded }
         if let token = account.accessToken, let expiry = account.accessTokenExpiresAt,
@@ -140,24 +140,24 @@ actor AccountService {
         {
             return token
         }
-        return try await refresh(accountId)
+        return try await refresh(accountId, approving: approving)
     }
 
-    private func refresh(_ accountId: String) async throws -> String {
+    private func refresh(_ accountId: String, approving: Bool = false) async throws -> String {
         if let running = refreshes[accountId] { return try await running.value }
         guard let account = book.rellm.first(where: { $0.id == accountId }) else { throw AccountError.unknownAccount }
-        let task = Task<String, Error> { try await self.refreshNow(account) }
+        let task = Task<String, Error> { try await self.refreshNow(account, approving: approving) }
         refreshes[accountId] = task
         defer { refreshes[accountId] = nil }
         return try await task.value
     }
 
-    private func refreshNow(_ account: RellmAccount) async throws -> String {
+    private func refreshNow(_ account: RellmAccount, approving: Bool) async throws -> String {
         var request = Rellm_AccessTokenRequest()
         request.refreshToken = account.refreshToken
         if let deviceName { request.deviceName = deviceName }
         do {
-            let response: Rellm_AccessTokenResponse = try await rpc.call("AccessToken", request, on: try endpoint(account.host))
+            let response: Rellm_AccessTokenResponse = try await rpc.call("AccessToken", request, on: try endpoint(account.host), approving: approving)
             guard let index = book.rellm.firstIndex(where: { $0.id == account.id }) else { throw AccountError.unknownAccount }
             book.rellm[index].accessToken = response.accessToken.token
             book.rellm[index].accessTokenExpiresAt = response.accessToken.hasExpiresAt ? response.accessToken.expiresAt.date : nil
@@ -193,8 +193,10 @@ actor AccountService {
     /// working) and forgets it here, whatever the server says.
     func signOut(accountId: String) async {
         guard let account = book.rellm.first(where: { $0.id == accountId }) else { return }
-        if !account.needsPassword, let token = try? await accessToken(for: accountId), let endpoint = try? endpoint(account.host) {
-            let _: Google_Protobuf_Empty? = try? await rpc.call("DeleteRefreshToken", Rellm_DeleteRefreshTokenRequest(), on: endpoint, accessToken: token)
+        // The reader's own deliberate sign-out reaches the account's server whatever its approval (a paused private one too), for
+        // this call only: the session must end there, not just here.
+        if !account.needsPassword, let token = try? await accessToken(for: accountId, approving: true), let endpoint = try? endpoint(account.host) {
+            let _: Google_Protobuf_Empty? = try? await rpc.call("DeleteRefreshToken", Rellm_DeleteRefreshTokenRequest(), on: endpoint, accessToken: token, approving: true)
         }
         book.rellm.removeAll { $0.id == accountId }
         save()
@@ -213,13 +215,20 @@ actor AccountService {
         }
     }
 
+    /// The reader adding a server themself: that is approval, even for one a recommendation had added before.
     func addServer(_ host: String) {
         guard let endpoint = ServerEndpoint(host) else { return }
         update {
             if !$0.extraServers.contains(endpoint.host) { $0.extraServers.append(endpoint.host) }
-            // The reader adding it themself is approval, even for a server a recommendation had added before.
             $0.autoAddedServers.removeAll { $0 == endpoint.host }
         }
+    }
+
+    /// Lists a server a login or sign-up just reached, without approving it: a recommended one keeps its mark, so it counts as
+    /// approved only while an account is signed in there (`AccountBook.approvedRellmServers`).
+    func rememberServer(_ host: String) {
+        guard let endpoint = ServerEndpoint(host) else { return }
+        update { if !$0.extraServers.contains(endpoint.host) { $0.extraServers.append(endpoint.host) } }
     }
 
     private func endpoint(_ host: String) throws -> ServerEndpoint {
