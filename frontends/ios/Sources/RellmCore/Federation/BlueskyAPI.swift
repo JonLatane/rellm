@@ -189,6 +189,38 @@ struct BlueskyAPI: Sendable {
         return FeedPage(items: json["feed"]?.array ?? [], cursor: json["cursor"]?.text)
     }
 
+    // MARK: Likes
+
+    /// What a post's like needs: its `cid` (a like names the exact version it likes) and the account's own like of it, if any
+    /// (`viewer.like`, the like record's `at://` URI). `app.bsky.feed.getPosts` through the account's PDS, which answers for the
+    /// AppView with the account's view of the post.
+    func likeTarget(uri: String, pds: String, accessJwt: String) async throws -> (cid: String, viewerLike: String?) {
+        let json = try await get(host: pds, method: "app.bsky.feed.getPosts", query: [("uris", uri)], bearer: accessJwt)
+        guard let post = json["posts"]?.array.first, let cid = post["cid"]?.text else { throw BlueskyError.malformed }
+        return (cid, post["viewer"]?["like"]?.text)
+    }
+
+    /// Likes the post (`com.atproto.repo.createRecord` of an `app.bsky.feed.like`): the new like record's URI.
+    func like(uri: String, cid: String, repo: String, pds: String, accessJwt: String, now: Date = Date()) async throws -> String {
+        let body: [String: Any] = [
+            "repo": repo,
+            "collection": "app.bsky.feed.like",
+            "record": ["$type": "app.bsky.feed.like", "subject": ["uri": uri, "cid": cid], "createdAt": Self.timestamp(now)] as [String: Any],
+        ]
+        let json = try await post(
+            host: pds, method: "com.atproto.repo.createRecord", body: try JSONSerialization.data(withJSONObject: body), bearer: accessJwt)
+        guard let created = json["uri"]?.text else { throw BlueskyError.malformed }
+        return created
+    }
+
+    /// Removes a like (`com.atproto.repo.deleteRecord` of the like record, by the last part of its URI).
+    func unlike(likeURI: String, repo: String, pds: String, accessJwt: String) async throws {
+        guard let rkey = likeURI.split(separator: "/").last.map(String.init), !rkey.isEmpty else { throw BlueskyError.malformed }
+        let body: [String: Any] = ["repo": repo, "collection": "app.bsky.feed.like", "rkey": rkey]
+        _ = try await post(
+            host: pds, method: "com.atproto.repo.deleteRecord", body: try JSONSerialization.data(withJSONObject: body), bearer: accessJwt)
+    }
+
     static func timestamp(_ date: Date) -> String {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime]

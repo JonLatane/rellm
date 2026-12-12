@@ -158,6 +158,26 @@ struct MastodonAPI: Sendable {
         return nil
     }
 
+    // MARK: Favourites
+
+    /// `POST /api/v1/statuses/:id/favourite` (or `/unfavourite`) as the account: the status as it is afterwards (with its
+    /// `favourites_count`). `id` must be the account's own instance's ID for the status (`resolveStatusId`).
+    @discardableResult
+    func setFavourite(_ favourite: Bool, id: String, instance: String, token: String) async throws -> JSON {
+        try await send(
+            instance: instance, path: "/api/v1/statuses/\(Self.pathSegment(id))/\(favourite ? "favourite" : "unfavourite")", method: "POST",
+            token: token)
+    }
+
+    /// The account's own instance's ID for a status known by its ActivityPub `uri` (or its web address): `GET /api/v2/search`
+    /// with `resolve=true`, which fetches the status into the instance if it hasn't seen it. Nil when the instance finds nothing.
+    func resolveStatusId(_ reference: String, instance: String, token: String) async throws -> String? {
+        let json = try await send(
+            instance: instance, path: "/api/v2/search", token: token,
+            query: [("q", reference), ("type", "statuses"), ("resolve", "true"), ("limit", "1")])
+        return json["statuses"]?.array.first?["id"]?.text
+    }
+
     private static func pathSegment(_ id: String) -> String {
         id.addingPercentEncoding(withAllowedCharacters: CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))) ?? id
     }
