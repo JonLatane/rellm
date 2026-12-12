@@ -34,16 +34,53 @@ final class FeedPagerTests: XCTestCase {
         var pager = FeedPager(sources: [rellmA, mastodon])
         pager.land(rellmA, posts: [post("a3", rellmA, at: 300), post("a2", rellmA, at: 200), post("a1", rellmA, at: 100)], next: "1")
         pager.land(mastodon, posts: [post("m5", mastodon, at: 500), post("m4", mastodon, at: 400), post("m2", mastodon, at: 250)], next: "x")
-        // Both can still hold older posts: the safe list stops at the *newer* of their last posts (250).
-        XCTAssertEqual(pager.safe().map(\.sourceId), ["m5", "m4", "a3", "m2"])
+        // Both can still hold older posts: the safe list stops above the *newer* of their last posts (250) -- a post at the
+        // bound itself could tie with one still to come.
+        XCTAssertEqual(pager.safe().map(\.sourceId), ["m5", "m4", "a3"])
         XCTAssertEqual(pager.sorted().map(\.sourceId), ["m5", "m4", "a3", "m2", "a2", "a1"])
         XCTAssertEqual(pager.sourceToLoadNext(), mastodon, "the list stops at the newer frontier (250), so mastodon is what holds it there")
         // mastodon finishes: only rellmA holds anything back now (its frontier is 100).
         pager.land(mastodon, posts: [post("m1", mastodon, at: 50)], next: nil)
-        XCTAssertEqual(pager.safe().map(\.sourceId), ["m5", "m4", "a3", "m2", "a2", "a1"])
+        XCTAssertEqual(pager.safe().map(\.sourceId), ["m5", "m4", "a3", "m2", "a2"])
         pager.land(rellmA, posts: [], next: nil)
         XCTAssertEqual(pager.safe().map(\.sourceId), ["m5", "m4", "a3", "m2", "a2", "a1", "m1"])
         XCTAssertTrue(pager.isFinished)
+    }
+
+    /// One server page that merges a profile with the profiles it links: the account that has run out of posts (or reached far
+    /// back) must not let the others' next page land above posts already shown.
+    func testAMergedPageIsOnlySafeDownToTheNewestUnfinishedAccount() {
+        var pager = FeedPager(sources: [rellmA])
+        // "busy" has 900 and 800 and more to come; "quiet" is read to the end, all the way back to 100.
+        pager.land(
+            rellmA, posts: [post("b9", rellmA, at: 900, by: "busy"), post("q8", rellmA, at: 850, by: "quiet"), post("b8", rellmA, at: 800, by: "busy"), post("q1", rellmA, at: 100, by: "quiet")],
+            next: "m:1,-", unfinishedAuthors: ["busy"])
+        XCTAssertEqual(pager.safe().map(\.sourceId), ["b9", "q8"], "the quiet account's 100 waits, and busy's 800 is its frontier: it still owes posts older than that")
+        XCTAssertEqual(pager.sorted().count, 4)
+        // busy's next page lands inside the gap, and what was shown stays where it was.
+        pager.land(
+            rellmA, posts: [post("b9", rellmA, at: 900, by: "busy"), post("q8", rellmA, at: 850, by: "quiet"), post("b8", rellmA, at: 800, by: "busy"), post("q1", rellmA, at: 100, by: "quiet"), post("b7", rellmA, at: 700, by: "busy"), post("b2", rellmA, at: 200, by: "busy")],
+            next: nil)
+        XCTAssertEqual(pager.safe().map(\.sourceId), ["b9", "q8", "b8", "b7", "b2", "q1"])
+    }
+
+    /// Equal instants split across two pages: the one at the bound could sort above one still to come, so it waits for the next page.
+    func testAPostAtTheFrontierWaitsSoATieOnTheNextPageCannotLandAboveIt() {
+        var pager = FeedPager(sources: [rellmA])
+        pager.land(rellmA, posts: [post("b", rellmA, at: 300), post("a2", rellmA, at: 200)], next: "1")
+        XCTAssertEqual(pager.safe().map(\.sourceId), ["b"], "a2 is at the frontier: a post with the same instant may follow")
+        // the next page brings a tie ("a1" sorts above "a2" by id) and older posts: nothing shown has to move.
+        pager.land(rellmA, posts: [post("a2", rellmA, at: 200), post("a1", rellmA, at: 200), post("c", rellmA, at: 100)], next: nil)
+        XCTAssertEqual(pager.safe().map(\.sourceId), ["b", "a1", "a2", "c"])
+    }
+
+    /// An account that failed (to be asked again) has nothing loaded to place it by: it must not blank what the others have
+    /// handed over -- but it is still retried (the source keeps its next page).
+    func testAnAccountThatFailedDoesNotBlankTheMergedPageButIsRetried() {
+        var pager = FeedPager(sources: [rellmA])
+        pager.land(rellmA, posts: [post("q8", rellmA, at: 850, by: "quiet"), post("q7", rellmA, at: 800, by: "quiet")], next: "m:-,0", unfinishedAuthors: ["busy"])
+        XCTAssertEqual(pager.safe().map(\.sourceId), ["q8"])
+        XCTAssertEqual(pager.sourceToLoadNext(), rellmA, "the retry is the next page")
     }
 
     /// A Rellm server whose branding isn't known yet is *held*: loaded, but out of the merge, so a held source whose first page is
@@ -53,7 +90,7 @@ final class FeedPagerTests: XCTestCase {
         pager.land(rellmA, posts: [post("a9", rellmA, at: 900), post("a8", rellmA, at: 800)], next: "2")
         pager.land(mastodon, posts: [post("m3", mastodon, at: 300), post("m2", mastodon, at: 200)], next: nil)
         // Unheld, rellmA's page still owes posts older than 800, so nothing of mastodon's (all older) can be shown yet.
-        XCTAssertEqual(pager.safe().map(\.sourceId), ["a9", "a8"])
+        XCTAssertEqual(pager.safe().map(\.sourceId), ["a9"])
         pager.held = [rellmA]
         XCTAssertEqual(pager.safe().map(\.sourceId), ["m3", "m2"], "the others show without waiting for it")
         XCTAssertNil(pager.sourceToLoadNext(), "a held source isn't paged until it is let go")
@@ -61,17 +98,17 @@ final class FeedPagerTests: XCTestCase {
         XCTAssertFalse(pager.isFinished, "it still has pages the feed will take")
         pager.held = []
         XCTAssertEqual(pager.sourceToLoadNext(), rellmA)
-        XCTAssertEqual(pager.safe().map(\.sourceId), ["a9", "a8"])
+        XCTAssertEqual(pager.safe().map(\.sourceId), ["a9"])
     }
 
     func testAFailedSourceStopsHoldingTheListBack() {
         var pager = FeedPager(sources: [rellmA, mastodon])
         pager.land(rellmA, posts: [post("a1", rellmA, at: 100)], next: "2")
         pager.land(mastodon, posts: [post("m9", mastodon, at: 900), post("m8", mastodon, at: 800)], next: "x")
-        XCTAssertEqual(pager.safe().map(\.sourceId), ["m9", "m8"], "rellmA's frontier is 100, mastodon's 800: safe from 800")
+        XCTAssertEqual(pager.safe().map(\.sourceId), ["m9"], "rellmA's frontier is 100, mastodon's 800: safe above 800")
         pager.fail(mastodon, message: "offline")
         XCTAssertEqual(pager.failures.count, 1)
-        XCTAssertEqual(pager.safe().map(\.sourceId), ["m9", "m8", "a1"], "only rellmA holds anything back now: from 100")
+        XCTAssertEqual(pager.safe().map(\.sourceId), ["m9", "m8"], "only rellmA holds anything back now: above 100")
         pager.land(rellmA, posts: [], next: nil)
         XCTAssertEqual(pager.safe().map(\.sourceId), ["m9", "m8", "a1"])
     }
@@ -401,7 +438,7 @@ final class FeedPagerIgnoredTests: XCTestCase {
         var pager = FeedPager(sources: [rellmA, mastodon])
         pager.land(rellmA, posts: [post("a1", rellmA, at: 100)], next: nil)
         pager.land(mastodon, posts: [post("m9", mastodon, at: 900)], next: "more")
-        XCTAssertEqual(pager.safe().map(\.sourceId), ["m9"])
+        XCTAssertEqual(pager.safe().map(\.sourceId), [], "m9 is at mastodon's own frontier")
         pager.ignored = [mastodon]
         XCTAssertEqual(pager.safe().map(\.sourceId), ["a1"])
         XCTAssertNil(pager.sourceToLoadNext())

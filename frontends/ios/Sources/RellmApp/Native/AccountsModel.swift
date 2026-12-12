@@ -43,7 +43,7 @@ final class AccountsModel: ObservableObject {
             let server = ServerEndpoint(host)?.host ?? host
             try await session.accounts.signIn(host: server, username: username.trimmed, password: password)
             // Only a server that took the login is worth remembering (a typo shouldn't leave a dead one in the list).
-            await session.accounts.addServer(ServerEndpoint(host)?.host ?? host)
+            await session.accounts.rememberServer(ServerEndpoint(host)?.host ?? host)
         }
     }
 
@@ -52,7 +52,7 @@ final class AccountsModel: ObservableObject {
             guard ServerEndpoint(host) != nil else { throw AccountsFormError.badServer }
             let server = ServerEndpoint(host)?.host ?? host
             try await session.accounts.createAccount(host: server, username: username.trimmed, password: password)
-            await session.accounts.addServer(ServerEndpoint(host)?.host ?? host)
+            await session.accounts.rememberServer(ServerEndpoint(host)?.host ?? host)
         }
     }
 
@@ -64,6 +64,7 @@ final class AccountsModel: ObservableObject {
         _ = await run {
             await session.accounts.update { book in
                 book.extraServers.removeAll { $0 == host }
+                book.autoAddedServers.removeAll { $0 == host }
                 book.setPaused(false, FeedSource(kind: .rellm, host: host))
             }
         }

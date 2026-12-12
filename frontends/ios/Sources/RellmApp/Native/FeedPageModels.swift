@@ -288,7 +288,7 @@ final class PostsModel: ObservableObject {
     private func apply(_ source: FeedSource, _ result: Result<FeedLoader.Page, Error>, replacing: Bool, generation gen: Int) {
         guard gen == generation else { return }
         switch result {
-        case .success(let page): pager.land(source, posts: page.posts, next: page.next, replacing: replacing)
+        case .success(let page): pager.land(source, posts: page.posts, next: page.next, replacing: replacing, unfinishedAuthors: page.unfinishedAuthors)
         case .failure(let error):
             if error is CancellationError { pager.fail(source, message: "Cancelled") } else { pager.fail(source, message: FeedFailure.message(for: error)) }
         }

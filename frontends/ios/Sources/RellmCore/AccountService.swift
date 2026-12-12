@@ -32,7 +32,7 @@ actor AccountService {
     private let now: @Sendable () -> Date
     private let deviceName: String?
     /// One refresh at a time per account: concurrent callers wait for it and share its result.
-    private var refreshes: [String: Task<String, Error>] = [:]
+    private var refreshes: [String: (approving: Bool, task: Task<String, Error>)] = [:]
 
     init(
         store: any SecretStore, rpc: RellmRPC = RellmRPC(), mastodon: MastodonAPI = MastodonAPI(), bluesky: BlueskyAPI = BlueskyAPI(),
@@ -93,7 +93,7 @@ actor AccountService {
         credentials.password = password
         if let deviceName { credentials.deviceName = deviceName }
         login.usernamePassword = credentials
-        let response: Rellm_RefreshTokenResponse = try await rpc.call("Login", login, on: try endpoint(host))
+        let response: Rellm_RefreshTokenResponse = try await rpc.call("Login", login, on: try endpoint(host), approving: true)
         return try adopt(response, host: host)
     }
 
@@ -103,7 +103,7 @@ actor AccountService {
         request.username = username
         request.password = password
         if let deviceName { request.deviceName = deviceName }
-        let response: Rellm_RefreshTokenResponse = try await rpc.call("CreateAccount", request, on: try endpoint(host))
+        let response: Rellm_RefreshTokenResponse = try await rpc.call("CreateAccount", request, on: try endpoint(host), approving: true)
         return try adopt(response, host: host)
     }
 
@@ -132,7 +132,7 @@ actor AccountService {
     }
 
     /// A usable access token for the account, refreshing it first if it is missing or about to expire.
-    func accessToken(for accountId: String) async throws -> String {
+    func accessToken(for accountId: String, approving: Bool = false) async throws -> String {
         guard let account = book.rellm.first(where: { $0.id == accountId }) else { throw AccountError.unknownAccount }
         if account.needsPassword { throw AccountError.sessionEnded }
         if let token = account.accessToken, let expiry = account.accessTokenExpiresAt,
@@ -140,24 +140,33 @@ actor AccountService {
         {
             return token
         }
-        return try await refresh(accountId)
+        return try await refresh(accountId, approving: approving)
     }
 
-    private func refresh(_ accountId: String) async throws -> String {
-        if let running = refreshes[accountId] { return try await running.value }
+    private func refresh(_ accountId: String, approving: Bool = false) async throws -> String {
+        if let running = refreshes[accountId] {
+            // One refresh at a time per account. A request that needs approval (a sign-out) joins an ordinary one, but if that
+            // one fails -- it may only have lacked the permission -- it asks again itself, once the first has been cleared.
+            if !approving || running.approving { return try await running.task.value }
+            if let token = try? await running.task.value { return token }
+            // Clear the failed one ourselves if its owner hasn't yet (so this can't await the same failure again); a replacement
+            // somebody else already installed is joined by the retry.
+            if refreshes[accountId]?.task == running.task { refreshes[accountId] = nil }
+            return try await refresh(accountId, approving: true)
+        }
         guard let account = book.rellm.first(where: { $0.id == accountId }) else { throw AccountError.unknownAccount }
-        let task = Task<String, Error> { try await self.refreshNow(account) }
-        refreshes[accountId] = task
-        defer { refreshes[accountId] = nil }
+        let task = Task<String, Error> { try await self.refreshNow(account, approving: approving) }
+        refreshes[accountId] = (approving, task)
+        defer { if refreshes[accountId]?.task == task { refreshes[accountId] = nil } }
         return try await task.value
     }
 
-    private func refreshNow(_ account: RellmAccount) async throws -> String {
+    private func refreshNow(_ account: RellmAccount, approving: Bool) async throws -> String {
         var request = Rellm_AccessTokenRequest()
         request.refreshToken = account.refreshToken
         if let deviceName { request.deviceName = deviceName }
         do {
-            let response: Rellm_AccessTokenResponse = try await rpc.call("AccessToken", request, on: try endpoint(account.host))
+            let response: Rellm_AccessTokenResponse = try await rpc.call("AccessToken", request, on: try endpoint(account.host), approving: approving)
             guard let index = book.rellm.firstIndex(where: { $0.id == account.id }) else { throw AccountError.unknownAccount }
             book.rellm[index].accessToken = response.accessToken.token
             book.rellm[index].accessTokenExpiresAt = response.accessToken.hasExpiresAt ? response.accessToken.expiresAt.date : nil
@@ -193,8 +202,25 @@ actor AccountService {
     /// working) and forgets it here, whatever the server says.
     func signOut(accountId: String) async {
         guard let account = book.rellm.first(where: { $0.id == accountId }) else { return }
-        if !account.needsPassword, let token = try? await accessToken(for: accountId), let endpoint = try? endpoint(account.host) {
-            let _: Google_Protobuf_Empty? = try? await rpc.call("DeleteRefreshToken", Rellm_DeleteRefreshTokenRequest(), on: endpoint, accessToken: token)
+        // The reader's own deliberate sign-out reaches the account's server whatever its approval (a paused private one too), for
+        // this call only: the session must end there, not just here. The ordinary route is tried first (it keeps what is known
+        // about the backend); only an attempt that never reached the server -- not one the server answered -- is repeated with
+        // the one-call approval.
+        if !account.needsPassword, let endpoint = try? endpoint(account.host) {
+            for approving in [false, true] {
+                do {
+                    let token = try await accessToken(for: accountId, approving: approving)
+                    let _: Google_Protobuf_Empty = try await rpc.call(
+                        "DeleteRefreshToken", Rellm_DeleteRefreshTokenRequest(), on: endpoint, accessToken: token, approving: approving)
+                    break
+                } catch is RPCError {
+                    break  // the server answered: asking again won't change it
+                } catch AccountError.sessionEnded, AccountError.unknownAccount {
+                    break
+                } catch {
+                    continue
+                }
+            }
         }
         book.rellm.removeAll { $0.id == accountId }
         save()
@@ -213,7 +239,18 @@ actor AccountService {
         }
     }
 
+    /// The reader adding a server themself: that is approval, even for one a recommendation had added before.
     func addServer(_ host: String) {
+        guard let endpoint = ServerEndpoint(host) else { return }
+        update {
+            if !$0.extraServers.contains(endpoint.host) { $0.extraServers.append(endpoint.host) }
+            $0.autoAddedServers.removeAll { $0 == endpoint.host }
+        }
+    }
+
+    /// Lists a server a login or sign-up just reached, without approving it: a recommended one keeps its mark, so it counts as
+    /// approved only while an account is signed in there (`AccountBook.approvedRellmServers`).
+    func rememberServer(_ host: String) {
         guard let endpoint = ServerEndpoint(host) else { return }
         update { if !$0.extraServers.contains(endpoint.host) { $0.extraServers.append(endpoint.host) } }
     }

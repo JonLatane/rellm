@@ -11,7 +11,9 @@ final class NativeSession: ObservableObject {
     let loader: FeedLoader
 
     /// A snapshot of the accounts: refreshed after anything that can change them (`reload()`).
-    @Published private(set) var book = AccountBook()
+    @Published private(set) var book = AccountBook() {
+        didSet { DestinationTrust.shared.set(book.approvedRellmServers(main: endpoint.host)) }
+    }
     @Published private(set) var isLoaded = false
     /// Secure storage couldn't be read or written, so what is signed in may not survive a relaunch.
     @Published private(set) var storageProblem = false
@@ -86,6 +88,7 @@ final class NativeSession: ObservableObject {
         accounts = AccountService(store: store, rpc: rpc, deviceName: "Rellm app on \(device)")
         loader = FeedLoader(accounts: accounts, rpc: rpc, mainHost: endpoint.host)
         inbox.attach(self)
+        DestinationTrust.shared.set([endpoint.host])
     }
 
     func start() async {
@@ -347,10 +350,16 @@ final class NativeSession: ObservableObject {
         return data
     }
 
+    /// Whether the app may contact `host` on its own account (`DestinationPolicy`): a public name, or one of the servers the reader
+    /// has approved -- the app's own and those they added or signed in to that are on, at that port; a server only the
+    /// recommendations added doesn't count, however it is pinned.
+    func mayContact(host: String) -> Bool { DestinationPolicy.allows(host, trusted: book.approvedRellmServers(main: endpoint.host)) }  // judges what `ServerEndpoint` makes of it
+
     /// Like `dataSource(host:)` for a host that came from someone else's data: nil unless it is a server address, never the main
-    /// server in its place.
+    /// server in its place, and nil for a private or local address the reader hasn't configured themselves, so a profile can't
+    /// make the app call a service on the reader's network.
     func strictDataSource(host: String) -> RellmDataSource? {
-        guard let endpoint = ServerEndpoint(host) else { return nil }
+        guard let endpoint = ServerEndpoint(host), mayContact(host: endpoint.host) else { return nil }
         return RellmDataSource(endpoint: endpoint, rpc: rpc, accounts: accounts)
     }
 

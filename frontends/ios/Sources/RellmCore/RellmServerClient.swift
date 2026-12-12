@@ -11,7 +11,7 @@ protocol HTTPTransport: Sendable {
 struct URLSessionTransport: HTTPTransport {
     let session: URLSession
 
-    init(session: URLSession = .shared) {
+    init(session: URLSession = PublicRedirectsDelegate.shared) {
         self.session = session
     }
 
@@ -34,29 +34,53 @@ enum RellmClientError: Error, Equatable {
 struct RellmServerClient: Sendable {
     let transport: any HTTPTransport
     var timeout: TimeInterval = 10
+    /// The private servers the reader approved: only they may name a private sibling backend or be probed on the gRPC ports.
+    let trust: DestinationTrust
 
-    init(transport: any HTTPTransport = URLSessionTransport(), timeout: TimeInterval = 10) {
+    init(transport: any HTTPTransport = URLSessionTransport(), timeout: TimeInterval = 10, trust: DestinationTrust = .shared) {
         self.transport = transport
         self.timeout = timeout
+        self.trust = trust
+    }
+
+    /// The ports to try for `backend` (reached through `frontend`): both for a public server or an approved one; a private
+    /// address that isn't approved is only ever asked at 443.
+    static func ports(backend: String, frontend: String, trust: DestinationTrust) -> [Int] {
+        DestinationPolicy.isPublic(backend) || trust.contains(frontend) || trust.contains(backend) ? grpcPorts : [443]
+    }
+
+    /// Whether the app may ask `backend` (reached through `frontend`) at all, by itself: a public name, an approved one, or a
+    /// private address at HTTPS's own 443. A private address that isn't approved is never sent a request at some other
+    /// explicit port (`192.168.1.5:8000`), whether it is the frontend being asked for its backend or the backend itself.
+    static func permits(backend: String, frontend: String, trust: DestinationTrust) -> Bool {
+        DestinationPolicy.isPublic(backend) || trust.contains(frontend) || trust.contains(backend)
+            || DestinationPolicy.port(backend) == 443
     }
 
     /// The host gRPC should be sent to for `endpoint`. Any trouble resolving it -- a server too old to have the
     /// endpoint, an empty or nonsensical answer -- means "the server itself", as for the web clients.
     func backendHost(for endpoint: ServerEndpoint) async -> String {
-        guard let url = endpoint.url(path: "/backend_host") else { return endpoint.host }
+        guard Self.permits(backend: endpoint.host, frontend: endpoint.host, trust: trust),
+            let url = endpoint.url(path: "/backend_host") else { return endpoint.host }
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = "GET"
         request.setValue("text/plain", forHTTPHeaderField: "Accept")
         guard let (data, response) = try? await transport.send(request), response.statusCode == 200,
             let text = String(data: data, encoding: .utf8), let resolved = ServerEndpoint(text)
         else { return endpoint.host }
+        // The server names its own backend, but a public server can't point the app at a private address (a private one is the
+        // reader's own, configured server: it may name a sibling).
+        let answeredFrom = response.url.flatMap { url in url.host.map { "\($0):\(url.port ?? 443)" } }
+        guard DestinationPolicy.allowsBackend(frontend: endpoint.host, named: resolved.host, answeredFrom: answeredFrom, frontendTrusted: trust.contains(endpoint.host)) else { return endpoint.host }
         return resolved.host
     }
 
     /// `GetServerConfiguration`, reduced to what the app displays. Anonymous: the colors, name, logo and tabs
     /// are public (they're what a logged-out visitor's browser gets), and secrets are never serialized to clients.
     func fetchBranding(for endpoint: ServerEndpoint) async throws -> ServerBranding {
-        try await fetchBranding(backendHost: await backendHost(for: endpoint))
+        let backend = await backendHost(for: endpoint)
+        guard Self.permits(backend: backend, frontend: endpoint.host, trust: trust) else { throw RellmClientError.emptyResponse }
+        return try await fetchBranding(backendHost: backend, ports: Self.ports(backend: backend, frontend: endpoint.host, trust: trust))
     }
 
     /// Where a Rellm backend serves gRPC-Web over TLS, in the order the web clients try them (Elm's `candidatePorts`):

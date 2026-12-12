@@ -65,6 +65,11 @@ struct FeedAuthorFilter: Equatable, Sendable {
         return hosts
     }
 
+    /// Whether `host` is the server the person's own profile is on (not one only a linked profile named).
+    func isOwnHost(_ host: String) -> Bool {
+        rellmUserId != nil && rellmHost.map { FederatedProfiles.sameHost($0, host) } == true
+    }
+
     /// Whether something by `userId` on `host` comes from a linked profile that doesn't link back (never the person's own).
     func isUnverified(host: String, userId: String) -> Bool {
         federated.contains { !$0.verified && $0.userId == userId && FederatedProfiles.sameHost($0.host, host) }
@@ -99,7 +104,12 @@ struct FeedLoader: Sendable {
         var result: [FeedSource] = []
         if let filter {
             // A profile reads only the networks the person is on.
-            for host in filter.rellmHosts { result.append(FeedSource(kind: .rellm, host: host)) }
+            // A linked profile's server is somewhere the profile *named*: it is read only if it is a public address or a server the
+            // reader has switched on (`DestinationPolicy`) -- the person's own server is where the reader opened them.
+            let trusted = book.approvedRellmServers(main: mainHost)
+            for host in filter.rellmHosts where filter.isOwnHost(host) || DestinationPolicy.allows(host, trusted: trusted) {
+                result.append(FeedSource(kind: .rellm, host: host))
+            }
             if let instance = filter.mastodonInstance, filter.mastodonAccountId != nil { result.append(FeedSource(kind: .mastodon, host: instance)) }
             if filter.blueskyActor != nil { result.append(.bluesky) }
             return result
@@ -138,6 +148,9 @@ struct FeedLoader: Sendable {
     struct Page: Sendable {
         var posts: [FeedPost]
         var next: String?
+        /// For a page that merges several accounts on one server (each paged on its own): the ids of those with more to give
+        /// (`SourceFeed.unfinishedAuthors`); nil for a single stream.
+        var unfinishedAuthors: [String]?
     }
 
     /// One page of `source`. `search` is a text search (Rellm servers and Bluesky search; a Mastodon timeline can't be searched
@@ -223,7 +236,8 @@ struct FeedLoader: Sendable {
         if !answered, let failure { throw failure }
         posts.sort { $0.sortDate > $1.sortDate }
         guard pages.contains(where: { $0 != nil }) else { return Page(posts: posts, next: nil) }
-        return Page(posts: posts, next: "m:" + pages.map { $0.map(String.init) ?? "-" }.joined(separator: ",") + suffix)
+        let unfinished = ids.indices.filter { pages[$0] != nil }.map { ids[$0] }
+        return Page(posts: posts, next: "m:" + pages.map { $0.map(String.init) ?? "-" }.joined(separator: ",") + suffix, unfinishedAuthors: unfinished)
     }
 
     /// Where each of `count` accounts on one server is: a plain page number (a feed's first request, or one that read a single
