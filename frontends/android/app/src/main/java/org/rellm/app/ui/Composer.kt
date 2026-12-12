@@ -436,8 +436,9 @@ fun MediaAttachDialog(account: RellmAccount, selected: MutableList<MediaItem>, p
     }
     val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { upload(it) }
     val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { upload(it) }
-    // Files shared from another app go up as soon as the dialog opens.
-    LaunchedEffect(Unit) { upload(uploadFirst) }
+    // Files shared from another app wait for the reader to say so: uploaded media is public on the server, so nothing goes up just
+    // because the dialog opened (a draft closed without posting leaves nothing behind).
+    var shared by remember { mutableStateOf(uploadFirst) }
     AlertDialog(
         onDismissRequest = onDone, title = { Text("Add media") },
         text = {
@@ -445,6 +446,11 @@ fun MediaAttachDialog(account: RellmAccount, selected: MutableList<MediaItem>, p
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton({ photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }, enabled = uploader.state !is MediaUploader.State.Uploading) { Icon(Icons.Filled.PhotoLibrary, null, Modifier.size(18.dp)); Text("  Photos") }
                     OutlinedButton({ files.launch(arrayOf("*/*")) }, enabled = uploader.state !is MediaUploader.State.Uploading) { Icon(Icons.Filled.AttachFile, null, Modifier.size(18.dp)); Text("  Files") }
+                }
+                if (shared.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(if (shared.size == 1) "1 shared file" else "${shared.size} shared files", Modifier.weight(1f))
+                    TextButton({ shared = emptyList() }) { Text("Discard") }
+                    Button({ upload(shared); shared = emptyList() }, enabled = uploader.state !is MediaUploader.State.Uploading) { Text("Upload") }
                 }
                 UploadStatus(uploader)
                 if (missing) ErrorLine("Uploaded, but it isn't showing in your library yet. Pick it from the list when it appears.")

@@ -358,6 +358,11 @@ fun ImageGallery(
     onClose: () -> Unit,
 ) {
     val model = LocalModel.current
+    // The list it was opened on can empty under it (a search committed meanwhile): nothing left to show, so it closes.
+    if (urls.isEmpty()) {
+        LaunchedEffect(Unit) { onClose() }
+        return
+    }
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             val pager = rememberPagerState(initialPage = start.coerceIn(0, urls.lastIndex)) { urls.size }
