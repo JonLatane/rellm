@@ -15,11 +15,15 @@ import Glibc
 /// those addresses. TLS still runs end to end between the session and the server, under the real host name (SNI and certificate
 /// checks are untouched); the relay only ever sees ciphertext. It is the counterpart of the Android app's OkHttp `Dns` hook.
 ///
-/// It speaks only `CONNECT` (the app speaks only HTTPS), listens only on loopback, and holds at most `maxConnections` tunnels; a
+/// It speaks only `CONNECT` (the app speaks only HTTPS), listens only on loopback, holds at most `maxConnections` tunnels, and
+/// serves only this process: every `CONNECT` must carry the relay's own random credential (`username`/`password`, which the app's
+/// session presents -- `Proxy-Authorization: Basic`), or it is answered `407` before anything is resolved or connected, so another
+/// process on the device that finds the port can't borrow the reader's approvals. A tunnel that a private-address approval let
+/// through is closed as soon as that approval is withdrawn (`DestinationTrust.approvalGeneration`), so a pooled connection can't
+/// outlive it. A
 /// refused name is answered `403` and remembered for a moment (`refusedRecently`) so the transport can report
 /// `RellmClientError.destinationRefused` rather than the session's generic proxy error; one that doesn't resolve is a `502`, not a
-/// refusal (approving it wouldn't help). Another process on the device could also
-/// reach a loopback port, but it gains nothing it doesn't already have: the relay connects only where the guard allows.
+/// refusal (approving it wouldn't help).
 final class AddressCheckingRelay: @unchecked Sendable {
     static let maxConnections = 128
     static let headerLimit = 8192
@@ -29,6 +33,10 @@ final class AddressCheckingRelay: @unchecked Sendable {
     static let idleTimeoutMillis: Int32 = 300_000
 
     private let addressGuard: PrivateAddressGuard
+    /// The credential the app's session presents on every `CONNECT`; random per process, never stored or sent anywhere else.
+    let username = "rellm"
+    let password: String
+    private let expectedAuthorization: [UInt8]
     private let lock = NSLock()
     private var listener: Int32 = -1
     private var boundPort: UInt16 = 0
@@ -38,6 +46,9 @@ final class AddressCheckingRelay: @unchecked Sendable {
 
     init(guard addressGuard: PrivateAddressGuard = .shared) throws {
         self.addressGuard = addressGuard
+        var generator = SystemRandomNumberGenerator()
+        password = (0..<32).map { _ in String(format: "%02x", UInt8.random(in: 0...255, using: &generator)) }.joined()
+        expectedAuthorization = Array("basic \(Data("\(username):\(password)".utf8).base64EncodedString())".utf8)
         let (socket, port) = try Self.listen(preferring: 0)
         listener = socket
         boundPort = port
@@ -163,7 +174,17 @@ final class AddressCheckingRelay: @unchecked Sendable {
             reply(client, "400 Bad Request")
             return
         }
+        // Only this process's own sessions: checked before anything is resolved or connected.
+        guard authorized(request) else {
+            Sockets.sendAll(client, Array((
+                "HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"rellm\"\r\n"
+                + "Content-Length: 0\r\nConnection: close\r\n\r\n").utf8))
+            return
+        }
         let name = DestinationPolicy.hostname(target.host)
+        let authority = PrivateAddressGuard.authority(target.host, Int(target.port))
+        let trust = addressGuard.trust
+        let approvals = trust.approvalGeneration
         let addresses: [[UInt8]]
         switch addressGuard.decision(host: target.host, port: Int(target.port)) {
         case .connect(let checked):
@@ -186,12 +207,42 @@ final class AddressCheckingRelay: @unchecked Sendable {
         }
         defer { _ = Darwinish.close(upstream) }
         Sockets.noSigPipe(upstream)
+        // Only a private address needed an approval; while the tunnel is open, a change to the approvals is checked against it (and
+        // one that came while it was being set up, too) and a withdrawn approval closes it.
+        let needsApproval = !addresses.allSatisfy(DestinationPolicy.isPublicAddress)
+        var checkedApprovals = approvals
+        let stillAllowed: () -> Bool = {
+            guard needsApproval else { return true }
+            let now = trust.approvalGeneration
+            guard now != checkedApprovals else { return true }
+            checkedApprovals = now
+            return trust.allowsPrivateAddresses(authority)
+        }
+        guard stillAllowed() else {
+            reply(client, "403 Forbidden")
+            return
+        }
         // From here a read waits in `poll` (the idle limit); a send to a side that has stopped reading gives up after a minute.
         Sockets.setTimeouts(client, seconds: 60)
         Sockets.setTimeouts(upstream, seconds: 60)
         guard Sockets.sendAll(client, Array("HTTP/1.1 200 Connection Established\r\n\r\n".utf8)) else { return }
         if !extra.isEmpty, !Sockets.sendAll(upstream, extra) { return }
-        Sockets.pump(client, upstream, idleMillis: Self.idleTimeoutMillis)
+        Sockets.pump(client, upstream, idleMillis: Self.idleTimeoutMillis, while: stillAllowed)
+    }
+
+    /// Whether the request's `Proxy-Authorization` is this relay's credential (compared in constant time).
+    private func authorized(_ header: String) -> Bool {
+        for line in header.split(separator: "\r\n").dropFirst() {
+            guard let colon = line.firstIndex(of: ":"), line[..<colon].lowercased() == "proxy-authorization" else { continue }
+            let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            // The scheme is case-insensitive; the credential itself isn't.
+            let parts = value.split(separator: " ", maxSplits: 1)
+            guard parts.count == 2 else { return false }
+            let given = Array("\(parts[0].lowercased()) \(parts[1])".utf8)
+            guard given.count == expectedAuthorization.count else { return false }
+            return zip(given, expectedAuthorization).reduce(0) { $0 | ($1.0 ^ $1.1) } == 0
+        }
+        return false
     }
 
     private func reply(_ client: Int32, _ status: String) {
@@ -277,17 +328,17 @@ final class RelayedSessions: @unchecked Sendable {
         let port = relay.port
         return lock.withLock {
             if let cached, cached.port == port { return cached.session }
-            guard let session = Self.make(port: port) else { return nil }
+            guard let session = Self.make(relay: relay) else { return nil }
             cached?.session.finishTasksAndInvalidate()
             cached = (port, session)
             return session
         }
     }
 
-    /// A session whose every connection is a tunnel through the relay at `port` (nil where `URLSession` can't take one).
-    static func make(port: UInt16) -> URLSession? {
+    /// A session whose every connection is a tunnel through `relay` (nil where `URLSession` can't take one).
+    static func make(relay: AddressCheckingRelay) -> URLSession? {
         #if canImport(Network)
-        return relayedSession(port: port)
+        return relayedSession(port: relay.port, username: relay.username, password: relay.password)
         #else
         return nil
         #endif
@@ -426,16 +477,26 @@ enum Sockets {
         return nil
     }
 
-    /// Copies bytes both ways until either side closes or errs, or nothing moves for `idleMillis`.
-    static func pump(_ a: Int32, _ b: Int32, idleMillis: Int32) {
+    /// Copies bytes both ways until either side closes or errs, nothing moves for `idleMillis`, or `keepGoing` (asked about once a
+    /// second) says no.
+    static func pump(_ a: Int32, _ b: Int32, idleMillis: Int32, while keepGoing: () -> Bool = { true }) {
         var buffer = [UInt8](repeating: 0, count: 64 * 1024)
         var pollers = [pollfd(fd: a, events: Int16(POLLIN), revents: 0), pollfd(fd: b, events: Int16(POLLIN), revents: 0)]
+        var idle: Int32 = 0
         while true {
+            guard keepGoing() else { return }
             pollers[0].revents = 0
             pollers[1].revents = 0
-            let ready = poll(&pollers, 2, idleMillis)
+            let wait = min(1000, idleMillis - idle)
+            let ready = poll(&pollers, 2, wait)
             if ready < 0, errno == EINTR { continue }
-            guard ready > 0 else { return }
+            guard ready >= 0 else { return }
+            if ready == 0 {
+                idle += wait
+                if idle >= idleMillis { return }
+                continue
+            }
+            idle = 0
             for (index, poller) in pollers.enumerated() where poller.revents != 0 {
                 let from = index == 0 ? a : b
                 let to = index == 0 ? b : a

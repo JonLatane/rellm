@@ -55,12 +55,18 @@ final class AddressCheckingRelayTests: XCTestCase {
         }
     }
 
-    /// Sends `request` to the relay; the status line of its answer, and the open socket.
-    private func ask(_ relay: AddressCheckingRelay, _ request: String) throws -> (String, Int32) {
+    /// Sends `request` to the relay -- with its credential, unless `authorization` says otherwise -- and returns the status line of
+    /// its answer and the open socket.
+    private func ask(_ relay: AddressCheckingRelay, _ request: String, authorization: String? = nil) throws -> (String, Int32) {
         let socket = try XCTUnwrap(Sockets.connect(to: [[127, 0, 0, 1]], port: relay.port, timeoutMillis: 2000))
         Sockets.noSigPipe(socket)
         Sockets.setTimeouts(socket, seconds: 5)
-        XCTAssertTrue(Sockets.sendAll(socket, Array(request.utf8)))
+        let credential = Data("\(relay.username):\(relay.password)".utf8).base64EncodedString()
+        let credentialLine = authorization ?? "Proxy-Authorization: Basic \(credential)\r\n"
+        // (The request's own header lines end at its first blank line; the credential goes in just before it.)
+        let lines = request.components(separatedBy: "\r\n\r\n")
+        let sent = lines.count > 1 ? lines[0] + "\r\n" + credentialLine + "\r\n" + lines.dropFirst().joined(separator: "\r\n\r\n") : request
+        XCTAssertTrue(Sockets.sendAll(socket, Array(sent.utf8)))
         let (header, _) = try XCTUnwrap(Sockets.readHeader(socket, limit: 4096, within: 5))
         return (String(header.split(separator: "\r\n").first ?? ""), socket)
     }
@@ -141,6 +147,45 @@ final class AddressCheckingRelayTests: XCTestCase {
         XCTAssertEqual(get, "HTTP/1.1 400 Bad Request")
     }
 
+    func testOnlyThisProcessWithTheRelaysOwnCredentialMayUseIt() throws {
+        let echo = try EchoServer()
+        defer { echo.stop() }
+        let relay = try AddressCheckingRelay(guard: PrivateAddressGuard(trust: DestinationTrust(["approved.example:\(echo.port)"]), resolve: resolver))
+        defer { relay.stop() }
+        let request = "CONNECT approved.example:\(echo.port) HTTP/1.1\r\n\r\n"
+
+        let (none, first) = try ask(relay, request, authorization: "")
+        _ = Darwinish.close(first)
+        XCTAssertEqual(none, "HTTP/1.1 407 Proxy Authentication Required", "another process that finds the port borrows nothing")
+        let wrong = Data("rellm:guess".utf8).base64EncodedString()
+        let (guessed, second) = try ask(relay, request, authorization: "Proxy-Authorization: Basic \(wrong)\r\n")
+        _ = Darwinish.close(second)
+        XCTAssertEqual(guessed, "HTTP/1.1 407 Proxy Authentication Required")
+        XCTAssertTrue(echo.bytes.isEmpty, "nothing was connected for them")
+        let right = Data("\(relay.username):\(relay.password)".utf8).base64EncodedString()
+        let (ok, third) = try ask(relay, request, authorization: "proxy-authorization: BASIC \(right)\r\n")
+        _ = Darwinish.close(third)
+        XCTAssertEqual(ok, "HTTP/1.1 200 Connection Established", "header name and scheme are case-insensitive")
+        XCTAssertNotEqual(relay.password, try AddressCheckingRelay(guard: .shared).password, "each relay has its own")
+    }
+
+    func testWithdrawingAnApprovalClosesTheTunnelsThatNeededIt() throws {
+        let echo = try EchoServer()
+        defer { echo.stop() }
+        let trust = DestinationTrust(["approved.example:\(echo.port)"])
+        let relay = try AddressCheckingRelay(guard: PrivateAddressGuard(trust: trust, resolve: resolver))
+        defer { relay.stop() }
+        let (status, socket) = try ask(relay, "CONNECT approved.example:\(echo.port) HTTP/1.1\r\n\r\n")
+        defer { _ = Darwinish.close(socket) }
+        XCTAssertEqual(status, "HTTP/1.1 200 Connection Established")
+
+        trust.set([])
+        // The relay notices within a second and closes the tunnel: the next read sees the end.
+        var buffer = [UInt8](repeating: 0, count: 16)
+        let count = buffer.withUnsafeMutableBytes { recv(socket, $0.baseAddress, $0.count, 0) }
+        XCTAssertEqual(count, 0, "a pooled connection can't outlive the approval it was opened on")
+    }
+
     func testTheGuardGivesTheAddressesItCheckedAndNothingWhenItRefuses() {
         let trust = DestinationTrust(["approved.example"])
         let guardian = PrivateAddressGuard(trust: trust) { name in
@@ -171,7 +216,7 @@ final class AddressCheckingRelayTests: XCTestCase {
         let relay = try AddressCheckingRelay(guard: guardian)
         trust.set(["approved.example:\(echo.port)"])
         defer { relay.stop() }
-        let session = try XCTUnwrap(RelayedSessions.make(port: relay.port))
+        let session = try XCTUnwrap(RelayedSessions.make(relay: relay))
         let transport = URLSessionTransport(session: session, relay: relay, guard: guardian)
 
         var refused = URLRequest(url: try XCTUnwrap(URL(string: "https://rebind.example:\(echo.port)/")))

@@ -209,9 +209,16 @@ struct PrivateAddressGuard: Sendable {
         var name = DestinationPolicy.hostname(host)
         if name.hasPrefix("["), name.hasSuffix("]") { name = String(name.dropFirst().dropLast()) }
         guard !name.isEmpty, let addresses = resolve(name), !addresses.isEmpty else { return .unresolved }
-        let authority = name.contains(":") ? "[\(name)]:\(port)" : "\(name):\(port)"
+        let authority = Self.authority(name, port)
         if trust.allowsPrivateAddresses(authority) || addresses.allSatisfy(DestinationPolicy.isPublicAddress) { return .connect(addresses) }
         return .refused
+    }
+
+    /// `name:port` as approvals are kept (an IPv6 literal bracketed).
+    static func authority(_ host: String, _ port: Int) -> String {
+        var name = DestinationPolicy.hostname(host)
+        if name.hasPrefix("["), name.hasSuffix("]") { name = String(name.dropFirst().dropLast()) }
+        return name.contains(":") ? "[\(name)]:\(port)" : "\(name):\(port)"
     }
 
     func check(host: String, port: Int) async -> Decision {
@@ -263,6 +270,7 @@ final class DestinationTrust: @unchecked Sendable {
     private var servers: [String] = []
     private var networkHosts: Set<String> = []
     private var changes = 0
+    private var approvalChanges = 0
 
     init(_ servers: [String] = [], networkHosts: [String] = []) {
         self.servers = servers
@@ -272,7 +280,11 @@ final class DestinationTrust: @unchecked Sendable {
     /// Other hosts the reader configured themselves -- their Mastodon accounts' instances, their Bluesky accounts' PDS -- which may
     /// resolve to private addresses (a self-hosted instance on the reader's network) like the approved servers.
     func setNetworkHosts(_ hosts: [String]) {
-        lock.withLock { networkHosts = Set(hosts.map { DestinationPolicy.authority($0) }) }
+        lock.withLock {
+            let new = Set(hosts.map { DestinationPolicy.authority($0) })
+            if new != networkHosts { approvalChanges += 1 }
+            networkHosts = new
+        }
     }
 
     /// Whether `authority` (`host:port`, 443 when no port) is one the reader approved, so its private addresses may be used: by the
@@ -288,12 +300,19 @@ final class DestinationTrust: @unchecked Sendable {
         lock.withLock {
             let old = Set(self.servers.map { DestinationPolicy.authority($0) })
             self.servers = servers
-            if Set(servers.map { DestinationPolicy.authority($0) }) != old { changes += 1 }
+            if Set(servers.map { DestinationPolicy.authority($0) }) != old {
+                changes += 1
+                approvalChanges += 1
+            }
         }
     }
 
     /// How many times the approved set has changed.
     var generation: Int { lock.withLock { changes } }
+
+    /// How many times anything that lets a private address be used -- the servers or the network hosts -- has changed: what a
+    /// connection already open on such an approval checks (`AddressCheckingRelay`).
+    var approvalGeneration: Int { lock.withLock { approvalChanges } }
 
     /// The same approvals plus `host`: what one explicit action by the reader (signing in to a server) is allowed to reach.
     func including(_ host: String) -> DestinationTrust {
