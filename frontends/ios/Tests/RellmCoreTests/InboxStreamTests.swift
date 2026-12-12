@@ -219,6 +219,32 @@ final class InboxStreamTests: XCTestCase {
         XCTAssertEqual(request.resumeFrom.date, resumeFrom)
     }
 
+    func testAConsumerThatCannotKeepUpEndsTheStreamInsteadOfQueueingWithoutLimit() async throws {
+        // Far more frames than the backlog, applied slowly: the stream is ended (to reconnect from the last cursor), the frames
+        // that were taken are the first ones in order, and none is skipped over silently.
+        let count = 5000
+        let frames: [Rellm_InboxFrame] = (0..<count).map { index in
+            var frame = Rellm_InboxFrame()
+            frame.cursor = Google_Protobuf_Timestamp(date: Date(timeIntervalSince1970: 1000 + Double(index)))
+            return frame
+        }
+        let server = StreamingServer(frames: frames)
+        let (accounts, accountId) = try await signedIn(server)
+        let connection = InboxStreamConnection(
+            accounts: accounts, rpc: RellmRPC(transport: server), accountId: accountId, endpoint: ServerEndpoint("rellm.example")!)
+        let received = Frames()
+        let end = await connection.run(resumeFrom: nil) { frame in
+            received.add(frame)
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        XCTAssertEqual(end.error as? RellmClientError, .streamBacklog)
+        XCTAssertTrue(end.delivered)
+        XCTAssertEqual(InboxStreamPolicy.next(after: end, failures: 0), .reconnect)
+        let taken = received.all
+        XCTAssertLessThan(taken.count, count)
+        XCTAssertEqual(taken, Array(frames.prefix(taken.count)))
+    }
+
     func testAnOlderServerIsUnsupported() async throws {
         let server = StreamingServer(frames: [], status: 12)
         let (accounts, accountId) = try await signedIn(server)

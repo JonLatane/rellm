@@ -147,11 +147,15 @@ final class RellmRPC: Sendable {
         throw lastError
     }
 
+    /// How many pieces a stream may hold that its consumer hasn't taken yet, at each of its two hand-offs (raw frames, decoded
+    /// messages). A server sending faster than the app can apply gets the stream ended, not an ever-growing queue.
+    static let streamBacklog = 256
+
     /// The decoded messages of a streamed body, ending with its trailers' status (an error unless it is 0).
     private static func messages<Response: SwiftProtobuf.Message>(
         of chunks: AsyncThrowingStream<[UInt8], Error>, as _: Response.Type
     ) -> AsyncThrowingStream<Response, Error> {
-        AsyncThrowingStream { continuation in
+        AsyncThrowingStream(bufferingPolicy: .bufferingOldest(streamBacklog)) { continuation in
             let task = Task {
                 var reader = GrpcWeb.FrameReader()
                 do {
@@ -159,7 +163,10 @@ final class RellmRPC: Sendable {
                         for frame in try reader.feed(chunk) {
                             switch frame {
                             case .message(let bytes):
-                                continuation.yield(try Response(serializedBytes: bytes))
+                                // A consumer that can't keep up ends the stream (the caller reconnects from where it got to).
+                                if case .dropped = continuation.yield(try Response(serializedBytes: bytes)) {
+                                    throw RellmClientError.streamBacklog
+                                }
                             case .trailers(let trailers):
                                 if let status = trailers["grpc-status"].flatMap({ Int($0) }), status != 0 {
                                     throw RPCError(code: status, message: trailers["grpc-message"])

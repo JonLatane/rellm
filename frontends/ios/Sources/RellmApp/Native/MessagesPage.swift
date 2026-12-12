@@ -114,7 +114,8 @@ final class InboxModel: ObservableObject {
     /// Accounts on a server without `StreamInbox` (until they sign in again).
     private var unsupported: Set<String> = []
     private var streamGeneration = 0
-    private var publishing: Set<String> = []
+    /// The generation whose showing is waiting out its 150 ms, per account (a replacement stream's own showing never reads as the old one's).
+    private var publishing: [String: Int] = [:]
     private var publishSequence: [String: Int] = [:]
     private var appliedSequence: [String: Int] = [:]
 
@@ -140,7 +141,10 @@ final class InboxModel: ObservableObject {
             streamGeneration += 1
             let generation = streamGeneration
             let connection = InboxStreamConnection(accounts: session.accounts, rpc: session.rpc, accountId: account.id, endpoint: endpoint)
-            let task = Task { [weak self] in await self?.runStream(connection, generation: generation) }
+            let task = Task { [weak self] in
+                guard let self else { return }
+                await self.runStream(connection, generation: generation)
+            }
             streams[account.id] = LiveStream(task: task, host: account.host, generation: generation)
         }
     }
@@ -196,7 +200,8 @@ final class InboxModel: ObservableObject {
     /// Shows the stream's state, at most every 150 ms however fast its frames come (a resumed stream replays a burst of events,
     /// and each showing re-reads every message's Markdown).
     private func schedulePublish(_ accountId: String, generation: Int) {
-        guard publishing.insert(accountId).inserted else { return }
+        guard publishing[accountId] != generation else { return }
+        publishing[accountId] = generation
         Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(150))
             await self?.publish(accountId, generation: generation)
@@ -204,7 +209,8 @@ final class InboxModel: ObservableObject {
     }
 
     private func publish(_ accountId: String, generation: Int) async {
-        publishing.remove(accountId)
+        // (An older stream's showing, finding a newer one waiting, leaves that one's flag alone.)
+        if publishing[accountId] == generation { publishing[accountId] = nil }
         guard isCurrent(accountId, generation), let state = streamStates[accountId], let session,
               let account = session.rellmAccounts.first(where: { $0.id == accountId }),
               let data = session.dataSource(host: account.host, account: accountId)

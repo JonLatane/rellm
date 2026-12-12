@@ -763,6 +763,10 @@ struct AddFormState: Equatable {
     var consent = false
     var code = ""
     var challenge: VerificationChallenge?
+    /// The server and contact the challenge's code was sent for: the code (and the contact) go back to exactly those, whatever
+    /// the form says by then -- never to another server the reader has switched the Server field to.
+    var challengeHost: String?
+    var challengeContact: String?
     var codeRequest = 0
 
     /// Picks a sign-in method. Each has its own contact value and consent (agreeing to a text isn't agreeing to an email),
@@ -778,6 +782,8 @@ struct AddFormState: Equatable {
         if !keepContact { contact = ""; consent = false }
         code = ""
         challenge = nil
+        challengeHost = nil
+        challengeContact = nil
         codeRequest += 1
     }
 
@@ -908,6 +914,12 @@ private struct AddAccountOrServer: View {
         .animation(Motion.smooth, value: showsAddServer)
         .animation(Motion.smooth, value: method)
         .animation(Motion.smooth, value: state.challenge)
+        // The code was sent by one server: pointing the form at another abandons that step.
+        .onChange(of: state.server) { _, _ in
+            if let host = state.challengeHost, normalized(state.server) != host {
+                withAnimation(Motion.smooth) { state.resetCode(keepContact: false) }
+            }
+        }
         .task(id: knownServer ? normalized(state.server) : "") {
             guard knownServer else { return }
             let host = normalized(state.server)
@@ -1010,8 +1022,9 @@ private struct AddAccountOrServer: View {
 
     /// The first phase (and "Resend Code"): asks the server to send a code.
     private func sendCode() async {
-        guard let contact = ContactAuth.contact(method: method, typed: state.contact) else { return }
-        let host = normalized(state.server)
+        // A resend goes to the server and contact the code step was opened for.
+        guard let contact = state.challengeContact ?? ContactAuth.contact(method: method, typed: state.contact) else { return }
+        let host = state.challengeHost ?? normalized(state.server)
         state.codeRequest += 1
         let request = state.codeRequest
         let step = await model.codeSignIn(host: host, contact: contact, code: nil, consent: state.consent)
@@ -1019,14 +1032,15 @@ private struct AddAccountOrServer: View {
         withAnimation(Motion.smooth) {
             state.code = ""
             state.challenge = challenge
+            state.challengeHost = host
+            state.challengeContact = contact
         }
     }
 
     /// The second phase: signs in with the code.
     private func submitCode() async {
-        guard ContactAuth.codeIsComplete(state.code), !model.isBusy,
-              let contact = ContactAuth.contact(method: method, typed: state.contact) else { return }
-        let host = normalized(state.server)
+        guard ContactAuth.codeIsComplete(state.code), !model.isBusy, state.challenge != nil,
+              let host = state.challengeHost, let contact = state.challengeContact else { return }
         state.codeRequest += 1
         let request = state.codeRequest
         let step = await model.codeSignIn(host: host, contact: contact, code: state.code, consent: state.consent)
