@@ -213,8 +213,7 @@ final class FederatedProfileRequestTests: XCTestCase {
 
         var pager = FeedPager(sources: [FeedSource(kind: .rellm, host: "a.example")])
         pager.land(FeedSource(kind: .rellm, host: "a.example"), posts: page.posts, next: page.next, unfinishedAuthors: page.unfinishedAuthors)
-        XCTAssertEqual(pager.safe().map(\.sourceId), ["post-of-alt", "post-of-me"], "me's page is next, so only what it has handed over so far is safe")
-        XCTAssertEqual(pager.safe().count, 2)
+        XCTAssertEqual(pager.safe().map(\.sourceId), ["post-of-alt"], "me's next page is older than 100, so its own post at 100 waits")
     }
 
     func testAuthorPagesCursor() {

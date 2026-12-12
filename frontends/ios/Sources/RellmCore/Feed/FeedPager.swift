@@ -147,7 +147,8 @@ struct FeedPager: Equatable, Sendable {
             // A source not heard from yet (or with pages left but nothing delivered) could precede anything.
             if active.contains(where: { !$0.started || ($0.hasMore && $0.posts.isEmpty) }) { return [] }
             guard let bound = frontiers.map(\.millis).max() else { return all }
-            return all.filter { $0.sortDate.timeIntervalSince1970 >= bound }
+            // Strictly newer: a post *at* the bound can tie (same instant) with one still to come, and the id breaks the tie.
+            return all.filter { $0.sortDate.timeIntervalSince1970 > bound }
         case .rank:
             if active.contains(where: { !$0.started || ($0.hasMore && $0.posts.isEmpty) }) { return [] }
             guard let bound = frontiers.map(\.rank).min() else { return all }
