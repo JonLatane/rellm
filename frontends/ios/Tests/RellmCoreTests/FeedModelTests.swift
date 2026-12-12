@@ -63,11 +63,13 @@ final class FeedPagerTests: XCTestCase {
         XCTAssertEqual(pager.safe().map(\.sourceId), ["b9", "q8", "b8", "b7", "b2", "q1"])
     }
 
-    func testAnUnfinishedAccountWithNothingLoadedHoldsTheMergedPageBack() {
+    /// An account that failed (to be asked again) has nothing loaded to place it by: it must not blank what the others have
+    /// handed over -- but it is still retried (the source keeps its next page).
+    func testAnAccountThatFailedDoesNotBlankTheMergedPageButIsRetried() {
         var pager = FeedPager(sources: [rellmA])
         pager.land(rellmA, posts: [post("q8", rellmA, at: 850, by: "quiet")], next: "m:-,0", unfinishedAuthors: ["busy"])
-        XCTAssertEqual(pager.safe().map(\.sourceId), [], "an account that hasn't been heard from could owe anything")
-        XCTAssertEqual(pager.sourceToLoadNext(), rellmA)
+        XCTAssertEqual(pager.safe().map(\.sourceId), ["q8"])
+        XCTAssertEqual(pager.sourceToLoadNext(), rellmA, "the retry is the next page")
     }
 
     /// A Rellm server whose branding isn't known yet is *held*: loaded, but out of the merge, so a held source whose first page is

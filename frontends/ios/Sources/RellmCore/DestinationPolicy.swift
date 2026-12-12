@@ -39,15 +39,35 @@ enum DestinationPolicy {
         return true
     }
 
-    /// Whether the app may contact `host` by itself: a public name, or one of the servers the reader has configured.
-    static func allows<S: Sequence>(_ host: String, configured: S) -> Bool where S.Element == String {
-        isPublic(host) || configured.contains { hostname($0) == hostname(host) }
+    /// `name:port` -- what a server is reached at, so that approving one port of a machine doesn't approve its other ports.
+    /// A host with no port is on HTTPS's 443.
+    static func authority(_ host: String, defaultPort: Int = 443) -> String {
+        let name = hostname(host)
+        let parts = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().split(separator: ":", omittingEmptySubsequences: false)
+        let port = parts.count == 2 ? Int(parts[1]) ?? defaultPort : defaultPort
+        return "\(name):\(port)"
     }
 
-    /// Whether a request to `from` may be redirected to `to`: to a public name, or to the same host again (a development server
-    /// that sends `/x` to `/y`, or `http` to `https`, stays where it is).
+    /// Whether the app may contact `host` by itself: a public name, or one of the servers the reader trusts (their own and the
+    /// ones they have switched on -- a recommendation they never enabled doesn't count), at that port.
+    static func allows<S: Sequence>(_ host: String, trusted: S) -> Bool where S.Element == String {
+        if isPublic(host) { return true }
+        let wanted = authority(host)
+        return trusted.contains { authority($0) == wanted }
+    }
+
+    /// Whether a request to `from` may be redirected to `to` (both `host:port`): to a public name, or to the very same host and
+    /// port again (a development server that sends `/x` to `/y`, or `http` to `https`, stays where it is). `from` is the address
+    /// that issued *this* redirect, so a public hop in between can't hand the app back to a private host.
     static func allowsRedirect(from: String, to: String) -> Bool {
-        isPublic(to) || hostname(from) == hostname(to)
+        isPublic(to) || (!from.isEmpty && authority(from) == authority(to))
+    }
+
+    /// Whether a server at `frontend` may name `backend` as where its gRPC lives (`/backend_host`): a public name, the same
+    /// address, or any when the frontend is itself a private address -- those are only ever reached because the reader
+    /// configured them (a development or LAN server whose backend is another port or machine on the same network).
+    static func allowsBackend(frontend: String, named backend: String) -> Bool {
+        isPublic(backend) || !isPublic(frontend) || authority(frontend) == authority(backend)
     }
 }
 
@@ -60,8 +80,12 @@ final class PublicRedirectsDelegate: NSObject, URLSessionTaskDelegate, @unchecke
         _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
         newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
     ) {
-        let from = task.originalRequest?.url?.host ?? response.url?.host ?? ""
-        guard let to = request.url?.host, DestinationPolicy.allowsRedirect(from: from, to: to) else {
+        // From the URL that issued this redirect (not the request's first URL); unknown = only a public name may follow.
+        func address(_ url: URL?) -> String? {
+            guard let url, let host = url.host else { return nil }
+            return "\(host):\(url.port ?? (url.scheme == "http" ? 80 : 443))"
+        }
+        guard let to = address(request.url), DestinationPolicy.allowsRedirect(from: address(response.url) ?? "", to: to) else {
             completionHandler(nil)  // not followed: the redirect response itself is the answer
             return
         }

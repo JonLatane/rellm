@@ -50,9 +50,9 @@ struct RellmServerClient: Sendable {
         guard let (data, response) = try? await transport.send(request), response.statusCode == 200,
             let text = String(data: data, encoding: .utf8), let resolved = ServerEndpoint(text)
         else { return endpoint.host }
-        // The server names its own backend, but it can't point the app at a private address: only a public name, or the host
-        // it was already asked on, is taken.
-        guard DestinationPolicy.allowsRedirect(from: endpoint.host, to: resolved.host) else { return endpoint.host }
+        // The server names its own backend, but a public server can't point the app at a private address (a private one is the
+        // reader's own, configured server: it may name a sibling).
+        guard DestinationPolicy.allowsBackend(frontend: endpoint.host, named: resolved.host) else { return endpoint.host }
         return resolved.host
     }
 

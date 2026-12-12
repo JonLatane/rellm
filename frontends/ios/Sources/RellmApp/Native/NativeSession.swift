@@ -86,6 +86,8 @@ final class NativeSession: ObservableObject {
         accounts = AccountService(store: store, rpc: rpc, deviceName: "Rellm app on \(device)")
         loader = FeedLoader(accounts: accounts, rpc: rpc, mainHost: endpoint.host)
         inbox.attach(self)
+        // A server that is only *named* (by a post, a profile's link) is asked for its branding only if the app may contact it.
+        serverBrandings.mayContact = { [weak self] host in self?.mayContact(host: host) ?? false }
     }
 
     func start() async {
@@ -347,11 +349,15 @@ final class NativeSession: ObservableObject {
         return data
     }
 
+    /// Whether the app may contact `host` on its own account (`DestinationPolicy`): a public name, or one of the servers the reader
+    /// has on -- the app's own and those not switched off, at that port; a recommendation they never enabled doesn't count.
+    func mayContact(host: String) -> Bool { DestinationPolicy.allows(host, trusted: activeRellmServers) }
+
     /// Like `dataSource(host:)` for a host that came from someone else's data: nil unless it is a server address, never the main
-    /// server in its place, and nil for a private or local address the reader hasn't configured themselves
-    /// (`DestinationPolicy`), so a profile can't make the app call a service on the reader's network.
+    /// server in its place, and nil for a private or local address the reader hasn't configured themselves, so a profile can't
+    /// make the app call a service on the reader's network.
     func strictDataSource(host: String) -> RellmDataSource? {
-        guard let endpoint = ServerEndpoint(host), DestinationPolicy.allows(endpoint.host, configured: rellmServers) else { return nil }
+        guard let endpoint = ServerEndpoint(host), mayContact(host: endpoint.host) else { return nil }
         return RellmDataSource(endpoint: endpoint, rpc: rpc, accounts: accounts)
     }
 

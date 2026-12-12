@@ -101,10 +101,11 @@ struct FeedPager: Equatable, Sendable {
         let rank = feed.posts.count - 1
         if let authors = feed.unfinishedAuthors, !authors.isEmpty {
             // Each unfinished account owes posts older than its own oldest, so the list is only safe down to the *newest* of
-            // those (one with nothing loaded yet could owe anything: nothing is safe until it has been heard from).
+            // those. One with nothing loaded (it failed, to be asked again) can't be placed, so it doesn't blank what the others
+            // have shown; its posts land where they sort once it answers.
             var oldest: [String: Double] = [:]
             for post in feed.posts { oldest[post.author.id] = min(oldest[post.author.id] ?? .infinity, post.sortDate.timeIntervalSince1970) }
-            return (rank, authors.map { oldest[$0] ?? .infinity }.max() ?? 0)
+            if let bound = authors.compactMap({ oldest[$0] }).max() { return (rank, bound) }
         }
         return (rank, feed.posts.map { $0.sortDate.timeIntervalSince1970 }.min() ?? 0)
     }
