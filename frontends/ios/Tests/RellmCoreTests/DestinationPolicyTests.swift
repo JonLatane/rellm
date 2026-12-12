@@ -1,0 +1,390 @@
+import XCTest
+
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+@testable import RellmCore
+
+final class DestinationPolicyTests: XCTestCase {
+    func testPublicNamesArePublic() {
+        for host in ["rellm.org", "Backend.Rellm.org:27707", "a.example", "social.example.co.uk", "xn--bcher-kva.example", "rellm.org."] {
+            XCTAssertTrue(DestinationPolicy.isPublic(host), host)
+        }
+    }
+
+    func testLocalPrivateAndNonNamesAreNot() {
+        let refused = [
+            "localhost", "localhost:8000", "api.localhost", "printer.local", "nas.lan", "router.home", "x.internal", "wiki.corp",
+            "host.home.arpa", "intranet", "myserver",
+            "127.0.0.1", "10.0.0.5", "192.168.1.1", "172.16.0.9", "169.254.169.254", "100.64.0.1", "0.0.0.0", "8.8.8.8:443",
+            "2130706433", "0x7f.0x0.0x0.0x1", "0x7f000001.1", "017700000001.0",
+            "[::1]", "::1", "[fd00::1]:443", "", " ", "a..b", ".rellm.org",
+        ]
+        for host in refused { XCTAssertFalse(DestinationPolicy.isPublic(host), host) }
+    }
+
+    func testAServerTheReaderTrustsIsAllowedAtThatPortOnly() {
+        XCTAssertFalse(DestinationPolicy.allows("192.168.1.5:8000", trusted: ["rellm.org"]))
+        XCTAssertTrue(DestinationPolicy.allows("192.168.1.5:8000", trusted: ["rellm.org", "192.168.1.5:8000"]))
+        XCTAssertFalse(DestinationPolicy.allows("192.168.1.5:9000", trusted: ["192.168.1.5:8000"]), "another port of the same machine is another service")
+        XCTAssertFalse(DestinationPolicy.allows("192.168.1.5", trusted: ["192.168.1.5:8000"]))
+        XCTAssertTrue(DestinationPolicy.allows("192.168.1.5:443", trusted: ["192.168.1.5"]), "no port means 443")
+        XCTAssertTrue(DestinationPolicy.allows("LOCALHOST", trusted: ["localhost"]), "names compare case-insensitively")
+        XCTAssertTrue(DestinationPolicy.allows("rellm.org", trusted: [String]()))
+    }
+
+    func testARedirectMayNotLeadToAPrivateAddressUnlessItStaysOnTheSameHostAndPort() {
+        XCTAssertTrue(DestinationPolicy.allowsRedirect(from: "rellm.org:443", to: "www.rellm.org:443"))
+        XCTAssertFalse(DestinationPolicy.allowsRedirect(from: "rellm.org:443", to: "169.254.169.254:443"))
+        XCTAssertFalse(DestinationPolicy.allowsRedirect(from: "rellm.org:443", to: "localhost:443"))
+        XCTAssertTrue(DestinationPolicy.allowsRedirect(from: "localhost:8000", to: "LOCALHOST:8000"), "a development server stays where it is")
+        XCTAssertFalse(DestinationPolicy.allowsRedirect(from: "localhost:8000", to: "localhost:22"), "not another port")
+        XCTAssertFalse(DestinationPolicy.allowsRedirect(from: "", to: "localhost:8000"), "an unknown origin fails closed")
+        // private -> public -> back to the private host: the second hop is issued by the public server, so it inherits nothing.
+        XCTAssertFalse(DestinationPolicy.allowsRedirect(from: "public.example:443", to: "localhost:8000"))
+    }
+
+    func testAPublicServerCannotPointTheAppAtAPrivateBackend() async {
+        for named in ["169.254.169.254", "localhost:27707", "router.local", "10.0.0.2:443"] {
+            let transport = FakeTransport { _ in (Data(named.utf8), 200, [:]) }
+            let host = await RellmServerClient(transport: transport).backendHost(for: ServerEndpoint("rellm.org")!)
+            XCTAssertEqual(host, "rellm.org", "\(named) is not taken as the backend")
+        }
+        let own = FakeTransport { _ in (Data("backend.rellm.org".utf8), 200, [:]) }
+        let ok = await RellmServerClient(transport: own).backendHost(for: ServerEndpoint("rellm.org")!)
+        XCTAssertEqual(ok, "backend.rellm.org")
+    }
+
+    func testAPrivateServerTheReaderApprovedMayNameASiblingBackendButAnUnapprovedOneMayNot() async {
+        let trust = DestinationTrust(["192.168.1.5:8000", "localhost:8000"])
+        let split = FakeTransport { _ in (Data("192.168.1.9:27707".utf8), 200, [:]) }
+        let host = await RellmServerClient(transport: split, trust: trust).backendHost(for: ServerEndpoint("192.168.1.5:8000")!)
+        XCTAssertEqual(host, "192.168.1.9:27707", "a split LAN/dev deployment the reader approved keeps working")
+        let dev = FakeTransport { _ in (Data("localhost:27707".utf8), 200, [:]) }
+        let same = await RellmServerClient(transport: dev, trust: trust).backendHost(for: ServerEndpoint("localhost:8000")!)
+        XCTAssertEqual(same, "localhost:27707")
+        // a recommendation-only (unapproved) private frontend answering directly doesn't get to choose a destination
+        let unapproved = await RellmServerClient(transport: split, trust: DestinationTrust()).backendHost(for: ServerEndpoint("192.168.1.5:8000")!)
+        XCTAssertEqual(unapproved, "192.168.1.5:8000")
+    }
+
+    func testAProfileDoesNotMakeTheFeedsReadAPrivateServerItNames() {
+        var filter = FeedAuthorFilter(rellmHost: "a.example", rellmUserId: "me")
+        filter.federated = [
+            FederatedRellmAuthor(host: "192.168.1.5:8000", userId: "u1", verified: true),
+            FederatedRellmAuthor(host: "b.example", userId: "u2", verified: true),
+            FederatedRellmAuthor(host: "dev.local", userId: "u3", verified: true),
+        ]
+        var book = AccountBook()
+        book.extraServers = ["a.example", "dev.local"]
+        let sources = FeedLoader.sources(book: book, mainHost: "a.example", mode: .recent, filter: filter)
+        XCTAssertEqual(sources.map(\.id), ["rellm:a.example", "rellm:b.example", "rellm:dev.local"], "the reader's own dev.local stays; the named 192.168 host goes")
+    }
+
+    func testTheProfileTheReaderOpenedIsReadWhereverItIs() {
+        let filter = FeedAuthorFilter(rellmHost: "192.168.1.5:8000", rellmUserId: "me")
+        let sources = FeedLoader.sources(book: AccountBook(), mainHost: "a.example", mode: .recent, filter: filter)
+        XCTAssertEqual(sources.map(\.id), ["rellm:192.168.1.5:8000"])
+    }
+
+    func testARecommendationTheReaderNeverSwitchedOnDoesNotCountAsApproval() {
+        var filter = FeedAuthorFilter(rellmHost: "a.example", rellmUserId: "me")
+        filter.federated = [FederatedRellmAuthor(host: "dev.local", userId: "u3", verified: true)]
+        var book = AccountBook()
+        book.extraServers = ["a.example", "dev.local"]
+        book.setPaused(true, FeedSource(kind: .rellm, host: "dev.local"))
+        let sources = FeedLoader.sources(book: book, mainHost: "a.example", mode: .recent, filter: filter)
+        XCTAssertEqual(sources.map(\.id), ["rellm:a.example"], "dev.local was added switched off, so a profile can't make the app read it")
+        book.setPaused(false, FeedSource(kind: .rellm, host: "dev.local"))
+        XCTAssertEqual(FeedLoader.sources(book: book, mainHost: "a.example", mode: .recent, filter: filter).map(\.id), ["rellm:a.example", "rellm:dev.local"])
+    }
+
+    /// A transport whose answers claim to come from `from` (as after a redirect).
+    private struct RedirectedTransport: HTTPTransport {
+        let from: String
+        let body: String
+        func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+            (Data(body.utf8), HTTPURLResponse(url: URL(string: "https://\(from)/backend_host")!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: [:])!)
+        }
+    }
+
+    func testAPublicHopCannotHandAPrivateFrontendsLookupToAnotherPrivateBackend() async {
+        // the private frontend's lookup was redirected to a public server, which names a different private backend
+        let trust = DestinationTrust(["192.168.1.5:8000"])
+        let hijacked = RedirectedTransport(from: "public.example", body: "192.168.1.99:27707")
+        let host = await RellmServerClient(transport: hijacked, trust: trust).backendHost(for: ServerEndpoint("192.168.1.5:8000")!)
+        XCTAssertEqual(host, "192.168.1.5:8000", "the answer didn't come from the approved frontend")
+        let direct = RedirectedTransport(from: "192.168.1.5:8000", body: "192.168.1.9:27707")
+        let ok = await RellmServerClient(transport: direct, trust: trust).backendHost(for: ServerEndpoint("192.168.1.5:8000")!)
+        XCTAssertEqual(ok, "192.168.1.9:27707", "an answer from the frontend itself still delegates")
+        let publicName = RedirectedTransport(from: "public.example", body: "backend.public.example")
+        let named = await RellmServerClient(transport: publicName, trust: trust).backendHost(for: ServerEndpoint("192.168.1.5:8000")!)
+        XCTAssertEqual(named, "backend.public.example", "a public backend is always fine")
+    }
+
+    func testAnUnapprovedPrivateHostIsOnlyAskedOn443ButAnApprovedOneKeepsTheUsualPorts() async {
+        let none = FakeTransport { _ in (Data(), 404, [:]) }
+        _ = try? await RellmServerClient(transport: none, trust: DestinationTrust()).fetchBranding(for: ServerEndpoint("192.168.1.5")!)
+        XCTAssertFalse(none.requests.isEmpty)
+        XCTAssertFalse(none.requests.contains { $0.url?.port == 27707 }, "no probing of 27707 on an unapproved private address")
+        let approved = FakeTransport { _ in (Data(), 404, [:]) }
+        _ = try? await RellmServerClient(transport: approved, trust: DestinationTrust(["192.168.1.5"])).fetchBranding(for: ServerEndpoint("192.168.1.5")!)
+        XCTAssertTrue(approved.requests.contains { $0.url?.port == 27707 }, "a private TLS deployment the reader approved still uses its gRPC port")
+        let open = FakeTransport { _ in (Data(), 404, [:]) }
+        _ = try? await RellmServerClient(transport: open, trust: DestinationTrust()).fetchBranding(for: ServerEndpoint("public.example")!)
+        XCTAssertTrue(open.requests.contains { $0.url?.port == 27707 }, "a public server is probed as always")
+    }
+
+    func testAnAddressIsJudgedAsTheEndpointItBecomes() {
+        for sneaky in ["192.168.1.5#.example.com", "192.168.1.5/.example.com", "192.168.1.5?x=.example.com", "https://192.168.1.5#.example.com"] {
+            XCTAssertFalse(DestinationPolicy.allows(sneaky, trusted: [String]()), sneaky)
+        }
+        XCTAssertFalse(DestinationPolicy.allows("user@rellm.org", trusted: [String]()), "an address ServerEndpoint refuses is refused")
+        XCTAssertTrue(DestinationPolicy.allows("https://rellm.org/about", trusted: [String]()))
+    }
+
+    func testABookSavedBeforeProvenanceWasRecordedTreatsRecommendedServersAsUnapproved() throws {
+        let old = #"{"version":1,"extraServers":["dev.local","mine.example"],"importedDefaults":["server:dev.local"],"rellm":[],"mastodon":[],"bluesky":[]}"#
+        let book = try JSONDecoder().decode(AccountBook.self, from: Data(old.utf8))
+        XCTAssertEqual(book.autoAddedServers, ["dev.local"])
+        XCTAssertEqual(book.approvedRellmServers(main: "a.example"), ["a.example", "mine.example"])
+    }
+
+    func testAServerOnlyTheRecommendationsAddedIsNoApprovalToContactAPrivateAddress() {
+        var defaults = FederationDefaults()
+        defaults.servers = [FederationDefaults.Entry(host: "dev.local", configured: true, pinned: true), FederationDefaults.Entry(host: "b.example", configured: true, pinned: true)]
+        var book = AccountBook()
+        book.apply(defaults, main: "a.example")
+        XCTAssertEqual(book.rellmServers(main: "a.example"), ["a.example", "dev.local", "b.example"])
+        XCTAssertEqual(book.approvedRellmServers(main: "a.example"), ["a.example"], "pinned or not, recommendations don't count")
+        // the reader adding a server of their own does
+        book.extraServers.append("nas.local")
+        XCTAssertEqual(book.approvedRellmServers(main: "a.example"), ["a.example", "nas.local"])
+        // ... and so does signing in to a recommended one (account row from the app's own types)
+        let account = RellmAccount(host: "dev.local", userId: "u", username: "me", refreshToken: "r")
+        book.rellm.append(account)
+        XCTAssertEqual(book.approvedRellmServers(main: "a.example"), ["a.example", "dev.local", "nas.local"])
+        // a switched-off server is never approval
+        book.setPaused(true, FeedSource(kind: .rellm, host: "nas.local"))
+        XCTAssertEqual(book.approvedRellmServers(main: "a.example"), ["a.example", "dev.local"])
+    }
+
+    // MARK: Fourth review round
+
+    func testAPublicServerTheReaderTrustsStillCannotNameAPrivateBackend() async {
+        // trust includes the app's own (public) server: that is no licence to delegate inside the reader's network
+        let trust = DestinationTrust(["rellm.org"])
+        let transport = FakeTransport { _ in (Data("192.168.1.9:27707".utf8), 200, [:]) }
+        let host = await RellmServerClient(transport: transport, trust: trust).backendHost(for: ServerEndpoint("rellm.org")!)
+        XCTAssertEqual(host, "rellm.org")
+        XCTAssertFalse(DestinationPolicy.allowsBackend(frontend: "rellm.org", named: "10.0.0.2", frontendTrusted: true))
+        XCTAssertTrue(DestinationPolicy.allowsBackend(frontend: "192.168.1.5:8000", named: "10.0.0.2", frontendTrusted: true))
+    }
+
+    func testAnUnapprovedPrivateAddressIsNeverSentARequestAtAnExplicitPort() async {
+        let none = FakeTransport { _ in (Data(), 404, [:]) }
+        _ = try? await RellmServerClient(transport: none, trust: DestinationTrust()).fetchBranding(for: ServerEndpoint("192.168.1.5:8000")!)
+        XCTAssertTrue(none.requests.isEmpty, "no discovery and no branding at an unapproved port")
+        let rpc = FakeTransport { _ in (Data(), 404, [:]) }
+        do {
+            let _: Rellm_RefreshTokenResponse = try await RellmRPC(transport: rpc, trust: DestinationTrust()).call("Login", Rellm_LoginRequest(), on: ServerEndpoint("192.168.1.5:8000")!)
+            XCTFail("expected a refusal")
+        } catch {}
+        XCTAssertTrue(rpc.requests.isEmpty)
+        // 443 spelled out is the default, and an approved server keeps its port
+        XCTAssertTrue(RellmServerClient.permits(backend: "192.168.1.5:443", frontend: "192.168.1.5", trust: DestinationTrust()))
+        XCTAssertTrue(RellmServerClient.permits(backend: "192.168.1.5:8000", frontend: "192.168.1.5:8000", trust: DestinationTrust(["192.168.1.5:8000"])))
+    }
+
+    func testWhatWasLearnedIsDroppedWhenTheApprovalChanges() async {
+        let trust = DestinationTrust()
+        let said = FakeTransport { request in
+            request.url?.path == "/backend_host" ? (Data(), 404, [:]) : (Data(), 200, ["grpc-status": "16", "grpc-message": "invalid_auth_token"])
+        }
+        let rpc = RellmRPC(transport: said, trust: trust)
+        let endpoint = ServerEndpoint("192.168.1.5")!
+        func ask() async { let _: Rellm_RefreshTokenResponse? = try? await rpc.call("Login", Rellm_LoginRequest(), on: endpoint) }
+        await ask()
+        XCTAssertFalse(said.requests.contains { $0.url?.port == 27707 }, "unapproved: 443 only")
+        trust.set(["192.168.1.5"])  // approval gained: the gRPC port is tried, not the remembered fallback
+        await ask()
+        XCTAssertTrue(said.requests.contains { $0.url?.port == 27707 })
+        let before = said.requests.count
+        await ask()  // remembered under this approval: one request, to the port that answered
+        XCTAssertEqual(said.requests.count, before + 1)
+        trust.set([])  // approval revoked: back to 443, the remembered 27707 isn't used
+        let revoked = said.requests.count
+        await ask()
+        XCTAssertFalse(said.requests.dropFirst(revoked).contains { $0.url?.port == 27707 })
+    }
+
+    func testSigningInToARecommendedPrivateServerMayUseItsGrpcPort() async {
+        let transport = FakeTransport { _ in (Data(), 404, [:]) }
+        let rpc = RellmRPC(transport: transport, trust: DestinationTrust())
+        let endpoint = ServerEndpoint("192.168.1.5")!
+        let _: Rellm_RefreshTokenResponse? = try? await rpc.call("Login", Rellm_LoginRequest(), on: endpoint, approving: true)
+        XCTAssertTrue(transport.requests.contains { $0.url?.port == 27707 }, "the reader is signing in there: that approves it for this call")
+        let plain = FakeTransport { _ in (Data(), 404, [:]) }
+        let _: Rellm_RefreshTokenResponse? = try? await RellmRPC(transport: plain, trust: DestinationTrust()).call("Login", Rellm_LoginRequest(), on: endpoint)
+        XCTAssertFalse(plain.requests.contains { $0.url?.port == 27707 })
+    }
+
+    func testAddingARecommendedServerYourselfApprovesIt() async {
+        var defaults = FederationDefaults()
+        defaults.servers = [FederationDefaults.Entry(host: "dev.local", configured: true, pinned: true)]
+        var book = AccountBook()
+        book.apply(defaults, main: "a.example")
+        XCTAssertEqual(book.autoAddedServers, ["dev.local"])
+        let service = AccountService(store: InMemorySecretStore(), rpc: RellmRPC(transport: FakeTransport { _ in (Data(), 404, [:]) }))
+        let seeded = book
+        await service.update { $0 = seeded }
+        await service.addServer("dev.local")
+        let after = await service.book
+        XCTAssertEqual(after.autoAddedServers, [])
+        XCTAssertTrue(after.approvedRellmServers(main: "a.example").contains("dev.local"))
+    }
+
+    func testOneFrontendsApprovalNeverDecidesAnotherFrontendsPort() async {
+        // an approved frontend names the private sibling `shared.lan`, which also is a frontend of its own, unapproved, whose
+        // backend is itself: both calls resolve to the same backend name
+        let said = FakeTransport { request in
+            request.url?.path == "/backend_host" ? (Data("shared.lan".utf8), 200, [:]) : (Data(), 200, ["grpc-status": "16", "grpc-message": "x"])
+        }
+        let rpc = RellmRPC(transport: said, trust: DestinationTrust(["192.168.1.5"]))
+        func ask(_ host: String) async { let _: Rellm_RefreshTokenResponse? = try? await rpc.call("Login", Rellm_LoginRequest(), on: ServerEndpoint(host)!) }
+        await ask("192.168.1.5")  // approved: its backend answers on 27707, which is remembered
+        XCTAssertTrue(said.requests.contains { $0.url?.host == "shared.lan" && $0.url?.port == 27707 }, "the approved frontend reached the backend's gRPC port")
+        let before = said.requests.count
+        await ask("shared.lan")  // not approved: 443 only, whatever the other learned
+        let later = said.requests.dropFirst(before).filter { $0.url?.path != "/backend_host" }
+        XCTAssertFalse(later.isEmpty)
+        XCTAssertTrue(later.allSatisfy { $0.url?.host == "shared.lan" && ($0.url?.port ?? 443) == 443 }, "an unapproved frontend is asked at 443 only")
+    }
+
+    func testSigningOutReachesThePausedServerForThatCallOnly() async {
+        let said = FakeTransport { _ in (Data(), 200, ["grpc-status": "0"]) }
+        let rpc = RellmRPC(transport: said, trust: DestinationTrust())
+        let _: Rellm_RefreshTokenResponse? = try? await rpc.call("DeleteRefreshToken", Rellm_DeleteRefreshTokenRequest(), on: ServerEndpoint("192.168.1.5:8000")!, approving: true)
+        XCTAssertTrue(said.requests.contains { $0.url?.port == 8000 }, "the reader's own sign-out is sent")
+        let plain = FakeTransport { _ in (Data(), 200, [:]) }
+        let _: Rellm_RefreshTokenResponse? = try? await RellmRPC(transport: plain, trust: DestinationTrust()).call("X", Rellm_LoginRequest(), on: ServerEndpoint("192.168.1.5:8000")!)
+        XCTAssertTrue(plain.requests.isEmpty, "and nothing else is")
+    }
+
+    func testSigningInKeepsARecommendationsMarkSoSigningOutRevokesApproval() async {
+        var defaults = FederationDefaults()
+        defaults.servers = [FederationDefaults.Entry(host: "dev.local", configured: true, pinned: true)]
+        var book = AccountBook()
+        book.apply(defaults, main: "a.example")
+        let service = AccountService(store: InMemorySecretStore(), rpc: RellmRPC(transport: FakeTransport { _ in (Data(), 404, [:]) }))
+        let seeded = book
+        await service.update { $0 = seeded }
+        await service.rememberServer("dev.local")
+        let remembered = await service.book
+        XCTAssertEqual(remembered.autoAddedServers, ["dev.local"], "a login's server note doesn't approve a recommendation for good")
+        await service.rememberServer("mine.example")
+        let after = await service.book
+        XCTAssertTrue(after.extraServers.contains("mine.example"))
+    }
+
+    /// Answers every request from a closure, counting the ones for `path`.
+    func testSigningOutKeepsTheNormalRouteWhenDiscoveryFailsAndAsksAgainOnlyWhenTheFirstTryNeverArrived() async {
+        // a server that answers the revocation: one request is enough, and nothing probes with approval
+        // (an empty message frame, then the OK trailers)
+        let trailers = Array("grpc-status: 0\r\n".utf8)
+        let reply = Data([0, 0, 0, 0, 0, 0x80, 0, 0, 0, UInt8(trailers.count)] + trailers)
+        let ok = FakeTransport { request in
+            request.url?.path.hasSuffix("DeleteRefreshToken") == true ? (reply, 200, [:]) : (Data(), 404, [:])
+        }
+        let service = AccountService(store: InMemorySecretStore(), rpc: RellmRPC(transport: ok, trust: DestinationTrust()))
+        var book = AccountBook()
+        var account = RellmAccount(host: "public.example", userId: "u", username: "me", refreshToken: "r")
+        account.accessToken = "t"
+        account.accessTokenExpiresAt = Date().addingTimeInterval(3600)
+        book.rellm = [account]
+        let seeded = book
+        await service.update { $0 = seeded }
+        await service.signOut(accountId: account.id)
+        let after = await service.book
+        XCTAssertTrue(after.rellm.isEmpty)
+        XCTAssertEqual(ok.requests.filter { $0.url?.path.hasSuffix("DeleteRefreshToken") == true }.count, 1, "sent once, on the normal route")
+    }
+
+    func testSigningOutOfAPausedPrivateServerStillReachesItOnce() async {
+        let trailers = Array("grpc-status: 0\r\n".utf8)
+        let reply = Data([0, 0, 0, 0, 0, 0x80, 0, 0, 0, UInt8(trailers.count)] + trailers)
+        let transport = FakeTransport { request in request.url?.path.hasSuffix("DeleteRefreshToken") == true ? (reply, 200, [:]) : (Data(), 404, [:]) }
+        let service = AccountService(store: InMemorySecretStore(), rpc: RellmRPC(transport: transport, trust: DestinationTrust()))
+        var account = RellmAccount(host: "192.168.1.5:8000", userId: "u", username: "me", refreshToken: "r")
+        account.accessToken = "t"
+        account.accessTokenExpiresAt = Date().addingTimeInterval(3600)
+        var book = AccountBook()
+        book.rellm = [account]
+        let seeded = book
+        await service.update { $0 = seeded }
+        await service.signOut(accountId: account.id)
+        let sent = transport.requests.filter { $0.url?.path.hasSuffix("DeleteRefreshToken") == true }
+        XCTAssertEqual(sent.count, 1, "the ordinary route sent nothing; the one-call approval sent the revocation")
+        XCTAssertEqual(sent.first?.url?.port, 8000)
+        let after = await service.book
+        XCTAssertTrue(after.rellm.isEmpty)
+    }
+
+    func testSigningOutWhileAnOrdinaryRefreshFailsStillRevokesTheSession() async throws {
+        // An ordinary refresh is in flight (held up, then both of its attempts fail) when the reader signs out. Whether the
+        // sign-out joined it or came after it, the session must be revoked: the approving refresh succeeds (the 3rd
+        // `AccessToken` request) and `DeleteRefreshToken` is sent once.
+        let gate = DispatchSemaphore(value: 0)
+        let accessRequests = Counter()
+        var token = Rellm_AccessTokenResponse()
+        token.accessToken.token = "new"
+        let tokenBytes: [UInt8] = try token.serializedBytes()
+        func frame(_ message: [UInt8]) -> Data {
+            let trailers = Array("grpc-status: 0\r\n".utf8)
+            let length = message.count
+            let head: [UInt8] = [0, UInt8((length >> 24) & 255), UInt8((length >> 16) & 255), UInt8((length >> 8) & 255), UInt8(length & 255)]
+            return Data(head + message + [0x80, 0, 0, 0, UInt8(trailers.count)] + trailers)
+        }
+        let accessOK = frame(tokenBytes)
+        let emptyOK = frame([])
+        let transport = FakeTransport { request in
+            if request.url?.path.hasSuffix("AccessToken") == true {
+                let n = accessRequests.next()
+                if n == 1 { _ = gate.wait(timeout: .now() + 2) }
+                if n <= 2 { throw URLError(.cannotConnectToHost) }
+                return (accessOK, 200, [:])
+            }
+            return (emptyOK, 200, [:])
+        }
+        let service = AccountService(store: InMemorySecretStore(), rpc: RellmRPC(transport: transport, trust: DestinationTrust()))
+        var account = RellmAccount(host: "public.example", userId: "u", username: "me", refreshToken: "r")
+        account.accessToken = "old"
+        account.accessTokenExpiresAt = Date().addingTimeInterval(-60)
+        var book = AccountBook()
+        book.rellm = [account]
+        let seeded = book
+        await service.update { $0 = seeded }
+        let accountId = account.id
+        let refreshing = Task { try? await service.accessToken(for: accountId) }
+        // the refresh is under way once its first request has arrived
+        for _ in 0..<200 where accessRequests.value == 0 { try? await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(accessRequests.value, 1)
+        let signingOut = Task { await service.signOut(accountId: accountId) }
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        gate.signal()
+        _ = await refreshing.value
+        await signingOut.value
+        let after = await service.book
+        XCTAssertTrue(after.rellm.isEmpty, "the sign-out finished and forgot the account")
+        XCTAssertEqual(transport.requests.filter { $0.url?.path.hasSuffix("DeleteRefreshToken") == true }.count, 1, "the session was revoked on the server")
+        XCTAssertEqual(accessRequests.value, 3, "the ordinary refresh's two attempts failed, then one approving refresh succeeded")
+    }
+
+    private final class Counter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+        func next() -> Int { lock.withLock { count += 1; return count } }
+        var value: Int { lock.withLock { count } }
+    }
+}

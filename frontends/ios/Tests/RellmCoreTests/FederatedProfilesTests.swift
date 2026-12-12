@@ -168,6 +168,7 @@ final class FederatedProfileRequestTests: XCTestCase {
         let first = try await loader.page(source: source, mode: .recent, cursor: nil, filter: filter)
         XCTAssertEqual(first.posts.map(\.sourceId), ["post-of-me"])
         XCTAssertEqual(first.next, "m:-,0", "me is read to the end; alt keeps its page")
+        XCTAssertEqual(first.unfinishedAuthors, ["alt"])
 
         failing.value = false
         let second = try await loader.page(source: source, mode: .recent, cursor: first.next, filter: filter)
@@ -188,6 +189,31 @@ final class FederatedProfileRequestTests: XCTestCase {
         filter.federated = [FederatedRellmAuthor(host: "a.example", userId: "alt", verified: true)]
         let page = try await loader.page(source: FeedSource(kind: .rellm, host: "a.example"), mode: .recent, cursor: nil, filter: filter)
         XCTAssertNil(page.next)
+    }
+
+    /// The pager's per-account frontier reads the author ids of the posts: they must be the ids each account was asked for.
+    func testAMergedPageSaysWhichAccountsHaveMoreAndItsPostsCarryTheirAuthorIds() async throws {
+        let (fake, loader, _) = harness()
+        fake.on("GetPosts") { call in
+            let request = try Rellm_GetPostsRequest(serializedBytes: call.body)
+            var response = Rellm_GetPostsResponse()
+            var post = Rellm_Post()
+            post.id = "post-of-\(request.authorUserID)"
+            post.author.userID = request.authorUserID
+            post.createdAt = Google_Protobuf_Timestamp(date: Date(timeIntervalSince1970: request.authorUserID == "alt" ? 200 : 100))
+            response.posts = [post]
+            response.hasNextPage_p = request.authorUserID == "me"
+            return try Self.ok(response)
+        }
+        var filter = FeedAuthorFilter(rellmHost: "a.example", rellmUserId: "me")
+        filter.federated = [FederatedRellmAuthor(host: "a.example", userId: "alt", verified: true)]
+        let page = try await loader.page(source: FeedSource(kind: .rellm, host: "a.example"), mode: .recent, cursor: nil, filter: filter)
+        XCTAssertEqual(page.unfinishedAuthors, ["me"])
+        XCTAssertEqual(Set(page.posts.map(\.author.id)), ["me", "alt"])
+
+        var pager = FeedPager(sources: [FeedSource(kind: .rellm, host: "a.example")])
+        pager.land(FeedSource(kind: .rellm, host: "a.example"), posts: page.posts, next: page.next, unfinishedAuthors: page.unfinishedAuthors)
+        XCTAssertEqual(pager.safe().map(\.sourceId), ["post-of-alt"], "me's next page is older than 100, so its own post at 100 waits")
     }
 
     func testAuthorPagesCursor() {
