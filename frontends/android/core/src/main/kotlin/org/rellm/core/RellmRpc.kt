@@ -3,6 +3,7 @@ package org.rellm.core
 import com.google.protobuf.MessageLite
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** A gRPC status the server answered a call with. */
 class RpcException(val code: Int, val serverMessage: String?) : Exception("gRPC $code ${serverMessage ?: ""}".trim()) {
@@ -64,28 +65,72 @@ class RpcStream internal constructor(private val http: HttpStream, initialStatus
  * (`GET /backend_host` to find where the backend lives, then `POST https://<backend>:<port>/rellm.Rellm/<Method>`).
  * Remembers which gRPC port answered for each backend, so only the first call to a server probes.
  */
-class RellmRpc(val transport: HttpTransport = OkHttpTransport(), val timeoutMs: Long = 20_000) {
+class RellmRpc(
+    val transport: HttpTransport = OkHttpTransport(), val timeoutMs: Long = 20_000, val trust: DestinationTrust = DestinationTrust.shared,
+) {
     private val lock = Mutex()
+    // What was learned about where each server's gRPC lives -- under one state of the reader's approvals (DestinationTrust.generation): when
+    // they change, everything learned under the old state is dropped, and a lookup that began under an older state never writes into the newer.
+    private var generation = 0
     private val backends = HashMap<String, String>()
     private val authorities = HashMap<String, String>()
 
+    /** Where to send a call to [on]: the authorities to try in order, and the cache key / generation to remember the one that answers under (none when [approving]). */
+    private class Route(val candidates: List<String>, val cacheKey: String, val generation: Int?)
+
+    /** Moves to [generation] (clearing what was learned) if it is newer; false for a stale one. Call with [lock] held. */
+    private fun current(generation: Int): Boolean {
+        if (generation > this.generation) {
+            this.generation = generation
+            backends.clear()
+            authorities.clear()
+        }
+        return generation == this.generation
+    }
+
+    private suspend fun route(on: ServerEndpoint, approving: Boolean): Route {
+        // `approving`: the reader themself is signing in to (or creating an account on) this server, which approves it for this call -- before
+        // there is an account to approve it. That call uses and teaches the caches nothing.
+        val trust = if (approving) trust.including(on.host) else trust
+        val generation = if (approving) null else trust.generation
+        val backend = if (generation != null) {
+            lock.withLock { if (current(generation)) backends[on.host] else null } ?: RellmServerClient(transport, trust = trust).backendHost(on).also { resolved ->
+                lock.withLock { if (current(generation)) backends[on.host] = resolved }
+            }
+        } else {
+            RellmServerClient(transport, trust = trust).backendHost(on)
+        }
+        if (!RellmServerClient.permits(backend, on.host, trust)) throw ClientException("destination refused")
+        // What this frontend may be asked at: a port the backend names, else the ports its approval allows. What was learned about the backend --
+        // possibly through another frontend with more approval -- is used only if it is among them.
+        val allowed = if (backend.contains(":")) listOf(backend) else RellmServerClient.ports(backend, on.host, trust).map { "$backend:$it" }
+        // Learned per frontend as well as per backend, so what one frontend's approval taught never decides for another's.
+        val cacheKey = "${on.host}|$backend"
+        val known = generation?.let { g -> lock.withLock { if (current(g)) authorities[cacheKey] else null } }
+        return Route(known?.takeIf { it in allowed }?.let { listOf(it) } ?: allowed, cacheKey, generation)
+    }
+
+    private suspend fun remember(route: Route, authority: String) {
+        val generation = route.generation ?: return
+        lock.withLock { if (current(generation)) authorities[route.cacheKey] = authority }
+    }
+
     suspend fun <R> call(
-        method: String, request: MessageLite, on: ServerEndpoint, accessToken: String? = null, parse: (ByteArray) -> R,
+        method: String, request: MessageLite, on: ServerEndpoint, accessToken: String? = null, approving: Boolean = false, parse: (ByteArray) -> R,
     ): R {
         val body = GrpcWeb.requestBody(request.toByteArray())
-        val backend = backendFor(on)
-        val known = lock.withLock { authorities[backend] }
-        val candidates = known?.let { listOf(it) } ?: if (backend.contains(":")) listOf(backend) else GRPC_PORTS.map { "$backend:$it" }
+        val route = route(on, approving)
+        val candidates = route.candidates
         var last: Exception = ClientException("empty response")
         for ((index, authority) in candidates.withIndex()) {
             val isLast = index == candidates.lastIndex
             try {
                 val result = send(method, body, authority, accessToken, if (isLast) timeoutMs else minOf(timeoutMs, PROBE_TIMEOUT_MS), parse)
-                lock.withLock { authorities[backend] = authority }
+                remember(route, authority)
                 return result
             } catch (e: RpcException) {
                 // The server *is* a gRPC server and said no: another port won't change its answer.
-                lock.withLock { authorities[backend] = authority }
+                remember(route, authority)
                 throw e
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -104,9 +149,8 @@ class RellmRpc(val transport: HttpTransport = OkHttpTransport(), val timeoutMs: 
         method: String, request: MessageLite, on: ServerEndpoint, accessToken: String? = null, idleTimeoutMs: Long = STREAM_IDLE_MS,
     ): RpcStream {
         val body = GrpcWeb.requestBody(request.toByteArray())
-        val backend = backendFor(on)
-        val known = lock.withLock { authorities[backend] }
-        val candidates = known?.let { listOf(it) } ?: if (backend.contains(":")) listOf(backend) else GRPC_PORTS.map { "$backend:$it" }
+        val route = route(on, approving = false)
+        val candidates = route.candidates
         var last: Exception = ClientException("no connection")
         for ((index, authority) in candidates.withIndex()) {
             val isLast = index == candidates.lastIndex
@@ -119,11 +163,11 @@ class RellmRpc(val transport: HttpTransport = OkHttpTransport(), val timeoutMs: 
                 // A refusal can arrive "trailers-only": the status in the headers and no body at all.
                 val headerStatus = http.header("grpc-status")?.toIntOrNull()
                 if (headerStatus != null && headerStatus != 0) throw RpcException(headerStatus, http.header("grpc-message"))
-                lock.withLock { authorities[backend] = authority }
+                remember(route, authority)
                 return RpcStream(http, if (headerStatus == 0) 0 else null)
             } catch (e: RpcException) {
                 http?.close()
-                lock.withLock { authorities[backend] = authority }
+                remember(route, authority)
                 throw e
             } catch (e: kotlinx.coroutines.CancellationException) {
                 http?.close()
@@ -137,15 +181,8 @@ class RellmRpc(val transport: HttpTransport = OkHttpTransport(), val timeoutMs: 
     }
 
     /** A call with no answer worth reading (`Empty`). */
-    suspend fun callUnit(method: String, request: MessageLite, on: ServerEndpoint, accessToken: String? = null) {
-        call(method, request, on, accessToken) { }
-    }
-
-    private suspend fun backendFor(endpoint: ServerEndpoint): String {
-        lock.withLock { backends[endpoint.host] }?.let { return it }
-        val resolved = RellmServerClient(transport).backendHost(endpoint)
-        lock.withLock { backends[endpoint.host] = resolved }
-        return resolved
+    suspend fun callUnit(method: String, request: MessageLite, on: ServerEndpoint, accessToken: String? = null, approving: Boolean = false) {
+        call(method, request, on, accessToken, approving) { }
     }
 
     private suspend fun <R> send(
@@ -174,12 +211,15 @@ class RellmRpc(val transport: HttpTransport = OkHttpTransport(), val timeoutMs: 
 }
 
 /** Talks to a Rellm server the way every Rellm client does: ask the frontend host where the backend lives. */
-class RellmServerClient(private val transport: HttpTransport, private val timeoutMs: Long = 10_000) {
+class RellmServerClient(
+    private val transport: HttpTransport, private val timeoutMs: Long = 10_000, private val trust: DestinationTrust = DestinationTrust.shared,
+) {
     /**
      * The host gRPC should be sent to for [endpoint]. Any trouble resolving it -- a server too old to have the
      * endpoint, an empty or nonsensical answer -- means "the server itself", as for the web clients.
      */
     suspend fun backendHost(endpoint: ServerEndpoint): String {
+        if (!permits(endpoint.host, endpoint.host, trust)) return endpoint.host
         val response = try {
             transport.send(HttpRequest(endpoint.url("/backend_host"), "GET", mapOf("Accept" to "text/plain"), null, timeoutMs))
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -188,7 +228,25 @@ class RellmServerClient(private val transport: HttpTransport, private val timeou
             return endpoint.host
         }
         if (response.status != 200) return endpoint.host
-        return ServerEndpoint(response.text())?.host ?: endpoint.host
+        val resolved = ServerEndpoint(response.text())?.host ?: return endpoint.host
+        // The server names its own backend, but a public server can't point the app at a private address (a private one is the reader's own,
+        // configured server: it may name a sibling) -- and only if the answer came from the frontend itself, not a server it redirected to.
+        val answeredFrom = response.url?.toHttpUrlOrNull()?.let { DestinationPolicy.address(it) }
+        if (!DestinationPolicy.allowsBackend(endpoint.host, resolved, answeredFrom, trust.contains(endpoint.host))) return endpoint.host
+        return resolved
+    }
+
+    companion object {
+        /** The ports to try for [backend] (reached through [frontend]): both for a public server or an approved one; an unapproved private address is only asked at 443. */
+        fun ports(backend: String, frontend: String, trust: DestinationTrust): List<Int> =
+            if (DestinationPolicy.isPublic(backend) || trust.contains(frontend) || trust.contains(backend)) RellmRpc.GRPC_PORTS else listOf(443)
+
+        /**
+         * Whether the app may ask [backend] (reached through [frontend]) at all, by itself: a public name, an approved one, or a private address at
+         * HTTPS's own 443. An unapproved private address is never sent a request at some other explicit port (`192.168.1.5:8000`).
+         */
+        fun permits(backend: String, frontend: String, trust: DestinationTrust): Boolean =
+            DestinationPolicy.isPublic(backend) || trust.contains(frontend) || trust.contains(backend) || DestinationPolicy.port(backend) == 443
     }
 
     /** Raw bytes of an image (logo, tab icon); null on any failure -- images are never worth an error. */

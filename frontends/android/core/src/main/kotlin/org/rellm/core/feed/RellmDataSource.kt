@@ -54,7 +54,7 @@ class RellmDataSource(
         val account = activeAccount()
         if (account != null) {
             try {
-                return accounts.perform(account.id) { token -> rpc.call(method, request, endpoint, token, parse) }
+                return accounts.perform(account.id) { token -> rpc.call(method, request, endpoint, token, parse = parse) }
             } catch (e: AccountException) {
                 // The session is over (the Accounts panel will say so); the server's public content is still readable.
                 if (e.error != AccountError.SESSION_ENDED || accountId != null) throw e
@@ -63,7 +63,7 @@ class RellmDataSource(
             // Asked to act as one account that can't: never as another, and never anonymously.
             throw AccountException(AccountError.SESSION_ENDED)
         }
-        return rpc.call(method, request, endpoint, null, parse)
+        return rpc.call(method, request, endpoint, null, parse = parse)
     }
 
     private suspend fun callUnit(method: String, request: MessageLite) { call(method, request) { } }

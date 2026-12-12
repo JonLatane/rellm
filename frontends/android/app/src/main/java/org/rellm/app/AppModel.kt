@@ -20,6 +20,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import org.rellm.core.RellmRpc
 import org.rellm.core.RellmServerClient
+import org.rellm.core.DestinationPolicy
+import org.rellm.core.DestinationTrust
 import org.rellm.core.ServerBranding
 import org.rellm.core.ServerEndpoint
 import org.rellm.core.OkHttpTransport
@@ -126,6 +128,9 @@ class AppModel(context: Context) {
     }
 
     init {
+        // What the app may contact by itself at a private address (DestinationPolicy): its own server, and those the reader added or signed in to.
+        DestinationTrust.shared.set(listOf(endpoint.host))
+        accounts.onChange = { DestinationTrust.shared.set(it.approvedRellmServers(endpoint.host)) }
         accounts.load()
         refreshStarBadges()
         scope.launch {
@@ -192,7 +197,8 @@ class AppModel(context: Context) {
 
     /** Learns what another server looks like (its colors and name), once per host. */
     fun learn(host: String) {
-        if (host == endpoint.host) return
+        // A server that is only *named* (a profile's link) and isn't a public address or one the reader approved is never asked.
+        if (host == endpoint.host || !mayContact(host)) return
         scope.launch {
             askedLock.withLock { if (!asked.add(host)) return@launch }
             val on = ServerEndpoint(host) ?: return@launch
@@ -305,8 +311,19 @@ class AppModel(context: Context) {
     fun dataSource(host: String = endpoint.host, accountId: String? = null, anonymous: Boolean = false): RellmDataSource =
         RellmDataSource(ServerEndpoint(host) ?: endpoint, rpc, accounts, accountId, anonymous)
 
-    /** A data source for exactly this host, or null when it isn't a server address (never the app's own server in its place). */
-    fun strictDataSource(host: String): RellmDataSource? = ServerEndpoint(host)?.let { RellmDataSource(it, rpc, accounts, null, false) }
+    /**
+     * Whether the app may contact [host] on its own account (`DestinationPolicy`): a public name, or one of the servers the reader has approved --
+     * the app's own and those they added or signed in to that are on, at that port; a server only the recommendations added doesn't count.
+     */
+    fun mayContact(host: String): Boolean = DestinationPolicy.allows(host, accounts.book.approvedRellmServers(endpoint.host))
+
+    /**
+     * A data source for exactly this host, for a host that came from someone else's data: null when it isn't a server address (never the app's own
+     * server in its place), and null for a private or local address the reader hasn't configured themselves, so a profile can't make the app call a
+     * service on the reader's network.
+     */
+    fun strictDataSource(host: String): RellmDataSource? =
+        ServerEndpoint(host)?.takeIf { mayContact(it.host) }?.let { RellmDataSource(it, rpc, accounts, null, false) }
 
     val mainData: RellmDataSource get() = dataSource()
 

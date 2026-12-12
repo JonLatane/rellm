@@ -10,6 +10,13 @@ data class SourceFeed(
     val started: Boolean = false,
     val loading: Boolean = false,
     val failure: String? = null,
+    /**
+     * When one response merges several accounts that are paged separately (a profile and the profiles it links, all on one server), the ids of
+     * the accounts that still have pages to give; null for a source that is one stream. The source's frontier is then how far the
+     * *newest-reaching* of those has got, not its oldest post overall: a finished or far-back account's old post must not let another account's
+     * next page land above what is already shown.
+     */
+    val unfinishedAuthors: List<String>? = null,
 ) {
     val hasMore: Boolean get() = started && next != null && failure == null
 }
@@ -34,10 +41,12 @@ class FeedPager(sources: List<FeedSource>, var order: FeedOrder = FeedOrder.RECE
 
     fun begin(source: FeedSource) = update(source) { it.copy(loading = true, failure = null) }
 
-    fun land(source: FeedSource, posts: List<FeedPost>, next: String?, replacing: Boolean = false) = update(source) { feed ->
+    fun land(source: FeedSource, posts: List<FeedPost>, next: String?, replacing: Boolean = false, unfinishedAuthors: List<String>? = null) = update(source) { feed ->
         val base = if (replacing) emptyList() else feed.posts
         val known = base.mapTo(HashSet()) { it.id }
-        feed.copy(posts = base + posts.filter { known.add(it.id) }, next = next, started = true, loading = false, failure = null)
+        feed.copy(
+            posts = base + posts.filter { known.add(it.id) }, next = next, started = true, loading = false, failure = null, unfinishedAuthors = unfinishedAuthors,
+        )
     }
 
     fun fail(source: FeedSource, message: String) = update(source) { it.copy(loading = false, started = true, failure = message) }
@@ -47,7 +56,21 @@ class FeedPager(sources: List<FeedSource>, var order: FeedOrder = FeedOrder.RECE
         feeds = feeds.map { SourceFeed(it.source) }
     }
 
-    private fun frontierMillis(feed: SourceFeed): Long? = feed.posts.minOfOrNull { it.sortDate.toEpochMilli() }
+    private fun frontierMillis(feed: SourceFeed): Long? {
+        if (feed.posts.isEmpty()) return null
+        val authors = feed.unfinishedAuthors
+        if (!authors.isNullOrEmpty()) {
+            // Each unfinished account owes posts older than its own oldest, so the list is only safe down to the *newest* of those. One with
+            // nothing loaded (it failed, to be asked again) can't be placed, so it doesn't blank what the others have shown.
+            val oldest = HashMap<String, Long>()
+            for (post in feed.posts) {
+                val at = post.sortDate.toEpochMilli()
+                oldest[post.author.id] = minOf(oldest[post.author.id] ?: Long.MAX_VALUE, at)
+            }
+            authors.mapNotNull { oldest[it] }.maxOrNull()?.let { return it }
+        }
+        return feed.posts.minOf { it.sortDate.toEpochMilli() }
+    }
 
     private fun ranked(feed: SourceFeed) = feed.posts.mapIndexed { i, p -> p to i }
 
@@ -80,7 +103,8 @@ class FeedPager(sources: List<FeedSource>, var order: FeedOrder = FeedOrder.RECE
         return when (order) {
             FeedOrder.RECENCY -> {
                 val bound = open.mapNotNull(::frontierMillis).maxOrNull() ?: return all
-                all.filter { it.sortDate.toEpochMilli() >= bound }
+                // Strictly newer: a post *at* the bound can tie (same instant) with one still to come, and the id breaks the tie.
+                all.filter { it.sortDate.toEpochMilli() > bound }
             }
             FeedOrder.RANK -> {
                 val bound = open.filter { it.posts.isNotEmpty() }.minOfOrNull { it.posts.size - 1 } ?: return all

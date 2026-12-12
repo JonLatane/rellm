@@ -193,7 +193,7 @@ class PostsModel(
                 try {
                     val page = app.loader.page(next, mode, cursor, excluded, filter, search.takeIf { it.isNotBlank() }, before)
                     if (g != generation) return@launch
-                    pager.land(next, page.posts, page.next)
+                    pager.land(next, page.posts, page.next, unfinishedAuthors = page.unfinishedAuthors)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {

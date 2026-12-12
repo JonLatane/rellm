@@ -309,11 +309,10 @@ private fun AppTopBar(model: AppModel, branding: ServerBranding, tabs: List<AppT
     val scrolled = nav.scrolledPx > with(androidx.compose.ui.platform.LocalDensity.current) { 12.dp.toPx() }
     val barColor by androidx.compose.animation.animateColorAsState(if (scrolled) androidx.compose.ui.graphics.lerp(theme.primary, theme.background, 0.07f) else theme.primary, tween(200), label = "bar")
     val lift by androidx.compose.animation.core.animateDpAsState(if (scrolled) 4.dp else 0.dp, tween(200), label = "lift")
-    Surface(
-        color = Color.Transparent, shadowElevation = lift,
-        modifier = Modifier.onGloballyPositioned { nav.barBottomPx = it.boundsInWindow().bottom.toInt() },
-    ) { Column {
+    Surface(color = Color.Transparent, shadowElevation = lift) { Column {
     TopAppBar(
+        // Panels drop from just under the title row, over the pinned Countabilibar (as on iOS), so only the row is measured.
+        modifier = Modifier.onGloballyPositioned { nav.barBottomPx = it.boundsInWindow().bottom.toInt() },
         colors = TopAppBarDefaults.topAppBarColors(containerColor = barColor, titleContentColor = theme.onPrimary, actionIconContentColor = theme.onPrimary, navigationIconContentColor = theme.onPrimary),
         title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium) },
         navigationIcon = {

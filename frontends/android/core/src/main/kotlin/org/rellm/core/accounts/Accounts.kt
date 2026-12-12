@@ -82,7 +82,44 @@ data class AccountBook(
     val importedDefaults: List<String> = emptyList(),
     val serverOrder: List<String> = emptyList(),
     val accountOrder: List<String> = emptyList(),
+    /**
+     * Of [extraServers], the ones the server's recommendations added ([applying]) rather than the reader: they are no approval to contact a
+     * private address ([approvedRellmServers]) until the reader signs in to them. Null in a book saved before this was recorded: see [autoAdded].
+     */
+    val autoAddedServers: List<String>? = null,
 ) {
+    /**
+     * [autoAddedServers], or for a book saved before they were recorded (which can't tell the servers the reader added from those the
+     * recommendations did) the ones that were ever recommended: kept, but no approval to contact a private address until the reader signs in.
+     */
+    val autoAdded: List<String> get() = autoAddedServers ?: extraServers.filter { "server:$it" in importedDefaults }
+
+    /**
+     * The Rellm servers the reader has approved contacting even at a private address (`DestinationPolicy`): the app's own, and those they added or
+     * signed in to that are switched on -- not one the server's recommendations added, however it is pinned.
+     */
+    fun approvedRellmServers(main: String): List<String> {
+        val auto = autoAdded
+        return rellmServers(main).filter { host ->
+            when {
+                host == main -> true
+                isPaused(FeedSource(SourceKind.RELLM, host)) -> false
+                else -> host !in auto || rellm.any { it.host == host && !it.needsPassword }
+            }
+        }
+    }
+
+    /** The reader adding [host] themself: that is approval, even for one a recommendation had added before. */
+    fun withServerAdded(host: String): AccountBook =
+        copy(extraServers = if (host in extraServers) extraServers else extraServers + host, autoAddedServers = autoAdded - host)
+
+    /** Lists a server a login or sign-up just reached, without approving it: a recommended one keeps its mark (approved only while signed in there). */
+    fun withServerRemembered(host: String): AccountBook = if (host in extraServers) this else copy(extraServers = extraServers + host)
+
+    /** Forgets an added server (and that it was recommended); it shows again if it is ever re-added. */
+    fun withServerRemoved(host: String): AccountBook =
+        copy(extraServers = extraServers - host, autoAddedServers = autoAdded - host).withPaused(false, FeedSource(SourceKind.RELLM, host))
+
     /** Changes whenever what the feeds read changes (a switch, an account, a server). */
     val feedContext: List<String>
         get() = buildList {
@@ -171,7 +208,7 @@ data class AccountBook(
             if (!entry.added || entry.host == main || !take("server:${entry.host}")) continue
             // A server the reader already added keeps whatever state they gave it: only a new one starts switched off.
             if (entry.host !in book.extraServers) {
-                book = book.copy(extraServers = book.extraServers + entry.host)
+                book = book.copy(extraServers = book.extraServers + entry.host, autoAddedServers = book.autoAdded + entry.host)
                 if (!entry.pinned) book = book.withPaused(true, FeedSource(SourceKind.RELLM, entry.host))
             }
         }

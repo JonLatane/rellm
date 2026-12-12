@@ -29,7 +29,8 @@ class HttpRequest(
     val timeoutMs: Long = 20_000,
 )
 
-class HttpResponse(val status: Int, headers: Map<String, String>, val body: ByteArray) {
+/** [url] is where the answer actually came from (after any redirects), when the transport knows it. */
+class HttpResponse(val status: Int, headers: Map<String, String>, val body: ByteArray, val url: String? = null) {
     private val lower = headers.mapKeys { it.key.lowercase() }
     fun header(name: String): String? = lower[name.lowercase()]
     fun text(): String = body.toString(Charsets.UTF_8)
@@ -78,7 +79,7 @@ class OkHttpTransport(private val client: OkHttpClient = defaultClient) : HttpTr
                     try {
                         val bytes = it.body?.bytes() ?: ByteArray(0)
                         val headers = buildMap { it.headers.forEach { (k, v) -> put(k, v) } }
-                        if (cont.isActive) cont.resume(HttpResponse(it.code, headers, bytes))
+                        if (cont.isActive) cont.resume(HttpResponse(it.code, headers, bytes, it.request.url.toString()))
                     } catch (e: IOException) {
                         if (cont.isActive) cont.resumeWithException(e)
                     }
@@ -152,6 +153,8 @@ class OkHttpTransport(private val client: OkHttpClient = defaultClient) : HttpTr
                 .connectTimeout(10, TimeUnit.SECONDS)
                 .readTimeout(30, TimeUnit.SECONDS)
                 .followRedirects(true)
+                // A public server can't redirect the app to an address on the reader's own network (DestinationPolicy).
+                .addNetworkInterceptor(PublicRedirectsInterceptor())
                 .build()
         }
     }

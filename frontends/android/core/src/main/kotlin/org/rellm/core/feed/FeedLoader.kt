@@ -17,6 +17,7 @@ import org.rellm.core.federation.MastodonAdapter
 import org.rellm.core.federation.MastodonApi
 import org.rellm.core.federation.MastodonException
 import rellm.Posts
+import org.rellm.core.DestinationPolicy
 import java.io.IOException
 import java.time.Instant
 
@@ -51,6 +52,9 @@ data class FeedAuthorFilter(
             return hosts
         }
 
+    /** Whether [host] is the server the person's own profile is on (not one only a linked profile named). */
+    fun isOwnHost(host: String): Boolean = rellmUserId != null && rellmHost != null && FederatedProfiles.sameHost(rellmHost, host)
+
     /** Whether something by `userId` on `host` comes from a linked profile that doesn't link back (never the person's own). */
     fun isUnverified(host: String, userId: String): Boolean =
         federated.any { !it.verified && it.userId == userId && FederatedProfiles.sameHost(it.host, host) } &&
@@ -62,7 +66,11 @@ data class FeedAuthorFilter(
 
 /** Reads one page of posts from one source, for the sources the account book says are on. */
 class FeedLoader(val accounts: AccountService, val rpc: RellmRpc, val mainHost: String) {
-    data class Page(val posts: List<FeedPost>, val next: String?)
+    /**
+     * [unfinishedAuthors]: for a page that merges several accounts on one server (each paged on its own), the ids of those with more to give
+     * ([SourceFeed.unfinishedAuthors]); null for a single stream.
+     */
+    data class Page(val posts: List<FeedPost>, val next: String?, val unfinishedAuthors: List<String>? = null)
 
     suspend fun page(
         source: FeedSource, mode: FeedMode, cursor: String?, excludedAuthorIds: List<String> = emptyList(),
@@ -130,7 +138,8 @@ class FeedLoader(val accounts: AccountService, val rpc: RellmRpc, val mainHost: 
         if (!answered && failure != null) throw failure
         posts.sortByDescending { it.sortDate }
         if (pages.all { it == null }) return Page(posts, null)
-        return Page(posts, "m:" + pages.joinToString(",") { it?.toString() ?: "-" } + suffix)
+        val unfinished = ids.indices.filter { pages[it] != null }.map { ids[it] }
+        return Page(posts, "m:" + pages.joinToString(",") { it?.toString() ?: "-" } + suffix, unfinished)
     }
 
     private suspend fun mastodonPage(source: FeedSource, mode: FeedMode, cursor: String?, filter: FeedAuthorFilter?, before: Instant?): Page {
@@ -232,7 +241,12 @@ class FeedLoader(val accounts: AccountService, val rpc: RellmRpc, val mainHost: 
             val result = mutableListOf<FeedSource>()
             if (filter != null) {
                 // A profile reads only the networks the person is on.
-                for (host in filter.rellmHosts) result += FeedSource(SourceKind.RELLM, host)
+                // A linked profile's server is somewhere the profile *named*: it is read only if it is a public address or a server the reader has
+                // approved (DestinationPolicy) -- the person's own server is where the reader opened them.
+                val trusted = book.approvedRellmServers(mainHost)
+                for (host in filter.rellmHosts) {
+                    if (filter.isOwnHost(host) || DestinationPolicy.allows(host, trusted)) result += FeedSource(SourceKind.RELLM, host)
+                }
                 if (filter.mastodonInstance != null && filter.mastodonAccountId != null) result += FeedSource(SourceKind.MASTODON, filter.mastodonInstance)
                 if (filter.blueskyActor != null) result += FeedSource.BLUESKY
                 return result

@@ -68,15 +68,20 @@ class AccountService(
     @Volatile var storageProblem = false
         private set
     private var writesBlocked = false
-    private val refreshes = HashMap<String, CompletableDeferred<String>>()
+    /** One refresh at a time per account (and whether it runs with a sign-out's one-call approval): concurrent callers share it. */
+    private val refreshes = HashMap<String, Pair<Boolean, CompletableDeferred<String>>>()
     private val lock = Mutex()
 
     // Persistence
+
+    /** Told of every new book, synchronously, as it is set (the app keeps `DestinationTrust` in step with it, before any call can need it). */
+    var onChange: ((AccountBook) -> Unit)? = null
 
     fun load() {
         try {
             val text = store.read() ?: return
             _book.value = json.decodeFromString(AccountBook.serializer(), text)
+            onChange?.invoke(_book.value)
         } catch (e: Exception) {
             // Secure storage is unavailable, or the saved book is damaged. Keep going with an empty book, but never write over what
             // is stored (it may be readable again later), and let the app say sign-ins won't last.
@@ -99,6 +104,7 @@ class AccountService(
     fun update(change: (AccountBook) -> AccountBook) {
         synchronized(this) {
             _book.value = change(_book.value)
+            onChange?.invoke(_book.value)
             save()
         }
     }
@@ -109,14 +115,14 @@ class AccountService(
         val credentials = Authentication.UsernamePasswordLoginRequest.newBuilder().setUsername(username).setPassword(password)
         deviceName?.let { credentials.deviceName = it }
         val request = Authentication.LoginRequest.newBuilder().setUsernamePassword(credentials).build()
-        val response = rpc.call("Login", request, endpoint(host)) { Authentication.RefreshTokenResponse.parseFrom(it) }
+        val response = rpc.call("Login", request, endpoint(host), approving = true) { Authentication.RefreshTokenResponse.parseFrom(it) }
         return adopt(response, host)
     }
 
     suspend fun createAccount(host: String, username: String, password: String): RellmAccount {
         val request = Authentication.CreateAccountRequest.newBuilder().setUsername(username).setPassword(password)
         deviceName?.let { request.deviceName = it }
-        val response = rpc.call("CreateAccount", request.build(), endpoint(host)) { Authentication.RefreshTokenResponse.parseFrom(it) }
+        val response = rpc.call("CreateAccount", request.build(), endpoint(host), approving = true) { Authentication.RefreshTokenResponse.parseFrom(it) }
         return adopt(response, host)
     }
 
@@ -144,41 +150,59 @@ class AccountService(
     }
 
     /** A valid access token for the account: the stored one while it has a minute left, else a fresh one. */
-    suspend fun accessToken(accountId: String): String {
+    /** [approving]: the reader's own sign-out, which may reach the account's server whatever its approval (`DestinationPolicy`), for this call only. */
+    suspend fun accessToken(accountId: String, approving: Boolean = false): String {
         val account = book.rellm.firstOrNull { it.id == accountId } ?: throw AccountException(AccountError.UNKNOWN_ACCOUNT)
         if (account.needsPassword) throw AccountException(AccountError.SESSION_ENDED)
         val token = account.accessToken
         val expiry = account.accessTokenExpiresAt
         if (token != null && expiry != null && expiry - now() > REFRESH_MARGIN_MS) return token
-        return refresh(accountId)
+        return refresh(accountId, approving)
     }
 
-    private suspend fun refresh(accountId: String): String {
+    private suspend fun refresh(accountId: String, approving: Boolean = false): String {
         val running: CompletableDeferred<String>
+        val runningApproves: Boolean
         val mine: Boolean
         lock.withLock {
             val existing = refreshes[accountId]
-            if (existing != null) { running = existing; mine = false } else { running = CompletableDeferred(); refreshes[accountId] = running; mine = true }
+            if (existing != null) {
+                runningApproves = existing.first; running = existing.second; mine = false
+            } else {
+                runningApproves = approving; running = CompletableDeferred(); refreshes[accountId] = approving to running; mine = true
+            }
         }
-        if (!mine) return running.await()
+        if (!mine) {
+            // A request that needs approval (a sign-out) joins an ordinary one, but if that one fails -- it may only have lacked the permission -- it
+            // asks again itself, once the first has been cleared (a replacement somebody else already installed is joined by the retry).
+            if (!approving || runningApproves) return running.await()
+            try {
+                return running.await()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lock.withLock { if (refreshes[accountId]?.second === running) refreshes.remove(accountId) }
+                return refresh(accountId, approving = true)
+            }
+        }
         try {
             val account = book.rellm.firstOrNull { it.id == accountId } ?: throw AccountException(AccountError.UNKNOWN_ACCOUNT)
-            val token = refreshNow(account)
+            val token = refreshNow(account, approving)
             running.complete(token)
             return token
         } catch (e: Throwable) {
             running.completeExceptionally(e)
             throw e
         } finally {
-            lock.withLock { refreshes.remove(accountId) }
+            lock.withLock { if (refreshes[accountId]?.second === running) refreshes.remove(accountId) }
         }
     }
 
-    private suspend fun refreshNow(account: RellmAccount): String {
+    private suspend fun refreshNow(account: RellmAccount, approving: Boolean): String {
         val request = Authentication.AccessTokenRequest.newBuilder().setRefreshToken(account.refreshToken)
         deviceName?.let { request.deviceName = it }
         try {
-            val response = rpc.call("AccessToken", request.build(), endpoint(account.host)) { Authentication.AccessTokenResponse.parseFrom(it) }
+            val response = rpc.call("AccessToken", request.build(), endpoint(account.host), approving = approving) { Authentication.AccessTokenResponse.parseFrom(it) }
             update { book ->
                 book.copy(
                     rellm = book.rellm.map {
@@ -212,10 +236,24 @@ class AccountService(
 
     suspend fun signOut(accountId: String) {
         val account = book.rellm.firstOrNull { it.id == accountId } ?: return
+        // The reader's own deliberate sign-out reaches the account's server whatever its approval (a paused private one too), for this call only:
+        // the session must end there, not just here. The ordinary route is tried first; only an attempt that never reached the server -- not one the
+        // server answered -- is repeated with the one-call approval.
         if (!account.needsPassword) {
-            runCatching {
-                val token = accessToken(accountId)
-                rpc.callUnit("DeleteRefreshToken", Authentication.DeleteRefreshTokenRequest.getDefaultInstance(), endpoint(account.host), token)
+            for (approving in listOf(false, true)) {
+                try {
+                    val token = accessToken(accountId, approving)
+                    rpc.callUnit("DeleteRefreshToken", Authentication.DeleteRefreshTokenRequest.getDefaultInstance(), endpoint(account.host), token, approving)
+                    break
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: RpcException) {
+                    break // the server answered: asking again won't change it
+                } catch (e: AccountException) {
+                    break
+                } catch (e: Exception) {
+                    continue
+                }
             }
         }
         update { it.copy(rellm = it.rellm.filter { a -> a.id != accountId }) }
@@ -235,9 +273,16 @@ class AccountService(
 
     fun remove(accountId: String) = update { it.copy(mastodon = it.mastodon.filter { a -> a.id != accountId }, bluesky = it.bluesky.filter { a -> a.id != accountId }) }
 
+    /** The reader adding a server themself: that is approval (`DestinationPolicy`), even for one a recommendation had added before. */
     fun addServer(host: String) {
         val endpoint = ServerEndpoint(host) ?: return
-        update { if (endpoint.host in it.extraServers) it else it.copy(extraServers = it.extraServers + endpoint.host) }
+        update { it.withServerAdded(endpoint.host) }
+    }
+
+    /** Lists a server a login or sign-up just reached, without approving it: a recommended one counts as approved only while signed in there. */
+    fun rememberServer(host: String) {
+        val endpoint = ServerEndpoint(host) ?: return
+        update { it.withServerRemembered(endpoint.host) }
     }
 
     private fun endpoint(host: String) = ServerEndpoint(host) ?: throw AccountException(AccountError.UNKNOWN_ACCOUNT)

@@ -36,8 +36,9 @@ class FeedPagerTests {
         val pager = FeedPager(listOf(rellmA, rellmB))
         pager.land(rellmA, listOf(post(rellmA, "a1", 100), post(rellmA, "a2", 50)), next = "1")
         pager.land(rellmB, listOf(post(rellmB, "b1", 80), post(rellmB, "b2", 70)), next = null)
-        // A may still hold something between 50 and 100's older posts: only what is at least as new as A's oldest (50) is safe.
-        assertEquals(listOf("a1", "b1", "b2", "a2"), pager.safe().map { it.sourceId })
+        // A may still hold something older than its oldest (50): only what is newer than that is safe -- a post *at* the bound could tie with
+        // one still to come.
+        assertEquals(listOf("a1", "b1", "b2"), pager.safe().map { it.sourceId })
         pager.land(rellmA, emptyList(), next = "2")
         assertEquals(rellmA, pager.sourceToLoadNext())
     }
@@ -50,7 +51,7 @@ class FeedPagerTests {
 
     @Test fun failureEndsTheSourceButNotTheFeed() {
         val pager = FeedPager(listOf(rellmA, rellmB))
-        pager.land(rellmA, listOf(post(rellmA, "1", 10)), next = "1")
+        pager.land(rellmA, listOf(post(rellmA, "1", 10)), next = null)
         pager.fail(rellmB, "Offline")
         assertEquals(listOf("1"), pager.safe().map { it.sourceId })
         assertEquals("Offline", pager.failures.single().second)
@@ -526,5 +527,32 @@ class PreviewWindowTests {
         assertEquals((5..15).map { "e$it" }, EventCalendar().previewWindow(events.reversed(), "e10", 5).map { it.id })
         assertEquals((0..6).map { "e$it" }, EventCalendar().previewWindow(events, "e1", 5).map { it.id })
         assertEquals(emptyList<String>(), EventCalendar().previewWindow(events, "nope").map { it.id })
+    }
+}
+
+class PerAccountFrontierTests {
+    private val src = FeedSource(SourceKind.RELLM, "a.example")
+
+    @Test fun aMergedSourceIsSafeOnlyDownToItsNewestReachingUnfinishedAccount() {
+        val pager = FeedPager(listOf(src))
+        // "me" is read to t=50 and has more; "linked" finished long ago with an old post at t=10
+        pager.land(src, listOf(post(src, "m1", 100, "me"), post(src, "m2", 50, "me"), post(src, "l1", 10, "linked")), "m:1,-", unfinishedAuthors = listOf("me"))
+        assertEquals(listOf("m1"), pager.safe().map { it.sourceId }, "linked's old post must not let me's next page land above it; m2 ties the bound")
+        pager.land(src, listOf(post(src, "m3", 5, "me")), null, unfinishedAuthors = null)
+        assertEquals(listOf("m1", "m2", "l1", "m3"), pager.safe().map { it.sourceId })
+    }
+
+    @Test fun aPostAtTheFrontierWaitsSoATieOnTheNextPageCannotLandAboveIt() {
+        val pager = FeedPager(listOf(src))
+        pager.land(src, listOf(post(src, "b", 300), post(src, "a2", 200)), "1")
+        assertEquals(listOf("b"), pager.safe().map { it.sourceId })
+        pager.land(src, listOf(post(src, "a2", 200), post(src, "a1", 200), post(src, "c", 100)), null)
+        assertEquals(listOf("b", "a1", "a2", "c"), pager.safe().map { it.sourceId })
+    }
+
+    @Test fun anUnfinishedAccountWithNothingLoadedDoesNotBlankTheOthers() {
+        val pager = FeedPager(listOf(src))
+        pager.land(src, listOf(post(src, "m1", 100, "me"), post(src, "m2", 50, "me")), "m:1,0", unfinishedAuthors = listOf("me", "failed"))
+        assertEquals(listOf("m1"), pager.safe().map { it.sourceId })
     }
 }

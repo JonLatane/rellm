@@ -22,6 +22,8 @@ import org.rellm.core.feed.FederatedRellmAuthor
 import org.rellm.core.feed.FeedAuthorFilter
 import org.rellm.core.feed.FeedEvent
 import org.rellm.core.feed.FeedSource
+import org.rellm.core.feed.FeedLoader
+import org.rellm.core.FeedMode
 import org.rellm.core.feed.RellmDataSource
 import org.rellm.core.feed.SourceKind
 import org.rellm.core.feed.countable
@@ -77,8 +79,9 @@ class EventsModel(
 
     val sources: List<FeedSource>
         get() {
-            filter?.let { f -> return f.rellmHosts.map { FeedSource(SourceKind.RELLM, it) } }
             val book = app.accounts.book
+            // A linked profile's server is read only if it is public or approved (DestinationPolicy), as for posts (FeedLoader.sources).
+            filter?.let { f -> return FeedLoader.sources(book, app.endpoint.host, FeedMode.RECENT, f).filter { it.kind == SourceKind.RELLM } }
             return book.rellmServers(app.endpoint.host).map { FeedSource(SourceKind.RELLM, it) }.filter { it.host == app.endpoint.host || !book.isPaused(it) }
         }
 

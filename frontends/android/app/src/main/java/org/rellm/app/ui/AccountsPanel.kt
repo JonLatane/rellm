@@ -240,8 +240,9 @@ class AccountsController(private val app: AppModel) {
     suspend fun signIn(host: String, user: String, password: String, create: Boolean) = run {
         val endpoint = org.rellm.core.ServerEndpoint(host) ?: throw FormError()
         if (create) app.accounts.createAccount(endpoint.host, user.trim(), password) else app.accounts.signIn(endpoint.host, user.trim(), password)
-        // Only a server that took the login is worth remembering.
-        app.accounts.addServer(endpoint.host)
+        // Only a server that took the login is worth remembering -- listed, not approved: a recommended one counts as approved (DestinationPolicy)
+        // only while an account is signed in there.
+        app.accounts.rememberServer(endpoint.host)
     }
 
     suspend fun addServer(host: String) = run {
@@ -250,7 +251,7 @@ class AccountsController(private val app: AppModel) {
         app.accounts.update { it.withPaused(false, FeedSource(SourceKind.RELLM, endpoint.host)) }
     }
 
-    fun removeServer(host: String) = app.accounts.update { it.copy(extraServers = it.extraServers - host).withPaused(false, FeedSource(SourceKind.RELLM, host)) }
+    fun removeServer(host: String) = app.accounts.update { it.withServerRemoved(host) }
 
     fun setPaused(paused: Boolean, source: FeedSource) =
         app.accounts.update { if (source.kind == SourceKind.BLUESKY) it.withBlueskyAppView(!paused) else it.withServerShown(!paused, source) }
