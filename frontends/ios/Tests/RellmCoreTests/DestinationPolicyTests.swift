@@ -331,14 +331,31 @@ final class DestinationPolicyTests: XCTestCase {
         XCTAssertTrue(after.rellm.isEmpty)
     }
 
-    func testSigningOutWhileAnOrdinaryRefreshFailsStillFinishes() async {
-        // an ordinary refresh is in flight (held up, then it fails) when the reader signs out: the sign-out joins it, finds it
-        // failed, redoes it with approval and goes on to forget the account
+    func testSigningOutWhileAnOrdinaryRefreshFailsStillRevokesTheSession() async throws {
+        // An ordinary refresh is in flight (held up, then both of its attempts fail) when the reader signs out. Whether the
+        // sign-out joined it or came after it, the session must be revoked: the approving refresh succeeds (the 3rd
+        // `AccessToken` request) and `DeleteRefreshToken` is sent once.
         let gate = DispatchSemaphore(value: 0)
-        let first = LockedFlag()
+        let accessRequests = Counter()
+        var token = Rellm_AccessTokenResponse()
+        token.accessToken.token = "new"
+        let tokenBytes: [UInt8] = try token.serializedBytes()
+        func frame(_ message: [UInt8]) -> Data {
+            let trailers = Array("grpc-status: 0\r\n".utf8)
+            let length = message.count
+            let head: [UInt8] = [0, UInt8((length >> 24) & 255), UInt8((length >> 16) & 255), UInt8((length >> 8) & 255), UInt8(length & 255)]
+            return Data(head + message + [0x80, 0, 0, 0, UInt8(trailers.count)] + trailers)
+        }
+        let accessOK = frame(tokenBytes)
+        let emptyOK = frame([])
         let transport = FakeTransport { request in
-            if request.url?.path.hasSuffix("AccessToken") == true, first.takeFirst() { _ = gate.wait(timeout: .now() + 1) }
-            throw URLError(.cannotConnectToHost)
+            if request.url?.path.hasSuffix("AccessToken") == true {
+                let n = accessRequests.next()
+                if n == 1 { _ = gate.wait(timeout: .now() + 2) }
+                if n <= 2 { throw URLError(.cannotConnectToHost) }
+                return (accessOK, 200, [:])
+            }
+            return (emptyOK, 200, [:])
         }
         let service = AccountService(store: InMemorySecretStore(), rpc: RellmRPC(transport: transport, trust: DestinationTrust()))
         var account = RellmAccount(host: "public.example", userId: "u", username: "me", refreshToken: "r")
@@ -350,19 +367,24 @@ final class DestinationPolicyTests: XCTestCase {
         await service.update { $0 = seeded }
         let accountId = account.id
         let refreshing = Task { try? await service.accessToken(for: accountId) }
-        try? await Task.sleep(nanoseconds: 150_000_000)
+        // the refresh is under way once its first request has arrived
+        for _ in 0..<200 where accessRequests.value == 0 { try? await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(accessRequests.value, 1)
         let signingOut = Task { await service.signOut(accountId: accountId) }
-        try? await Task.sleep(nanoseconds: 150_000_000)
+        try? await Task.sleep(nanoseconds: 100_000_000)
         gate.signal()
         _ = await refreshing.value
         await signingOut.value
         let after = await service.book
         XCTAssertTrue(after.rellm.isEmpty, "the sign-out finished and forgot the account")
+        XCTAssertEqual(transport.requests.filter { $0.url?.path.hasSuffix("DeleteRefreshToken") == true }.count, 1, "the session was revoked on the server")
+        XCTAssertEqual(accessRequests.value, 3, "the ordinary refresh's two attempts failed, then one approving refresh succeeded")
     }
 
-    private final class LockedFlag: @unchecked Sendable {
+    private final class Counter: @unchecked Sendable {
         private let lock = NSLock()
-        private var taken = false
-        func takeFirst() -> Bool { lock.withLock { defer { taken = true }; return !taken } }
+        private var count = 0
+        func next() -> Int { lock.withLock { count += 1; return count } }
+        var value: Int { lock.withLock { count } }
     }
 }
