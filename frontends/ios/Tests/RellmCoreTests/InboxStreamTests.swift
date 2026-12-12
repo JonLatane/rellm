@@ -219,10 +219,10 @@ final class InboxStreamTests: XCTestCase {
         XCTAssertEqual(request.resumeFrom.date, resumeFrom)
     }
 
-    func testAConsumerThatCannotKeepUpEndsTheStreamInsteadOfQueueingWithoutLimit() async throws {
-        // Far more frames than the backlog, applied slowly: the stream is ended (to reconnect from the last cursor), the frames
-        // that were taken are the first ones in order, and none is skipped over silently.
-        let count = 5000
+    func testASlowConsumerGetsEveryFrameInOrderWithNothingQueuedAhead() async throws {
+        // Far more frames than any queue could hold, applied slowly: the stream is pull-based, so none is lost, none is skipped
+        // and the connection is read no faster than the consumer takes frames.
+        let count = 600
         let frames: [Rellm_InboxFrame] = (0..<count).map { index in
             var frame = Rellm_InboxFrame()
             frame.cursor = Google_Protobuf_Timestamp(date: Date(timeIntervalSince1970: 1000 + Double(index)))
@@ -235,14 +235,48 @@ final class InboxStreamTests: XCTestCase {
         let received = Frames()
         let end = await connection.run(resumeFrom: nil) { frame in
             received.add(frame)
-            try? await Task.sleep(for: .milliseconds(1))
+            if received.all.count % 100 == 0 { try? await Task.sleep(for: .milliseconds(1)) }
         }
-        XCTAssertEqual(end.error as? RellmClientError, .streamBacklog)
-        XCTAssertTrue(end.delivered)
-        XCTAssertEqual(InboxStreamPolicy.next(after: end, failures: 0), .reconnect)
-        let taken = received.all
-        XCTAssertLessThan(taken.count, count)
-        XCTAssertEqual(taken, Array(frames.prefix(taken.count)))
+        XCTAssertNil(end.error)
+        XCTAssertEqual(received.all, frames)
+    }
+
+    func testFramesAreReadFromTheConnectionOnlyWhenAskedFor() async throws {
+        // The chunker pulls bytes only as far as the frame being asked for (a read-ahead is what would pile up in memory).
+        final class Counter: @unchecked Sendable { var pulled = 0 }
+        let counter = Counter()
+        let body = Self.frame([1, 2, 3]) + Self.frame([4, 5]) + Self.frame([6])
+        let source = AsyncThrowingStream<UInt8, Error> { continuation in
+            for byte in body { continuation.yield(byte) }
+            continuation.finish()
+        }
+        let counted = source.map { (byte: UInt8) -> UInt8 in counter.pulled += 1; return byte }
+        let chunks = GrpcWeb.FrameChunks(counted)
+        let first = try await chunks.next()
+        XCTAssertEqual(first, Self.frame([1, 2, 3]))
+        XCTAssertEqual(counter.pulled, 8)
+        let second = try await chunks.next()
+        XCTAssertEqual(second, Self.frame([4, 5]))
+        XCTAssertEqual(counter.pulled, 15)
+        _ = try await chunks.next()
+        let end = try await chunks.next()
+        XCTAssertNil(end)
+    }
+
+    func testAFrameLongerThanTheLimitIsRefusedBeforeItsBytesAreCollected() async throws {
+        let tooLong = UInt32(GrpcWeb.FrameReader.maxFrame + 1)
+        let header: [UInt8] = [0, UInt8(tooLong >> 24 & 0xFF), UInt8(tooLong >> 16 & 0xFF), UInt8(tooLong >> 8 & 0xFF), UInt8(tooLong & 0xFF)]
+        let source = AsyncThrowingStream<UInt8, Error> { continuation in
+            for byte in header { continuation.yield(byte) }
+            continuation.finish()
+        }
+        let chunks = GrpcWeb.FrameChunks(source)
+        do {
+            _ = try await chunks.next()
+            XCTFail("expected the oversized frame to be refused")
+        } catch {
+            XCTAssertEqual(error as? WireError, .truncated)
+        }
     }
 
     func testAnOlderServerIsUnsupported() async throws {

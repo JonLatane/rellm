@@ -44,46 +44,10 @@ struct URLSessionTransport: HTTPTransport {
                 bytes.task.cancel()
                 throw RellmClientError.notHTTP
             }
-            let stream = AsyncThrowingStream<[UInt8], Error>(bufferingPolicy: .bufferingOldest(RellmRPC.streamBacklog)) { continuation in
-                let reader = Task {
-                    var pending: [UInt8] = []
-                    var needed = 5
-                    do {
-                        for try await byte in bytes {
-                            pending.append(byte)
-                            guard pending.count == needed else { continue }
-                            if needed == 5 {
-                                let length = (Int(pending[1]) << 24) | (Int(pending[2]) << 16) | (Int(pending[3]) << 8) | Int(pending[4])
-                                // (A longer frame is refused before its bytes are collected.)
-                                guard length <= GrpcWeb.FrameReader.maxFrame else {
-                                    continuation.finish(throwing: GrpcWeb.WireError.truncated)
-                                    return
-                                }
-                                needed = 5 + length
-                                if length > 0 { continue }
-                            }
-                            // A consumer that can't keep up ends the stream instead of the frames piling up.
-                            if case .dropped = continuation.yield(pending) {
-                                continuation.finish(throwing: RellmClientError.streamBacklog)
-                                return
-                            }
-                            pending = []
-                            needed = 5
-                        }
-                        if !pending.isEmpty, case .dropped = continuation.yield(pending) {
-                            continuation.finish(throwing: RellmClientError.streamBacklog)
-                            return
-                        }
-                        continuation.finish()
-                    } catch {
-                        continuation.finish(throwing: error)
-                    }
-                }
-                continuation.onTermination = { _ in
-                    reader.cancel()
-                    bytes.task.cancel()
-                }
-            }
+            // Pull-based: a frame is read from the connection only when the consumer asks for one.
+            let task = bytes.task
+            let chunks = GrpcWeb.FrameChunks(bytes) { task.cancel() }
+            let stream = AsyncThrowingStream<[UInt8], Error>(unfolding: { try await chunks.next() })
             return (http, stream)
         }
     #endif
@@ -94,10 +58,6 @@ enum RellmClientError: Error, Equatable {
     case httpStatus(Int)
     case grpcStatus(Int)
     case emptyResponse
-    /// A stream's consumer fell further behind than the backlog it may hold (`RellmRPC.streamBacklog`): the stream ends, so the
-    /// caller reconnects from the last thing it applied rather than the app queueing a flood without limit (nothing is dropped
-    /// silently).
-    case streamBacklog
 }
 
 /// Talks to a Rellm server the way every Rellm client does: ask the frontend host where the backend lives

@@ -147,42 +147,47 @@ final class RellmRPC: Sendable {
         throw lastError
     }
 
-    /// How many pieces a stream may hold that its consumer hasn't taken yet, at each of its two hand-offs (raw frames, decoded
-    /// messages). A server sending faster than the app can apply gets the stream ended, not an ever-growing queue.
-    static let streamBacklog = 256
-
-    /// The decoded messages of a streamed body, ending with its trailers' status (an error unless it is 0).
+    /// The decoded messages of a streamed body, ending with its trailers' status (an error unless it is 0). Pull-based end to end
+    /// (`AsyncThrowingStream(unfolding:)` over the transport's own pull-based chunks): a message is read and decoded only when
+    /// the consumer asks for it, so a slow consumer never lets frames pile up in memory -- the rest waits in the connection.
     private static func messages<Response: SwiftProtobuf.Message>(
         of chunks: AsyncThrowingStream<[UInt8], Error>, as _: Response.Type
     ) -> AsyncThrowingStream<Response, Error> {
-        AsyncThrowingStream(bufferingPolicy: .bufferingOldest(streamBacklog)) { continuation in
-            let task = Task {
-                var reader = GrpcWeb.FrameReader()
-                do {
-                    for try await chunk in chunks {
-                        for frame in try reader.feed(chunk) {
-                            switch frame {
-                            case .message(let bytes):
-                                // A consumer that can't keep up ends the stream (the caller reconnects from where it got to).
-                                if case .dropped = continuation.yield(try Response(serializedBytes: bytes)) {
-                                    throw RellmClientError.streamBacklog
-                                }
-                            case .trailers(let trailers):
-                                if let status = trailers["grpc-status"].flatMap({ Int($0) }), status != 0 {
-                                    throw RPCError(code: status, message: trailers["grpc-message"])
-                                }
-                                continuation.finish()
-                                return
-                            }
+        let decoder = MessageDecoder(chunks)
+        return AsyncThrowingStream(unfolding: { try await decoder.next() as Response? })
+    }
+
+    /// One body's frames, decoded as they are asked for (calls are sequential: one consumer pulls).
+    private final class MessageDecoder: @unchecked Sendable {
+        private var iterator: AsyncThrowingStream<[UInt8], Error>.AsyncIterator
+        private var reader = GrpcWeb.FrameReader()
+        private var ready: [GrpcWeb.Frame] = []
+        private var finished = false
+
+        init(_ chunks: AsyncThrowingStream<[UInt8], Error>) { iterator = chunks.makeAsyncIterator() }
+
+        func next<Response: SwiftProtobuf.Message>() async throws -> Response? {
+            while true {
+                if !ready.isEmpty {
+                    switch ready.removeFirst() {
+                    case .message(let bytes):
+                        return try Response(serializedBytes: bytes)
+                    case .trailers(let trailers):
+                        finished = true
+                        if let status = trailers["grpc-status"].flatMap({ Int($0) }), status != 0 {
+                            throw RPCError(code: status, message: trailers["grpc-message"])
                         }
+                        return nil
                     }
-                    // Ended with no trailers: the connection closed under it.
-                    continuation.finish(throwing: RellmClientError.emptyResponse)
-                } catch {
-                    continuation.finish(throwing: error)
                 }
+                if finished { return nil }
+                guard let chunk = try await iterator.next() else {
+                    // Ended with no trailers: the connection closed under it.
+                    finished = true
+                    throw RellmClientError.emptyResponse
+                }
+                ready = try reader.feed(chunk)
             }
-            continuation.onTermination = { _ in task.cancel() }
         }
     }
 

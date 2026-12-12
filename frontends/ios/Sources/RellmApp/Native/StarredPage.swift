@@ -182,8 +182,15 @@ final class StarredModel: ObservableObject {
                 update(id) { group in
                     if replacing {
                         let shown = withoutRemovedStars(page.posts, accountId: id)
-                        group.posts = shown
-                        added = shown.count
+                        // A like made here while this read was under way may not be in the page yet (the instance or AppView lags,
+                        // or the read began first): it stays, at the top, until the server's own list shows it.
+                        let listed = Set(shown.map(\.id))
+                        let fresh = group.posts.filter { post in
+                            serverStarOverrides[starKey(id, post)] == true && !listed.contains(post.id)
+                                && !shown.contains { Self.sameStatus($0, post) }
+                        }
+                        group.posts = fresh + shown
+                        added = group.posts.count
                     } else {
                         let known = Set(group.posts.map(\.id))
                         let new = withoutRemovedStars(page.posts, accountId: id).filter { !known.contains($0.id) }
