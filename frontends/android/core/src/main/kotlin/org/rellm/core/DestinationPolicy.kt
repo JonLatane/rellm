@@ -1,11 +1,13 @@
 package org.rellm.core
 
 import okhttp3.Dns
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.Response
 import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
+import java.io.IOException
 import java.net.UnknownHostException
 
 /**
@@ -23,12 +25,41 @@ object DestinationPolicy {
     /** Name suffixes that never mean a public host. */
     private val reservedSuffixes = setOf("localhost", "local", "internal", "lan", "home", "corp", "intranet", "private", "localdomain", "home.arpa", "arpa")
 
-    /** `host[:port]` as a lower-cased bare name (no port, no brackets, no trailing dot). */
-    fun hostname(host: String): String {
-        var text = host.trim().lowercase()
-        if (text.startsWith("[")) return text // an IPv6 literal: kept whole, refused by isPublic
-        if (text.count { it == ':' } == 1) text = text.substringBefore(':')
-        return text.trimEnd('.')
+    /**
+     * `host[:port]` as a lower-cased bare name: no port, no trailing dot, an IP literal in its one canonical spelling (an IPv6 literal in
+     * brackets, so it never reads as a name with a port).
+     */
+    fun hostname(host: String): String = split(host).first
+
+    /** [host] (`name`, `name:port`, `[v6]`, `[v6]:port` or a bare IPv6 literal) as its canonical name and its port, if it names one. */
+    private fun split(host: String): Pair<String, Int?> {
+        val text = host.trim().lowercase()
+        val (name, port) = when {
+            text.startsWith("[") -> {
+                val close = text.indexOf(']')
+                if (close < 0) return text to null
+                text.substring(1, close) to text.substring(close + 1).removePrefix(":").toIntOrNull()
+            }
+            text.count { it == ':' } == 1 -> text.substringBefore(':') to text.substringAfter(':').toIntOrNull()
+            else -> text to null // a bare name, or an IPv6 literal without brackets (it can't carry a port)
+        }
+        return canonicalName(name.trimEnd('.')) to port
+    }
+
+    private val dottedQuad = Regex("""\d{1,3}(\.\d{1,3}){3}""")
+
+    /**
+     * A name as it is; an IP literal spelled one way (an IPv4 one without leading zeros, an IPv6 one as OkHttp prints it, bracketed), so two
+     * spellings of one address compare equal. Parses only -- `InetAddress.getByName` would look up anything that isn't a valid literal.
+     */
+    private fun canonicalName(name: String): String {
+        if (name.contains(':')) {
+            val host = "http://[$name]/".toHttpUrlOrNull()?.host ?: return "[$name]"
+            return if (host.contains(':')) "[$host]" else host // an IPv4-mapped literal prints as IPv4
+        }
+        val parts = name.split('.')
+        if (dottedQuad.matches(name) && parts.all { it.toInt() <= 255 }) return parts.joinToString(".") { it.toInt().toString() }
+        return name
     }
 
     /** Whether [host] looks like a public internet name. */
@@ -47,10 +78,8 @@ object DestinationPolicy {
 
     /** `name:port` -- what a server is reached at, so approving one port of a machine doesn't approve its other ports. No port is HTTPS's 443. */
     fun authority(host: String, defaultPort: Int = 443): String {
-        val name = hostname(host)
-        val parts = host.trim().lowercase().split(":")
-        val port = if (parts.size == 2) parts[1].toIntOrNull() ?: defaultPort else defaultPort
-        return "$name:$port"
+        val (name, port) = split(host)
+        return "$name:${port ?: defaultPort}"
     }
 
     /** The port [host] is reached at: its own, else 443. */
@@ -90,20 +119,30 @@ object DestinationPolicy {
 
     /**
      * Whether an address the app connected to is on the public internet: not loopback, link-local, private (10/8, 172.16/12, 192.168/16,
-     * fc00::/7), carrier-grade NAT (100.64/10), unspecified, multicast, reserved (0/8, 240/4, benchmarking 198.18/15) -- nor an IPv4 address
-     * like those carried in IPv6 (IPv4-compatible, 6to4, NAT64 64:ff9b::/96).
+     * fc00::/7), carrier-grade NAT (100.64/10), unspecified, multicast, reserved (0/8, 240/4, benchmarking 198.18/15, IPv6 documentation) -- nor
+     * an IPv4 address like those carried in IPv6 (mapped, compatible, 6to4, NAT64 64:ff9b::/96). Beyond those, an IPv6 address is public only in
+     * global unicast (2000::/3), outside its special-purpose block 2001::/23. The iOS app's rule, byte for byte.
      */
-    fun isPublicAddress(address: InetAddress): Boolean {
-        if (address.isAnyLocalAddress || address.isLoopbackAddress || address.isLinkLocalAddress || address.isSiteLocalAddress || address.isMulticastAddress) return false
-        val b = address.address.map { it.toInt() and 0xff }
-        if (address is Inet4Address) return isPublicV4(b)
-        if (address is Inet6Address && b.size == 16) {
-            if ((b[0] and 0xfe) == 0xfc) return false // unique local
-            if (b.subList(0, 12).all { it == 0 }) return isPublicV4(b.subList(12, 16)) // IPv4-compatible
-            if (b[0] == 0x20 && b[1] == 0x02) return isPublicV4(b.subList(2, 6)) // 6to4
-            if (b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b && b.subList(4, 12).all { it == 0 }) return isPublicV4(b.subList(12, 16)) // NAT64
-            if (b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x0d && b[3] == 0xb8) return false // documentation
-        }
+    fun isPublicAddress(address: InetAddress): Boolean = isPublicAddress(address.address)
+
+    fun isPublicAddress(bytes: ByteArray): Boolean {
+        val b = bytes.map { it.toInt() and 0xff }
+        if (b.size == 4) return isPublicV4(b)
+        if (b.size != 16) return false
+        fun zero(range: IntRange) = range.all { b[it] == 0 }
+        if (zero(0..15) || (zero(0..14) && b[15] == 1)) return false // :: and ::1
+        if (b[0] == 0xfe && (b[1] and 0xc0) == 0x80) return false // link-local
+        if ((b[0] and 0xfe) == 0xfc) return false // unique local
+        if (b[0] == 0xff) return false // multicast
+        if (zero(0..9) && b[10] == 0xff && b[11] == 0xff) return isPublicV4(b.subList(12, 16)) // mapped
+        if (zero(0..11)) return isPublicV4(b.subList(12, 16)) // compatible
+        if (b[0] == 0x20 && b[1] == 0x02) return isPublicV4(b.subList(2, 6)) // 6to4
+        if (b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b && zero(4..11)) return isPublicV4(b.subList(12, 16)) // NAT64
+        if (b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x0d && b[3] == 0xb8) return false // documentation
+        // Only global unicast is somewhere a public server lives -- not 64:ff9b:1::/48 local-use translation, 100::/64 discard, the deprecated
+        // site-local fec0::/10 or unassigned space -- and not its IETF special-purpose block 2001::/23 (Teredo, benchmarking, ORCHID...).
+        if ((b[0] and 0xe0) != 0x20) return false
+        if (b[0] == 0x20 && b[1] == 0x01 && b[2] < 0x02) return false
         return true
     }
 
@@ -137,18 +176,152 @@ class PublicRedirectsInterceptor : Interceptor {
     }
 }
 
+
 /**
- * Applies the address rule to what a name resolves to: a host the reader hasn't approved ([DestinationTrust.allowsPrivateAddresses]) is
- * connected to only at its public addresses, so a public-looking name from someone else's data (a linked profile, a backend a server names, a
- * redirect, a Bluesky PDS) can't point the app at the reader's own network. OkHttp connects to exactly the addresses returned here, so there is
- * no second lookup to race. (Behind an HTTP proxy the proxy resolves names and this isn't asked.)
+ * A connection the address rule refused: [PrivateAddressGuard] found it would reach the reader's own network at an authority they haven't approved.
+ * Nothing was sent (the socket never connected). Says nothing about the host, so it can be logged.
  */
-class PrivateAddressGuard(private val trust: DestinationTrust = DestinationTrust.shared, private val resolver: Dns = Dns.SYSTEM) : Dns {
-    override fun lookup(hostname: String): List<InetAddress> {
-        val addresses = resolver.lookup(hostname)
-        if (trust.allowsPrivateAddresses(hostname)) return addresses
-        return addresses.filter(DestinationPolicy::isPublicAddress).ifEmpty { throw UnknownHostException("only private addresses") }
+class PrivateAddressRefusedException : IOException("private address refused")
+
+/**
+ * Whether this failure is the address rule's refusal. OkHttp throws the first address's failure with the later ones `suppressed`: it is a refusal
+ * when every one of them was refused (a name with a public address that was merely unreachable is an outage, not a refusal).
+ */
+fun Throwable.isPrivateAddressRefusal(): Boolean {
+    fun refused(t: Throwable): Boolean = generateSequence(t) { it.cause?.takeIf { cause -> cause !== it } }.any { it is PrivateAddressRefusedException }
+    return refused(this) && suppressed.all(::refused)
+}
+
+/**
+ * Applies the address rule where the connection is made: an address on the reader's own network is connected to only at an authority (`host:port`)
+ * they approved ([DestinationTrust.allowsPrivateAddresses]), or the one authority a request's own caller approved for it
+ * ([HttpRequest.privateApproved]). So a public-looking name from someone else's data (a linked profile, a backend a server names, a redirect, a
+ * Bluesky PDS) can't point the app at the reader's network -- nor an IP literal, which OkHttp never asks [Dns] about -- and approving one port of a
+ * machine doesn't open its others. It judges the very address the socket is about to connect to (from the one lookup OkHttp made), so a name that
+ * changes its answer (DNS rebinding) can't slip past. A connection that an approval allowed is closed when that approval is withdrawn.
+ *
+ * The iOS app's `PrivateAddressGuard` + `AddressCheckingRelay`; OkHttp lets the check sit in the socket itself ([GuardedSocketFactory]).
+ */
+class PrivateAddressGuard(val trust: DestinationTrust = DestinationTrust.shared) {
+    private val watched = java.util.Collections.newSetFromMap(java.util.WeakHashMap<GuardedSocket, Boolean>())
+
+    init {
+        // Off the caller's thread (the app changes approvals on its main thread, where closing sockets isn't allowed).
+        trust.onApprovalChange { revoker.execute(::revoke) }
     }
+
+    /** Whether a connection to [address] for [authority] (`host:port`, as the URL named it) may be made; [approved] is the one the request's caller approved. */
+    fun allows(authority: String, address: InetAddress, approved: String? = null): Boolean =
+        DestinationPolicy.isPublicAddress(address) || trust.allowsPrivateAddresses(authority) ||
+            (approved != null && DestinationPolicy.authority(approved) == DestinationPolicy.authority(authority))
+
+    /** Called by a socket about to connect: throws [PrivateAddressRefusedException] if it may not. */
+    internal fun admit(socket: GuardedSocket, endpoint: java.net.SocketAddress?, approved: String?) {
+        val target = endpoint as? java.net.InetSocketAddress ?: throw PrivateAddressRefusedException()
+        // An address nobody resolved would be resolved by the socket itself, out of this rule's sight; OkHttp always hands over resolved ones.
+        val address = target.address ?: throw PrivateAddressRefusedException()
+        // `hostString` is the name the address was looked up for (no reverse lookup), or the literal itself.
+        val authority = DestinationPolicy.authority("${bracketed(target.hostString)}:${target.port}")
+        // The device's own HTTP proxy (from the system settings, never from anyone's data) may well be on the reader's network.
+        if (SystemProxies.isProxy(authority)) return
+        if (DestinationPolicy.isPublicAddress(address)) return
+        if (approved != null && DestinationPolicy.authority(approved) == authority) return
+        if (!trust.allowsPrivateAddresses(authority)) throw PrivateAddressRefusedException()
+        // Allowed by the reader's standing approval: closed if they withdraw it.
+        socket.authority = authority
+        synchronized(watched) { watched += socket }
+    }
+
+    private fun revoke() {
+        val gone = synchronized(watched) { watched.filter { s -> s.authority?.let { !trust.allowsPrivateAddresses(it) } ?: false }.also { watched.removeAll(it.toSet()) } }
+        gone.forEach { runCatching { it.close() } }
+    }
+
+    companion object {
+        val shared by lazy { PrivateAddressGuard() }
+
+        private val revoker = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "private-address-revoker").apply { isDaemon = true } }
+
+        private fun bracketed(host: String) = if (host.contains(':') && !host.startsWith("[")) "[$host]" else host
+    }
+}
+
+/** Makes the sockets OkHttp connects through, each checked by [guard] as it connects. [approved]: the one authority this factory's requests approve. */
+class GuardedSocketFactory private constructor(private val guard: PrivateAddressGuard, private val approved: String?) : javax.net.SocketFactory() {
+    override fun createSocket(): java.net.Socket = GuardedSocket(guard, approved)
+    override fun createSocket(host: String, port: Int): java.net.Socket = createSocket().apply { connect(java.net.InetSocketAddress(host, port)) }
+    override fun createSocket(host: String, port: Int, localHost: InetAddress?, localPort: Int): java.net.Socket =
+        createSocket().apply { bind(java.net.InetSocketAddress(localHost, localPort)); connect(java.net.InetSocketAddress(host, port)) }
+    override fun createSocket(host: InetAddress, port: Int): java.net.Socket = createSocket().apply { connect(java.net.InetSocketAddress(host, port)) }
+    override fun createSocket(address: InetAddress, port: Int, localAddress: InetAddress?, localPort: Int): java.net.Socket =
+        createSocket().apply { bind(java.net.InetSocketAddress(localAddress, localPort)); connect(java.net.InetSocketAddress(address, port)) }
+
+    private val approvingFactories = java.util.concurrent.ConcurrentHashMap<String, GuardedSocketFactory>()
+
+    /**
+     * For requests whose caller approved [authority] for the reader's network: the same guard, plus that one authority. One per authority, so those
+     * requests pool connections among themselves only.
+     */
+    fun approving(authority: String): GuardedSocketFactory =
+        DestinationPolicy.authority(authority).let { key -> approvingFactories.getOrPut(key) { GuardedSocketFactory(guard, key) } }
+
+    companion object {
+        /** For every request without an approval of its own. One instance, so OkHttp pools connections across requests. */
+        val shared by lazy { GuardedSocketFactory(PrivateAddressGuard.shared, null) }
+
+        /** One for its own [guard] (tests). */
+        fun of(guard: PrivateAddressGuard) = GuardedSocketFactory(guard, null)
+    }
+}
+
+/** A plain socket whose connect is judged by the guard first (OkHttp layers TLS over it afterwards). */
+internal class GuardedSocket(private val guard: PrivateAddressGuard, private val approved: String?) : java.net.Socket() {
+    /** The approved private authority it connected to, if a standing approval is what allowed it. */
+    @Volatile var authority: String? = null
+
+    override fun connect(endpoint: java.net.SocketAddress?, timeout: Int) {
+        guard.admit(this, endpoint, approved)
+        super.connect(endpoint, timeout)
+    }
+}
+
+/**
+ * Resolves names for OkHttp and keeps each name on the addresses it returns, so [GuardedSocket] knows which authority an address was looked
+ * up for. A name that doesn't resolve fails as [UnknownHostException] -- an outage or a typo, not a refusal.
+ */
+class NameKeepingDns(private val resolver: Dns = Dns.SYSTEM) : Dns {
+    override fun lookup(hostname: String): List<InetAddress> = resolver.lookup(hostname).map { address ->
+        when (address) {
+            is Inet6Address -> Inet6Address.getByAddress(hostname, address.address, address.scopeId)
+            else -> InetAddress.getByAddress(hostname, address.address)
+        }
+    }
+}
+
+/**
+ * The device's proxy settings, passed through to OkHttp, noting which proxies they named: the one private address the guard lets any request
+ * reach is the proxy the reader's own device is configured to use.
+ */
+object SystemProxies : java.net.ProxySelector() {
+    private val seen = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    override fun select(uri: java.net.URI?): List<java.net.Proxy> {
+        val proxies = getDefault()?.takeIf { it !== this }?.select(uri) ?: listOf(java.net.Proxy.NO_PROXY)
+        for (proxy in proxies) {
+            val address = proxy.address() as? java.net.InetSocketAddress ?: continue
+            seen += DestinationPolicy.authority("${bracket(address.hostString)}:${address.port}")
+            address.address?.hostAddress?.let { seen += DestinationPolicy.authority("${bracket(it.substringBefore('%'))}:${address.port}") }
+        }
+        return proxies
+    }
+
+    override fun connectFailed(uri: java.net.URI?, sa: java.net.SocketAddress?, ioe: IOException?) {
+        getDefault()?.takeIf { it !== this }?.connectFailed(uri, sa, ioe)
+    }
+
+    internal fun isProxy(authority: String): Boolean = authority in seen
+
+    private fun bracket(host: String) = if (host.contains(':') && !host.startsWith("[")) "[$host]" else host
 }
 
 /**
@@ -158,33 +331,49 @@ class PrivateAddressGuard(private val trust: DestinationTrust = DestinationTrust
  */
 class DestinationTrust(servers: List<String> = emptyList(), networkHosts: List<String> = emptyList()) {
     private var servers: List<String> = servers
-    private var networkHosts: Set<String> = networkHosts.map { DestinationPolicy.hostname(it) }.toSet()
+    private var networkHosts: Set<String> = networkHosts.map { DestinationPolicy.authority(it) }.toSet()
     private var changes = 0
+    private var approvalChanges = 0
+    private val listeners = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
 
     /**
-     * Other hosts the reader configured themselves -- the instances of their Mastodon accounts, their Bluesky accounts' PDS -- which may resolve
-     * to private addresses (a self-hosted instance on the reader's network) like the approved servers.
+     * Other hosts the reader configured themselves -- the instances of their Mastodon accounts and the ones they added to read, their Bluesky
+     * accounts' PDS -- which may resolve to private addresses (a self-hosted instance on the reader's network) like the approved servers. By
+     * authority (443 when none is named).
      */
-    @Synchronized
-    fun setNetworkHosts(hosts: List<String>) { networkHosts = hosts.map { DestinationPolicy.hostname(it) }.toSet() }
+    fun setNetworkHosts(hosts: List<String>) {
+        val changed = synchronized(this) {
+            val new = hosts.map { DestinationPolicy.authority(it) }.toSet()
+            (new != networkHosts).also { if (it) approvalChanges++; networkHosts = new }
+        }
+        if (changed) listeners.forEach { it() }
+    }
 
-    /** Whether [hostname] (a bare name, as a DNS lookup sees it) is one the reader approved, so its private addresses may be used. */
+    /** Whether [authority] (`host:port`, 443 when no port) is one the reader approved, so its private addresses may be used: by the exact authority. */
     @Synchronized
-    fun allowsPrivateAddresses(hostname: String): Boolean {
-        val name = DestinationPolicy.hostname(hostname)
-        return name in networkHosts || servers.any { DestinationPolicy.hostname(it) == name }
+    fun allowsPrivateAddresses(authority: String): Boolean {
+        val wanted = DestinationPolicy.authority(authority)
+        return wanted in networkHosts || servers.any { DestinationPolicy.authority(it) == wanted }
     }
 
     /** Replaces the approved servers. [generation] goes up only when the set really changed, so what was learned under the old approval can be dropped. */
-    @Synchronized
     fun set(servers: List<String>) {
-        val old = this.servers.map { DestinationPolicy.authority(it) }.toSet()
-        this.servers = servers
-        if (servers.map { DestinationPolicy.authority(it) }.toSet() != old) changes++
+        val changed = synchronized(this) {
+            val old = this.servers.map { DestinationPolicy.authority(it) }.toSet()
+            this.servers = servers
+            (servers.map { DestinationPolicy.authority(it) }.toSet() != old).also { if (it) { changes++; approvalChanges++ } }
+        }
+        if (changed) listeners.forEach { it() }
     }
 
     /** How many times the approved set has changed. */
     val generation: Int @Synchronized get() = changes
+
+    /** How many times anything that lets a private address be used -- the servers or the network hosts -- has changed. */
+    val approvalGeneration: Int @Synchronized get() = approvalChanges
+
+    /** Runs [listener] (on the thread that made the change) whenever the servers or network hosts change: connections they allowed are re-judged. */
+    fun onApprovalChange(listener: () -> Unit) { listeners += listener }
 
     /** The same approvals plus [host]: what one explicit action by the reader (signing in to a server) is allowed to reach. */
     @Synchronized

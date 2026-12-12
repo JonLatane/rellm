@@ -20,13 +20,19 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-/** One HTTP request, in the least that every client in the app needs. Header names are case-insensitive. */
+/**
+ * One HTTP request, in the least that every client in the app needs. Header names are case-insensitive. [privateApproved]: the caller's own policy
+ * already approved this URL's authority (`host:port`) for the reader's network -- an approved server's gRPC port, the backend an approved private
+ * frontend names, the server or instance the reader is signing in to -- so it may be connected to at a private address ([PrivateAddressGuard]).
+ * It covers that one authority only: a redirect elsewhere is judged on its own.
+ */
 class HttpRequest(
     val url: String,
     val method: String = "GET",
     val headers: Map<String, String> = emptyMap(),
     val body: ByteArray? = null,
     val timeoutMs: Long = 20_000,
+    val privateApproved: Boolean = false,
 )
 
 /** [url] is where the answer actually came from (after any redirects), when the transport knows it. */
@@ -67,6 +73,7 @@ class OkHttpTransport(private val client: OkHttpClient = defaultClient) : HttpTr
         }
         val call = client.newBuilder()
             .callTimeout(request.timeoutMs, TimeUnit.MILLISECONDS)
+            .approving(request, built)
             .build().newCall(built)
         cont.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
@@ -94,6 +101,7 @@ class OkHttpTransport(private val client: OkHttpClient = defaultClient) : HttpTr
             .connectTimeout(request.timeoutMs, TimeUnit.MILLISECONDS)
             .readTimeout(idleTimeoutMs, TimeUnit.MILLISECONDS)
             .callTimeout(0, TimeUnit.MILLISECONDS)
+            .approving(request, built)
             .build().newCall(built)
         val response = suspendCancellableCoroutine { cont ->
             cont.invokeOnCancellation { call.cancel() }
@@ -106,6 +114,10 @@ class OkHttpTransport(private val client: OkHttpClient = defaultClient) : HttpTr
         }
         return OkHttpStream(call, response)
     }
+
+    /** Connects [request] through the sockets that allow its own authority at a private address, when its caller approved it (the client's own otherwise). */
+    private fun OkHttpClient.Builder.approving(request: HttpRequest, built: Request): OkHttpClient.Builder =
+        (client.socketFactory as? GuardedSocketFactory)?.takeIf { request.privateApproved }?.let { socketFactory(it.approving(DestinationPolicy.address(built.url))) } ?: this
 
     private fun buildRequest(request: HttpRequest): Request {
         val builder = Request.Builder().url(request.url)
@@ -155,8 +167,11 @@ class OkHttpTransport(private val client: OkHttpClient = defaultClient) : HttpTr
                 .followRedirects(true)
                 // A public server can't redirect the app to an address on the reader's own network (DestinationPolicy).
                 .addNetworkInterceptor(PublicRedirectsInterceptor())
-                // ... nor a public-looking name that resolves to one (PrivateAddressGuard), unless the reader approved that host.
-                .dns(PrivateAddressGuard())
+                // ... nor an address there at all -- a public-looking name that resolves to one, or an IP literal -- unless the reader approved
+                // that authority (PrivateAddressGuard, checked as each socket connects).
+                .dns(NameKeepingDns())
+                .socketFactory(GuardedSocketFactory.shared)
+                .proxySelector(SystemProxies)
                 .build()
         }
     }

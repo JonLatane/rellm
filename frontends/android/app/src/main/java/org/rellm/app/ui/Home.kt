@@ -173,7 +173,7 @@ private fun HomeCountabilibar(posts: PostsModel, strip: EventsModel, usesStrip: 
             },
         )
         // A calendar lists its own failures under itself; the bar speaks for the other layouts.
-        if (usesStrip && strip.layout != EventLayout.CALENDAR) for (host in strip.failedHosts) ErrorLine("$host: couldn't load events", onRetry = strip::reload)
+        if (usesStrip && strip.layout != EventLayout.CALENDAR) for (host in strip.failedHosts) ErrorLine(strip.failureLine(host), onRetry = strip::reload)
     }
 }
 

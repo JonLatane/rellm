@@ -68,6 +68,12 @@ class EventsModel(
         private set
     var failedHosts by mutableStateOf<List<String>>(emptyList())
         private set
+    /** Why each of [failedHosts] failed, short and PII-free (`FeedFailure`): a private address the reader hasn't added says so. */
+    var failureReasons by mutableStateOf<Map<String, String>>(emptyMap())
+        private set
+
+    /** The line shown for a failed server. */
+    fun failureLine(host: String): String = "$host: " + (failureReasons[host]?.let { if (it == "Couldn't load") "couldn't load events" else it } ?: "couldn't load events")
     private var events by mutableStateOf<List<FeedEvent>>(emptyList())
     private var generation = 0
     private var job: Job? = null
@@ -151,6 +157,7 @@ class EventsModel(
         committedSearch = search.trim()
         loading = true
         failedHosts = emptyList()
+        failureReasons = emptyMap()
         // The calendar is looked at in pages: the one on screen and the ones either side. Every other layout shows what is coming.
         val (from, to) = if (layout == EventLayout.CALENDAR) {
             calendar.instants(calendar.shifted(anchor, span, -1), span).first to calendar.instants(calendar.shifted(anchor, span, 1), span).second
@@ -158,6 +165,7 @@ class EventsModel(
         val wanted = sources.filter { bar.shouldFetch(it) }
         job = scope.launch {
             val failed = mutableListOf<String>()
+            val reasons = mutableMapOf<String, String>()
             val results = coroutineScope {
                 wanted.map { source ->
                     async {
@@ -167,7 +175,7 @@ class EventsModel(
                                 searchText = committedSearch.ifEmpty { null },
                             )
                             source to app.dataSource(source.host).eventsListing(request, filter?.rellmUserIds(source.host).orEmpty()).events
-                        } catch (e: CancellationException) { throw e } catch (e: Exception) { failed += source.host; source to null }
+                        } catch (e: CancellationException) { throw e } catch (e: Exception) { failed += source.host; reasons[source.host] = org.rellm.core.feed.FeedFailure.message(e); source to null }
                     }
                 }.awaitAll()
             }
@@ -177,6 +185,7 @@ class EventsModel(
             val keep = events.filter { it.source !in loaded.keys && it.source in sources }
             events = (keep + loaded.values.flatten()).distinctBy { it.id }
             failedHosts = failed
+            failureReasons = reasons
             loading = false
             wanted.firstOrNull()?.let { app.learn(it.host) }
         }

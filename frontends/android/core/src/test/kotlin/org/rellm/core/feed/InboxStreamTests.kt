@@ -290,6 +290,7 @@ class InboxStreamLoopTests {
 @OptIn(DelicateCoroutinesApi::class)
 class OkHttpStreamCancellationTests {
     @Test fun cancellingAReadWhileTheServerIsSilentEndsTheConnectionAtOnce() = kotlinx.coroutines.runBlocking {
+        // (A loopback server: the request approves its own address, as an approved server's would be, so the address rule lets it through.)
         val server = java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())
         val closedByClient = java.util.concurrent.CountDownLatch(1)
         val thread = Thread {
@@ -306,7 +307,7 @@ class OkHttpStreamCancellationTests {
             } catch (_: Exception) { closedByClient.countDown() }
         }.apply { isDaemon = true; start() }
         try {
-            val stream = org.rellm.core.OkHttpTransport().open(HttpRequest("http://127.0.0.1:${server.localPort}/stream", "POST", body = ByteArray(0)), 60_000)
+            val stream = org.rellm.core.OkHttpTransport().open(HttpRequest("http://127.0.0.1:${server.localPort}/stream", "POST", body = ByteArray(0), privateApproved = true), 60_000)
             val reading = kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.Default) { stream.read() }
             kotlinx.coroutines.delay(300)
             kotlinx.coroutines.withTimeout(5_000) { reading.cancelAndJoin() }

@@ -291,7 +291,9 @@ class AccountService(
 
     suspend fun beginMastodon(rawInstance: String, redirectUri: String, clientName: String, website: String?): MastodonAuthRequest {
         val instance = ServerEndpoint(rawInstance)?.host ?: throw MastodonException(MastodonException.Kind.INVALID_INSTANCE)
-        val app = mastodonApi.registerApp(instance, redirectUri, clientName, website)
+        // The reader typed this instance in to sign in to it: that approves it for their network for these calls (it may be self-hosted there),
+        // before there is an account to approve it. (A Bluesky PDS gets no such approval: it is found through the account's DID, not chosen.)
+        val app = mastodonApi.registerApp(instance, redirectUri, clientName, website, approving = true)
         val verifier = Pkce.verifier()
         val state = Pkce.state()
         val url = MastodonApi.authorizeUrl(instance, app.clientId, redirectUri, Pkce.challenge(verifier), state) ?: throw MastodonException(MastodonException.Kind.INVALID_INSTANCE)
@@ -326,8 +328,8 @@ class AccountService(
         if (callbackQuery.containsKey("error")) throw MastodonException(MastodonException.Kind.UNAUTHORIZED)
         val code = callbackQuery["code"]?.takeIf { it.isNotEmpty() }
         if (callbackQuery["state"] != request.state || code == null) throw MastodonException(MastodonException.Kind.MALFORMED)
-        val tokens = mastodonApi.exchangeCode(request.instance, request.clientId, request.clientSecret, code, request.verifier, request.redirectUri)
-        val profile = mastodonApi.verifyCredentials(request.instance, tokens.accessToken)
+        val tokens = mastodonApi.exchangeCode(request.instance, request.clientId, request.clientSecret, code, request.verifier, request.redirectUri, approving = true)
+        val profile = mastodonApi.verifyCredentials(request.instance, tokens.accessToken, approving = true)
         val username = profile["username"].text ?: throw MastodonException(MastodonException.Kind.MALFORMED)
         var account = MastodonAccount(
             instanceHost = request.instance, accountId = profile["id"].text, username = username, displayName = profile["display_name"].text,

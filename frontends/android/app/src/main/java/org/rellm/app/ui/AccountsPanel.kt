@@ -258,13 +258,11 @@ class AccountsController(private val app: AppModel) {
 
     suspend fun browseMastodon(instance: String) = run {
         val endpoint = org.rellm.core.ServerEndpoint(instance) ?: throw FormError()
-        app.accounts.update { book ->
-            val already = endpoint.host in book.browsedMastodon || book.enabledMastodon.any { it.instanceHost == endpoint.host }
-            (if (already) book else book.copy(browsedMastodon = book.browsedMastodon + endpoint.host)).withPaused(false, FeedSource(SourceKind.MASTODON, endpoint.host))
-        }
+        // The reader adding it themself approves it (DestinationTrust), even if a recommendation added it first.
+        app.accounts.update { it.withMastodonBrowsed(endpoint.host) }
     }
 
-    fun stopBrowsingMastodon(host: String) = app.accounts.update { it.copy(browsedMastodon = it.browsedMastodon - host).withPaused(false, FeedSource(SourceKind.MASTODON, host)) }
+    fun stopBrowsingMastodon(host: String) = app.accounts.update { it.withMastodonBrowsingStopped(host) }
     fun stopBrowsingBluesky() = app.accounts.update { it.copy(browsedBluesky = null).withPaused(false, FeedSource.BLUESKY) }
 
     fun moveServer(key: String, delta: Int) { app.accounts.book.movingServer(key, delta, app.endpoint.host)?.let { b -> app.accounts.update { b } } }

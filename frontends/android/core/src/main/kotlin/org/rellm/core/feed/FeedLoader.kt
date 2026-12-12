@@ -1,5 +1,6 @@
 package org.rellm.core.feed
 
+import org.rellm.core.isPrivateAddressRefusal
 import org.rellm.core.FeedMode
 import org.rellm.core.RellmRpc
 import org.rellm.core.RpcException
@@ -287,7 +288,7 @@ class FeedLoader(val accounts: AccountService, val rpc: RellmRpc, val mainHost: 
 object FeedFailure {
     fun message(error: Throwable): String = when {
         // A private address only the server's recommendations named: add it (or sign in there) to read it.
-        error is org.rellm.core.DestinationRefusedException -> "Private address: add it to read it"
+        error is org.rellm.core.DestinationRefusedException || error.isPrivateAddressRefusal() -> "Private address: add it to read it"
         error is RpcException -> if (error.isInvalidAuthToken || error.isSessionEnded) "Sign in again" else "Server error"
         error is AccountException && error.error == AccountError.SESSION_ENDED -> "Sign in again"
         error is MastodonException && error.kind == MastodonException.Kind.UNAUTHORIZED -> "Sign in again"

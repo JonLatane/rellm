@@ -23,7 +23,9 @@ class RellmApplication : Application(), SingletonImageLoader.Factory {
     override fun newImageLoader(context: PlatformContext): ImageLoader =
         ImageLoader.Builder(context)
             .components {
-                add(OkHttpNetworkFetcherFactory())
+                // Through the app's guarded client: an image URL in someone's post can't make the app fetch from the reader's own network
+                // (PrivateAddressGuard), nor be redirected there.
+                add(OkHttpNetworkFetcherFactory(callFactory = { org.rellm.core.OkHttpTransport.defaultClient }))
                 add(SvgDecoder.Factory())
             }
             .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.2).build() }

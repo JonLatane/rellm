@@ -133,7 +133,7 @@ class AppModel(context: Context) {
         accounts.onChange = { book ->
             DestinationTrust.shared.set(book.approvedRellmServers(endpoint.host))
             // The reader's own Mastodon instances and Bluesky PDS may sit on their network too (PrivateAddressGuard).
-            DestinationTrust.shared.setNetworkHosts(book.mastodon.map { it.instanceHost } + book.bluesky.map { it.pdsHost })
+            DestinationTrust.shared.setNetworkHosts(book.approvedNetworkHosts)
         }
         accounts.load()
         refreshStarBadges()

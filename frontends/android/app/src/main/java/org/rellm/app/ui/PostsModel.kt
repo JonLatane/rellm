@@ -88,7 +88,8 @@ class PostsModel(
     /** Anything that changes which sources are read (accounts, switches). */
     private fun accountsKey(): String {
         val b = app.accounts.book
-        return listOf(b.rellm.map { it.id + it.enabled + it.needsPassword }, b.enabledMastodon.map { it.id }, b.enabledBluesky.map { it.id }, b.pausedSources.toList().sorted(), b.extraServers, b.browsedMastodon, b.browsedBluesky).joinToString("|")
+        // (Approval too: a recommended private server or instance the reader then adds becomes readable.)
+        return listOf(b.rellm.map { it.id + it.enabled + it.needsPassword }, b.enabledMastodon.map { it.id }, b.enabledBluesky.map { it.id }, b.pausedSources.toList().sorted(), b.extraServers, b.browsedMastodon, b.browsedBluesky, b.autoAdded, b.autoAddedInstances).joinToString("|")
     }
 
     fun chooseMode(newMode: FeedMode) { if (newMode != chosenMode) { chosenMode = newMode; reload() } }

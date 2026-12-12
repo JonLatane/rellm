@@ -124,7 +124,8 @@ class UsersModel(private val app: AppModel, private val listing: Users.UserListi
             next[host] = if (result.hasMore) page + 1 else null
             publish()
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-            if (mine == generation) { next[host] = null; error = org.rellm.core.feed.FeedFailure.message(e) }
+            // Each server that failed says so, with why (a private address the reader hasn't added, a session to renew...).
+            if (mine == generation) { next[host] = null; error = listOfNotNull(error, "$host: ${org.rellm.core.feed.FeedFailure.message(e)}").joinToString("\n") }
         }
     }
 
@@ -371,7 +372,7 @@ fun ProfilePage(ref: ProfileRef) {
                     header()
                     if (events.loading) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
                     CountabilibarView(events.chips, events::toggle, events::toggle)
-                    for (failed in events.failedHosts) ErrorLine("$failed: couldn't load events", onRetry = events::reload)
+                    for (failed in events.failedHosts) ErrorLine(events.failureLine(failed), onRetry = events::reload)
                     EventsBody(events, Modifier.fillMaxWidth().height(460.dp))
                 }
             }

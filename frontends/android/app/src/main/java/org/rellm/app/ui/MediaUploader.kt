@@ -28,7 +28,6 @@ import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.Response
@@ -54,7 +53,7 @@ class MediaUploader(private val app: AppModel) {
     var state by mutableStateOf<State>(State.Idle)
         private set
 
-    private val client = OkHttpClient.Builder().callTimeout(java.time.Duration.ZERO).readTimeout(java.time.Duration.ofMinutes(2)).writeTimeout(java.time.Duration.ofMinutes(2)).build()
+    private val client = org.rellm.core.OkHttpTransport.defaultClient.newBuilder().callTimeout(java.time.Duration.ZERO).readTimeout(java.time.Duration.ofMinutes(2)).writeTimeout(java.time.Duration.ofMinutes(2)).build()
 
     private class Picked(val uri: Uri, val name: String, val size: Long, val type: String)
 

@@ -87,6 +87,12 @@ data class AccountBook(
      * private address ([approvedRellmServers]) until the reader signs in to them. Null in a book saved before this was recorded: see [autoAdded].
      */
     val autoAddedServers: List<String>? = null,
+    /**
+     * Of [browsedMastodon], the ones the server's recommendations added rather than the reader: no approval to contact a private address
+     * ([approvedNetworkHosts]) until the reader adds one themself or signs in there. Null in a book saved before this was recorded: see
+     * [autoAddedInstances].
+     */
+    val autoAddedMastodon: List<String>? = null,
 ) {
     /**
      * [autoAddedServers], or for a book saved before they were recorded (which can't tell the servers the reader added from those the
@@ -109,6 +115,30 @@ data class AccountBook(
         }
     }
 
+    /** [autoAddedMastodon], or for an older book (as for servers) every browsed instance a recommendation ever added. */
+    val autoAddedInstances: List<String> get() = autoAddedMastodon ?: browsedMastodon.filter { "mastodon:$it" in importedDefaults }
+
+    /**
+     * The other hosts the reader configured themselves, which may be on their network (`DestinationTrust.setNetworkHosts`): their Mastodon accounts'
+     * instances and the instances they added to read, and their Bluesky accounts' PDS -- not an instance only the server's recommendations added.
+     */
+    val approvedNetworkHosts: List<String>
+        get() {
+            val auto = autoAddedInstances
+            return mastodon.map { it.instanceHost } + browsedMastodon.filter { it !in auto } + bluesky.map { it.pdsHost }
+        }
+
+    /** The reader adding a Mastodon instance to read: approval, even for one a recommendation had added before; switched on, even if they paused it. */
+    fun withMastodonBrowsed(host: String): AccountBook {
+        val already = host in browsedMastodon || enabledMastodon.any { it.instanceHost == host }
+        return (if (already) this else copy(browsedMastodon = browsedMastodon + host))
+            .copy(autoAddedMastodon = autoAddedInstances - host).withPaused(false, FeedSource(SourceKind.MASTODON, host))
+    }
+
+    /** Stops reading an instance anonymously (and forgets that it was recommended). */
+    fun withMastodonBrowsingStopped(host: String): AccountBook =
+        copy(browsedMastodon = browsedMastodon - host, autoAddedMastodon = autoAddedInstances - host).withPaused(false, FeedSource(SourceKind.MASTODON, host))
+
     /** The reader adding [host] themself: that is approval, even for one a recommendation had added before. */
     fun withServerAdded(host: String): AccountBook =
         copy(extraServers = if (host in extraServers) extraServers else extraServers + host, autoAddedServers = autoAdded - host)
@@ -124,6 +154,9 @@ data class AccountBook(
     val feedContext: List<String>
         get() = buildList {
             extraServers.forEach { add("server:$it") }
+            // What is approved changes what may be read (a recommended private server the reader then adds), so it reloads too.
+            autoAdded.forEach { add("recommended:$it") }
+            autoAddedInstances.forEach { add("recommended:mastodon:$it") }
             browsedMastodon.forEach { add("browse:mastodon:$it") }
             browsedBluesky?.let { add("browse:bluesky:$it") }
             pausedSources.forEach { add("paused:$it") }
@@ -216,7 +249,7 @@ data class AccountBook(
             if (!entry.added || !take("mastodon:${entry.host}")) continue
             // An instance the reader is already signed in to needs no separate entry; one they already browse keeps its state.
             if (entry.host !in book.browsedMastodon && book.mastodon.none { it.instanceHost == entry.host }) {
-                book = book.copy(browsedMastodon = book.browsedMastodon + entry.host)
+                book = book.copy(browsedMastodon = book.browsedMastodon + entry.host, autoAddedMastodon = book.autoAddedInstances + entry.host)
                 // As the web app does (`enabled = pinned_by_default`): a `configured` instance that isn't `pinned` is added but starts switched
                 // off, for the reader to opt into.
                 if (!entry.pinned) book = book.withPaused(true, FeedSource(SourceKind.MASTODON, entry.host))

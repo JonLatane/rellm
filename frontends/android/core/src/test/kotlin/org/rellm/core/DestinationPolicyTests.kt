@@ -212,23 +212,148 @@ class DestinationPolicyTests {
         }
     }
 
-    @Test fun aPublicLookingNameThatResolvesPrivatelyIsRefusedUnlessTheReaderApprovedIt() {
-        val resolver = okhttp3.Dns { name ->
-            when (name) {
-                "rebind.example" -> listOf(java.net.InetAddress.getByName("192.168.1.1"))
-                "mixed.example" -> listOf(java.net.InetAddress.getByName("10.0.0.1"), java.net.InetAddress.getByName("93.184.216.34"))
-                else -> listOf(java.net.InetAddress.getByName("93.184.216.34"))
-            }
-        }
+    @Test fun aPrivateAddressIsAllowedOnlyAtAnApprovedAuthority() {
+        fun ip(text: String) = java.net.InetAddress.getByName(text)
         val trust = DestinationTrust(listOf("approved.example:8443"), networkHosts = listOf("mastodon.home.example"))
-        val guard = PrivateAddressGuard(trust, resolver)
-        try { guard.lookup("rebind.example"); fail("expected a refusal") } catch (e: java.net.UnknownHostException) {}
-        assertEquals(listOf("93.184.216.34"), guard.lookup("mixed.example").map { it.hostAddress }, "only the public address is used")
-        assertEquals(listOf("93.184.216.34"), guard.lookup("public.example").map { it.hostAddress })
-        val approvedResolver = okhttp3.Dns { listOf(java.net.InetAddress.getByName("192.168.1.9")) }
-        assertEquals(1, PrivateAddressGuard(trust, approvedResolver).lookup("approved.example").size, "an approved server may be on the reader's network")
-        assertEquals(1, PrivateAddressGuard(trust, approvedResolver).lookup("mastodon.home.example").size, "so may the reader's own Mastodon instance")
+        val guard = PrivateAddressGuard(trust)
+        assertFalse(guard.allows("rebind.example:443", ip("192.168.1.1")), "a public-looking name that resolves privately")
+        assertTrue(guard.allows("public.example:443", ip("93.184.216.34")))
+        assertTrue(guard.allows("approved.example:8443", ip("192.168.1.9")), "an approved server may be on the reader's network")
+        assertFalse(guard.allows("approved.example:22", ip("192.168.1.9")), "... at the port that was approved, not its others")
+        assertFalse(guard.allows("approved.example:443", ip("192.168.1.9")))
+        assertTrue(guard.allows("mastodon.home.example:443", ip("192.168.1.9")), "so may the reader's own Mastodon instance")
+        assertFalse(guard.allows("192.168.1.9:443", ip("192.168.1.9")), "an IP literal is judged like any name")
+        assertTrue(guard.allows("signin.example:8000", ip("10.0.0.2"), approved = "signin.example:8000"), "the request's own approval")
+        assertFalse(guard.allows("signin.example:8001", ip("10.0.0.2"), approved = "signin.example:8000"), "... for that authority only")
         assertTrue(trust.including("signin.example").allowsPrivateAddresses("signin.example"))
+        assertTrue(trust.allowsPrivateAddresses("APPROVED.example.:8443"))
+        assertFalse(trust.allowsPrivateAddresses("approved.example"))
+    }
+
+    @Test fun ipLiteralsCompareInOneSpelling() {
+        assertEquals("[fe80::1]:8000", DestinationPolicy.authority("[FE80:0:0::1]:8000"))
+        assertEquals("[fe80::1]:443", DestinationPolicy.authority("fe80::1"))
+        assertEquals("192.168.1.5:443", DestinationPolicy.authority("192.168.001.005"))
+        assertEquals("example.com:8443", DestinationPolicy.authority("Example.COM.:8443"))
+        assertFalse(DestinationPolicy.isPublic("[2606:4700::1111]"))
+        assertTrue(DestinationTrust(listOf("[fe80::1]:8000")).allowsPrivateAddresses("[fe80:0::1]:8000"))
+    }
+
+    @Test fun ipv6IsPublicOnlyInGlobalUnicast() {
+        fun ip(text: String) = java.net.InetAddress.getByName(text)
+        for (private in listOf("64:ff9b:1::1", "100::1", "fec0::1", "2001::1", "2001:1::1", "4000::1", "::ffff:192.168.1.1")) {
+            assertFalse(DestinationPolicy.isPublicAddress(ip(private)), private)
+        }
+        assertTrue(DestinationPolicy.isPublicAddress(ip("2001:4860:4860::8888")))
+    }
+
+    /** A tiny HTTP/1.1 server on the loopback address: answers every request `200 ok` and counts them. */
+    private class LoopbackServer : java.io.Closeable {
+        val socket = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        val port get() = socket.localPort
+        val requests = java.util.concurrent.atomic.AtomicInteger()
+        private val thread = Thread {
+            while (!socket.isClosed) {
+                val client = try { socket.accept() } catch (e: java.io.IOException) { break }
+                Thread {
+                    client.use { c ->
+                        val reader = c.getInputStream().bufferedReader()
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            if (line.isNotEmpty()) continue
+                            requests.incrementAndGet()
+                            c.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".toByteArray()); c.getOutputStream().flush()
+                        }
+                    }
+                }.apply { isDaemon = true }.start()
+            }
+        }.apply { isDaemon = true; start() }
+        override fun close() = socket.close()
+    }
+
+    /** The production transport, with its guard on [trust] and names resolved by [names] (everything else: loopback). */
+    private fun transport(trust: DestinationTrust, names: Map<String, String> = emptyMap()) = OkHttpTransport(
+        OkHttpTransport.defaultClient.newBuilder()
+            .dns(NameKeepingDns { name -> listOf(java.net.InetAddress.getByName(names[name] ?: "127.0.0.1")) })
+            .socketFactory(GuardedSocketFactory.of(PrivateAddressGuard(trust)))
+            .proxySelector(java.net.ProxySelector.of(null))
+            .build(),
+    )
+
+    private fun refused(block: suspend () -> Unit) = runBlocking {
+        try { block(); fail("expected a refusal") } catch (e: java.io.IOException) { assertTrue(e.isPrivateAddressRefusal(), "refused, not failed: $e") }
+    }
+
+    @Test fun theTransportRefusesAPrivateAddressBeforeSendingAnything() = LoopbackServer().use { server ->
+        val p = server.port
+        // A public-looking name that resolves to the reader's own machine (DNS rebinding): nothing reaches it.
+        refused { transport(DestinationTrust()).send(HttpRequest("http://rebind.example:$p/")) }
+        // Nor does an IP literal, which OkHttp never resolves.
+        refused { transport(DestinationTrust()).send(HttpRequest("http://127.0.0.1:$p/")) }
+        // Approving another port of that name doesn't open this one.
+        refused { transport(DestinationTrust(listOf("rebind.example:${p + 1}"))).send(HttpRequest("http://rebind.example:$p/")) }
+        assertEquals(0, server.requests.get(), "no request was sent")
+        runBlocking {
+            assertEquals(200, transport(DestinationTrust(listOf("rebind.example:$p"))).send(HttpRequest("http://rebind.example:$p/")).status, "approved at this port")
+            assertEquals(200, transport(DestinationTrust(networkHosts = listOf("127.0.0.1:$p"))).send(HttpRequest("http://127.0.0.1:$p/")).status)
+            // The request's own caller approved it (a sign-in, an approved server's gRPC port).
+            assertEquals(200, transport(DestinationTrust()).send(HttpRequest("http://signin.example:$p/", privateApproved = true)).status)
+        }
+        assertEquals(3, server.requests.get())
+    }
+
+    @Test fun aNameThatDoesNotResolveIsNotARefusal() = runBlocking {
+        val t = OkHttpTransport(OkHttpTransport.defaultClient.newBuilder().dns(NameKeepingDns { throw java.net.UnknownHostException("nope") }).build())
+        try { t.send(HttpRequest("https://nowhere.example/")); fail("expected a failure") } catch (e: java.io.IOException) {
+            assertFalse(e.isPrivateAddressRefusal())
+        }
+    }
+
+    @Test fun anRpcRefusedByTheAddressRuleSaysSo() = LoopbackServer().use { server ->
+        runBlocking {
+            // A public name the policy lets through by name, whose address turns out to be private: the call fails as a refusal the reader can act on.
+            val rpc = RellmRpc(transport(DestinationTrust()), trust = DestinationTrust())
+            try {
+                rpc.call("Login", Empty.getDefaultInstance(), ServerEndpoint("rebind.example:${server.port}")!!) { it }
+                fail("expected a refusal")
+            } catch (e: DestinationRefusedException) {}
+            assertEquals(0, server.requests.get())
+        }
+    }
+
+    @Test fun aConnectionAllowedByAnApprovalClosesWhenItIsWithdrawn() = LoopbackServer().use { server ->
+        val trust = DestinationTrust(listOf("127.0.0.1:${server.port}"))
+        val socket = GuardedSocketFactory.of(PrivateAddressGuard(trust)).createSocket("127.0.0.1", server.port)
+        assertTrue(socket.isConnected)
+        trust.set(listOf("other.example"))
+        val deadline = System.currentTimeMillis() + 5_000
+        while (!socket.isClosed && System.currentTimeMillis() < deadline) Thread.sleep(20)
+        assertTrue(socket.isClosed, "the approval that allowed it is gone")
+    }
+
+    @Test fun approvalReachesTheSocketOnlyForApprovedRellmRoutes() {
+        val trust = DestinationTrust(listOf("dev.local:8000", "rellm.org"))
+        assertTrue(RellmServerClient.mayUsePrivateAddresses("dev.local", "dev.local:8000", trust), "an approved frontend's own host, at its gRPC ports")
+        assertTrue(RellmServerClient.mayUsePrivateAddresses("nas.local", "dev.local:8000", trust), "a sibling an approved private frontend names")
+        assertFalse(RellmServerClient.mayUsePrivateAddresses("nas.local", "rellm.org", trust), "a public server never names a private one")
+        assertFalse(RellmServerClient.mayUsePrivateAddresses("dev.local", "unapproved.example", trust))
+        assertTrue(RellmServerClient.mayUsePrivateAddresses("rellm.org", "rellm.org", trust))
+    }
+
+    @Test fun recommendedInstancesAreNoApprovalUntilTheReaderAddsThem() {
+        val defaults = FederationDefaults(mastodon = listOf(FederationDefaults.Entry("masto.home.example", configured = true, pinned = true)))
+        var book = AccountBook().applying(defaults, "a.example")
+        assertEquals(listOf("masto.home.example"), book.browsedMastodon)
+        assertTrue(book.approvedNetworkHosts.isEmpty(), "a recommendation is no approval")
+        assertTrue("recommended:mastodon:masto.home.example" in book.feedContext)
+        book = book.withMastodonBrowsed("masto.home.example")
+        assertEquals(listOf("masto.home.example"), book.approvedNetworkHosts, "the reader adding it is")
+        book = book.withMastodonBrowsingStopped("masto.home.example")
+        assertTrue(book.approvedNetworkHosts.isEmpty())
+        // A book saved before this was recorded counts every instance a recommendation ever added as recommended.
+        val old = """{"version":1,"browsedMastodon":["masto.home.example","mine.example"],"importedDefaults":["mastodon:masto.home.example"]}"""
+        val decoded = Json { ignoreUnknownKeys = true }.decodeFromString(AccountBook.serializer(), old)
+        assertEquals(listOf("mine.example"), decoded.approvedNetworkHosts)
     }
 
     @Test fun trustGenerationMovesOnlyWhenTheSetChanges() {

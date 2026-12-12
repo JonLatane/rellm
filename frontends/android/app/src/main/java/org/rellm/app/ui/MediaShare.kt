@@ -5,7 +5,6 @@ import android.content.Intent
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.rellm.app.AppModel
 import org.rellm.core.feed.MediaItem
@@ -18,7 +17,7 @@ import java.util.UUID
  * and history -- and the copy lives in the cache only until the next share, so private media doesn't pile up on the device.
  */
 object MediaShare {
-    private val client by lazy { OkHttpClient.Builder().callTimeout(java.time.Duration.ofMinutes(10)).build() }
+    private val client by lazy { org.rellm.core.OkHttpTransport.defaultClient.newBuilder().callTimeout(java.time.Duration.ofMinutes(10)).build() }
 
     /** The file as a content URI for the share sheet, or null when it couldn't be fetched. */
     suspend fun export(context: Context, app: AppModel, item: MediaItem): android.net.Uri? = withContext(Dispatchers.IO) {

@@ -171,12 +171,19 @@ What the Android UI shares with iOS (each part follows the iOS app's rules, whic
   reserved names such as `localhost`, `*.local`, `*.internal`; a check on the name, not DNS). The app's own server and the servers the
   reader added or signed in to that are switched on (`AccountBook.approvedRellmServers`; a server only the recommendations added,
   `autoAddedServers`, doesn't count until signed in to) are always allowed, at their port. An unapproved private address is sent nothing at
-  all (its chip says "Private address: add it to read it"), and a public-looking name is connected to only at its public addresses
-  unless the reader approved that host (`PrivateAddressGuard`, OkHttp's DNS: no second lookup to race; the reader's own Mastodon
-  instances and Bluesky PDS count as approved; behind an HTTP proxy the proxy resolves names and this isn't asked); a public server
-  can't name a private backend nor redirect there
-  (`PublicRedirectsInterceptor`); signing in, creating an account and signing out approve the account's server for that call only
-  (`approving`). What `RellmRpc` learned about backends and ports is dropped whenever the approvals change (`DestinationTrust.generation`).
+  all (its chip says "Private address: add it to read it"). Where the connection is made, every address on the reader's network -- a
+  public-looking name that resolves there (DNS rebinding included: the very address the socket connects to is judged), or an IP literal --
+  is refused unless the reader approved that exact authority, `host:port` (`PrivateAddressGuard`, checked in each socket's `connect` by
+  `GuardedSocketFactory`; `NameKeepingDns` keeps the name on each address; refusals are `PrivateAddressRefusedException`, a name that doesn't
+  resolve is not one). Approved: the servers above, the reader's Mastodon accounts' instances and the instances they added to read (not one
+  only the recommendations added, `autoAddedMastodon`), their Bluesky accounts' PDS (`AccountBook.approvedNetworkHosts`) -- and, per request
+  (`HttpRequest.privateApproved`, that URL's authority only, never a redirect elsewhere), an approved server's gRPC ports and the sibling backend
+  an approved *private* frontend names (`RellmServerClient.mayUsePrivateAddresses`), and the server or Mastodon instance the reader is signing
+  in to. A Bluesky PDS found through a DID is no approval. A connection a standing approval allowed is closed when it is withdrawn. The
+  device's own HTTP proxy is allowed (`SystemProxies`). Images, video, audio, sharing and uploads use the same client. A public server can't
+  name a private backend nor redirect there (`PublicRedirectsInterceptor`); signing in, creating an account and signing out approve the
+  account's server for that call only (`approving`). What `RellmRpc` learned about backends and ports is dropped whenever the approvals
+  change (`DestinationTrust.generation`); Events and People say why a server failed.
 * **Read state**: a history read that began before a read/unread was written never puts its older state over it, and a failed *Mark as
   unread* shows its error. (A conversation is open in only one place on Android -- the Messages panel -- so the iOS app's covered-thread and
   shared-ledger handling for a popover plus its maximized page has no counterpart here.)

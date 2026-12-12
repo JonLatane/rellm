@@ -27,17 +27,18 @@ class MastodonApi(private val transport: HttpTransport = OkHttpTransport(), priv
 
     // OAuth
 
-    suspend fun registerApp(instance: String, redirectUri: String, clientName: String, website: String?): RegisteredApp {
+    /** [approving]: the reader typed this instance in to sign in to it, which approves it for their network for this call (it may be self-hosted there). */
+    suspend fun registerApp(instance: String, redirectUri: String, clientName: String, website: String?, approving: Boolean = false): RegisteredApp {
         val fields = mutableListOf("client_name" to clientName, "redirect_uris" to redirectUri, "scopes" to SCOPES)
         if (website != null) fields += "website" to website
-        val json = send(instance, "/api/v1/apps", "POST", form = fields).first
+        val json = send(instance, "/api/v1/apps", "POST", form = fields, approving = approving).first
         return RegisteredApp(json["client_id"].text ?: throw MastodonException(MastodonException.Kind.REGISTRATION_FAILED), json["client_secret"].text)
     }
 
-    suspend fun exchangeCode(instance: String, clientId: String, clientSecret: String?, code: String, verifier: String, redirectUri: String): Tokens {
+    suspend fun exchangeCode(instance: String, clientId: String, clientSecret: String?, code: String, verifier: String, redirectUri: String, approving: Boolean = false): Tokens {
         val fields = mutableListOf("grant_type" to "authorization_code", "client_id" to clientId, "code" to code, "redirect_uri" to redirectUri, "code_verifier" to verifier)
         if (clientSecret != null) fields += "client_secret" to clientSecret
-        return tokens(send(instance, "/oauth/token", "POST", form = fields).first)
+        return tokens(send(instance, "/oauth/token", "POST", form = fields, approving = approving).first)
     }
 
     suspend fun refresh(instance: String, clientId: String, clientSecret: String?, refreshToken: String): Tokens {
@@ -57,7 +58,8 @@ class MastodonApi(private val transport: HttpTransport = OkHttpTransport(), priv
 
     // Reads
 
-    suspend fun verifyCredentials(instance: String, token: String): JSON = send(instance, "/api/v1/accounts/verify_credentials", token = token).first
+    suspend fun verifyCredentials(instance: String, token: String, approving: Boolean = false): JSON =
+        send(instance, "/api/v1/accounts/verify_credentials", token = token, approving = approving).first
 
     suspend fun lookupAccount(acct: String, instance: String, token: String?): JSON = send(instance, "/api/v1/accounts/lookup", token = token, query = listOf("acct" to acct)).first
 
@@ -111,7 +113,7 @@ class MastodonApi(private val transport: HttpTransport = OkHttpTransport(), priv
 
     private suspend fun send(
         instance: String, path: String, method: String = "GET", token: String? = null,
-        query: List<Pair<String, String>> = emptyList(), form: List<Pair<String, String>>? = null,
+        query: List<Pair<String, String>> = emptyList(), form: List<Pair<String, String>>? = null, approving: Boolean = false,
     ): Pair<JSON, HttpResponse> {
         val endpoint = ServerEndpoint(instance) ?: throw MastodonException(MastodonException.Kind.INVALID_INSTANCE)
         val url = "https://${endpoint.host}$path" + if (query.isEmpty()) "" else "?" + formEncode(query)
@@ -122,7 +124,7 @@ class MastodonApi(private val transport: HttpTransport = OkHttpTransport(), priv
             headers["Content-Type"] = "application/x-www-form-urlencoded"
             body = formEncode(form).toByteArray()
         }
-        val response = transport.send(HttpRequest(url, method, headers, body, timeoutMs))
+        val response = transport.send(HttpRequest(url, method, headers, body, timeoutMs, privateApproved = approving))
         when (response.status) {
             in 200..299 -> {}
             // Only a 401 says the token is dead: a 403 is the server refusing *this* request, which says nothing about the account.

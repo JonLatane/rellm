@@ -10,7 +10,6 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
-import okhttp3.OkHttpClient
 
 /** Plays audio in the background with a media notification and lock-screen controls; the mini player and Audio page control it. */
 class PlaybackService : MediaSessionService() {
@@ -18,7 +17,8 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
-        val http = OkHttpDataSource.Factory(OkHttpClient())
+        // The app's guarded client: a media URL from someone's post never reaches the reader's own network (PrivateAddressGuard).
+        val http = OkHttpDataSource.Factory(org.rellm.core.OkHttpTransport.defaultClient)
         val player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http)))
             .setAudioAttributes(AudioAttributes.Builder().setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).setUsage(C.USAGE_MEDIA).build(), true)

@@ -108,7 +108,7 @@ fun EventsView(events: EventsModel, showSearch: Boolean = true) {
         if (showSearch) PageSearchField(events.search, events::updateSearch, "Search events", onSubmit = events::commitSearch)
         EventControls(events)
         TopBarAccessory { CountabilibarView(events.chips, events::toggle, events::toggle) }
-        for (host in events.failedHosts) ErrorLine("$host: couldn't load events", onRetry = events::reload)
+        for (host in events.failedHosts) ErrorLine(events.failureLine(host), onRetry = events::reload)
         EventsBody(events, Modifier.weight(1f))
     }
 }
