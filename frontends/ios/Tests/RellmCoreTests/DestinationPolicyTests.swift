@@ -246,17 +246,20 @@ final class DestinationPolicyTests: XCTestCase {
     }
 
     func testOneFrontendsApprovalNeverDecidesAnotherFrontendsPort() async {
-        // two frontends name the same portless backend; only one is approved
+        // an approved frontend names the private sibling `shared.lan`, which also is a frontend of its own, unapproved, whose
+        // backend is itself: both calls resolve to the same backend name
         let said = FakeTransport { request in
             request.url?.path == "/backend_host" ? (Data("shared.lan".utf8), 200, [:]) : (Data(), 200, ["grpc-status": "16", "grpc-message": "x"])
         }
         let rpc = RellmRPC(transport: said, trust: DestinationTrust(["192.168.1.5"]))
         func ask(_ host: String) async { let _: Rellm_RefreshTokenResponse? = try? await rpc.call("Login", Rellm_LoginRequest(), on: ServerEndpoint(host)!) }
         await ask("192.168.1.5")  // approved: its backend answers on 27707, which is remembered
+        XCTAssertTrue(said.requests.contains { $0.url?.host == "shared.lan" && $0.url?.port == 27707 }, "the approved frontend reached the backend's gRPC port")
         let before = said.requests.count
-        await ask("192.168.1.6")  // not approved: 443 only, whatever the other learned
+        await ask("shared.lan")  // not approved: 443 only, whatever the other learned
         let later = said.requests.dropFirst(before).filter { $0.url?.path != "/backend_host" }
-        XCTAssertFalse(later.contains { $0.url?.port == 27707 }, "an unapproved frontend is asked at 443 only")
+        XCTAssertFalse(later.isEmpty)
+        XCTAssertTrue(later.allSatisfy { $0.url?.host == "shared.lan" && ($0.url?.port ?? 443) == 443 }, "an unapproved frontend is asked at 443 only")
     }
 
     func testSigningOutReachesThePausedServerForThatCallOnly() async {
@@ -283,5 +286,48 @@ final class DestinationPolicyTests: XCTestCase {
         await service.rememberServer("mine.example")
         let after = await service.book
         XCTAssertTrue(after.extraServers.contains("mine.example"))
+    }
+
+    /// Answers every request from a closure, counting the ones for `path`.
+    func testSigningOutKeepsTheNormalRouteWhenDiscoveryFailsAndAsksAgainOnlyWhenTheFirstTryNeverArrived() async {
+        // a server that answers the revocation: one request is enough, and nothing probes with approval
+        // (an empty message frame, then the OK trailers)
+        let trailers = Array("grpc-status: 0\r\n".utf8)
+        let reply = Data([0, 0, 0, 0, 0, 0x80, 0, 0, 0, UInt8(trailers.count)] + trailers)
+        let ok = FakeTransport { request in
+            request.url?.path.hasSuffix("DeleteRefreshToken") == true ? (reply, 200, [:]) : (Data(), 404, [:])
+        }
+        let service = AccountService(store: InMemorySecretStore(), rpc: RellmRPC(transport: ok, trust: DestinationTrust()))
+        var book = AccountBook()
+        var account = RellmAccount(host: "public.example", userId: "u", username: "me", refreshToken: "r")
+        account.accessToken = "t"
+        account.accessTokenExpiresAt = Date().addingTimeInterval(3600)
+        book.rellm = [account]
+        let seeded = book
+        await service.update { $0 = seeded }
+        await service.signOut(accountId: account.id)
+        let after = await service.book
+        XCTAssertTrue(after.rellm.isEmpty)
+        XCTAssertEqual(ok.requests.filter { $0.url?.path.hasSuffix("DeleteRefreshToken") == true }.count, 1, "sent once, on the normal route")
+    }
+
+    func testSigningOutOfAPausedPrivateServerStillReachesItOnce() async {
+        let trailers = Array("grpc-status: 0\r\n".utf8)
+        let reply = Data([0, 0, 0, 0, 0, 0x80, 0, 0, 0, UInt8(trailers.count)] + trailers)
+        let transport = FakeTransport { request in request.url?.path.hasSuffix("DeleteRefreshToken") == true ? (reply, 200, [:]) : (Data(), 404, [:]) }
+        let service = AccountService(store: InMemorySecretStore(), rpc: RellmRPC(transport: transport, trust: DestinationTrust()))
+        var account = RellmAccount(host: "192.168.1.5:8000", userId: "u", username: "me", refreshToken: "r")
+        account.accessToken = "t"
+        account.accessTokenExpiresAt = Date().addingTimeInterval(3600)
+        var book = AccountBook()
+        book.rellm = [account]
+        let seeded = book
+        await service.update { $0 = seeded }
+        await service.signOut(accountId: account.id)
+        let sent = transport.requests.filter { $0.url?.path.hasSuffix("DeleteRefreshToken") == true }
+        XCTAssertEqual(sent.count, 1, "the ordinary route sent nothing; the one-call approval sent the revocation")
+        XCTAssertEqual(sent.first?.url?.port, 8000)
+        let after = await service.book
+        XCTAssertTrue(after.rellm.isEmpty)
     }
 }
