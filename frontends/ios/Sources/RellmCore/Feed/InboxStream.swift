@@ -138,6 +138,8 @@ struct InboxStreamConnection: Sendable {
             }
             return InboxStreamEnd(delivered: delivered, error: nil)
         } catch {
+            // A token the server turned down while the stream ran (its trailers said so) isn't sent again by the next attempt.
+            if let rpc = error as? RPCError, rpc.isInvalidAuthToken { await accounts.refreshAfterRejection(accountId) }
             return InboxStreamEnd(delivered: delivered, error: error)
         }
     }

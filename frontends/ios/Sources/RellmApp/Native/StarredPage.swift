@@ -181,11 +181,12 @@ final class StarredModel: ObservableObject {
                 var added = 0
                 update(id) { group in
                     if replacing {
-                        group.posts = page.posts
-                        added = page.posts.count
+                        let shown = withoutRemovedStars(page.posts, accountId: id)
+                        group.posts = shown
+                        added = shown.count
                     } else {
                         let known = Set(group.posts.map(\.id))
-                        let new = page.posts.filter { !known.contains($0.id) }
+                        let new = withoutRemovedStars(page.posts, accountId: id).filter { !known.contains($0.id) }
                         group.posts += new
                         added = new.count
                     }
@@ -246,7 +247,18 @@ final class StarredModel: ObservableObject {
     /// is up however many cards are on screen).
     @Published var serverStarError: (postId: String, message: String)?
 
-    private func starKey(_ accountId: String, _ post: FeedPost) -> String { "\(accountId)|\(post.id)" }
+    /// One post, however it was reached: a Mastodon status is named by its address (its ID means something only to the instance that
+    /// served it, so two copies of one post have two IDs), a Bluesky post by its `at://` URI.
+    private func starKey(_ accountId: String, _ post: FeedPost) -> String {
+        let identity = post.source.kind == .mastodon ? (post.permalink?.absoluteString ?? "\(post.source.host)/\(post.sourceId)") : post.sourceId
+        return "\(accountId)|\(identity)"
+    }
+
+    /// A page of an account's list without the posts the reader has taken back here since the read began (a read that started
+    /// before the write would otherwise bring them back).
+    private func withoutRemovedStars(_ posts: [FeedPost], accountId: String) -> [FeedPost] {
+        posts.filter { serverStarOverrides[starKey(accountId, $0)] != false }
+    }
 
     /// The connected account a Mastodon/Bluesky post's star would go through; nil when there is none (or for a Rellm post), in
     /// which case the card shows the plain count.
@@ -290,7 +302,9 @@ final class StarredModel: ObservableObject {
             case .mastodon(let count): serverStarCounts[key] = count
             case .blueskyLiked(let uri): knownLikes[key] = uri
             case .blueskyUnliked: knownLikes[key] = nil
-            case .unchanged: break
+            case .unchanged:
+                // Already as asked (a like the list hadn't shown, one already gone): the count didn't move.
+                serverStarDeltas[key] = before.delta
             }
             // The account's list shows it too, so the Server tab and its count follow.
             update(accountId) { group in

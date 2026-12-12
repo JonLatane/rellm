@@ -923,7 +923,8 @@ private struct AddAccountOrServer: View {
         .task(id: knownServer ? normalized(state.server) : "") {
             guard knownServer else { return }
             let host = normalized(state.server)
-            if methodsByHost[host] == nil { methodsByHost[host] = await model.loginMethods(host: host) }
+            // (Only an answer is remembered: a lookup that failed or was cancelled is tried again next time.)
+            if methodsByHost[host] == nil, let found = await model.loginMethods(host: host), !Task.isCancelled { methodsByHost[host] = found }
         }
     }
 

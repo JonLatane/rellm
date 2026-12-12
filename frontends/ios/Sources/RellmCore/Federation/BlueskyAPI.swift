@@ -221,6 +221,21 @@ struct BlueskyAPI: Sendable {
             host: pds, method: "com.atproto.repo.deleteRecord", body: try JSONSerialization.data(withJSONObject: body), bearer: accessJwt)
     }
 
+    /// Whether a like record is still there (`com.atproto.repo.getRecord` on the account's own PDS, which -- unlike the AppView's
+    /// `viewer.like` -- knows a deletion at once and a deletion made by another client): `false` only when the PDS says it has no
+    /// such record; any other failure is thrown, so an outage never reads as "not liked".
+    func likeExists(likeURI: String, repo: String, pds: String, accessJwt: String) async throws -> Bool {
+        guard let rkey = likeURI.split(separator: "/").last.map(String.init), !rkey.isEmpty else { return false }
+        do {
+            _ = try await get(
+                host: pds, method: "com.atproto.repo.getRecord",
+                query: [("repo", repo), ("collection", "app.bsky.feed.like"), ("rkey", rkey)], bearer: accessJwt)
+            return true
+        } catch BlueskyError.http(400), BlueskyError.http(404) {
+            return false
+        }
+    }
+
     static func timestamp(_ date: Date) -> String {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime]

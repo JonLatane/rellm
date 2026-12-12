@@ -266,6 +266,16 @@ final class InboxModel: ObservableObject {
         return snapshot
     }
 
+    /// What the reader just did is laid over the stream's state only for `recentWriteWindow`; the stream is shown again once it is
+    /// over, so a change another device made meanwhile (reversing that read, say) isn't hidden until the next frame happens by.
+    private func showStreamAfterRecentWrites(_ accountId: String) {
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.recentWriteWindow + 0.25))
+            guard let self, let generation = self.streams[accountId]?.generation, self.streamStates[accountId] != nil else { return }
+            self.schedulePublish(accountId, generation: generation)
+        }
+    }
+
     func startPolling() {
         poller?.cancel()
         poller = Task { [weak self] in
@@ -386,6 +396,7 @@ final class InboxModel: ObservableObject {
         recordWrite(ids, read: !unread, accountId: accountId)
         let now = Date()
         for id in ids { recentReads[accountId, default: [:]][id] = (!unread, now) }
+        showStreamAfterRecentWrites(accountId)
         readChanges.send(ReadChange(ids: ids, unread: unread, accountId: accountId, source: source))
         guard var snapshot = snapshots[accountId] else { return }
         localChanges[accountId, default: 0] += 1
@@ -403,6 +414,7 @@ final class InboxModel: ObservableObject {
 
     func removeTag(_ tag: TagItem, accountId: String) {
         recentTagRemovals[accountId, default: [:]][tag.id] = Date()
+        showStreamAfterRecentWrites(accountId)
         guard var snapshot = snapshots[accountId] else { return }
         localChanges[accountId, default: 0] += 1
         snapshot.tags.removeAll { $0.id == tag.id }

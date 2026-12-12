@@ -66,9 +66,9 @@ final class AccountsModel: ObservableObject {
     }
 
     /// The ways `host` lets people sign in (password, and text/email codes where it offers them).
-    func loginMethods(host: String) async -> [ContactLoginMethod] {
-        guard let server = ServerEndpoint(host)?.host else { return [.password] }
-        return await session.accounts.loginMethods(host: server)
+    func loginMethods(host: String) async -> [ContactLoginMethod]? {
+        guard let server = ServerEndpoint(host)?.host else { return nil }
+        return await session.accounts.discoveredLoginMethods(host: server)
     }
 
     /// One phase of a text/email code sign-in (`AccountService.signIn(host:contact:code:consent:)`): no `code` asks the

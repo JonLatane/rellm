@@ -64,7 +64,8 @@ final class NativeSession: ObservableObject {
     /// Bumped when a purchase completes outside the Market page (a renewal, an Ask to Buy approval), so it loads again.
     @Published private(set) var marketRevision = 0
     private let defaults: UserDefaults
-    private var viewers: [String: Viewer] = [:]
+    /// (Published: a page that shows something only to admins -- the Sessions page's Admin tab -- redraws when a lookup lands.)
+    @Published private var viewers: [String: Viewer] = [:]
     /// Bumped by every `refreshAdminState`, so a lookup that finishes after the accounts changed again publishes nothing.
     private var adminRefreshGeneration = 0
     private static let starredKey = "rellm.starred.v1"

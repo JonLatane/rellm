@@ -99,7 +99,7 @@ final class MastodonServerStarTests: XCTestCase {
 final class BlueskyServerStarTests: XCTestCase {
     private let post = federatedPost(FeedSource(kind: .bluesky, host: "bsky.app"), id: "at://did:plc:bob/app.bsky.feed.post/3k")
 
-    private func setup(viewerLike: String?, _ log: Log) async -> AccountService {
+    private func setup(viewerLike: String?, _ log: Log, recordMissing: Bool = false) async -> AccountService {
         let transport = FakeTransport { request in
             let path = request.url!.path
             let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
@@ -108,6 +108,8 @@ final class BlueskyServerStarTests: XCTestCase {
             case "/xrpc/app.bsky.feed.getPosts":
                 let like = viewerLike.map { #","viewer":{"like":"\#($0)"}"# } ?? ""
                 return (Data(#"{"posts":[{"cid":"bafy1"\#(like)}]}"#.utf8), 200, [:])
+            case "/xrpc/com.atproto.repo.getRecord":
+                return recordMissing ? (Data(#"{"error":"RecordNotFound"}"#.utf8), 400, [:]) : (Data("{}".utf8), 200, [:])
             case "/xrpc/com.atproto.repo.createRecord":
                 return (Data(#"{"uri":"at://did:plc:abc/app.bsky.feed.like/NEW","cid":"c"}"#.utf8), 200, [:])
             default: return (Data("{}".utf8), 200, [:])
@@ -149,6 +151,21 @@ final class BlueskyServerStarTests: XCTestCase {
         let body = try XCTUnwrap(log.body(of: "/xrpc/com.atproto.repo.deleteRecord"))
         XCTAssertEqual(body["rkey"] as? String, "OLD")
         XCTAssertEqual(body["collection"] as? String, "app.bsky.feed.like")
+    }
+
+    func testALikeThatIsGoneIsLikedAgainWhateverTheAppViewRemembers() async throws {
+        // The AppView still shows a like the account removed (it lags), and the PDS says the record is gone: liking creates a new one.
+        let log = Log()
+        let accounts = await setup(viewerLike: "at://did:plc:abc/app.bsky.feed.like/STALE", log, recordMissing: true)
+        let result = try await accounts.setServerStar(true, post: post, accountId: "bluesky:did:plc:abc")
+        XCTAssertEqual(result, .blueskyLiked(likeURI: "at://did:plc:abc/app.bsky.feed.like/NEW"))
+        XCTAssertEqual(log.paths, ["/xrpc/app.bsky.feed.getPosts", "/xrpc/com.atproto.repo.getRecord", "/xrpc/com.atproto.repo.createRecord"])
+        // A like that is still there is left alone (checked against the PDS, not trusted).
+        let kept = Log()
+        let other = await setup(viewerLike: "at://did:plc:abc/app.bsky.feed.like/LIVE", kept)
+        let same = try await other.setServerStar(true, post: post, accountId: "bluesky:did:plc:abc")
+        XCTAssertEqual(same, .unchanged)
+        XCTAssertFalse(kept.paths.contains("/xrpc/com.atproto.repo.createRecord"))
     }
 
     func testALikeTheAppViewHasNotSeenYetIsStillRemovedAndAnExistingOneIsNotDoubled() async throws {

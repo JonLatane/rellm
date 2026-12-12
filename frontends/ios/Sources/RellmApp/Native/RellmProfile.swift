@@ -811,16 +811,23 @@ final class AdminSessionsModel: ObservableObject {
         self.account = account
     }
 
+    /// Counts reads, so only the newest one's answer (or failure) is shown: a slower, older poll never lands over a refresh.
+    private var loadSequence = 0
+
     func load() async {
         guard let data = session.dataSource(host: account.host, account: account.id) else { return }
+        loadSequence += 1
+        let sequence = loadSequence
         loading = true
-        defer { loading = false }
+        defer { if sequence == loadSequence { loading = false } }
         do {
             let latest = try await data.accountSessions()
-            if latest != listing { withAnimation(.smooth) { listing = latest } }
+            guard sequence == loadSequence else { return }
+            if latest != listing { withAnimation(Motion.smooth) { listing = latest } }
             error = nil
         } catch is CancellationError {
         } catch {
+            guard sequence == loadSequence else { return }
             self.error = WriteFailure.message(for: error)
         }
     }
