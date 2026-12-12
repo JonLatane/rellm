@@ -203,11 +203,13 @@ struct AccountBook: Codable, Equatable, Sendable {
         }
         for entry in defaults.mastodon where entry.added {
             guard take("mastodon:\(entry.host)") else { continue }
-            // An instance the reader is already signed in to needs no separate entry.
+            // An instance the reader is already signed in to needs no separate entry; one they already browse keeps its state.
             if !browsedMastodon.contains(entry.host) && !mastodon.contains(where: { $0.instanceHost == entry.host }) {
                 browsedMastodon.append(entry.host)
+                // As the web app does (`enabled = pinned_by_default`): a `configured` instance that isn't `pinned` is added but
+                // starts switched off, for the reader to opt into.
+                if !entry.pinned { setPaused(true, FeedSource(kind: .mastodon, host: entry.host)) }
             }
-            // Mastodon has no "added but not shown" state in the protocol: `configured` and `pinned` both show it.
         }
         // One Bluesky source shows at a time: the first pinned AppView, else the first configured one.
         let blueskyChoice = defaults.bluesky.first { $0.pinned } ?? defaults.bluesky.first { $0.added }

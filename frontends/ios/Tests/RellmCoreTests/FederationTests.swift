@@ -225,6 +225,17 @@ final class MastodonAccountFlowTests: XCTestCase {
         return try await accounts.finishMastodon(request, callbackURL: callback.url!)
     }
 
+    func testSigningInToARecommendedButSwitchedOffInstanceSwitchesItOn() async throws {
+        let accounts = service(routes())
+        await accounts.update { $0.apply(FederationDefaults(mastodon: [.init(host: "mastodon.example", configured: true)]), main: "main.example") }
+        var book = await accounts.book
+        XCTAssertTrue(book.isPaused(FeedSource(kind: .mastodon, host: "mastodon.example")), "configured only: added, not shown")
+        _ = try await connect(accounts)
+        book = await accounts.book
+        XCTAssertFalse(book.isPaused(FeedSource(kind: .mastodon, host: "mastodon.example")), "a new account is on, and so is its instance")
+        XCTAssertEqual(book.enabledMastodon.count, 1)
+    }
+
     func testConnectingRegistersTheAppExchangesTheCodeAndStoresTheAccount() async throws {
         let transport = routes()
         let accounts = service(transport)
