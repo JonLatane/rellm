@@ -16,8 +16,6 @@ struct URLSessionTransport: HTTPTransport {
     }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        // A public-looking name that resolves into the reader's network isn't asked (unless the reader approved that host).
-        if let host = request.url?.host, !(await PrivateAddressGuard.shared.permits(host: host)) { throw RellmClientError.destinationRefused }
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw RellmClientError.notHTTP }
         return (data, http)
@@ -29,8 +27,6 @@ enum RellmClientError: Error, Equatable {
     case httpStatus(Int)
     case grpcStatus(Int)
     case emptyResponse
-    /// The request would have gone to a private address the reader hasn't added or signed in to (`DestinationPolicy`): nothing was sent.
-    case destinationRefused
 }
 
 /// Talks to a Rellm server the way every Rellm client does: ask the frontend host where the backend lives
@@ -48,17 +44,17 @@ struct RellmServerClient: Sendable {
     }
 
     /// The ports to try for `backend` (reached through `frontend`): both for a public server or an approved one; a private
-    /// address that isn't approved is never probed on the gRPC port (`permits` refuses it outright; this is the second line).
+    /// address that isn't approved is only ever asked at 443.
     static func ports(backend: String, frontend: String, trust: DestinationTrust) -> [Int] {
         DestinationPolicy.isPublic(backend) || trust.contains(frontend) || trust.contains(backend) ? grpcPorts : [443]
     }
 
-    /// Whether the app may ask `backend` (reached through `frontend`) at all, by itself: a public name or an approved one. A private
-    /// address that isn't approved -- one only the server's recommendations added, say -- is sent nothing, at any port, whether it is
-    /// the frontend being asked for its backend or the backend itself; the reader's own sign-in there approves it for that call
-    /// (`approving`).
+    /// Whether the app may ask `backend` (reached through `frontend`) at all, by itself: a public name, an approved one, or a
+    /// private address at HTTPS's own 443. A private address that isn't approved is never sent a request at some other
+    /// explicit port (`192.168.1.5:8000`), whether it is the frontend being asked for its backend or the backend itself.
     static func permits(backend: String, frontend: String, trust: DestinationTrust) -> Bool {
         DestinationPolicy.isPublic(backend) || trust.contains(frontend) || trust.contains(backend)
+            || DestinationPolicy.port(backend) == 443
     }
 
     /// The host gRPC should be sent to for `endpoint`. Any trouble resolving it -- a server too old to have the

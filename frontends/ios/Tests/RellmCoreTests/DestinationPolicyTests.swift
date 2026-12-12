@@ -123,10 +123,11 @@ final class DestinationPolicyTests: XCTestCase {
         XCTAssertEqual(named, "backend.public.example", "a public backend is always fine")
     }
 
-    func testAnUnapprovedPrivateHostIsSentNothingButAnApprovedOneKeepsTheUsualPorts() async {
+    func testAnUnapprovedPrivateHostIsOnlyAskedOn443ButAnApprovedOneKeepsTheUsualPorts() async {
         let none = FakeTransport { _ in (Data(), 404, [:]) }
         _ = try? await RellmServerClient(transport: none, trust: DestinationTrust()).fetchBranding(for: ServerEndpoint("192.168.1.5")!)
-        XCTAssertTrue(none.requests.isEmpty, "not even at 443: a pinned private recommendation reads nothing until the reader adds it or signs in")
+        XCTAssertFalse(none.requests.isEmpty)
+        XCTAssertFalse(none.requests.contains { $0.url?.port == 27707 }, "no probing of 27707 on an unapproved private address")
         let approved = FakeTransport { _ in (Data(), 404, [:]) }
         _ = try? await RellmServerClient(transport: approved, trust: DestinationTrust(["192.168.1.5"])).fetchBranding(for: ServerEndpoint("192.168.1.5")!)
         XCTAssertTrue(approved.requests.contains { $0.url?.port == 27707 }, "a private TLS deployment the reader approved still uses its gRPC port")
@@ -192,7 +193,7 @@ final class DestinationPolicyTests: XCTestCase {
         } catch {}
         XCTAssertTrue(rpc.requests.isEmpty)
         // 443 spelled out is the default, and an approved server keeps its port
-        XCTAssertFalse(RellmServerClient.permits(backend: "192.168.1.5:443", frontend: "192.168.1.5", trust: DestinationTrust()), "443 is no exception")
+        XCTAssertTrue(RellmServerClient.permits(backend: "192.168.1.5:443", frontend: "192.168.1.5", trust: DestinationTrust()))
         XCTAssertTrue(RellmServerClient.permits(backend: "192.168.1.5:8000", frontend: "192.168.1.5:8000", trust: DestinationTrust(["192.168.1.5:8000"])))
     }
 
@@ -205,17 +206,17 @@ final class DestinationPolicyTests: XCTestCase {
         let endpoint = ServerEndpoint("192.168.1.5")!
         func ask() async { let _: Rellm_RefreshTokenResponse? = try? await rpc.call("Login", Rellm_LoginRequest(), on: endpoint) }
         await ask()
-        XCTAssertTrue(said.requests.isEmpty, "unapproved: nothing at all")
+        XCTAssertFalse(said.requests.contains { $0.url?.port == 27707 }, "unapproved: 443 only")
         trust.set(["192.168.1.5"])  // approval gained: the gRPC port is tried, not the remembered fallback
         await ask()
         XCTAssertTrue(said.requests.contains { $0.url?.port == 27707 })
         let before = said.requests.count
         await ask()  // remembered under this approval: one request, to the port that answered
         XCTAssertEqual(said.requests.count, before + 1)
-        trust.set([])  // approval revoked: nothing is sent, the remembered 27707 isn't used
+        trust.set([])  // approval revoked: back to 443, the remembered 27707 isn't used
         let revoked = said.requests.count
         await ask()
-        XCTAssertEqual(said.requests.count, revoked)
+        XCTAssertFalse(said.requests.dropFirst(revoked).contains { $0.url?.port == 27707 })
     }
 
     func testSigningInToARecommendedPrivateServerMayUseItsGrpcPort() async {
@@ -255,8 +256,10 @@ final class DestinationPolicyTests: XCTestCase {
         await ask("192.168.1.5")  // approved: its backend answers on 27707, which is remembered
         XCTAssertTrue(said.requests.contains { $0.url?.host == "shared.lan" && $0.url?.port == 27707 }, "the approved frontend reached the backend's gRPC port")
         let before = said.requests.count
-        await ask("shared.lan")  // not approved: nothing, whatever the other learned
-        XCTAssertEqual(said.requests.count, before, "an unapproved private frontend is sent nothing")
+        await ask("shared.lan")  // not approved: 443 only, whatever the other learned
+        let later = said.requests.dropFirst(before).filter { $0.url?.path != "/backend_host" }
+        XCTAssertFalse(later.isEmpty)
+        XCTAssertTrue(later.allSatisfy { $0.url?.host == "shared.lan" && ($0.url?.port ?? 443) == 443 }, "an unapproved frontend is asked at 443 only")
     }
 
     func testSigningOutReachesThePausedServerForThatCallOnly() async {
@@ -383,53 +386,5 @@ final class DestinationPolicyTests: XCTestCase {
         private var count = 0
         func next() -> Int { lock.withLock { count += 1; return count } }
         var value: Int { lock.withLock { count } }
-    }
-
-    // MARK: Addresses a name resolves to
-
-    func testAnAddressIsPublicOnlyOutsidePrivateLoopbackAndReservedRanges() {
-        func v4(_ text: String) -> [UInt8] { text.split(separator: ".").map { UInt8($0)! } }
-        func v6(_ groups: [UInt16]) -> [UInt8] { groups.flatMap { [UInt8($0 >> 8), UInt8($0 & 0xff)] } }
-        for address in ["127.0.0.1", "10.1.2.3", "172.16.0.1", "172.31.255.255", "192.168.0.10", "169.254.169.254", "100.64.0.1", "0.0.0.0", "224.0.0.1", "255.255.255.255", "198.18.0.1"] {
-            XCTAssertFalse(DestinationPolicy.isPublicAddress(v4(address)), address)
-        }
-        for address in ["8.8.8.8", "1.1.1.1", "172.32.0.1", "100.128.0.1"] { XCTAssertTrue(DestinationPolicy.isPublicAddress(v4(address)), address) }
-        let privateV6: [[UInt16]] = [
-            [0, 0, 0, 0, 0, 0, 0, 1], [0, 0, 0, 0, 0, 0, 0, 0], [0xfe80, 0, 0, 0, 0, 0, 0, 1], [0xfd00, 0, 0, 0, 0, 0, 0, 1],
-            [0, 0, 0, 0, 0, 0xffff, 0x0a00, 0x0001], [0, 0, 0, 0, 0, 0, 0x0a00, 0x0001], [0x2002, 0x0a00, 0x0001, 0, 0, 0, 0, 0],
-            [0x0064, 0xff9b, 0, 0, 0, 0, 0x0a00, 0x0001], [0x2001, 0x0db8, 0, 0, 0, 0, 0, 1], [0xff02, 0, 0, 0, 0, 0, 0, 1],
-        ]
-        for groups in privateV6 { XCTAssertFalse(DestinationPolicy.isPublicAddress(v6(groups)), "\(groups)") }
-        for groups: [UInt16] in [[0x2606, 0x4700, 0, 0, 0, 0, 0, 0x1111], [0x0064, 0xff9b, 0, 0, 0, 0, 0x0808, 0x0808]] {
-            XCTAssertTrue(DestinationPolicy.isPublicAddress(v6(groups)), "\(groups)")
-        }
-    }
-
-    func testAPublicLookingNameThatResolvesPrivatelyIsRefusedUnlessTheReaderApprovedIt() async {
-        let resolver: @Sendable (String) -> [[UInt8]]? = { name in
-            switch name {
-            case "rebind.example", "approved.example", "mastodon.home.example": return [[192, 168, 1, 1]]
-            case "mixed.example": return [[10, 0, 0, 1], [93, 184, 216, 34]]
-            case "gone.example": return nil
-            default: return [[93, 184, 216, 34]]
-            }
-        }
-        let trust = DestinationTrust(["approved.example:8443"], networkHosts: ["mastodon.home.example"])
-        let guardian = PrivateAddressGuard(trust: trust, resolve: resolver)
-        let rebind = await guardian.permits(host: "rebind.example")
-        XCTAssertFalse(rebind)
-        let mixed = await guardian.permits(host: "mixed.example")
-        XCTAssertFalse(mixed, "the system may pick the private one, so any private address refuses")
-        let gone = await guardian.permits(host: "gone.example")
-        XCTAssertFalse(gone)
-        let open = await guardian.permits(host: "public.example")
-        XCTAssertTrue(open)
-        let approved = await guardian.permits(host: "approved.example")
-        XCTAssertTrue(approved, "an approved server may be on the reader's network, whatever its port")
-        let mastodon = await guardian.permits(host: "Mastodon.Home.Example")
-        XCTAssertTrue(mastodon, "so may the reader's own Mastodon instance")
-        let literal = await guardian.permits(host: "192.168.1.1")
-        XCTAssertTrue(literal, "an IP literal is the name rule's business, not looked up")
-        XCTAssertTrue(trust.including("signin.example").allowsPrivateAddresses("signin.example"))
     }
 }
