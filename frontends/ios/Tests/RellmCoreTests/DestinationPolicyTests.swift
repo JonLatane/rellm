@@ -56,13 +56,17 @@ final class DestinationPolicyTests: XCTestCase {
         XCTAssertEqual(ok, "backend.rellm.org")
     }
 
-    func testAPrivateServerTheReaderConfiguredMayNameASiblingBackend() async {
+    func testAPrivateServerTheReaderApprovedMayNameASiblingBackendButAnUnapprovedOneMayNot() async {
+        let trust = DestinationTrust(["192.168.1.5:8000", "localhost:8000"])
         let split = FakeTransport { _ in (Data("192.168.1.9:27707".utf8), 200, [:]) }
-        let host = await RellmServerClient(transport: split).backendHost(for: ServerEndpoint("192.168.1.5:8000")!)
-        XCTAssertEqual(host, "192.168.1.9:27707", "a split LAN/dev deployment keeps working")
+        let host = await RellmServerClient(transport: split, trust: trust).backendHost(for: ServerEndpoint("192.168.1.5:8000")!)
+        XCTAssertEqual(host, "192.168.1.9:27707", "a split LAN/dev deployment the reader approved keeps working")
         let dev = FakeTransport { _ in (Data("localhost:27707".utf8), 200, [:]) }
-        let same = await RellmServerClient(transport: dev).backendHost(for: ServerEndpoint("localhost:8000")!)
+        let same = await RellmServerClient(transport: dev, trust: trust).backendHost(for: ServerEndpoint("localhost:8000")!)
         XCTAssertEqual(same, "localhost:27707")
+        // a recommendation-only (unapproved) private frontend answering directly doesn't get to choose a destination
+        let unapproved = await RellmServerClient(transport: split, trust: DestinationTrust()).backendHost(for: ServerEndpoint("192.168.1.5:8000")!)
+        XCTAssertEqual(unapproved, "192.168.1.5:8000")
     }
 
     func testAProfileDoesNotMakeTheFeedsReadAPrivateServerItNames() {
@@ -107,24 +111,44 @@ final class DestinationPolicyTests: XCTestCase {
 
     func testAPublicHopCannotHandAPrivateFrontendsLookupToAnotherPrivateBackend() async {
         // the private frontend's lookup was redirected to a public server, which names a different private backend
+        let trust = DestinationTrust(["192.168.1.5:8000"])
         let hijacked = RedirectedTransport(from: "public.example", body: "192.168.1.99:27707")
-        let host = await RellmServerClient(transport: hijacked).backendHost(for: ServerEndpoint("192.168.1.5:8000")!)
+        let host = await RellmServerClient(transport: hijacked, trust: trust).backendHost(for: ServerEndpoint("192.168.1.5:8000")!)
         XCTAssertEqual(host, "192.168.1.5:8000", "the answer didn't come from the approved frontend")
         let direct = RedirectedTransport(from: "192.168.1.5:8000", body: "192.168.1.9:27707")
-        let ok = await RellmServerClient(transport: direct).backendHost(for: ServerEndpoint("192.168.1.5:8000")!)
+        let ok = await RellmServerClient(transport: direct, trust: trust).backendHost(for: ServerEndpoint("192.168.1.5:8000")!)
         XCTAssertEqual(ok, "192.168.1.9:27707", "an answer from the frontend itself still delegates")
         let publicName = RedirectedTransport(from: "public.example", body: "backend.public.example")
-        let named = await RellmServerClient(transport: publicName).backendHost(for: ServerEndpoint("192.168.1.5:8000")!)
+        let named = await RellmServerClient(transport: publicName, trust: trust).backendHost(for: ServerEndpoint("192.168.1.5:8000")!)
         XCTAssertEqual(named, "backend.public.example", "a public backend is always fine")
     }
 
-    func testAPrivateHostIsOnlyAskedForBrandingOnThePortItWasApprovedAt() async {
-        let transport = FakeTransport { _ in (Data(), 404, [:]) }
-        _ = try? await RellmServerClient(transport: transport).fetchBranding(backendHost: "192.168.1.5")
-        XCTAssertEqual(transport.requests.compactMap(\.url?.port), [443], "no probing of the usual gRPC port on a private address")
+    func testAnUnapprovedPrivateHostIsOnlyAskedOn443ButAnApprovedOneKeepsTheUsualPorts() async {
+        let none = FakeTransport { _ in (Data(), 404, [:]) }
+        _ = try? await RellmServerClient(transport: none, trust: DestinationTrust()).fetchBranding(for: ServerEndpoint("192.168.1.5")!)
+        XCTAssertFalse(none.requests.isEmpty)
+        XCTAssertFalse(none.requests.contains { $0.url?.port == 27707 }, "no probing of 27707 on an unapproved private address")
+        let approved = FakeTransport { _ in (Data(), 404, [:]) }
+        _ = try? await RellmServerClient(transport: approved, trust: DestinationTrust(["192.168.1.5"])).fetchBranding(for: ServerEndpoint("192.168.1.5")!)
+        XCTAssertTrue(approved.requests.contains { $0.url?.port == 27707 }, "a private TLS deployment the reader approved still uses its gRPC port")
         let open = FakeTransport { _ in (Data(), 404, [:]) }
-        _ = try? await RellmServerClient(transport: open).fetchBranding(backendHost: "public.example")
-        XCTAssertEqual(open.requests.compactMap(\.url?.port), [27707, 443], "a public server is probed as always")
+        _ = try? await RellmServerClient(transport: open, trust: DestinationTrust()).fetchBranding(for: ServerEndpoint("public.example")!)
+        XCTAssertTrue(open.requests.contains { $0.url?.port == 27707 }, "a public server is probed as always")
+    }
+
+    func testAnAddressIsJudgedAsTheEndpointItBecomes() {
+        for sneaky in ["192.168.1.5#.example.com", "192.168.1.5/.example.com", "192.168.1.5?x=.example.com", "https://192.168.1.5#.example.com"] {
+            XCTAssertFalse(DestinationPolicy.allows(sneaky, trusted: [String]()), sneaky)
+        }
+        XCTAssertFalse(DestinationPolicy.allows("user@rellm.org", trusted: [String]()), "an address ServerEndpoint refuses is refused")
+        XCTAssertTrue(DestinationPolicy.allows("https://rellm.org/about", trusted: [String]()))
+    }
+
+    func testABookSavedBeforeProvenanceWasRecordedTreatsRecommendedServersAsUnapproved() throws {
+        let old = #"{"version":1,"extraServers":["dev.local","mine.example"],"importedDefaults":["server:dev.local"],"rellm":[],"mastodon":[],"bluesky":[]}"#
+        let book = try JSONDecoder().decode(AccountBook.self, from: Data(old.utf8))
+        XCTAssertEqual(book.autoAddedServers, ["dev.local"])
+        XCTAssertEqual(book.approvedRellmServers(main: "a.example"), ["a.example", "mine.example"])
     }
 
     func testAServerOnlyTheRecommendationsAddedIsNoApprovalToContactAPrivateAddress() {

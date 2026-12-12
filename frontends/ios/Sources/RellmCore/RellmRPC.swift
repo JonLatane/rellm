@@ -31,11 +31,13 @@ struct RPCError: Error, Equatable, Sendable {
 final class RellmRPC: Sendable {
     let transport: any HTTPTransport
     let timeout: TimeInterval
+    let trust: DestinationTrust
     private let locator: AuthorityCache
 
-    init(transport: any HTTPTransport = URLSessionTransport(), timeout: TimeInterval = 20) {
+    init(transport: any HTTPTransport = URLSessionTransport(), timeout: TimeInterval = 20, trust: DestinationTrust = .shared) {
         self.transport = transport
         self.timeout = timeout
+        self.trust = trust
         self.locator = AuthorityCache()
     }
 
@@ -45,11 +47,12 @@ final class RellmRPC: Sendable {
     ) async throws -> Response {
         let payload: [UInt8] = try request.serializedBytes()
         let body = GrpcWeb.requestBody(message: payload)
-        let backend = await locator.backend(for: endpoint) { await RellmServerClient(transport: self.transport).backendHost(for: endpoint) }
+        let backend = await locator.backend(for: endpoint) { await RellmServerClient(transport: self.transport, trust: self.trust).backendHost(for: endpoint) }
         let known = await locator.authority(for: backend)
-        // A private address is only ever asked at the port it was approved at (443 when none is written): the usual gRPC port
-        // is probed on public servers alone.
-        let candidates = known.map { [$0] } ?? (backend.contains(":") ? [backend] : DestinationPolicy.isPublic(backend) ? RellmServerClient.grpcPorts.map { "\(backend):\($0)" } : ["\(backend):443"])
+        // A private address that isn't approved is only ever asked at 443: the usual gRPC port is probed on public servers and
+        // approved ones alone.
+        let ports = RellmServerClient.ports(backend: backend, frontend: endpoint.host, trust: trust)
+        let candidates = known.map { [$0] } ?? (backend.contains(":") ? [backend] : ports.map { "\(backend):\($0)" })
 
         var lastError: Error = RellmClientError.emptyResponse
         for (index, authority) in candidates.enumerated() {

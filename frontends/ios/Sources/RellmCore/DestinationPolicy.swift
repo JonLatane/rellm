@@ -51,6 +51,10 @@ enum DestinationPolicy {
     /// Whether the app may contact `host` by itself: a public name, or one of the servers the reader trusts (their own and the
     /// ones they have switched on -- a recommendation they never enabled doesn't count), at that port.
     static func allows<S: Sequence>(_ host: String, trusted: S) -> Bool where S.Element == String {
+        // Judged as the address that would actually be contacted: what `ServerEndpoint` makes of it (it drops a path, query or
+        // fragment, so `192.168.1.5#.example.com` is the private host, not a public name).
+        guard let endpoint = ServerEndpoint(host) else { return false }
+        let host = endpoint.host
         if isPublic(host) { return true }
         let wanted = authority(host)
         return trusted.contains { authority($0) == wanted }
@@ -64,14 +68,14 @@ enum DestinationPolicy {
     }
 
     /// Whether a server at `frontend` may name `backend` as where its gRPC lives (`/backend_host`): a public name, the same
-    /// address, or any when the frontend is itself a private address -- those are only ever reached because the reader
-    /// configured them (a development or LAN server whose backend is another port or machine on the same network).
+    /// address, or -- only when the reader approved the frontend (`DestinationTrust`) -- another private one (a development or
+    /// LAN server whose backend is another port or machine on the same network).
     /// `answeredFrom` is the address that actually sent the answer: a private frontend whose lookup was redirected to someone
     /// else gets no say over private backends.
-    static func allowsBackend(frontend: String, named backend: String, answeredFrom: String? = nil) -> Bool {
+    static func allowsBackend(frontend: String, named backend: String, answeredFrom: String? = nil, frontendTrusted: Bool) -> Bool {
         if isPublic(backend) || authority(frontend) == authority(backend) { return true }
         if let answeredFrom, authority(answeredFrom) != authority(frontend) { return false }
-        return !isPublic(frontend)
+        return frontendTrusted
     }
 }
 
@@ -94,5 +98,25 @@ final class PublicRedirectsDelegate: NSObject, URLSessionTaskDelegate, @unchecke
             return
         }
         completionHandler(request)
+    }
+}
+
+/// The private servers the reader has approved (`AccountBook.approvedRellmServers`), as the network layer needs to know them:
+/// a private frontend may name a sibling backend, and the usual gRPC ports are probed on a private address, only for these.
+/// The app keeps it current as the accounts change; a public server never needs it.
+final class DestinationTrust: @unchecked Sendable {
+    static let shared = DestinationTrust()
+
+    private let lock = NSLock()
+    private var servers: [String] = []
+
+    init(_ servers: [String] = []) { self.servers = servers }
+
+    func set(_ servers: [String]) { lock.withLock { self.servers = servers } }
+
+    /// Whether `host` (at its port, 443 when none) is one of them.
+    func contains(_ host: String) -> Bool {
+        let wanted = DestinationPolicy.authority(host)
+        return lock.withLock { servers.contains { DestinationPolicy.authority($0) == wanted } }
     }
 }

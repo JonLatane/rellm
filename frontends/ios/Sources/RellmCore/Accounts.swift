@@ -91,14 +91,18 @@ struct AccountBook: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
         extraServers = try c.decodeIfPresent([String].self, forKey: .extraServers) ?? []
-        autoAddedServers = try c.decodeIfPresent([String].self, forKey: .autoAddedServers) ?? []
+        importedDefaults = try c.decodeIfPresent([String].self, forKey: .importedDefaults) ?? []
+        // A book saved before this was recorded can't tell the servers the reader added from those the recommendations did: the
+        // ones that were ever recommended count as recommended (kept, but no approval to contact a private address until the
+        // reader signs in to them).
+        autoAddedServers = try c.decodeIfPresent([String].self, forKey: .autoAddedServers)
+            ?? extraServers.filter { importedDefaults.contains("server:\($0)") }
         rellm = try c.decodeIfPresent([RellmAccount].self, forKey: .rellm) ?? []
         mastodon = try c.decodeIfPresent([MastodonAccount].self, forKey: .mastodon) ?? []
         bluesky = try c.decodeIfPresent([BlueskyAccount].self, forKey: .bluesky) ?? []
         browsedMastodon = try c.decodeIfPresent([String].self, forKey: .browsedMastodon) ?? []
         browsedBluesky = try c.decodeIfPresent(String.self, forKey: .browsedBluesky)
         pausedSources = try c.decodeIfPresent([String].self, forKey: .pausedSources) ?? []
-        importedDefaults = try c.decodeIfPresent([String].self, forKey: .importedDefaults) ?? []
         serverOrder = try c.decodeIfPresent([String].self, forKey: .serverOrder) ?? []
         accountOrder = try c.decodeIfPresent([String].self, forKey: .accountOrder) ?? []
     }
