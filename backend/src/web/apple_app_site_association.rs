@@ -61,9 +61,17 @@ lazy_static! {
     pub static ref APPLE_APP_SITE_ASSOCIATION_PAGES: Vec<Route> = routes![apple_app_site_association];
 }
 
+/// The app IDs to serve, as managed state: what specs set instead of the process environment (which is shared by every thread).
+/// Not managed (the server) = `APPLE_APP_IDS`.
+pub struct AppIdsOverride(pub String);
+
 #[rocket::get("/.well-known/apple-app-site-association")]
-fn apple_app_site_association() -> Result<CacheResponse<RawJson<String>>, Status> {
-    let app_ids = parse_app_ids(&std::env::var("APPLE_APP_IDS").unwrap_or_default());
+fn apple_app_site_association(configured: Option<&rocket::State<AppIdsOverride>>) -> Result<CacheResponse<RawJson<String>>, Status> {
+    let value = match configured {
+        Some(state) => state.0.clone(),
+        None => std::env::var("APPLE_APP_IDS").unwrap_or_default(),
+    };
+    let app_ids = parse_app_ids(&value);
     // Served as `application/json` with no redirect, as Apple's CDN requires. An hour: it changes only when the operator does.
     build_association(&app_ids).map(|file| CacheResponse::public(RawJson(file), 3600)).ok_or(Status::NotFound)
 }
@@ -112,19 +120,20 @@ mod tests {
         fn catch_all(_path: std::path::PathBuf) -> rocket::response::content::RawHtml<&'static str> {
             rocket::response::content::RawHtml("<html>the SPA</html>")
         }
-        let rocket = rocket::build().mount("/", (*APPLE_APP_SITE_ASSOCIATION_PAGES).clone()).mount("/", rocket::routes![catch_all]);
-        let client = Client::tracked(rocket).await.unwrap();
-
-        // (The only spec that reads this variable, so setting it can't race another.)
-        unsafe { std::env::remove_var("APPLE_APP_IDS") };
+        let serve = |ids: &str| {
+            rocket::build()
+                .manage(AppIdsOverride(ids.to_string()))
+                .mount("/", (*APPLE_APP_SITE_ASSOCIATION_PAGES).clone())
+                .mount("/", rocket::routes![catch_all])
+        };
+        let client = Client::tracked(serve("")).await.unwrap();
         assert_eq!(client.get("/.well-known/apple-app-site-association").dispatch().await.status(), Status::NotFound);
 
-        unsafe { std::env::set_var("APPLE_APP_IDS", "ABCDE12345.org.rellm.app") };
+        let client = Client::tracked(serve("ABCDE12345.org.rellm.app")).await.unwrap();
         let response = client.get("/.well-known/apple-app-site-association").dispatch().await;
         assert_eq!(response.status(), Status::Ok);
         assert_eq!(response.content_type().map(|t| t.to_string()), Some("application/json".to_string()));
         let body = response.into_string().await.unwrap();
         assert!(body.contains("ABCDE12345.org.rellm.app"), "{body}");
-        unsafe { std::env::remove_var("APPLE_APP_IDS") };
     }
 }

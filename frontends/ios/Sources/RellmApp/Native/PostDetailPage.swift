@@ -151,7 +151,14 @@ private struct PostDetailContent: View {
         case .gone:
             ContentUnavailableView("This post isn't available", systemImage: "questionmark.folder", description: Text("It may have been deleted, or you may not be allowed to see it."))
         case .loaded:
-            if let thread = model.thread { loaded(thread) }
+            if let thread = model.thread {
+                if thread.isEvent {
+                    // As the web app's `/post/<id>` does for an event's post: its own page, in this stack entry.
+                    EventDetailPage(host: model.host, eventId: model.postId)
+                } else {
+                    loaded(thread)
+                }
+            }
         }
     }
 
