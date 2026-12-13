@@ -271,7 +271,11 @@ final class InboxModel: ObservableObject {
     private func showStreamAfterRecentWrites(_ accountId: String) {
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(Self.recentWriteWindow + 0.25))
-            guard let self, let generation = self.streams[accountId]?.generation, self.streamStates[accountId] != nil else { return }
+            // (Only while the stream is what the account is shown from: once it has dropped and polling answers for it, an older
+            // stream state must not replace the newer poll.)
+            guard let self, let generation = self.streams[accountId]?.generation, self.streamStates[accountId] != nil,
+                self.live.contains(accountId)
+            else { return }
             self.schedulePublish(accountId, generation: generation)
         }
     }
