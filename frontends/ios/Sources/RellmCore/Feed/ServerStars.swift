@@ -73,16 +73,16 @@ extension AccountService {
                 for uri in [knownLike, target.viewerLike].compactMap({ $0 }) where !candidates.contains(uri) { candidates.append(uri) }
                 var live: [String] = []
                 for uri in candidates {
-                    if try await api.likeExists(likeURI: uri, repo: account.did, pds: account.pdsHost, accessJwt: account.accessJwt) {
-                        live.append(uri)
-                    }
+                    // Still there *and* a like of this post: a record key alone doesn't say what it likes.
+                    let subject = try await api.likeSubject(likeURI: uri, repo: account.did, pds: account.pdsHost, accessJwt: account.accessJwt)
+                    if subject == post.sourceId { live.append(uri) }
                 }
                 switch (starring, live.first) {
                 case (true, nil):
                     let created = try await api.like(
                         uri: post.sourceId, cid: target.cid, repo: account.did, pds: account.pdsHost, accessJwt: account.accessJwt)
                     return .blueskyLiked(likeURI: created)
-                case (false, _) where !candidates.isEmpty:
+                case (false, _) where !live.isEmpty || !candidates.isEmpty:
                     // Every live record for the post goes (one that is already gone needs nothing).
                     for like in live {
                         try await api.unlike(likeURI: like, repo: account.did, pds: account.pdsHost, accessJwt: account.accessJwt)

@@ -99,7 +99,7 @@ final class MastodonServerStarTests: XCTestCase {
 final class BlueskyServerStarTests: XCTestCase {
     private let post = federatedPost(FeedSource(kind: .bluesky, host: "bsky.app"), id: "at://did:plc:bob/app.bsky.feed.post/3k")
 
-    private func setup(viewerLike: String?, _ log: Log, recordMissing: Bool = false, missingKeys: Set<String> = []) async -> AccountService {
+    private func setup(viewerLike: String?, _ log: Log, recordMissing: Bool = false, missingKeys: Set<String> = [], otherPostKeys: Set<String> = []) async -> AccountService {
         let transport = FakeTransport { request in
             let path = request.url!.path
             let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
@@ -111,7 +111,10 @@ final class BlueskyServerStarTests: XCTestCase {
             case "/xrpc/com.atproto.repo.getRecord":
                 let query = request.url?.query ?? ""
                 let gone = recordMissing || missingKeys.contains { query.hasSuffix("rkey=\($0)") || query.contains("rkey=\($0)&") }
-                return gone ? (Data(#"{"error":"RecordNotFound"}"#.utf8), 400, [:]) : (Data("{}".utf8), 200, [:])
+                let elsewhere = otherPostKeys.contains { query.hasSuffix("rkey=\($0)") || query.contains("rkey=\($0)&") }
+                let subject = elsewhere ? "at://did:plc:carol/app.bsky.feed.post/other" : "at://did:plc:bob/app.bsky.feed.post/3k"
+                return gone ? (Data(#"{"error":"RecordNotFound"}"#.utf8), 400, [:])
+                    : (Data(#"{"value":{"subject":{"uri":"\#(subject)"}}}"#.utf8), 200, [:])
             case "/xrpc/com.atproto.repo.createRecord":
                 return (Data(#"{"uri":"at://did:plc:abc/app.bsky.feed.like/NEW","cid":"c"}"#.utf8), 200, [:])
             default: return (Data("{}".utf8), 200, [:])
@@ -200,5 +203,17 @@ final class BlueskyServerStarTests: XCTestCase {
         let liked = try await other.setServerStar(true, post: post, accountId: "bluesky:did:plc:abc", knownLike: remembered)
         XCTAssertEqual(liked, .unchanged, "the live replacement already is the like: no duplicate")
         XCTAssertFalse(kept.paths.contains("/xrpc/com.atproto.repo.createRecord"))
+    }
+
+    func testAKeyThatNowLikesAnotherPostIsNeverDeleted() async throws {
+        let remembered = "at://did:plc:abc/app.bsky.feed.like/REUSED"
+        let real = "at://did:plc:abc/app.bsky.feed.like/REAL"
+        let log = Log()
+        let accounts = await setup(viewerLike: real, log, otherPostKeys: ["REUSED"])
+        let removed = try await accounts.setServerStar(false, post: post, accountId: "bluesky:did:plc:abc", knownLike: remembered)
+        XCTAssertEqual(removed, .blueskyUnliked)
+        let deleted = log.paths.enumerated().filter { $0.element == "/xrpc/com.atproto.repo.deleteRecord" }.count
+        XCTAssertEqual(deleted, 1)
+        XCTAssertEqual(log.body(of: "/xrpc/com.atproto.repo.deleteRecord")?["rkey"] as? String, "REAL")
     }
 }

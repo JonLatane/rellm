@@ -226,15 +226,17 @@ struct BlueskyAPI: Sendable {
     /// Whether a like record is still there (`com.atproto.repo.getRecord` on the account's own PDS, which -- unlike the AppView's
     /// `viewer.like` -- knows a deletion at once and a deletion made by another client): `false` only when the PDS says it has no
     /// such record; any other failure is thrown, so an outage never reads as "not liked".
-    func likeExists(likeURI: String, repo: String, pds: String, accessJwt: String) async throws -> Bool {
-        guard let rkey = likeURI.split(separator: "/").last.map(String.init), !rkey.isEmpty else { return false }
+    /// The post the like record at `likeURI` is a like *of* (`value.subject.uri`), or nil when the account's PDS has no such
+    /// record. A record key says nothing about which post it likes, so a caller about to delete one checks this first.
+    func likeSubject(likeURI: String, repo: String, pds: String, accessJwt: String) async throws -> String? {
+        guard let rkey = likeURI.split(separator: "/").last.map(String.init), !rkey.isEmpty else { return nil }
         do {
-            _ = try await get(
+            let record = try await get(
                 host: pds, method: "com.atproto.repo.getRecord",
                 query: [("repo", repo), ("collection", "app.bsky.feed.like"), ("rkey", rkey)], bearer: accessJwt)
-            return true
+            return record["value"]?["subject"]?["uri"]?.text ?? ""
         } catch BlueskyError.recordNotFound {
-            return false
+            return nil
         }
     }
 
