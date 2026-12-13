@@ -766,7 +766,7 @@ struct AddFormState: Equatable {
     /// The server and contact the challenge's code was sent for: the code (and the contact) go back to exactly those, whatever
     /// the form says by then -- never to another server the reader has switched the Server field to.
     var challengeHost: String?
-    var challengeContact: String?
+    var challengeContact: ContactLogin?
     var codeRequest = 0
 
     /// Picks a sign-in method. Each has its own contact value and consent (agreeing to a text isn't agreeing to an email),

@@ -825,8 +825,9 @@ final class AdminSessionsModel: ObservableObject {
             guard sequence == loadSequence else { return }
             if latest != listing { withAnimation(Motion.smooth) { listing = latest } }
             error = nil
-        } catch is CancellationError {
         } catch {
+            // A read cancelled because the page or tab was left surfaces as a URLError, not a CancellationError: neither is a failure.
+            guard !Task.isCancelled, !(error is CancellationError), (error as? URLError)?.code != .cancelled else { return }
             guard sequence == loadSequence else { return }
             self.error = WriteFailure.message(for: error)
         }
