@@ -139,7 +139,7 @@ extension URLSessionTransport {
             let route = route(privateApproved)
             try await checkAddress(of: request, route: route, privateApproved: privateApproved)
             do {
-                let (bytes, response) = try await route.session.bytes(for: request)
+                let (bytes, response) = try await route.session.bytes(for: request, delegate: SameAuthorityRedirects())
                 guard let http = response as? HTTPURLResponse else {
                     bytes.task.cancel()
                     throw RellmClientError.notHTTP
@@ -155,6 +155,25 @@ extension URLSessionTransport {
         }
     #endif
 }
+
+#if !canImport(FoundationNetworking)
+    /// A stream carries the account's token and its reconnect policy reads the answer as the *server's*, so it follows a redirect
+    /// only within its own authority (host and port); any other is handed back as the response (a 3xx, which is no stream).
+    private final class SameAuthorityRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        func urlSession(
+            _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            completionHandler(Self.staysWithin(from: task.originalRequest?.url, to: request.url) ? request : nil)
+        }
+
+        static func staysWithin(from: URL?, to: URL?) -> Bool {
+            guard let from, let to, to.scheme?.lowercased() == "https", from.scheme?.lowercased() == "https",
+                let a = from.host?.lowercased(), let b = to.host?.lowercased() else { return false }
+            return a == b && (from.port ?? 443) == (to.port ?? 443)
+        }
+    }
+#endif
 
 enum RellmClientError: Error, Equatable {
     case notHTTP

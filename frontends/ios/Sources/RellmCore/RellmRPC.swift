@@ -121,6 +121,7 @@ final class RellmRPC: Sendable {
     ) async throws -> AsyncThrowingStream<Response, Error> {
         let payload: [UInt8] = try request.serializedBytes()
         let body = GrpcWeb.requestBody(message: payload)
+        let approvals = self.trust, approvedAt = approvals.approvalGeneration  // read first: an approval withdrawn meanwhile ends the stream
         var route = try await route(to: endpoint, approving: false)
         if route.candidates.count > 1 {
             // The port isn't known yet. A stream's timeout is how long it may stay quiet, so it can't probe with a short one:
@@ -141,7 +142,11 @@ final class RellmRPC: Sendable {
                 if let status = response.value(forHTTPHeaderField: "grpc-status").flatMap({ Int($0) }), status != 0 {
                     throw RPCError(code: status, message: response.value(forHTTPHeaderField: "grpc-message"))
                 }
-                return Self.messages(of: chunks, as: Response.self)
+                // A stream approved for a private address lasts as long as that approval: when the reader's approved servers change
+                // (`generation`) it ends, and the reconnect asks the question again under the new set -- refused if withdrawn.
+                                var stillApproved: (@Sendable () -> Bool)?
+                if route.privateApproved { stillApproved = { @Sendable in approvals.approvalGeneration == approvedAt } }
+                return Self.messages(of: chunks, as: Response.self, stillApproved: stillApproved)
             } catch let error as RPCError {
                 throw error
             } catch RellmClientError.httpStatus(let status) where [404, 405, 501].contains(status) {
@@ -158,10 +163,14 @@ final class RellmRPC: Sendable {
     /// (`AsyncThrowingStream(unfolding:)` over the transport's own pull-based chunks): a message is read and decoded only when
     /// the consumer asks for it, so a slow consumer never lets frames pile up in memory -- the rest waits in the connection.
     private static func messages<Response: SwiftProtobuf.Message>(
-        of chunks: AsyncThrowingStream<[UInt8], Error>, as _: Response.Type
+        of chunks: AsyncThrowingStream<[UInt8], Error>, as _: Response.Type, stillApproved: (@Sendable () -> Bool)? = nil
     ) -> AsyncThrowingStream<Response, Error> {
         let decoder = MessageDecoder(chunks)
-        return AsyncThrowingStream(unfolding: { try await decoder.next() as Response? })
+        return AsyncThrowingStream(unfolding: {
+            // Checked before every frame (the server's 25 s heartbeat bounds how long a withdrawn approval is honored).
+            if let stillApproved, !stillApproved() { throw RellmClientError.destinationRefused }
+            return try await decoder.next() as Response?
+        })
     }
 
     /// One body's frames, decoded as they are asked for (calls are sequential: one consumer pulls).

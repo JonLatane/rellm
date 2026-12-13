@@ -241,6 +241,30 @@ final class InboxStreamTests: XCTestCase {
         XCTAssertEqual(received.all, frames)
     }
 
+    func testAStreamOnAPrivateAddressEndsWhenItsApprovalIsWithdrawn() async throws {
+        var frames: [Rellm_InboxFrame] = []
+        for index in 0..<3 {
+            var frame = Rellm_InboxFrame()
+            frame.cursor = Google_Protobuf_Timestamp(date: Date(timeIntervalSince1970: 1000 + Double(index)))
+            frames.append(frame)
+        }
+        let server = StreamingServer(frames: frames)
+        let trust = DestinationTrust(["192.168.1.5"])
+        let rpc = RellmRPC(transport: server, trust: trust)
+        let stream: AsyncThrowingStream<Rellm_InboxFrame, Error> = try await rpc.serverStream(
+            "StreamInbox", Rellm_StreamInboxRequest(), on: ServerEndpoint("192.168.1.5")!, accessToken: "token-1")
+        var iterator = stream.makeAsyncIterator()
+        let first = try await iterator.next()
+        XCTAssertEqual(first, frames[0])
+        trust.set([])  // the reader switches that server off
+        do {
+            _ = try await iterator.next()
+            XCTFail("the stream kept delivering on an approval that was withdrawn")
+        } catch {
+            XCTAssertEqual(error as? RellmClientError, .destinationRefused)
+        }
+    }
+
     func testFramesAreReadFromTheConnectionOnlyWhenAskedFor() async throws {
         // The chunker pulls bytes only as far as the frame being asked for (a read-ahead is what would pile up in memory).
         final class Counter: @unchecked Sendable { var pulled = 0 }
