@@ -475,6 +475,67 @@ final class PushSyncTests: XCTestCase {
         XCTAssertTrue(registered.allSatisfy { $0 == device.token } && !registered.isEmpty)
     }
 
+    func testOptingOutStillTakesTheSavedTokenOffBeforeAppleAnswers() async throws {
+        let fake = FakeRellm()
+        let (accounts, rellm) = try await signedIn(fake)
+        var saved = device
+        saved.token = String(repeating: "cd", count: 32)
+        await accounts.setPushDevice(saved)
+        await accounts.syncPush(enabled: false)
+        let removed = fake.calls("UnregisterApnsDevice").compactMap { try? Rellm_UnregisterApnsDeviceRequest(serializedBytes: $0.body).deviceToken }
+        XCTAssertEqual(removed.count, rellm.count, "every account's registration of the saved token came off")
+        XCTAssertTrue(removed.allSatisfy { $0 == saved.token })
+        XCTAssertEqual(fake.calls("RegisterApnsDevice").count, 0)
+    }
+
+    func testARefreshAnsweredAfterANewerSignInNeverOverwritesIt() async throws {
+        let fake = FakeRellm()
+        let (accounts, rellm) = try await signedIn(fake)
+        let id = rellm[0].id
+        let release = Flag()
+        fake.on("AccessToken") { _ in
+            while !release.isSet { Thread.sleep(forTimeInterval: 0.01) }
+            var response = Rellm_AccessTokenResponse()
+            response.accessToken.token = "old-session-access"
+            response.refreshToken.token = "old-session-renewed"
+            return .success(try response.serializedBytes())
+        }
+        await accounts.update { book in
+            book.rellm[book.rellm.firstIndex { $0.id == id }!].accessTokenExpiresAt = Date().addingTimeInterval(-10)
+        }
+        let refreshing = Task { try? await accounts.accessToken(for: id) }
+        try await Task.sleep(for: .milliseconds(300))
+        await accounts.update { book in  // (a new login for the same account lands while the old session's refresh is out)
+            book.rellm[book.rellm.firstIndex { $0.id == id }!].refreshToken = "newer-refresh"
+            book.rellm[book.rellm.firstIndex { $0.id == id }!].accessToken = "newer-access"
+        }
+        release.set(true)
+        _ = await refreshing.value
+        let book = await accounts.book
+        let kept = book.rellm.first { $0.id == id }
+        XCTAssertEqual(kept?.refreshToken, "newer-refresh")
+        XCTAssertEqual(kept?.accessToken, "newer-access")
+    }
+
+    func testAStalledRefreshCannotHoldUpSignOutAfterTheRevokeIsRejected() async throws {
+        let fake = FakeRellm()
+        let (accounts, rellm) = try await signedIn(fake)
+        await accounts.setSignOutCleanupBudget(0.3, tokenBudget: 0.3)
+        let release = Flag()
+        fake.on("DeleteRefreshToken") { _ in .failure(RPCError(code: RPCError.unauthenticated, message: "invalid_auth_token")) }
+        fake.on("AccessToken") { _ in
+            while !release.isSet { Thread.sleep(forTimeInterval: 0.01) }
+            return .failure(RPCError(code: 14, message: "unavailable"))
+        }
+        let began = Date()
+        await accounts.signOut(accountId: rellm[0].id)
+        let took = Date().timeIntervalSince(began)
+        release.set(true)
+        XCTAssertLessThan(took, 3, "the refresh was waited for only as long as the token budget")
+        let book = await accounts.book
+        XCTAssertNil(book.rellm.first { $0.id == rellm[0].id }, "and the account was still forgotten here")
+    }
+
     func testAHungCleanupCallCannotHoldUpEndingTheSession() async throws {
         let fake = FakeRellm()
         let (accounts, rellm) = try await signedIn(fake)

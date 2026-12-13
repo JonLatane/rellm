@@ -322,7 +322,10 @@ actor AccountService {
         if let deviceName { request.deviceName = deviceName }
         do {
             let response: Rellm_AccessTokenResponse = try await rpc.call("AccessToken", request, on: try endpoint(account.host), approving: approving)
-            guard let index = book.rellm.firstIndex(where: { $0.id == account.id }) else { throw AccountError.unknownAccount }
+            // (Only into the session that asked: a sign-in that replaced the account meanwhile has its own credentials, which an
+            // answer to the old refresh token must never overwrite.)
+            guard let index = book.rellm.firstIndex(where: { $0.id == account.id && $0.refreshToken == account.refreshToken })
+            else { throw AccountError.unknownAccount }
             book.rellm[index].accessToken = response.accessToken.token
             book.rellm[index].accessTokenExpiresAt = response.accessToken.hasExpiresAt ? response.accessToken.expiresAt.date : nil
             // A renewed refresh token (a sliding expiry) is returned only when there is one to store.
@@ -332,7 +335,7 @@ actor AccountService {
             save()
             return response.accessToken.token
         } catch let error as RPCError where error.isSessionEnded {
-            if let index = book.rellm.firstIndex(where: { $0.id == account.id }) {
+            if let index = book.rellm.firstIndex(where: { $0.id == account.id && $0.refreshToken == account.refreshToken }) {
                 book.rellm[index].needsPassword = true
                 book.rellm[index].accessToken = nil
                 book.rellm[index].accessTokenExpiresAt = nil
@@ -364,7 +367,11 @@ actor AccountService {
     static let signOutCleanupBudget: TimeInterval = 8
     /// (Shortened by tests.)
     private var cleanupBudget = AccountService.signOutCleanupBudget
-    func setSignOutCleanupBudget(_ seconds: TimeInterval) { cleanupBudget = seconds }
+    private var tokenBudget = AccountService.signOutTokenBudget
+    func setSignOutCleanupBudget(_ seconds: TimeInterval, tokenBudget: TimeInterval? = nil) {
+        cleanupBudget = seconds
+        if let tokenBudget { self.tokenBudget = tokenBudget }
+    }
     /// How long a sign-out waits for a fresh access token for `DeleteRefreshToken` before using the one it has.
     static let signOutTokenBudget: TimeInterval = 5
 
@@ -458,15 +465,16 @@ actor AccountService {
                     // A token usable *now* (the cleanup may have used up the one it started with) -- of the session being ended, and not
                     // waited for past `signOutTokenBudget`: the one in hand is the fallback.
                     if stillThisSession() {
-                        let fresh = await bounded(Self.signOutTokenBudget) { [self] in try? await self.accessToken(for: accountId, approving: approving) }
+                        let fresh = await bounded(tokenBudget) { [self] in try? await self.accessToken(for: accountId, approving: approving) }
                         if let fresh = fresh ?? nil, stillThisSession() { token = fresh }
                     }
                     do {
                         let _: Google_Protobuf_Empty = try await rpc.call(
                             "DeleteRefreshToken", Rellm_DeleteRefreshTokenRequest(), on: endpoint, accessToken: token, approving: approving)
                     } catch let error as RPCError where error.isInvalidAuthToken && stillThisSession() {
-                        let fresh = try await refresh(accountId, approving: approving)
-                        guard stillThisSession() else { throw AccountError.sessionEnded }
+                        // (Not waited for past the token budget: a refresh stalled elsewhere can't hold the sign-out up either.)
+                        let replaced = await bounded(tokenBudget) { [self] in try? await self.refresh(accountId, approving: approving) }
+                        guard let fresh = replaced ?? nil, stillThisSession() else { throw AccountError.sessionEnded }
                         let _: Google_Protobuf_Empty = try await rpc.call(
                             "DeleteRefreshToken", Rellm_DeleteRefreshTokenRequest(), on: endpoint, accessToken: fresh, approving: approving)
                     }

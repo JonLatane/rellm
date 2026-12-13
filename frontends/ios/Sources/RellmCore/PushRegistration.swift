@@ -122,7 +122,8 @@ extension AccountService {
     /// A token only an earlier launch saved (not yet confirmed by Apple for *this* install -- a restored backup may be a different
     /// phone) is never registered with a server, only taken off one.
     func syncPush(enabled: Bool) async {
-        await runPushSync(device: pushDeviceConfirmed ? pushDevice : nil, enabled: enabled, retiring: nil)
+        // (Opting out still takes the saved token off the servers; only making registrations waits for Apple.)
+        await runPushSync(device: pushDevice, enabled: enabled, retiring: nil, mayRegister: pushDeviceConfirmed)
     }
 
     func syncPush(device: PushDevice?, enabled: Bool, retiring: PushDevice? = nil) async {
@@ -130,9 +131,12 @@ extension AccountService {
         await runPushSync(device: device, enabled: enabled, retiring: retiring)
     }
 
-    private func runPushSync(device: PushDevice?, enabled: Bool, retiring: PushDevice?) async {
+    private func runPushSync(device: PushDevice?, enabled: Bool, retiring: PushDevice?, mayRegister: Bool = true) async {
         if let retiring { retirePushToken(retiring.token) }
-        let actions = pushRegistrations.plan(accounts: book.rellm, device: device, enabled: enabled)
+        var actions = pushRegistrations.plan(accounts: book.rellm, device: device, enabled: enabled)
+        if !mayRegister {
+            actions.removeAll { if case .unregister = $0 { return false } else { return true } }
+        }
         // (A token that changed within this launch is retired like one an earlier launch left; both land in the same set, once.)
         for case .replace(let accountId, let old) in actions { addPushRemoval(PushRemoval(accountId: accountId, token: old)) }
         // (A removal that fails stays pending and is asked again at the next sync; none of it is waited for here.)
