@@ -12,6 +12,9 @@ final class PostDetailModel: ObservableObject {
     /// The post is an event's and its event page can be read: the page shows that instead (the web app's redirect). When the event
     /// can't be read (no visible dates, moderated), the post itself is shown.
     @Published private(set) var opensAsEvent = false
+    /// What the event page is opened on once the post resolved to an event: the series' own ID (the page's identity from then on,
+    /// so a date deleted from it leaves the series open), the event as read, and the account that read it.
+    private(set) var resolvedEvent: (id: String, detail: EventDetail, accountId: String?)?
     @Published private(set) var busy = false
     @Published var actionError: String?
     let host: String
@@ -35,10 +38,30 @@ final class PostDetailModel: ObservableObject {
             state = .failed("That server's address isn't valid.")
             return
         }
+        let loadingFor = account?.id
         async let who = session.viewer(host: host)
         do {
-            if let loaded = try await data.thread(postId: postId) {
-                opensAsEvent = loaded.isEvent ? (try? await data.eventDetail(eventId: postId)) != nil : false
+            if let resolved = resolvedEvent {
+                // Already the event's page: it stays so while the series can be read, whatever became of the date the link named.
+                if let event = try? await data.eventDetail(eventId: resolved.id) {
+                    guard loadingFor == account?.id else { await load(force: true); return }
+                    resolvedEvent = (resolved.id, event, loadingFor)
+                } else {
+                    resolvedEvent = nil
+                    opensAsEvent = false
+                    thread = nil
+                    state = .loading
+                    await load(force: true)
+                    return
+                }
+            } else if let loaded = try await data.thread(postId: postId) {
+                var event: EventDetail?
+                if loaded.isEvent { event = try? await data.eventDetail(eventId: postId) }
+                // The reader switched accounts while this was loading: the answer is the old account's (what it could read decides
+                // between the post and the event), and one for the account now in use is asked for again.
+                guard loadingFor == account?.id else { await load(force: true); return }
+                if let event { resolvedEvent = (event.id, event, loadingFor) }
+                opensAsEvent = event != nil
                 thread = loaded
                 state = .loaded
             } else {
@@ -158,7 +181,8 @@ private struct PostDetailContent: View {
             if let thread = model.thread {
                 if model.opensAsEvent {
                     // As the web app's `/post/<id>` does for an event's post: its own page, in this stack entry.
-                    EventDetailPage(host: model.host, eventId: model.postId)
+                    EventDetailPage(host: model.host, eventId: model.resolvedEvent?.id ?? model.postId, linkedOccasionId: model.postId,
+                                    preloaded: model.resolvedEvent.map { ($0.detail, $0.accountId) })
                 } else {
                     loaded(thread)
                 }

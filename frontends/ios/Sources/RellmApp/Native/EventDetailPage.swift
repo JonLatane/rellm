@@ -15,16 +15,24 @@ final class EventDetailModel: ObservableObject {
     @Published var actionError: String?
     let host: String
     let eventId: String
+    /// The occasion the link named (its own post's ID, or the occasion's), when the page was opened on one date of a series by a
+    /// post link: only the *first* selection uses it, the event itself is asked for by `eventId`.
+    let linkedOccasionId: String?
     private let session: NativeSession
     private var started = false
+    /// An event the opener already read, for the account it was read as: the first load uses it instead of asking again.
+    private var preloaded: (detail: EventDetail, accountId: String?)?
     /// The account (`RellmAccount.id`, nil when signed out) the event on screen was loaded for: what it holds of the reader's
     /// own answer belongs to that account alone.
     private(set) var loadedAccountId: String?
 
-    init(session: NativeSession, host: String, eventId: String) {
+    init(session: NativeSession, host: String, eventId: String, linkedOccasionId: String? = nil,
+         preloaded: (detail: EventDetail, accountId: String?)? = nil) {
         self.session = session
         self.host = host
         self.eventId = eventId
+        self.linkedOccasionId = linkedOccasionId
+        self.preloaded = preloaded
     }
 
     var account: RellmAccount? { session.book.activeRellmAccount(on: host) }
@@ -58,7 +66,13 @@ final class EventDetailModel: ObservableObject {
         async let who = session.viewer(host: host)
         do {
             // (The link's ID may name one occasion's post; once the event is known, it is asked for by its own ID.)
-            let fetched = try await data.eventDetail(eventId: detail?.id ?? eventId)
+            let fetched: EventDetail?
+            if let pre = preloaded, detail == nil, pre.accountId == loadingFor {
+                fetched = pre.detail
+            } else {
+                fetched = try await data.eventDetail(eventId: detail?.id ?? eventId)
+            }
+            preloaded = nil
             // The reader switched accounts while this was loading: it is the old account's view (and its private note), and a
             // load for the account now in use has replaced or will replace it. Asked for here, not left to the RSVP form's own
             // reload: before the first answer arrives that form isn't on screen, and the page would wait for it forever.
@@ -73,7 +87,8 @@ final class EventDetailModel: ObservableObject {
                 if selectedOccasionId == nil || !loaded.occasions.contains(where: { $0.id == selectedOccasionId }) {
                     // The date the link names (a web event URL can be one occasion's), else the next one that hasn't ended, else the first.
                     // (A web event link names an occasion by its own *post's* ID -- the Elm `findOccasion`.)
-                    if selectedOccasionId == nil, let named = loaded.occasions.first(where: { $0.editablePost.id == eventId || $0.id == eventId }) {
+                    let wanted = linkedOccasionId ?? eventId
+                    if selectedOccasionId == nil, let named = loaded.occasions.first(where: { $0.editablePost.id == wanted || $0.id == wanted }) {
                         selectedOccasionId = named.id
                     } else {
                         let now = Date()
@@ -203,12 +218,14 @@ final class EventDetailModel: ObservableObject {
 struct EventDetailPage: View {
     let host: String
     let eventId: String
+    var linkedOccasionId: String?
+    var preloaded: (detail: EventDetail, accountId: String?)?
     @EnvironmentObject private var session: NativeSession
     @StateObject private var holder = Holder()
     @Environment(\.barInset) private var barInset
 
     var body: some View {
-        let model = holder.model(session: session, host: host, eventId: eventId)
+        let model = holder.model(session: session, host: host, eventId: eventId, linkedOccasionId: linkedOccasionId, preloaded: preloaded)
         EventDetailContent(model: model)
             .sourceThemed(host: host)
             .contentMargins(.bottom, barInset, for: .scrollContent)
@@ -222,9 +239,10 @@ struct EventDetailPage: View {
     @MainActor
     final class Holder: ObservableObject {
         private var created: EventDetailModel?
-        func model(session: NativeSession, host: String, eventId: String) -> EventDetailModel {
+        func model(session: NativeSession, host: String, eventId: String, linkedOccasionId: String?,
+                   preloaded: (detail: EventDetail, accountId: String?)?) -> EventDetailModel {
             if let created, created.host == host, created.eventId == eventId { return created }
-            let model = EventDetailModel(session: session, host: host, eventId: eventId)
+            let model = EventDetailModel(session: session, host: host, eventId: eventId, linkedOccasionId: linkedOccasionId, preloaded: preloaded)
             created = model
             return model
         }
