@@ -32,7 +32,7 @@ actor AccountService {
     private let now: @Sendable () -> Date
     private let deviceName: String?
     /// One refresh at a time per account: concurrent callers wait for it and share its result.
-    private var refreshes: [String: (approving: Bool, task: Task<String, Error>)] = [:]
+    private var refreshes: [String: (approving: Bool, refreshToken: String, task: Task<String, Error>)] = [:]
     /// What this launch has told each server about the push device (see `syncPush`).
     private(set) var pushRegistrations = PushRegistrations()
     /// This install's APNs token, once the app has one (set by `syncPush`).
@@ -299,7 +299,10 @@ actor AccountService {
     }
 
     func refresh(_ accountId: String, approving: Bool = false) async throws -> String {
-        if let running = refreshes[accountId] {
+        guard let account = book.rellm.first(where: { $0.id == accountId }) else { throw AccountError.unknownAccount }
+        // (Shared only within one session: a refresh that is out for a *replaced* session -- a sign-in has since given the account new
+        // credentials -- will be refused when it lands, so a request of the new session never joins it, nor takes its answer.)
+        if let running = refreshes[accountId], running.refreshToken == account.refreshToken {
             // One refresh at a time per account. A request that needs approval (a sign-out) joins an ordinary one, but if that
             // one fails -- it may only have lacked the permission -- it asks again itself, once the first has been cleared.
             if !approving || running.approving { return try await running.task.value }
@@ -309,9 +312,8 @@ actor AccountService {
             if refreshes[accountId]?.task == running.task { refreshes[accountId] = nil }
             return try await refresh(accountId, approving: true)
         }
-        guard let account = book.rellm.first(where: { $0.id == accountId }) else { throw AccountError.unknownAccount }
         let task = Task<String, Error> { try await self.refreshNow(account, approving: approving) }
-        refreshes[accountId] = (approving, task)
+        refreshes[accountId] = (approving, account.refreshToken, task)
         defer { if refreshes[accountId]?.task == task { refreshes[accountId] = nil } }
         return try await task.value
     }
@@ -473,8 +475,13 @@ actor AccountService {
                             "DeleteRefreshToken", Rellm_DeleteRefreshTokenRequest(), on: endpoint, accessToken: token, approving: approving)
                     } catch let error as RPCError where error.isInvalidAuthToken && stillThisSession() {
                         // (Not waited for past the token budget: a refresh stalled elsewhere can't hold the sign-out up either.)
-                        let replaced = await bounded(tokenBudget) { [self] in try? await self.refresh(accountId, approving: approving) }
-                        guard let fresh = replaced ?? nil, stillThisSession() else { throw AccountError.sessionEnded }
+                        // (What went wrong is kept: a route that failed is another pass's to try, with the one-call approval; only a session
+                        // that really ended, or a refresh that ran out of time, ends it here.)
+                        let replaced = await bounded(tokenBudget) { [self] () -> Result<String, Error> in
+                            do { return .success(try await self.refresh(accountId, approving: approving)) } catch { return .failure(error) }
+                        }
+                        guard let outcome = replaced, stillThisSession() else { throw AccountError.sessionEnded }
+                        let fresh = try outcome.get()
                         let _: Google_Protobuf_Empty = try await rpc.call(
                             "DeleteRefreshToken", Rellm_DeleteRefreshTokenRequest(), on: endpoint, accessToken: fresh, approving: approving)
                     }

@@ -19,9 +19,19 @@ final class PushCenter: ObservableObject {
     /// The token the last launch that got one registered (kept on the device): it is what a sign-out can still take off a server before
     /// Apple has handed this launch its token, and what a changed token retires.
     private static let savedDeviceKey = "rellm.push.device.v1"
+    /// Which device saved it (`identifierForVendor`, which differs between phones): `UserDefaults` is restored with a backup onto
+    /// another phone, and the token in it is then that *other* phone's -- never this one's to take off a server, so it reads as none.
+    private static let savedOwnerKey = "rellm.push.device.owner.v1"
+    private static var deviceMarker: String? { UIDevice.current.identifierForVendor?.uuidString }
     private var savedDevice: PushDevice? {
-        get { UserDefaults.standard.data(forKey: Self.savedDeviceKey).flatMap { try? JSONDecoder().decode(PushDevice.self, from: $0) } }
-        set { UserDefaults.standard.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.savedDeviceKey) }
+        get {
+            guard let marker = Self.deviceMarker, UserDefaults.standard.string(forKey: Self.savedOwnerKey) == marker else { return nil }
+            return UserDefaults.standard.data(forKey: Self.savedDeviceKey).flatMap { try? JSONDecoder().decode(PushDevice.self, from: $0) }
+        }
+        set {
+            UserDefaults.standard.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.savedDeviceKey)
+            UserDefaults.standard.set(newValue == nil ? nil : Self.deviceMarker, forKey: Self.savedOwnerKey)
+        }
     }
     private var foregroundObserver: NSObjectProtocol?
     /// A notification tapped before the app was ready to show where it points (a cold launch from it).

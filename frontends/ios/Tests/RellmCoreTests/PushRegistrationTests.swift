@@ -518,7 +518,9 @@ final class PushSyncTests: XCTestCase {
             book.rellm[book.rellm.firstIndex { $0.id == id }!].accessTokenExpiresAt = Date().addingTimeInterval(-10)
         }
         let refreshing = Task { try? await accounts.accessToken(for: id) }
-        try await Task.sleep(for: .milliseconds(300))
+        // (The old session's refresh really is out at the server before the new login lands.)
+        for _ in 0..<500 where fake.calls("AccessToken").isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(fake.calls("AccessToken").count, 1, "the old session's refresh reached the server")
         await accounts.update { book in  // (a new login for the same account lands while the old session's refresh is out)
             book.rellm[book.rellm.firstIndex { $0.id == id }!].refreshToken = "newer-refresh"
             book.rellm[book.rellm.firstIndex { $0.id == id }!].accessToken = "newer-access"
@@ -531,6 +533,41 @@ final class PushSyncTests: XCTestCase {
         XCTAssertEqual(kept?.accessToken, "newer-access")
     }
 
+    func testARequestOfANewSessionNeverJoinsTheOldSessionsRefresh() async throws {
+        let fake = FakeRellm()
+        let (accounts, rellm) = try await signedIn(fake)
+        let id = rellm[0].id
+        let oldRefresh = rellm[0].refreshToken
+        let release = Flag()
+        fake.on("AccessToken") { call in
+            var response = Rellm_AccessTokenResponse()
+            if (try? Rellm_AccessTokenRequest(serializedBytes: call.body))?.refreshToken == oldRefresh {
+                while !release.isSet { Thread.sleep(forTimeInterval: 0.01) }
+                response.accessToken.token = "old-session-access"
+            } else {
+                response.accessToken.token = "new-session-access"
+            }
+            response.accessToken.expiresAt = .init(date: Date().addingTimeInterval(900))
+            return .success(try response.serializedBytes())
+        }
+        let expired = Date().addingTimeInterval(-10)
+        await accounts.update { book in book.rellm[book.rellm.firstIndex { $0.id == id }!].accessTokenExpiresAt = expired }
+        let old = Task { try? await accounts.accessToken(for: id) }
+        for _ in 0..<500 where fake.calls("AccessToken").isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        await accounts.update { book in  // (a new login for the same account lands while the old session's refresh is out)
+            book.rellm[book.rellm.firstIndex { $0.id == id }!].refreshToken = "newer-refresh"
+            book.rellm[book.rellm.firstIndex { $0.id == id }!].accessToken = nil
+            book.rellm[book.rellm.firstIndex { $0.id == id }!].accessTokenExpiresAt = expired
+        }
+        let token = try await accounts.accessToken(for: id)
+        XCTAssertEqual(token, "new-session-access", "the new session got its own refresh, not the old one's answer or failure")
+        release.set(true)
+        _ = await old.value
+        let kept = await accounts.book.rellm.first { $0.id == id }
+        XCTAssertEqual(kept?.refreshToken, "newer-refresh")
+        XCTAssertEqual(kept?.accessToken, "new-session-access")
+    }
+
     func testAStalledRefreshCannotHoldUpSignOutAfterTheRevokeIsRejected() async throws {
         let fake = FakeRellm()
         let (accounts, rellm) = try await signedIn(fake)
@@ -541,11 +578,14 @@ final class PushSyncTests: XCTestCase {
             while !release.isSet { Thread.sleep(forTimeInterval: 0.01) }
             return .failure(RPCError(code: 14, message: "unavailable"))
         }
+        // (Let go after a while whatever happens, so a sign-out that regresses to waiting for it fails the assertion below
+        // instead of hanging the run.)
+        let letGo = Task { try? await Task.sleep(for: .seconds(2)); release.set(true) }
+        defer { letGo.cancel(); release.set(true) }
         let began = Date()
         await accounts.signOut(accountId: rellm[0].id)
         let took = Date().timeIntervalSince(began)
-        release.set(true)
-        XCTAssertLessThan(took, 3, "the refresh was waited for only as long as the token budget")
+        XCTAssertLessThan(took, 1.5, "the refresh was waited for only as long as the token budget")
         let book = await accounts.book
         XCTAssertNil(book.rellm.first { $0.id == rellm[0].id }, "and the account was still forgotten here")
     }
