@@ -20,6 +20,9 @@ final class EventDetailModel: ObservableObject {
     let linkedOccasionId: String?
     private let session: NativeSession
     private var started = false
+    /// The account whose session turned out to be over while a read here ran: reads for it are public ones from then on, until the
+    /// reader is another account.
+    private var publicReadsFor: String?
     /// An event the opener already read, for the account it was read as: the first load uses it instead of asking again.
     private var preloaded: (detail: EventDetail, accountId: String?)?
     /// The account (`RellmAccount.id`, nil when signed out) the event on screen was loaded for: what it holds of the reader's
@@ -59,7 +62,7 @@ final class EventDetailModel: ObservableObject {
         started = true
         if detail == nil { state = .loading }
         let loadingFor = account?.id
-        guard let data = session.dataSource(host: host, account: loadingFor, anonymous: loadingFor == nil) else {
+        guard let data = session.dataSource(host: host, account: loadingFor, anonymous: loadingFor == nil || publicReadsFor == loadingFor) else {
             state = .failed("That server's address isn't valid.")
             return
         }
@@ -99,6 +102,11 @@ final class EventDetailModel: ObservableObject {
                 detail = nil
                 state = .gone
             }
+        } catch AccountError.sessionEnded where loadingFor != nil && publicReadsFor != loadingFor {
+            publicReadsFor = loadingFor
+            await session.reload()
+            await load(force: true)
+            return
         } catch {
             guard loadingFor == account?.id else { await load(force: true); return }
             if detail == nil { state = .failed(FeedFailure.message(for: error)) }
