@@ -10,7 +10,9 @@ import java.time.format.DateTimeFormatter
 import java.time.ZoneOffset
 
 class BlueskyException(val kind: Kind, val status: Int = 0) : Exception("bluesky $kind $status") {
-    enum class Kind { INVALID_HANDLE, UNSAFE_PDS, COULD_NOT_FIND_ACCOUNT, INVALID_CREDENTIALS, EXPIRED_TOKEN, SESSION_ENDED, RATE_LIMITED, HTTP, MALFORMED }
+    enum class Kind { INVALID_HANDLE, UNSAFE_PDS, COULD_NOT_FIND_ACCOUNT, INVALID_CREDENTIALS, EXPIRED_TOKEN, SESSION_ENDED, RATE_LIMITED, HTTP, MALFORMED,
+        /** The PDS has no such record (`RecordNotFound`). */ RECORD_NOT_FOUND,
+        /** A conditional write named a record version (`swapRecord`) that is no longer current (`InvalidSwap`). */ INVALID_SWAP }
 }
 
 /** Bluesky's XRPC API: sessions (an App Password, never the account password) and feeds. */
@@ -134,6 +136,55 @@ class BlueskyApi(private val transport: HttpTransport = OkHttpTransport(), priva
         return post(pds, "com.atproto.repo.createRecord", body, accessJwt)
     }
 
+    // Likes
+
+    /** What a post's like needs: its `cid` (a like names the exact version it likes) and the account's own like of it, if any (`viewer.like`, the like record's `at://` URI), as the account's PDS sees the post. */
+    data class LikeTarget(val cid: String, val viewerLike: String?)
+
+    suspend fun likeTarget(uri: String, pds: String, accessJwt: String): LikeTarget {
+        val post = get(pds, "app.bsky.feed.getPosts", listOf("uris" to uri), accessJwt)["posts"].array.firstOrNull()
+        return LikeTarget(post["cid"].text ?: throw BlueskyException(BlueskyException.Kind.MALFORMED), post["viewer"]["like"].text)
+    }
+
+    /** Likes the post (`createRecord` of an `app.bsky.feed.like`): the new like record's URI. */
+    suspend fun like(uri: String, cid: String, repo: String, pds: String, accessJwt: String, now: Instant = Instant.now()): String {
+        val record = buildJsonObject {
+            put("\$type", "app.bsky.feed.like"); put("createdAt", timestamp(now))
+            put("subject", buildJsonObject { put("uri", uri); put("cid", cid) })
+        }
+        val body = buildJsonObject { put("repo", repo); put("collection", "app.bsky.feed.like"); put("record", record) }.toString().toByteArray()
+        return post(pds, "com.atproto.repo.createRecord", body, accessJwt)["uri"].text ?: throw BlueskyException(BlueskyException.Kind.MALFORMED)
+    }
+
+    /**
+     * Removes a like (`deleteRecord`, by the last part of its URI), only if [swapRecord] (the CID of the version that was checked) is still current: the PDS
+     * answers `InvalidSwap` ([BlueskyException.Kind.INVALID_SWAP]) when another client has replaced it. The CID is required, never optional: a delete that
+     * could drop it would be an unconditional one.
+     */
+    suspend fun unlike(likeUri: String, repo: String, pds: String, accessJwt: String, swapRecord: String) {
+        val rkey = likeUri.split('/').lastOrNull()?.takeIf { it.isNotEmpty() } ?: throw BlueskyException(BlueskyException.Kind.MALFORMED)
+        val body = buildJsonObject { put("repo", repo); put("collection", "app.bsky.feed.like"); put("rkey", rkey); put("swapRecord", swapRecord) }.toString().toByteArray()
+        post(pds, "com.atproto.repo.deleteRecord", body, accessJwt)
+    }
+
+    /** A like record as the account's own PDS has it: the post it likes and the record's `cid`. */
+    data class LikeRecord(val subject: String, val cid: String?)
+
+    /**
+     * The like record at [likeUri] on the account's own PDS (`getRecord`, which -- unlike the AppView's `viewer.like` -- knows a deletion at once, and one made by
+     * another client), or null when the PDS says it has no such record (`RecordNotFound` only: any other failure is thrown, so an outage never reads as "not
+     * liked"). A record key says nothing about which post it likes, so a caller about to delete one checks `subject` first.
+     */
+    suspend fun likeRecord(likeUri: String, repo: String, pds: String, accessJwt: String): LikeRecord? {
+        val rkey = likeUri.split('/').lastOrNull()?.takeIf { it.isNotEmpty() } ?: return null
+        return try {
+            val record = get(pds, "com.atproto.repo.getRecord", listOf("repo" to repo, "collection" to "app.bsky.feed.like", "rkey" to rkey), accessJwt)
+            LikeRecord(record["value"]["subject"]["uri"].text ?: "", record["cid"].text)
+        } catch (e: BlueskyException) {
+            if (e.kind == BlueskyException.Kind.RECORD_NOT_FOUND) null else throw e
+        }
+    }
+
     // Transport
 
     private suspend fun get(host: String, method: String, query: List<Pair<String, String>>, bearer: String? = null): JSON {
@@ -158,6 +209,8 @@ class BlueskyApi(private val transport: HttpTransport = OkHttpTransport(), priva
                 error == "ExpiredToken" || error == "InvalidToken" || error == "AuthenticationRequired" -> BlueskyException(BlueskyException.Kind.EXPIRED_TOKEN)
                 response.status == 401 || (response.status == 400 && error == "AuthFactorTokenRequired") -> BlueskyException(BlueskyException.Kind.INVALID_CREDENTIALS)
                 response.status == 429 -> BlueskyException(BlueskyException.Kind.RATE_LIMITED)
+                error == "RecordNotFound" -> BlueskyException(BlueskyException.Kind.RECORD_NOT_FOUND)
+                error == "InvalidSwap" -> BlueskyException(BlueskyException.Kind.INVALID_SWAP)
                 else -> BlueskyException(BlueskyException.Kind.HTTP, response.status)
             }
         }

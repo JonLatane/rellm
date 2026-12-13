@@ -51,7 +51,7 @@ class AccountService(
     val rpc: RellmRpc = RellmRpc(),
     val mastodonApi: MastodonApi = MastodonApi(),
     val blueskyApi: BlueskyApi = BlueskyApi(),
-    private val deviceName: String? = null,
+    internal val deviceName: String? = null,
     private val now: () -> Long = System::currentTimeMillis,
     /** Where a Mastodon sign-in waits while the browser is away, so it survives the app's process being ended meanwhile (kept encrypted by the app). */
     private val pendingStore: SecretStore? = null,
@@ -125,6 +125,10 @@ class AccountService(
         val response = rpc.call("CreateAccount", request.build(), endpoint(host), approving = true) { Authentication.RefreshTokenResponse.parseFrom(it) }
         return adopt(response, host)
     }
+
+    internal fun adoptSignIn(response: Authentication.RefreshTokenResponse, host: String): RellmAccount = adopt(response, host)
+
+    internal fun requireEndpoint(host: String): ServerEndpoint = endpoint(host)
 
     private fun adopt(response: Authentication.RefreshTokenResponse, host: String): RellmAccount {
         if (response.hasVerificationChallenge() || response.refreshToken.token.isEmpty()) throw AccountException(AccountError.VERIFICATION_REQUIRED)

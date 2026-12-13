@@ -99,6 +99,8 @@ import org.rellm.core.PredefinedPage
 import org.rellm.core.ServerBranding
 import org.rellm.core.accounts.AccountBook
 import org.rellm.core.accounts.AccountError
+import org.rellm.core.accounts.discoveredLoginMethods
+import org.rellm.core.accounts.signIn
 import org.rellm.core.accounts.AccountException
 import org.rellm.core.accounts.AccountRow
 import org.rellm.core.accounts.ServerChip
@@ -243,6 +245,35 @@ class AccountsController(private val app: AppModel) {
         // Only a server that took the login is worth remembering -- listed, not approved: a recommended one counts as approved (DestinationPolicy)
         // only while an account is signed in there.
         app.accounts.rememberServer(endpoint.host)
+    }
+
+    /** The ways each server lets people sign in (password, and text/email codes where it offers them); asked once per server and remembered only when answered. */
+    val loginMethods: SnapshotStateMap<String, List<org.rellm.core.accounts.ContactLoginMethod>> = mutableStateMapOf()
+    /** The code sent by the sign-in in progress, until it is used, resent or abandoned. */
+    var codeChallenge by mutableStateOf<org.rellm.core.accounts.VerificationChallenge?>(null)
+
+    suspend fun discoverLoginMethods(host: String) {
+        if (host in loginMethods) return
+        app.accounts.discoveredLoginMethods(host)?.let { loginMethods[host] = it }
+    }
+
+    /**
+     * One phase of a text/email code sign-in: no [code] asks the server to send one ([codeChallenge] is then set), a code signs in. True when this phase went through;
+     * the server's code errors get the web app's wording ([org.rellm.core.accounts.ContactAuth.friendlyMessage]).
+     */
+    suspend fun codeSignIn(host: String, contact: org.rellm.core.accounts.ContactLogin, code: String?, consent: Boolean): Boolean {
+        val endpoint = org.rellm.core.ServerEndpoint(host)
+        if (endpoint == null) { message = describe(FormError()); return false }
+        busy = true; message = null
+        return try {
+            when (val result = app.accounts.signIn(endpoint.host, contact, code, consent)) {
+                is org.rellm.core.accounts.ContactSignInResult.Challenge -> codeChallenge = result.challenge
+                is org.rellm.core.accounts.ContactSignInResult.SignedIn -> { codeChallenge = null; app.accounts.rememberServer(endpoint.host) }
+            }
+            true
+        } catch (e: CancellationException) { throw e } catch (e: Exception) {
+            message = org.rellm.core.accounts.ContactAuth.friendlyMessage(e) ?: describe(e); false
+        } finally { busy = false }
     }
 
     suspend fun addServer(host: String) = run {
@@ -664,6 +695,9 @@ enum class AddNetwork(val title: String) { RELLM("Rellm"), MASTODON("Mastodon"),
 data class AddFormState(
     val open: Boolean = false, val network: AddNetwork = AddNetwork.RELLM, val server: String = "", val username: String = "", val password: String = "",
     val instance: String = "", val handle: String = "", val appPassword: String = "",
+    /** How a Rellm server is signed in to: its password, or a code texted/emailed to a verified contact (see `ContactAuth`). */
+    val method: org.rellm.core.accounts.ContactLoginMethod = org.rellm.core.accounts.ContactLoginMethod.PASSWORD,
+    val contact: String = "", val consent: Boolean = false, val code: String = "",
 )
 
 /**
@@ -701,7 +735,18 @@ private fun AddAccountOrServer(
                             if (showsAddServer) ThemedButton(if (controller.busy) "Checking…" else "Add Server", look, Modifier.fillMaxWidth(), nav = true, enabled = !controller.busy) {
                                 scope.launch { if (controller.addServer(state.server)) setState(state.copy(server = normalized(state.server))) }
                             }
-                            if (known) {
+                            val server = normalized(state.server)
+                            LaunchedEffect(server, known) { if (known) controller.discoverLoginMethods(server) }
+                            val methods = controller.loginMethods[server] ?: listOf(org.rellm.core.accounts.ContactLoginMethod.PASSWORD)
+                            val method = if (state.method in methods) state.method else org.rellm.core.accounts.ContactLoginMethod.PASSWORD
+                            if (known && methods.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                for (m in methods) ThemedButton(m.label, look, Modifier.weight(1f), filled = method == m, enabled = !controller.busy) {
+                                    controller.codeChallenge = null
+                                    setState(state.copy(method = m, code = ""))
+                                }
+                            }
+                            if (known && method != org.rellm.core.accounts.ContactLoginMethod.PASSWORD) CodeSignIn(controller, state, setState, method, server, look)
+                            else if (known) {
                                 OutlinedTextField(state.username, { setState(state.copy(username = it)) }, label = { Text("Username") }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None, autoCorrectEnabled = false))
                                 OutlinedTextField(state.password, { setState(state.copy(password = it)) }, label = { Text("Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth())
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -812,6 +857,53 @@ private fun DebugTab() {
         item {
             ToggleRow("Show Mastodon/Bluesky posts with sensitive media", prefs.showSensitiveMedia) { prefs.showSensitiveMedia = it }
             Text("Posts Mastodon flags \"sensitive\", or Bluesky puts any content label on, are hidden from feeds by default. Shown, they carry a warning over their media.", fontSize = 12.sp, color = theme.muted)
+        }
+    }
+}
+
+
+/** The text-message / email half of the Rellm sign-in form: phone or address and the consent box, then the code that was sent (with its expiry and a Resend countdown). */
+@Composable
+private fun CodeSignIn(controller: AccountsController, state: AddFormState, setState: (AddFormState) -> Unit, method: org.rellm.core.accounts.ContactLoginMethod, server: String, look: ServerLook) {
+    val scope = rememberCoroutineScope()
+    val muted = LocalAppTheme.current.muted
+    val challenge = controller.codeChallenge
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(challenge) { while (challenge != null) { now = System.currentTimeMillis(); kotlinx.coroutines.delay(1000) } }
+    val contact = org.rellm.core.accounts.ContactAuth.contact(method, state.contact) ?: return
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (challenge == null) {
+            val sms = method == org.rellm.core.accounts.ContactLoginMethod.SMS
+            OutlinedTextField(
+                state.contact, { setState(state.copy(contact = it)) }, label = { Text(if (sms) "Phone number (+1 919 555 1234)" else "Email address") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = if (sms) KeyboardType.Phone else KeyboardType.Email, autoCorrectEnabled = false), modifier = Modifier.fillMaxWidth(),
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.material3.Checkbox(state.consent, { setState(state.copy(consent = it)) })
+                Text(org.rellm.core.accounts.ContactAuth.consentText(method), fontSize = 12.sp, color = muted)
+            }
+            ThemedButton(if (controller.busy) "Sending…" else "Send Code", look, Modifier.fillMaxWidth(),
+                enabled = org.rellm.core.accounts.ContactAuth.canSendCode(method, state.contact, state.consent) && !controller.busy) {
+                scope.launch { controller.codeSignIn(server, contact, null, state.consent) }
+            }
+        } else {
+            Text("We sent a code to ${org.rellm.core.accounts.ContactAuth.sentToLabel(challenge.sentTo)}.", fontSize = 13.sp)
+            OutlinedTextField(
+                state.code, { setState(state.copy(code = org.rellm.core.accounts.ContactAuth.sanitizeCode(it))) }, label = { Text("6-digit code") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), modifier = Modifier.fillMaxWidth(),
+            )
+            org.rellm.core.accounts.ContactAuth.expiryNote(challenge, now)?.let { Text(it, fontSize = 12.sp, color = muted) }
+            ThemedButton(if (controller.busy) "Signing in…" else "Sign In", look, Modifier.fillMaxWidth(),
+                enabled = org.rellm.core.accounts.ContactAuth.codeIsComplete(state.code) && !controller.busy) {
+                scope.launch { if (controller.codeSignIn(server, contact, state.code, state.consent)) setState(state.copy(code = "", contact = "", consent = false, open = false)) }
+            }
+            val wait = org.rellm.core.accounts.ContactAuth.resendSecondsLeft(challenge, now)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ThemedButton(if (wait > 0) "Resend in ${org.rellm.core.accounts.ContactAuth.formatCountdown(wait)}" else "Resend Code", look, Modifier.weight(1f), filled = false, enabled = wait == 0 && !controller.busy) {
+                    scope.launch { controller.codeSignIn(server, contact, null, state.consent) }
+                }
+                ThemedButton("Back", look, Modifier.weight(1f), filled = false, enabled = !controller.busy) { controller.codeChallenge = null; setState(state.copy(code = "")) }
+            }
         }
     }
 }

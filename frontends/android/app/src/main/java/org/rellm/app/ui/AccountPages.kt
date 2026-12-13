@@ -1,5 +1,6 @@
 package org.rellm.app.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -55,8 +56,20 @@ fun SessionsPage() {
         for (a in accounts) try { result[a.id] = model.dataSource(a.host, a.id).sessions() } catch (e: CancellationException) { throw e } catch (e: Exception) { error = FeedFailure.message(e) }
         sessions = result
     }
+    // An admin also gets the Admin tab: every account with sessions on their server (read-only), as the web app's /sessions page and the iOS app's.
+    var admins by remember { mutableStateOf<List<org.rellm.core.accounts.RellmAccount>>(emptyList()) }
+    LaunchedEffect(book.rellm) {
+        admins = accounts.filter { a -> runCatching { model.dataSource(a.host, a.id).viewer().isAdmin }.getOrDefault(false) }
+    }
+    var showAdmin by remember { mutableStateOf(false) }
+    val adminTab = showAdmin && admins.isNotEmpty()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Sessions", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        if (admins.isEmpty()) Text("Sessions", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(!adminTab, { showAdmin = false }, label = { Text("My Sessions") })
+            FilterChip(adminTab, { showAdmin = true }, label = { Text("Admin") })
+        }
+        if (adminTab) { for (a in admins) AdminSessions(a); return@Column }
         error?.let { ErrorLine(it) { tick++ } }
         if (accounts.isEmpty()) EmptyState("Sign in to manage sessions")
         for (a in accounts) {
@@ -86,6 +99,42 @@ fun SessionsPage() {
             dismissButton = { TextButton({ renaming = null }) { Text("Cancel") } },
         )
     }
+}
+
+/** An admin's view of every account with sessions on [admin]'s server (`GetAccountSessions`, read-only): read again every 10 seconds while shown, as the web app polls. */
+@Composable
+private fun AdminSessions(admin: org.rellm.core.accounts.RellmAccount) {
+    val model = LocalModel.current
+    val theme = LocalAppTheme.current
+    var listing by remember(admin.id) { mutableStateOf<RellmDataSource.AccountSessionsListing?>(null) }
+    var error by remember(admin.id) { mutableStateOf<String?>(null) }
+    var open by remember(admin.id) { mutableStateOf<Set<String>>(emptySet()) }
+    LaunchedEffect(admin.id) {
+        while (true) {
+            try { listing = model.dataSource(admin.host, admin.id).accountSessions(); error = null } catch (e: CancellationException) { throw e } catch (e: Exception) { error = FeedFailure.message(e) }
+            kotlinx.coroutines.delay(10_000)
+        }
+    }
+    SectionHeader(admin.host)
+    error?.let { ErrorLine(it) {} }
+    val current = listing
+    if (current == null) { if (error == null) Loading(Modifier.fillMaxWidth()); return }
+    if (current.accounts.isEmpty()) Text("No one is signed in.", color = theme.muted)
+    for (entry in current.accounts) {
+        val unfolded = entry.id in open
+        Column(Modifier.fillMaxWidth().clickable { open = if (unfolded) open - entry.id else open + entry.id }.padding(vertical = 6.dp)) {
+            Text(entry.author.handle.ifEmpty { entry.author.name }, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text(
+                (if (entry.sessions.size == 1) "1 session" else "${entry.sessions.size} sessions") + (entry.lastActive?.let { " · ${timeAgo(it)}" } ?: "") + if (unfolded) " ▲" else " ▼",
+                fontSize = 12.sp, color = theme.muted,
+            )
+            if (unfolded) for (s in entry.sessions) Column(Modifier.padding(start = 12.dp, top = 6.dp)) {
+                Text(s.deviceName.ifBlank { "Unnamed device" } + if (s.isThisDevice) " (this device)" else "", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                s.lastActive?.let { Text("Last active ${timeAgo(it)}", fontSize = 12.sp, color = theme.muted) }
+            }
+        }
+    }
+    if (current.hasMore) Text("Only the 100 most recently active accounts are shown.", fontSize = 12.sp, color = theme.muted)
 }
 
 /** Reader preferences: the default feed, social embeds, the events layout, and the debug switches. */

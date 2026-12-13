@@ -879,6 +879,31 @@ class RellmDataSource(
         }.sortedWith(compareByDescending<SessionItem> { it.isThisDevice }.thenByDescending { it.lastActive ?: Instant.EPOCH })
     }
 
+    /** One account and its sessions, as an admin sees them ([accountSessions]). */
+    data class AccountSessionsItem(val author: FeedAuthor, val lastActive: Instant?, val sessions: List<SessionItem>) { val id: String get() = author.id }
+
+    /** Every account with sessions on a server, most recently active first; [hasMore]: more accounts have sessions than were asked for. */
+    data class AccountSessionsListing(val accounts: List<AccountSessionsItem>, val hasMore: Boolean)
+
+    /** Admins only: every account with sessions on the server and its sessions (read-only; the web app's `/sessions` Admin tab). [limit]: at most this many accounts (the server's default is 100, its maximum 500). */
+    suspend fun accountSessions(limit: Int = 100): AccountSessionsListing {
+        val response = call("GetAccountSessions", Authentication.GetAccountSessionsRequest.newBuilder().setLimit(limit).build()) { Authentication.GetAccountSessionsResponse.parseFrom(it) }
+        return AccountSessionsListing(
+            response.accountsList.map { entry ->
+                AccountSessionsItem(
+                    adapter.author(entry.user), if (entry.hasLastActiveAt()) entry.lastActiveAt.toInstant() else null,
+                    entry.sessionsList.map {
+                        SessionItem(
+                            it.id, if (it.hasDeviceName()) it.deviceName else "", it.isThisDevice,
+                            if (it.hasLastActiveAt()) it.lastActiveAt.toInstant() else null, if (it.hasCreatedAt()) it.createdAt.toInstant() else null,
+                        )
+                    }.sortedByDescending { it.lastActive ?: Instant.EPOCH },
+                )
+            },
+            response.hasMore,
+        )
+    }
+
     suspend fun signOutSession(id: Long) {
         call("DeleteRefreshToken", Authentication.DeleteRefreshTokenRequest.newBuilder().setId(id).build()) { }
     }

@@ -31,7 +31,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -155,7 +158,9 @@ fun PostActions(post: FeedPost, onReply: (() -> Unit)? = null) {
             Icon(Icons.AutoMirrored.Filled.Reply, null, Modifier.size(18.dp)); Text(if (post.replyCount > 0) " ${post.replyCount}" else " Reply", fontSize = 13.sp)
         }
         if (post.shareCount > 0) Text("↻ ${post.shareCount}", fontSize = 13.sp, color = theme.muted, modifier = Modifier.padding(end = 8.dp))
-        if (post.likeCount > 0) Text("♥ ${post.likeCount}", fontSize = 13.sp, color = theme.muted)
+        val starAccount = if (post.source.kind == SourceKind.RELLM) null else model.starredModel.serverStarAccount(post)
+        if (starAccount != null) FederatedStarButton(post, starAccount)
+        else if (post.likeCount > 0) Text("♥ ${post.likeCount}", fontSize = 13.sp, color = theme.muted)
         Box(Modifier.weight(1f))
         IconButton(onClick = { model.stars.toggle(post); model.refreshStarBadges() }) {
             Icon(if (starred) Icons.Filled.Star else Icons.Outlined.StarBorder, if (starred) "Unstar" else "Star", tint = if (starred) Color(0xFFE5A100) else theme.muted)
@@ -166,6 +171,28 @@ fun PostActions(post: FeedPost, onReply: (() -> Unit)? = null) {
             }) { Icon(Icons.Filled.Share, "Share", tint = theme.muted) }
             IconButton(onClick = { nav.externalLink = link }) { Icon(Icons.AutoMirrored.Filled.OpenInNew, "Open in browser", tint = theme.muted) }
         }
+    }
+}
+
+/** Favourites a Mastodon post / likes a Bluesky one through the connected account that goes with it (the web app's server star). */
+@Composable
+private fun FederatedStarButton(post: FeedPost, accountId: String) {
+    val theme = LocalAppTheme.current
+    val starred = LocalModel.current.starredModel
+    val liked = starred.isServerStarred(post, accountId)
+    val count = starred.serverStarCount(post, accountId)
+    val noun = if (post.source.kind == SourceKind.BLUESKY) "likes" else "favourites"
+    TextButton(
+        onClick = { starred.toggleServerStar(post) },
+        modifier = Modifier.semantics { contentDescription = if (liked) "Liked, $count $noun" else "Like, $count $noun" },
+    ) {
+        Text("${if (liked) "♥" else "♡"} $count", fontSize = 13.sp, color = if (liked) theme.primary else theme.muted)
+    }
+    if (starred.serverStarError?.first == post.id) {
+        AlertDialog(
+            onDismissRequest = { starred.serverStarError = null }, title = { Text("Couldn't save the star") }, text = { Text(starred.serverStarError?.second.orEmpty()) },
+            confirmButton = { TextButton({ starred.serverStarError = null }) { Text("OK") } },
+        )
     }
 }
 

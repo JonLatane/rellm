@@ -13,6 +13,13 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import org.rellm.app.AppModel
 import org.rellm.app.StarredPost
+import org.rellm.core.accounts.AccountError
+import org.rellm.core.accounts.AccountException
+import org.rellm.core.accounts.ServerStarResult
+import org.rellm.core.accounts.serverStarAccountId
+import org.rellm.core.accounts.setServerStar
+import org.rellm.core.federation.BlueskyException
+import org.rellm.core.federation.MastodonException
 import org.rellm.core.feed.FeedFailure
 import org.rellm.core.feed.FeedLoader
 import org.rellm.core.feed.FeedPost
@@ -104,6 +111,7 @@ class StarredModel(private val app: AppModel) {
 
     /** Reads the first page of every connected account's server-side stars (all of them again with [refreshAll]). Accounts switched off or signed out drop out. */
     fun loadServer(refreshAll: Boolean = false) {
+        if (refreshAll) { serverStarOverrides = emptyMap(); serverStarDeltas = emptyMap(); serverStarCounts = emptyMap() }
         val old = groups.associateBy { it.id }
         groups = currentAccounts().map { account -> (old[account.id] ?: account).copy(title = account.title, badge = account.badge, avatarUrl = account.avatarUrl) }
         publishBadges()
@@ -147,10 +155,24 @@ class StarredModel(private val app: AppModel) {
                 }
                 var added = 0
                 update(id, epoch) { g ->
-                    val known = g.posts.map { it.id }.toSet()
-                    val new = if (replacing) page.posts else page.posts.filter { it.id !in known }
-                    added = new.size
-                    g.copy(posts = if (replacing) new else g.posts + new, next = page.next, loaded = true, failed = false, failedFromStart = false)
+                    val incoming = page.posts.filter { serverStarOverrides[starKey(id, it)] != false }
+                    if (replacing) {
+                        // A like made here while this read was under way may not be in the page yet (the instance or AppView lags, or the read began first): it
+                        // stays, at the top, until the server's own list shows it.
+                        val listed = incoming.map { it.id }.toSet()
+                        val fresh = g.posts.filter { post -> serverStarOverrides[starKey(id, post)] == true && post.id !in listed && incoming.none { sameStatus(it, post) } }
+                        added = fresh.size + incoming.size
+                        g.copy(posts = fresh + incoming, next = page.next, loaded = true, failed = false, failedFromStart = false)
+                    } else {
+                        // (A status can arrive under the account's own instance's id while a copy seen through another instance is already listed -- the one a
+                        // like made here added: the server's copy takes its place.)
+                        val known = g.posts.map { it.id }.toSet()
+                        val canonical = incoming.filter { it.id !in known }
+                        val swapped = g.posts.map { old -> canonical.firstOrNull { sameStatus(old, it) } ?: old }
+                        val new = canonical.filter { post -> swapped.none { it.id == post.id } }
+                        added = new.size
+                        g.copy(posts = swapped + new, next = page.next, loaded = true, failed = false, failedFromStart = false)
+                    }
                 }
                 if (current() == null) return
                 replacing = false
@@ -169,6 +191,93 @@ class StarredModel(private val app: AppModel) {
             val keepsWhatLoaded = fromStart && pagesRead > 0 && current()?.posts?.isNotEmpty() == true && FeedFailure.message(e) != "Sign in again"
             update(id, epoch) { it.copy(loading = false, failed = true, failedFromStart = if (keepsWhatLoaded) false else fromStart) }
         }
+    }
+
+    // Starring a Mastodon / Bluesky post from a card
+
+    /** What the reader has just starred or unstarred through an account (`accountId|post`), which the account's list (read earlier, and lagging behind a write on Bluesky) doesn't know yet. Dropped when the lists are read again from the start. */
+    private var serverStarOverrides by mutableStateOf<Map<String, Boolean>>(emptyMap())
+    /** The net change to a post's like count from what the reader did here, for a post whose server didn't say a new count. */
+    private var serverStarDeltas by mutableStateOf<Map<String, Int>>(emptyMap())
+    /** The like count an account's instance reported after a favourite (Mastodon). */
+    private var serverStarCounts by mutableStateOf<Map<String, Int>>(emptyMap())
+    /** Bluesky like records made here, kept so an unlike straight after still finds its record. */
+    private val knownLikes = HashMap<String, String>()
+    private var starsInFlight by mutableStateOf<Set<String>>(emptySet())
+    /** Why the last star couldn't be saved, and for which post; that post's button shows it and clears it (so only one message is up however many cards are on screen). */
+    var serverStarError by mutableStateOf<Pair<String, String>?>(null)
+
+    /** One post, however it was reached: a Mastodon status is named by its address (its ID means something only to the instance that served it, so two copies of one post have two IDs), a Bluesky post by its `at://` URI. */
+    private fun starKey(accountId: String, post: FeedPost): String {
+        val identity = if (post.source.kind == SourceKind.MASTODON) (post.permalink ?: "${post.source.host}/${post.sourceId}") else post.sourceId
+        return "$accountId|$identity"
+    }
+
+    private fun sameStatus(a: FeedPost, b: FeedPost): Boolean {
+        if (a.source == b.source && a.sourceId == b.sourceId) return true
+        // (A status seen through another instance has another ID there, but the same address.)
+        return a.source.kind == SourceKind.MASTODON && a.permalink != null && a.permalink == b.permalink
+    }
+
+    /** The connected account a Mastodon/Bluesky post's star would go through; null when there is none (or for a Rellm post), in which case the card shows the plain count. */
+    fun serverStarAccount(post: FeedPost): String? = app.accounts.book.serverStarAccountId(post.source)
+
+    fun isServerStarred(post: FeedPost, accountId: String): Boolean {
+        serverStarOverrides[starKey(accountId, post)]?.let { return it }
+        val group = groups.firstOrNull { it.id == accountId } ?: return false
+        return group.posts.any { sameStatus(it, post) }
+    }
+
+    /** The count to show: what the instance last said, else the post's own count moved by what was done here. */
+    fun serverStarCount(post: FeedPost, accountId: String): Int {
+        val key = starKey(accountId, post)
+        return serverStarCounts[key] ?: maxOf(0, post.likeCount + (serverStarDeltas[key] ?: 0))
+    }
+
+    /** Favourites / likes the post through the account chosen for it, or takes it back. The card shows the change at once and goes back to what it was ([serverStarError] set) if the network refuses it. */
+    fun toggleServerStar(post: FeedPost) {
+        val accountId = serverStarAccount(post) ?: return
+        val key = starKey(accountId, post)
+        if (key in starsInFlight) return
+        val starring = !isServerStarred(post, accountId)
+        val before = Triple(serverStarOverrides[key], serverStarDeltas[key], serverStarCounts[key])
+        starsInFlight = starsInFlight + key
+        serverStarOverrides = serverStarOverrides + (key to starring)
+        serverStarDeltas = serverStarDeltas + (key to ((before.second ?: 0) + if (starring) 1 else -1))
+        serverStarCounts = serverStarCounts - key
+        scope.launch {
+            try {
+                when (val result = app.accounts.setServerStar(starring, post, accountId, knownLikes[key])) {
+                    is ServerStarResult.Mastodon -> result.count?.let { serverStarCounts = serverStarCounts + (key to it) }
+                    is ServerStarResult.BlueskyLiked -> knownLikes[key] = result.likeUri
+                    ServerStarResult.BlueskyUnliked -> knownLikes.remove(key)
+                    // Already as asked (a like the list hadn't shown, one already gone): the count didn't move.
+                    ServerStarResult.Unchanged -> serverStarDeltas = if (before.second == null) serverStarDeltas - key else serverStarDeltas + (key to before.second!!)
+                }
+                // The account's list shows it too, so the Server tab and its count follow.
+                groups = groups.map { g ->
+                    if (g.id != accountId) g else g.copy(posts = g.posts.filterNot { sameStatus(it, post) }.let { if (starring) listOf(post) + it else it })
+                }
+                publishBadges()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                serverStarOverrides = before.first?.let { serverStarOverrides + (key to it) } ?: (serverStarOverrides - key)
+                serverStarDeltas = before.second?.let { serverStarDeltas + (key to it) } ?: (serverStarDeltas - key)
+                serverStarCounts = before.third?.let { serverStarCounts + (key to it) } ?: (serverStarCounts - key)
+                serverStarError = post.id to starFailure(e)
+            } finally {
+                starsInFlight = starsInFlight - key
+            }
+        }
+    }
+
+    private fun starFailure(e: Throwable): String = when {
+        e is AccountException && (e.error == AccountError.SESSION_ENDED || e.error == AccountError.NOT_SIGNED_IN) -> "Sign in to that account again to star posts."
+        e is MastodonException && (e.kind == MastodonException.Kind.UNAUTHORIZED) -> "Sign in to that account again to star posts."
+        e is MastodonException && e.status == 404 -> "That server couldn't find this post."
+        e is BlueskyException && e.kind == BlueskyException.Kind.EXPIRED_TOKEN -> "Sign in to that account again to star posts."
+        else -> "Couldn't save the star. Check your connection and try again."
     }
 
     val serverCount: Int get() = groups.sumOf { it.posts.size }

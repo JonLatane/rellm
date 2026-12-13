@@ -109,6 +109,16 @@ class MastodonApi(private val transport: HttpTransport = OkHttpTransport(), priv
         return send(instance, "/api/v1/statuses", "POST", token, form = fields).first
     }
 
+    // Favourites
+
+    /** `POST /api/v1/statuses/:id/favourite` (or `/unfavourite`) as the account: the status afterwards (with its `favourites_count`). [id] must be the account's own instance's ID for it ([resolveStatusId]). */
+    suspend fun setFavourite(favourite: Boolean, id: String, instance: String, token: String): JSON =
+        send(instance, "/api/v1/statuses/${segment(id)}/${if (favourite) "favourite" else "unfavourite"}", "POST", token).first
+
+    /** The account's own instance's ID for a status known by its ActivityPub `uri` (or web address): `GET /api/v2/search` with `resolve=true`, which fetches it into the instance if it hasn't seen it. Null when nothing is found. */
+    suspend fun resolveStatusId(reference: String, instance: String, token: String): String? =
+        send(instance, "/api/v2/search", token = token, query = listOf("q" to reference, "type" to "statuses", "resolve" to "true", "limit" to "1")).first["statuses"].array.firstOrNull()["id"].text
+
     // Transport
 
     private suspend fun send(
