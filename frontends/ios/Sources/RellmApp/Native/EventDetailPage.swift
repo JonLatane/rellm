@@ -20,9 +20,6 @@ final class EventDetailModel: ObservableObject {
     let linkedOccasionId: String?
     private let session: NativeSession
     private var started = false
-    /// The account whose session turned out to be over while a read here ran: reads for it are public ones from then on, until the
-    /// reader is another account.
-    private var publicReadsFor: String?
     /// An event the opener already read, for the account it was read as: the first load uses it instead of asking again.
     private var preloaded: (detail: EventDetail, accountId: String?)?
     /// The account (`RellmAccount.id`, nil when signed out) the event on screen was loaded for: what it holds of the reader's
@@ -57,12 +54,15 @@ final class EventDetailModel: ObservableObject {
 
     var canEdit: Bool { detail.map { viewer?.canEdit(authorId: $0.editable.authorId) ?? false } ?? false }
 
-    func load(force: Bool = false) async {
+    /// `publicOnly`: read as a guest -- the repeat of a load that found its account's session over; every later load is the account's.
+    func load(force: Bool = false, publicOnly: Bool = false) async {
         if started && !force { return }
         started = true
         if detail == nil { state = .loading }
         let loadingFor = account?.id
-        guard let data = session.dataSource(host: host, account: loadingFor, anonymous: loadingFor == nil || publicReadsFor == loadingFor) else {
+        // Who the reads are made as (never an account with `anonymous`: a pinned account that can't act is an error, not a guest).
+        let pin = publicOnly ? nil : loadingFor
+        guard let data = session.dataSource(host: host, account: pin, anonymous: pin == nil) else {
             state = .failed("That server's address isn't valid.")
             return
         }
@@ -70,7 +70,7 @@ final class EventDetailModel: ObservableObject {
         do {
             // (The link's ID may name one occasion's post; once the event is known, it is asked for by its own ID.)
             let fetched: EventDetail?
-            if let pre = preloaded, detail == nil, pre.accountId == loadingFor {
+            if let pre = preloaded, detail == nil, pre.accountId == pin {
                 fetched = pre.detail
             } else {
                 fetched = try await data.eventDetail(eventId: detail?.id ?? eventId)
@@ -83,7 +83,7 @@ final class EventDetailModel: ObservableObject {
                 await load(force: true)
                 return
             }
-            loadedAccountId = loadingFor
+            loadedAccountId = pin
             if let loaded = fetched {
                 detail = loaded
                 state = .loaded
@@ -102,10 +102,9 @@ final class EventDetailModel: ObservableObject {
                 detail = nil
                 state = .gone
             }
-        } catch AccountError.sessionEnded where loadingFor != nil && publicReadsFor != loadingFor {
-            publicReadsFor = loadingFor
+        } catch AccountError.sessionEnded where pin != nil {
             await session.reload()
-            await load(force: true)
+            await load(force: true, publicOnly: account?.id == loadingFor)
             return
         } catch {
             guard loadingFor == account?.id else { await load(force: true); return }
