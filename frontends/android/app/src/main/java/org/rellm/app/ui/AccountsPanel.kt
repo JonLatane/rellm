@@ -895,6 +895,8 @@ private fun CodeSignIn(controller: AccountsController, state: AddFormState, setS
             }
             ThemedButton(if (controller.busy) "Sending…" else "Send Code", look, Modifier.fillMaxWidth(),
                 enabled = org.rellm.core.accounts.ContactAuth.canSendCode(method, state.contact, state.consent) && !controller.busy) {
+                // (A code typed for another server or contact never carries over to the new one.)
+                setState(state.copy(code = ""))
                 scope.launch { controller.codeSignIn(server, contact, null, state.consent) }
             }
         } else {
@@ -911,6 +913,7 @@ private fun CodeSignIn(controller: AccountsController, state: AddFormState, setS
             val wait = org.rellm.core.accounts.ContactAuth.resendSecondsLeft(challenge, now)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ThemedButton(if (wait > 0) "Resend in ${org.rellm.core.accounts.ContactAuth.formatCountdown(wait)}" else "Resend Code", look, Modifier.weight(1f), filled = false, enabled = wait == 0 && !controller.busy) {
+                    setState(state.copy(code = ""))
                     scope.launch { controller.codeSignIn(server, contact, null, state.consent) }
                 }
                 ThemedButton("Back", look, Modifier.weight(1f), filled = false, enabled = !controller.busy) { controller.clearChallenge(); setState(state.copy(code = "")) }

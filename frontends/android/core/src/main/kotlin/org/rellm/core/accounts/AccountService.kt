@@ -269,7 +269,8 @@ class AccountService(
         if (!account.needsPassword) {
             // This device stops getting the account's pushes first, as thoroughly as the sign-out itself (the retry, the one-call approval, a fresh
             // token): a failure here is not worth refusing the sign-out, but the session ending below is what ultimately stops them.
-            push.device()?.let { device -> unregisterCall(device.token, accountId) }
+            // (Including a token Firebase has since replaced that no sync has taken off yet.)
+            for (token in push.tokensToRemove()) unregisterCall(token, accountId)
             for (approving in listOf(false, true)) {
                 try {
                     suspend fun delete(token: String) =

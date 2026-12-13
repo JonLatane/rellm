@@ -141,4 +141,16 @@ class PushRegistrationTests {
         service.syncPush(device, enabled = true)
         assertEquals(listOf("register:tok-1:org.rellm.app"), server.calls)
     }
+
+    @Test fun signingOutAlsoTakesOffATokenFirebaseReplacedButNoSyncRetiredYet() = runBlocking {
+        val server = Server()
+        val a = account("1")
+        val service = signedIn(server, a)
+        service.syncPush(device, enabled = true)
+        // Firebase hands out a new token and the app learns of it (the device is set), but the sync that retires the old one hasn't run.
+        service.push.setDevice(device.copy(token = "tok-2"))
+        server.calls.clear()
+        service.signOut(a.id)
+        assertEquals(listOf("unregister:tok-2", "unregister:tok-1", "delete-session"), server.calls)
+    }
 }

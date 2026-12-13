@@ -72,7 +72,18 @@ internal class PushState {
 
     fun snapshot(): PushRegistrations = synchronized(lock) { registrations }
     fun device(): PushDevice? = synchronized(lock) { device }
-    fun setDevice(value: PushDevice?) = synchronized(lock) { device = value }
+    /** Tokens this device has had that may still be registered on some server (replaced by Firebase, not yet taken off): a sign-out takes them off too. */
+    private val stale = HashSet<String>()
+
+    fun setDevice(value: PushDevice?) = synchronized(lock) {
+        val previous = device
+        if (previous != null && value != null && previous.token != value.token) stale += previous.token
+        device = value
+    }
+    fun noteStale(token: String) = synchronized(lock) { stale += token }
+    fun clearStale() = synchronized(lock) { stale.clear() }
+    /** Every token of this device a sign-out must take off the account's server: the current one and any still waiting to be retired. */
+    fun tokensToRemove(): List<String> = synchronized(lock) { listOfNotNull(device?.token) + stale.filter { it != device?.token } }
     fun epoch(accountId: String): Int = synchronized(lock) { epochs[accountId] ?: 0 }
     fun isSigningOut(accountId: String): Boolean = synchronized(lock) { accountId in signingOut }
     fun setRegistering(accountId: String, call: CompletableDeferred<Boolean>?) = synchronized(lock) { if (call == null) registering.remove(accountId) else registering[accountId] = call }
@@ -114,6 +125,7 @@ internal class PushState {
 suspend fun AccountService.syncPush(device: PushDevice?, enabled: Boolean, retiring: PushDevice? = null): Boolean {
     val state = push
     state.setDevice(device)
+    if (retiring != null) state.noteStale(retiring.token)
     var retired = true
     if (retiring != null && retiring.token != device?.token) {
         for (account in book.rellm.filter { !it.needsPassword }) if (!unregisterCall(retiring.token, account.id)) retired = false
@@ -137,6 +149,7 @@ suspend fun AccountService.syncPush(device: PushDevice?, enabled: Boolean, retir
             is PushAction.Unregister -> if (unregisterCall(device.token, action.accountId)) state.noteUnregistered(action.accountId)
         }
     }
+    if (retired) state.clearStale()
     return retired
 }
 
