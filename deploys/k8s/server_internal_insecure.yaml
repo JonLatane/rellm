@@ -105,6 +105,25 @@ spec:
                 secretKeyRef:
                   name: rellm-data-credentials
                   key: object-storage-password
+            # Push notifications to the native app (see backend/.env-example); optional, nothing is sent without all three.
+            - name: APNS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: rellm-apns
+                  key: key-id
+                  optional: true
+            - name: APNS_TEAM_ID
+              valueFrom:
+                secretKeyRef:
+                  name: rellm-apns
+                  key: team-id
+                  optional: true
+            - name: APNS_PRIVATE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: rellm-apns
+                  key: private-key
+                  optional: true
             - name: RUST_BACKTRACE
               value: full
             # - name: TLS_KEY

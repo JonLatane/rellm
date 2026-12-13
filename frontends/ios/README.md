@@ -153,7 +153,7 @@ Sources/RellmCore/      protobuf + gRPC-Web, accounts, Mastodon/Bluesky clients,
 Sources/RellmApp/       the SwiftUI app: splash, glass navigation bar, Native/ (pages, Accounts panel, Keychain store)
 Tests/RellmCoreTests/   unit tests (incl. a ServerConfiguration encoded by real protoc from protos/)
 Brands/<brand>/         one white-label: brand.xcconfig, AppIcon.png; optional Logo.png, LaunchImage.png, AppIconMac.png
-Resources/              the Mac version's entitlements (App Sandbox)
+Resources/              entitlements: the Mac version's (App Sandbox) and iOS's (push), both with the `aps-environment` key
 project.yml             XcodeGen spec; the .xcodeproj is generated, never committed
 scripts/generate.sh     validates a brand, writes Generated/ (assets, xcconfig) and runs XcodeGen
 scripts/generate-protos.sh   regenerates Sources/RellmCore/Protos from ../../protos (needs protoc at protos/PROTOC_VERSION)

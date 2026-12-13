@@ -31,6 +31,9 @@ pub use tag_models::*;
 mod push_subscription_models;
 pub use push_subscription_models::*;
 
+mod apns_device_models;
+pub use apns_device_models::*;
+
 mod federation_models;
 pub use federation_models::*;
 

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- The Mac version (Mac Catalyst) runs in the App Sandbox, as the Mac App Store and TestFlight require. Used only for
-     the macOS SDK (see CODE_SIGN_ENTITLEMENTS[sdk=macosx*] in project.yml); the iOS build has no entitlements.
+     the macOS SDK (see CODE_SIGN_ENTITLEMENTS[sdk=macosx*] in project.yml); the iOS build's are in Rellm.iOS.entitlements.
      Each one is what the app itself needs: -->
 <plist version="1.0">
 <dict>
@@ -14,5 +14,7 @@
   <key>com.apple.security.network.server</key><true/>
   <!-- Uploading media: the files the person picks in the open panel. -->
   <key>com.apple.security.files.user-selected.read-only</key><true/>
+  <!-- Push notifications (the App ID needs the Push Notifications capability; Xcode signs in the right environment). -->
+  <key>com.apple.developer.aps-environment</key><string>development</string>
 </dict>
 </plist>

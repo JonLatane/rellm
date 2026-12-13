@@ -1,0 +1,167 @@
+import SwiftUI
+import UIKit
+import UserNotifications
+
+/// Push notifications (Apple Push Notification service): asks permission once there is an account to notify, hands the device token to
+/// every signed-in account's server (`AccountService.syncPush`, which decides what to register and unregister), and opens Messages when a
+/// notification is tapped. The server side is `backend/src/web_push/apns.rs`.
+///
+/// None of this has been run on a device yet: it needs the app's App ID to have the Push Notifications capability and the server to
+/// have its APNs key (`APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_PRIVATE_KEY`).
+@MainActor
+final class PushCenter: ObservableObject {
+    static let shared = PushCenter()
+
+    /// The system's answer to the permission prompt (`.denied` is what the Settings tab explains).
+    @Published private(set) var authorization: UNAuthorizationStatus = .notDetermined
+
+    private weak var app: AppModel?
+    private var device: PushDevice?
+    /// The token the last launch that got one registered (kept on the device): it is what a sign-out can still take off a server before
+    /// Apple has handed this launch its token, and what a changed token retires.
+    private static let savedDeviceKey = "rellm.push.device.v1"
+    private var savedDevice: PushDevice? {
+        get { UserDefaults.standard.data(forKey: Self.savedDeviceKey).flatMap { try? JSONDecoder().decode(PushDevice.self, from: $0) } }
+        set { UserDefaults.standard.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.savedDeviceKey) }
+    }
+    private var foregroundObserver: NSObjectProtocol?
+    /// A notification tapped before the app was ready to show where it points (a cold launch from it).
+    private var tappedWhileLaunching = false
+    private var retiring: PushDevice?
+    private var syncing = false
+    private var syncAgain = false
+
+    private init() {}
+
+    /// Called once the app model exists. Accounts changing (signing in or out, switching one on or off) runs `accountsChanged`.
+    func attach(_ app: AppModel) {
+        guard self.app == nil else { return }
+        self.app = app
+        app.session.onAccountsChanged = { [weak self] in self?.accountsChanged() }
+        // (The token the last launch had, until this one's arrives: a sign-out in the meantime still takes it off the server.)
+        if let saved = savedDevice { Task { await app.session.accounts.setPushDevice(saved) } }
+        // Permission can be changed in the Settings app while this one is away; coming back reads it again.
+        foregroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main
+        ) { [weak self] _ in Task { @MainActor in self?.accountsChanged() } }
+        accountsChanged()
+    }
+
+    private var preferences: UserPreferences? { app?.session.preferences }
+
+    private var wantsPush: Bool {
+        guard let session = app?.session, session.isLoaded, preferences?.pushEnabled == true else { return false }
+        return session.book.rellm.contains { $0.enabled && !$0.needsPassword }
+    }
+
+    func accountsChanged() {
+        Task { await start() }
+    }
+
+    /// The reader switched notifications on or off in Settings.
+    func preferenceChanged() { accountsChanged() }
+
+    /// Asks for permission the first time there is an account to notify, then (re)registers with Apple -- every launch, since the
+    /// token can change -- and with the servers.
+    private func start() async {
+        let center = UNUserNotificationCenter.current()
+        var settings = await center.notificationSettings()
+        if wantsPush, settings.authorizationStatus == .notDetermined {
+            _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
+            settings = await center.notificationSettings()
+        }
+        authorization = settings.authorizationStatus
+        let allowed = [.authorized, .provisional, .ephemeral].contains(settings.authorizationStatus)
+        // The token is asked for even while pushes are off (or not allowed): without it an earlier registration -- one whose unregister
+        // failed, say -- could never be taken off a server again. Asking is silent; nothing is shown unless permission was given.
+        if wantsPush ? allowed : true { UIApplication.shared.registerForRemoteNotifications() }
+        await syncServers()
+    }
+
+    /// Apple handed over this install's token.
+    func didRegister(deviceToken: Data) {
+        let new = PushDevice(deviceToken: deviceToken, bundleId: Bundle.main.bundleIdentifier ?? "", sandbox: Self.usesSandbox)
+        let previous = savedDevice
+        device = new
+        savedDevice = new
+        // A token that differs from the last launch's retires that one (which a server may still hold).
+        if let previous, previous != new { retiring = previous }
+        Task { await syncServers() }
+    }
+
+    /// Registers the token with the servers of the signed-in accounts (and unregisters the rest); runs one at a time, and once more
+    /// if something changed while it ran.
+    private func syncServers() async {
+        guard let session = app?.session else { return }
+        if syncing {
+            syncAgain = true
+            return
+        }
+        syncing = true
+        repeat {
+            syncAgain = false
+            let old = retiring
+            await session.accounts.syncPush(device: device, enabled: wantsPush, retiring: old)
+            if retiring == old { retiring = nil }
+        } while syncAgain
+        syncing = false
+    }
+
+    /// Whether this build's token is for Apple's sandbox push service: what the provisioning profile it was signed with says
+    /// (`aps-environment`), not whether it is a debug build -- a Release build run from Xcode still gets a development token. A build
+    /// with no embedded profile (TestFlight, the App Store) is production.
+    private static var usesSandbox: Bool {
+        if let path = Bundle.main.path(forResource: "embedded", ofType: "mobileprovision"), let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
+           let sandbox = PushEnvironment.isSandbox(provisioningProfile: data) {
+            return sandbox
+        }
+        #if DEBUG
+        return true
+        #else
+        return false
+        #endif
+    }
+
+    // MARK: Taps
+
+    /// A notification was tapped: show Messages (the new message or note is there, and in its Subscriptions / Fulfillment tabs).
+    func openTapped() {
+        guard let app, app.phase == .ready else {
+            tappedWhileLaunching = true
+            return
+        }
+        app.session.pendingRoute = .messages
+    }
+
+    /// The app became ready (its splash is over): shows what a notification that launched it pointed at.
+    func appBecameReady() {
+        guard tappedWhileLaunching else { return }
+        tappedWhileLaunching = false
+        openTapped()
+    }
+}
+
+/// UIKit's side of push: Apple calls the app delegate with the token or the failure, and the notification center's delegate with taps.
+final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
+        return true
+    }
+
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        Task { @MainActor in PushCenter.shared.didRegister(deviceToken: deviceToken) }
+    }
+
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        // (No token: the app just doesn't get pushes -- the simulator, or an App ID without the capability. Nothing for the reader to do.)
+    }
+
+    /// A push arriving while the app is open shows nothing: the inbox stream already put the message on screen.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        []
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        await MainActor.run { PushCenter.shared.openTapped() }
+    }
+}

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The iOS build's entitlements (see CODE_SIGN_ENTITLEMENTS[sdk=iphone*] in project.yml; the Mac version has its own,
+     Rellm.macOS.entitlements). -->
+<plist version="1.0">
+<dict>
+  <!-- Push notifications. Every brand's App ID needs the Push Notifications capability. "development" is what Xcode builds are signed
+       for; archiving for TestFlight or the App Store re-signs with the production environment from the distribution profile. -->
+  <key>aps-environment</key><string>development</string>
+</dict>
+</plist>
