@@ -9,6 +9,12 @@ final class PostDetailModel: ObservableObject {
     @Published private(set) var state: State = .loading
     @Published private(set) var thread: PostThread?
     @Published private(set) var viewer: Viewer?
+    /// The post is an event's and its event page can be read: the page shows that instead (the web app's redirect). When the event
+    /// can't be read (no visible dates, moderated), the post itself is shown.
+    @Published private(set) var opensAsEvent = false
+    /// What the event page is opened on once the post resolved to an event: the series' own ID (the page's identity from then on,
+    /// so a date deleted from it leaves the series open), the event as read, and the account that read it.
+    private(set) var resolvedEvent: (id: String, detail: EventDetail, accountId: String?)?
     @Published private(set) var busy = false
     @Published var actionError: String?
     let host: String
@@ -24,24 +30,62 @@ final class PostDetailModel: ObservableObject {
 
     var account: RellmAccount? { session.book.activeRellmAccount(on: host) }
 
-    func load(force: Bool = false) async {
+    /// `publicOnly`: read as a guest. Only the repeat of a load that found its account's session over asks for it (a post or event
+    /// anyone may read mustn't wait on a sign-in that is gone); every later load is the account's again.
+    func load(force: Bool = false, publicOnly: Bool = false) async {
         if started && !force { return }
         started = true
         if thread == nil { state = .loading }
-        guard let data = session.dataSource(host: host) else {
+        // Every read below is pinned to the account in use now (anonymous when none is): a switch away and back while they run
+        // can't leave one answer read as another account, and the check after them sees the switch.
+        let loadingFor = account?.id
+        // Who the reads are made as (never an account with `anonymous`: a pinned account that can't act is an error, not a guest).
+        let pin = publicOnly ? nil : loadingFor
+        guard let data = session.dataSource(host: host, account: pin, anonymous: pin == nil) else {
             state = .failed("That server's address isn't valid.")
             return
         }
         async let who = session.viewer(host: host)
         do {
-            if let loaded = try await data.thread(postId: postId) {
+            if let resolved = resolvedEvent {
+                // Already the event's page: it stays so while the series can be read, whatever became of the date the link named.
+                if let event = try? await data.eventDetail(eventId: resolved.id) {
+                    guard loadingFor == account?.id else { await load(force: true); return }
+                    resolvedEvent = (resolved.id, event, pin)
+                } else {
+                    resolvedEvent = nil
+                    opensAsEvent = false
+                    thread = nil
+                    state = .loading
+                    await load(force: true)
+                    return
+                }
+            } else if let loaded = try await data.thread(postId: postId) {
+                var event: EventDetail?
+                if loaded.isEvent {
+                    do { event = try await data.eventDetail(eventId: postId) } catch AccountError.sessionEnded { throw AccountError.sessionEnded } catch { event = nil }
+                }
+                // The reader switched accounts while this was loading: the answer is the old account's (what it could read decides
+                // between the post and the event), and one for the account now in use is asked for again.
+                guard loadingFor == account?.id else { await load(force: true); return }
+                if let event { resolvedEvent = (event.id, event, pin) }
+                opensAsEvent = event != nil
                 thread = loaded
                 state = .loaded
             } else {
                 thread = nil
                 state = .gone
             }
+        } catch AccountError.sessionEnded where pin != nil {
+            // The pinned account's session is over (found out by this read): bring the book up to date, and read as whoever is in
+            // use now -- or, if the book still names the account, as a guest, this once -- rather than failing on something anyone
+            // may read.
+            await session.reload()
+            await load(force: true, publicOnly: account?.id == loadingFor)
+            return
         } catch {
+            // (An account that went away mid-read fails its pinned reads: ask again as whoever is in use now.)
+            guard loadingFor == account?.id else { await load(force: true); return }
             if thread == nil { state = .failed(FeedFailure.message(for: error)) }
         }
         viewer = await who
@@ -151,7 +195,15 @@ private struct PostDetailContent: View {
         case .gone:
             ContentUnavailableView("This post isn't available", systemImage: "questionmark.folder", description: Text("It may have been deleted, or you may not be allowed to see it."))
         case .loaded:
-            if let thread = model.thread { loaded(thread) }
+            if let thread = model.thread {
+                if model.opensAsEvent {
+                    // As the web app's `/post/<id>` does for an event's post: its own page, in this stack entry.
+                    EventDetailPage(host: model.host, eventId: model.resolvedEvent?.id ?? model.postId, linkedOccasionId: model.postId,
+                                    preloaded: model.resolvedEvent.map { ($0.detail, $0.accountId) })
+                } else {
+                    loaded(thread)
+                }
+            }
         }
     }
 

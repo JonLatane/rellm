@@ -14,5 +14,10 @@
   <key>com.apple.security.network.server</key><true/>
   <!-- Uploading media: the files the person picks in the open panel. -->
   <key>com.apple.security.files.user-selected.read-only</key><true/>
+  <!-- Universal links (see Rellm.iOS.entitlements). -->
+  <key>com.apple.developer.associated-domains</key>
+  <array>
+    <string>applinks:$(BRAND_ASSOCIATED_DOMAIN)</string>
+  </array>
 </dict>
 </plist>

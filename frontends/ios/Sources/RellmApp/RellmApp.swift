@@ -8,6 +8,8 @@ struct RellmApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(model)
+                // Universal links (`https://<server>/post/...`) and the app's own `rellm-profile:` mentions.
+                .onOpenURL { model.open($0) }
         }
     }
 }

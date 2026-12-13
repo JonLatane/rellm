@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The iOS build's entitlements (see CODE_SIGN_ENTITLEMENTS[sdk=iphone*] in project.yml; the Mac version has its own,
+     Rellm.macOS.entitlements). -->
+<plist version="1.0">
+<dict>
+  <!-- Universal links: the app opens the brand's server's posts, events and Messages page itself (the server lists what it
+       claims at /.well-known/apple-app-site-association, from its APPLE_APP_IDS). Every brand's App ID needs the Associated
+       Domains capability. -->
+  <key>com.apple.developer.associated-domains</key>
+  <array>
+    <string>applinks:$(BRAND_ASSOCIATED_DOMAIN)</string>
+  </array>
+</dict>
+</plist>

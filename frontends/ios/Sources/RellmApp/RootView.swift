@@ -460,6 +460,21 @@ private struct TabPage: View {
     /// Whether a page is pushed over the tab's first one (told whenever that changes).
     var onPushedChange: (Bool) -> Void = { _ in }
 
+    /// What a popover's "maximize" (or a tap inside one, or a link that opened the app) asked for: the selected tab shows it.
+    private func consumePendingRoute() {
+        guard let route = session.pendingRoute, tabIsSelected else { return }
+        session.pendingRoute = nil
+        // A conversation opens inside the Messages page it was maximized from, so back leads there.
+        // (Maximizing what is already open adds nothing.)
+        guard router.path.last != route else { return }
+        switch route {
+        case .messageThread, .fulfillmentThread:
+            if router.path.last != .messages { router.path.append(.messages) }
+        default: break
+        }
+        router.path.append(route)
+    }
+
     var body: some View {
         NavigationStack(path: $router.path) {
             page
@@ -484,19 +499,9 @@ private struct TabPage: View {
         .environment(\.openRoute, { router.path.append($0) })
         .onChange(of: router.path.isEmpty) { _, empty in onPushedChange(!empty) }
         // What a popover's "maximize" (or a tap inside one) asked for: the selected tab shows it.
-        .onChange(of: session.pendingRoute) { _, route in
-            guard let route, tabIsSelected else { return }
-            session.pendingRoute = nil
-            // A conversation opens inside the Messages page it was maximized from, so back leads there.
-            // (Maximizing what is already open adds nothing.)
-            guard router.path.last != route else { return }
-            switch route {
-            case .messageThread, .fulfillmentThread:
-                if router.path.last != .messages { router.path.append(.messages) }
-            default: break
-            }
-            router.path.append(route)
-        }
+        .onChange(of: session.pendingRoute) { _, _ in consumePendingRoute() }
+        // A route set before this tab was on screen (a link that launched the app) has no change to observe: take it on appearing.
+        .onAppear { consumePendingRoute() }
         .environment(
             \.openURL,
             OpenURLAction { url in

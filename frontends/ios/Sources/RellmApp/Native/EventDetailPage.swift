@@ -15,19 +15,37 @@ final class EventDetailModel: ObservableObject {
     @Published var actionError: String?
     let host: String
     let eventId: String
+    /// The occasion the link named (its own post's ID, or the occasion's), when the page was opened on one date of a series by a
+    /// post link: only the *first* selection uses it, the event itself is asked for by `eventId`.
+    let linkedOccasionId: String?
     private let session: NativeSession
     private var started = false
+    /// An event the opener already read, for the account it was read as: the first load uses it instead of asking again.
+    private var preloaded: (detail: EventDetail, accountId: String?)?
     /// The account (`RellmAccount.id`, nil when signed out) the event on screen was loaded for: what it holds of the reader's
     /// own answer belongs to that account alone.
     private(set) var loadedAccountId: String?
 
-    init(session: NativeSession, host: String, eventId: String) {
+    init(session: NativeSession, host: String, eventId: String, linkedOccasionId: String? = nil,
+         preloaded: (detail: EventDetail, accountId: String?)? = nil) {
         self.session = session
         self.host = host
         self.eventId = eventId
+        self.linkedOccasionId = linkedOccasionId
+        self.preloaded = preloaded
     }
 
     var account: RellmAccount? { session.book.activeRellmAccount(on: host) }
+
+    /// The link to share or open in the browser: the event's, or -- in a series -- the shown date's own (`/event/<occasion post id>`,
+    /// which the web app opens on that date), so the recipient lands on the same date.
+    var shareLink: URL? {
+        guard let detail, let link = detail.permalink else { return nil }
+        guard detail.occasions.count > 1, let occasion, occasion.editablePost.id != detail.id,
+            var parts = URLComponents(url: link, resolvingAgainstBaseURL: false) else { return link }
+        parts.path = "/event/\(occasion.editablePost.id)"
+        return parts.url ?? link
+    }
 
     var occasion: OccasionDetail? {
         guard let detail else { return nil }
@@ -36,18 +54,28 @@ final class EventDetailModel: ObservableObject {
 
     var canEdit: Bool { detail.map { viewer?.canEdit(authorId: $0.editable.authorId) ?? false } ?? false }
 
-    func load(force: Bool = false) async {
+    /// `publicOnly`: read as a guest -- the repeat of a load that found its account's session over; every later load is the account's.
+    func load(force: Bool = false, publicOnly: Bool = false) async {
         if started && !force { return }
         started = true
         if detail == nil { state = .loading }
-        guard let data = session.dataSource(host: host) else {
+        let loadingFor = account?.id
+        // Who the reads are made as (never an account with `anonymous`: a pinned account that can't act is an error, not a guest).
+        let pin = publicOnly ? nil : loadingFor
+        guard let data = session.dataSource(host: host, account: pin, anonymous: pin == nil) else {
             state = .failed("That server's address isn't valid.")
             return
         }
-        let loadingFor = account?.id
         async let who = session.viewer(host: host)
         do {
-            let fetched = try await data.eventDetail(eventId: eventId)
+            // (The link's ID may name one occasion's post; once the event is known, it is asked for by its own ID.)
+            let fetched: EventDetail?
+            if let pre = preloaded, detail == nil, pre.accountId == pin {
+                fetched = pre.detail
+            } else {
+                fetched = try await data.eventDetail(eventId: detail?.id ?? eventId)
+            }
+            preloaded = nil
             // The reader switched accounts while this was loading: it is the old account's view (and its private note), and a
             // load for the account now in use has replaced or will replace it. Asked for here, not left to the RSVP form's own
             // reload: before the first answer arrives that form isn't on screen, and the page would wait for it forever.
@@ -55,20 +83,31 @@ final class EventDetailModel: ObservableObject {
                 await load(force: true)
                 return
             }
-            loadedAccountId = loadingFor
+            loadedAccountId = pin
             if let loaded = fetched {
                 detail = loaded
                 state = .loaded
                 if selectedOccasionId == nil || !loaded.occasions.contains(where: { $0.id == selectedOccasionId }) {
-                    // The next one that hasn't ended, else the first.
-                    let now = Date()
-                    selectedOccasionId = (loaded.occasions.first { $0.endsAt >= now } ?? loaded.occasions.first)?.id
+                    // The date the link names (a web event URL can be one occasion's), else the next one that hasn't ended, else the first.
+                    // (A web event link names an occasion by its own *post's* ID -- the Elm `findOccasion`.)
+                    let wanted = linkedOccasionId ?? eventId
+                    if selectedOccasionId == nil, let named = loaded.occasions.first(where: { $0.editablePost.id == wanted || $0.id == wanted }) {
+                        selectedOccasionId = named.id
+                    } else {
+                        let now = Date()
+                        selectedOccasionId = (loaded.occasions.first { $0.endsAt >= now } ?? loaded.occasions.first)?.id
+                    }
                 }
             } else {
                 detail = nil
                 state = .gone
             }
+        } catch AccountError.sessionEnded where pin != nil {
+            await session.reload()
+            await load(force: true, publicOnly: account?.id == loadingFor)
+            return
         } catch {
+            guard loadingFor == account?.id else { await load(force: true); return }
             if detail == nil { state = .failed(FeedFailure.message(for: error)) }
         }
         let loadedViewer = await who
@@ -177,7 +216,7 @@ final class EventDetailModel: ObservableObject {
     }
 
     func deleteEvent() async -> Bool {
-        let id = eventId
+        let id = detail?.id ?? eventId
         let done = await run { try await $0.deleteEvent(id: id) }
         if done { session.contentChanged() }
         return done
@@ -187,12 +226,14 @@ final class EventDetailModel: ObservableObject {
 struct EventDetailPage: View {
     let host: String
     let eventId: String
+    var linkedOccasionId: String?
+    var preloaded: (detail: EventDetail, accountId: String?)?
     @EnvironmentObject private var session: NativeSession
     @StateObject private var holder = Holder()
     @Environment(\.barInset) private var barInset
 
     var body: some View {
-        let model = holder.model(session: session, host: host, eventId: eventId)
+        let model = holder.model(session: session, host: host, eventId: eventId, linkedOccasionId: linkedOccasionId, preloaded: preloaded)
         EventDetailContent(model: model)
             .sourceThemed(host: host)
             .contentMargins(.bottom, barInset, for: .scrollContent)
@@ -206,9 +247,10 @@ struct EventDetailPage: View {
     @MainActor
     final class Holder: ObservableObject {
         private var created: EventDetailModel?
-        func model(session: NativeSession, host: String, eventId: String) -> EventDetailModel {
+        func model(session: NativeSession, host: String, eventId: String, linkedOccasionId: String?,
+                   preloaded: (detail: EventDetail, accountId: String?)?) -> EventDetailModel {
             if let created, created.host == host, created.eventId == eventId { return created }
-            let model = EventDetailModel(session: session, host: host, eventId: eventId)
+            let model = EventDetailModel(session: session, host: host, eventId: eventId, linkedOccasionId: linkedOccasionId, preloaded: preloaded)
             created = model
             return model
         }
@@ -288,9 +330,16 @@ private struct EventDetailContent: View {
             if !detail.post.content.isEmpty { RichBlocksView(blocks: detail.post.content) }
             if !detail.post.media.isEmpty { MediaGrid(media: detail.post.media, sensitive: false, source: detail.post.source, scope: "eventPage/\(detail.post.id)") }
             if !detail.post.tags.isEmpty { TagsRow(tags: detail.post.tags) }
+            // What the organizer wrote for this one date (its own post), when it has its own and says something: not the series
+            // post again (an occasion without a post of its own stands in with the event's).
+            if let own = model.occasion?.post, own.id != detail.post.id, !own.content.isEmpty || !own.media.isEmpty {
+                Divider()
+                if !own.content.isEmpty { RichBlocksView(blocks: own.content) }
+                if !own.media.isEmpty { MediaGrid(media: own.media, sensitive: false, source: own.source, scope: "eventPage/\(own.id)") }
+            }
             // (Wraps: four buttons are wider than a phone held upright.)
             FlowLayout(spacing: 8, lineSpacing: 8) {
-                if let link = detail.permalink {
+                if let link = model.shareLink {
                     ShareLink(item: link) { Label("Share", systemImage: "square.and.arrow.up") }
                     BrowserLink("Open in Browser", url: link)
                 }
