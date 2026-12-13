@@ -129,6 +129,9 @@ struct PostThread: Identifiable, Equatable, Sendable {
     var post: FeedPost
     var editable: EditablePost
     var replies: [PostThread]
+    /// The post is an event's (or one occasion's): the web app opens those on the event page (`/post/<id>` redirects to
+    /// `/event/<id>`), with the schedule and RSVP controls, and so does the app.
+    var isEvent = false
     var id: String { post.id }
 
     var replyTotal: Int { replies.reduce(replies.count) { $0 + $1.replyTotal } }
@@ -294,7 +297,8 @@ extension RellmDataSource {
     static func thread(_ post: Rellm_Post, adapter: RellmAdapter) -> PostThread {
         PostThread(
             post: adapter.post(post), editable: EditablePost(post),
-            replies: post.replies.sorted { $0.createdAt.date < $1.createdAt.date }.map { thread($0, adapter: adapter) })
+            replies: post.replies.sorted { $0.createdAt.date < $1.createdAt.date }.map { thread($0, adapter: adapter) },
+            isEvent: post.context == .event || post.context == .occasion)
     }
 
     @discardableResult

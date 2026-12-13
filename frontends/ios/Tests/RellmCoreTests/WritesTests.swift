@@ -729,4 +729,18 @@ final class AccountOpsTests: XCTestCase {
             XCTAssertEqual(error.message, "too_many_attempts")
         }
     }
+
+    func testAnEventsOrOccasionsPostIsMarkedSoItOpensOnTheEventPage() {
+        let adapter = RellmAdapter(endpoint: ServerEndpoint("rellm.org")!)
+        func thread(_ context: Rellm_PostContext) -> PostThread {
+            var post = Rellm_Post()
+            post.id = "p1"
+            post.context = context
+            return RellmDataSource.thread(post, adapter: adapter)
+        }
+        XCTAssertTrue(thread(.event).isEvent)
+        XCTAssertTrue(thread(.occasion).isEvent)
+        XCTAssertFalse(thread(.post).isEvent)
+        XCTAssertFalse(thread(.reply).isEvent)
+    }
 }

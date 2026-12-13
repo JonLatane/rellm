@@ -133,6 +133,35 @@ actor AccountService {
         return try adopt(response, host: host)
     }
 
+    /// Signs in with a one-time code texted or emailed to a verified contact method (`ContactSignIn.swift`): with no `code`
+    /// the server sends one and this answers `.challenge`; repeated with the code, it signs in. `consent` is the form's
+    /// "I agree to receive sign-in codes" box, sent on both phases.
+    func signIn(host: String, contact: ContactLogin, code: String?, consent: Bool) async throws -> ContactSignInResult {
+        let login = ContactAuth.loginRequest(contact, code: code, consent: consent, deviceName: deviceName)
+        let response: Rellm_RefreshTokenResponse = try await rpc.call("Login", login, on: try endpoint(host), approving: true)
+        if response.hasVerificationChallenge && response.refreshToken.token.isEmpty {
+            return .challenge(VerificationChallenge(response.verificationChallenge))
+        }
+        return .signedIn(try adopt(response, host: host))
+    }
+
+    /// The ways a server lets people sign in (`ContactAuth.loginMethods`). Asked of a server the reader is signing in to,
+    /// so like `Login` it is one approved call; a server that can't say offers the password alone.
+    func loginMethods(host: String) async -> [ContactLoginMethod] {
+        await discoveredLoginMethods(host: host) ?? [.password]
+    }
+
+    /// The same, but `nil` when the server couldn't be asked (a timeout, being cancelled): a caller that remembers the answer
+    /// remembers only a real one, so the next look tries again.
+    func discoveredLoginMethods(host: String) async -> [ContactLoginMethod]? {
+        guard let endpoint = try? endpoint(host),
+              let configuration: Rellm_ServerConfiguration = try? await rpc.call(
+                "GetServerConfiguration", Google_Protobuf_Empty(), on: endpoint, approving: true),
+              !Task.isCancelled
+        else { return nil }
+        return ContactAuth.loginMethods(features: configuration.authenticationFeatures, protocols: configuration.supportedContactProtocols)
+    }
+
     @discardableResult
     func createAccount(host: String, username: String, password: String) async throws -> RellmAccount {
         var request = Rellm_CreateAccountRequest()
@@ -232,6 +261,12 @@ actor AccountService {
         } catch let error as RPCError where error.isInvalidAuthToken {
             return try await body(try await refresh(accountId))
         }
+    }
+
+    /// The server turned a token down after a call had begun (a stream's own trailers can say so, past the point `perform` retries
+    /// from): gets a fresh one now, so the next attempt doesn't send the same token again. Best effort.
+    func refreshAfterRejection(_ accountId: String) async {
+        _ = try? await refresh(accountId)
     }
 
     /// Signs the account out of the server (best effort -- the refresh token is deleted there so a copy stops

@@ -450,6 +450,18 @@ macro_rules! query_visible_events {
                     .eq_any(PASSING_MODERATIONS)
                     .or(posts::user_id.eq($user.as_ref().map(|u| u.id).unwrap_or(0))),
             )
+            // A date's own post is moderated on its own, apart from its series: a moderator can
+            // reject one date (its text and media) of an otherwise public event. Its author and
+            // the series' owner (who manages the dates) still see it.
+            .filter(
+                occasion_posts
+                    .field(posts::moderation)
+                    .eq_any(PASSING_MODERATIONS)
+                    .or(occasion_posts
+                        .field(posts::user_id)
+                        .eq($user.as_ref().map(|u| u.id).unwrap_or(0)))
+                    .or(posts::user_id.eq($user.as_ref().map(|u| u.id).unwrap_or(0))),
+            )
             .filter(posts::user_id.is_not_null())
             .filter(occasions::ends_at.gt(ends_after))
             .order((occasions::starts_at, occasions::post_id))

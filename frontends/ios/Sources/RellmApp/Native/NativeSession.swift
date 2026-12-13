@@ -70,7 +70,8 @@ final class NativeSession: ObservableObject {
     /// Bumped when a purchase completes outside the Market page (a renewal, an Ask to Buy approval), so it loads again.
     @Published private(set) var marketRevision = 0
     private let defaults: UserDefaults
-    private var viewers: [String: Viewer] = [:]
+    /// (Published: a page that shows something only to admins -- the Sessions page's Admin tab -- redraws when a lookup lands.)
+    @Published private var viewers: [String: Viewer] = [:]
     /// Bumped by every `refreshAdminState`, so a lookup that finishes after the accounts changed again publishes nothing.
     private var adminRefreshGeneration = 0
     private static let starredKey = "rellm.starred.v1"
@@ -104,6 +105,7 @@ final class NativeSession: ObservableObject {
         isLoaded = true
         onAccountsChanged?()
         inbox.startPolling()
+        inbox.syncStreams()
         // Transactions that finished while the app was closed (or outside a purchase) are handed to their servers.
         purchases.start()
         // What the server recommended before the accounts finished loading is taken up now.
@@ -265,6 +267,8 @@ final class NativeSession: ObservableObject {
         if latest != book { withAnimation(Motion.smooth) { book = latest } }
         let problem = await accounts.storageProblem
         if problem != storageProblem { storageProblem = problem }
+        // An account signed in, out, switched on or off opens or closes its inbox stream.
+        inbox.syncStreams()
         // Signing in/out or disabling an account changes whose private media can be shown.
         if accountsChanged {
             mediaEpoch += 1
@@ -319,6 +323,9 @@ final class NativeSession: ObservableObject {
         }
         preferences.setHasAdminAccount(isAdmin)
     }
+
+    /// Whether the account is an admin of its server, as `refreshAdminState` last learned (false until it has).
+    func isAdmin(accountId: String) -> Bool { viewers[accountId]?.isAdmin == true }
 
     /// A purchase was completed or changed: the Market page and the Accounts panel's subscriptions load again.
     func marketChanged() {

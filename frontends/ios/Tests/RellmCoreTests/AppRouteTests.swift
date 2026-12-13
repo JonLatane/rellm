@@ -23,7 +23,8 @@ final class AppRouteTests: XCTestCase {
     func testTheMessagesPageOpensInTheAppButOnlyOnAKnownServer() {
         XCTAssertEqual(route("https://rellm.org/messages"), .messages)
         XCTAssertEqual(route("https://rellm.org/messages/"), .messages)
-        XCTAssertEqual(route("https://rellm.org/messages?x=1"), .messages)
+        XCTAssertNil(route("https://rellm.org/messages?x=1"))  // it selects something the native page can't show
+        XCTAssertNil(route("https://rellm.org/messages#message-5"))
         XCTAssertNil(route("https://evil.example/messages"))
         XCTAssertNil(route("https://rellm.org/messages/extra"))
         XCTAssertNil(route("https://rellm.org/messages/extra/more"))

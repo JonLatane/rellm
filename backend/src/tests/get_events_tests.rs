@@ -202,6 +202,55 @@ mod get_by_event_id {
     }
 }
 
+/// A date's own post is moderated apart from its series: a rejected date drops out of the
+/// event for everyone but its author and the series' owner, and the approved ones stay.
+mod rejected_occasions {
+    use super::*;
+
+    #[test]
+    fn a_rejected_date_is_hidden_from_other_readers() {
+        let mut conn = test_conn();
+        conn.test_transaction::<_, Status, _>(|conn| {
+            let owner = create_user(conn, "gbei_ro_owner");
+            let stranger = create_user(conn, "gbei_ro_stranger");
+            let (event, _approved) = create_simple_event(
+                conn,
+                &owner,
+                EventOpts::default(),
+                OccasionOpts::default(),
+            );
+            let (rejected, _) = create_occasion(
+                conn,
+                &event,
+                Some(&owner),
+                OccasionOpts {
+                    moderation: Moderation::Rejected,
+                    ..Default::default()
+                },
+            );
+            let ask = |user: &crate::models::User, conn: &mut _| {
+                get_events(
+                    GetEventsRequest {
+                        post_id: Some(event.post_id.to_proto_id()),
+                        ..Default::default()
+                    },
+                    &Some(user),
+                    conn,
+                )
+            };
+            let seen = ask(&stranger, conn)?;
+            assert_eq!(seen.events[0].occasions.len(), 1);
+            assert!(seen.events[0]
+                .occasions
+                .iter()
+                .all(|o| o.post.as_ref().unwrap().id != rejected.post_id.to_proto_id()));
+            let owners = ask(&owner, conn)?;
+            assert_eq!(owners.events[0].occasions.len(), 2);
+            Ok(())
+        });
+    }
+}
+
 mod get_by_occasion_id {
     use super::*;
 
