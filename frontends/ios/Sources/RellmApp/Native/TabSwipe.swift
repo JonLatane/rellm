@@ -161,6 +161,27 @@ struct TabSwipeRecognizer: UIViewRepresentable {
     }
 }
 
+/// How far the pages are dragged by a tab swipe. A reference, changed on every touch sample: nothing but `TabDragOffset` observes it,
+/// so a touch re-renders one offset and not the tabs' pages (see `MainTabs.drag`).
+@MainActor
+final class TabDragState: ObservableObject {
+    @Published private(set) var offset: CGFloat = 0
+
+    func set(_ value: CGFloat) {
+        if offset != value { offset = value }
+    }
+}
+
+/// Moves what it wraps by `drag.offset`. The wrapped content is handed in unchanged, so a touch re-runs only this modifier's body (a
+/// single `.offset`), never the pages' -- and when the offset is set inside `withAnimation` (the settle on release) it animates.
+struct TabDragOffset: ViewModifier {
+    @ObservedObject var drag: TabDragState
+
+    func body(content: Content) -> some View {
+        content.offset(x: drag.offset)
+    }
+}
+
 /// When the pages are being (or have just been) dragged between tabs, a lift of the finger must not also be a tap on what the
 /// pages happened to be under: the page moves with the finger, so to the card under it the touch never moved. Actions a drag
 /// could trigger by accident check `swallowsTap`.

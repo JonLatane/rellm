@@ -64,8 +64,14 @@ private struct MainTabs: View {
     private static let restingInsetLimit: CGFloat = 60
 
     @State private var selection = "home"
-    /// A sideways swipe between tabs in progress: how far the pages are dragged (`TabSwipeRecognizer`).
-    @State private var dragOffset: CGFloat = 0
+    /// A sideways swipe between tabs in progress: how far the pages are dragged (`TabSwipeRecognizer`). Held in `@State` as a plain
+    /// reference -- never `@StateObject`/`@ObservedObject` here -- so this view does *not* re-run its body for every touch sample:
+    /// only `TabDragOffset`, which reads it, does. (Re-running `MainTabs.body` per touch rebuilt every `TabPage`, whose closure
+    /// inputs SwiftUI can't compare, which is what made following the finger choppy while the release animation, run by the render
+    /// server, stayed smooth.)
+    @State private var drag = TabDragState()
+    /// Waits a moment after a tab is selected, then mounts the tabs either side (see `prewarmNeighbors`).
+    @State private var prewarm: Task<Void, Never>?
     /// Tabs that have been shown: their pages exist (and keep their state) from then on.
     @State private var visited: Set<String> = ["home"]
     /// Tabs with a page pushed over their first one (a post, a profile): swiping sideways there is the back gesture's, not the tabs'.
@@ -127,8 +133,10 @@ private struct MainTabs: View {
             // A tab that is gone takes its pushed page with it: if it comes back, its page is a fresh root.
             pushedTabs.formIntersection(ids)
         }
+        .onAppear { prewarmNeighbors(of: selection) }
         .onChange(of: selection) { _, new in
             visited.insert(new)
+            prewarmNeighbors(of: new)
             session.accountsOpen = false
             session.panel = nil
             session.eventPreview = nil
@@ -372,11 +380,13 @@ private struct MainTabs: View {
                     }
                 }
                 .frame(width: size.width, height: size.height)
-                .offset(x: CGFloat(index - selected) * size.width + dragOffset)
+                .offset(x: CGFloat(index - selected) * size.width)
                 .allowsHitTesting(index == selected && !session.accountsOpen && session.panel == nil && session.eventPreview == nil)
                 .accessibilityHidden(index != selected || covered)
             }
         }
+        // (All the pages move together with the finger; see `TabDragOffset`.)
+        .modifier(TabDragOffset(drag: drag))
         .frame(width: size.width, height: size.height)
         .clipped()
         .animation(reduceMotion ? nil : Animation.smooth(duration: 0.35), value: selection)
@@ -398,7 +408,7 @@ private struct MainTabs: View {
                 changed: { x in
                     // Past the first or last tab the pages resist.
                     let atEdge = (x > 0 && selected == 0) || (x < 0 && selected == items.count - 1)
-                    dragOffset = atEdge ? rubberBand(x, limit: size.width) : x
+                    drag.set(atEdge ? rubberBand(x, limit: size.width) : x)
                 },
                 ended: { translation, velocity in
                     // Where the pages would come to rest: the nearest tab to where they are, a decisive flick counting for
@@ -409,14 +419,28 @@ private struct MainTabs: View {
                     step = max(-1, min(1, step))
                     let target = max(0, min(items.count - 1, selected + step))
                     withAnimation(reduceMotion ? nil : .smooth(duration: 0.32)) {
-                        dragOffset = 0
+                        drag.set(0)
                         selection = items[target].id
                     }
                 },
                 cancelled: {
                     // A touch the system took away (a call, a scroll that won) puts the pages back.
-                    withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { dragOffset = 0 }
+                    withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { drag.set(0) }
                 }))
+    }
+
+    /// Mounts the tabs either side of `tab` a moment after it is selected, so a swipe never has to build a page while the finger is
+    /// already moving the pages (that stalled the first frames of a swipe). The wait keeps a tab flicked through in passing from
+    /// loading its neighbors; a swipe that begins sooner still mounts them itself (`began`).
+    private func prewarmNeighbors(of tab: String) {
+        prewarm?.cancel()
+        prewarm = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(800))
+            guard !Task.isCancelled else { return }
+            let items = model.tabItems
+            guard let index = items.firstIndex(where: { $0.id == tab }) else { return }
+            for neighbor in [index - 1, index + 1] where items.indices.contains(neighbor) { visited.insert(items[neighbor].id) }
+        }
     }
 
     /// Drag distance beyond the end of the tabs: it follows the finger, ever more reluctantly.

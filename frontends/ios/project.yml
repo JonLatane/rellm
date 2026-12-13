@@ -80,6 +80,9 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+        # ProMotion iPhones: without this, Core Animation caps what the app itself drives -- following a finger, a custom
+        # animation -- at 60 Hz (only system scrolling runs at 120), so a tab swipe felt choppier than its release animation.
+        CADisableMinimumFrameDurationOnPhone: true
         # Audio keeps playing with the screen locked or the app in the background (the audio player's lock-screen controls).
         UIBackgroundModes:
           - audio
