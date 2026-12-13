@@ -65,6 +65,8 @@ struct ViewerStar: Equatable, Sendable {
     var liked: Bool
     /// Bluesky: the like record's `at://` URI when liked (what an unlike deletes).
     var likeURI: String?
+    /// When the read that carried this was made, so a write the reader made afterwards isn't overruled by it.
+    var readAt: Date = Date()
 }
 
 /// A post from any source, in the one shape the feed draws. Adapters (`RellmPostAdapter`, `MastodonAdapter`,

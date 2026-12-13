@@ -671,7 +671,9 @@ final class ViewerStarTests: XCTestCase {
 
     func testAMastodonStatusReadAsAnAccountCarriesItsOwnFavourite() {
         let liked = MastodonAdapter(instance: "mastodon.example", viewerAccountId: "acct-1").post(status(#","favourited":true"#))
-        XCTAssertEqual(liked?.viewerStar, ViewerStar(accountId: "acct-1", liked: true, likeURI: nil))
+        XCTAssertEqual(liked?.viewerStar?.accountId, "acct-1")
+        XCTAssertEqual(liked?.viewerStar?.liked, true)
+        XCTAssertNil(liked?.viewerStar?.likeURI)
         let notLiked = MastodonAdapter(instance: "mastodon.example", viewerAccountId: "acct-1").post(status(#","favourited":false"#))
         XCTAssertEqual(notLiked?.viewerStar?.liked, false)
     }
@@ -695,9 +697,11 @@ final class ViewerStarTests: XCTestCase {
     func testABlueskyPostReadAsAnAccountCarriesItsLikeRecord() {
         let adapter = BlueskyAdapter(viewerAccountId: "did:plc:me")
         let liked = adapter.post(view(#","viewer":{"like":"at://did:plc:me/app.bsky.feed.like/k1"}"#))
-        XCTAssertEqual(liked?.viewerStar, ViewerStar(accountId: "did:plc:me", liked: true, likeURI: "at://did:plc:me/app.bsky.feed.like/k1"))
+        XCTAssertEqual(liked?.viewerStar?.liked, true)
+        XCTAssertEqual(liked?.viewerStar?.likeURI, "at://did:plc:me/app.bsky.feed.like/k1")
         let notLiked = adapter.post(view(#","viewer":{}"#))
-        XCTAssertEqual(notLiked?.viewerStar, ViewerStar(accountId: "did:plc:me", liked: false, likeURI: nil))
+        XCTAssertEqual(notLiked?.viewerStar?.liked, false)
+        XCTAssertNil(notLiked?.viewerStar?.likeURI)
     }
 
     func testABlueskyPostWithNoViewerBlockOrNoAccountSaysNothing() {

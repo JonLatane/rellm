@@ -256,6 +256,10 @@ final class StarredModel: ObservableObject {
     @Published private var serverStarCounts: [String: Int] = [:]
     /// Bluesky like records made here (`accountId|post.id`), kept so an unlike straight after still finds its record.
     private var knownLikes: [String: String] = [:]
+    /// The last star or unstar the network accepted from here (`accountId|post`) and when. Unlike the overrides it survives a list
+    /// refresh, so a card read before the write (its `viewerStar` older than this) can't bring the old state back.
+    private var lastWrites: [String: (liked: Bool, at: Date)] = [:]
+    private static let writeMemory: TimeInterval = 600
     @Published private(set) var starsInFlight: Set<String> = []
     /// Why the last star couldn't be saved, and for which post; that post's button shows it and clears it (so only one alert
     /// is up however many cards are on screen).
@@ -280,9 +284,14 @@ final class StarredModel: ObservableObject {
 
     func isServerStarred(_ post: FeedPost, accountId: String) -> Bool {
         if let chosen = serverStarOverrides[starKey(accountId, post)] { return chosen }
-        // The reading account's own say, when the network gave it with the post: an existing like shows even though the account's
-        // list (capped, or not read yet) doesn't have the post.
-        if let viewer = post.viewerStar, viewer.accountId == accountId, viewer.liked { return true }
+        let key = starKey(accountId, post)
+        if let viewer = post.viewerStar, viewer.accountId == accountId {
+            // The reading account's own say, liked or not, unless the reader has written since that read.
+            if let write = lastWrites[key], write.at >= viewer.readAt { return write.liked }
+            return viewer.liked
+        }
+        // No say from the network with this post: a write made here a moment ago (a Bluesky list lags behind it) beats the list.
+        if let write = lastWrites[key], Date().timeIntervalSince(write.at) < Self.writeMemory { return write.liked }
         guard let group = groups.first(where: { $0.id == accountId }) else { return false }
         return group.posts.contains { Self.sameStatus($0, post) }
     }
@@ -329,6 +338,8 @@ final class StarredModel: ObservableObject {
                 // Already as asked (a like the list hadn't shown, one already gone): the count didn't move.
                 serverStarDeltas[key] = before.delta
             }
+            lastWrites[key] = (starring, Date())
+            if lastWrites.count > 500, let oldest = lastWrites.min(by: { $0.value.at < $1.value.at })?.key { lastWrites[oldest] = nil }
             // The account's list shows it too, so the Server tab and its count follow.
             update(accountId) { group in
                 group.posts.removeAll { Self.sameStatus($0, post) }
