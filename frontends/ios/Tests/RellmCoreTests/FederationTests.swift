@@ -686,6 +686,14 @@ final class ViewerStarTests: XCTestCase {
         XCTAssertEqual(bluesky?.viewerStar?.readAt, began)
     }
 
+    func testTheReadClockFollowsTheLatestAttempt() async throws {
+        let clock = ReadClock()
+        let first = clock.value
+        try await Task.sleep(for: .milliseconds(20))
+        clock.mark()
+        XCTAssertGreaterThan(clock.value, first)
+    }
+
     func testAMastodonStatusWithNoViewerFieldOrNoAccountSaysNothing() {
         // An anonymous read has no `favourited`; and one that has it but wasn't read as an account isn't anyone's to claim.
         XCTAssertNil(MastodonAdapter(instance: "mastodon.example", viewerAccountId: "acct-1").post(status(""))?.viewerStar)

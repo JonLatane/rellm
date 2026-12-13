@@ -70,6 +70,15 @@ struct ViewerStar: Equatable, Sendable {
     var readAt: Date
 }
 
+/// When a signed-in read's *latest attempt* began (a request retried after a token refresh is a new attempt): what a `ViewerStar`
+/// is dated with. Marked at the top of each attempt, from inside the retried closure.
+final class ReadClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var at = Date()
+    func mark() { lock.withLock { at = Date() } }
+    var value: Date { lock.withLock { at } }
+}
+
 /// A post from any source, in the one shape the feed draws. Adapters (`RellmPostAdapter`, `MastodonAdapter`,
 /// `BlueskyAdapter`) build these; nothing outside them knows what the source looked like.
 struct FeedPost: Identifiable, Equatable, Sendable {

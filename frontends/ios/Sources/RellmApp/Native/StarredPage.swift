@@ -146,7 +146,7 @@ final class StarredModel: ObservableObject {
     private func loadPage(of id: String, fromStart: Bool) async {
         guard let group = groups.first(where: { $0.id == id }), !group.loading else { return }
         let epoch = group.epoch
-        if fromStart { listReadStarted[id] = Date() }
+        let started = Date()
         // (A read for a group that has since been replaced changes nothing.)
         func update(_ id: String, _ change: (inout ServerGroup) -> Void) {
             guard let index = groups.firstIndex(where: { $0.id == id && $0.epoch == epoch }) else { return }
@@ -182,6 +182,9 @@ final class StarredModel: ObservableObject {
                 var added = 0
                 update(id) { group in
                     if replacing {
+                        // (The list counts as read from this moment only once its first page is in -- a failed or unfinished read
+                        // leaves the earlier evidence as it was.)
+                        listReadStarted[id] = started
                         let shown = withoutRemovedStars(page.posts, accountId: id)
                         // A like made here while this read was under way may not be in the page yet (the instance or AppView lags,
                         // or the read began first): it stays, at the top, until the server's own list shows it.
@@ -296,11 +299,19 @@ final class StarredModel: ObservableObject {
             if let write = lastWrites[key], write.at >= viewer.readAt { return write.liked }
             return viewer.liked
         }
-        // No say from the network with this post: a write made here a moment ago (a Bluesky list lags behind it) beats the list.
-        if let write = lastWrites[key], Date().timeIntervalSince(write.at) < Self.writeMemory,
-           (listReadStarted[accountId] ?? .distantPast) < write.at.addingTimeInterval(Self.listLag) { return write.liked }
-        guard let group = groups.first(where: { $0.id == accountId }) else { return false }
-        return group.posts.contains { Self.sameStatus($0, post) }
+        let group = groups.first(where: { $0.id == accountId })
+        let listed = group?.posts.contains { Self.sameStatus($0, post) } ?? false
+        // No say from the network with this post: a write made here a moment ago beats the account's list unless that list is
+        // newer than the write (Bluesky's lags a few seconds behind it). A newer list proves a like by having the post; it proves
+        // an unlike by lacking it only if every page was read (a post may be on one not read yet).
+        if let write = lastWrites[key], Date().timeIntervalSince(write.at) < Self.writeMemory {
+            let listIsNewer = (listReadStarted[accountId] ?? .distantPast) >= write.at.addingTimeInterval(Self.listLag)
+            if !listIsNewer { return write.liked }
+            if listed { return true }
+            guard let group, group.loaded, !group.loading, group.next == nil else { return write.liked }
+            return false
+        }
+        return listed
     }
 
     /// The like record the network reported for the reading account (Bluesky), so an unlike of a like made elsewhere knows what to remove.
