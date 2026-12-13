@@ -51,15 +51,20 @@ final class RellmRPC: Sendable {
         // call -- before there is an account to approve it. That call uses and teaches the caches nothing.
         let trust = approving ? self.trust.including(endpoint.host) : self.trust
         let generation = approving ? nil : trust.generation
-        let backend: String
+        let found: RellmServerClient.Discovery
         if let generation {
-            backend = await locator.backend(for: endpoint, generation: generation) {
-                await RellmServerClient(transport: self.transport, trust: trust).backendHost(for: endpoint)
+            found = await locator.backend(for: endpoint, generation: generation) {
+                await RellmServerClient(transport: self.transport, trust: trust).discover(endpoint)
             }
         } else {
-            backend = await RellmServerClient(transport: transport, trust: trust).backendHost(for: endpoint)
+            found = await RellmServerClient(transport: transport, trust: trust).discover(endpoint)
         }
-        guard RellmServerClient.permits(backend: backend, frontend: endpoint.host, trust: trust) else { throw RellmClientError.emptyResponse }
+        let backend = found.backend
+        guard RellmServerClient.permits(backend: backend, frontend: endpoint.host, trust: trust) else { throw RellmClientError.destinationRefused }
+        // Approved for the reader's network by this call's own trust (a sign-in's one-call approval included), so the transport's
+        // address check needn't refuse it.
+        let privateApproved = RellmServerClient.mayUsePrivateAddresses(
+            backend: backend, frontend: endpoint.host, trust: trust, delegated: found.delegated)
         // What this frontend may be asked at: a port the backend names, else the ports its approval allows. What was learned about
         // the backend -- possibly through another frontend with more approval -- is used only if it is among them.
         let ports = RellmServerClient.ports(backend: backend, frontend: endpoint.host, trust: trust)
@@ -74,7 +79,7 @@ final class RellmRPC: Sendable {
             let isLast = index == candidates.count - 1
             do {
                 let response: Response = try await send(
-                    method, body: body, authority: authority, accessToken: accessToken,
+                    method, body: body, authority: authority, accessToken: accessToken, privateApproved: privateApproved,
                     timeout: isLast ? timeout : min(timeout, RellmServerClient.probeTimeout))
                 if let generation { await locator.remember(authority: authority, for: cacheKey, generation: generation) }
                 return response
@@ -90,7 +95,7 @@ final class RellmRPC: Sendable {
     }
 
     private func send<Response: SwiftProtobuf.Message>(
-        _ method: String, body: Data, authority: String, accessToken: String?, timeout: TimeInterval
+        _ method: String, body: Data, authority: String, accessToken: String?, privateApproved: Bool, timeout: TimeInterval
     ) async throws -> Response {
         guard let url = URL(string: "https://\(authority)/rellm.Rellm/\(method)") else { throw RellmClientError.emptyResponse }
         var request = URLRequest(url: url, timeoutInterval: timeout)
@@ -101,7 +106,7 @@ final class RellmRPC: Sendable {
         if let accessToken, !accessToken.isEmpty { request.setValue(accessToken, forHTTPHeaderField: "Authorization") }
         request.httpBody = body
 
-        let (data, response) = try await transport.send(request)
+        let (data, response) = try await transport.send(request, privateApproved: privateApproved)
         guard response.statusCode == 200 else { throw RellmClientError.httpStatus(response.statusCode) }
         // A refusal can arrive "trailers-only": the status in the headers and no body at all.
         if let status = response.value(forHTTPHeaderField: "grpc-status").flatMap({ Int($0) }), status != 0 {
@@ -119,7 +124,7 @@ final class RellmRPC: Sendable {
 /// began under an older state never writes into the newer one.
 private actor AuthorityCache {
     private var generation = 0
-    private var backends: [String: String] = [:]
+    private var backends: [String: RellmServerClient.Discovery] = [:]
     private var authorities: [String: String] = [:]
 
     /// Moves to `generation` (clearing what was learned) if it is newer; false for a stale one.
@@ -132,7 +137,9 @@ private actor AuthorityCache {
         return generation == self.generation
     }
 
-    func backend(for endpoint: ServerEndpoint, generation: Int, resolve: () async -> String) async -> String {
+    func backend(
+        for endpoint: ServerEndpoint, generation: Int, resolve: () async -> RellmServerClient.Discovery
+    ) async -> RellmServerClient.Discovery {
         if current(generation), let known = backends[endpoint.host] { return known }
         let resolved = await resolve()
         if current(generation) { backends[endpoint.host] = resolved }
