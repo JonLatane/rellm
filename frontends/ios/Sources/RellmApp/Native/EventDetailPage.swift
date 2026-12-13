@@ -58,11 +58,11 @@ final class EventDetailModel: ObservableObject {
         if started && !force { return }
         started = true
         if detail == nil { state = .loading }
-        guard let data = session.dataSource(host: host) else {
+        let loadingFor = account?.id
+        guard let data = session.dataSource(host: host, account: loadingFor, anonymous: loadingFor == nil) else {
             state = .failed("That server's address isn't valid.")
             return
         }
-        let loadingFor = account?.id
         async let who = session.viewer(host: host)
         do {
             // (The link's ID may name one occasion's post; once the event is known, it is asked for by its own ID.)
@@ -100,6 +100,7 @@ final class EventDetailModel: ObservableObject {
                 state = .gone
             }
         } catch {
+            guard loadingFor == account?.id else { await load(force: true); return }
             if detail == nil { state = .failed(FeedFailure.message(for: error)) }
         }
         let loadedViewer = await who

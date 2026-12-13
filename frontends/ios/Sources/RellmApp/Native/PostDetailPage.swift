@@ -34,11 +34,13 @@ final class PostDetailModel: ObservableObject {
         if started && !force { return }
         started = true
         if thread == nil { state = .loading }
-        guard let data = session.dataSource(host: host) else {
+        // Every read below is pinned to the account in use now (anonymous when none is): a switch away and back while they run
+        // can't leave one answer read as another account, and the check after them sees the switch.
+        let loadingFor = account?.id
+        guard let data = session.dataSource(host: host, account: loadingFor, anonymous: loadingFor == nil) else {
             state = .failed("That server's address isn't valid.")
             return
         }
-        let loadingFor = account?.id
         async let who = session.viewer(host: host)
         do {
             if let resolved = resolvedEvent {
@@ -69,6 +71,8 @@ final class PostDetailModel: ObservableObject {
                 state = .gone
             }
         } catch {
+            // (An account that went away mid-read fails its pinned reads: ask again as whoever is in use now.)
+            guard loadingFor == account?.id else { await load(force: true); return }
             if thread == nil { state = .failed(FeedFailure.message(for: error)) }
         }
         viewer = await who
