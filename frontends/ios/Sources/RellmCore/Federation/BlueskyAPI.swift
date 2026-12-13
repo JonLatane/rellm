@@ -19,6 +19,8 @@ enum BlueskyError: Error, Equatable {
     case http(Int)
     /// The PDS says the record asked for isn't there (`RecordNotFound`).
     case recordNotFound
+    /// A conditional write named a record version (`swapRecord`) that is no longer the current one (`InvalidSwap`).
+    case invalidSwap
     case malformed
 }
 
@@ -215,26 +217,34 @@ struct BlueskyAPI: Sendable {
         return created
     }
 
-    /// Removes a like (`com.atproto.repo.deleteRecord` of the like record, by the last part of its URI).
-    func unlike(likeURI: String, repo: String, pds: String, accessJwt: String) async throws {
+    /// Removes a like (`com.atproto.repo.deleteRecord` of the like record, by the last part of its URI). With `swapRecord` (the
+    /// CID of the record version that was checked) the PDS deletes only if that version is still the current one, and answers
+    /// `InvalidSwap` -- `BlueskyError.invalidSwap` -- when another client has replaced it since.
+    func unlike(likeURI: String, repo: String, pds: String, accessJwt: String, swapRecord: String? = nil) async throws {
         guard let rkey = likeURI.split(separator: "/").last.map(String.init), !rkey.isEmpty else { throw BlueskyError.malformed }
-        let body: [String: Any] = ["repo": repo, "collection": "app.bsky.feed.like", "rkey": rkey]
+        var body: [String: Any] = ["repo": repo, "collection": "app.bsky.feed.like", "rkey": rkey]
+        if let swapRecord { body["swapRecord"] = swapRecord }
         _ = try await post(
             host: pds, method: "com.atproto.repo.deleteRecord", body: try JSONSerialization.data(withJSONObject: body), bearer: accessJwt)
     }
 
-    /// Whether a like record is still there (`com.atproto.repo.getRecord` on the account's own PDS, which -- unlike the AppView's
-    /// `viewer.like` -- knows a deletion at once and a deletion made by another client): `false` only when the PDS says it has no
-    /// such record; any other failure is thrown, so an outage never reads as "not liked".
-    /// The post the like record at `likeURI` is a like *of* (`value.subject.uri`), or nil when the account's PDS has no such
-    /// record. A record key says nothing about which post it likes, so a caller about to delete one checks this first.
-    func likeSubject(likeURI: String, repo: String, pds: String, accessJwt: String) async throws -> String? {
+    /// A like record as the account's own PDS has it: the post it likes (`value.subject.uri`) and the record's `cid`.
+    struct LikeRecord: Equatable, Sendable {
+        var subject: String
+        var cid: String?
+    }
+
+    /// The like record at `likeURI` on the account's own PDS (`com.atproto.repo.getRecord`, which -- unlike the AppView's
+    /// `viewer.like` -- knows a deletion at once, and one made by another client), or nil when the PDS says it has no such
+    /// record (`RecordNotFound` only; any other failure is thrown, so an outage never reads as "not liked"). A record key says
+    /// nothing about which post it likes, so a caller about to delete one checks `subject` first and deletes only that `cid`.
+    func likeRecord(likeURI: String, repo: String, pds: String, accessJwt: String) async throws -> LikeRecord? {
         guard let rkey = likeURI.split(separator: "/").last.map(String.init), !rkey.isEmpty else { return nil }
         do {
             let record = try await get(
                 host: pds, method: "com.atproto.repo.getRecord",
                 query: [("repo", repo), ("collection", "app.bsky.feed.like"), ("rkey", rkey)], bearer: accessJwt)
-            return record["value"]?["subject"]?["uri"]?.text ?? ""
+            return LikeRecord(subject: record["value"]?["subject"]?["uri"]?.text ?? "", cid: record["cid"]?.text)
         } catch BlueskyError.recordNotFound {
             return nil
         }
@@ -297,6 +307,7 @@ struct BlueskyAPI: Sendable {
             case (401, _), (400, "AuthFactorTokenRequired"): throw BlueskyError.invalidCredentials
             case (429, _): throw BlueskyError.rateLimited
             case (_, "RecordNotFound"): throw BlueskyError.recordNotFound
+            case (_, "InvalidSwap"): throw BlueskyError.invalidSwap
             default: throw BlueskyError.http(response.statusCode)
             }
         }

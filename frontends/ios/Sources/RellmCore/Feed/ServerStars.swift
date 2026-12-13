@@ -71,21 +71,36 @@ extension AccountService {
                 // there count.
                 var candidates: [String] = []
                 for uri in [knownLike, target.viewerLike].compactMap({ $0 }) where !candidates.contains(uri) { candidates.append(uri) }
-                var live: [String] = []
+                var live: [(uri: String, cid: String?)] = []
                 for uri in candidates {
                     // Still there *and* a like of this post: a record key alone doesn't say what it likes.
-                    let subject = try await api.likeSubject(likeURI: uri, repo: account.did, pds: account.pdsHost, accessJwt: account.accessJwt)
-                    if subject == post.sourceId { live.append(uri) }
+                    let record = try await api.likeRecord(likeURI: uri, repo: account.did, pds: account.pdsHost, accessJwt: account.accessJwt)
+                    if let record, record.subject == post.sourceId { live.append((uri, record.cid)) }
                 }
                 switch (starring, live.first) {
                 case (true, nil):
                     let created = try await api.like(
                         uri: post.sourceId, cid: target.cid, repo: account.did, pds: account.pdsHost, accessJwt: account.accessJwt)
                     return .blueskyLiked(likeURI: created)
-                case (false, _) where !live.isEmpty || !candidates.isEmpty:
-                    // Every live record for the post goes (one that is already gone needs nothing).
+                case (false, _) where !candidates.isEmpty:
+                    // Every live record for the post goes (one that is already gone needs nothing). Each delete names the version
+                    // that was checked, so a record another client has replaced since is never removed: it is read again, and
+                    // goes only if it still is a like of this post.
                     for like in live {
-                        try await api.unlike(likeURI: like, repo: account.did, pds: account.pdsHost, accessJwt: account.accessJwt)
+                        var cid = like.cid
+                        for attempt in 0..<2 {
+                            do {
+                                try await api.unlike(
+                                    likeURI: like.uri, repo: account.did, pds: account.pdsHost, accessJwt: account.accessJwt, swapRecord: cid)
+                                break
+                            } catch BlueskyError.invalidSwap where attempt == 0 {
+                                guard let again = try await api.likeRecord(
+                                    likeURI: like.uri, repo: account.did, pds: account.pdsHost, accessJwt: account.accessJwt),
+                                    again.subject == post.sourceId, again.cid != nil
+                                else { break }
+                                cid = again.cid
+                            }
+                        }
                     }
                     return .blueskyUnliked
                 default:

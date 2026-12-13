@@ -99,7 +99,7 @@ final class MastodonServerStarTests: XCTestCase {
 final class BlueskyServerStarTests: XCTestCase {
     private let post = federatedPost(FeedSource(kind: .bluesky, host: "bsky.app"), id: "at://did:plc:bob/app.bsky.feed.post/3k")
 
-    private func setup(viewerLike: String?, _ log: Log, recordMissing: Bool = false, missingKeys: Set<String> = [], otherPostKeys: Set<String> = []) async -> AccountService {
+    private func setup(viewerLike: String?, _ log: Log, recordMissing: Bool = false, missingKeys: Set<String> = [], otherPostKeys: Set<String> = [], racedKeys: [String: Bool] = [:]) async -> AccountService {
         let transport = FakeTransport { request in
             let path = request.url!.path
             let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
@@ -112,9 +112,21 @@ final class BlueskyServerStarTests: XCTestCase {
                 let query = request.url?.query ?? ""
                 let gone = recordMissing || missingKeys.contains { query.hasSuffix("rkey=\($0)") || query.contains("rkey=\($0)&") }
                 let elsewhere = otherPostKeys.contains { query.hasSuffix("rkey=\($0)") || query.contains("rkey=\($0)&") }
-                let subject = elsewhere ? "at://did:plc:carol/app.bsky.feed.post/other" : "at://did:plc:bob/app.bsky.feed.post/3k"
+                // A key another client replaced after it was first read now answers with a new version (of the same post, or not).
+                let key = racedKeys.keys.first { query.hasSuffix("rkey=\($0)") || query.contains("rkey=\($0)&") }
+                let replaced = key.map { log.hasReplaced($0) } ?? false
+                let otherNow = replaced && racedKeys[key!] == false
+                let subject = elsewhere || otherNow ? "at://did:plc:carol/app.bsky.feed.post/other" : "at://did:plc:bob/app.bsky.feed.post/3k"
+                let cid = replaced ? "cid-new" : "cid-old"
                 return gone ? (Data(#"{"error":"RecordNotFound"}"#.utf8), 400, [:])
-                    : (Data(#"{"value":{"subject":{"uri":"\#(subject)"}}}"#.utf8), 200, [:])
+                    : (Data(#"{"cid":"\#(cid)","value":{"subject":{"uri":"\#(subject)"}}}"#.utf8), 200, [:])
+            case "/xrpc/com.atproto.repo.deleteRecord":
+                // A delete that names the old version of a raced key fails once -- the key was replaced meanwhile.
+                if let rkey = body?["rkey"] as? String, racedKeys[rkey] != nil, !log.hasReplaced(rkey) {
+                    log.markReplaced(rkey)
+                    return (Data(#"{"error":"InvalidSwap"}"#.utf8), 400, [:])
+                }
+                return (Data("{}".utf8), 200, [:])
             case "/xrpc/com.atproto.repo.createRecord":
                 return (Data(#"{"uri":"at://did:plc:abc/app.bsky.feed.like/NEW","cid":"c"}"#.utf8), 200, [:])
             default: return (Data("{}".utf8), 200, [:])
@@ -130,7 +142,11 @@ final class BlueskyServerStarTests: XCTestCase {
     final class Log: @unchecked Sendable {
         private let lock = NSLock()
         private var entries: [(String, [String: Any]?)] = []
+        private var replaced: Set<String> = []
         func add(_ path: String, _ body: [String: Any]?) { lock.withLock { entries.append((path, body)) } }
+        func hasReplaced(_ key: String) -> Bool { lock.withLock { replaced.contains(key) } }
+        func markReplaced(_ key: String) { lock.withLock { _ = replaced.insert(key) } }
+        func bodies(of path: String) -> [[String: Any]] { lock.withLock { entries.filter { $0.0 == path }.compactMap(\.1) } }
         var paths: [String] { lock.withLock { entries.map(\.0) } }
         func body(of path: String) -> [String: Any]? { lock.withLock { entries.first { $0.0 == path }?.1 ?? nil } }
     }
@@ -215,5 +231,24 @@ final class BlueskyServerStarTests: XCTestCase {
         let deleted = log.paths.enumerated().filter { $0.element == "/xrpc/com.atproto.repo.deleteRecord" }.count
         XCTAssertEqual(deleted, 1)
         XCTAssertEqual(log.body(of: "/xrpc/com.atproto.repo.deleteRecord")?["rkey"] as? String, "REAL")
+    }
+
+    func testADeleteNamesTheVersionThatWasCheckedAndNeverRemovesAReplacementOfAnotherPost() async throws {
+        let key = "at://did:plc:abc/app.bsky.feed.like/RACED"
+        // The key is replaced by a like of another post between the check and the delete: nothing more is deleted.
+        let log = Log()
+        let accounts = await setup(viewerLike: key, log, racedKeys: ["RACED": false])
+        let removed = try await accounts.setServerStar(false, post: post, accountId: "bluesky:did:plc:abc")
+        XCTAssertEqual(removed, .blueskyUnliked)
+        let attempts = log.bodies(of: "/xrpc/com.atproto.repo.deleteRecord")
+        XCTAssertEqual(attempts.count, 1, "no unconditional retry against a record that now likes another post")
+        XCTAssertEqual(attempts.first?["swapRecord"] as? String, "cid-old")
+
+        // Replaced by a new like of the same post: read again, and that version is the one deleted.
+        let again = Log()
+        let other = await setup(viewerLike: key, again, racedKeys: ["RACED": true])
+        _ = try await other.setServerStar(false, post: post, accountId: "bluesky:did:plc:abc")
+        let tries = again.bodies(of: "/xrpc/com.atproto.repo.deleteRecord")
+        XCTAssertEqual(tries.compactMap { $0["swapRecord"] as? String }, ["cid-old", "cid-new"])
     }
 }
