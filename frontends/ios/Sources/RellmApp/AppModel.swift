@@ -140,7 +140,12 @@ final class AppModel: ObservableObject {
             return
         }
         if let route = session.route(for: url) {
-            withAnimation(Motion.panel) { session.panel = nil }
+            // Everything laid over the pages goes, so the destination isn't pushed underneath the Accounts card or a calendar preview.
+            withAnimation(Motion.panel) {
+                session.panel = nil
+                session.accountsOpen = false
+                session.eventPreview = nil
+            }
             session.pendingRoute = route
             return
         }

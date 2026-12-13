@@ -60,9 +60,13 @@ final class EventDetailModel: ObservableObject {
                 detail = loaded
                 state = .loaded
                 if selectedOccasionId == nil || !loaded.occasions.contains(where: { $0.id == selectedOccasionId }) {
-                    // The next one that hasn't ended, else the first.
-                    let now = Date()
-                    selectedOccasionId = (loaded.occasions.first { $0.endsAt >= now } ?? loaded.occasions.first)?.id
+                    // The date the link names (a web event URL can be one occasion's), else the next one that hasn't ended, else the first.
+                    if selectedOccasionId == nil, loaded.occasions.contains(where: { $0.id == eventId }) {
+                        selectedOccasionId = eventId
+                    } else {
+                        let now = Date()
+                        selectedOccasionId = (loaded.occasions.first { $0.endsAt >= now } ?? loaded.occasions.first)?.id
+                    }
                 }
             } else {
                 detail = nil
