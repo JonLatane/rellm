@@ -36,6 +36,8 @@ final class PushCenter: ObservableObject {
     /// The saved retirements are loaded into the account service (which then saves every change); nothing that retires a token or
     /// reads the queue runs before.
     private var restored: Task<Void, Never>?
+    /// The last APNs-token callback's turn (see `didRegister`).
+    private var handoff: Task<Void, Never>?
     private var syncing = false
     private var syncAgain = false
 
@@ -97,16 +99,19 @@ final class PushCenter: ObservableObject {
     /// Apple handed over this install's token.
     func didRegister(deviceToken: Data) {
         let new = PushDevice(deviceToken: deviceToken, bundleId: Bundle.main.bundleIdentifier ?? "", sandbox: Self.usesSandbox)
-        let previous = savedDevice
         device = new
-        // A token that differs from the last launch's retires that one (which a server may still hold). The retirement is saved *before*
-        // the new token replaces the old as the one remembered, so quitting in between loses neither (the next launch retires it again,
-        // which is harmless), and it waits for the saved queue to be loaded so nothing it saved is written over.
-        Task {
+        // Callbacks are handled one after another in the order they arrived (the previous one's saved token is read inside its own turn),
+        // so a slower earlier one can never write an older token over a newer. In each turn the retirement of the token before it is
+        // saved *with* the new token becoming current (`rotatePushDevice`, one step: a sign-out sees the old token or the new one with
+        // the old queued) and before the new token replaces it as the one remembered -- quitting in between loses neither (the next
+        // launch retires it again, which is harmless) -- and only then is the new token handed to the servers.
+        let before = handoff
+        handoff = Task {
+            await before?.value
             await restored?.value
+            let previous = savedDevice
             if let accounts = app?.session.accounts {
-                await accounts.setPushDevice(new)
-                if let previous, previous.token != new.token { await accounts.retirePushToken(previous.token) }
+                await accounts.rotatePushDevice(to: new, retiring: previous?.token)
             }
             savedDevice = new
             await syncServers()

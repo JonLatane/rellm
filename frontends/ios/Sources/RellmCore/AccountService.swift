@@ -81,6 +81,15 @@ actor AccountService {
         pushRetirementsObserver?(pushRetirements)
     }
 
+    /// A new APNs token has arrived: it becomes the current one *and* the previous token is queued for removal (and saved) in one step
+    /// with no suspension between, so a sign-out starting at any moment sees either the old token still current or the new one with the
+    /// old one queued -- never the new one alone.
+    func rotatePushDevice(to device: PushDevice, retiring previous: String?) {
+        pushDevice = device
+        if let previous, previous != device.token, pushRetirements.tokens.insert(previous).inserted {
+            pushRetirementsObserver?(pushRetirements)
+        }
+    }
     func addPushRemoval(_ removal: PushRemoval) {
         guard pushRetirements.removals.insert(removal).inserted else { return }
         pushRetirementsObserver?(pushRetirements)
@@ -93,7 +102,7 @@ actor AccountService {
     /// included: they are asked once they sign in again). Not while the saved accounts couldn't be read: an unreadable book is not an
     /// empty one.
     func expandRetiredTokens() {
-        guard !storageProblem, !pushRetirements.tokens.isEmpty else { return }
+        guard !bookUnreadable, !pushRetirements.tokens.isEmpty else { return }
         for token in pushRetirements.tokens {
             for account in book.rellm { pushRetirements.removals.insert(PushRemoval(accountId: account.id, token: token)) }
         }
@@ -147,9 +156,14 @@ actor AccountService {
     /// Reads the saved accounts. A damaged blob is treated as empty rather than crashing the app on launch.
     func load() {
         do {
-            guard let data = try store.read() else { return }
+            guard let data = try store.read() else {
+                bookUnreadable = false
+                return
+            }
             book = try JSONDecoder().decode(AccountBook.self, from: data)
+            bookUnreadable = false
         } catch {
+            bookUnreadable = true
             // Secure storage is unavailable, or the saved book is damaged. Keep going with an empty book, but never write
             // over what is stored (it may be readable again later), and let the app say sign-ins won't last.
             storageProblem = true
@@ -159,6 +173,9 @@ actor AccountService {
 
     /// Secure storage couldn't be read or written: what is signed in now may not survive a relaunch. The Accounts panel says so.
     private(set) var storageProblem = false
+    /// The saved accounts couldn't be *read* (as opposed to a later write failing): the book in memory is empty only because of that, so
+    /// nothing that depends on knowing the accounts (queued push removals) is expanded or dropped from it.
+    private(set) var bookUnreadable = false
     private var writesBlocked = false
 
     private func save() {
@@ -331,6 +348,8 @@ actor AccountService {
 
     /// Signs the account out of the server (best effort -- the refresh token is deleted there so a copy stops
     /// working) and forgets it here, whatever the server says.
+    /// How long a sign-out spends taking this device's push tokens off the server before it ends the session regardless.
+    static let signOutCleanupBudget: TimeInterval = 8
     func signOut(accountId: String) async {
         guard let account = book.rellm.first(where: { $0.id == accountId }) else { return }
         await beginPushTeardown(accountId)
@@ -342,22 +361,33 @@ actor AccountService {
         if !account.needsPassword, let endpoint = try? endpoint(account.host) {
             for approving in [false, true] {
                 do {
-                    let token = try await accessToken(for: accountId, approving: approving)
+                    var token = try await accessToken(for: accountId, approving: approving)
                     // This device stops getting the account's pushes (best effort: the session ending below does the same).
-                    // Every token that may still be registered for it: this install's, and any a failed removal left queued.
+                    // Every token that may still be registered for it: this install's, and any a failed removal left queued -- for as
+                    // long as `signOutCleanupBudget` allows, since ending the session is what matters most.
                     expandRetiredTokens()
                     let queued = pushRetirements.removals.filter { $0.accountId == accountId }
                     var tokens = Set(queued.map(\.token))
                     if let device = pushDevice { tokens.insert(device.token) }
+                    let started = now()
                     for deviceToken in tokens.sorted() {
+                        if now().timeIntervalSince(started) > Self.signOutCleanupBudget { break }
                         var unregister = Rellm_UnregisterApnsDeviceRequest()
                         unregister.deviceToken = deviceToken
                         let done: Google_Protobuf_Empty? = try? await rpc.call(
                             "UnregisterApnsDevice", unregister, on: endpoint, accessToken: token, approving: approving)
                         if done != nil { dropPushRemoval(PushRemoval(accountId: accountId, token: deviceToken)) }
                     }
-                    let _: Google_Protobuf_Empty = try await rpc.call(
-                        "DeleteRefreshToken", Rellm_DeleteRefreshTokenRequest(), on: endpoint, accessToken: token, approving: approving)
+                    // A token usable *now*: the cleanup above may have used up the one it started with.
+                    token = try await accessToken(for: accountId, approving: approving)
+                    do {
+                        let _: Google_Protobuf_Empty = try await rpc.call(
+                            "DeleteRefreshToken", Rellm_DeleteRefreshTokenRequest(), on: endpoint, accessToken: token, approving: approving)
+                    } catch let error as RPCError where error.isInvalidAuthToken {
+                        let fresh = try await refresh(accountId, approving: approving)
+                        let _: Google_Protobuf_Empty = try await rpc.call(
+                            "DeleteRefreshToken", Rellm_DeleteRefreshTokenRequest(), on: endpoint, accessToken: fresh, approving: approving)
+                    }
                     break
                 } catch is RPCError {
                     break  // the server answered: asking again won't change it
@@ -370,7 +400,7 @@ actor AccountService {
         }
         book.rellm.removeAll { $0.id == accountId }
         notePushForgotten(accountId)
-        for removal in pushRetirements.removals where removal.accountId == accountId { dropPushRemoval(removal) }
+        // (Removals the server never confirmed stay queued under the account's id: signing back in to it resumes them.)
         save()
     }
 

@@ -27,7 +27,8 @@
 //! which Apple wants reused for 20-60 minutes rather than minted per push: it is cached for 40 minutes
 //! and dropped early if Apple calls it expired. Delivery is HTTP/2 to `api.push.apple.com` (or
 //! `api.sandbox.push.apple.com`). A token Apple says is dead (`Unregistered`, `BadDeviceToken`,
-//! `DeviceTokenNotForTopic`, `TopicDisallowed`) is pruned like a dead Web Push endpoint; anything else
+//! `DeviceTokenNotForTopic`) is pruned like a dead Web Push endpoint; anything else (including
+//! `TopicDisallowed`, a refusal of *our* key's reach that leaves every registration intact)
 //! is logged (status and Apple's reason code only -- never the device token, which identifies a person's
 //! device, nor the payload) and retried by nobody: a missed notification is not worth a retry queue.
 //!

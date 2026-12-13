@@ -70,7 +70,9 @@ final class PushEnvironmentTests: XCTestCase {
 final class PushSyncTests: XCTestCase {
     private let device = PushDevice(token: String(repeating: "ab", count: 32), bundleId: "org.rellm.app", sandbox: true)
 
-    private func signedIn(_ fake: FakeRellm) async throws -> (AccountService, [RellmAccount]) {
+    private func signedIn(
+        _ fake: FakeRellm, store: SecretStore = InMemorySecretStore(), now: @escaping @Sendable () -> Date = { Date() }
+    ) async throws -> (AccountService, [RellmAccount]) {
         fake.on("Login") { call in
             var response = Rellm_RefreshTokenResponse()
             response.refreshToken.token = "refresh"
@@ -84,7 +86,7 @@ final class PushSyncTests: XCTestCase {
         fake.on("RegisterApnsDevice") { _ in .success([]) }
         fake.on("UnregisterApnsDevice") { _ in .success([]) }
         fake.on("DeleteRefreshToken") { _ in .success([]) }
-        let accounts = AccountService(store: InMemorySecretStore(), rpc: RellmRPC(transport: fake), deviceName: "Test Phone")
+        let accounts = AccountService(store: store, rpc: RellmRPC(transport: fake), deviceName: "Test Phone", now: now)
         _ = try await accounts.signIn(host: "one.example", username: "a", password: "x")
         _ = try await accounts.signIn(host: "two.example", username: "b", password: "x")
         return (accounts, await accounts.book.rellm)
@@ -194,17 +196,136 @@ final class PushSyncTests: XCTestCase {
         XCTAssertEqual(after.tokens, [oldToken])
     }
 
-    func testAnUnreadableAccountBookNeverTurnsRetiredTokensIntoNothing() async throws {
+    func testARemovalForAnAccountThatIsNotInTheBookStaysDormant() async throws {
         let fake = FakeRellm()
         let (accounts, _) = try await signedIn(fake)
         let oldToken = String(repeating: "ee", count: 32)
-        let lost = PushRemoval(accountId: "unreadable", token: oldToken)
-        await accounts.setPushRetirementsObserver(restoring: PushRetirements(tokens: [oldToken], removals: [lost])) { _ in }
-        // (An account that isn't in the book is moot -- unless the book may simply not have been read.)
+        let waiting = PushRemoval(accountId: "rellm:gone.example:x", token: oldToken)
+        await accounts.setPushRetirementsObserver(restoring: PushRetirements(tokens: [], removals: [waiting])) { _ in }
         await accounts.syncPush(device: device, enabled: true)
         await accounts.settlePushRemovals()
         let left = await accounts.pushRetirements
-        XCTAssertFalse(left.removals.contains(lost), "a readable book that lacks the account means it is gone")
+        XCTAssertTrue(left.removals.contains(waiting), "nobody to ask as: it waits for that account to sign in again")
+        XCTAssertEqual(fake.calls("UnregisterApnsDevice").count, 0)
+
+        // ...but once that token is the one in use, there is nothing left to remove.
+        var current = device
+        current.token = oldToken
+        await accounts.syncPush(device: current, enabled: true)
+        await accounts.settlePushRemovals()
+        let after = await accounts.pushRetirements
+        XCTAssertFalse(after.removals.contains(waiting))
+    }
+
+    func testAFailedKeychainWriteStillLetsRetiredTokensExpandButAFailedReadDoesNot() async throws {
+        // A book that was read, then a write that fails: the accounts in memory are the real ones.
+        let store = ToggleStore()
+        let fake = FakeRellm()
+        let (accounts, rellm) = try await signedIn(fake, store: store)
+        await accounts.load()
+        store.failWrites = true
+        await accounts.update { book in book.rellm[0].displayName = "renamed" }
+        let problem = await accounts.storageProblem
+        XCTAssertTrue(problem, "the write failed")
+        let oldToken = String(repeating: "cd", count: 32)
+        await accounts.retirePushToken(oldToken)
+        await accounts.expandRetiredTokens()
+        let expanded = await accounts.pushRetirements
+        XCTAssertEqual(expanded.removals, Set(rellm.map { PushRemoval(accountId: $0.id, token: oldToken) }), "a read that worked is a book to expand against")
+
+        // A book that could not be read is empty only by accident: nothing is expanded (and nothing dropped).
+        let unreadable = ToggleStore()
+        unreadable.failReads = true
+        let blind = AccountService(store: unreadable, rpc: RellmRPC(transport: FakeRellm()), deviceName: "Test Phone")
+        await blind.load()
+        await blind.retirePushToken(oldToken)
+        await blind.expandRetiredTokens()
+        let kept = await blind.pushRetirements
+        XCTAssertEqual(kept.tokens, [oldToken])
+        XCTAssertTrue(kept.removals.isEmpty)
+    }
+
+    func testARotationIsOneStepSoASignOutNeverMissesTheOldToken() async throws {
+        let fake = FakeRellm()
+        let (accounts, rellm) = try await signedIn(fake)
+        await accounts.syncPush(device: device, enabled: true)
+        var renewed = device
+        renewed.token = String(repeating: "cd", count: 32)
+        await accounts.rotatePushDevice(to: renewed, retiring: device.token)
+        let queued = await accounts.pushRetirements
+        XCTAssertEqual(queued.tokens, [device.token], "the old token is queued in the same step the new one becomes current")
+
+        fake.on("UnregisterApnsDevice") { _ in .success([]) }
+        let before = fake.calls("UnregisterApnsDevice").count
+        await accounts.signOut(accountId: rellm[0].id)
+        let removed = fake.calls("UnregisterApnsDevice").dropFirst(before).compactMap {
+            try? Rellm_UnregisterApnsDeviceRequest(serializedBytes: $0.body).deviceToken
+        }
+        XCTAssertEqual(Set(removed), [device.token, renewed.token], "both the old token and the new one came off the signed-out account")
+
+        await accounts.rotatePushDevice(to: renewed, retiring: renewed.token)
+        let again = await accounts.pushRetirements
+        XCTAssertFalse(again.tokens.contains(renewed.token), "the token in use is never queued against itself")
+    }
+
+    func testARemovalThatFailedBeforeSignOutResumesWhenTheAccountSignsBackIn() async throws {
+        let fake = FakeRellm()
+        let (accounts, rellm) = try await signedIn(fake)
+        let failing = Flag()
+        failing.set(true)
+        fake.on("UnregisterApnsDevice") { _ in failing.isSet ? .failure(RPCError(code: 14, message: "unavailable")) : .success([]) }
+        let oldToken = String(repeating: "cd", count: 32)
+        let removal = PushRemoval(accountId: rellm[0].id, token: oldToken)
+        await accounts.addPushRemoval(removal)
+        await accounts.signOut(accountId: rellm[0].id)
+        let afterSignOut = await accounts.pushRetirements
+        XCTAssertTrue(afterSignOut.removals.contains(removal), "the server never confirmed it: it stays queued under the account")
+
+        failing.set(false)
+        _ = try await accounts.signIn(host: "one.example", username: "a", password: "x")
+        await accounts.syncPush(device: device, enabled: true)
+        await accounts.settlePushRemovals()
+        let done = await accounts.pushRetirements
+        XCTAssertFalse(done.removals.contains(removal), "asked again after signing back in, and confirmed")
+        let asked = fake.calls("UnregisterApnsDevice").compactMap { try? Rellm_UnregisterApnsDeviceRequest(serializedBytes: $0.body).deviceToken }
+        XCTAssertTrue(asked.suffix(2).contains(oldToken))
+    }
+
+    func testASlowCleanupStopsAtItsBudgetAndTheSessionStillEndsWithAFreshToken() async throws {
+        let fake = FakeRellm()
+        let clock = PushClock(Date(timeIntervalSince1970: 1_000_000))
+        fake.on("Login") { call in
+            var response = Rellm_RefreshTokenResponse()
+            response.refreshToken.token = "refresh"
+            response.accessToken.token = "access-1"
+            response.accessToken.expiresAt = SwiftProtobuf.Google_Protobuf_Timestamp(date: clock.date.addingTimeInterval(900))
+            let request = try Rellm_LoginRequest(serializedBytes: call.body)
+            response.user.id = request.usernamePassword.username
+            response.user.username = request.usernamePassword.username
+            return .success(try response.serializedBytes())
+        }
+        fake.on("AccessToken") { _ in
+            var response = Rellm_AccessTokenResponse()
+            response.accessToken.token = "access-2"
+            response.accessToken.expiresAt = SwiftProtobuf.Google_Protobuf_Timestamp(date: clock.date.addingTimeInterval(900))
+            return .success(try response.serializedBytes())
+        }
+        fake.on("DeleteRefreshToken") { _ in .success([]) }
+        // Each unregister "takes" 20 minutes: past the cleanup budget, and past the access token's life.
+        fake.on("UnregisterApnsDevice") { _ in clock.advance(by: 1200); return .success([]) }
+        let accounts = AccountService(
+            store: InMemorySecretStore(), rpc: RellmRPC(transport: fake), deviceName: "Test Phone", now: { clock.date })
+        let account = try await accounts.signIn(host: "one.example", username: "a", password: "x")
+        for byte in ["aa", "bb", "cc"] {
+            await accounts.addPushRemoval(PushRemoval(accountId: account.id, token: String(repeating: byte, count: 32)))
+        }
+        await accounts.signOut(accountId: account.id)
+        XCTAssertEqual(fake.calls("UnregisterApnsDevice").count, 1, "the budget ran out after the first: the rest are left for a later sign-in")
+        let delete = fake.calls("DeleteRefreshToken")
+        XCTAssertEqual(delete.count, 1, "the session still ended")
+        XCTAssertEqual(delete[0].authorization, "access-2", "with a token that is still good, not the one the cleanup outlived")
+        let left = await accounts.pushRetirements
+        XCTAssertEqual(left.removals.count, 2)
     }
 
     func testAnExpiredAccountIsAskedToRemoveTheOldTokenOnceItSignsBackIn() async throws {
@@ -335,6 +456,38 @@ final class PushSyncTests: XCTestCase {
         func add(_ item: String) { lock.withLock { items.append(item) } }
         func reset() { lock.withLock { items = [] } }
         var values: [String] { lock.withLock { items } }
+    }
+
+    private final class PushClock: @unchecked Sendable {
+        private let lock = NSLock()
+        private var current: Date
+        init(_ date: Date) { current = date }
+        var date: Date { lock.withLock { current } }
+        func advance(by seconds: TimeInterval) { lock.withLock { current = current.addingTimeInterval(seconds) } }
+    }
+
+    private final class ToggleStore: SecretStore, @unchecked Sendable {
+        private let lock = NSLock()
+        private let inner = InMemorySecretStore()
+        private var reads = false
+        private var writes = false
+        struct Failure: Error {}
+        var failReads: Bool {
+            get { lock.withLock { reads } }
+            set { lock.withLock { reads = newValue } }
+        }
+        var failWrites: Bool {
+            get { lock.withLock { writes } }
+            set { lock.withLock { writes = newValue } }
+        }
+        func read() throws -> Data? {
+            if failReads { throw Failure() }
+            return try inner.read()
+        }
+        func write(_ data: Data?) throws {
+            if failWrites { throw Failure() }
+            try inner.write(data)
+        }
     }
 
     private final class Flag: @unchecked Sendable {

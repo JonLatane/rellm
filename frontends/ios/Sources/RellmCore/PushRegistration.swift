@@ -150,7 +150,7 @@ extension AccountService {
     }
 
     /// One pass over the queued removals: each account's in turn, the accounts side by side. A removal is dropped only once its server
-    /// confirms it (or it has become moot: the account is gone, or the token is the one in use again); one for an account whose
+    /// confirms it (or it has become moot: the token is the one in use again; an account that is signed out keeps its removals until it signs in again); one for an account whose
     /// session has ended waits for a sign-in.
     func runPushRemovals() async {
         let byAccount = Dictionary(grouping: pushRetirements.removals, by: \.accountId)
@@ -164,10 +164,13 @@ extension AccountService {
     private func runPushRemovals(_ removals: [PushRemoval], accountId: String) async {
         for removal in removals {
             guard pushRetirements.removals.contains(removal) else { continue }  // (taken off meanwhile: a sign-out did it)
-            guard let account = book.rellm.first(where: { $0.id == accountId }), removal.token != pushDevice?.token else {
-                if !storageProblem || removal.token == pushDevice?.token { dropPushRemoval(removal) }
+            // (The token now in use is no longer to be removed. An account that isn't in the book -- signed out, or its book not read --
+            // keeps its entries dormant: signing back in to it resumes them, and nothing credential-like is kept for it meanwhile.)
+            if removal.token == pushDevice?.token {
+                dropPushRemoval(removal)
                 continue
             }
+            guard let account = book.rellm.first(where: { $0.id == accountId }) else { continue }
             if account.needsPassword || isPushSigningOut(accountId) { continue }
             if await unregisterCall(token: removal.token, accountId: accountId) { dropPushRemoval(removal) }
         }
