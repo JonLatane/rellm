@@ -49,6 +49,12 @@ pub fn delete_apns_device(user_id: i64, device_token: &str, conn: &mut PgPooledC
     Ok(())
 }
 
+/// Whether `bundle_id` may be registered or sent to, given `APNS_ALLOWED_BUNDLE_IDS` (comma-separated; unset or blank = any).
+pub fn bundle_id_allowed(bundle_id: &str, allowed: Option<&str>) -> bool {
+    let list: Vec<&str> = allowed.map(|a| a.split(',').map(str::trim).filter(|s| !s.is_empty()).collect()).unwrap_or_default();
+    list.is_empty() || list.iter().any(|allowed| allowed.eq_ignore_ascii_case(bundle_id))
+}
+
 /// Every device token of any of `user_ids` -- what a new-Message notification fans out to besides the
 /// browsers' (see `web_push::notify_message_recipients`).
 pub fn get_apns_devices_for_users(user_ids: &[i64], conn: &mut PgPooledConnection) -> Result<Vec<ApnsDevice>, Status> {
@@ -59,6 +65,11 @@ pub fn get_apns_devices_for_users(user_ids: &[i64], conn: &mut PgPooledConnectio
         .filter(apns_devices::user_id.eq_any(user_ids))
         .load::<ApnsDevice>(conn)
         .map_err(|_| Status::new(Code::Internal, "error_loading_apns_devices"))
+        // (An operator who narrows `APNS_ALLOWED_BUNDLE_IDS` later also stops pushes to rows registered before.)
+        .map(|devices| {
+            let allowed = std::env::var("APNS_ALLOWED_BUNDLE_IDS").ok();
+            devices.into_iter().filter(|d| bundle_id_allowed(&d.bundle_id, allowed.as_deref())).collect()
+        })
 }
 
 /// Deletes the row only if it still says what it said when the push was sent (Apple said that token, for that bundle and

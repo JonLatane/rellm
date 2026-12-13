@@ -23,7 +23,7 @@ pub fn register_apns_device(
     }
     // Optionally only the operator's own apps (a team-wide key may be allowed to send to other apps of the team too, and an
     // account's message previews must not be sendable to those).
-    if !bundle_id_allowed(&request.bundle_id, std::env::var("APNS_ALLOWED_BUNDLE_IDS").ok().as_deref()) {
+    if !models::bundle_id_allowed(&request.bundle_id, std::env::var("APNS_ALLOWED_BUNDLE_IDS").ok().as_deref()) {
         return Err(Status::new(Code::InvalidArgument, "invalid_bundle_id"));
     }
     let sandbox = request.environment() == ApnsEnvironment::ApnsSandbox;
@@ -56,15 +56,9 @@ pub fn register_apns_device(
 /// How many devices one account keeps registered (a notification fans out to each).
 pub const MAX_APNS_DEVICES_PER_USER: i64 = 20;
 
-/// Whether `bundle_id` may be registered, given `APNS_ALLOWED_BUNDLE_IDS` (comma-separated; unset or blank = any).
-fn bundle_id_allowed(bundle_id: &str, allowed: Option<&str>) -> bool {
-    let list: Vec<&str> = allowed.map(|a| a.split(',').map(str::trim).filter(|s| !s.is_empty()).collect()).unwrap_or_default();
-    list.is_empty() || list.iter().any(|allowed| allowed.eq_ignore_ascii_case(bundle_id))
-}
-
 #[cfg(test)]
 mod tests {
-    use super::bundle_id_allowed;
+    use crate::models::bundle_id_allowed;
 
     #[test]
     fn any_bundle_unless_the_operator_lists_theirs() {
