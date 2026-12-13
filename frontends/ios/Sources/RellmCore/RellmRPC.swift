@@ -166,10 +166,28 @@ final class RellmRPC: Sendable {
         of chunks: AsyncThrowingStream<[UInt8], Error>, as _: Response.Type, stillApproved: (@Sendable () -> Bool)? = nil
     ) -> AsyncThrowingStream<Response, Error> {
         let decoder = MessageDecoder(chunks)
+        guard let stillApproved else { return AsyncThrowingStream(unfolding: { try await decoder.next() as Response? }) }
         return AsyncThrowingStream(unfolding: {
-            // Checked before every frame (the server's 25 s heartbeat bounds how long a withdrawn approval is honored).
-            if let stillApproved, !stillApproved() { throw RellmClientError.destinationRefused }
-            return try await decoder.next() as Response?
+            // An approval withdrawn ends the read at once, even one suspended on the connection: a watcher races it and cancels it
+            // (which cancels the request), and a frame that completed after the withdrawal is dropped, never delivered.
+            if !stillApproved() { throw RellmClientError.destinationRefused }
+            let message: Response? = try await withThrowingTaskGroup(of: Response??.self) { group in
+                group.addTask { .some(try await decoder.next() as Response?) }
+                group.addTask {
+                    while !Task.isCancelled {
+                        try await Task.sleep(for: .milliseconds(250))
+                        if !stillApproved() { throw RellmClientError.destinationRefused }
+                    }
+                    return nil
+                }
+                defer { group.cancelAll() }
+                while let finished = try await group.next() {
+                    if let read = finished { return read }
+                }
+                return nil
+            }
+            if !stillApproved() { throw RellmClientError.destinationRefused }
+            return message
         })
     }
 

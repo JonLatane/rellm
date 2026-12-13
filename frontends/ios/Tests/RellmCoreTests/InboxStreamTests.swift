@@ -265,6 +265,33 @@ final class InboxStreamTests: XCTestCase {
         }
     }
 
+    func testARevokedApprovalEndsAReadThatIsWaitingOnTheConnection() async throws {
+        // The connection is quiet (no frame is ever supplied): the watcher, not a frame arriving, ends the read.
+        final class Quiet: HTTPTransport, @unchecked Sendable {
+            func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+                // (The port probe: an empty unary answer.)
+                let body = InboxStreamTests.frame([]) + InboxStreamTests.frame(Array("grpc-status: 0\r\n".utf8), trailer: true)
+                return (Data(body), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: [:])!)
+            }
+            func stream(_ request: URLRequest, privateApproved: Bool) async throws -> (HTTPURLResponse, AsyncThrowingStream<[UInt8], Error>) {
+                (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: [:])!,
+                 AsyncThrowingStream<[UInt8], Error> { _ in })  // never yields, never finishes
+            }
+        }
+        let trust = DestinationTrust(["192.168.1.5"])
+        let rpc = RellmRPC(transport: Quiet(), trust: trust)
+        let stream: AsyncThrowingStream<Rellm_InboxFrame, Error> = try await rpc.serverStream(
+            "StreamInbox", Rellm_StreamInboxRequest(), on: ServerEndpoint("192.168.1.5")!, accessToken: "token-1")
+        Task { try? await Task.sleep(for: .milliseconds(300)); trust.set([]) }
+        var iterator = stream.makeAsyncIterator()
+        do {
+            _ = try await iterator.next()
+            XCTFail("a quiet stream outlived its withdrawn approval")
+        } catch {
+            XCTAssertEqual(error as? RellmClientError, .destinationRefused)
+        }
+    }
+
     func testFramesAreReadFromTheConnectionOnlyWhenAskedFor() async throws {
         // The chunker pulls bytes only as far as the frame being asked for (a read-ahead is what would pile up in memory).
         final class Counter: @unchecked Sendable { var pulled = 0 }
