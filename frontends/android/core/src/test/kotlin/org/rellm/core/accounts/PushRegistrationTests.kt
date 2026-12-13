@@ -63,6 +63,7 @@ class PushRegistrationTests {
     private class Server : HttpTransport {
         val calls = mutableListOf<String>()
         var failRegister = false
+        var failUnregisterOf: String? = null
         private fun frame(flag: Int, payload: ByteArray) = byteArrayOf(flag.toByte()) + java.nio.ByteBuffer.allocate(4).putInt(payload.size).array() + payload
         private fun ok() = HttpResponse(200, mapOf("content-type" to "application/grpc-web+proto"), frame(0, ByteArray(0)) + frame(0x80, "grpc-status: 0\r\n".toByteArray()))
         override suspend fun send(request: HttpRequest): HttpResponse {
@@ -76,8 +77,9 @@ class PushRegistrationTests {
                     if (failRegister) HttpResponse(503, emptyMap(), ByteArray(0)) else ok()
                 }
                 "UnregisterFcmDevice" -> {
-                    calls += "unregister:${Messages.UnregisterFcmDeviceRequest.parseFrom(message).registrationToken}"
-                    ok()
+                    val token = Messages.UnregisterFcmDeviceRequest.parseFrom(message).registrationToken
+                    calls += "unregister:$token"
+                    if (token == failUnregisterOf) HttpResponse(503, emptyMap(), ByteArray(0)) else ok()
                 }
                 "DeleteRefreshToken" -> { calls += "delete-session"; ok() }
                 else -> HttpResponse(404, emptyMap(), ByteArray(0))
@@ -121,7 +123,7 @@ class PushRegistrationTests {
         val service = signedIn(server, account("1"))
         service.syncPush(device, enabled = true)
         server.calls.clear()
-        service.syncPush(device.copy(token = "tok-2"), enabled = true, retiring = device)
+        service.syncPush(device.copy(token = "tok-2"), enabled = true, retiring = listOf(device))
         assertEquals(listOf("unregister:tok-1", "register:tok-2:org.rellm.app"), server.calls)
     }
 
@@ -152,5 +154,26 @@ class PushRegistrationTests {
         server.calls.clear()
         service.signOut(a.id)
         assertEquals(listOf("unregister:tok-2", "unregister:tok-1", "delete-session"), server.calls)
+    }
+
+    @Test fun aTokenWhoseRetirementFailedStaysPendingThroughLaterRotations() = runBlocking {
+        val server = Server()
+        val a = account("1")
+        val service = signedIn(server, a)
+        service.syncPush(device, enabled = true)
+        // Firebase rotates tok-1 -> tok-2 but tok-1 can't be taken off the server.
+        server.failUnregisterOf = "tok-1"
+        val second = device.copy(token = "tok-2")
+        val doneFirst = service.syncPush(second, enabled = true, retiring = listOf(device))
+        assertTrue("tok-1" !in doneFirst, "a failed retirement is not done: $doneFirst")
+        // Another rotation retires tok-2 (successfully) -- that must not make the service forget tok-1.
+        val third = device.copy(token = "tok-3")
+        val doneSecond = service.syncPush(third, enabled = true, retiring = listOf(second))
+        assertTrue("tok-2" in doneSecond && "tok-1" !in doneSecond, "only what was taken off is done: $doneSecond")
+        // Signing out still takes tok-1 (and the current token) off the server.
+        server.failUnregisterOf = null
+        server.calls.clear()
+        service.signOut(a.id)
+        assertEquals(listOf("unregister:tok-3", "unregister:tok-1", "delete-session"), server.calls)
     }
 }

@@ -81,7 +81,7 @@ class PushCenter(private val context: Context, private val accounts: AccountServ
     fun tokenReceived(newToken: String) {
         if (!available || newToken.isBlank()) return
         val previous = store.getString(KEY_TOKEN, null)
-        if (previous != null && previous != newToken) store.edit().putString(KEY_RETIRING, previous).apply()
+        if (previous != null && previous != newToken) store.edit().putStringSet(KEY_RETIRING, retiringTokens() + previous).apply()
         store.edit().putString(KEY_TOKEN, newToken).apply()
         token = newToken
         sync()
@@ -117,17 +117,19 @@ class PushCenter(private val context: Context, private val accounts: AccountServ
             mutex.withLock {
                 val current = token ?: store.getString(KEY_TOKEN, null)
                 val device = current?.let { PushDevice(it, context.packageName) }
-                val retiring = store.getString(KEY_RETIRING, null)?.let { PushDevice(it, context.packageName) }
+                val retiring = retiringTokens().map { PushDevice(it, context.packageName) }
                 val retired = accounts.syncPush(device, enabled = prefs.pushEnabled && notificationsAllowed, retiring = retiring)
-                // Remembered until every server has let go of it: one that couldn't be reached is asked again at the next sync.
-                if (retiring != null && retired) store.edit().remove(KEY_RETIRING).apply()
+                // Each is remembered until every server has let go of *it*: one that couldn't be reached is asked again at the next sync, whatever else rotated since.
+                if (retired.isNotEmpty()) store.edit().putStringSet(KEY_RETIRING, retiringTokens() - retired).apply()
             }
         }
     }
 
+    private fun retiringTokens(): Set<String> = store.getStringSet(KEY_RETIRING, null)?.toSet() ?: emptySet()
+
     private companion object {
         const val TAG = "Push"
         const val KEY_TOKEN = "token"
-        const val KEY_RETIRING = "retiring"
+        const val KEY_RETIRING = "retiring_tokens"
     }
 }

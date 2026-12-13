@@ -81,7 +81,9 @@ internal class PushState {
         device = value
     }
     fun noteStale(token: String) = synchronized(lock) { stale += token }
-    fun clearStale() = synchronized(lock) { stale.clear() }
+    fun staleTokens(): List<String> = synchronized(lock) { stale.toList() }
+    /** [token] is off every account's server: it needs no more retiring. */
+    fun noteRetired(token: String) = synchronized(lock) { stale -= token }
     /** Every token of this device a sign-out must take off the account's server: the current one and any still waiting to be retired. */
     fun tokensToRemove(): List<String> = synchronized(lock) { listOfNotNull(device?.token) + stale.filter { it != device?.token } }
     fun epoch(accountId: String): Int = synchronized(lock) { epochs[accountId] ?: 0 }
@@ -117,21 +119,25 @@ internal class PushState {
  * Registers [device] with every signed-in, switched-on Rellm account's server and unregisters it from the others (all of them when
  * [enabled] is false). Best effort: a server that can't be reached is tried again at the next sync (an account change, or the next
  * launch), and a failure never reaches the reader -- a missing push is not worth an error.
- * [retiring] is the token an earlier launch registered, when Firebase has since handed out a different one: it is taken off every
- * signed-in account's server first, so the old row doesn't keep being pushed to.
- * Returns whether every retirement ([retiring], and a token replaced within this launch) was taken off its server -- the caller keeps
- * remembering [retiring] until it is, so a server that was unreachable is asked again at the next sync.
+ * [retiring] are tokens an earlier launch (or an earlier rotation) registered, when Firebase has since handed out a different one: each is
+ * taken off every signed-in account's server first, so the old row doesn't keep being pushed to. A token stays pending (here, for a
+ * sign-out, and in the caller's own record) until *it* has been taken off every account -- a pass that retires one never forgets another.
+ * Returns the tokens that no longer need retiring (taken off everywhere, or the current token itself), for the caller to forget.
  */
-suspend fun AccountService.syncPush(device: PushDevice?, enabled: Boolean, retiring: PushDevice? = null): Boolean {
+suspend fun AccountService.syncPush(device: PushDevice?, enabled: Boolean, retiring: Collection<PushDevice> = emptyList()): Set<String> {
     val state = push
     state.setDevice(device)
-    if (retiring != null) state.noteStale(retiring.token)
-    var retired = true
-    if (retiring != null && retiring.token != device?.token) {
-        for (account in book.rellm.filter { !it.needsPassword }) if (!unregisterCall(retiring.token, account.id)) retired = false
+    for (old in retiring) if (old.token != device?.token) state.noteStale(old.token)
+    val done = HashSet<String>()
+    for (old in retiring) if (old.token == device?.token) done += old.token
+    val pending = state.staleTokens().filter { it != device?.token }
+    for (token in pending) {
+        var everywhere = true
+        for (account in book.rellm.filter { !it.needsPassword }) if (!unregisterCall(token, account.id)) everywhere = false
+        if (everywhere) { state.noteRetired(token); done += token }
     }
     for (action in state.snapshot().plan(book.rellm, device, enabled)) {
-        if (device == null) return retired
+        if (device == null) return done
         when (action) {
             is PushAction.Register -> {
                 // (Not for an account being signed out; and a sign-out waits for this call, `beginTeardown`.)
@@ -140,17 +146,16 @@ suspend fun AccountService.syncPush(device: PushDevice?, enabled: Boolean, retir
                 val request = Messages.RegisterFcmDeviceRequest.newBuilder().setRegistrationToken(device.token).setPackageName(device.packageName).build()
                 val call = CompletableDeferred<Boolean>()
                 state.setRegistering(action.accountId, call)
-                val done = try { pushCall("RegisterFcmDevice", request, action.accountId) } finally { state.setRegistering(action.accountId, null) }
-                call.complete(done)
-                if (done) state.noteRegistered(action.accountId, device, epoch)
+                val registered = try { pushCall("RegisterFcmDevice", request, action.accountId) } finally { state.setRegistering(action.accountId, null) }
+                call.complete(registered)
+                if (registered) state.noteRegistered(action.accountId, device, epoch)
             }
-            // (A token that changed within this launch, unless the retirement above already took it off: the old one comes off the server before the new one goes on.)
-            is PushAction.Replace -> if (action.oldToken != retiring?.token && !unregisterCall(action.oldToken, action.accountId)) retired = false
+            // (A token that changed within this launch: the old one comes off the server before the new one goes on; if that fails it stays pending.)
+            is PushAction.Replace -> if (action.oldToken !in pending && !unregisterCall(action.oldToken, action.accountId)) state.noteStale(action.oldToken)
             is PushAction.Unregister -> if (unregisterCall(device.token, action.accountId)) state.noteUnregistered(action.accountId)
         }
     }
-    if (retired) state.clearStale()
-    return retired
+    return done
 }
 
 /** Tells the account's server this device no longer takes pushes for it (sign-out); best effort. */
