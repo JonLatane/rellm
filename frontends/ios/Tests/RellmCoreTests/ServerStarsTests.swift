@@ -99,7 +99,7 @@ final class MastodonServerStarTests: XCTestCase {
 final class BlueskyServerStarTests: XCTestCase {
     private let post = federatedPost(FeedSource(kind: .bluesky, host: "bsky.app"), id: "at://did:plc:bob/app.bsky.feed.post/3k")
 
-    private func setup(viewerLike: String?, _ log: Log, recordMissing: Bool = false, missingKeys: Set<String> = [], otherPostKeys: Set<String> = [], racedKeys: [String: Bool] = [:]) async -> AccountService {
+    private func setup(viewerLike: String?, _ log: Log, recordMissing: Bool = false, missingKeys: Set<String> = [], otherPostKeys: Set<String> = [], racedKeys: [String: Bool] = [:], cidlessKeys: Set<String> = []) async -> AccountService {
         let transport = FakeTransport { request in
             let path = request.url!.path
             let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
@@ -118,8 +118,10 @@ final class BlueskyServerStarTests: XCTestCase {
                 let otherNow = replaced && racedKeys[key!] == false
                 let subject = elsewhere || otherNow ? "at://did:plc:carol/app.bsky.feed.post/other" : "at://did:plc:bob/app.bsky.feed.post/3k"
                 let cid = replaced ? "cid-new" : "cid-old"
+                let cidless = cidlessKeys.contains { query.hasSuffix("rkey=\($0)") || query.contains("rkey=\($0)&") }
+                let cidField = cidless ? "" : #""cid":"\#(cid)","#
                 return gone ? (Data(#"{"error":"RecordNotFound"}"#.utf8), 400, [:])
-                    : (Data(#"{"cid":"\#(cid)","value":{"subject":{"uri":"\#(subject)"}}}"#.utf8), 200, [:])
+                    : (Data(#"{\#(cidField)"value":{"subject":{"uri":"\#(subject)"}}}"#.utf8), 200, [:])
             case "/xrpc/com.atproto.repo.deleteRecord":
                 // A delete that names the old version of a raced key fails once -- the key was replaced meanwhile.
                 if let rkey = body?["rkey"] as? String, racedKeys[rkey] != nil, !log.hasReplaced(rkey) {
@@ -250,5 +252,23 @@ final class BlueskyServerStarTests: XCTestCase {
         _ = try await other.setServerStar(false, post: post, accountId: "bluesky:did:plc:abc")
         let tries = again.bodies(of: "/xrpc/com.atproto.repo.deleteRecord")
         XCTAssertEqual(tries.compactMap { $0["swapRecord"] as? String }, ["cid-old", "cid-new"])
+    }
+
+    func testARecordWhoseVersionCannotBeNamedIsNeverDeletedAndFailsTheUnlikeBeforeAnyDelete() async throws {
+        let log = Log()
+        let first = "at://did:plc:abc/app.bsky.feed.like/ONE"
+        let second = "at://did:plc:abc/app.bsky.feed.like/TWO"
+        let accounts = await setup(viewerLike: first, log, cidlessKeys: ["TWO"])
+        do {
+            _ = try await accounts.setServerStar(false, post: post, accountId: "bluesky:did:plc:abc", knownLike: second)
+            XCTFail("an unlike that would need an unconditional delete must fail")
+        } catch {}
+        XCTAssertTrue(log.bodies(of: "/xrpc/com.atproto.repo.deleteRecord").isEmpty, "not even the record that had a version is deleted first")
+
+        // After InvalidSwap, a record that still likes the post but has lost its version is not deleted either.
+        let raced = Log()
+        let other = await setup(viewerLike: first, raced, racedKeys: ["ONE": true], cidlessKeys: ["ONE"])
+        _ = try? await other.setServerStar(false, post: post, accountId: "bluesky:did:plc:abc")
+        XCTAssertTrue(raced.bodies(of: "/xrpc/com.atproto.repo.deleteRecord").isEmpty)
     }
 }

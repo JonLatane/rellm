@@ -217,13 +217,13 @@ struct BlueskyAPI: Sendable {
         return created
     }
 
-    /// Removes a like (`com.atproto.repo.deleteRecord` of the like record, by the last part of its URI). With `swapRecord` (the
-    /// CID of the record version that was checked) the PDS deletes only if that version is still the current one, and answers
-    /// `InvalidSwap` -- `BlueskyError.invalidSwap` -- when another client has replaced it since.
-    func unlike(likeURI: String, repo: String, pds: String, accessJwt: String, swapRecord: String? = nil) async throws {
+    /// Removes a like (`com.atproto.repo.deleteRecord` of the like record, by the last part of its URI), only if `swapRecord`
+    /// (the CID of the record version that was checked) is still the current version: the PDS answers `InvalidSwap` --
+    /// `BlueskyError.invalidSwap` -- when another client has replaced it since. The CID is required, never optional: a delete
+    /// that could drop it would be an unconditional one.
+    func unlike(likeURI: String, repo: String, pds: String, accessJwt: String, swapRecord: String) async throws {
         guard let rkey = likeURI.split(separator: "/").last.map(String.init), !rkey.isEmpty else { throw BlueskyError.malformed }
-        var body: [String: Any] = ["repo": repo, "collection": "app.bsky.feed.like", "rkey": rkey]
-        if let swapRecord { body["swapRecord"] = swapRecord }
+        let body: [String: Any] = ["repo": repo, "collection": "app.bsky.feed.like", "rkey": rkey, "swapRecord": swapRecord]
         _ = try await post(
             host: pds, method: "com.atproto.repo.deleteRecord", body: try JSONSerialization.data(withJSONObject: body), bearer: accessJwt)
     }

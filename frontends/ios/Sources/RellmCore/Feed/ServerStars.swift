@@ -86,7 +86,13 @@ extension AccountService {
                     // Every live record for the post goes (one that is already gone needs nothing). Each delete names the version
                     // that was checked, so a record another client has replaced since is never removed: it is read again, and
                     // goes only if it still is a like of this post.
-                    for like in live {
+                    // A record whose version can't be named is never deleted (it would be an unconditional delete): everything is
+                    // checked before the first delete, so one such record fails the unlike with nothing removed.
+                    let versions = try live.map { like -> (uri: String, cid: String) in
+                        guard let cid = like.cid, !cid.isEmpty else { throw BlueskyError.malformed }
+                        return (like.uri, cid)
+                    }
+                    for like in versions {
                         var cid = like.cid
                         for attempt in 0..<2 {
                             do {
@@ -94,11 +100,13 @@ extension AccountService {
                                     likeURI: like.uri, repo: account.did, pds: account.pdsHost, accessJwt: account.accessJwt, swapRecord: cid)
                                 break
                             } catch BlueskyError.invalidSwap where attempt == 0 {
+                                // Gone or now a like of another post: nothing of ours left to remove. Still ours, read again.
                                 guard let again = try await api.likeRecord(
                                     likeURI: like.uri, repo: account.did, pds: account.pdsHost, accessJwt: account.accessJwt),
-                                    again.subject == post.sourceId, again.cid != nil
+                                    again.subject == post.sourceId
                                 else { break }
-                                cid = again.cid
+                                guard let fresh = again.cid, !fresh.isEmpty else { throw BlueskyError.malformed }
+                                cid = fresh
                             }
                         }
                     }
