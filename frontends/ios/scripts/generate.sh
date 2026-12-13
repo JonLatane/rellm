@@ -120,6 +120,9 @@ mkdir -p "$assets/AppIcon.appiconset" "$assets/BrandLogo.imageset" "$assets/Laun
 {
   cat "$brand_dir/brand.xcconfig"
   printf '\nBRAND_ID = %s\n' "$brand"
+  # The Associated Domains entitlement takes a bare host: Apple's applinks: entries have no port (a link on another port isn't
+  # associated with the app, whatever the entry says), so a host:port brand gets its host alone.
+  printf 'BRAND_ASSOCIATED_DOMAIN = %s\n' "${server_host%%:*}"
 } > "$gen/Brand.xcconfig"
 
 cat > "$assets/Contents.json" <<'JSON'

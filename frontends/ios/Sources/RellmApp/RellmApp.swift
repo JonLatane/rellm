@@ -15,6 +15,8 @@ struct RellmApp: App {
                 .onChange(of: model.phase) { _, phase in
                     if phase == .ready { PushCenter.shared.appBecameReady() }
                 }
+                // Universal links (`https://<server>/post/...`) and the app's own `rellm-profile:` mentions.
+                .onOpenURL { model.open($0) }
         }
     }
 }
