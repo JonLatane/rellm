@@ -38,6 +38,7 @@ struct FederatedPostLoader: Sendable {
     private func bluesky(uri: String) async throws -> FeedThread? {
         let api = accounts.blueskyAPI
         let book = await accounts.book
+        let adapter = BlueskyAdapter(viewerAccountId: book.enabledBluesky.first?.id)
         let json: JSON
         if let account = book.enabledBluesky.first {
             json = try await accounts.performBluesky(accountId: account.id) {
@@ -46,6 +47,6 @@ struct FederatedPostLoader: Sendable {
         } else {
             json = try await api.postThread(uri: uri, host: nil, accessJwt: nil, appView: book.browsedBluesky)
         }
-        return BlueskyAdapter(viewerAccountId: book.enabledBluesky.first?.id).thread(json)
+        return adapter.thread(json)
     }
 }

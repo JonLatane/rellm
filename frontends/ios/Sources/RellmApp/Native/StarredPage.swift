@@ -146,6 +146,7 @@ final class StarredModel: ObservableObject {
     private func loadPage(of id: String, fromStart: Bool) async {
         guard let group = groups.first(where: { $0.id == id }), !group.loading else { return }
         let epoch = group.epoch
+        if fromStart { listReadStarted[id] = Date() }
         // (A read for a group that has since been replaced changes nothing.)
         func update(_ id: String, _ change: (inout ServerGroup) -> Void) {
             guard let index = groups.firstIndex(where: { $0.id == id && $0.epoch == epoch }) else { return }
@@ -260,6 +261,11 @@ final class StarredModel: ObservableObject {
     /// refresh, so a card read before the write (its `viewerStar` older than this) can't bring the old state back.
     private var lastWrites: [String: (liked: Bool, at: Date)] = [:]
     private static let writeMemory: TimeInterval = 600
+    /// How long after a write a read of an account's list can still miss it (Bluesky's lag): a list read that began later than this
+    /// is newer than the write and is believed over it.
+    private static let listLag: TimeInterval = 5
+    /// When each account's list was last begun being read from the start.
+    private var listReadStarted: [String: Date] = [:]
     @Published private(set) var starsInFlight: Set<String> = []
     /// Why the last star couldn't be saved, and for which post; that post's button shows it and clears it (so only one alert
     /// is up however many cards are on screen).
@@ -291,7 +297,8 @@ final class StarredModel: ObservableObject {
             return viewer.liked
         }
         // No say from the network with this post: a write made here a moment ago (a Bluesky list lags behind it) beats the list.
-        if let write = lastWrites[key], Date().timeIntervalSince(write.at) < Self.writeMemory { return write.liked }
+        if let write = lastWrites[key], Date().timeIntervalSince(write.at) < Self.writeMemory,
+           (listReadStarted[accountId] ?? .distantPast) < write.at.addingTimeInterval(Self.listLag) { return write.liked }
         guard let group = groups.first(where: { $0.id == accountId }) else { return false }
         return group.posts.contains { Self.sameStatus($0, post) }
     }

@@ -5,6 +5,8 @@ struct BlueskyAdapter: Sendable {
     let source = FeedSource.bluesky
     /// Set when the JSON was read *as* this account: a post's `viewer` block (its own like) is only sent to an authenticated read.
     var viewerAccountId: String? = nil
+    /// When the read began: made with the adapter, which loaders build before sending the request.
+    var viewerReadAt = Date()
 
     func author(_ profile: JSON) -> FeedAuthor {
         let handle = profile["handle"]?.text ?? "unknown"
@@ -31,7 +33,7 @@ struct BlueskyAdapter: Sendable {
         post.sensitive = (view["labels"]?.array ?? []).contains { ["porn", "sexual", "nudity", "graphic-media", "gore"].contains($0["val"]?.text ?? "") }
         if let viewer = viewerAccountId, let state = view["viewer"], state != .null {
             let like = state["like"]?.text
-            post.viewerStar = ViewerStar(accountId: viewer, liked: like != nil, likeURI: like)
+            post.viewerStar = ViewerStar(accountId: viewer, liked: like != nil, likeURI: like, readAt: viewerReadAt)
         }
         if let quoted = Self.quotedRecord(embed), let quote = self.post(quoted) { post.quoted = [quote] }
         if item["reason"]?["$type"]?.text == "app.bsky.feed.defs#reasonRepost", let by = item["reason"]?["by"] {

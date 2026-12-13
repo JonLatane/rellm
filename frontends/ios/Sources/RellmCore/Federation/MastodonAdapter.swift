@@ -6,6 +6,8 @@ struct MastodonAdapter: Sendable {
     let instance: String
     /// Set when the JSON was read *as* this account (with its token): a status's `favourited` is then that account's own like.
     var viewerAccountId: String? = nil
+    /// When the read began: made with the adapter, which loaders build before sending the request.
+    var viewerReadAt = Date()
 
     var source: FeedSource { FeedSource(kind: .mastodon, host: instance) }
 
@@ -45,7 +47,7 @@ struct MastodonAdapter: Sendable {
             shareCount: status["reblogs_count"]?.int ?? 0,
             permalink: link.flatMap { LinkSafety.safeURL($0) }.flatMap { URL(string: $0) })
         if let viewer = viewerAccountId, let favourited = status["favourited"]?.bool {
-            post.viewerStar = ViewerStar(accountId: viewer, liked: favourited, likeURI: nil)
+            post.viewerStar = ViewerStar(accountId: viewer, liked: favourited, likeURI: nil, readAt: viewerReadAt)
         }
         return post
     }
