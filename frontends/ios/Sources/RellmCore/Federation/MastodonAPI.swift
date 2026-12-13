@@ -35,11 +35,12 @@ struct MastodonAPI: Sendable {
         var clientSecret: String?
     }
 
-    /// `POST /api/v1/apps`: registers this app on the instance, for this redirect URI.
-    func registerApp(instance: String, redirectURI: String, clientName: String, website: String?) async throws -> RegisteredApp {
+    /// `POST /api/v1/apps`: registers this app on the instance, for this redirect URI. `approving`: the reader typed this instance in
+    /// to sign in to it, which approves it for their network for this call (before an account exists to approve it).
+    func registerApp(instance: String, redirectURI: String, clientName: String, website: String?, approving: Bool = false) async throws -> RegisteredApp {
         var fields = [("client_name", clientName), ("redirect_uris", redirectURI), ("scopes", Self.scopes)]
         if let website { fields.append(("website", website)) }
-        let json = try await send(instance: instance, path: "/api/v1/apps", method: "POST", form: fields)
+        let json = try await send(instance: instance, path: "/api/v1/apps", method: "POST", form: fields, approving: approving)
         guard let id = json["client_id"]?.text else { throw MastodonError.registrationFailed }
         return RegisteredApp(clientId: id, clientSecret: json["client_secret"]?.text)
     }
@@ -68,10 +69,12 @@ struct MastodonAPI: Sendable {
     }
 
     /// `POST /oauth/token` (authorization code + PKCE verifier; no client secret -- a public client).
-    func exchangeCode(instance: String, clientId: String, clientSecret: String?, code: String, verifier: String, redirectURI: String) async throws -> Tokens {
+    func exchangeCode(
+        instance: String, clientId: String, clientSecret: String?, code: String, verifier: String, redirectURI: String, approving: Bool = false
+    ) async throws -> Tokens {
         var fields = [("grant_type", "authorization_code"), ("client_id", clientId), ("code", code), ("redirect_uri", redirectURI), ("code_verifier", verifier)]
         if let clientSecret { fields.append(("client_secret", clientSecret)) }
-        return try tokens(from: try await send(instance: instance, path: "/oauth/token", method: "POST", form: fields))
+        return try tokens(from: try await send(instance: instance, path: "/oauth/token", method: "POST", form: fields, approving: approving))
     }
 
     /// The refresh grant, for the instances that issue refresh tokens.
@@ -97,8 +100,8 @@ struct MastodonAPI: Sendable {
     // MARK: Account
 
     /// `GET /api/v1/accounts/verify_credentials`.
-    func verifyCredentials(instance: String, token: String) async throws -> JSON {
-        try await send(instance: instance, path: "/api/v1/accounts/verify_credentials", token: token)
+    func verifyCredentials(instance: String, token: String, approving: Bool = false) async throws -> JSON {
+        try await send(instance: instance, path: "/api/v1/accounts/verify_credentials", token: token, approving: approving)
     }
 
     // MARK: Timelines
@@ -230,14 +233,14 @@ struct MastodonAPI: Sendable {
 
     private func send(
         instance: String, path: String, method: String = "GET", token: String? = nil,
-        query: [(String, String)] = [], form: [(String, String)]? = nil
+        query: [(String, String)] = [], form: [(String, String)]? = nil, approving: Bool = false
     ) async throws -> JSON {
-        try await sendKeepingResponse(instance: instance, path: path, method: method, token: token, query: query, form: form).0
+        try await sendKeepingResponse(instance: instance, path: path, method: method, token: token, query: query, form: form, approving: approving).0
     }
 
     private func sendKeepingResponse(
         instance: String, path: String, method: String = "GET", token: String? = nil,
-        query: [(String, String)] = [], form: [(String, String)]? = nil
+        query: [(String, String)] = [], form: [(String, String)]? = nil, approving: Bool = false
     ) async throws -> (JSON, HTTPURLResponse) {
         guard let endpoint = ServerEndpoint(instance) else { throw MastodonError.invalidInstance }
         var components = URLComponents()
@@ -255,7 +258,7 @@ struct MastodonAPI: Sendable {
             request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
             request.httpBody = Data(Self.formEncode(form).utf8)
         }
-        let (data, response) = try await transport.send(request)
+        let (data, response) = try await transport.send(request, privateApproved: approving)
         switch response.statusCode {
         case 200..<300: break
         // Only a 401 says the token is dead: a 403 is the server refusing *this* request (a scope, a private timeline),

@@ -72,6 +72,9 @@ struct AccountBook: Codable, Equatable, Sendable {
     /// Mastodon instances read anonymously (their public timelines), with no account: the admin's recommendations and
     /// whatever the reader added.
     var browsedMastodon: [String] = []
+    /// Of `browsedMastodon`, the ones the server's recommendations added rather than the reader: no approval to contact a private
+    /// address (`approvedNetworkHosts`) until the reader adds one themself or signs in there.
+    var autoAddedMastodon: [String] = []
     /// The Bluesky AppView read anonymously when no Bluesky account is signed in (only one Bluesky source shows at a time).
     var browsedBluesky: String?
     /// Sources the reader has switched off without removing (`FeedSource.id`: "rellm:host", "mastodon:host", "bluesky:bsky.app").
@@ -101,6 +104,9 @@ struct AccountBook: Codable, Equatable, Sendable {
         mastodon = try c.decodeIfPresent([MastodonAccount].self, forKey: .mastodon) ?? []
         bluesky = try c.decodeIfPresent([BlueskyAccount].self, forKey: .bluesky) ?? []
         browsedMastodon = try c.decodeIfPresent([String].self, forKey: .browsedMastodon) ?? []
+        // (As for servers: a book saved before this was recorded counts every instance a recommendation ever added as recommended.)
+        autoAddedMastodon = try c.decodeIfPresent([String].self, forKey: .autoAddedMastodon)
+            ?? browsedMastodon.filter { importedDefaults.contains("mastodon:\($0)") }
         browsedBluesky = try c.decodeIfPresent(String.self, forKey: .browsedBluesky)
         pausedSources = try c.decodeIfPresent([String].self, forKey: .pausedSources) ?? []
         serverOrder = try c.decodeIfPresent([String].self, forKey: .serverOrder) ?? []
@@ -112,6 +118,9 @@ struct AccountBook: Codable, Equatable, Sendable {
     var feedContext: [String] {
         var parts: [String] = []
         parts += extraServers.map { "server:\($0)" }
+        // What is approved changes what may be read (a recommended private server the reader then adds), so it reloads too.
+        parts += autoAddedServers.map { "recommended:\($0)" }
+        parts += autoAddedMastodon.map { "recommended:mastodon:\($0)" }
         parts += browsedMastodon.map { "browse:mastodon:\($0)" }
         if let appView = browsedBluesky { parts.append("browse:bluesky:\(appView)") }
         parts += pausedSources.map { "paused:\($0)" }
@@ -147,6 +156,13 @@ struct AccountBook: Codable, Equatable, Sendable {
             if isPaused(FeedSource(kind: .rellm, host: host)) { return false }
             return !autoAddedServers.contains(host) || rellm.contains { $0.host == host && !$0.needsPassword }
         }
+    }
+
+    /// The other hosts the reader configured themselves, which may be on their network (`DestinationTrust.setNetworkHosts`): their
+    /// Mastodon accounts' instances and the instances they added to read, and their Bluesky accounts' PDS -- not an instance only the
+    /// server's recommendations added.
+    var approvedNetworkHosts: [String] {
+        mastodon.map(\.instanceHost) + browsedMastodon.filter { !autoAddedMastodon.contains($0) } + bluesky.map(\.pdsHost)
     }
 
     func isPaused(_ source: FeedSource) -> Bool { pausedSources.contains(source.id) }
@@ -225,6 +241,7 @@ struct AccountBook: Codable, Equatable, Sendable {
             // An instance the reader is already signed in to needs no separate entry; one they already browse keeps its state.
             if !browsedMastodon.contains(entry.host) && !mastodon.contains(where: { $0.instanceHost == entry.host }) {
                 browsedMastodon.append(entry.host)
+                autoAddedMastodon.append(entry.host)
                 // As the web app does (`enabled = pinned_by_default`): a `configured` instance that isn't `pinned` is added but
                 // starts switched off, for the reader to opt into.
                 if !entry.pinned { setPaused(true, FeedSource(kind: .mastodon, host: entry.host)) }
