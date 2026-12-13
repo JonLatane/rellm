@@ -17,6 +17,8 @@ enum BlueskyError: Error, Equatable {
     case sessionEnded
     case rateLimited
     case http(Int)
+    /// The PDS says the record asked for isn't there (`RecordNotFound`).
+    case recordNotFound
     case malformed
 }
 
@@ -231,7 +233,7 @@ struct BlueskyAPI: Sendable {
                 host: pds, method: "com.atproto.repo.getRecord",
                 query: [("repo", repo), ("collection", "app.bsky.feed.like"), ("rkey", rkey)], bearer: accessJwt)
             return true
-        } catch BlueskyError.http(400), BlueskyError.http(404) {
+        } catch BlueskyError.recordNotFound {
             return false
         }
     }
@@ -292,6 +294,7 @@ struct BlueskyAPI: Sendable {
             case (_, "InvalidToken"), (_, "AuthenticationRequired"): throw BlueskyError.expiredToken
             case (401, _), (400, "AuthFactorTokenRequired"): throw BlueskyError.invalidCredentials
             case (429, _): throw BlueskyError.rateLimited
+            case (_, "RecordNotFound"): throw BlueskyError.recordNotFound
             default: throw BlueskyError.http(response.statusCode)
             }
         }

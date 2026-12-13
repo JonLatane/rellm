@@ -92,6 +92,17 @@ enum GrpcWeb {
         /// The next whole frame's bytes (header included), or nil at the end of the body. A frame cut short by the end of the body
         /// is handed over as it is, for the reader to report.
         func next() async throws -> [UInt8]? {
+            // A read waiting on the connection ends the request at once when the consumer is cancelled (not only when this is let
+            // go of), so a closed inbox never holds its connection open.
+            try await withTaskCancellationHandler {
+                try Task.checkCancellation()
+                return try await readFrame()
+            } onCancel: {
+                onFinish()
+            }
+        }
+
+        private func readFrame() async throws -> [UInt8]? {
             var pending: [UInt8] = []
             var needed = 5
             while let byte = try await iterator.next() {
