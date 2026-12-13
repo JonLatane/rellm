@@ -102,6 +102,12 @@ spec:
                 secretKeyRef:
                   name: rellm-data-credentials
                   key: object-storage-password
+            - name: APPLE_APP_IDS
+              valueFrom:
+                secretKeyRef:
+                  name: rellm-ios-app
+                  key: app-ids
+                  optional: true
             - name: RUST_BACKTRACE
               value: full
             - name: TLS_KEY
