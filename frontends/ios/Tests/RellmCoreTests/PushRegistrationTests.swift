@@ -454,6 +454,47 @@ final class PushSyncTests: XCTestCase {
         XCTAssertEqual(book.rellm.first { $0.id == id }?.refreshToken, "newer-refresh", "the newer sign-in is still there")
     }
 
+    func testATokenOnlyAnEarlierLaunchSavedIsNeverRegisteredButIsTakenOffAtSignOut() async throws {
+        let fake = FakeRellm()
+        let (accounts, rellm) = try await signedIn(fake)
+        var saved = device
+        saved.token = String(repeating: "cd", count: 32)
+        await accounts.setPushDevice(saved)  // (a restored backup's token: maybe another phone's)
+        await accounts.syncPush(enabled: true)
+        XCTAssertEqual(fake.calls("RegisterApnsDevice").count, 0, "not registered before Apple confirms it for this install")
+
+        await accounts.signOut(accountId: rellm[0].id)
+        let asked = fake.calls("UnregisterApnsDevice").compactMap { try? Rellm_UnregisterApnsDeviceRequest(serializedBytes: $0.body).deviceToken }
+        XCTAssertEqual(asked, [saved.token], "but a sign-out still takes it off the server, in case it was registered")
+
+        // Once Apple has answered, it is the real thing.
+        await accounts.rotatePushDevice(to: device, retiring: saved.token)
+        _ = try await accounts.signIn(host: "one.example", username: "a", password: "x")
+        await accounts.syncPush(enabled: true)
+        let registered = fake.calls("RegisterApnsDevice").compactMap { try? Rellm_RegisterApnsDeviceRequest(serializedBytes: $0.body).deviceToken }
+        XCTAssertTrue(registered.allSatisfy { $0 == device.token } && !registered.isEmpty)
+    }
+
+    func testAHungCleanupCallCannotHoldUpEndingTheSession() async throws {
+        let fake = FakeRellm()
+        let (accounts, rellm) = try await signedIn(fake)
+        await accounts.setSignOutCleanupBudget(0.3)
+        let release = Flag()
+        fake.on("UnregisterApnsDevice") { _ in
+            while !release.isSet { Thread.sleep(forTimeInterval: 0.01) }  // (stuck somewhere that ignores cancellation)
+            return .success([])
+        }
+        await accounts.addPushRemoval(PushRemoval(accountId: rellm[0].id, token: String(repeating: "cd", count: 32)))
+        let began = Date()
+        await accounts.signOut(accountId: rellm[0].id)
+        let took = Date().timeIntervalSince(began)
+        release.set(true)
+        XCTAssertLessThan(took, 3, "the budget was 0.3 s: the stuck call was abandoned, not waited for")
+        XCTAssertEqual(fake.calls("DeleteRefreshToken").count, 1, "and the session still ended")
+        let left = await accounts.pushRetirements
+        XCTAssertEqual(left.removals.count, 1, "the unconfirmed removal stays queued")
+    }
+
     func testAnUnreachableServersCleanupDoesNotHoldUpAHealthyAccountsRegistration() async throws {
         let fake = FakeRellm()
         let (accounts, rellm) = try await signedIn(fake)

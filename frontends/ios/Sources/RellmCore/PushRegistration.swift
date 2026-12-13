@@ -119,12 +119,18 @@ extension AccountService {
     /// can't be reached never holds up another's registration or opt-out.
     /// Syncs with the token this service holds -- the one source of truth for the current device, which only
     /// `rotatePushDevice`/`setPushDevice` change, so a sync that began before a rotation can't write the old token back over it.
+    /// A token only an earlier launch saved (not yet confirmed by Apple for *this* install -- a restored backup may be a different
+    /// phone) is never registered with a server, only taken off one.
     func syncPush(enabled: Bool) async {
-        await syncPush(device: pushDevice, enabled: enabled)
+        await runPushSync(device: pushDeviceConfirmed ? pushDevice : nil, enabled: enabled, retiring: nil)
     }
 
     func syncPush(device: PushDevice?, enabled: Bool, retiring: PushDevice? = nil) async {
-        setPushDevice(device)
+        confirmPushDevice(device)
+        await runPushSync(device: device, enabled: enabled, retiring: retiring)
+    }
+
+    private func runPushSync(device: PushDevice?, enabled: Bool, retiring: PushDevice?) async {
         if let retiring { retirePushToken(retiring.token) }
         let actions = pushRegistrations.plan(accounts: book.rellm, device: device, enabled: enabled)
         // (A token that changed within this launch is retired like one an earlier launch left; both land in the same set, once.)
@@ -172,7 +178,7 @@ extension AccountService {
             guard pushRetirements.removals.contains(removal) else { continue }  // (taken off meanwhile: a sign-out did it)
             // (The token now in use is no longer to be removed. An account that isn't in the book -- signed out, or its book not read --
             // keeps its entries dormant: signing back in to it resumes them, and nothing credential-like is kept for it meanwhile.)
-            if removal.token == pushDevice?.token {
+            if pushDeviceConfirmed, removal.token == pushDevice?.token {
                 dropPushRemoval(removal)
                 continue
             }
