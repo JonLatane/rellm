@@ -51,12 +51,19 @@ enum PushEnvironment {
 }
 
 /// A device token that must come off one account's server, and hasn't yet: an earlier launch's token Apple has since replaced, or one
-/// left behind by a registration that was changed. Kept (and saved on the device, `AccountService.setPushRemovalsObserver`) until the
+/// left behind by a registration that was changed. Kept (and saved on the device, `AccountService.setPushRetirementsObserver`) until the
 /// server confirms the removal, so a server that was unreachable -- or a launch that ended first -- is asked again at a later sync, and
 /// never forgotten just because the *new* token registered fine.
 struct PushRemoval: Hashable, Sendable, Codable {
     var accountId: String
     var token: String
+}
+
+/// What is still to come off servers, saved as one record: `tokens` are device tokens that were retired -- written the moment Apple handed
+/// out a new one, before any account is known -- and `removals` the per-account work they expand to once the saved accounts are read.
+struct PushRetirements: Codable, Equatable, Sendable {
+    var tokens: Set<String> = []
+    var removals: Set<PushRemoval> = []
 }
 
 /// What this launch has told each server about the device, so a sync only sends what changed.
@@ -106,17 +113,18 @@ extension AccountService {
     /// them when `enabled` is false). Best effort: a server that can't be reached is tried again at the next sync (an account
     /// change, or the next launch), and a failure never reaches the reader -- a missing push is not worth an error.
     /// `retiring` is the token an earlier launch registered, when Apple has since handed out a different one: it is queued
-    /// (`pushRemovals`, saved by the app) to come off every signed-in account's server, and stays queued until a server confirms --
+    /// (`pushRetirements`, saved by the app) to come off every saved account's server, and stays queued until a server confirms --
     /// whether or not the new token registers, and across launches -- so the old row doesn't keep being pushed to and never lingers.
+    /// The removals run in the background (`startPushRemovals`, one account's after another, accounts side by side): a server that
+    /// can't be reached never holds up another's registration or opt-out.
     func syncPush(device: PushDevice?, enabled: Bool, retiring: PushDevice? = nil) async {
         setPushDevice(device)
         if let retiring { retirePushToken(retiring.token) }
         let actions = pushRegistrations.plan(accounts: book.rellm, device: device, enabled: enabled)
         // (A token that changed within this launch is retired like one an earlier launch left; both land in the same set, once.)
         for case .replace(let accountId, let old) in actions { addPushRemoval(PushRemoval(accountId: accountId, token: old)) }
-        // Old tokens come off first, so a row that is no longer wanted stops being pushed to -- but a removal that fails never holds the
-        // new registration back: it stays pending and is asked again at the next sync.
-        await runPushRemovals()
+        // (A removal that fails stays pending and is asked again at the next sync; none of it is waited for here.)
+        startPushRemovals()
         for action in actions {
             guard let device else { return }
             switch action {
@@ -141,23 +149,27 @@ extension AccountService {
         }
     }
 
-    /// Queues `token` -- a device token this install no longer uses -- to come off every signed-in account's server, and saves the queue.
-    /// Idempotent: the same token asked twice is one removal per account.
-    func retirePushToken(_ token: String) {
-        guard token != pushDevice?.token else { return }
-        for account in book.rellm where !account.needsPassword { addPushRemoval(PushRemoval(accountId: account.id, token: token)) }
+    /// One pass over the queued removals: each account's in turn, the accounts side by side. A removal is dropped only once its server
+    /// confirms it (or it has become moot: the account is gone, or the token is the one in use again); one for an account whose
+    /// session has ended waits for a sign-in.
+    func runPushRemovals() async {
+        let byAccount = Dictionary(grouping: pushRetirements.removals, by: \.accountId)
+        await withTaskGroup(of: Void.self) { group in
+            for (accountId, removals) in byAccount {
+                group.addTask { await self.runPushRemovals(removals.sorted { $0.token < $1.token }, accountId: accountId) }
+            }
+        }
     }
 
-    /// Takes every queued token off its server, dropping each one only once that is confirmed. A removal for an account that is gone,
-    /// or for the token now in use, is moot; one for an account whose session has ended waits (it can't be asked) for a sign-in.
-    private func runPushRemovals() async {
-        for removal in pushRemovals.sorted(by: { ($0.accountId, $0.token) < ($1.accountId, $1.token) }) {
-            guard let account = book.rellm.first(where: { $0.id == removal.accountId }), removal.token != pushDevice?.token else {
-                dropPushRemoval(removal)
+    private func runPushRemovals(_ removals: [PushRemoval], accountId: String) async {
+        for removal in removals {
+            guard pushRetirements.removals.contains(removal) else { continue }  // (taken off meanwhile: a sign-out did it)
+            guard let account = book.rellm.first(where: { $0.id == accountId }), removal.token != pushDevice?.token else {
+                if !storageProblem || removal.token == pushDevice?.token { dropPushRemoval(removal) }
                 continue
             }
-            if account.needsPassword || isPushSigningOut(account.id) { continue }
-            if await unregisterCall(token: removal.token, accountId: account.id) { dropPushRemoval(removal) }
+            if account.needsPassword || isPushSigningOut(accountId) { continue }
+            if await unregisterCall(token: removal.token, accountId: accountId) { dropPushRemoval(removal) }
         }
     }
 

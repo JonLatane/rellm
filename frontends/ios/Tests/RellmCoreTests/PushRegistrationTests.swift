@@ -152,60 +152,123 @@ final class PushSyncTests: XCTestCase {
         fake.on("UnregisterApnsDevice") { _ in failing.isSet ? .failure(RPCError(code: 14, message: "unavailable")) : .success([]) }
         failing.set(true)
         let saved = Saved()
-        await accounts.setPushRemovalsObserver(restoring: []) { saved.set($0) }
+        await accounts.setPushRetirementsObserver(restoring: PushRetirements()) { saved.set($0) }
 
         await accounts.syncPush(device: device, enabled: true, retiring: old)
+        await accounts.settlePushRemovals()
         XCTAssertEqual(fake.calls("RegisterApnsDevice").count, 2, "the new token registers however the removal went")
-        let pending = await accounts.pushRemovals
-        XCTAssertEqual(pending, Set(rellm.map { PushRemoval(accountId: $0.id, token: old.token) }), "both removals failed: both stay queued")
+        let pending = await accounts.pushRetirements
+        XCTAssertEqual(pending.removals, Set(rellm.map { PushRemoval(accountId: $0.id, token: old.token) }), "both removals failed: both stay queued")
+        XCTAssertTrue(pending.tokens.isEmpty)
         XCTAssertEqual(saved.value, pending, "and are saved for a later launch")
 
         // The same old token offered again (the saved-token path and an in-process replacement both name it) is not queued twice.
         await accounts.syncPush(device: device, enabled: true, retiring: old)
+        await accounts.settlePushRemovals()
         XCTAssertEqual(fake.calls("UnregisterApnsDevice").count, 4, "each pending removal is asked once per sync")
-        let still = await accounts.pushRemovals
+        let still = await accounts.pushRetirements
         XCTAssertEqual(still, pending)
 
         failing.set(false)
         await accounts.syncPush(device: device, enabled: true)
+        await accounts.settlePushRemovals()
         XCTAssertEqual(fake.calls("UnregisterApnsDevice").count, 6, "retried at the next sync, with no new token to prompt it")
-        let left = await accounts.pushRemovals
-        XCTAssertTrue(left.isEmpty)
-        XCTAssertEqual(saved.value, [])
+        let left = await accounts.pushRetirements
+        XCTAssertEqual(left, PushRetirements())
+        XCTAssertEqual(saved.value, PushRetirements())
 
         await accounts.syncPush(device: device, enabled: true)
+        await accounts.settlePushRemovals()
         XCTAssertEqual(fake.calls("UnregisterApnsDevice").count, 6, "a confirmed removal is never asked again")
     }
 
-    func testRemovalsSavedByAnEarlierLaunchRunAtTheFirstSyncAndAMovedOnAccountIsDropped() async throws {
+    func testARetiredTokenIsSavedBeforeAnyAccountIsKnownAndExpandsOnceTheyAre() async throws {
         let fake = FakeRellm()
-        let (accounts, rellm) = try await signedIn(fake)
+        let accounts = AccountService(store: InMemorySecretStore(), rpc: RellmRPC(transport: fake), deviceName: "Test Phone")
+        let saved = Saved()
+        await accounts.setPushRetirementsObserver(restoring: PushRetirements()) { saved.set($0) }
+        let oldToken = String(repeating: "cd", count: 32)
+        await accounts.retirePushToken(oldToken)  // (the early APNs callback: nothing is signed in, or loaded, yet)
+        XCTAssertEqual(saved.value.tokens, [oldToken], "saved at once, with no account to hang it on")
+        let after = await accounts.pushRetirements
+        XCTAssertEqual(after.tokens, [oldToken])
+    }
+
+    func testAnUnreadableAccountBookNeverTurnsRetiredTokensIntoNothing() async throws {
+        let fake = FakeRellm()
+        let (accounts, _) = try await signedIn(fake)
         let oldToken = String(repeating: "ee", count: 32)
-        let gone = PushRemoval(accountId: "no-such-account", token: oldToken)
-        await accounts.setPushRemovalsObserver(restoring: [PushRemoval(accountId: rellm[0].id, token: oldToken), gone]) { _ in }
+        let lost = PushRemoval(accountId: "unreadable", token: oldToken)
+        await accounts.setPushRetirementsObserver(restoring: PushRetirements(tokens: [oldToken], removals: [lost])) { _ in }
+        // (An account that isn't in the book is moot -- unless the book may simply not have been read.)
         await accounts.syncPush(device: device, enabled: true)
-        let removed = fake.calls("UnregisterApnsDevice")
-        XCTAssertEqual(removed.count, 1, "only the account that is still signed in is asked")
-        XCTAssertEqual(try Rellm_UnregisterApnsDeviceRequest(serializedBytes: removed[0].body).deviceToken, oldToken)
-        let left = await accounts.pushRemovals
-        XCTAssertTrue(left.isEmpty)
+        await accounts.settlePushRemovals()
+        let left = await accounts.pushRetirements
+        XCTAssertFalse(left.removals.contains(lost), "a readable book that lacks the account means it is gone")
     }
 
-    func testATokenThatComesBackIntoUseIsNoLongerQueuedForRemoval() async throws {
+    func testAnExpiredAccountIsAskedToRemoveTheOldTokenOnceItSignsBackIn() async throws {
         let fake = FakeRellm()
         let (accounts, rellm) = try await signedIn(fake)
-        await accounts.setPushRemovalsObserver(restoring: [PushRemoval(accountId: rellm[0].id, token: device.token)]) { _ in }
+        let expiredId = rellm[0].id
+        await accounts.update { book in book.rellm[book.rellm.firstIndex { $0.id == expiredId }!].needsPassword = true }
+        let oldToken = String(repeating: "cd", count: 32)
+        await accounts.retirePushToken(oldToken)
         await accounts.syncPush(device: device, enabled: true)
-        XCTAssertEqual(fake.calls("UnregisterApnsDevice").count, 0, "removing the token in use would undo its own registration")
-        let left = await accounts.pushRemovals
-        XCTAssertTrue(left.isEmpty)
+        await accounts.settlePushRemovals()
+        let removed = fake.calls("UnregisterApnsDevice").map { try? Rellm_UnregisterApnsDeviceRequest(serializedBytes: $0.body).deviceToken }
+        XCTAssertEqual(removed.count, 1, "only the account that can be asked")
+        let waiting = await accounts.pushRetirements
+        XCTAssertEqual(waiting.removals, [PushRemoval(accountId: rellm[0].id, token: oldToken)], "the expired account's removal waits")
+
+        _ = try await accounts.signIn(host: "one.example", username: "a", password: "x")
+        await accounts.syncPush(device: device, enabled: true)
+        await accounts.settlePushRemovals()
+        let left = await accounts.pushRetirements
+        XCTAssertTrue(left.removals.isEmpty, "asked, and done, after the sign-in")
     }
 
-    private final class Saved: @unchecked Sendable {
-        private let lock = NSLock()
-        private var stored: Set<PushRemoval> = []
-        func set(_ value: Set<PushRemoval>) { lock.withLock { stored = value } }
-        var value: Set<PushRemoval> { lock.withLock { stored } }
+    func testSigningOutAlsoTakesQueuedOldTokensOffBeforeTheSessionEnds() async throws {
+        let fake = FakeRellm()
+        let (accounts, rellm) = try await signedIn(fake)
+        let order = Order()
+        fake.on("UnregisterApnsDevice") { call in
+            order.add("unregister:" + ((try? Rellm_UnregisterApnsDeviceRequest(serializedBytes: call.body).deviceToken.prefix(2)).map(String.init) ?? "?"))
+            return .success([])
+        }
+        fake.on("DeleteRefreshToken") { _ in order.add("delete"); return .success([]) }
+        await accounts.syncPush(device: device, enabled: true)
+        await accounts.settlePushRemovals()
+        order.reset()
+        await accounts.addPushRemoval(PushRemoval(accountId: rellm[0].id, token: String(repeating: "cd", count: 32)))
+        await accounts.signOut(accountId: rellm[0].id)
+        XCTAssertEqual(order.values.last, "delete")
+        XCTAssertTrue(order.values.contains("unregister:cd"), "the queued old token came off")
+        XCTAssertTrue(order.values.contains("unregister:ab"), "and the current one")
+        let left = await accounts.pushRetirements
+        XCTAssertTrue(left.removals.isEmpty)
+    }
+
+    func testAnUnreachableServersCleanupDoesNotHoldUpAHealthyAccountsRegistration() async throws {
+        let fake = FakeRellm()
+        let (accounts, rellm) = try await signedIn(fake)
+        let release = Flag()
+        let slowHost = rellm[0].host
+        fake.on("UnregisterApnsDevice") { call in
+            // (The first server hangs on its cleanup until the test lets go.)
+            if call.host?.contains(slowHost) == true { while !release.isSet { Thread.sleep(forTimeInterval: 0.01) } }
+            return .success([])
+        }
+        var retired = device
+        retired.token = String(repeating: "cd", count: 32)
+        let (old, pushDevice) = (retired, device)
+        let sync = Task { await accounts.syncPush(device: pushDevice, enabled: true, retiring: old) }
+        try await Task.sleep(for: .seconds(1))
+        let registered = fake.calls("RegisterApnsDevice").count
+        release.set(true)
+        await sync.value
+        await accounts.settlePushRemovals()
+        XCTAssertEqual(registered, 2, "both accounts registered while the hung cleanup was still waiting")
     }
 
     func testAFailedRegistrationIsRetriedAtTheNextSync() async throws {
@@ -259,10 +322,18 @@ final class PushSyncTests: XCTestCase {
         XCTAssertNil(registrations.registered[rellm[0].id])
     }
 
+    private final class Saved: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stored = PushRetirements()
+        func set(_ value: PushRetirements) { lock.withLock { stored = value } }
+        var value: PushRetirements { lock.withLock { stored } }
+    }
+
     private final class Order: @unchecked Sendable {
         private let lock = NSLock()
         private var items: [String] = []
         func add(_ item: String) { lock.withLock { items.append(item) } }
+        func reset() { lock.withLock { items = [] } }
         var values: [String] { lock.withLock { items } }
     }
 

@@ -45,9 +45,13 @@ actor AccountService {
     /// start no new registration.
     private var pushRegistering: [String: Task<Bool, Never>] = [:]
     private var pushSigningOut: Set<String> = []
-    /// Device tokens still to come off a server (`PushRemoval`), saved through `pushRemovalsObserver` after every change.
-    private(set) var pushRemovals: Set<PushRemoval> = []
-    private var pushRemovalsObserver: (@Sendable (Set<PushRemoval>) -> Void)?
+    /// Device tokens still to come off a server (`PushRetirements`), saved through `pushRetirementsObserver` after every change.
+    private(set) var pushRetirements = PushRetirements()
+    private var pushRetirementsObserver: (@Sendable (PushRetirements) -> Void)?
+    /// The background pass over `pushRetirements.removals` (never awaited by a sync: an unreachable server must not hold up the
+    /// current registrations), and whether another pass was asked for while it ran.
+    private var removalsTask: Task<Void, Never>?
+    private var removalsAgain = false
 
     init(
         store: any SecretStore, rpc: RellmRPC = RellmRPC(), mastodon: MastodonAPI = MastodonAPI(), bluesky: BlueskyAPI = BlueskyAPI(),
@@ -63,19 +67,58 @@ actor AccountService {
 
     var rpcClient: RellmRPC { rpc }
     func setPushDevice(_ device: PushDevice?) { pushDevice = device }
-    /// Loads what an earlier launch saved, and has `observer` called with the whole set after each change (to save it again).
-    func setPushRemovalsObserver(restoring saved: Set<PushRemoval>, _ observer: @escaping @Sendable (Set<PushRemoval>) -> Void) {
-        pushRemovals.formUnion(saved)
-        pushRemovalsObserver = observer
-        if !saved.isEmpty { observer(pushRemovals) }
+    /// Loads what an earlier launch saved, and has `observer` called with the whole record after each change (to save it again).
+    func setPushRetirementsObserver(restoring saved: PushRetirements, _ observer: @escaping @Sendable (PushRetirements) -> Void) {
+        pushRetirements.tokens.formUnion(saved.tokens)
+        pushRetirements.removals.formUnion(saved.removals)
+        pushRetirementsObserver = observer
+        if saved != PushRetirements() { observer(pushRetirements) }
     }
+    /// Queues `token` -- a device token this install no longer uses -- to come off every saved account's server, and saves the queue
+    /// (even before the accounts are read: they are only looked at when the removals start). Idempotent.
+    func retirePushToken(_ token: String) {
+        guard token != pushDevice?.token, pushRetirements.tokens.insert(token).inserted else { return }
+        pushRetirementsObserver?(pushRetirements)
+    }
+
     func addPushRemoval(_ removal: PushRemoval) {
-        guard pushRemovals.insert(removal).inserted else { return }
-        pushRemovalsObserver?(pushRemovals)
+        guard pushRetirements.removals.insert(removal).inserted else { return }
+        pushRetirementsObserver?(pushRetirements)
     }
     func dropPushRemoval(_ removal: PushRemoval) {
-        guard pushRemovals.remove(removal) != nil else { return }
-        pushRemovalsObserver?(pushRemovals)
+        guard pushRetirements.removals.remove(removal) != nil else { return }
+        pushRetirementsObserver?(pushRetirements)
+    }
+    /// Turns each retired token -- recorded without regard to who was signed in -- into a removal per saved account (expired sessions
+    /// included: they are asked once they sign in again). Not while the saved accounts couldn't be read: an unreadable book is not an
+    /// empty one.
+    func expandRetiredTokens() {
+        guard !storageProblem, !pushRetirements.tokens.isEmpty else { return }
+        for token in pushRetirements.tokens {
+            for account in book.rellm { pushRetirements.removals.insert(PushRemoval(accountId: account.id, token: token)) }
+        }
+        pushRetirements.tokens = []
+        pushRetirementsObserver?(pushRetirements)
+    }
+    /// Starts (or asks again for) the background pass that takes queued tokens off their servers.
+    func startPushRemovals() {
+        expandRetiredTokens()
+        if removalsTask != nil {
+            removalsAgain = true
+            return
+        }
+        removalsTask = Task { await self.drainPushRemovals() }
+    }
+    /// Waits for the background pass to finish (tests; the app never needs to).
+    func settlePushRemovals() async {
+        while let task = removalsTask { await task.value }
+    }
+    private func drainPushRemovals() async {
+        repeat {
+            removalsAgain = false
+            await runPushRemovals()
+        } while removalsAgain
+        removalsTask = nil
     }
     func notePushUnregistered(_ accountId: String) { pushRegistrations.didUnregister(accountId) }
     func notePushForgotten(_ accountId: String) {
@@ -266,11 +309,17 @@ actor AccountService {
                 do {
                     let token = try await accessToken(for: accountId, approving: approving)
                     // This device stops getting the account's pushes (best effort: the session ending below does the same).
-                    if let device = pushDevice {
+                    // Every token that may still be registered for it: this install's, and any a failed removal left queued.
+                    expandRetiredTokens()
+                    let queued = pushRetirements.removals.filter { $0.accountId == accountId }
+                    var tokens = Set(queued.map(\.token))
+                    if let device = pushDevice { tokens.insert(device.token) }
+                    for deviceToken in tokens.sorted() {
                         var unregister = Rellm_UnregisterApnsDeviceRequest()
-                        unregister.deviceToken = device.token
-                        let _: Google_Protobuf_Empty? = try? await rpc.call(
+                        unregister.deviceToken = deviceToken
+                        let done: Google_Protobuf_Empty? = try? await rpc.call(
                             "UnregisterApnsDevice", unregister, on: endpoint, accessToken: token, approving: approving)
+                        if done != nil { dropPushRemoval(PushRemoval(accountId: accountId, token: deviceToken)) }
                     }
                     let _: Google_Protobuf_Empty = try await rpc.call(
                         "DeleteRefreshToken", Rellm_DeleteRefreshTokenRequest(), on: endpoint, accessToken: token, approving: approving)
@@ -286,6 +335,7 @@ actor AccountService {
         }
         book.rellm.removeAll { $0.id == accountId }
         notePushForgotten(accountId)
+        for removal in pushRetirements.removals where removal.accountId == accountId { dropPushRemoval(removal) }
         save()
     }
 

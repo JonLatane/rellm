@@ -112,13 +112,13 @@ impl ApnsCredentials {
         let prefix = environment.variable_prefix();
         let own = |suffix: &str| get(&format!("{}_{}", prefix, suffix));
         let general = |suffix: &str| get(&format!("APNS_{}", suffix));
-        let (key_id, key) = if own("KEY_ID").is_some() || own("PRIVATE_KEY").is_some() {
-            // An environment's own key is used whole: never its key ID with the general private key.
-            (own("KEY_ID"), own("PRIVATE_KEY"))
+        let (key_id, key, team_id) = if own("KEY_ID").is_some() || own("PRIVATE_KEY").is_some() {
+            // An environment's own key is used whole: never its key ID with the general private key. Its team ID may be its own, else the shared one.
+            (own("KEY_ID"), own("PRIVATE_KEY"), own("TEAM_ID").or_else(|| general("TEAM_ID")))
         } else {
-            (general("KEY_ID"), general("PRIVATE_KEY"))
+            // The shared key goes with the shared team ID only: a leftover APNS_<ENV>_TEAM_ID would make it claim the wrong issuer.
+            (general("KEY_ID"), general("PRIVATE_KEY"), general("TEAM_ID"))
         };
-        let team_id = own("TEAM_ID").or_else(|| general("TEAM_ID"));
         if key_id.is_none() && team_id.is_none() && key.is_none() {
             return None;
         }
@@ -202,6 +202,8 @@ impl ApnsNotification {
             serde_json::to_vec(&payload).unwrap_or_default()
         };
         let fits = |bytes: &Vec<u8>| !bytes.is_empty() && bytes.len() <= MAX_PAYLOAD_BYTES;
+        // (A candidate with neither title nor body says nothing: it is only worth sending when the original had nothing to say.)
+        let has_text = !self.title.is_empty() || !self.body.is_empty();
         let shortened: String = self.body.chars().take(200).collect();
         // The deep link is worth more than the title: keep it while any title fits, then give it up and try again.
         for with_routing in [true, false] {
@@ -218,13 +220,16 @@ impl ApnsNotification {
             while keep > 0 {
                 keep /= 2;
                 let title: String = self.title.chars().take(keep).collect();
+                if has_text && title.is_empty() {
+                    break;  // (no text left: drop the routing before the words)
+                }
                 let bytes = build(&title, "", with_routing);
                 if fits(&bytes) {
                     return bytes;
                 }
             }
         }
-        build("New notification", "", false)
+        build(if has_text { "New notification" } else { "" }, "", false)
     }
 }
 
@@ -555,6 +560,45 @@ mod tests {
         let payload: serde_json::Value = serde_json::from_slice(&notification.payload()).unwrap();
         assert_eq!(payload["aps"]["alert"]["title"], "Ann");
         assert_eq!(payload["aps"]["alert"]["body"], "Hello");
+    }
+
+    #[test]
+    fn routing_that_leaves_no_room_for_a_single_title_character_is_dropped_not_the_words() {
+        // Routing plus an *empty* alert fits exactly to the limit, so even one title character would not.
+        let build_with = |address: usize, extra: usize| ApnsNotification {
+            title: "A".into(),
+            body: "".into(),
+            url: Some(format!("https://{}", "a".repeat(address + extra))),
+            host: Some("a".repeat(address)),
+        };
+        let empty_alert_size = |n: &ApnsNotification| {
+            let aps = json!({ "alert": { "title": "", "body": "" }, "sound": "default", "thread-id": n.host });
+            serde_json::to_vec(&json!({ "aps": aps, "url": n.url, "host": n.host })).unwrap().len()
+        };
+        let address = (1..MAX_PAYLOAD_BYTES).rev().find(|len| empty_alert_size(&build_with(*len, 0)) <= MAX_PAYLOAD_BYTES).unwrap();
+        let extra = MAX_PAYLOAD_BYTES - empty_alert_size(&build_with(address, 0));
+        let notification = build_with(address, extra);
+        assert_eq!(empty_alert_size(&notification), MAX_PAYLOAD_BYTES, "the routing alone fills the payload");
+        let payload: serde_json::Value = serde_json::from_slice(&notification.payload()).unwrap();
+        assert_eq!(payload["aps"]["alert"]["title"], "A", "the words survive");
+        assert!(payload.get("url").is_none() && payload.get("host").is_none(), "and the routing went instead");
+    }
+
+    #[test]
+    fn a_team_id_scoped_to_an_environment_never_goes_with_the_shared_key() {
+        let (pem, public) = test_key();
+        let get = vars(&[("APNS_KEY_ID", "SHAREDKEY"), ("APNS_TEAM_ID", "SHAREDTEAM"), ("APNS_PRIVATE_KEY", &pem), ("APNS_SANDBOX_TEAM_ID", "STALETEAM")]);
+        let credentials = ApnsCredentials::from_vars(ApnsEnvironment::Sandbox, &get).unwrap();
+        let token = credentials.provider_token(1).unwrap();
+        let claims: serde_json::Value = serde_json::from_slice(&BASE64_URL_SAFE_NO_PAD.decode(token.split('.').nth(1).unwrap()).unwrap()).unwrap();
+        assert_eq!(claims["iss"], "SHAREDTEAM");
+        let _ = public;
+        // With a key of its own, the environment's team ID counts.
+        let (own_pem, _) = test_key();
+        let get = vars(&[("APNS_TEAM_ID", "SHAREDTEAM"), ("APNS_SANDBOX_KEY_ID", "OWNKEY"), ("APNS_SANDBOX_PRIVATE_KEY", &own_pem), ("APNS_SANDBOX_TEAM_ID", "OWNTEAM")]);
+        let token = ApnsCredentials::from_vars(ApnsEnvironment::Sandbox, &get).unwrap().provider_token(1).unwrap();
+        let claims: serde_json::Value = serde_json::from_slice(&BASE64_URL_SAFE_NO_PAD.decode(token.split('.').nth(1).unwrap()).unwrap()).unwrap();
+        assert_eq!(claims["iss"], "OWNTEAM");
     }
 
     #[test]

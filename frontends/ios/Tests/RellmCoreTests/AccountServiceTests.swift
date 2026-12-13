@@ -9,7 +9,7 @@ import FoundationNetworking
 
 /// A scripted Rellm server: answers `/rellm.Rellm/<Method>` calls from per-method closures and records them.
 final class FakeRellm: HTTPTransport, @unchecked Sendable {
-    struct Call { var method: String; var body: [UInt8]; var authorization: String? }
+    struct Call { var method: String; var body: [UInt8]; var authorization: String?; var host: String? = nil }
 
     private let lock = NSLock()
     private var calls: [Call] = []
@@ -37,7 +37,7 @@ final class FakeRellm: HTTPTransport, @unchecked Sendable {
         let method = String(url.path.dropFirst("/rellm.Rellm/".count))
         // Strip the 5-byte gRPC-Web frame header.
         let body = request.httpBody.map { [UInt8]($0.dropFirst(5)) } ?? []
-        let call = Call(method: method, body: body, authorization: request.value(forHTTPHeaderField: "Authorization"))
+        let call = Call(method: method, body: body, authorization: request.value(forHTTPHeaderField: "Authorization"), host: url.host)
         let handler = lock.withLock { () -> (@Sendable (Call) throws -> Result<[UInt8], RPCError>)? in
             calls.append(call)
             return handlers[method]

@@ -27,12 +27,15 @@ final class PushCenter: ObservableObject {
     private var foregroundObserver: NSObjectProtocol?
     /// A notification tapped before the app was ready to show where it points (a cold launch from it).
     private var tappedWhileLaunching = false
-    /// Tokens still to come off a server (`AccountService.pushRemovals`): saved, so a removal that failed -- or a launch that ended
+    /// Tokens still to come off a server (`AccountService.pushRetirements`): saved, so a removal that failed -- or a launch that ended
     /// before it ran -- is retried at a later sync, however the new token fared.
-    private static let removalsKey = "rellm.push.removals.v1"
-    private static func savedRemovals() -> Set<PushRemoval> {
-        UserDefaults.standard.data(forKey: removalsKey).flatMap { try? JSONDecoder().decode(Set<PushRemoval>.self, from: $0) } ?? []
+    private static let retirementsKey = "rellm.push.retirements.v1"
+    private static func savedRetirements() -> PushRetirements {
+        UserDefaults.standard.data(forKey: retirementsKey).flatMap { try? JSONDecoder().decode(PushRetirements.self, from: $0) } ?? PushRetirements()
     }
+    /// The saved retirements are loaded into the account service (which then saves every change); nothing that retires a token or
+    /// reads the queue runs before.
+    private var restored: Task<Void, Never>?
     private var syncing = false
     private var syncAgain = false
 
@@ -44,11 +47,12 @@ final class PushCenter: ObservableObject {
         self.app = app
         app.session.onAccountsChanged = { [weak self] in self?.accountsChanged() }
         // (The token the last launch had, until this one's arrives: a sign-out in the meantime still takes it off the server.)
-        if let saved = savedDevice { Task { await app.session.accounts.setPushDevice(saved) } }
-        let key = Self.removalsKey
-        Task {
-            await app.session.accounts.setPushRemovalsObserver(restoring: Self.savedRemovals()) { removals in
-                UserDefaults.standard.set(try? JSONEncoder().encode(removals), forKey: key)
+        let key = Self.retirementsKey
+        let saved = savedDevice
+        restored = Task {
+            if let saved { await app.session.accounts.setPushDevice(saved) }
+            await app.session.accounts.setPushRetirementsObserver(restoring: Self.savedRetirements()) { retirements in
+                UserDefaults.standard.set(try? JSONEncoder().encode(retirements), forKey: key)
             }
             accountsChanged()
         }
@@ -95,14 +99,16 @@ final class PushCenter: ObservableObject {
         let new = PushDevice(deviceToken: deviceToken, bundleId: Bundle.main.bundleIdentifier ?? "", sandbox: Self.usesSandbox)
         let previous = savedDevice
         device = new
-        savedDevice = new
-        // A token that differs from the last launch's retires that one (which a server may still hold): queued -- and saved -- at once,
-        // so quitting before the sync ran doesn't lose it.
+        // A token that differs from the last launch's retires that one (which a server may still hold). The retirement is saved *before*
+        // the new token replaces the old as the one remembered, so quitting in between loses neither (the next launch retires it again,
+        // which is harmless), and it waits for the saved queue to be loaded so nothing it saved is written over.
         Task {
-            if let previous, previous.token != new.token, let accounts = app?.session.accounts {
+            await restored?.value
+            if let accounts = app?.session.accounts {
                 await accounts.setPushDevice(new)
-                await accounts.retirePushToken(previous.token)
+                if let previous, previous.token != new.token { await accounts.retirePushToken(previous.token) }
             }
+            savedDevice = new
             await syncServers()
         }
     }
@@ -110,7 +116,8 @@ final class PushCenter: ObservableObject {
     /// Registers the token with the servers of the signed-in accounts (and unregisters the rest); runs one at a time, and once more
     /// if something changed while it ran.
     private func syncServers() async {
-        guard let session = app?.session else { return }
+        // (Not before the saved accounts are read: an account that isn't loaded yet is not a missing one.)
+        guard let session = app?.session, session.isLoaded else { return }
         if syncing {
             syncAgain = true
             return
