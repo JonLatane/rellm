@@ -5,14 +5,21 @@
 //!
 //! **Credentials** are server-wide and come from the environment, not the database -- an Apple
 //! Developer *Push Notification key* (Certificates, Identifiers & Profiles -> Keys, "Apple Push
-//! Notifications service (APNs)") is one `.p8` file valid for every app and environment of the team:
+//! Notifications service (APNs)"). A key made as "Sandbox & Production" serves both Apple environments;
+//! a key Apple scoped to *one* environment serves only that one, so each environment can have its own:
 //!
 //! - `APNS_KEY_ID`: the key's 10-character ID,
 //! - `APNS_TEAM_ID`: the developer team's 10-character ID,
 //! - `APNS_PRIVATE_KEY`: the `.p8` file's contents (PEM; `\n` escapes in place of newlines are fine, as
-//!   most secret stores want a single line).
+//!   most secret stores want a single line);
+//! - optionally `APNS_SANDBOX_KEY_ID` + `APNS_SANDBOX_PRIVATE_KEY` (and `APNS_SANDBOX_TEAM_ID` if the
+//!   team differs) for the sandbox endpoint, and `APNS_PRODUCTION_KEY_ID` + `APNS_PRODUCTION_PRIVATE_KEY`
+//!   (`APNS_PRODUCTION_TEAM_ID`) for production. An environment with its own key ID or private key uses
+//!   *only* its own variables (both are then required; the team falls back to `APNS_TEAM_ID`); one
+//!   without uses the plain `APNS_*` ones. An environment with neither is simply never sent to.
 //!
-//! Without all three nothing is ever sent (and registering a device is still accepted). Which app a
+//! Without a key for an environment nothing is sent there (and registering a device is still
+//! accepted). Each environment has its own signer and its own cached provider token. Which app a
 //! push is for -- the `apns-topic`, the app's bundle identifier, which differs per brand -- and which
 //! Apple environment (sandbox or production) are stored with each device token.
 //!
@@ -50,6 +57,40 @@ const NOTIFICATION_TTL_SECS: u64 = 24 * 60 * 60;
 /// guards a very long title/URL.
 const MAX_PAYLOAD_BYTES: usize = 3800;
 
+/// One of Apple's two push endpoints, each with its own device tokens and possibly its own signing key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ApnsEnvironment {
+    Production,
+    Sandbox,
+}
+
+impl ApnsEnvironment {
+    pub fn of(sandbox: bool) -> Self {
+        if sandbox { ApnsEnvironment::Sandbox } else { ApnsEnvironment::Production }
+    }
+
+    fn variable_prefix(self) -> &'static str {
+        match self {
+            ApnsEnvironment::Production => "APNS_PRODUCTION",
+            ApnsEnvironment::Sandbox => "APNS_SANDBOX",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            ApnsEnvironment::Production => "production",
+            ApnsEnvironment::Sandbox => "sandbox",
+        }
+    }
+
+    fn host(self) -> &'static str {
+        match self {
+            ApnsEnvironment::Production => PRODUCTION_HOST,
+            ApnsEnvironment::Sandbox => SANDBOX_HOST,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct ApnsCredentials {
     key_id: String,
@@ -59,11 +100,25 @@ pub struct ApnsCredentials {
 }
 
 impl ApnsCredentials {
-    /// From `APNS_KEY_ID`, `APNS_TEAM_ID` and `APNS_PRIVATE_KEY`; `None` unless all three are set and the key
-    /// is usable (a half-configured server logs once and sends nothing rather than failing every Message).
-    pub fn from_env() -> Option<Self> {
-        let get = |name: &str| std::env::var(name).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
-        let (key_id, team_id, key) = (get("APNS_KEY_ID"), get("APNS_TEAM_ID"), get("APNS_PRIVATE_KEY"));
+    /// The credentials for one Apple environment from the process environment (see the module docs); `None` when that
+    /// environment has none or they are unusable (a half-configured one logs and sends nothing rather than failing every
+    /// Message).
+    pub fn from_env(environment: ApnsEnvironment) -> Option<Self> {
+        Self::from_vars(environment, &|name| std::env::var(name).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()))
+    }
+
+    /// `from_env` over any source of variables (so specs need not touch the process environment).
+    pub fn from_vars(environment: ApnsEnvironment, get: &dyn Fn(&str) -> Option<String>) -> Option<Self> {
+        let prefix = environment.variable_prefix();
+        let own = |suffix: &str| get(&format!("{}_{}", prefix, suffix));
+        let general = |suffix: &str| get(&format!("APNS_{}", suffix));
+        let (key_id, key) = if own("KEY_ID").is_some() || own("PRIVATE_KEY").is_some() {
+            // An environment's own key is used whole: never its key ID with the general private key.
+            (own("KEY_ID"), own("PRIVATE_KEY"))
+        } else {
+            (general("KEY_ID"), general("PRIVATE_KEY"))
+        };
+        let team_id = own("TEAM_ID").or_else(|| general("TEAM_ID"));
         if key_id.is_none() && team_id.is_none() && key.is_none() {
             return None;
         }
@@ -71,12 +126,18 @@ impl ApnsCredentials {
             (Some(key_id), Some(team_id), Some(key)) => match Self::parse(&key_id, &team_id, &key) {
                 Ok(credentials) => Some(credentials),
                 Err(error) => {
-                    log::warn!("APNs is not configured: {}", error);
+                    log::warn!("APNs {} is not configured: {}", environment.label(), error);
                     None
                 }
             },
             _ => {
-                log::warn!("APNs is not configured: APNS_KEY_ID, APNS_TEAM_ID and APNS_PRIVATE_KEY must all be set");
+                // (Only the team ID set -- by a general APNS_TEAM_ID alone -- is not a configuration for any environment.)
+                log::warn!(
+                    "APNs {} is not configured: a key ID, a team ID and a private key must all be set (APNS_KEY_ID, APNS_TEAM_ID, APNS_PRIVATE_KEY, or {}_KEY_ID/{}_PRIVATE_KEY)",
+                    environment.label(),
+                    prefix,
+                    prefix
+                );
                 None
             }
         }
@@ -119,35 +180,51 @@ pub struct ApnsNotification {
 }
 
 impl ApnsNotification {
-    /// The JSON body of the push: Apple's own `aps` dictionary plus `url` and `host` for the app.
+    /// The JSON body of the push: Apple's own `aps` dictionary plus `url` and `host` for the app. Always within
+    /// `MAX_PAYLOAD_BYTES` (checked on the serialized bytes): a long body is cut to 200 characters, then the title is
+    /// halved (the body dropped); if the routing metadata alone (`url`, `host`, `thread-id` -- an oversized frontend
+    /// address is repeated in all three) won't fit, it goes too, and as a last resort the alert is a generic one.
     pub fn payload(&self) -> Vec<u8> {
-        let build = |title: &str, body: &str| {
+        let build = |title: &str, body: &str, with_routing: bool| {
             let mut aps = json!({ "alert": { "title": title, "body": body }, "sound": "default" });
-            if let Some(host) = &self.host {
+            if with_routing && let Some(host) = &self.host {
                 aps["thread-id"] = json!(host);
             }
             let mut payload = json!({ "aps": aps });
-            if let Some(url) = &self.url {
-                payload["url"] = json!(url);
-            }
-            if let Some(host) = &self.host {
-                payload["host"] = json!(host);
+            if with_routing {
+                if let Some(url) = &self.url {
+                    payload["url"] = json!(url);
+                }
+                if let Some(host) = &self.host {
+                    payload["host"] = json!(host);
+                }
             }
             serde_json::to_vec(&payload).unwrap_or_default()
         };
-        let mut bytes = build(&self.title, &self.body);
-        if bytes.len() > MAX_PAYLOAD_BYTES {
-            let shortened: String = self.body.chars().take(200).collect();
-            bytes = build(&self.title, &shortened);
+        let fits = |bytes: &Vec<u8>| !bytes.is_empty() && bytes.len() <= MAX_PAYLOAD_BYTES;
+        let shortened: String = self.body.chars().take(200).collect();
+        // The deep link is worth more than the title: keep it while any title fits, then give it up and try again.
+        for with_routing in [true, false] {
+            let bytes = build(&self.title, &self.body, with_routing);
+            if fits(&bytes) {
+                return bytes;
+            }
+            let bytes = build(&self.title, &shortened, with_routing);
+            if fits(&bytes) {
+                return bytes;
+            }
+            // A title can be long on its own (a message between many addresses): halve it, and drop the body, until the whole fits.
+            let mut keep = self.title.chars().count();
+            while keep > 0 {
+                keep /= 2;
+                let title: String = self.title.chars().take(keep).collect();
+                let bytes = build(&title, "", with_routing);
+                if fits(&bytes) {
+                    return bytes;
+                }
+            }
         }
-        // A title can be long on its own (a message between many addresses): halve it, and drop the body, until the whole fits.
-        let mut keep = self.title.chars().count();
-        while bytes.len() > MAX_PAYLOAD_BYTES && keep > 0 {
-            keep /= 2;
-            let title: String = self.title.chars().take(keep).collect();
-            bytes = build(&title, "");
-        }
-        bytes
+        build("New notification", "", false)
     }
 }
 
@@ -228,46 +305,16 @@ impl Delivery {
     }
 }
 
-pub struct ApnsSender {
+/// One environment's signing key and the provider token minted from it.
+struct Signer {
     credentials: ApnsCredentials,
-    transport: Arc<dyn ApnsTransport>,
     /// The provider token in use and when it was issued.
     token: Mutex<Option<(String, u64)>>,
 }
 
-static SHARED: OnceLock<Option<Arc<ApnsSender>>> = OnceLock::new();
-
-impl ApnsSender {
-    pub fn new(credentials: ApnsCredentials, transport: Arc<dyn ApnsTransport>) -> Self {
-        Self { credentials, transport, token: Mutex::new(None) }
-    }
-
-    /// The process's sender, built from the environment on first use; `None` when APNs isn't configured.
-    pub fn shared() -> Option<Arc<ApnsSender>> {
-        SHARED
-            .get_or_init(|| {
-                let credentials = ApnsCredentials::from_env()?;
-                crate::init_crypto();
-                // (Bounded: a stalled HTTP/2 request to Apple must not hold a fan-out -- and the pooled database connection it
-                // runs on -- for ever.)
-                let client = match reqwest::Client::builder()
-                    .connect_timeout(Duration::from_secs(5))
-                    .timeout(Duration::from_secs(10))
-                    .build()
-                {
-                    Ok(client) => client,
-                    Err(error) => {
-                        log::warn!("APNs client could not be built: {:?}", crate::logic::log_redaction::safe_error(&error));
-                        return None;
-                    }
-                };
-                Some(Arc::new(ApnsSender::new(credentials, Arc::new(ReqwestTransport { client }))))
-            })
-            .clone()
-    }
-
-    fn now() -> u64 {
-        SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+impl Signer {
+    fn new(credentials: ApnsCredentials) -> Self {
+        Self { credentials, token: Mutex::new(None) }
     }
 
     /// The provider token to send with. `rejected` is one Apple just called expired: it is replaced -- but only if it is still the
@@ -285,14 +332,72 @@ impl ApnsSender {
         *cached = Some((token.clone(), now));
         Ok(token)
     }
+}
+
+pub struct ApnsSender {
+    /// A signer per Apple environment (a key Apple scoped to one environment can't sign for the other); `None` = never sent to.
+    production: Option<Signer>,
+    sandbox: Option<Signer>,
+    transport: Arc<dyn ApnsTransport>,
+}
+
+static SHARED: OnceLock<Option<Arc<ApnsSender>>> = OnceLock::new();
+
+impl ApnsSender {
+    /// One key for both environments (a "Sandbox & Production" key).
+    pub fn new(credentials: ApnsCredentials, transport: Arc<dyn ApnsTransport>) -> Self {
+        Self::with_environments(Some(credentials.clone()), Some(credentials), transport)
+    }
+
+    pub fn with_environments(production: Option<ApnsCredentials>, sandbox: Option<ApnsCredentials>, transport: Arc<dyn ApnsTransport>) -> Self {
+        Self { production: production.map(Signer::new), sandbox: sandbox.map(Signer::new), transport }
+    }
+
+    /// The process's sender, built from the environment on first use; `None` when APNs isn't configured for either environment.
+    pub fn shared() -> Option<Arc<ApnsSender>> {
+        SHARED
+            .get_or_init(|| {
+                let production = ApnsCredentials::from_env(ApnsEnvironment::Production);
+                let sandbox = ApnsCredentials::from_env(ApnsEnvironment::Sandbox);
+                if production.is_none() && sandbox.is_none() {
+                    return None;
+                }
+                crate::init_crypto();
+                // (Bounded: a stalled HTTP/2 request to Apple must not hold a fan-out -- and the pooled database connection it
+                // runs on -- for ever.)
+                let client = match reqwest::Client::builder()
+                    .connect_timeout(Duration::from_secs(5))
+                    .timeout(Duration::from_secs(10))
+                    .build()
+                {
+                    Ok(client) => client,
+                    Err(error) => {
+                        log::warn!("APNs client could not be built: {:?}", crate::logic::log_redaction::safe_error(&error));
+                        return None;
+                    }
+                };
+                Some(Arc::new(ApnsSender::with_environments(production, sandbox, Arc::new(ReqwestTransport { client }))))
+            })
+            .clone()
+    }
+
+    fn now() -> u64 {
+        SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    }
 
     /// Sends `payload` to one device and says what came of it. A provider token Apple calls expired is
-    /// replaced and the push tried once more.
+    /// replaced and the push tried once more. A device of an environment this server has no key for is `Failed`
+    /// (not dead: the device is fine, the server just isn't set up for it).
     pub async fn deliver(&self, device_token: &str, bundle_id: &str, sandbox: bool, payload: &[u8]) -> Delivery {
+        let environment = ApnsEnvironment::of(sandbox);
+        let Some(signer) = (if sandbox { self.sandbox.as_ref() } else { self.production.as_ref() }) else {
+            log::debug!("APNs: no key for the {} environment; push skipped", environment.label());
+            return Delivery::Failed;
+        };
         let now = Self::now();
         let mut rejected: Option<String> = None;
         for attempt in 0..2 {
-            let provider_token = match self.provider_token(now, rejected.as_deref()) {
+            let provider_token = match signer.provider_token(now, rejected.as_deref()) {
                 Ok(token) => token,
                 Err(error) => {
                     log::warn!("APNs: {}", error);
@@ -301,7 +406,7 @@ impl ApnsSender {
             };
             let request_token = provider_token.clone();
             let request = ApnsRequest {
-                host: if sandbox { SANDBOX_HOST } else { PRODUCTION_HOST },
+                host: environment.host(),
                 device_token: device_token.to_string(),
                 topic: bundle_id.to_string(),
                 provider_token,
@@ -429,6 +534,30 @@ mod tests {
     }
 
     #[test]
+    fn an_oversized_site_address_never_pushes_the_payload_over_the_limit() {
+        let address = format!("https://{}.example.com/messages", "a".repeat(2000));
+        // Even an empty title leaves url + host + thread-id (the address three times) over the limit: the routing goes, the alert stays.
+        for title in ["", "Ann on rellm.org"] {
+            let notification = ApnsNotification {
+                title: title.into(),
+                body: "Hello".into(),
+                url: Some(address.clone()),
+                host: Some(format!("{}.example.com", "a".repeat(2000))),
+            };
+            let bytes = notification.payload();
+            assert!(bytes.len() <= MAX_PAYLOAD_BYTES, "{} bytes", bytes.len());
+            let payload: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert!(payload.get("url").is_none() && payload.get("host").is_none() && payload["aps"].get("thread-id").is_none());
+            assert!(payload["aps"]["alert"].is_object());
+        }
+        // A title that fits keeps what it can of itself when only the metadata is the problem.
+        let notification = ApnsNotification { title: "Ann".into(), body: "Hello".into(), url: Some(address), host: Some("a".repeat(5000)) };
+        let payload: serde_json::Value = serde_json::from_slice(&notification.payload()).unwrap();
+        assert_eq!(payload["aps"]["alert"]["title"], "Ann");
+        assert_eq!(payload["aps"]["alert"]["body"], "Hello");
+    }
+
+    #[test]
     fn only_a_token_apple_calls_dead_is_pruned() {
         assert_eq!(Delivery::classify(200, None), Delivery::Delivered);
         assert_eq!(Delivery::classify(410, Some("Unregistered")), Delivery::Dead);
@@ -459,6 +588,71 @@ mod tests {
         (ApnsSender::new(ApnsCredentials::parse("K", "T", &pem).unwrap(), fake.clone()), fake)
     }
 
+    fn vars(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> + use<> {
+        let map: std::collections::HashMap<String, String> = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        move |name| map.get(name).cloned()
+    }
+
+    #[test]
+    fn each_environment_takes_its_own_key_or_the_general_one() {
+        let (general, _) = test_key();
+        let (sandbox_key, _) = test_key();
+        let get = vars(&[
+            ("APNS_KEY_ID", "GENERALKEY"),
+            ("APNS_TEAM_ID", "TEAM123456"),
+            ("APNS_PRIVATE_KEY", &general),
+            ("APNS_SANDBOX_KEY_ID", "SANDBOXKEY"),
+            ("APNS_SANDBOX_PRIVATE_KEY", &sandbox_key),
+        ]);
+        let kid = |credentials: ApnsCredentials| {
+            let token = credentials.provider_token(1).unwrap();
+            let header: serde_json::Value = serde_json::from_slice(&BASE64_URL_SAFE_NO_PAD.decode(token.split('.').next().unwrap()).unwrap()).unwrap();
+            header["kid"].as_str().unwrap().to_string()
+        };
+        assert_eq!(kid(ApnsCredentials::from_vars(ApnsEnvironment::Production, &get).unwrap()), "GENERALKEY");
+        assert_eq!(kid(ApnsCredentials::from_vars(ApnsEnvironment::Sandbox, &get).unwrap()), "SANDBOXKEY", "the team ID falls back to the general one");
+        // An environment's own key ID is never paired with the general private key.
+        let half = vars(&[("APNS_TEAM_ID", "T"), ("APNS_PRIVATE_KEY", &general), ("APNS_SANDBOX_KEY_ID", "SANDBOXKEY")]);
+        assert!(ApnsCredentials::from_vars(ApnsEnvironment::Sandbox, &half).is_none());
+        assert!(ApnsCredentials::from_vars(ApnsEnvironment::Production, &half).is_none(), "no general key ID either");
+        // Environment-only keys: each environment has just its own.
+        let split = vars(&[
+            ("APNS_TEAM_ID", "TEAM123456"),
+            ("APNS_PRODUCTION_KEY_ID", "PRODKEY"),
+            ("APNS_PRODUCTION_PRIVATE_KEY", &general),
+            ("APNS_SANDBOX_KEY_ID", "SANDBOXKEY"),
+            ("APNS_SANDBOX_PRIVATE_KEY", &sandbox_key),
+        ]);
+        assert_eq!(kid(ApnsCredentials::from_vars(ApnsEnvironment::Production, &split).unwrap()), "PRODKEY");
+        assert_eq!(kid(ApnsCredentials::from_vars(ApnsEnvironment::Sandbox, &split).unwrap()), "SANDBOXKEY");
+        assert!(ApnsCredentials::from_vars(ApnsEnvironment::Production, &vars(&[])).is_none());
+    }
+
+    #[tokio::test]
+    async fn a_push_is_signed_with_its_own_environments_key_and_an_unkeyed_environment_is_skipped() {
+        let (production_pem, production_public) = test_key();
+        let (sandbox_pem, sandbox_public) = test_key();
+        let fake = Arc::new(Fake { responses: Mutex::new(vec![ok(), ok()]), seen: Mutex::new(vec![]) });
+        let sender = ApnsSender::with_environments(
+            Some(ApnsCredentials::parse("PRODKEY", "T", &production_pem).unwrap()),
+            Some(ApnsCredentials::parse("SANDBOXKEY", "T", &sandbox_pem).unwrap()),
+            fake.clone(),
+        );
+        assert_eq!(sender.deliver(&"ab".repeat(32), "org.rellm.app", false, b"{}").await, Delivery::Delivered);
+        assert_eq!(sender.deliver(&"cd".repeat(32), "org.rellm.app", true, b"{}").await, Delivery::Delivered);
+        let seen = fake.seen.lock().unwrap();
+        for (request, public) in [(&seen[0], &production_public), (&seen[1], &sandbox_public)] {
+            let parts: Vec<&str> = request.3.split('.').collect();
+            UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, public)
+                .verify(format!("{}.{}", parts[0], parts[1]).as_bytes(), &BASE64_URL_SAFE_NO_PAD.decode(parts[2]).unwrap())
+                .expect("signed by the key of the environment it was sent to");
+        }
+        drop(seen);
+        let production_only = ApnsSender::with_environments(Some(ApnsCredentials::parse("PRODKEY", "T", &production_pem).unwrap()), None, fake.clone());
+        assert_eq!(production_only.deliver(&"cd".repeat(32), "org.rellm.app", true, b"{}").await, Delivery::Failed, "kept, not pruned");
+        assert_eq!(fake.seen.lock().unwrap().len(), 2, "nothing was sent to the unkeyed environment");
+    }
+
     fn ok() -> Result<ApnsResponse, String> {
         Ok(ApnsResponse { status: 200, reason: None })
     }
@@ -471,7 +665,7 @@ mod tests {
         let seen = fake.seen.lock().unwrap();
         assert_eq!((seen[0].0, seen[0].2.as_str()), ("api.push.apple.com", "org.rellm.app"));
         assert_eq!((seen[1].0, seen[1].2.as_str()), ("api.sandbox.push.apple.com", "org.rellm.jonline"));
-        assert_eq!(seen[0].3, seen[1].3, "the provider token is reused, not minted per push");
+        assert_ne!(seen[0].3, seen[1].3, "each environment has its own provider token (and may have its own key)");
     }
 
     #[tokio::test]

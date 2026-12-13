@@ -45,6 +45,9 @@ actor AccountService {
     /// start no new registration.
     private var pushRegistering: [String: Task<Bool, Never>] = [:]
     private var pushSigningOut: Set<String> = []
+    /// Device tokens still to come off a server (`PushRemoval`), saved through `pushRemovalsObserver` after every change.
+    private(set) var pushRemovals: Set<PushRemoval> = []
+    private var pushRemovalsObserver: (@Sendable (Set<PushRemoval>) -> Void)?
 
     init(
         store: any SecretStore, rpc: RellmRPC = RellmRPC(), mastodon: MastodonAPI = MastodonAPI(), bluesky: BlueskyAPI = BlueskyAPI(),
@@ -60,6 +63,20 @@ actor AccountService {
 
     var rpcClient: RellmRPC { rpc }
     func setPushDevice(_ device: PushDevice?) { pushDevice = device }
+    /// Loads what an earlier launch saved, and has `observer` called with the whole set after each change (to save it again).
+    func setPushRemovalsObserver(restoring saved: Set<PushRemoval>, _ observer: @escaping @Sendable (Set<PushRemoval>) -> Void) {
+        pushRemovals.formUnion(saved)
+        pushRemovalsObserver = observer
+        if !saved.isEmpty { observer(pushRemovals) }
+    }
+    func addPushRemoval(_ removal: PushRemoval) {
+        guard pushRemovals.insert(removal).inserted else { return }
+        pushRemovalsObserver?(pushRemovals)
+    }
+    func dropPushRemoval(_ removal: PushRemoval) {
+        guard pushRemovals.remove(removal) != nil else { return }
+        pushRemovalsObserver?(pushRemovals)
+    }
     func notePushUnregistered(_ accountId: String) { pushRegistrations.didUnregister(accountId) }
     func notePushForgotten(_ accountId: String) {
         pushEpochs[accountId, default: 0] += 1
