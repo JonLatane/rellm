@@ -97,6 +97,8 @@ final class AccountsModel: ObservableObject {
                 if !book.browsedMastodon.contains(endpoint.host), !book.enabledMastodon.contains(where: { $0.instanceHost == endpoint.host }) {
                     book.browsedMastodon.append(endpoint.host)
                 }
+                // The reader adding it themself approves it, even if a recommendation added it first.
+                book.autoAddedMastodon.removeAll { $0 == endpoint.host }
                 // Something the reader adds themself is on, even if they paused it before.
                 book.setPaused(false, FeedSource(kind: .mastodon, host: endpoint.host))
             }
@@ -106,6 +108,7 @@ final class AccountsModel: ObservableObject {
     func stopBrowsingMastodon(_ host: String) async {
         await session.accounts.update { book in
             book.browsedMastodon.removeAll { $0 == host }
+            book.autoAddedMastodon.removeAll { $0 == host }
             book.setPaused(false, FeedSource(kind: .mastodon, host: host))
         }
         await session.reload()

@@ -362,6 +362,8 @@ struct FeedLoader: Sendable {
 /// A short, PII-free message for a failed source's chip.
 enum FeedFailure {
     static func message(for error: Error) -> String {
+        // A private address only the server's recommendations named: add it (or sign in there) to read it.
+        if let error = error as? RellmClientError, error == .destinationRefused { return "Private address: add it to read it" }
         if let error = error as? RPCError { return error.isInvalidAuthToken || error.isSessionEnded ? "Sign in again" : "Server error" }
         if let error = error as? AccountError, error == .sessionEnded { return "Sign in again" }
         if let error = error as? MastodonError, error == .unauthorized { return "Sign in again" }
