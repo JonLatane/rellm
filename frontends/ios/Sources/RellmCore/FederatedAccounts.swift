@@ -19,7 +19,9 @@ extension AccountService {
     func beginMastodon(instance rawInstance: String, redirectURI: String, clientName: String, website: String?) async throws -> MastodonAuthRequest {
         guard let endpoint = ServerEndpoint(rawInstance) else { throw MastodonError.invalidInstance }
         let instance = endpoint.host
-        let app = try await mastodonAPI.registerApp(instance: instance, redirectURI: redirectURI, clientName: clientName, website: website)
+        // The reader typed this instance in to sign in to it: that approves it for their network for these calls (it may be self-hosted
+        // there), before there is an account to approve it.
+        let app = try await mastodonAPI.registerApp(instance: instance, redirectURI: redirectURI, clientName: clientName, website: website, approving: true)
         let pkce = PKCE.generate()
         let state = PKCE.generate().verifier
         guard let url = MastodonAPI.authorizeURL(instance: instance, clientId: app.clientId, redirectURI: redirectURI, challenge: pkce.challenge, state: state) else {
@@ -41,8 +43,8 @@ extension AccountService {
         else { throw MastodonError.malformed }
         let tokens = try await mastodonAPI.exchangeCode(
             instance: request.instance, clientId: request.clientId, clientSecret: request.clientSecret, code: code,
-            verifier: request.verifier, redirectURI: request.redirectURI)
-        let profile = try await mastodonAPI.verifyCredentials(instance: request.instance, token: tokens.accessToken)
+            verifier: request.verifier, redirectURI: request.redirectURI, approving: true)
+        let profile = try await mastodonAPI.verifyCredentials(instance: request.instance, token: tokens.accessToken, approving: true)
         guard let username = profile["username"]?.text else { throw MastodonError.malformed }
         var account = MastodonAccount(
             instanceHost: request.instance, accountId: profile["id"]?.text, username: username,

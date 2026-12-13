@@ -12,7 +12,11 @@ final class NativeSession: ObservableObject {
 
     /// A snapshot of the accounts: refreshed after anything that can change them (`reload()`).
     @Published private(set) var book = AccountBook() {
-        didSet { DestinationTrust.shared.set(book.approvedRellmServers(main: endpoint.host)) }
+        didSet {
+            DestinationTrust.shared.set(book.approvedRellmServers(main: endpoint.host))
+            // The reader's own Mastodon instances and Bluesky PDS may sit on their network too (`PrivateAddressGuard`).
+            DestinationTrust.shared.setNetworkHosts(book.approvedNetworkHosts)
+        }
     }
     @Published private(set) var isLoaded = false
     /// Secure storage couldn't be read or written, so what is signed in may not survive a relaunch.

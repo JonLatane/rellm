@@ -167,8 +167,9 @@ final class AppModel: ObservableObject {
             firstAttemptFinished = true
         }
         do {
-            let backend = await client.backendHost(for: endpoint)
-            let fresh = try await client.fetchBranding(backendHost: backend)
+            // The app's own server is approved (`DestinationTrust` always holds it); a backend it names is approved for the reader's
+            // network only as any approved server's is (`RellmServerClient.mayUsePrivateAddresses`).
+            let fresh = try await client.fetchBranding(for: endpoint)
             lastSuccessfulRefresh = Date()
             cache.save(fresh, for: endpoint)
             if fresh != branding {
