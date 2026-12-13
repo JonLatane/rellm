@@ -29,6 +29,16 @@ final class EventDetailModel: ObservableObject {
 
     var account: RellmAccount? { session.book.activeRellmAccount(on: host) }
 
+    /// The link to share or open in the browser: the event's, or -- in a series -- the shown date's own (`/event/<occasion post id>`,
+    /// which the web app opens on that date), so the recipient lands on the same date.
+    var shareLink: URL? {
+        guard let detail, let link = detail.permalink else { return nil }
+        guard detail.occasions.count > 1, let occasion, occasion.editablePost.id != detail.id,
+            var parts = URLComponents(url: link, resolvingAgainstBaseURL: false) else { return link }
+        parts.path = "/event/\(occasion.editablePost.id)"
+        return parts.url ?? link
+    }
+
     var occasion: OccasionDetail? {
         guard let detail else { return nil }
         return detail.occasions.first { $0.id == selectedOccasionId } ?? detail.occasions.first
@@ -62,8 +72,9 @@ final class EventDetailModel: ObservableObject {
                 state = .loaded
                 if selectedOccasionId == nil || !loaded.occasions.contains(where: { $0.id == selectedOccasionId }) {
                     // The date the link names (a web event URL can be one occasion's), else the next one that hasn't ended, else the first.
-                    if selectedOccasionId == nil, loaded.occasions.contains(where: { $0.id == eventId }) {
-                        selectedOccasionId = eventId
+                    // (A web event link names an occasion by its own *post's* ID -- the Elm `findOccasion`.)
+                    if selectedOccasionId == nil, let named = loaded.occasions.first(where: { $0.editablePost.id == eventId || $0.id == eventId }) {
+                        selectedOccasionId = named.id
                     } else {
                         let now = Date()
                         selectedOccasionId = (loaded.occasions.first { $0.endsAt >= now } ?? loaded.occasions.first)?.id
@@ -295,7 +306,7 @@ private struct EventDetailContent: View {
             if !detail.post.tags.isEmpty { TagsRow(tags: detail.post.tags) }
             // (Wraps: four buttons are wider than a phone held upright.)
             FlowLayout(spacing: 8, lineSpacing: 8) {
-                if let link = detail.permalink {
+                if let link = model.shareLink {
                     ShareLink(item: link) { Label("Share", systemImage: "square.and.arrow.up") }
                     BrowserLink("Open in Browser", url: link)
                 }
