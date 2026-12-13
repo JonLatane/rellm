@@ -81,7 +81,7 @@ class PushCenter(private val context: Context, private val accounts: AccountServ
     fun tokenReceived(newToken: String) {
         if (!available || newToken.isBlank()) return
         val previous = store.getString(KEY_TOKEN, null)
-        if (previous != null && previous != newToken) store.edit().putStringSet(KEY_RETIRING, retiringTokens() + previous).apply()
+        if (previous != null && previous != newToken) synchronized(storeLock) { store.edit().putStringSet(KEY_RETIRING, retiringTokens() + previous).apply() }
         store.edit().putString(KEY_TOKEN, newToken).apply()
         token = newToken
         sync()
@@ -120,12 +120,15 @@ class PushCenter(private val context: Context, private val accounts: AccountServ
                 val retiring = retiringTokens().map { PushDevice(it, context.packageName) }
                 val retired = accounts.syncPush(device, enabled = prefs.pushEnabled && notificationsAllowed, retiring = retiring)
                 // Each is remembered until every server has let go of *it*: one that couldn't be reached is asked again at the next sync, whatever else rotated since.
-                if (retired.isNotEmpty()) store.edit().putStringSet(KEY_RETIRING, retiringTokens() - retired).apply()
+                if (retired.isNotEmpty()) synchronized(storeLock) { store.edit().putStringSet(KEY_RETIRING, retiringTokens() - retired).apply() }
             }
         }
     }
 
-    private fun retiringTokens(): Set<String> = store.getStringSet(KEY_RETIRING, null)?.toSet() ?: emptySet()
+    /** Guards the read-modify-write of the persisted retiring set: a token Firebase hands out mid-sync must not be erased by that sync's own write. */
+    private val storeLock = Any()
+
+    private fun retiringTokens(): Set<String> = synchronized(storeLock) { store.getStringSet(KEY_RETIRING, null)?.toSet() ?: emptySet() }
 
     private companion object {
         const val TAG = "Push"

@@ -133,7 +133,8 @@ suspend fun AccountService.syncPush(device: PushDevice?, enabled: Boolean, retir
     val pending = state.staleTokens().filter { it != device?.token }
     for (token in pending) {
         var everywhere = true
-        for (account in book.rellm.filter { !it.needsPassword }) if (!unregisterCall(token, account.id)) everywhere = false
+        // (An account whose session has ended can't be asked: the token stays pending until it signs in again -- or is removed.)
+        for (account in book.rellm) if (account.needsPassword || !unregisterCall(token, account.id)) everywhere = false
         if (everywhere) { state.noteRetired(token); done += token }
     }
     for (action in state.snapshot().plan(book.rellm, device, enabled)) {

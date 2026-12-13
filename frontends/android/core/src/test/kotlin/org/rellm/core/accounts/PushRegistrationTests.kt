@@ -176,4 +176,12 @@ class PushRegistrationTests {
         service.signOut(a.id)
         assertEquals(listOf("unregister:tok-3", "unregister:tok-1", "delete-session"), server.calls)
     }
+
+    @Test fun aTokenIsNotDoneWhileAnAccountWithAnEndedSessionCouldStillHoldIt() = runBlocking {
+        val server = Server()
+        val service = signedIn(server, account("1"), account("2", needsPassword = true))
+        service.syncPush(device, enabled = true)
+        val done = service.syncPush(device.copy(token = "tok-2"), enabled = true, retiring = listOf(device))
+        assertTrue("tok-1" !in done, "the ended account couldn't be asked, so tok-1 is still pending: $done")
+    }
 }
