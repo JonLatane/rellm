@@ -796,49 +796,99 @@ final class SessionsModel: ObservableObject {
     func signOutOthers() async { await run { try await $0.signOutOtherSessions() } }
 }
 
+/// An admin's view of every account's sessions on their server (`GetAccountSessions`, read-only): the web app's `/sessions` Admin
+/// tab. Read again every 10 seconds while it is shown, as the web app polls.
+@MainActor
+final class AdminSessionsModel: ObservableObject {
+    @Published private(set) var listing: AccountSessionsListing?
+    @Published private(set) var loading = false
+    @Published var error: String?
+    private let session: NativeSession
+    let account: RellmAccount
+
+    init(session: NativeSession, account: RellmAccount) {
+        self.session = session
+        self.account = account
+    }
+
+    /// Counts reads, so only the newest one's answer (or failure) is shown: a slower, older poll never lands over a refresh.
+    private var loadSequence = 0
+
+    func load() async {
+        guard let data = session.dataSource(host: account.host, account: account.id) else { return }
+        loadSequence += 1
+        let sequence = loadSequence
+        loading = true
+        defer { if sequence == loadSequence { loading = false } }
+        do {
+            let latest = try await data.accountSessions()
+            guard sequence == loadSequence else { return }
+            if latest != listing { withAnimation(Motion.smooth) { listing = latest } }
+            error = nil
+        } catch {
+            // A read cancelled because the page or tab was left surfaces as a URLError, not a CancellationError: neither is a failure.
+            guard !Task.isCancelled, !(error is CancellationError), (error as? URLError)?.code != .cancelled else { return }
+            guard sequence == loadSequence else { return }
+            self.error = WriteFailure.message(for: error)
+        }
+    }
+
+    /// Reads the listing now and every 10 seconds until cancelled (the page leaves, or another tab is picked).
+    func poll() async {
+        while !Task.isCancelled {
+            await load()
+            try? await Task.sleep(for: .seconds(10))
+        }
+    }
+}
+
 struct SessionsPage: View {
+    enum Tab: String, CaseIterable, Identifiable {
+        case mine = "My Sessions", admin = "Admin"
+        var id: String { rawValue }
+    }
+
     let account: RellmAccount
     @EnvironmentObject private var session: NativeSession
     @StateObject private var holder = Holder()
     @State private var renaming: SessionItem?
     @State private var newName = ""
+    @State private var tab: Tab = .mine
+    /// The admin listing's accounts that are unfolded (all start folded, as on the web).
+    @State private var expanded: Set<String> = []
 
     var body: some View {
         let model = holder.model(session: session, account: account)
+        let isAdmin = session.isAdmin(accountId: account.id)
         List {
-            if let error = model.error { ErrorLine(message: error) }
-            ForEach(model.items) { item in
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text(item.deviceName.isEmpty ? "Unnamed device" : item.deviceName).font(.headline)
-                        if item.isThisDevice { Text("This device").font(.caption).padding(.horizontal, 6).padding(.vertical, 2).background(.green.opacity(0.2), in: Capsule()) }
-                        if item.thirdParty { Text("Another app").font(.caption).foregroundStyle(.secondary) }
-                    }
-                    if let active = item.lastActiveAt {
-                        Text("Last active \(active.formatted(.relative(presentation: .named)))").font(.caption).foregroundStyle(.secondary)
-                    }
-                    HStack {
-                        Button("Rename") {
-                            newName = item.deviceName
-                            renaming = item
-                        }
-                        if !item.isThisDevice {
-                            Button("Sign Out", role: .destructive) { Task { await model.signOut(item) } }
-                        }
-                    }
-                    .font(.subheadline)
-                    .buttonStyle(.bordered)
+            if isAdmin {
+                Picker("Sessions", selection: $tab) {
+                    ForEach(Tab.allCases) { Text($0.rawValue).tag($0) }
                 }
+                .pickerStyle(.segmented)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
             }
-            if model.items.contains(where: { !$0.isThisDevice }) {
-                Button("Sign Out Everywhere Else", role: .destructive) { Task { await model.signOutOthers() } }
+            if isAdmin && tab == .admin {
+                adminRows(holder.adminModel(session: session, account: account))
+            } else {
+                mine(model)
             }
-            if model.loading && model.items.isEmpty { ProgressView().frame(maxWidth: .infinity) }
         }
-        .barTitle("Signed-In Devices")
+        .barTitle(isAdmin ? tab.rawValue : "Signed-In Devices")
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.load() }
-        .refreshable { await model.load() }
+        .task(id: isAdmin && tab == .admin) {
+            guard isAdmin && tab == .admin else { return }
+            await holder.adminModel(session: session, account: account).poll()
+        }
+        .refreshable {
+            if isAdmin && tab == .admin {
+                await holder.adminModel(session: session, account: account).load()
+            } else {
+                await model.load()
+            }
+        }
         .alert("Rename device", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Name", text: $newName)
             Button("Save") {
@@ -849,14 +899,123 @@ struct SessionsPage: View {
         }
     }
 
+    /// Every account with sessions on the server, most recently active first, each folding open to its devices.
+    @ViewBuilder
+    private func adminRows(_ admin: AdminSessionsModel) -> some View {
+        AdminSessionsRows(model: admin, expanded: $expanded)
+    }
+
+    private func mine(_ model: SessionsModel) -> some View {
+        MySessionsRows(model: model, renaming: $renaming, newName: $newName)
+    }
+
     @MainActor
     final class Holder: ObservableObject {
         private var created: SessionsModel?
+        private var createdAdmin: AdminSessionsModel?
         func model(session: NativeSession, account: RellmAccount) -> SessionsModel {
             if let created { return created }
             let model = SessionsModel(session: session, account: account)
             created = model
             return model
+        }
+
+        func adminModel(session: NativeSession, account: RellmAccount) -> AdminSessionsModel {
+            if let createdAdmin { return createdAdmin }
+            let model = AdminSessionsModel(session: session, account: account)
+            createdAdmin = model
+            return model
+        }
+    }
+}
+
+/// The reader's own devices (observing the model, so a load redraws them).
+private struct MySessionsRows: View {
+    @ObservedObject var model: SessionsModel
+    @Binding var renaming: SessionItem?
+    @Binding var newName: String
+
+    var body: some View {
+        if let error = model.error { ErrorLine(message: error) }
+        ForEach(model.items) { item in
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text(item.deviceName.isEmpty ? "Unnamed device" : item.deviceName).font(.headline)
+                    if item.isThisDevice { Text("This device").font(.caption).padding(.horizontal, 6).padding(.vertical, 2).background(.green.opacity(0.2), in: Capsule()) }
+                    if item.thirdParty { Text("Another app").font(.caption).foregroundStyle(.secondary) }
+                }
+                if let active = item.lastActiveAt {
+                    Text("Last active \(active.formatted(.relative(presentation: .named)))").font(.caption).foregroundStyle(.secondary)
+                }
+                HStack {
+                    Button("Rename") {
+                        newName = item.deviceName
+                        renaming = item
+                    }
+                    if !item.isThisDevice {
+                        Button("Sign Out", role: .destructive) { Task { await model.signOut(item) } }
+                    }
+                }
+                .font(.subheadline)
+                .buttonStyle(.bordered)
+            }
+        }
+        if model.items.contains(where: { !$0.isThisDevice }) {
+            Button("Sign Out Everywhere Else", role: .destructive) { Task { await model.signOutOthers() } }
+        }
+        if model.loading && model.items.isEmpty { ProgressView().frame(maxWidth: .infinity) }
+    }
+}
+
+/// The admin listing's rows (observing the model, so each poll redraws them).
+private struct AdminSessionsRows: View {
+    @ObservedObject var model: AdminSessionsModel
+    @Binding var expanded: Set<String>
+
+    var body: some View {
+        if let error = model.error { ErrorLine(message: error) }
+        if let listing = model.listing {
+            if listing.accounts.isEmpty {
+                Text("No one is signed in.").foregroundStyle(.secondary)
+            }
+            ForEach(listing.accounts) { entry in
+                DisclosureGroup(isExpanded: Binding(
+                    get: { expanded.contains(entry.id) },
+                    set: { open in if open { expanded.insert(entry.id) } else { expanded.remove(entry.id) } }
+                )) {
+                    ForEach(SessionItem.ordered(entry.sessions)) { item in
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack {
+                                Text(item.deviceName.isEmpty ? "Unnamed device" : item.deviceName).font(.subheadline.weight(.semibold))
+                                if item.isThisDevice {
+                                    Text("This device").font(.caption).padding(.horizontal, 6).padding(.vertical, 2).background(.green.opacity(0.2), in: Capsule())
+                                }
+                                if item.thirdParty { Text("Another app").font(.caption).foregroundStyle(.secondary) }
+                            }
+                            if let active = item.lastActiveAt {
+                                Text("Last active \(active.formatted(.relative(presentation: .named)))").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 10) {
+                        AvatarView(url: entry.author.avatarURL, name: entry.author.name, size: 32)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(entry.author.handle.isEmpty ? entry.author.name : entry.author.handle).font(.subheadline.weight(.semibold)).lineLimit(1)
+                            HStack(spacing: 4) {
+                                Text(entry.sessions.count == 1 ? "1 session" : "\(entry.sessions.count) sessions")
+                                if let active = entry.lastActiveAt { Text("· \(active.formatted(.relative(presentation: .named)))") }
+                            }
+                            .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            if listing.hasMore {
+                Text("Only the 100 most recently active accounts are shown.").font(.footnote).foregroundStyle(.secondary)
+            }
+        } else if model.loading {
+            ProgressView().frame(maxWidth: .infinity)
         }
     }
 }

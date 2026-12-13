@@ -33,6 +33,23 @@ struct SessionItem: Identifiable, Equatable, Sendable {
     }
 }
 
+/// One account and its sessions, as an admin sees them (`GetAccountSessions`).
+struct AccountSessionsItem: Identifiable, Equatable, Sendable {
+    var author: FeedAuthor
+    /// The latest of its sessions' last activity.
+    var lastActiveAt: Date?
+    /// Most recently active first.
+    var sessions: [SessionItem]
+    var id: String { author.id }
+}
+
+/// Every account with sessions on a server, most recently active first.
+struct AccountSessionsListing: Equatable, Sendable {
+    var accounts: [AccountSessionsItem]
+    /// More accounts have sessions than were asked for (the least recently active are left out).
+    var hasMore: Bool
+}
+
 /// What asking to change a password came to.
 enum PasswordChangeOutcome: Equatable, Sendable {
     case changed
@@ -46,6 +63,22 @@ extension RellmDataSource {
     func sessions() async throws -> [SessionItem] {
         let response: Rellm_UserRefreshTokensResponse = try await call("GetCurrentUserRefreshTokens", Google_Protobuf_Empty())
         return SessionItem.ordered(response.refreshTokens.map(SessionItem.init))
+    }
+
+    /// Admins only: every account with sessions on the server and its sessions (read-only; the web app's `/sessions` Admin tab).
+    /// `limit`: at most this many accounts (the server's default is 100, its maximum 500).
+    func accountSessions(limit: UInt32 = 100) async throws -> AccountSessionsListing {
+        var request = Rellm_GetAccountSessionsRequest()
+        request.limit = limit
+        let response: Rellm_GetAccountSessionsResponse = try await call("GetAccountSessions", request)
+        let adapter = await adapter()
+        return AccountSessionsListing(
+            accounts: response.accounts.map { entry in
+                AccountSessionsItem(
+                    author: adapter.author(entry.user), lastActiveAt: entry.hasLastActiveAt ? entry.lastActiveAt.date : nil,
+                    sessions: entry.sessions.map(SessionItem.init))
+            },
+            hasMore: response.hasMore_p)
     }
 
     /// Renames a device (`id` nil: this one).

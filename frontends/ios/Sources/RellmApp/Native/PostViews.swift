@@ -98,6 +98,8 @@ struct PostCard: View {
             counter("arrow.2.squarepath", post.shareCount, "boosts")
             if post.source.kind == .rellm {
                 StarButton(post: post)
+            } else if let accountId = session.starredModel.serverStarAccount(for: post) {
+                FederatedStarButton(post: post, accountId: accountId, model: session.starredModel)
             } else {
                 counter("heart", post.likeCount, "likes")
             }
@@ -169,6 +171,44 @@ struct StarButton: View {
         .buttonStyle(.plain)
         .accessibilityLabel(starred ? "Starred, \(serverCount ?? post.likeCount + delta) stars" : "Star, \(serverCount ?? post.likeCount + delta) stars")
         .accessibilityHint("Stars or unstars this post")
+    }
+}
+
+/// Favourites a Mastodon post / likes a Bluesky one through the connected account that goes with it (the web app's server star).
+struct FederatedStarButton: View {
+    let post: FeedPost
+    let accountId: String
+    @ObservedObject private var model: StarredModel
+    @Environment(\.appTheme) private var theme
+
+    init(post: FeedPost, accountId: String, model: StarredModel) {
+        self.post = post
+        self.accountId = accountId
+        _model = ObservedObject(wrappedValue: model)
+    }
+
+    var body: some View {
+        let starred = model.isServerStarred(post, accountId: accountId)
+        let count = model.serverStarCount(post, accountId: accountId)
+        let noun = post.source.kind == .bluesky ? "likes" : "favourites"
+        Button {
+            Task { await model.toggleServerStar(post) }
+        } label: {
+            Label("\(count)", systemImage: starred ? "heart.fill" : "heart")
+                .foregroundStyle(starred ? Color(hex: theme.theme.primaryAnchorColor) : Color.secondary)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(starred ? "Liked, \(count) \(noun)" : "Like, \(count) \(noun)")
+        .accessibilityHint("Saves this to your account on \(post.source.kind == .bluesky ? "Bluesky" : "Mastodon")")
+        .alert(
+            "Couldn't save the star",
+            isPresented: Binding(
+                get: { model.serverStarError?.postId == post.id }, set: { if !$0 { model.serverStarError = nil } })
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(model.serverStarError?.message ?? "")
+        }
     }
 }
 
