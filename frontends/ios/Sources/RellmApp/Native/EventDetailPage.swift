@@ -304,6 +304,13 @@ private struct EventDetailContent: View {
             if !detail.post.content.isEmpty { RichBlocksView(blocks: detail.post.content) }
             if !detail.post.media.isEmpty { MediaGrid(media: detail.post.media, sensitive: false, source: detail.post.source, scope: "eventPage/\(detail.post.id)") }
             if !detail.post.tags.isEmpty { TagsRow(tags: detail.post.tags) }
+            // What the organizer wrote for this one date (its own post), when it has its own and says something: not the series
+            // post again (an occasion without a post of its own stands in with the event's).
+            if let own = model.occasion?.post, own.id != detail.post.id, !own.content.isEmpty || !own.media.isEmpty {
+                Divider()
+                if !own.content.isEmpty { RichBlocksView(blocks: own.content) }
+                if !own.media.isEmpty { MediaGrid(media: own.media, sensitive: false, source: own.source, scope: "eventPage/\(own.id)") }
+            }
             // (Wraps: four buttons are wider than a phone held upright.)
             FlowLayout(spacing: 8, lineSpacing: 8) {
                 if let link = model.shareLink {
