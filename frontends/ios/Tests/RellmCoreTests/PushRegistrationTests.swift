@@ -139,6 +139,8 @@ final class PushSyncTests: XCTestCase {
         var old = device
         old.token = String(repeating: "cd", count: 32)
         await accounts.syncPush(device: device, enabled: true, retiring: old)
+        // (The removals run in the background -- a sync never waits for them -- so wait for them before counting.)
+        await accounts.settlePushRemovals()
         let removed = fake.calls("UnregisterApnsDevice").map { try? Rellm_UnregisterApnsDeviceRequest(serializedBytes: $0.body).deviceToken }
         XCTAssertEqual(removed.count, 2)
         XCTAssertTrue(removed.allSatisfy { $0 == old.token })
