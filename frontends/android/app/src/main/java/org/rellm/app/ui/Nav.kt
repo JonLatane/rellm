@@ -52,6 +52,8 @@ class Nav(val tabCount: () -> Int) {
     /** Set to open a link outside the app (the root turns it into a Custom Tab). */
     var externalLink by mutableStateOf<String?>(null)
     var mainHost: String = ""
+    /** Hosts of the reader's own Rellm accounts: a link to Messages is only taken from the main server or one of these. */
+    var accountHosts: Set<String> = emptySet()
     /** What the page under the app bar pins beneath it (the Countabilibar); see [TopBarAccessory]. */
     var accessory by mutableStateOf<Pair<Any, @Composable () -> Unit>?>(null)
         private set
@@ -118,7 +120,7 @@ class Nav(val tabCount: () -> Int) {
         when {
             route != null -> push(route)
             // A link to Messages (a push notification's tap): the Messages panel, which shows every account's conversations.
-            AppRoutes.isMessagesLink(url) -> open(Panel.MESSAGES)
+            AppRoutes.isMessagesLink(url, setOf(mainHost) + accountHosts) -> open(Panel.MESSAGES)
             else -> externalLink = url
         }
     }
@@ -137,10 +139,14 @@ object AppRoutes {
         "post", "event", "user", "group", "auth", "settings", "login", "create", "search",
     )
 
-    /** `https://<host>/messages` (any query or fragment): the Messages panel needs no host -- it lists every account's conversations. */
-    fun isMessagesLink(raw: String): Boolean {
+    /**
+     * `https://<host>/messages` (any query or fragment) on a server the reader has: the Messages panel needs no host -- it lists every account's
+     * conversations -- but a link from anywhere else is an ordinary web address, not ours to take.
+     */
+    fun isMessagesLink(raw: String, knownHosts: Set<String>): Boolean {
         val uri = runCatching { URI(raw.trim()) }.getOrNull() ?: return false
-        return uri.scheme == "https" && !uri.host.isNullOrEmpty() && (uri.path ?: "").trimEnd('/') == "/messages"
+        val host = uri.host?.lowercase()?.removePrefix("www.") ?: return false
+        return uri.scheme == "https" && host in knownHosts.map { it.lowercase().removePrefix("www.") } && (uri.path ?: "").trimEnd('/') == "/messages"
     }
 
     fun parse(raw: String, mainHost: String, knownHosts: Set<String> = setOf(mainHost)): Route? {

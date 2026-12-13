@@ -235,8 +235,9 @@ class StarredModel(private val app: AppModel) {
     }
 
     /** Favourites / likes the post through the account chosen for it, or takes it back. The card shows the change at once and goes back to what it was ([serverStarError] set) if the network refuses it. */
-    fun toggleServerStar(post: FeedPost) {
-        val accountId = serverStarAccount(post) ?: return
+    fun toggleServerStar(post: FeedPost, account: String? = null) {
+        // (The account the button showed, so the change is made by the account whose state it displayed.)
+        val accountId = account ?: serverStarAccount(post) ?: return
         val key = starKey(accountId, post)
         if (key in starsInFlight) return
         val starring = !isServerStarred(post, accountId)

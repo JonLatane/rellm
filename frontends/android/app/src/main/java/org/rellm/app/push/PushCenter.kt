@@ -106,7 +106,7 @@ class PushCenter(private val context: Context, private val accounts: AccountServ
     /** Whether a first-time permission prompt is worth showing: pushes can reach an account and the system would otherwise drop them. */
     fun wantsPermission(): Boolean = available && prefs.pushEnabled && !notificationsAllowed && accounts.book.rellm.any { it.enabled && !it.needsPassword }
 
-    private fun askIfNeeded() { if (wantsPermission()) onWantsPermission?.invoke() }
+    fun askIfNeeded() { if (wantsPermission()) onWantsPermission?.invoke() }
 
     /** Told when a signed-in account makes the permission worth asking for (the activity asks, once ever). */
     var onWantsPermission: (() -> Unit)? = null
@@ -118,8 +118,9 @@ class PushCenter(private val context: Context, private val accounts: AccountServ
                 val current = token ?: store.getString(KEY_TOKEN, null)
                 val device = current?.let { PushDevice(it, context.packageName) }
                 val retiring = store.getString(KEY_RETIRING, null)?.let { PushDevice(it, context.packageName) }
-                accounts.syncPush(device, enabled = prefs.pushEnabled && notificationsAllowed, retiring = retiring)
-                if (retiring != null) store.edit().remove(KEY_RETIRING).apply()
+                val retired = accounts.syncPush(device, enabled = prefs.pushEnabled && notificationsAllowed, retiring = retiring)
+                // Remembered until every server has let go of it: one that couldn't be reached is asked again at the next sync.
+                if (retiring != null && retired) store.edit().remove(KEY_RETIRING).apply()
             }
         }
     }

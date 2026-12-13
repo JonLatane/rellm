@@ -183,7 +183,7 @@ private fun FederatedStarButton(post: FeedPost, accountId: String) {
     val count = starred.serverStarCount(post, accountId)
     val noun = if (post.source.kind == SourceKind.BLUESKY) "likes" else "favourites"
     TextButton(
-        onClick = { starred.toggleServerStar(post) },
+        onClick = { starred.toggleServerStar(post, accountId) },
         modifier = Modifier.semantics { contentDescription = if (liked) "Liked, $count $noun" else "Like, $count $noun" },
     ) {
         Text("${if (liked) "♥" else "♡"} $count", fontSize = 13.sp, color = if (liked) theme.primary else theme.muted)

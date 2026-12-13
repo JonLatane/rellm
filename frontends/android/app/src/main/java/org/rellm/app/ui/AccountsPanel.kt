@@ -251,6 +251,15 @@ class AccountsController(private val app: AppModel) {
     val loginMethods: SnapshotStateMap<String, List<org.rellm.core.accounts.ContactLoginMethod>> = mutableStateMapOf()
     /** The code sent by the sign-in in progress, until it is used, resent or abandoned. */
     var codeChallenge by mutableStateOf<org.rellm.core.accounts.VerificationChallenge?>(null)
+        private set
+    /** The server and contact [codeChallenge] was sent for: it is only offered back for exactly those (editing the number or server must not reuse it). */
+    private var challengedFor by mutableStateOf<Pair<String, org.rellm.core.accounts.ContactLogin>?>(null)
+
+    /** The code sent by the sign-in in progress, only if it was sent to [contact] on [host]. */
+    fun challengeFor(host: String, contact: org.rellm.core.accounts.ContactLogin): org.rellm.core.accounts.VerificationChallenge? =
+        codeChallenge?.takeIf { challengedFor == (org.rellm.core.ServerEndpoint(host)?.host ?: host) to contact }
+
+    fun clearChallenge() { codeChallenge = null; challengedFor = null }
 
     suspend fun discoverLoginMethods(host: String) {
         if (host in loginMethods) return
@@ -267,8 +276,8 @@ class AccountsController(private val app: AppModel) {
         busy = true; message = null
         return try {
             when (val result = app.accounts.signIn(endpoint.host, contact, code, consent)) {
-                is org.rellm.core.accounts.ContactSignInResult.Challenge -> codeChallenge = result.challenge
-                is org.rellm.core.accounts.ContactSignInResult.SignedIn -> { codeChallenge = null; app.accounts.rememberServer(endpoint.host) }
+                is org.rellm.core.accounts.ContactSignInResult.Challenge -> { codeChallenge = result.challenge; challengedFor = endpoint.host to contact }
+                is org.rellm.core.accounts.ContactSignInResult.SignedIn -> { clearChallenge(); app.accounts.rememberServer(endpoint.host) }
             }
             true
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
@@ -741,7 +750,7 @@ private fun AddAccountOrServer(
                             val method = if (state.method in methods) state.method else org.rellm.core.accounts.ContactLoginMethod.PASSWORD
                             if (known && methods.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 for (m in methods) ThemedButton(m.label, look, Modifier.weight(1f), filled = method == m, enabled = !controller.busy) {
-                                    controller.codeChallenge = null
+                                    controller.clearChallenge()
                                     setState(state.copy(method = m, code = ""))
                                 }
                             }
@@ -868,10 +877,11 @@ private fun DebugTab() {
 private fun CodeSignIn(controller: AccountsController, state: AddFormState, setState: (AddFormState) -> Unit, method: org.rellm.core.accounts.ContactLoginMethod, server: String, look: ServerLook) {
     val scope = rememberCoroutineScope()
     val muted = LocalAppTheme.current.muted
-    val challenge = controller.codeChallenge
+    val contact = org.rellm.core.accounts.ContactAuth.contact(method, state.contact)
+    val challenge = contact?.let { controller.challengeFor(server, it) }
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(challenge) { while (challenge != null) { now = System.currentTimeMillis(); kotlinx.coroutines.delay(1000) } }
-    val contact = org.rellm.core.accounts.ContactAuth.contact(method, state.contact) ?: return
+    if (contact == null) return
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (challenge == null) {
             val sms = method == org.rellm.core.accounts.ContactLoginMethod.SMS
@@ -903,7 +913,7 @@ private fun CodeSignIn(controller: AccountsController, state: AddFormState, setS
                 ThemedButton(if (wait > 0) "Resend in ${org.rellm.core.accounts.ContactAuth.formatCountdown(wait)}" else "Resend Code", look, Modifier.weight(1f), filled = false, enabled = wait == 0 && !controller.busy) {
                     scope.launch { controller.codeSignIn(server, contact, null, state.consent) }
                 }
-                ThemedButton("Back", look, Modifier.weight(1f), filled = false, enabled = !controller.busy) { controller.codeChallenge = null; setState(state.copy(code = "")) }
+                ThemedButton("Back", look, Modifier.weight(1f), filled = false, enabled = !controller.busy) { controller.clearChallenge(); setState(state.copy(code = "")) }
             }
         }
     }

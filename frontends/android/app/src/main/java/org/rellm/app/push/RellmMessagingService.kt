@@ -18,6 +18,8 @@ class RellmMessagingService : FirebaseMessagingService() {
         val app = application as RellmApplication
         // With the app open the inbox stream has already updated the screen: a notification on top of it would only be noise (as on iOS).
         if (app.isInForeground) return
+        // The reader switched "Push Notifications" off: a message already on its way (or a server that hasn't heard yet) shows nothing.
+        if (!app.model.prefs.pushEnabled) return
         val payload = PushPayload.parse(message.data) ?: return
         PushNotifier.show(this, payload)
     }

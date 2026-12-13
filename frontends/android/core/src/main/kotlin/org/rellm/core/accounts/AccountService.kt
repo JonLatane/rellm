@@ -267,17 +267,14 @@ class AccountService(
         // the session must end there, not just here. The ordinary route is tried first; only an attempt that never reached the server -- not one the
         // server answered -- is repeated with the one-call approval.
         if (!account.needsPassword) {
+            // This device stops getting the account's pushes first, as thoroughly as the sign-out itself (the retry, the one-call approval, a fresh
+            // token): a failure here is not worth refusing the sign-out, but the session ending below is what ultimately stops them.
+            push.device()?.let { device -> unregisterCall(device.token, accountId) }
             for (approving in listOf(false, true)) {
                 try {
                     suspend fun delete(token: String) =
                         rpc.callUnit("DeleteRefreshToken", Authentication.DeleteRefreshTokenRequest.getDefaultInstance(), endpoint(account.host), token, approving)
                     try {
-                        // This device stops getting the account's pushes (best effort: the session ending below does the same).
-                        push.device()?.let { device ->
-                            runCatching {
-                                rpc.callUnit("UnregisterFcmDevice", Messages.UnregisterFcmDeviceRequest.newBuilder().setRegistrationToken(device.token).build(), endpoint(account.host), accessToken(accountId, approving), approving)
-                            }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
-                        }
                         delete(accessToken(accountId, approving))
                     } catch (e: RpcException) {
                         // The stored access token is no good (expired early, revoked): the session itself may still be live, so end it with a fresh one.

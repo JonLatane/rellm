@@ -11,6 +11,7 @@ import android.net.Uri
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import org.rellm.app.BuildConfig
 import org.rellm.app.MainActivity
 import org.rellm.app.R
 import org.rellm.core.accounts.PushPayload
@@ -28,7 +29,10 @@ object PushNotifier {
 
         // An explicit intent to this app's own activity: the link is data for the app to route (or hand to the browser), never somewhere else to start.
         val open = Intent(context, MainActivity::class.java).apply {
-            if (payload.url != null) { action = Intent.ACTION_VIEW; data = Uri.parse(payload.url) } else action = Intent.ACTION_MAIN
+            // (A push with no usable link still opens Messages -- what every push is about -- on the app's own server.)
+            val link = payload.url ?: "https://${BuildConfig.SERVER_HOST}/messages"
+            action = Intent.ACTION_VIEW
+            data = Uri.parse(link)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
         val id = (payload.url ?: payload.title).hashCode()

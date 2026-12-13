@@ -108,15 +108,18 @@ internal class PushState {
  * launch), and a failure never reaches the reader -- a missing push is not worth an error.
  * [retiring] is the token an earlier launch registered, when Firebase has since handed out a different one: it is taken off every
  * signed-in account's server first, so the old row doesn't keep being pushed to.
+ * Returns whether every retirement ([retiring], and a token replaced within this launch) was taken off its server -- the caller keeps
+ * remembering [retiring] until it is, so a server that was unreachable is asked again at the next sync.
  */
-suspend fun AccountService.syncPush(device: PushDevice?, enabled: Boolean, retiring: PushDevice? = null) {
+suspend fun AccountService.syncPush(device: PushDevice?, enabled: Boolean, retiring: PushDevice? = null): Boolean {
     val state = push
     state.setDevice(device)
+    var retired = true
     if (retiring != null && retiring.token != device?.token) {
-        for (account in book.rellm.filter { !it.needsPassword }) unregisterCall(retiring.token, account.id)
+        for (account in book.rellm.filter { !it.needsPassword }) if (!unregisterCall(retiring.token, account.id)) retired = false
     }
     for (action in state.snapshot().plan(book.rellm, device, enabled)) {
-        if (device == null) return
+        if (device == null) return retired
         when (action) {
             is PushAction.Register -> {
                 // (Not for an account being signed out; and a sign-out waits for this call, `beginTeardown`.)
@@ -130,10 +133,11 @@ suspend fun AccountService.syncPush(device: PushDevice?, enabled: Boolean, retir
                 if (done) state.noteRegistered(action.accountId, device, epoch)
             }
             // (A token that changed within this launch, unless the retirement above already took it off: the old one comes off the server before the new one goes on.)
-            is PushAction.Replace -> if (action.oldToken != retiring?.token) unregisterCall(action.oldToken, action.accountId)
+            is PushAction.Replace -> if (action.oldToken != retiring?.token && !unregisterCall(action.oldToken, action.accountId)) retired = false
             is PushAction.Unregister -> if (unregisterCall(device.token, action.accountId)) state.noteUnregistered(action.accountId)
         }
     }
+    return retired
 }
 
 /** Tells the account's server this device no longer takes pushes for it (sign-out); best effort. */

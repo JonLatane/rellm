@@ -170,18 +170,18 @@ async fn send_message_notifications(
         }
     }
 
-    if let Some(fcm_sender) = fcm_sender {
-        let notification = fcm::FcmNotification { title: title.clone(), body: body.clone(), url: url.clone(), host: frontend_host.clone() };
-        for device in android_devices {
-            fcm_sender.send(&device, &notification, &mut conn).await;
-        }
-    }
-
     if let Some(apns_sender) = apns_sender {
-        let payload = apns::ApnsNotification { title, body, url, host: frontend_host }.payload();
+        let payload = apns::ApnsNotification { title: title.clone(), body: body.clone(), url: url.clone(), host: frontend_host.clone() }.payload();
         for device in devices {
             apns_sender.send(&device, &payload, &mut conn).await;
         }
+    }
+
+    // Android last, with the pooled connection given back first: Google answers slowly now and then, and the pool is small.
+    drop(conn);
+    if let Some(fcm_sender) = fcm_sender {
+        let notification = fcm::FcmNotification { title, body, url, host: frontend_host };
+        fcm_sender.send_all(android_devices.into_iter().map(|device| (device, notification.clone())).collect(), &pool).await;
     }
 
     Ok(())
@@ -374,18 +374,6 @@ async fn send_fulfillment_note_notifications(
         }
     }
 
-    if let Some(fcm_sender) = fcm_sender {
-        for device in android_devices {
-            let notification = fcm::FcmNotification {
-                title: title.clone(),
-                body: body.clone(),
-                url: url_for(device.user_id),
-                host: frontend_host.clone(),
-            };
-            fcm_sender.send(&device, &notification, &mut conn).await;
-        }
-    }
-
     if let Some(apns_sender) = apns_sender {
         for device in devices {
             let payload = apns::ApnsNotification {
@@ -398,6 +386,19 @@ async fn send_fulfillment_note_notifications(
             apns_sender.send(&device, &payload, &mut conn).await;
         }
     }
+    // Android last, with the pooled connection given back first (see `send_message_notifications`).
+    drop(conn);
+    if let Some(fcm_sender) = fcm_sender {
+        let deliveries = android_devices
+            .into_iter()
+            .map(|device| {
+                let notification = fcm::FcmNotification { title: title.clone(), body: body.clone(), url: url_for(device.user_id), host: frontend_host.clone() };
+                (device, notification)
+            })
+            .collect();
+        fcm_sender.send_all(deliveries, &pool).await;
+    }
+
     Ok(())
 }
 

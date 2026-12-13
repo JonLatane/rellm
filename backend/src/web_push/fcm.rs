@@ -32,7 +32,7 @@ use ring::rand::SystemRandom;
 use ring::signature::{RSA_PKCS1_SHA256, RsaKeyPair};
 use serde_json::json;
 
-use crate::db_connection::PgPooledConnection;
+use crate::db_connection::PgPool;
 use crate::models;
 
 /// Where the signed JWT is exchanged for an access token. Fixed rather than read from the key file: the file is only trusted for
@@ -112,6 +112,7 @@ impl FcmCredentials {
 }
 
 /// What a notification says -- the same fields as the Web Push payload.
+#[derive(Clone)]
 pub struct FcmNotification {
     pub title: String,
     pub body: String,
@@ -153,12 +154,14 @@ impl FcmNotification {
     }
 
     /// The JSON body of the `messages:send` request for one device.
-    pub fn message(&self, registration_token: &str) -> Vec<u8> {
+    /// `package_name` is the app the device registered as: FCM then delivers only if the token really belongs to that package
+    /// (`restricted_package_name`), so a registration can't claim an allowed package for an app that isn't.
+    pub fn message(&self, registration_token: &str, package_name: &str) -> Vec<u8> {
         serde_json::to_vec(&json!({
             "message": {
                 "token": registration_token,
                 "data": self.data(),
-                "android": { "priority": "HIGH", "ttl": format!("{}s", NOTIFICATION_TTL_SECS) },
+                "android": { "priority": "HIGH", "ttl": format!("{}s", NOTIFICATION_TTL_SECS), "restricted_package_name": package_name },
             }
         }))
         .unwrap_or_default()
@@ -247,7 +250,7 @@ impl FcmError {
 }
 
 impl Delivery {
-    /// A registration token is dead when its app was uninstalled or it never was a token (`UNREGISTERED`, 404; a 400 that calls
+    /// A registration token is dead when its app was uninstalled or it never was a token (`UNREGISTERED`, which comes with a 404; a 400 that calls
     /// the token invalid). `INVALID_ARGUMENT` about anything *else* is our payload, and `SENDER_ID_MISMATCH` / permission errors are
     /// the server's credentials not matching the app's Firebase project -- ours to fix, not the device's fault.
     pub fn classify(status: u16, error: &FcmError) -> Self {
@@ -258,7 +261,7 @@ impl Delivery {
         match status {
             200 => Delivery::Delivered,
             401 => Delivery::Unauthorized,
-            404 => Delivery::Dead,
+            // (A 404 on its own is not enough: a wrong project ID in the send URL answers 404 too, and must not erase every device.)
             _ if code == "UNREGISTERED" || invalid_token => Delivery::Dead,
             _ => Delivery::Failed,
         }
@@ -335,7 +338,7 @@ impl FcmSender {
 
     /// Sends `notification` to one device and says what came of it. An access token FCM calls expired is replaced and the push
     /// tried once more.
-    pub async fn deliver(&self, registration_token: &str, notification: &FcmNotification) -> Delivery {
+    pub async fn deliver(&self, registration_token: &str, package_name: &str, notification: &FcmNotification) -> Delivery {
         let now = Self::now();
         let mut rejected: Option<String> = None;
         for attempt in 0..2 {
@@ -350,7 +353,7 @@ impl FcmSender {
                 url: self.credentials.send_url(),
                 authorization: Some(format!("Bearer {}", access_token)),
                 content_type: "application/json; UTF-8",
-                body: notification.message(registration_token),
+                body: notification.message(registration_token, package_name),
             };
             match self.transport.post(request).await {
                 Ok(response) => {
@@ -375,12 +378,28 @@ impl FcmSender {
         Delivery::Failed
     }
 
-    /// Sends `notification` to a registered device, pruning its row if FCM says the token is dead. Never errs: one bad device must
-    /// not stop the rest of a fan-out.
-    pub async fn send(&self, device: &models::FcmDevice, notification: &FcmNotification, conn: &mut PgPooledConnection) {
-        if self.deliver(&device.registration_token, notification).await == Delivery::Dead {
+    /// Sends each notification to its registered device, then prunes the rows FCM called dead. One bad device never stops the rest of a
+    /// fan-out. No database connection is held while talking to Google (the pool is small): one is taken, briefly, only to prune.
+    pub async fn send_all(&self, deliveries: Vec<(models::FcmDevice, FcmNotification)>, pool: &PgPool) {
+        let mut dead: Vec<models::FcmDevice> = vec![];
+        for (device, notification) in deliveries {
+            if self.deliver(&device.registration_token, &device.package_name, &notification).await == Delivery::Dead {
+                dead.push(device);
+            }
+        }
+        if dead.is_empty() {
+            return;
+        }
+        let mut conn = match pool.get() {
+            Ok(conn) => conn,
+            Err(error) => {
+                log::warn!("Could not prune dead FCM devices: {}", error);
+                return;
+            }
+        };
+        for device in dead {
             // (Only the row as it was sent: one the app has corrected meanwhile -- same token, new package -- stays.)
-            if let Err(error) = models::delete_fcm_device_if_unchanged(device, conn) {
+            if let Err(error) = models::delete_fcm_device_if_unchanged(&device, &mut conn) {
                 log::warn!("Failed to prune dead FCM device {}: {:?}", device.id, crate::logic::log_redaction::safe_error(&error));
             }
         }
@@ -432,13 +451,13 @@ mod tests {
             url: Some("https://rellm.org/messages?messaging_group=1#message-2".into()),
             host: Some("rellm.org".into()),
         };
-        let message: serde_json::Value = serde_json::from_slice(&notification.message("tok")).unwrap();
+        let message: serde_json::Value = serde_json::from_slice(&notification.message("tok", "org.rellm.app")).unwrap();
         assert_eq!(
             message,
             json!({ "message": {
                 "token": "tok",
                 "data": { "title": "Ann on rellm.org", "body": "Hello", "url": "https://rellm.org/messages?messaging_group=1#message-2", "host": "rellm.org" },
-                "android": { "priority": "HIGH", "ttl": "86400s" },
+                "android": { "priority": "HIGH", "ttl": "86400s", "restricted_package_name": "org.rellm.app" },
             } })
         );
         let bare = FcmNotification { title: "t".into(), body: "b".into(), url: None, host: None };
@@ -472,6 +491,11 @@ mod tests {
         assert_eq!(
             Delivery::classify(400, &error("INVALID_ARGUMENT", None, "The registration token is not a valid FCM registration token")),
             Delivery::Dead
+        );
+        assert_eq!(
+            Delivery::classify(404, &error("NOT_FOUND", None, "Requested entity was not found.")),
+            Delivery::Failed,
+            "a 404 that doesn't name the token (a wrong project in the URL) must not erase devices"
         );
         assert_eq!(Delivery::classify(400, &error("INVALID_ARGUMENT", None, "Invalid JSON payload received.")), Delivery::Failed, "our payload");
         assert_eq!(Delivery::classify(403, &error("PERMISSION_DENIED", Some("SENDER_ID_MISMATCH"), "")), Delivery::Failed, "our credentials, not the device");
@@ -528,8 +552,8 @@ mod tests {
     #[tokio::test]
     async fn the_access_token_is_obtained_once_and_reused() {
         let (sender, fake) = sender(vec![token(1), sent(), sent()]);
-        assert_eq!(sender.deliver("device-a", &notification()).await, Delivery::Delivered);
-        assert_eq!(sender.deliver("device-b", &notification()).await, Delivery::Delivered);
+        assert_eq!(sender.deliver("device-a", "org.rellm.app", &notification()).await, Delivery::Delivered);
+        assert_eq!(sender.deliver("device-b", "org.rellm.app", &notification()).await, Delivery::Delivered);
         let seen = fake.seen.lock().unwrap();
         assert_eq!(seen.len(), 3, "one token exchange, two sends");
         assert_eq!(seen[0].0, TOKEN_URL);
@@ -541,7 +565,7 @@ mod tests {
     #[tokio::test]
     async fn a_refused_access_token_is_replaced_and_the_push_tried_again() {
         let (sender, fake) = sender(vec![token(1), refused(401, r#"{"error":{"status":"UNAUTHENTICATED"}}"#), token(2), sent()]);
-        assert_eq!(sender.deliver("device-a", &notification()).await, Delivery::Delivered);
+        assert_eq!(sender.deliver("device-a", "org.rellm.app", &notification()).await, Delivery::Delivered);
         let seen = fake.seen.lock().unwrap();
         assert_eq!(seen.last().unwrap().1.as_deref(), Some("Bearer access-2"));
     }
@@ -553,14 +577,14 @@ mod tests {
             refused(404, r#"{"error":{"status":"NOT_FOUND","details":[{"errorCode":"UNREGISTERED"}]}}"#),
             Err("timeout".into()),
         ]);
-        assert_eq!(sender.deliver("device-a", &notification()).await, Delivery::Dead);
-        assert_eq!(sender.deliver("device-a", &notification()).await, Delivery::Failed);
+        assert_eq!(sender.deliver("device-a", "org.rellm.app", &notification()).await, Delivery::Dead);
+        assert_eq!(sender.deliver("device-a", "org.rellm.app", &notification()).await, Delivery::Failed);
     }
 
     #[tokio::test]
     async fn a_token_endpoint_failure_sends_nothing() {
         let (sender, fake) = sender(vec![refused(400, r#"{"error":"invalid_grant"}"#)]);
-        assert_eq!(sender.deliver("device-a", &notification()).await, Delivery::Failed);
+        assert_eq!(sender.deliver("device-a", "org.rellm.app", &notification()).await, Delivery::Failed);
         assert_eq!(fake.seen.lock().unwrap().len(), 1);
     }
 }

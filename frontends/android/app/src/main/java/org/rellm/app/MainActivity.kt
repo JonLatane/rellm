@@ -52,6 +52,8 @@ class MainActivity : ComponentActivity() {
         // Push notifications need the same permission: asked once, the first time a signed-in account could use them; and whenever the reader switches
         // "Push Notifications" on without it (then even if asked before -- the system may answer without a dialog, and the setting says what to do).
         model.push.onWantsPermission = { model.wantsNotificationPermission.value = true }
+        // An account that was already signed in when the activity started asked before this hook existed: ask again now.
+        model.push.askIfNeeded()
         lifecycleScope.launch {
             model.push.askForPermissionNow.collect { now ->
                 if (now) {

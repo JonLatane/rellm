@@ -69,7 +69,7 @@ fun SessionsPage() {
             FilterChip(!adminTab, { showAdmin = false }, label = { Text("My Sessions") })
             FilterChip(adminTab, { showAdmin = true }, label = { Text("Admin") })
         }
-        if (adminTab) { for (a in admins) AdminSessions(a); return@Column }
+        if (adminTab) { for (a in admins.distinctBy { it.host }) AdminSessions(a); return@Column }
         error?.let { ErrorLine(it) { tick++ } }
         if (accounts.isEmpty()) EmptyState("Sign in to manage sessions")
         for (a in accounts) {
