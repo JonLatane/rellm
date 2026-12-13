@@ -52,6 +52,12 @@ data class FeedTag(val user: FeedAuthor, val status: Status) {
     enum class Status { APPROVED, PENDING, REJECTED }
 }
 
+/**
+ * What the account a post was read *as* says about its own star on it: Mastodon's `favourited`, Bluesky's `viewer.like` (with the like
+ * record's address, which an unlike needs). Absent for a read made anonymously, which says nothing.
+ */
+data class ViewerStar(val accountId: String, val starred: Boolean, val recordUri: String? = null)
+
 data class FeedPost(
     /** Unique across sources: `<source id>/<post id>`. */
     val id: String,
@@ -78,6 +84,8 @@ data class FeedPost(
     val quoted: List<FeedPost> = emptyList(),
     /** When a boost put it in the reader's feed. */
     val listedAt: Instant? = null,
+    /** The reading account's own star on a Mastodon/Bluesky post, so a post it already liked shows a filled heart before its list is read. */
+    val viewerStar: ViewerStar? = null,
 ) {
     val sortDate: Instant get() = listedAt ?: createdAt
     val popularity: Int get() = replyCount + likeCount + shareCount

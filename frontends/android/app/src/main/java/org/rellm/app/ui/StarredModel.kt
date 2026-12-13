@@ -223,7 +223,10 @@ class StarredModel(private val app: AppModel) {
     fun serverStarAccount(post: FeedPost): String? = app.accounts.book.serverStarAccountId(post.source)
 
     fun isServerStarred(post: FeedPost, accountId: String): Boolean {
+        // What was done here wins; then what the account itself said when the post was read (so an older like shows filled before the
+        // account's list is read); then that list.
         serverStarOverrides[starKey(accountId, post)]?.let { return it }
+        post.viewerStar?.takeIf { it.accountId == accountId }?.let { if (it.starred) return true }
         val group = groups.firstOrNull { it.id == accountId } ?: return false
         return group.posts.any { sameStatus(it, post) }
     }

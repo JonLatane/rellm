@@ -72,9 +72,12 @@ import org.rellm.core.feed.Recurrence
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-/** One event: its description, a date picker for a series, the RSVP form and attendees, "Add to Calendar", and (for its owner) Manage. */
+/**
+ * One event: its description, a date picker for a series, the RSVP form and attendees, "Add to Calendar", and (for its owner) Manage.
+ * [linkedOccasionId] is the date a link named (a web event link can be one occasion's own post): the page opens on it, once.
+ */
 @Composable
-fun EventDetailPage(host: String, eventId: String) {
+fun EventDetailPage(host: String, eventId: String, linkedOccasionId: String? = null) {
     val model = LocalModel.current
     val nav = LocalNav.current
     val scope = rememberCoroutineScope()
@@ -100,13 +103,16 @@ fun EventDetailPage(host: String, eventId: String) {
     }
     suspend fun load() {
         try {
-            val loaded = data.eventDetail(eventId)
+            // (The link's ID may name one occasion's post; once the event is known, it is asked for by its own ID.)
+            val loaded = data.eventDetail(detail?.id ?: eventId)
             if (loaded == null) { missing = true; detail = null } else {
                 detail = loaded; failure = null; missing = false
                 if (selected == null || loaded.occasions.none { it.id == selected }) {
-                    // The next one that hasn't ended, else the first.
+                    // The date the link names (an occasion's own post ID, or its ID), else the next one that hasn't ended, else the first.
+                    val wanted = linkedOccasionId ?: eventId
+                    val named = if (selected == null) loaded.occasions.firstOrNull { it.post.sourceId == wanted || it.id == wanted } else null
                     val now = java.time.Instant.now()
-                    selected = (loaded.occasions.firstOrNull { it.endsAt >= now } ?: loaded.occasions.firstOrNull())?.id
+                    selected = (named ?: loaded.occasions.firstOrNull { it.endsAt >= now } ?: loaded.occasions.firstOrNull())?.id
                 }
                 loadRsvps(selected)
             }
@@ -143,6 +149,11 @@ fun EventDetailPage(host: String, eventId: String) {
                     }
                 }
                 if (occasion != null) item("when") { WhenSection(occasion, Modifier.padding(horizontal = 12.dp)) }
+                // What the organizer wrote for this one date (its own post), when it has its own and says something: not the series post again
+                // (an occasion without a post of its own stands in with the event's).
+                occasion?.post?.takeIf { own -> own.sourceId != d.post.sourceId && (own.content.isNotEmpty() || own.media.isNotEmpty()) }?.let { own ->
+                    item("occasion-post") { SourceCard(own.source) { _ -> PostBody(own, Int.MAX_VALUE, showActions = false) } }
+                }
                 if (occasion != null && d.rsvpsOpen(occasion)) item("rsvp") {
                     RsvpSection(
                         d, occasion, rsvps, signedIn = account != null, busy = busy, error = actionError,
@@ -237,7 +248,12 @@ private fun EventLinks(host: String, detail: RellmDataSource.EventDetail, occasi
     val context = LocalContext.current
     val starred = model.stars.isStarred(detail.post)
     FlowRow(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        detail.permalink?.let { link ->
+        // In a series the link is the shown date's own (`/event/<occasion post id>`, which the web app opens on that date).
+        val shareLink = detail.permalink?.let { link ->
+            val own = occasion?.post?.sourceId
+            if (detail.occasions.size > 1 && own != null && own != detail.post.sourceId) link.replace(Regex("/event/[^/?#]+"), "/event/$own") else link
+        }
+        shareLink?.let { link ->
             OutlinedButton(onClick = { context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link), null)) }) {
                 Icon(Icons.Filled.Share, null, Modifier.size(18.dp)); Text(" Share")
             }

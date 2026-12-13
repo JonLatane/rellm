@@ -632,12 +632,13 @@ private fun CdnForm(config: ServerConfiguration, saving: Boolean, error: String?
     OutlinedTextField(draft.frontendHost, { draft = draft.copy(frontendHost = it) }, Modifier.fillMaxWidth(), label = { Text("Frontend host (e.g. rellm.org)") }, singleLine = true, keyboardOptions = noCaps)
     OutlinedTextField(draft.backendHost, { draft = draft.copy(backendHost = it) }, Modifier.fillMaxWidth(), label = { Text("Backend host (e.g. backend.rellm.org)") }, singleLine = true, keyboardOptions = noCaps)
     Note("Leave both blank when the server isn't behind a CDN.")
+    if (draft.hostTooLong) Text("A host name can be at most ${CdnDraft.MAX_HOST_LENGTH} characters.", color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
     SectionHeader("Media", Modifier)
     ToggleRow("Secure media", draft.secureMedia) { draft = draft.copy(secureMedia = it) }
     ToggleRow("Serve gRPC through the CDN", draft.cdnGrpc) { draft = draft.copy(cdnGrpc = it) }
     OutlinedTextField(draft.mediaIPv4Allowlist, { draft = draft.copy(mediaIPv4Allowlist = it) }, Modifier.fillMaxWidth(), label = { Text("Allowed IPv4 ranges") }, minLines = 2, maxLines = 6, keyboardOptions = noCaps)
     OutlinedTextField(draft.mediaIPv6Allowlist, { draft = draft.copy(mediaIPv6Allowlist = it) }, Modifier.fillMaxWidth(), label = { Text("Allowed IPv6 ranges") }, minLines = 2, maxLines = 6, keyboardOptions = noCaps)
-    SaveSection(draft != saved, saving, error, notice) { val edit = draft; if (save { edit.apply(it) }) saved = edit }
+    SaveSection(draft != saved && !draft.hostTooLong, saving, error, notice) { val edit = draft; if (save { edit.apply(it) }) saved = edit }
 }
 
 @Composable

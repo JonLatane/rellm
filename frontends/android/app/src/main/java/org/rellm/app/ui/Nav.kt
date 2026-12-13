@@ -140,13 +140,16 @@ object AppRoutes {
     )
 
     /**
-     * `https://<host>/messages` (any query or fragment) on a server the reader has: the Messages panel needs no host -- it lists every account's
-     * conversations -- but a link from anywhere else is an ordinary web address, not ours to take.
+     * A plain `https://<host>/messages` on a server the reader has: the Messages panel needs no host -- it lists every account's
+     * conversations -- but a link that selects something in it (`?messaging_group=...`, `#message-...`) is the browser's, since the
+     * app can't show that selection (the iOS app's rule, and its app-site association's). A link from anywhere else is an ordinary
+     * web address, not ours to take.
      */
     fun isMessagesLink(raw: String, knownHosts: Set<String>): Boolean {
         val uri = runCatching { URI(raw.trim()) }.getOrNull() ?: return false
         val host = uri.host?.lowercase()?.removePrefix("www.") ?: return false
-        return uri.scheme == "https" && host in knownHosts.map { it.lowercase().removePrefix("www.") } && (uri.path ?: "").trimEnd('/') == "/messages"
+        return uri.scheme == "https" && host in knownHosts.map { it.lowercase().removePrefix("www.") } &&
+            (uri.path ?: "").trimEnd('/') == "/messages" && uri.rawQuery == null && uri.rawFragment == null
     }
 
     fun parse(raw: String, mainHost: String, knownHosts: Set<String> = setOf(mainHost)): Route? {

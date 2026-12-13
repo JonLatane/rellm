@@ -145,7 +145,7 @@ class FeedLoader(val accounts: AccountService, val rpc: RellmRpc, val mainHost: 
 
     private suspend fun mastodonPage(source: FeedSource, mode: FeedMode, cursor: String?, filter: FeedAuthorFilter?, before: Instant?): Page {
         val book = accounts.book
-        val adapter = MastodonAdapter(source.host)
+        val adapter = MastodonAdapter(source.host, book.enabledMastodon.firstOrNull { it.instanceHost == source.host }?.id)
         val account = book.enabledMastodon.firstOrNull { it.instanceHost == source.host }
         val timeline: MastodonApi.Timeline = if (filter?.mastodonInstance == source.host && filter.mastodonAccountId != null) {
             MastodonApi.Timeline.Account(filter.mastodonAccountId)
@@ -169,8 +169,8 @@ class FeedLoader(val accounts: AccountService, val rpc: RellmRpc, val mainHost: 
 
     private suspend fun blueskyPage(mode: FeedMode, cursor: String?, filter: FeedAuthorFilter?, search: String?, before: Instant?): Page {
         val book = accounts.book
-        val adapter = BlueskyAdapter()
         val account = book.enabledBluesky.firstOrNull()
+        val adapter = BlueskyAdapter(account?.id)
         val api = accounts.blueskyApi
         // A search -- or a cutoff, which Bluesky only knows as a search's `until` (a common word stands in for "everything", as the web
         // app does) -- reads the whole network. A person's own posts have no search, and neither does "Following": that one is read page
@@ -212,9 +212,10 @@ class FeedLoader(val accounts: AccountService, val rpc: RellmRpc, val mainHost: 
     // Stars kept on a server
 
     suspend fun favourites(account: MastodonAccount, cursor: String?): Page {
-        val adapter = MastodonAdapter(account.instanceHost)
+        val adapter = MastodonAdapter(account.instanceHost, account.id)
         val result = accounts.performMastodon(account.id) { a -> accounts.mastodonApi.favourites(a.instanceHost, a.accessToken, cursor) }
-        return Page(result.statuses.mapNotNull { adapter.post(it) }, result.next)
+        // (Everything in the account's favourites is favourited by it.)
+        return Page(result.statuses.mapNotNull { adapter.post(it)?.let { p -> p.copy(viewerStar = ViewerStar(account.id, true)) } }, result.next)
     }
 
     suspend fun likes(account: BlueskyAccount, cursor: String?): Page {

@@ -747,6 +747,9 @@ data class CdnDraft(
     val frontendHost: String = "", val backendHost: String = "", val secureMedia: Boolean = false,
     val mediaIPv4Allowlist: String = "", val mediaIPv6Allowlist: String = "", val cdnGrpc: Boolean = false,
 ) {
+    /** A DNS name is at most 253 characters (the server refuses longer ones: the frontend address is repeated in every push notification's link). */
+    val hostTooLong: Boolean get() = frontendHost.trim().length > MAX_HOST_LENGTH || backendHost.trim().length > MAX_HOST_LENGTH
+
     /** Both hosts blank removes the CDN configuration. */
     fun apply(configuration: ServerConfiguration.Builder) {
         val frontend = frontendHost.trim()
@@ -759,6 +762,8 @@ data class CdnDraft(
     }
 
     companion object {
+        const val MAX_HOST_LENGTH = 253
+
         fun of(configuration: ServerConfiguration): CdnDraft {
             if (!configuration.hasExternalCdnConfig()) return CdnDraft()
             val cdn = configuration.externalCdnConfig

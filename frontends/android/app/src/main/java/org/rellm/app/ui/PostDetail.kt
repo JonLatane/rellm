@@ -54,9 +54,20 @@ private sealed interface Loaded<out T> {
     data object Missing : Loaded<Nothing>
 }
 
-/** A Rellm post and its replies, with the reply box, and edit/delete for the author. */
+/**
+ * A Rellm post and its replies, with the reply box, and edit/delete for the author. An event's (or one occasion's) post opens on the event page
+ * instead, as the web app's `/post/<id>` redirects to `/event/<id>`; when the event can't be read (no visible dates, moderated) the post is shown.
+ */
 @Composable
 fun PostDetailPage(host: String, postId: String) {
+    var opensAsEvent by remember(host, postId) { mutableStateOf<String?>(null) }
+    val event = opensAsEvent
+    if (event != null) EventDetailPage(host, event, linkedOccasionId = postId)
+    else PostDetailContent(host, postId) { opensAsEvent = it }
+}
+
+@Composable
+private fun PostDetailContent(host: String, postId: String, onOpensAsEvent: (String) -> Unit) {
     val model = LocalModel.current
     val nav = LocalNav.current
     val scope = rememberCoroutineScope()
@@ -75,6 +86,11 @@ fun PostDetailPage(host: String, postId: String) {
     suspend fun load() {
         try {
             val thread = data.thread(postId)
+            // An event's post: its event page, when that can be read (a failure to read it just leaves the post).
+            if (thread != null && thread.editable.isEventPost) {
+                val event = try { data.eventDetail(postId) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
+                if (event != null) { onOpensAsEvent(event.id); return }
+            }
             state = if (thread == null) Loaded.Missing else Loaded.Ready(thread)
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { if (state !is Loaded.Ready) state = Loaded.Failed(FeedFailure.message(e)) }
     }

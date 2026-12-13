@@ -13,10 +13,11 @@ import org.rellm.core.feed.FeedPost
 import org.rellm.core.feed.FeedReply
 import org.rellm.core.feed.FeedSource
 import org.rellm.core.feed.FeedThread
+import org.rellm.core.feed.ViewerStar
 import java.time.Instant
 
 /** Bluesky feed items and records -> the app's own post model. */
-class BlueskyAdapter {
+class BlueskyAdapter(private val viewerAccountId: String? = null) {
     val source = FeedSource.BLUESKY
 
     fun author(profile: JSON?): FeedAuthor {
@@ -38,6 +39,8 @@ class BlueskyAdapter {
             content = content(record["text"].string ?: "", record["facets"].array), media = media(embed), card = card(embed),
             replyCount = view["replyCount"].int ?: 0, likeCount = view["likeCount"].int ?: 0, shareCount = view["repostCount"].int ?: 0,
             permalink = "https://bsky.app/profile/$handle/post/$rkey",
+            // (Only a read made as an account has a `viewer`; the like's record address is what an unlike deletes.)
+            viewerStar = viewerAccountId?.let { who -> view["viewer"]?.let { v -> v["like"].text.let { ViewerStar(who, it != null, it) } } },
         )
         post = post.copy(sensitive = view["labels"].array.any { it["val"].text in setOf("porn", "sexual", "nudity", "graphic-media", "gore") })
         quotedRecord(embed)?.let { q -> post(q)?.let { post = post.copy(quoted = listOf(it)) } }

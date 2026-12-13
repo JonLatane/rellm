@@ -180,6 +180,12 @@ class CdnClusterFederationTests {
         assertFalse(edit(base) { CdnDraft().apply(it) }.hasExternalCdnConfig())
     }
 
+    @Test fun aHostLongerThanADnsNameIsFlaggedBeforeSaving() {
+        assertFalse(CdnDraft("a".repeat(253), "b.example").hostTooLong)
+        assertTrue(CdnDraft("a".repeat(254), "b.example").hostTooLong)
+        assertTrue(CdnDraft("a.example", " " + "b".repeat(254) + " ").hostTooLong)
+    }
+
     @Test fun theClusterKeepsTheServersOwnStateOutOfTheSave() {
         val state = rellm.ServerConfigurationOuterClass.ClusterConductorState.newBuilder().addLimits(rellm.ServerConfigurationOuterClass.ClusterResourceLimit.getDefaultInstance()).build()
         val base = edit { it.clusterResources = rellm.ServerConfigurationOuterClass.ClusterResources.newBuilder().setConductorState(state).build() }

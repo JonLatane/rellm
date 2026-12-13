@@ -18,6 +18,13 @@ import org.rellm.core.accounts.PushPayload
 
 /** Draws a push as a system notification; tapping it opens the link it carries (Messages for a new message) in the app. */
 object PushNotifier {
+    /** The plain `/messages` page of the same server when [url] points into it (`?...` or `#...` stripped), else null. */
+    internal fun messagesPage(url: String): String? {
+        val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return null
+        if (uri.scheme != "https" || uri.host.isNullOrEmpty() || (uri.path ?: "").trimEnd('/') != "/messages") return null
+        return "https://${uri.rawAuthority}/messages"
+    }
+
     private const val CHANNEL = "messages"
     private const val TAG = "push"
 
@@ -30,7 +37,9 @@ object PushNotifier {
         // An explicit intent to this app's own activity: the link is data for the app to route (or hand to the browser), never somewhere else to start.
         val open = Intent(context, MainActivity::class.java).apply {
             // (A push with no usable link still opens Messages -- what every push is about -- on the app's own server.)
-            val link = payload.url ?: "https://${BuildConfig.SERVER_HOST}/messages"
+            // (A push about a message points at `/messages?messaging_group=...#message-...`, which the app can't open to that conversation yet:
+            // it opens Messages, the way the iOS app's notification tap does, so the link it is handed is the plain page.)
+            val link = payload.url?.let { messagesPage(it) ?: it } ?: "https://${BuildConfig.SERVER_HOST}/messages"
             action = Intent.ACTION_VIEW
             data = Uri.parse(link)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP

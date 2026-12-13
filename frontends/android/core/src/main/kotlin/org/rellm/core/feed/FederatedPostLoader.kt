@@ -18,7 +18,7 @@ class FederatedPostLoader(private val accounts: AccountService) {
     private suspend fun mastodon(instance: String, id: String): FeedThread? {
         val api = accounts.mastodonApi
         val account = accounts.book.enabledMastodon.firstOrNull { it.instanceHost == instance }
-        val adapter = MastodonAdapter(instance)
+        val adapter = MastodonAdapter(instance, account?.id)
         suspend fun fetch(token: String?): Triple<JSON, List<JSON>, List<JSON>> = coroutineScope {
             val status = async { api.status(id, instance, token) }
             val context = async { api.context(id, instance, token) }
@@ -35,6 +35,6 @@ class FederatedPostLoader(private val accounts: AccountService) {
         val account = book.enabledBluesky.firstOrNull()
         val json = if (account != null) accounts.performBluesky(account.id) { api.postThread(uri, it.pdsHost, it.accessJwt) }
         else api.postThread(uri, null, null, appView = book.browsedBluesky)
-        return BlueskyAdapter().thread(json)
+        return BlueskyAdapter(account?.id).thread(json)
     }
 }

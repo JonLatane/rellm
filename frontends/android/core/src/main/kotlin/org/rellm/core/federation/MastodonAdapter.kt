@@ -12,10 +12,11 @@ import org.rellm.core.feed.FeedReply
 import org.rellm.core.feed.FeedSource
 import org.rellm.core.feed.FeedThread
 import org.rellm.core.feed.SourceKind
+import org.rellm.core.feed.ViewerStar
 import java.time.Instant
 
 /** Mastodon statuses -> the app's own post model. */
-class MastodonAdapter(val instance: String) {
+class MastodonAdapter(val instance: String, private val viewerAccountId: String? = null) {
     val source = FeedSource(SourceKind.MASTODON, instance)
 
     fun author(account: JSON?): FeedAuthor {
@@ -47,6 +48,7 @@ class MastodonAdapter(val instance: String) {
             media = status["media_attachments"].array.mapNotNull(::media), card = card(status["card"]),
             replyCount = status["replies_count"].int ?: 0, likeCount = status["favourites_count"].int ?: 0, shareCount = status["reblogs_count"].int ?: 0,
             permalink = link?.let { LinkSafety.safeUrl(it) },
+            viewerStar = viewerAccountId?.let { who -> status["favourited"].bool?.let { ViewerStar(who, it) } },
         )
     }
 
