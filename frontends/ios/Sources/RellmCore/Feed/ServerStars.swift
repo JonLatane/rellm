@@ -65,7 +65,8 @@ extension AccountService {
             let api = blueskyAPI
             return try await performBluesky(accountId: accountId) { account in
                 let target = try await api.likeTarget(uri: post.sourceId, pds: account.pdsHost, accessJwt: account.accessJwt)
-                var existing = target.viewerLike ?? knownLike
+                // (What this app did last is newer than what the lagging AppView says: a like made here wins over a stale viewer record.)
+                var existing = knownLike ?? target.viewerLike
                 // The AppView lags behind writes (a like just removed can still show as the viewer's), and another client may
                 // have removed the one remembered: before treating a like as already there, ask the account's own PDS.
                 if starring, let like = existing,

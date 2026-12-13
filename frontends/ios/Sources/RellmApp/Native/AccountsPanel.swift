@@ -1029,7 +1029,11 @@ private struct AddAccountOrServer: View {
         state.codeRequest += 1
         let request = state.codeRequest
         let step = await model.codeSignIn(host: host, contact: contact, code: nil, consent: state.consent)
-        guard state.codeRequest == request, case .challenge(let challenge) = step else { return }
+        // (A first send's reply is dropped if the Server field has been pointed somewhere else meanwhile: the form must never show
+        // one server's challenge under another.)
+        guard state.codeRequest == request, state.challengeHost == host || normalized(state.server) == host,
+            case .challenge(let challenge) = step
+        else { return }
         withAnimation(Motion.smooth) {
             state.code = ""
             state.challenge = challenge
