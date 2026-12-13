@@ -47,7 +47,8 @@ final class EventDetailModel: ObservableObject {
         let loadingFor = account?.id
         async let who = session.viewer(host: host)
         do {
-            let fetched = try await data.eventDetail(eventId: eventId)
+            // (The link's ID may name one occasion's post; once the event is known, it is asked for by its own ID.)
+            let fetched = try await data.eventDetail(eventId: detail?.id ?? eventId)
             // The reader switched accounts while this was loading: it is the old account's view (and its private note), and a
             // load for the account now in use has replaced or will replace it. Asked for here, not left to the RSVP form's own
             // reload: before the first answer arrives that form isn't on screen, and the page would wait for it forever.
@@ -181,7 +182,7 @@ final class EventDetailModel: ObservableObject {
     }
 
     func deleteEvent() async -> Bool {
-        let id = eventId
+        let id = detail?.id ?? eventId
         let done = await run { try await $0.deleteEvent(id: id) }
         if done { session.contentChanged() }
         return done

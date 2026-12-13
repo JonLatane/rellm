@@ -9,6 +9,9 @@ final class PostDetailModel: ObservableObject {
     @Published private(set) var state: State = .loading
     @Published private(set) var thread: PostThread?
     @Published private(set) var viewer: Viewer?
+    /// The post is an event's and its event page can be read: the page shows that instead (the web app's redirect). When the event
+    /// can't be read (no visible dates, moderated), the post itself is shown.
+    @Published private(set) var opensAsEvent = false
     @Published private(set) var busy = false
     @Published var actionError: String?
     let host: String
@@ -35,6 +38,7 @@ final class PostDetailModel: ObservableObject {
         async let who = session.viewer(host: host)
         do {
             if let loaded = try await data.thread(postId: postId) {
+                opensAsEvent = loaded.isEvent ? (try? await data.eventDetail(eventId: postId)) != nil : false
                 thread = loaded
                 state = .loaded
             } else {
@@ -152,7 +156,7 @@ private struct PostDetailContent: View {
             ContentUnavailableView("This post isn't available", systemImage: "questionmark.folder", description: Text("It may have been deleted, or you may not be allowed to see it."))
         case .loaded:
             if let thread = model.thread {
-                if thread.isEvent {
+                if model.opensAsEvent {
                     // As the web app's `/post/<id>` does for an event's post: its own page, in this stack entry.
                     EventDetailPage(host: model.host, eventId: model.postId)
                 } else {
