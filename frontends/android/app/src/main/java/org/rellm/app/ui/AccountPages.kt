@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -109,14 +110,15 @@ private fun AdminSessions(admin: org.rellm.core.accounts.RellmAccount) {
     var listing by remember(admin.id) { mutableStateOf<RellmDataSource.AccountSessionsListing?>(null) }
     var error by remember(admin.id) { mutableStateOf<String?>(null) }
     var open by remember(admin.id) { mutableStateOf<Set<String>>(emptySet()) }
-    LaunchedEffect(admin.id) {
+    var retry by remember(admin.id) { mutableIntStateOf(0) }
+    LaunchedEffect(admin.id, retry) {
         while (true) {
             try { listing = model.dataSource(admin.host, admin.id).accountSessions(); error = null } catch (e: CancellationException) { throw e } catch (e: Exception) { error = FeedFailure.message(e) }
             kotlinx.coroutines.delay(10_000)
         }
     }
     SectionHeader(admin.host)
-    error?.let { ErrorLine(it) {} }
+    error?.let { ErrorLine(it) { retry++ } }
     val current = listing
     if (current == null) { if (error == null) Loading(Modifier.fillMaxWidth()); return }
     if (current.accounts.isEmpty()) Text("No one is signed in.", color = theme.muted)
