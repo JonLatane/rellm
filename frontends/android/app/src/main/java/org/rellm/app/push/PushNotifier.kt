@@ -18,11 +18,16 @@ import org.rellm.core.accounts.PushPayload
 
 /** Draws a push as a system notification; tapping it opens the link it carries (Messages for a new message) in the app. */
 object PushNotifier {
-    /** The plain `/messages` page of the same server when [url] points into it (`?...` or `#...` stripped), else null. */
-    internal fun messagesPage(url: String): String? {
+    /**
+     * The plain `/messages` page of the app's own server when [url] points at a `/messages` page (`?...` or `#...` stripped), else null.
+     * Messages lists every account's conversations on any server, so the tap is handed the app's own host -- always one the app knows --
+     * rather than the push's: a server that names itself differently from the address the reader signed in through would otherwise send
+     * the tap to the browser with the conversation selection gone.
+     */
+    internal fun messagesPage(url: String, ownHost: String): String? {
         val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return null
         if (uri.scheme != "https" || uri.host.isNullOrEmpty() || (uri.path ?: "").trimEnd('/') != "/messages") return null
-        return "https://${uri.rawAuthority}/messages"
+        return "https://$ownHost/messages"
     }
 
     private const val CHANNEL = "messages"
@@ -39,7 +44,7 @@ object PushNotifier {
             // (A push with no usable link still opens Messages -- what every push is about -- on the app's own server.)
             // (A push about a message points at `/messages?messaging_group=...#message-...`, which the app can't open to that conversation yet:
             // it opens Messages, the way the iOS app's notification tap does, so the link it is handed is the plain page.)
-            val link = payload.url?.let { messagesPage(it) ?: it } ?: "https://${BuildConfig.SERVER_HOST}/messages"
+            val link = payload.url?.let { messagesPage(it, BuildConfig.SERVER_HOST) ?: it } ?: "https://${BuildConfig.SERVER_HOST}/messages"
             action = Intent.ACTION_VIEW
             data = Uri.parse(link)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP

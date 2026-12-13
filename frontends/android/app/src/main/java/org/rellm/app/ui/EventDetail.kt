@@ -75,9 +75,10 @@ import java.time.format.DateTimeFormatter
 /**
  * One event: its description, a date picker for a series, the RSVP form and attendees, "Add to Calendar", and (for its owner) Manage.
  * [linkedOccasionId] is the date a link named (a web event link can be one occasion's own post): the page opens on it, once.
+ * [preloaded] is the event a post page has just read for the same viewer, so it isn't asked for twice.
  */
 @Composable
-fun EventDetailPage(host: String, eventId: String, linkedOccasionId: String? = null) {
+fun EventDetailPage(host: String, eventId: String, linkedOccasionId: String? = null, preloaded: RellmDataSource.EventDetail? = null) {
     val model = LocalModel.current
     val nav = LocalNav.current
     val scope = rememberCoroutineScope()
@@ -101,10 +102,13 @@ fun EventDetailPage(host: String, eventId: String, linkedOccasionId: String? = n
         // Answers can arrive out of order: only the date that is selected now may show its attendees.
         if (id == selected || id == null) rsvps = answer
     }
+    var usedPreloaded by remember(host, eventId) { mutableStateOf(false) }
     suspend fun load() {
         try {
             // (The link's ID may name one occasion's post; once the event is known, it is asked for by its own ID.)
-            val loaded = data.eventDetail(detail?.id ?: eventId)
+            val handedOver = if (!usedPreloaded) preloaded else null
+            usedPreloaded = true
+            val loaded = handedOver ?: data.eventDetail(detail?.id ?: eventId)
             if (loaded == null) { missing = true; detail = null } else {
                 detail = loaded; failure = null; missing = false
                 if (selected == null || loaded.occasions.none { it.id == selected }) {
@@ -151,7 +155,7 @@ fun EventDetailPage(host: String, eventId: String, linkedOccasionId: String? = n
                 if (occasion != null) item("when") { WhenSection(occasion, Modifier.padding(horizontal = 12.dp)) }
                 // What the organizer wrote for this one date (its own post), when it has its own and says something: not the series post again
                 // (an occasion without a post of its own stands in with the event's).
-                occasion?.post?.takeIf { own -> own.sourceId != d.post.sourceId && (own.content.isNotEmpty() || own.media.isNotEmpty()) }?.let { own ->
+                occasion?.post?.takeIf { own -> own.sourceId != d.post.sourceId && (!own.title.isNullOrBlank() || own.content.isNotEmpty() || own.media.isNotEmpty()) }?.let { own ->
                     item("occasion-post") { SourceCard(own.source) { _ -> PostBody(own, Int.MAX_VALUE, showActions = false) } }
                 }
                 if (occasion != null && d.rsvpsOpen(occasion)) item("rsvp") {

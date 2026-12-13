@@ -197,6 +197,8 @@ class StarredModel(private val app: AppModel) {
 
     /** What the reader has just starred or unstarred through an account (`accountId|post`), which the account's list (read earlier, and lagging behind a write on Bluesky) doesn't know yet. Dropped when the lists are read again from the start. */
     private var serverStarOverrides by mutableStateOf<Map<String, Boolean>>(emptyMap())
+    /** The last star set or removed here per post and account; unlike the overrides, a refresh keeps it (a post read earlier says the old thing). */
+    private var starWrites by mutableStateOf<Map<String, Boolean>>(emptyMap())
     /** The net change to a post's like count from what the reader did here, for a post whose server didn't say a new count. */
     private var serverStarDeltas by mutableStateOf<Map<String, Int>>(emptyMap())
     /** The like count an account's instance reported after a favourite (Mastodon). */
@@ -225,10 +227,12 @@ class StarredModel(private val app: AppModel) {
     fun isServerStarred(post: FeedPost, accountId: String): Boolean {
         // What was done here wins; then what the account itself said when the post was read (so an older like shows filled before the
         // account's list is read); then that list.
-        serverStarOverrides[starKey(accountId, post)]?.let { return it }
-        post.viewerStar?.takeIf { it.accountId == accountId }?.let { if (it.starred) return true }
-        val group = groups.firstOrNull { it.id == accountId } ?: return false
-        return group.posts.any { sameStatus(it, post) }
+        val key = starKey(accountId, post)
+        serverStarOverrides[key]?.let { return it }
+        if (groups.firstOrNull { it.id == accountId }?.posts?.any { sameStatus(it, post) } == true) return true
+        // (A like or unlike made here outlives a refresh of the list, so a card read earlier can't bring back a like that was taken away.)
+        starWrites[key]?.let { return it }
+        return post.viewerStar?.takeIf { it.accountId == accountId }?.starred == true
     }
 
     /** The count to show: what the instance last said, else the post's own count moved by what was done here. */
@@ -258,6 +262,7 @@ class StarredModel(private val app: AppModel) {
                     // Already as asked (a like the list hadn't shown, one already gone): the count didn't move.
                     ServerStarResult.Unchanged -> serverStarDeltas = if (before.second == null) serverStarDeltas - key else serverStarDeltas + (key to before.second!!)
                 }
+                starWrites = starWrites + (key to starring)
                 // The account's list shows it too, so the Server tab and its count follow.
                 groups = groups.map { g ->
                     if (g.id != accountId) g else g.copy(posts = g.posts.filterNot { sameStatus(it, post) }.let { if (starring) listOf(post) + it else it })

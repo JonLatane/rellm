@@ -60,14 +60,18 @@ private sealed interface Loaded<out T> {
  */
 @Composable
 fun PostDetailPage(host: String, postId: String) {
-    var opensAsEvent by remember(host, postId) { mutableStateOf<String?>(null) }
+    val model = LocalModel.current
+    val book by model.accounts.bookFlow.collectAsState()
+    // (Per account: another account, or none, may not be able to read the event -- it is looked up again for whoever is in use.)
+    val accountId = book.activeRellmAccount(host)?.id
+    var opensAsEvent by remember(host, postId, accountId) { mutableStateOf<RellmDataSource.EventDetail?>(null) }
     val event = opensAsEvent
-    if (event != null) EventDetailPage(host, event, linkedOccasionId = postId)
+    if (event != null) EventDetailPage(host, event.id, linkedOccasionId = postId, preloaded = event)
     else PostDetailContent(host, postId) { opensAsEvent = it }
 }
 
 @Composable
-private fun PostDetailContent(host: String, postId: String, onOpensAsEvent: (String) -> Unit) {
+private fun PostDetailContent(host: String, postId: String, onOpensAsEvent: (RellmDataSource.EventDetail) -> Unit) {
     val model = LocalModel.current
     val nav = LocalNav.current
     val scope = rememberCoroutineScope()
@@ -89,7 +93,7 @@ private fun PostDetailContent(host: String, postId: String, onOpensAsEvent: (Str
             // An event's post: its event page, when that can be read (a failure to read it just leaves the post).
             if (thread != null && thread.editable.isEventPost) {
                 val event = try { data.eventDetail(postId) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
-                if (event != null) { onOpensAsEvent(event.id); return }
+                if (event != null) { onOpensAsEvent(event); return }
             }
             state = if (thread == null) Loaded.Missing else Loaded.Ready(thread)
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { if (state !is Loaded.Ready) state = Loaded.Failed(FeedFailure.message(e)) }
