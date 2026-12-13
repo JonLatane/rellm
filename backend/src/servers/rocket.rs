@@ -320,6 +320,7 @@ fn create_rocket<T: rocket::figment::Provider>(
     routes.append(&mut (*web::ATOM_PAGES).clone());
     routes.append(&mut (*web::INFORMATIONAL_PAGES).clone());
     routes.append(&mut (*web::SEO_PAGES).clone());
+    routes.append(&mut (*web::APPLE_APP_SITE_ASSOCIATION_PAGES).clone());
     routes.append(&mut (*web::MEDIA_ENDPOINTS).clone());
     routes.append(&mut (*web::MEDIA_HLS_ENDPOINTS).clone());
     routes.append(&mut (*web::STRIPE_WEBHOOK_ENDPOINTS).clone());

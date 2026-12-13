@@ -71,6 +71,11 @@ enum AppRoute: Hashable, Sendable {
         let authority = url.port.map { "\(host):\($0)" } ?? host
         guard let known = knownHosts.first(where: { $0 == authority }) else { return nil }
         let parts = url.pathComponents.filter { $0 != "/" }
+        // The Messages page (`/messages`, which the server's app-site association claims too; a bare path, no ID).
+        if parts == ["messages"] {
+            self = .messages
+            return
+        }
         guard parts.count == 2, !parts[1].isEmpty, parts[1].allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }) else { return nil }
         switch parts[0] {
         case "post": self = .post(host: known, id: parts[1])

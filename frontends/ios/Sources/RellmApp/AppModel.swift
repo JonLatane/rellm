@@ -120,6 +120,33 @@ final class AppModel: ObservableObject {
         }
         await minimum.value
         withAnimation(.easeOut(duration: 0.4)) { phase = .ready }
+        // A link that launched the app waited for the accounts (which servers the reader has) and the first screen.
+        if let url = pendingURL {
+            pendingURL = nil
+            open(url)
+        }
+    }
+
+    // MARK: Links
+
+    /// A link the system handed to the app (a universal link: `https://<server>/post/<id>`, `/event/<id>`, `/messages`).
+    private var pendingURL: URL?
+
+    /// Opens a link the system handed to the app: in the app when it is a post, event, mention or the Messages page of one
+    /// of the reader's servers, else in the browser. A link that arrives while the app is still starting waits for it.
+    func open(_ url: URL) {
+        guard phase == .ready else {
+            pendingURL = url
+            return
+        }
+        if let route = session.route(for: url) {
+            withAnimation(Motion.panel) { session.panel = nil }
+            session.pendingRoute = route
+            return
+        }
+        // (Not the app's own scheme, and an https address the app can't open itself goes where the system would have sent it.)
+        guard url.scheme == "https" || url.scheme == "http" else { return }
+        UIApplication.shared.open(url)
     }
 
     /// Called when the app comes to the foreground.

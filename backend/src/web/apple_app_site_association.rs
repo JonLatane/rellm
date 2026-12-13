@@ -1,0 +1,118 @@
+//! `/.well-known/apple-app-site-association`: what lets iOS open a link to this server's posts, events and messages in the native app
+//! (a *universal link*) instead of Safari. The app side is its `applinks:<server host>` associated-domains entitlement; the two have
+//! to agree, or iOS silently keeps opening links in the browser.
+//!
+//! Which apps may claim the links is **server-wide environment configuration**: `APPLE_APP_IDS`, a comma-separated list of
+//! `<Apple Team ID>.<bundle ID>` (`ABCDE12345.org.rellm.app`). One server is normally one brand's app; list several if you ship more.
+//! Unset, the file doesn't exist (404) and every link keeps opening in the browser.
+//!
+//! The paths are the ones the app has a screen for and that can't be mistaken for a username or a custom tab (the SPA serves
+//! `/<username>` and custom tab paths, which iOS can't be told apart from by pattern): a post, an event, and Messages. Everything
+//! else stays in the browser.
+
+use rocket::{http::Status, response::content::RawJson, routes, Route};
+use rocket_cache_response::CacheResponse;
+
+/// The URL paths the native app opens (`AppRoute` on the app side parses the same ones).
+pub const APP_LINK_PATHS: [&str; 3] = ["/post/*", "/event/*", "/messages"];
+
+/// The app IDs in `value` (the `APPLE_APP_IDS` variable): `TEAMID.bundle.id`, comma-separated. Anything that isn't shaped like one
+/// is dropped, so a typo can't put garbage in a file Apple's CDN fetches.
+pub fn parse_app_ids(value: &str) -> Vec<String> {
+    let mut ids: Vec<String> = vec![];
+    for id in value.split(',').map(str::trim).filter(|id| is_app_id(id)) {
+        if !ids.iter().any(|known| known == id) {
+            ids.push(id.to_string());
+        }
+    }
+    ids
+}
+
+fn is_app_id(id: &str) -> bool {
+    // A 10-character team ID, a dot, then a bundle identifier (letters, digits, hyphens and dots).
+    let Some((team, bundle)) = id.split_once('.') else { return false };
+    team.len() == 10
+        && team.chars().all(|c| c.is_ascii_alphanumeric())
+        && !bundle.is_empty()
+        && bundle.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+        && !bundle.starts_with('.')
+        && !bundle.ends_with('.')
+}
+
+/// The association file for `app_ids`; `None` for none (nothing to associate).
+pub fn build_association(app_ids: &[String]) -> Option<String> {
+    if app_ids.is_empty() {
+        return None;
+    }
+    let components: Vec<serde_json::Value> = APP_LINK_PATHS.iter().map(|path| serde_json::json!({ "/": path })).collect();
+    let file = serde_json::json!({
+        "applinks": { "details": [{ "appIDs": app_ids, "components": components }] }
+    });
+    serde_json::to_string_pretty(&file).ok().map(|json| format!("{}\n", json))
+}
+
+lazy_static! {
+    pub static ref APPLE_APP_SITE_ASSOCIATION_PAGES: Vec<Route> = routes![apple_app_site_association];
+}
+
+#[rocket::get("/.well-known/apple-app-site-association")]
+fn apple_app_site_association() -> Result<CacheResponse<RawJson<String>>, Status> {
+    let app_ids = parse_app_ids(&std::env::var("APPLE_APP_IDS").unwrap_or_default());
+    // Served as `application/json` with no redirect, as Apple's CDN requires. An hour: it changes only when the operator does.
+    build_association(&app_ids).map(|file| CacheResponse::public(RawJson(file), 3600)).ok_or(Status::NotFound)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn app_ids_are_parsed_and_malformed_ones_dropped() {
+        assert_eq!(
+            parse_app_ids(" ABCDE12345.org.rellm.app , ABCDE12345.org.rellm.jonline,ABCDE12345.org.rellm.app,nonsense,SHORT.org.x,ABCDE12345.,ABCDE12345.a b"),
+            vec!["ABCDE12345.org.rellm.app".to_string(), "ABCDE12345.org.rellm.jonline".to_string()]
+        );
+        assert!(parse_app_ids("").is_empty());
+    }
+
+    #[test]
+    fn the_file_names_the_apps_and_only_the_screens_the_app_has() {
+        let file = build_association(&["ABCDE12345.org.rellm.app".to_string()]).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&file).unwrap();
+        let details = &parsed["applinks"]["details"][0];
+        assert_eq!(details["appIDs"], serde_json::json!(["ABCDE12345.org.rellm.app"]));
+        assert_eq!(
+            details["components"],
+            serde_json::json!([{ "/": "/post/*" }, { "/": "/event/*" }, { "/": "/messages" }])
+        );
+    }
+
+    #[test]
+    fn no_apps_means_no_file() {
+        assert!(build_association(&[]).is_none());
+    }
+
+    #[rocket::async_test]
+    async fn the_route_outranks_the_spa_catch_all_and_serves_json() {
+        use rocket::local::asynchronous::Client;
+
+        #[rocket::get("/<_path..>", rank = 20)]
+        fn catch_all(_path: std::path::PathBuf) -> rocket::response::content::RawHtml<&'static str> {
+            rocket::response::content::RawHtml("<html>the SPA</html>")
+        }
+        let rocket = rocket::build().mount("/", (*APPLE_APP_SITE_ASSOCIATION_PAGES).clone()).mount("/", rocket::routes![catch_all]);
+        let client = Client::tracked(rocket).await.unwrap();
+
+        // (The only spec that reads this variable, so setting it can't race another.)
+        unsafe { std::env::remove_var("APPLE_APP_IDS") };
+        assert_eq!(client.get("/.well-known/apple-app-site-association").dispatch().await.status(), Status::NotFound);
+
+        unsafe { std::env::set_var("APPLE_APP_IDS", "ABCDE12345.org.rellm.app") };
+        let response = client.get("/.well-known/apple-app-site-association").dispatch().await;
+        assert_eq!(response.status(), Status::Ok);
+        assert_eq!(response.content_type().map(|t| t.to_string()), Some("application/json".to_string()));
+        let body = response.into_string().await.unwrap();
+        assert!(body.contains("ABCDE12345.org.rellm.app"), "{body}");
+        unsafe { std::env::remove_var("APPLE_APP_IDS") };
+    }
+}

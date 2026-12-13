@@ -20,6 +20,15 @@ final class AppRouteTests: XCTestCase {
         XCTAssertNil(route("ftp://rellm.org/post/abc"))
     }
 
+    func testTheMessagesPageOpensInTheAppButOnlyOnAKnownServer() {
+        XCTAssertEqual(route("https://rellm.org/messages"), .messages)
+        XCTAssertEqual(route("https://rellm.org/messages/"), .messages)
+        XCTAssertEqual(route("https://rellm.org/messages?x=1"), .messages)
+        XCTAssertNil(route("https://evil.example/messages"))
+        XCTAssertNil(route("https://rellm.org/messages/extra"))
+        XCTAssertNil(route("https://rellm.org/messages/extra/more"))
+    }
+
     func testAMentionBecomesAProfileRoute() {
         let url = ProfileRef.rellm(username: "ann", host: "rellm.org").url!
         XCTAssertEqual(AppRoute(url: url, knownHosts: known), .profile(.rellm(username: "ann", host: "rellm.org")))
