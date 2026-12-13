@@ -34,7 +34,7 @@ class MainActivity : ComponentActivity() {
         // reader had got to.
         if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) handle(intent)
         // Background audio shows a media notification, which Android 13+ allows only with the notification permission: ask the first time audio starts.
-        val askForNotifications = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
+        val askForNotifications = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { model.push.refreshPermission() }
         // Asked once, ever: whatever the reader answers (or if they dismiss it) is respected, and choosing audio again doesn't ask again -- playback
         // works without it, and they can grant it in the system settings.
         val prompts = getSharedPreferences("prompts", MODE_PRIVATE)
@@ -49,8 +49,21 @@ class MainActivity : ComponentActivity() {
                 if (wants) model.wantsNotificationPermission.value = false
             }
         }
-        // Each time the app comes back to the foreground, re-read the server's branding if it is a while old.
-        lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { model.refreshIfStale() } }
+        // Push notifications need the same permission: asked once, the first time a signed-in account could use them; and whenever the reader switches
+        // "Push Notifications" on without it (then even if asked before -- the system may answer without a dialog, and the setting says what to do).
+        model.push.onWantsPermission = { model.wantsNotificationPermission.value = true }
+        lifecycleScope.launch {
+            model.push.askForPermissionNow.collect { now ->
+                if (now) {
+                    model.push.askForPermissionNow.value = false
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                        askForNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                }
+            }
+        }
+        // Each time the app comes back to the foreground, re-read the server's branding if it is a while old, and the notification permission (it can be changed in the system's settings).
+        lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { model.push.refreshPermission(); model.refreshIfStale() } }
         // A video playing when the app is left carries on in the system's Picture in Picture window (set up in advance on Android 12+, which enters it by itself).
         lifecycleScope.launch { snapshotFlow { model.video.progress.isPlaying to model.video.aspect }.collect { model.video.pipParams()?.let { p -> runCatching { setPictureInPictureParams(p) } } } }
         setContent { CompositionLocalProvider(LocalInPictureInPicture provides inPip) { AppRoot(model) } }

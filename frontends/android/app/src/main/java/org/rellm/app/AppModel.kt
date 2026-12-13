@@ -50,6 +50,8 @@ class AppModel(context: Context) {
     val accounts = AccountService(KeystoreSecretStore(appContext), rpc, deviceName = null, pendingStore = KeystoreSecretStore(appContext, "mastodon_pending"))
     val loader = FeedLoader(accounts, rpc, endpoint.host)
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    /** Push notifications (Firebase): this device's registration with the servers of the accounts that are on. */
+    val push = org.rellm.app.push.PushCenter(appContext, accounts, prefs, scope)
     /** The one open video: in a post, the viewer, the mini player or the system's Picture in Picture window. */
     val video = org.rellm.app.media.VideoCenter(appContext, prefs, scope)
 
@@ -136,6 +138,8 @@ class AppModel(context: Context) {
             DestinationTrust.shared.setNetworkHosts(book.approvedNetworkHosts)
         }
         accounts.load()
+        // Also when the process was started only to show a push (no activity): Firebase must be set up for its service to run.
+        push.start()
         refreshStarBadges()
         scope.launch {
             // Keep the tokens fresh (they last 15 minutes) and follow sign-ins, sign-outs and switches.

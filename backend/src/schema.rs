@@ -176,6 +176,16 @@ diesel::table! {
 }
 
 diesel::table! {
+    fcm_devices (id) {
+        id -> Int8,
+        user_id -> Int8,
+        registration_token -> Varchar,
+        package_name -> Varchar,
+        created_at -> Timestamp,
+    }
+}
+
+diesel::table! {
     federated_accounts (id) {
         id -> Int8,
         federated_server_id -> Nullable<Int8>,
@@ -754,6 +764,7 @@ diesel::joinable!(auth_attempts -> users (user_id));
 diesel::joinable!(contact_consents -> users (user_id));
 diesel::joinable!(event_embeddings -> events (event_id));
 diesel::joinable!(events -> posts (post_id));
+diesel::joinable!(fcm_devices -> users (user_id));
 diesel::joinable!(federated_accounts -> federated_servers (federated_server_id));
 diesel::joinable!(federated_accounts -> users (user_id));
 diesel::joinable!(federated_profiles -> federated_users (federated_user_id));
@@ -812,6 +823,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     contact_verification_sends,
     event_embeddings,
     events,
+    fcm_devices,
     federated_accounts,
     federated_profiles,
     federated_servers,

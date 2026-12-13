@@ -145,6 +145,7 @@ fun SettingsPage() {
     val branding by model.branding.collectAsState()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Settings", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        NotificationsSetting()
         SectionHeader("Default Posts Feed")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(prefs.defaultFeed == null, { prefs.chooseDefaultFeed(null) }, label = { Text("Server's (${branding.defaultFeedMode.title})") })

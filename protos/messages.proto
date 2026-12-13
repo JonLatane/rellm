@@ -235,6 +235,23 @@ message UnregisterApnsDeviceRequest {
   string device_token = 1;
 }
 
+// Registers (or re-registers) an Android phone or tablet running the native Rellm app to get push notifications for the current
+// user, through Firebase Cloud Messaging. See [`RegisterFcmDevice`](#grpc-api-RegisterFcmDevice)'s own RPC doc comment.
+message RegisterFcmDeviceRequest {
+  // The registration token Firebase Cloud Messaging hands the app (`FirebaseMessaging.getToken`).
+  string registration_token = 1;
+  // The app's package name (its application ID), one per brand: `org.rellm.app`. The server can limit which apps may register
+  // (`FCM_ALLOWED_PACKAGE_NAMES`).
+  string package_name = 2;
+}
+
+// Unregisters a Firebase Cloud Messaging registration token for the current user, e.g. on sign-out. See
+// [`UnregisterFcmDevice`](#grpc-api-UnregisterFcmDevice)'s own RPC doc comment.
+message UnregisterFcmDeviceRequest {
+  // The token to unregister, as previously passed to [`RegisterFcmDevice`](#grpc-api-RegisterFcmDevice).
+  string registration_token = 1;
+}
+
 enum MessageListingType {
   // Gets messages sent to the current user, and messages (purportedly) sent by the user.
   PERSONAL_MESSAGES = 0;

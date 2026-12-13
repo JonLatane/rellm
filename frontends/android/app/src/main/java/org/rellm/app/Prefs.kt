@@ -22,6 +22,12 @@ class Prefs(context: Context) {
     var disabledEmbeds by mutableStateOf(prefs.getStringSet("disabledEmbeds", emptySet())!!.mapNotNull { n -> EmbedNetwork.entries.firstOrNull { it.name == n } }.toSet())
         private set
 
+    /** "Push Notifications": whether this device is registered with the servers of the accounts that are switched on (starts on; the system still asks permission). */
+    var pushEnabled by mutableStateOf(prefs.getBoolean("pushEnabled", true))
+        private set
+
+    fun choosePushEnabled(value: Boolean) { pushEnabled = value; prefs.edit().putBoolean("pushEnabled", value).apply() }
+
     // Debug switches last for the session only, as on the web.
     var showFeaturedPosts by mutableStateOf(false)
     var showSensitiveMedia by mutableStateOf(false)

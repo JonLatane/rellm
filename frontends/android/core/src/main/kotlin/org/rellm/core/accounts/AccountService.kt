@@ -27,6 +27,7 @@ import org.rellm.core.federation.Pkce
 import org.rellm.core.federation.get
 import org.rellm.core.federation.text
 import rellm.Authentication
+import rellm.Messages
 import rellm.Users
 
 enum class AccountError { UNKNOWN_ACCOUNT, VERIFICATION_REQUIRED, NOT_SIGNED_IN, SESSION_ENDED, NO_PENDING_SIGN_IN }
@@ -71,6 +72,8 @@ class AccountService(
     /** One refresh at a time per account (and whether it runs with a sign-out's one-call approval): concurrent callers share it. */
     private val refreshes = HashMap<String, Pair<Boolean, CompletableDeferred<String>>>()
     private val lock = Mutex()
+    /** What this launch has told each server about the push device (see `syncPush`). */
+    internal val push = PushState()
 
     // Persistence
 
@@ -164,6 +167,8 @@ class AccountService(
         return refresh(accountId, approving)
     }
 
+    internal suspend fun refreshedAccessToken(accountId: String, approving: Boolean = false): String = refresh(accountId, approving)
+
     private suspend fun refresh(accountId: String, approving: Boolean = false): String {
         val running: CompletableDeferred<String>
         val runningApproves: Boolean
@@ -248,6 +253,16 @@ class AccountService(
 
     suspend fun signOut(accountId: String) {
         val account = book.rellm.firstOrNull { it.id == accountId } ?: return
+        push.beginTeardown(accountId)
+        try {
+            signOutBeginning(account)
+        } finally {
+            push.endTeardown(accountId)
+        }
+    }
+
+    private suspend fun signOutBeginning(account: RellmAccount) {
+        val accountId = account.id
         // The reader's own deliberate sign-out reaches the account's server whatever its approval (a paused private one too), for this call only:
         // the session must end there, not just here. The ordinary route is tried first; only an attempt that never reached the server -- not one the
         // server answered -- is repeated with the one-call approval.
@@ -257,6 +272,12 @@ class AccountService(
                     suspend fun delete(token: String) =
                         rpc.callUnit("DeleteRefreshToken", Authentication.DeleteRefreshTokenRequest.getDefaultInstance(), endpoint(account.host), token, approving)
                     try {
+                        // This device stops getting the account's pushes (best effort: the session ending below does the same).
+                        push.device()?.let { device ->
+                            runCatching {
+                                rpc.callUnit("UnregisterFcmDevice", Messages.UnregisterFcmDeviceRequest.newBuilder().setRegistrationToken(device.token).build(), endpoint(account.host), accessToken(accountId, approving), approving)
+                            }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                        }
                         delete(accessToken(accountId, approving))
                     } catch (e: RpcException) {
                         // The stored access token is no good (expired early, revoked): the session itself may still be live, so end it with a fresh one.
@@ -276,6 +297,7 @@ class AccountService(
             }
         }
         update { it.copy(rellm = it.rellm.filter { a -> a.id != accountId }) }
+        push.noteForgotten(accountId)
     }
 
     /** A refresh whose caller went away before it finished: whoever was waiting on it asks again. */

@@ -50,8 +50,10 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" android:host="${serverHost}" android:pathPrefix="/post/" />
                 <data android:scheme="https" android:host="${serverHost}" android:pathPrefix="/event/" />
+                <data android:scheme="https" android:host="${serverHost}" android:path="/messages" />
                 <data android:scheme="https" android:host="www.${serverHost}" android:pathPrefix="/post/" />
                 <data android:scheme="https" android:host="www.${serverHost}" android:pathPrefix="/event/" />
+                <data android:scheme="https" android:host="www.${serverHost}" android:path="/messages" />
             </intent-filter>
 
             <!-- Sharing text, a link or pictures and videos to the app starts a post with them. -->
@@ -69,6 +71,16 @@
                 <data android:mimeType="video/*" />
             </intent-filter>
         </activity>
+
+        <!-- Push notifications (Firebase Cloud Messaging): a new token, and a message to show while the app is closed. Only used when this brand has a
+             Firebase app (brand.properties); without one nothing ever calls it. -->
+        <service
+            android:name=".push.RellmMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
 
         <!-- Hands a downloaded copy of a media file to the share sheet (and nothing else). -->
         <provider

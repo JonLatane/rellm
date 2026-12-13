@@ -512,6 +512,12 @@ impl Rellm for RellmService {
     async fn unregister_apns_device(&self, request: Request<UnregisterApnsDeviceRequest>) -> Result<Response<()>, Status> {
         authenticated_rpc!(self, rpcs::unregister_apns_device, request)
     }
+    async fn register_fcm_device(&self, request: Request<RegisterFcmDeviceRequest>) -> Result<Response<()>, Status> {
+        authenticated_rpc!(self, rpcs::register_fcm_device, request)
+    }
+    async fn unregister_fcm_device(&self, request: Request<UnregisterFcmDeviceRequest>) -> Result<Response<()>, Status> {
+        authenticated_rpc!(self, rpcs::unregister_fcm_device, request)
+    }
     async fn get_push_subscription_status(
         &self,
         request: Request<GetPushSubscriptionStatusRequest>,

@@ -1,4 +1,5 @@
 pub mod apns;
+pub mod fcm;
 
 use std::sync::Arc;
 
@@ -134,7 +135,13 @@ async fn send_message_notifications(
     } else {
         vec![]
     };
-    if subscriptions.is_empty() && devices.is_empty() {
+    let fcm_sender = fcm::FcmSender::shared();
+    let android_devices = if fcm_sender.is_some() {
+        models::get_fcm_devices_for_users(&recipient_user_ids, &mut conn).map_err(|e| e.to_string())?
+    } else {
+        vec![]
+    };
+    if subscriptions.is_empty() && devices.is_empty() && android_devices.is_empty() {
         return Ok(());
     }
 
@@ -160,6 +167,13 @@ async fn send_message_notifications(
             }
             (Err(error), _) => log::warn!("Web Push not sent: {}", error),
             (_, Err(error)) => log::warn!("Web Push not sent: {}", error),
+        }
+    }
+
+    if let Some(fcm_sender) = fcm_sender {
+        let notification = fcm::FcmNotification { title: title.clone(), body: body.clone(), url: url.clone(), host: frontend_host.clone() };
+        for device in android_devices {
+            fcm_sender.send(&device, &notification, &mut conn).await;
         }
     }
 
@@ -302,7 +316,8 @@ async fn send_fulfillment_note_notifications(
     let mut conn = pool.get().map_err(|e| e.to_string())?;
     let web_push_config = stored_web_push_config(&mut conn)?;
     let apns_sender = apns::ApnsSender::shared();
-    if web_push_config.is_none() && apns_sender.is_none() {
+    let fcm_sender = fcm::FcmSender::shared();
+    if web_push_config.is_none() && apns_sender.is_none() && fcm_sender.is_none() {
         return Ok(());
     }
     let frontend_host = stored_frontend_host(&mut conn)?;
@@ -317,7 +332,12 @@ async fn send_fulfillment_note_notifications(
     } else {
         vec![]
     };
-    if subscriptions.is_empty() && devices.is_empty() {
+    let android_devices = if fcm_sender.is_some() {
+        models::get_fcm_devices_for_users(&user_ids, &mut conn).map_err(|e| e.to_string())?
+    } else {
+        vec![]
+    };
+    if subscriptions.is_empty() && devices.is_empty() && android_devices.is_empty() {
         return Ok(());
     }
 
@@ -351,6 +371,18 @@ async fn send_fulfillment_note_notifications(
                 }
             }
             Err(error) => log::warn!("Web Push not sent: {}", error),
+        }
+    }
+
+    if let Some(fcm_sender) = fcm_sender {
+        for device in android_devices {
+            let notification = fcm::FcmNotification {
+                title: title.clone(),
+                body: body.clone(),
+                url: url_for(device.user_id),
+                host: frontend_host.clone(),
+            };
+            fcm_sender.send(&device, &notification, &mut conn).await;
         }
     }
 

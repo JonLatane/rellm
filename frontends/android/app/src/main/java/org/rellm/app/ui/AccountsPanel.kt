@@ -817,6 +817,7 @@ private fun SettingsTab() {
     var menu by remember { mutableStateOf(false) }
     val current = prefs.defaultFeed ?: branding.defaultFeedMode
     androidx.compose.foundation.lazy.LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        item { NotificationsSetting() }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Default Posts Feed", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)

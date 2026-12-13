@@ -1239,6 +1239,15 @@ service Rellm {
   // Unregisters a device token for the calling user, e.g. on sign-out. *Authenticated.* Not an error if it isn't registered.
   rpc UnregisterApnsDevice(UnregisterApnsDeviceRequest) returns (google.protobuf.Empty) {}
 
+  // Registers (or re-registers) an Android device running the native Rellm app (a Firebase Cloud Messaging registration token), so new
+  // Messages and fulfillment notes push a notification to it, as [`RegisterApnsDevice`](#grpc-api-RegisterApnsDevice) does for iPhones.
+  // *Authenticated.* The same token can be registered for several accounts (one per signed-in account on the device); re-registering
+  // updates it in place. Like the other push registrations this isn't an error when the server has no FCM credentials configured
+  // (`FCM_SERVICE_ACCOUNT_JSON` in its environment): nothing is sent until it has.
+  rpc RegisterFcmDevice(RegisterFcmDeviceRequest) returns (google.protobuf.Empty) {}
+  // Unregisters a registration token for the calling user, e.g. on sign-out. *Authenticated.* Not an error if it isn't registered.
+  rpc UnregisterFcmDevice(UnregisterFcmDeviceRequest) returns (google.protobuf.Empty) {}
+
   // Follow (or request to follow) a user. *Authenticated.*
   rpc CreateFollow(Follow) returns (Follow) {}
   // Used to approve follow requests. *Authenticated.*

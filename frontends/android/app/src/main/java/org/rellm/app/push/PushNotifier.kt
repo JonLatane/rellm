@@ -1,0 +1,60 @@
+package org.rellm.app.push
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import org.rellm.app.MainActivity
+import org.rellm.app.R
+import org.rellm.core.accounts.PushPayload
+
+/** Draws a push as a system notification; tapping it opens the link it carries (Messages for a new message) in the app. */
+object PushNotifier {
+    private const val CHANNEL = "messages"
+    private const val TAG = "push"
+
+    fun show(context: Context, payload: PushPayload) {
+        val manager = NotificationManagerCompat.from(context)
+        if (!manager.areNotificationsEnabled()) return
+        if (android.os.Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+        ensureChannel(context)
+
+        // An explicit intent to this app's own activity: the link is data for the app to route (or hand to the browser), never somewhere else to start.
+        val open = Intent(context, MainActivity::class.java).apply {
+            if (payload.url != null) { action = Intent.ACTION_VIEW; data = Uri.parse(payload.url) } else action = Intent.ACTION_MAIN
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        val id = (payload.url ?: payload.title).hashCode()
+        val tap = PendingIntent.getActivity(context, id, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val appName = context.getString(R.string.app_name)
+        // On the lock screen: the fact of a message, not its text.
+        val publicVersion = NotificationCompat.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_stat_notify).setContentTitle(appName).setContentText("New message").build()
+        val notification = NotificationCompat.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_notify)
+            .setContentTitle(payload.title.ifEmpty { appName })
+            .setContentText(payload.body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(payload.body))
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicVersion)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(tap)
+            .build()
+        runCatching { manager.notify(TAG, id, notification) }
+    }
+
+    private fun ensureChannel(context: Context) {
+        if (android.os.Build.VERSION.SDK_INT < 26) return
+        val manager = context.getSystemService(NotificationManager::class.java)
+        if (manager.getNotificationChannel(CHANNEL) != null) return
+        manager.createNotificationChannel(NotificationChannel(CHANNEL, "Messages", NotificationManager.IMPORTANCE_HIGH).apply { description = "New messages and subscription updates" })
+    }
+}

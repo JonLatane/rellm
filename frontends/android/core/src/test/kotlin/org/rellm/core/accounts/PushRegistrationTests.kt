@@ -1,0 +1,144 @@
+package org.rellm.core.accounts
+
+import kotlinx.coroutines.runBlocking
+import org.rellm.core.HttpRequest
+import org.rellm.core.HttpResponse
+import org.rellm.core.HttpTransport
+import org.rellm.core.RellmRpc
+import rellm.Messages
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/** FCM registration: the plan (the iOS `PushRegistrations` rules) and the calls it makes. */
+class PushRegistrationTests {
+    private val device = PushDevice("tok-1", "org.rellm.app")
+
+    private fun account(id: String, enabled: Boolean = true, needsPassword: Boolean = false) =
+        RellmAccount(host = "rellm.example", userId = id, username = "u$id", refreshToken = "r$id", enabled = enabled, needsPassword = needsPassword)
+
+    private class MemoryStore : SecretStore {
+        var text: String? = null
+        override fun read() = text
+        override fun write(value: String?) { text = value }
+    }
+
+    @Test fun nothingIsPlannedWithoutADevice() {
+        assertEquals(emptyList(), PushRegistrations().plan(listOf(account("1")), null, true))
+    }
+
+    @Test fun switchedOnAccountsRegisterAndOthersUnregisterOnce() {
+        val on = account("1")
+        val off = account("2", enabled = false)
+        val ended = account("3", needsPassword = true)
+        var registrations = PushRegistrations()
+        assertEquals(listOf(PushAction.Register(on.id), PushAction.Unregister(off.id)), registrations.plan(listOf(on, off, ended), device, true))
+
+        registrations = registrations.didRegister(on.id, device).didUnregister(off.id)
+        assertEquals(emptyList(), registrations.plan(listOf(on, off, ended), device, true), "nothing changed, nothing sent")
+
+        // Switching the account on registers it (and clears its "off" mark); the setting off unregisters everything.
+        val nowOn = off.copy(enabled = true)
+        assertEquals(listOf(PushAction.Register(nowOn.id)), registrations.plan(listOf(on, nowOn), device, true))
+        assertEquals(listOf(PushAction.Unregister(on.id)), registrations.plan(listOf(on, nowOn), device, false), "the account already told it is off isn't told again")
+    }
+
+    @Test fun aChangedTokenReplacesTheOldOne() {
+        val a = account("1")
+        val registrations = PushRegistrations().didRegister(a.id, device)
+        val fresh = device.copy(token = "tok-2")
+        assertEquals(listOf(PushAction.Replace(a.id, "tok-1"), PushAction.Register(a.id)), registrations.plan(listOf(a), fresh, true))
+        // A changed package alone just registers again (same token: the server updates the row in place).
+        assertEquals(listOf(PushAction.Register(a.id)), registrations.plan(listOf(a), device.copy(packageName = "org.rellm.other"), true))
+    }
+
+    @Test fun forgettingAnAccountClearsItsState() {
+        val a = account("1")
+        val registrations = PushRegistrations().didRegister(a.id, device).forget(a.id)
+        assertEquals(listOf(PushAction.Register(a.id)), registrations.plan(listOf(a), device, true))
+        assertEquals(listOf(PushAction.Unregister(a.id)), PushRegistrations().didUnregister(a.id).forget(a.id).plan(listOf(a.copy(enabled = false)), device, true))
+    }
+
+    /** Answers the push RPCs over gRPC-Web and records them (and `DeleteRefreshToken`), in order. */
+    private class Server : HttpTransport {
+        val calls = mutableListOf<String>()
+        var failRegister = false
+        private fun frame(flag: Int, payload: ByteArray) = byteArrayOf(flag.toByte()) + java.nio.ByteBuffer.allocate(4).putInt(payload.size).array() + payload
+        private fun ok() = HttpResponse(200, mapOf("content-type" to "application/grpc-web+proto"), frame(0, ByteArray(0)) + frame(0x80, "grpc-status: 0\r\n".toByteArray()))
+        override suspend fun send(request: HttpRequest): HttpResponse {
+            val body = request.body ?: ByteArray(0)
+            val message = if (body.size >= 5) body.copyOfRange(5, body.size) else ByteArray(0)
+            val method = request.url.substringAfterLast("/")
+            return when (method) {
+                "RegisterFcmDevice" -> {
+                    val r = Messages.RegisterFcmDeviceRequest.parseFrom(message)
+                    calls += "register:${r.registrationToken}:${r.packageName}"
+                    if (failRegister) HttpResponse(503, emptyMap(), ByteArray(0)) else ok()
+                }
+                "UnregisterFcmDevice" -> {
+                    calls += "unregister:${Messages.UnregisterFcmDeviceRequest.parseFrom(message).registrationToken}"
+                    ok()
+                }
+                "DeleteRefreshToken" -> { calls += "delete-session"; ok() }
+                else -> HttpResponse(404, emptyMap(), ByteArray(0))
+            }
+        }
+    }
+
+    private fun signedIn(server: Server, vararg accounts: RellmAccount): AccountService {
+        val service = AccountService(MemoryStore(), rpc = RellmRpc(server))
+        val far = System.currentTimeMillis() + 3_600_000
+        service.update { it.copy(rellm = accounts.map { a -> a.copy(accessToken = "access", accessTokenExpiresAt = far) }) }
+        return service
+    }
+
+    @Test fun syncRegistersOnTheSwitchedOnAccountsAndOnlyOnce() = runBlocking {
+        val server = Server()
+        val on = account("1")
+        val off = account("2", enabled = false)
+        val service = signedIn(server, on, off)
+
+        service.syncPush(device, enabled = true)
+        assertEquals(listOf("register:tok-1:org.rellm.app", "unregister:tok-1"), server.calls)
+
+        server.calls.clear()
+        service.syncPush(device, enabled = true)
+        assertTrue(server.calls.isEmpty(), "a second sync with nothing changed sends nothing: ${server.calls}")
+    }
+
+    @Test fun aFailedRegistrationIsTriedAgainAtTheNextSync() = runBlocking {
+        val server = Server().apply { failRegister = true }
+        val service = signedIn(server, account("1"))
+        service.syncPush(device, enabled = true)
+        server.failRegister = false
+        server.calls.clear()
+        service.syncPush(device, enabled = true)
+        assertEquals(listOf("register:tok-1:org.rellm.app"), server.calls)
+    }
+
+    @Test fun aTokenRetiredByANewOneComesOffEveryAccount() = runBlocking {
+        val server = Server()
+        val service = signedIn(server, account("1"))
+        service.syncPush(device, enabled = true)
+        server.calls.clear()
+        service.syncPush(device.copy(token = "tok-2"), enabled = true, retiring = device)
+        assertEquals(listOf("unregister:tok-1", "register:tok-2:org.rellm.app"), server.calls)
+    }
+
+    @Test fun signingOutUnregistersBeforeTheSessionEnds() = runBlocking {
+        val server = Server()
+        val a = account("1")
+        val service = signedIn(server, a)
+        service.syncPush(device, enabled = true)
+        server.calls.clear()
+        service.signOut(a.id)
+        assertEquals(listOf("unregister:tok-1", "delete-session"), server.calls)
+        assertTrue(service.book.rellm.isEmpty())
+
+        // Signing the same account back in registers it afresh: the sign-out forgot it.
+        service.update { it.copy(rellm = listOf(a.copy(accessToken = "access", accessTokenExpiresAt = System.currentTimeMillis() + 3_600_000))) }
+        server.calls.clear()
+        service.syncPush(device, enabled = true)
+        assertEquals(listOf("register:tok-1:org.rellm.app"), server.calls)
+    }
+}

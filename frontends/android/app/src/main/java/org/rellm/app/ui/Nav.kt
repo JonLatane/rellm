@@ -115,7 +115,12 @@ class Nav(val tabCount: () -> Int) {
     /** Opens a link: a Rellm post/event/profile in the app, anything else in the browser. */
     fun openLink(url: String) {
         val route = AppRoutes.parse(url, mainHost)
-        if (route != null) push(route) else externalLink = url
+        when {
+            route != null -> push(route)
+            // A link to Messages (a push notification's tap): the Messages panel, which shows every account's conversations.
+            AppRoutes.isMessagesLink(url) -> open(Panel.MESSAGES)
+            else -> externalLink = url
+        }
     }
 
     fun openProfile(ref: ProfileRef, mainHost: String) {
@@ -131,6 +136,12 @@ object AppRoutes {
         "", "posts", "events", "people", "about", "market", "media", "video", "audio", "images", "sessions", "messages", "starred", "calendar.ics", "rss.xml", "atom.xml",
         "post", "event", "user", "group", "auth", "settings", "login", "create", "search",
     )
+
+    /** `https://<host>/messages` (any query or fragment): the Messages panel needs no host -- it lists every account's conversations. */
+    fun isMessagesLink(raw: String): Boolean {
+        val uri = runCatching { URI(raw.trim()) }.getOrNull() ?: return false
+        return uri.scheme == "https" && !uri.host.isNullOrEmpty() && (uri.path ?: "").trimEnd('/') == "/messages"
+    }
 
     fun parse(raw: String, mainHost: String, knownHosts: Set<String> = setOf(mainHost)): Route? {
         val uri = runCatching { URI(raw.trim()) }.getOrNull() ?: return null

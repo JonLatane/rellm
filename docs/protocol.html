@@ -262,6 +262,9 @@ svg { z-index: 99; position: fixed; border: 0px; top: 0px; right: 0; }
             <p><a href="#rellm-RegisterApnsDeviceRequest">RegisterApnsDeviceRequest</a></p>
           </li>
           <li>
+            <p><a href="#rellm-RegisterFcmDeviceRequest">RegisterFcmDeviceRequest</a></p>
+          </li>
+          <li>
             <p><a href="#rellm-RegisterPushSubscriptionRequest">RegisterPushSubscriptionRequest</a></p>
           </li>
           <li>
@@ -269,6 +272,9 @@ svg { z-index: 99; position: fixed; border: 0px; top: 0px; right: 0; }
           </li>
           <li>
             <p><a href="#rellm-UnregisterApnsDeviceRequest">UnregisterApnsDeviceRequest</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-UnregisterFcmDeviceRequest">UnregisterFcmDeviceRequest</a></p>
           </li>
           <li>
             <p><a href="#rellm-UnregisterPushSubscriptionRequest">UnregisterPushSubscriptionRequest</a></p>
@@ -2325,6 +2331,18 @@ directory</a> is (<code>{name}</code> denotes a
           <td><a href="#rellm-UnregisterApnsDeviceRequest">UnregisterApnsDeviceRequest</a></td>
           <td><a href="#google-protobuf-Empty">.google.protobuf.Empty</a></td>
           <td>Unregisters a device token for the calling user, e.g. on sign-out. <em>Authenticated.</em> Not an error if it isn't registered.</td>
+        </tr>
+        <tr>
+          <td>RegisterFcmDevice</td>
+          <td><a href="#rellm-RegisterFcmDeviceRequest">RegisterFcmDeviceRequest</a></td>
+          <td><a href="#google-protobuf-Empty">.google.protobuf.Empty</a></td>
+          <td>Registers (or re-registers) an Android device running the native Rellm app (a Firebase Cloud Messaging registration token), so new Messages and fulfillment notes push a notification to it, as <a href="#grpc-api-RegisterApnsDevice"><code>RegisterApnsDevice</code></a> does for iPhones. <em>Authenticated.</em> The same token can be registered for several accounts (one per signed-in account on the device); re-registering updates it in place. Like the other push registrations this isn't an error when the server has no FCM credentials configured (<code>FCM_SERVICE_ACCOUNT_JSON</code> in its environment): nothing is sent until it has.</td>
+        </tr>
+        <tr>
+          <td>UnregisterFcmDevice</td>
+          <td><a href="#rellm-UnregisterFcmDeviceRequest">UnregisterFcmDeviceRequest</a></td>
+          <td><a href="#google-protobuf-Empty">.google.protobuf.Empty</a></td>
+          <td>Unregisters a registration token for the calling user, e.g. on sign-out. <em>Authenticated.</em> Not an error if it isn't registered.</td>
         </tr>
         <tr>
           <td>CreateFollow</td>
@@ -5904,6 +5922,36 @@ directory</a> is (<code>{name}</code> denotes a
         </tr>
       </tbody>
     </table>
+    <p><a name="rellm-RegisterFcmDeviceRequest"></a></p>
+    <h3 id="registerfcmdevicerequest"><a class="anchor" aria-hidden="true" tabindex="-1" href="#registerfcmdevicerequest"><span class="octicon octicon-link"></span></a>RegisterFcmDeviceRequest</h3>
+    <p>
+      Registers (or re-registers) an Android phone or tablet running the native Rellm app to get push notifications for the current
+      user, through Firebase Cloud Messaging. See <a href="#grpc-api-RegisterFcmDevice"><code>RegisterFcmDevice</code></a>'s own RPC doc comment.
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Label</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>registration_token</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>The registration token Firebase Cloud Messaging hands the app (<code>FirebaseMessaging.getToken</code>).</td>
+        </tr>
+        <tr>
+          <td>package_name</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>The app's package name (its application ID), one per brand: <code>org.rellm.app</code>. The server can limit which apps may register (<code>FCM_ALLOWED_PACKAGE_NAMES</code>).</td>
+        </tr>
+      </tbody>
+    </table>
     <p><a name="rellm-RegisterPushSubscriptionRequest"></a></p>
     <h3 id="registerpushsubscriptionrequest"><a class="anchor" aria-hidden="true" tabindex="-1" href="#registerpushsubscriptionrequest"><span class="octicon octicon-link"></span></a>RegisterPushSubscriptionRequest</h3>
     <p>
@@ -5998,6 +6046,30 @@ directory</a> is (<code>{name}</code> denotes a
           <td><a href="#string">string</a></td>
           <td></td>
           <td>The device token to unregister, as previously passed to <a href="#grpc-api-RegisterApnsDevice"><code>RegisterApnsDevice</code></a>.</td>
+        </tr>
+      </tbody>
+    </table>
+    <p><a name="rellm-UnregisterFcmDeviceRequest"></a></p>
+    <h3 id="unregisterfcmdevicerequest"><a class="anchor" aria-hidden="true" tabindex="-1" href="#unregisterfcmdevicerequest"><span class="octicon octicon-link"></span></a>UnregisterFcmDeviceRequest</h3>
+    <p>
+      Unregisters a Firebase Cloud Messaging registration token for the current user, e.g. on sign-out. See
+      <a href="#grpc-api-UnregisterFcmDevice"><code>UnregisterFcmDevice</code></a>'s own RPC doc comment.
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Label</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>registration_token</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>The token to unregister, as previously passed to <a href="#grpc-api-RegisterFcmDevice"><code>RegisterFcmDevice</code></a>.</td>
         </tr>
       </tbody>
     </table>

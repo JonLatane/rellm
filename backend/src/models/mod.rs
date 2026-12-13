@@ -33,6 +33,8 @@ pub use push_subscription_models::*;
 
 mod apns_device_models;
 pub use apns_device_models::*;
+mod fcm_device_models;
+pub use fcm_device_models::*;
 
 mod federation_models;
 pub use federation_models::*;

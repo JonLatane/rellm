@@ -1,6 +1,8 @@
 package org.rellm.app
 
+import android.app.Activity
 import android.app.Application
+import android.os.Bundle
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
@@ -14,9 +16,23 @@ class RellmApplication : Application(), SingletonImageLoader.Factory {
     lateinit var model: AppModel
         private set
 
+    /** Whether an activity of the app is on screen: a push is shown only when it isn't (the open app already has the message). */
+    @Volatile var isInForeground = false
+        private set
+    private var started = 0
+
     override fun onCreate() {
         super.onCreate()
         model = AppModel(this)
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            override fun onActivityStarted(activity: Activity) { started++; isInForeground = true }
+            override fun onActivityStopped(activity: Activity) { started = (started - 1).coerceAtLeast(0); isInForeground = started > 0 }
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
+            override fun onActivityResumed(activity: Activity) {}
+            override fun onActivityPaused(activity: Activity) {}
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
+            override fun onActivityDestroyed(activity: Activity) {}
+        })
     }
 
     /** One image loader for the whole app: SVG (shield badges, small logos) as well as raster, with a disk cache. */

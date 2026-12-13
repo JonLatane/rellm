@@ -75,9 +75,11 @@
     - [MessagingGroup](#rellm-MessagingGroup)
     - [PushSubscription](#rellm-PushSubscription)
     - [RegisterApnsDeviceRequest](#rellm-RegisterApnsDeviceRequest)
+    - [RegisterFcmDeviceRequest](#rellm-RegisterFcmDeviceRequest)
     - [RegisterPushSubscriptionRequest](#rellm-RegisterPushSubscriptionRequest)
     - [SendMessageRequest](#rellm-SendMessageRequest)
     - [UnregisterApnsDeviceRequest](#rellm-UnregisterApnsDeviceRequest)
+    - [UnregisterFcmDeviceRequest](#rellm-UnregisterFcmDeviceRequest)
     - [UnregisterPushSubscriptionRequest](#rellm-UnregisterPushSubscriptionRequest)
   
     - [ApnsEnvironment](#rellm-ApnsEnvironment)
@@ -1384,6 +1386,8 @@ discarded and a fresh keypair generated, so it&#39;s single-use per completed/fa
 | GetPushSubscriptionStatus | [GetPushSubscriptionStatusRequest](#rellm-GetPushSubscriptionStatusRequest) | [GetPushSubscriptionStatusResponse](#rellm-GetPushSubscriptionStatusResponse) | Checks whether the calling user specifically (not just &#34;some account on this browser&#34;) has a [`PushSubscription`](#rellm-PushSubscription) registered for `endpoint`. *Authenticated.* Exists because a browser only ever exposes its own subscription&#39;s `endpoint`/keys, never *who* on the server side is registered against it - multiple local accounts on the same server can share one browser subscription (see [`RegisterPushSubscription`](#grpc-api-RegisterPushSubscription)&#39;s own doc comment), so knowing the endpoint alone isn&#39;t enough to know which of them are actually notified by it. |
 | RegisterApnsDevice | [RegisterApnsDeviceRequest](#rellm-RegisterApnsDeviceRequest) | [.google.protobuf.Empty](#google-protobuf-Empty) | Registers (or re-registers) a device running the native Rellm app (an Apple Push Notification service device token), so new Messages and fulfillment notes push a notification to it as [`RegisterPushSubscription`](#grpc-api-RegisterPushSubscription)&#39;s browsers do. *Authenticated.* The same token can be registered for several accounts (one per signed-in account on the device); re-registering updates it in place. Like Web Push registration this isn&#39;t an error when the server has no APNs credentials configured (`APNS_KEY_ID`, `APNS_TEAM_ID` and `APNS_PRIVATE_KEY` in its environment): nothing is sent until it has. |
 | UnregisterApnsDevice | [UnregisterApnsDeviceRequest](#rellm-UnregisterApnsDeviceRequest) | [.google.protobuf.Empty](#google-protobuf-Empty) | Unregisters a device token for the calling user, e.g. on sign-out. *Authenticated.* Not an error if it isn&#39;t registered. |
+| RegisterFcmDevice | [RegisterFcmDeviceRequest](#rellm-RegisterFcmDeviceRequest) | [.google.protobuf.Empty](#google-protobuf-Empty) | Registers (or re-registers) an Android device running the native Rellm app (a Firebase Cloud Messaging registration token), so new Messages and fulfillment notes push a notification to it, as [`RegisterApnsDevice`](#grpc-api-RegisterApnsDevice) does for iPhones. *Authenticated.* The same token can be registered for several accounts (one per signed-in account on the device); re-registering updates it in place. Like the other push registrations this isn&#39;t an error when the server has no FCM credentials configured (`FCM_SERVICE_ACCOUNT_JSON` in its environment): nothing is sent until it has. |
+| UnregisterFcmDevice | [UnregisterFcmDeviceRequest](#rellm-UnregisterFcmDeviceRequest) | [.google.protobuf.Empty](#google-protobuf-Empty) | Unregisters a registration token for the calling user, e.g. on sign-out. *Authenticated.* Not an error if it isn&#39;t registered. |
 | CreateFollow | [Follow](#rellm-Follow) | [Follow](#rellm-Follow) | Follow (or request to follow) a user. *Authenticated.* |
 | UpdateFollow | [Follow](#rellm-Follow) | [Follow](#rellm-Follow) | Used to approve follow requests. *Authenticated.* |
 | DeleteFollow | [Follow](#rellm-Follow) | [.google.protobuf.Empty](#google-protobuf-Empty) | Unfollow (or unrequest) a user. *Authenticated.* |
@@ -2878,6 +2882,23 @@ user. See [`RegisterApnsDevice`](#grpc-api-RegisterApnsDevice)&#39;s own RPC doc
 
 
 
+<a name="rellm-RegisterFcmDeviceRequest"></a>
+
+### RegisterFcmDeviceRequest
+Registers (or re-registers) an Android phone or tablet running the native Rellm app to get push notifications for the current
+user, through Firebase Cloud Messaging. See [`RegisterFcmDevice`](#grpc-api-RegisterFcmDevice)&#39;s own RPC doc comment.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| registration_token | [string](#string) |  | The registration token Firebase Cloud Messaging hands the app (`FirebaseMessaging.getToken`). |
+| package_name | [string](#string) |  | The app&#39;s package name (its application ID), one per brand: `org.rellm.app`. The server can limit which apps may register (`FCM_ALLOWED_PACKAGE_NAMES`). |
+
+
+
+
+
+
 <a name="rellm-RegisterPushSubscriptionRequest"></a>
 
 ### RegisterPushSubscriptionRequest
@@ -2925,6 +2946,22 @@ Unregisters a device token for the current user, e.g. on sign-out. See
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
 | device_token | [string](#string) |  | The device token to unregister, as previously passed to [`RegisterApnsDevice`](#grpc-api-RegisterApnsDevice). |
+
+
+
+
+
+
+<a name="rellm-UnregisterFcmDeviceRequest"></a>
+
+### UnregisterFcmDeviceRequest
+Unregisters a Firebase Cloud Messaging registration token for the current user, e.g. on sign-out. See
+[`UnregisterFcmDevice`](#grpc-api-UnregisterFcmDevice)&#39;s own RPC doc comment.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| registration_token | [string](#string) |  | The token to unregister, as previously passed to [`RegisterFcmDevice`](#grpc-api-RegisterFcmDevice). |
 
 
 

@@ -111,6 +111,65 @@ uses only the Python standard library (and `openssl` to sign the service account
 A new release lands as *completed* on the track; if the app is still a draft in the Play Console, Play only accepts `draft` releases --
 finish the app's setup there first.
 
+## Push notifications (Firebase Cloud Messaging)
+
+A new message or subscription note reaches the phone while the app is closed, like the web app's Web Push and the iOS app's APNs pushes. The
+app registers its Firebase token with the server of every signed-in, switched-on Rellm account (`RegisterFcmDevice`; `UnregisterFcmDevice` for the
+rest, on sign-out and when the Settings switch is off), and each server sends a *data* message through the FCM HTTP v1 API, which the app turns into a
+notification (silent while the app is open -- the inbox stream has already updated the screen). A tap opens Messages. A build with no Firebase app
+(the default: the four `firebase*` values in `brand.properties` are blank) has no push and works exactly as before.
+
+**Per brand (the app side)**
+
+1. In the [Firebase console](https://console.firebase.google.com/) create (or pick) a project -- one project can hold every brand's app -- and
+   **Add app -> Android** with the brand's package name (`applicationId`, e.g. `org.rellm.app`). Skip the `google-services.json` download and the
+   "add the SDK" steps: the app is configured from `brand.properties`, with no Google Services plugin.
+2. From *Project settings -> General -> Your apps* (or the `google-services.json` you may download for reference) copy four values into the brand's
+   `brand.properties`: `firebaseProjectId` (`project_id`), `firebaseAppId` (`mobilesdk_app_id`, `1:123456789:android:abc...`), `firebaseApiKey`
+   (`current_key`, `AIza...`) and `firebaseSenderId` (`project_number`). They identify the app and ship in every APK; they are not secrets.
+   (The `FIREBASE_PROJECT_ID`, `FIREBASE_APP_ID`, `FIREBASE_API_KEY` and `FIREBASE_SENDER_ID` environment variables override them for a build, e.g.
+   a fork's own project.) Commit them and the next build has push. Optionally restrict the API key to the *Firebase Cloud Messaging* /
+   *Firebase Installations* APIs and the app's package + signing certificate in Google Cloud.
+3. Android 13+ asks for the *Notifications* permission the first time a signed-in account could use pushes (and the "Push Notifications" switch in
+   the Accounts panel's Settings tab asks again, or points to the system settings, when it was refused). Before 13 pushes just work.
+
+**Per server (the backend side)**
+
+1. In Google Cloud (the Firebase project's own project), make sure the **Firebase Cloud Messaging API** is enabled, then in Firebase console ->
+   *Project settings -> Service accounts* **Generate new private key**: a JSON file for a service account that may send messages (the default
+   *firebase-adminsdk* account can).
+2. Give the server that file's contents as `FCM_SERVICE_ACCOUNT_JSON` -- on Kubernetes, the optional secret `rellm-fcm` (the server deployments
+   already read it; no change to them is needed):
+   ```bash
+   kubectl create secret generic rellm-fcm --from-file=service-account-json=./firebase-service-account.json
+   ```
+   and restart the server pods. Locally, put it in `backend/.env` (see `.env-example`). Unset, the server accepts registrations but sends nothing.
+   One project's key serves every brand's app in it; if the project also holds apps whose devices must not register here, list the allowed package
+   names (comma-separated) in `FCM_ALLOWED_PACKAGE_NAMES`. **A server only notifies the apps registered in the Firebase project of its own
+   key**, so a brand served by its own server (Bull City Social, Oak City Social) needs that server given the key of the project holding that
+   brand's app -- the same project for all of them is simplest.
+3. Never commit the JSON; the server reads it only from the environment, signs a short-lived OAuth token with it, and logs nothing but status and
+   error codes (never tokens, payloads or message text). A device FCM reports as unregistered is dropped from the server's list on its own.
+
+Try it: sign in, accept the permission, close the app and send yourself a message from another account (or have a fulfillment note added); the
+notification arrives within seconds, and tapping it opens Messages.
+
+## App Links (opening the server's links in the app)
+
+The manifest claims `https://<serverHost>/post/*`, `/event/*` and `/messages` with `android:autoVerify="true"`. For Android to make the app the
+default handler (and so skip the "Open with" chooser) the **server** must prove the app is its own: it serves `/.well-known/assetlinks.json` built
+from the `ANDROID_APP_LINKS` environment variable -- comma-separated `<package name>:<SHA-256 signing certificate fingerprint>` entries (repeat a
+package to list several certificates), on Kubernetes the optional secret `rellm-android-app`, key `app-links`:
+
+```bash
+kubectl create secret generic rellm-android-app --from-literal=app-links='org.rellm.app:14:6D:E9:...:E5:71'
+```
+
+The fingerprint is the one of the key Google Play **signs the installed app with**: Play Console -> the app -> *Test and release -> Setup -> App
+signing* -> "App signing key certificate" **SHA-256** (list the *upload* key's too if you sideload builds signed with it, and a debug key's for
+local testing). Unset, the file is a 404 and links just open in the browser. Check it with
+`curl https://<serverHost>/.well-known/assetlinks.json` and `adb shell pm get-app-links <package name>` (state `verified` for the server's host).
+
 ## Parity with the iOS app
 
 What the Android UI shares with iOS (each part follows the iOS app's rules, which follow the web app's):
@@ -126,9 +185,10 @@ What the Android UI shares with iOS (each part follows the iOS app's rules, whic
   tab's page moves to the next/previous tab (the page follows the finger, rubber-bands past the ends, and whatever scrolls sideways itself --
   the calendar, photo pager, chip rows -- takes the drag first); the bottom navigation is a floating pill holding every tab in one sideways-scrolling strip (as iOS's `TabStrip`: centered
   when they fit, the ends fade when they don't, and the selected tab scrolls to the middle -- no "More" overflow); scrolling chip rows fade at their
-  edges. Links to this server's `/post/` and `/event/` open in the app (the filter claims `autoVerify`, but the server doesn't publish a
-  `/.well-known/assetlinks.json` with the Play signing fingerprint yet, so until it does Android 12+ opens them in the browser unless the reader
-  turns on "Open supported links" for the app), and text, links, pictures and videos shared to the app start a post.
+  edges. Links to this server's `/post/`, `/event/` and `/messages` open in the app (the filter claims `autoVerify`; Android 12+ makes the app the links'
+  default handler once the server publishes `/.well-known/assetlinks.json` naming the app's signing certificate -- see
+  [App Links](#app-links-opening-the-servers-links-in-the-app) -- and until then opens them in the browser unless the reader turns on "Open
+  supported links" for the app), and text, links, pictures and videos shared to the app start a post.
   Each tab's first page shows the tab's icon at the left of the bar (Home: the server's logo). From 700 dp wide the bottom pill becomes a
   sidebar (a navigation rail) whose tabs scroll when there are more than fit, with Accounts at its foot and a button at its top that folds it
   away (remembered; the bar then shows a button to bring it back, and Accounts); with a keyboard, Ctrl+1...Ctrl+9 open the first nine tabs and
@@ -153,6 +213,13 @@ What the Android UI shares with iOS (each part follows the iOS app's rules, whic
 * **Event pages**: occasion picker, RSVP form (guests, private note, approval state, attendee lists) and, for the owner, the *Manage*
   tools: edit, time and place, RSVP settings, recurring occasions, delete occasion / event. **Post pages** have edit (with visibility), tags,
   moderation and delete.
+* **Sign-in by text or email code** (when the server offers it): the Rellm add form has Password / Text / Email method chips, a consent line, a
+  resend countdown and the code step, over the same two-phase `Login` (`ContactAuth`/`signIn` in the core); a non-expiring refresh token is stored as
+  for a password.
+* **Signed-in devices**: the Sessions page lists every account's sessions; an admin also gets an **Admin** tab (`GetAccountSessions`, polling every
+  10 s, folded accounts, "more" note).
+* **Server stars**: starring a Mastodon or Bluesky post also favourites / likes it on the network through a connected account (optimistic with a
+  rollback and a message; a Bluesky unlike uses the kept like record, conditionally; a Mastodon post of another instance is looked up first).
 * **Starred**: device stars plus a *Server* tab (Mastodon favourites, Bluesky likes) with badges for how many there are.
 * **Messages stream**: one `StreamInbox` gRPC-Web stream per signed-in account (a snapshot, then an event per change), reduced into the panel's
   data -- nothing polls while it is live, and opening the panel reads nothing. It reconnects the way the web app's does: a stream that

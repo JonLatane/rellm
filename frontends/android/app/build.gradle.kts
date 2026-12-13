@@ -21,6 +21,19 @@ require(brandDir.resolve("brand.properties").isFile) {
 val brand = Properties().apply { brandDir.resolve("brand.properties").inputStream().use { load(it) } }
 fun brandValue(key: String): String = brand.getProperty(key)?.trim()?.takeIf { it.isNotEmpty() } ?: error("brands/$brandName/brand.properties has no '$key'")
 
+// Push notifications (Firebase Cloud Messaging) need this brand's Firebase app: its project ID, app ID, (public) API key and sender ID, from
+// the Firebase console's "Your apps" card (the values of a google-services.json). They identify the app, they aren't secrets -- every APK
+// carries them -- so they live in brand.properties; the FIREBASE_* environment variables override them (a fork's own project). Any of the
+// four missing and the build has no push: everything else works the same (see README.md, "Push notifications").
+fun firebaseValue(key: String, env: String): String = (System.getenv(env)?.trim()?.takeIf { it.isNotEmpty() } ?: brand.getProperty(key)?.trim() ?: "")
+val firebaseProjectId = firebaseValue("firebaseProjectId", "FIREBASE_PROJECT_ID")
+val firebaseAppId = firebaseValue("firebaseAppId", "FIREBASE_APP_ID")
+val firebaseApiKey = firebaseValue("firebaseApiKey", "FIREBASE_API_KEY")
+val firebaseSenderId = firebaseValue("firebaseSenderId", "FIREBASE_SENDER_ID")
+listOf(firebaseProjectId, firebaseAppId, firebaseApiKey, firebaseSenderId).forEach { v ->
+    require(Regex("^[A-Za-z0-9:_.\\-]*$").matches(v)) { "A Firebase value for brand '$brandName' has characters that don't belong in one" }
+}
+
 val brandApplicationId = brandValue("applicationId")
 val brandServerHost = brandValue("serverHost")
 require(Regex("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$").matches(brandApplicationId)) { "applicationId '$brandApplicationId' is not a valid Android application ID" }
@@ -109,6 +122,10 @@ android {
         manifestPlaceholders["serverHost"] = brandServerHost
         buildConfigField("String", "SERVER_HOST", "\"$brandServerHost\"")
         buildConfigField("String", "BRAND", "\"$brandName\"")
+        buildConfigField("String", "FIREBASE_PROJECT_ID", "\"$firebaseProjectId\"")
+        buildConfigField("String", "FIREBASE_APP_ID", "\"$firebaseAppId\"")
+        buildConfigField("String", "FIREBASE_API_KEY", "\"$firebaseApiKey\"")
+        buildConfigField("String", "FIREBASE_SENDER_ID", "\"$firebaseSenderId\"")
         buildConfigField("String", "APP_NAME", "\"${brandValue("appName")}\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -199,6 +216,10 @@ dependencies {
     implementation(libs.media3.session)
     implementation(libs.media3.ui)
     implementation(libs.media3.datasource.okhttp)
+    // (Firebase brings an older Fragment than the Activity Result API needs; lint refuses that, so the newer one is named.)
+    implementation(libs.androidx.fragment)
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.messaging)
 
     testImplementation(libs.junit)
 }

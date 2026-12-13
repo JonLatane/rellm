@@ -130,6 +130,18 @@ spec:
                   name: rellm-ios-app
                   key: app-ids
                   optional: true
+            - name: FCM_SERVICE_ACCOUNT_JSON
+              valueFrom:
+                secretKeyRef:
+                  name: rellm-fcm
+                  key: service-account-json
+                  optional: true
+            - name: ANDROID_APP_LINKS
+              valueFrom:
+                secretKeyRef:
+                  name: rellm-android-app
+                  key: app-links
+                  optional: true
             - name: RUST_BACKTRACE
               value: full
             # - name: TLS_KEY
