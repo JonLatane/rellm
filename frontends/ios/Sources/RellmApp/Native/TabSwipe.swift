@@ -172,6 +172,26 @@ final class TabDragState: ObservableObject {
     }
 }
 
+/// How far something is from rest while a finger drags it (a calendar's pages, the Accounts card, a message): the same idea as
+/// `TabDragState` for any drag. A reference changed on every touch sample, which only a small modifier observes (`FollowingShift`,
+/// `PullDown`, ...), so a touch re-runs one `.offset` and not the (large) view being moved -- keeping the distance in `@State`
+/// of that view rebuilt all of it per sample, which is what made drags choppy while the release animation, run by the render
+/// server, was smooth. Hold it in plain `@State` (not `@StateObject`/`@ObservedObject`) so the holder never subscribes.
+@MainActor
+final class FollowingOffset: ObservableObject {
+    @Published var value: CGFloat = 0
+}
+
+/// Moves what it wraps sideways by the offset less `rest` (where the strip rests: the page it shows is that far in).
+struct FollowingShift: ViewModifier {
+    @ObservedObject var offset: FollowingOffset
+    var rest: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content.offset(x: offset.value - rest)
+    }
+}
+
 /// Moves what it wraps by `drag.offset`. The wrapped content is handed in unchanged, so a touch re-runs only this modifier's body (a
 /// single `.offset`), never the pages' -- and when the offset is set inside `withAnimation` (the settle on release) it animates.
 struct TabDragOffset: ViewModifier {
