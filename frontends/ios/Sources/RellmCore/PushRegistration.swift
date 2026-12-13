@@ -117,6 +117,12 @@ extension AccountService {
     /// whether or not the new token registers, and across launches -- so the old row doesn't keep being pushed to and never lingers.
     /// The removals run in the background (`startPushRemovals`, one account's after another, accounts side by side): a server that
     /// can't be reached never holds up another's registration or opt-out.
+    /// Syncs with the token this service holds -- the one source of truth for the current device, which only
+    /// `rotatePushDevice`/`setPushDevice` change, so a sync that began before a rotation can't write the old token back over it.
+    func syncPush(enabled: Bool) async {
+        await syncPush(device: pushDevice, enabled: enabled)
+    }
+
     func syncPush(device: PushDevice?, enabled: Bool, retiring: PushDevice? = nil) async {
         setPushDevice(device)
         if let retiring { retirePushToken(retiring.token) }

@@ -346,14 +346,45 @@ actor AccountService {
         _ = try? await refresh(accountId)
     }
 
-    /// Signs the account out of the server (best effort -- the refresh token is deleted there so a copy stops
-    /// working) and forgets it here, whatever the server says.
-    /// How long a sign-out spends taking this device's push tokens off the server before it ends the session regardless.
+    /// How long a sign-out spends taking this device's push tokens off the server (all passes together) before it ends the session
+    /// regardless; each call is cut off when the budget runs out.
     static let signOutCleanupBudget: TimeInterval = 8
+
+    /// One `UnregisterApnsDevice`, abandoned (cancelled) once `seconds` have passed.
+    private func boundedUnregister(
+        _ deviceToken: String, on endpoint: ServerEndpoint, accessToken: String, approving: Bool, within seconds: TimeInterval
+    ) async -> Result<Void, Error> {
+        let rpc = self.rpc
+        return await withTaskGroup(of: Result<Void, Error>?.self) { group in
+            group.addTask {
+                var request = Rellm_UnregisterApnsDeviceRequest()
+                request.deviceToken = deviceToken
+                do {
+                    let _: Google_Protobuf_Empty = try await rpc.call(
+                        "UnregisterApnsDevice", request, on: endpoint, accessToken: accessToken, approving: approving)
+                    return .success(())
+                } catch { return .failure(error) }
+            }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: UInt64(max(seconds, 0) * 1_000_000_000))
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first ?? .failure(CancellationError())
+        }
+    }
+
+    /// Signs the account out of the server (best effort -- the refresh token is deleted there so a copy stops
+    /// working) and forgets it here, whatever the server says. It ends the session it *started with*: a sign-in that replaces the
+    /// account while the push cleanup runs is a newer session, which is neither revoked nor forgotten.
     func signOut(accountId: String) async {
         guard let account = book.rellm.first(where: { $0.id == accountId }) else { return }
+        let sessionRefresh = account.refreshToken
+        func stillThisSession() -> Bool { book.rellm.first(where: { $0.id == accountId })?.refreshToken == sessionRefresh }
         await beginPushTeardown(accountId)
         defer { endPushTeardown(accountId) }
+        let started = now()  // one cleanup budget however many passes there are
         // The reader's own deliberate sign-out reaches the account's server whatever its approval (a paused private one too), for
         // this call only: the session must end there, not just here. The ordinary route is tried first (it keeps what is known
         // about the backend); only an attempt that never reached the server -- not one the server answered -- is repeated with
@@ -363,27 +394,36 @@ actor AccountService {
                 do {
                     var token = try await accessToken(for: accountId, approving: approving)
                     // This device stops getting the account's pushes (best effort: the session ending below does the same).
-                    // Every token that may still be registered for it: this install's, and any a failed removal left queued -- for as
-                    // long as `signOutCleanupBudget` allows, since ending the session is what matters most.
+                    // Every token that may still be registered for it -- this install's first, then any a failed removal left queued --
+                    // for as long as `signOutCleanupBudget` allows, since ending the session is what matters most.
                     expandRetiredTokens()
-                    let queued = pushRetirements.removals.filter { $0.accountId == accountId }
-                    var tokens = Set(queued.map(\.token))
-                    if let device = pushDevice { tokens.insert(device.token) }
-                    let started = now()
-                    for deviceToken in tokens.sorted() {
-                        if now().timeIntervalSince(started) > Self.signOutCleanupBudget { break }
-                        var unregister = Rellm_UnregisterApnsDeviceRequest()
-                        unregister.deviceToken = deviceToken
-                        let done: Google_Protobuf_Empty? = try? await rpc.call(
-                            "UnregisterApnsDevice", unregister, on: endpoint, accessToken: token, approving: approving)
-                        if done != nil { dropPushRemoval(PushRemoval(accountId: accountId, token: deviceToken)) }
+                    var tokens = Set(pushRetirements.removals.filter { $0.accountId == accountId }.map(\.token)).sorted()
+                    if let device = pushDevice {
+                        tokens.removeAll { $0 == device.token }
+                        tokens.insert(device.token, at: 0)
                     }
-                    // A token usable *now*: the cleanup above may have used up the one it started with.
-                    token = try await accessToken(for: accountId, approving: approving)
+                    var refreshedForCleanup = false
+                    for deviceToken in tokens {
+                        let remaining = Self.signOutCleanupBudget - now().timeIntervalSince(started)
+                        if remaining <= 0 { break }
+                        var result = await boundedUnregister(deviceToken, on: endpoint, accessToken: token, approving: approving, within: remaining)
+                        // A rejected access token (one the client still thought good) is replaced once, and the call repeated.
+                        if case .failure(let error) = result, (error as? RPCError)?.isInvalidAuthToken == true, !refreshedForCleanup,
+                            stillThisSession(), let fresh = try? await refresh(accountId, approving: approving) {
+                            refreshedForCleanup = true
+                            token = fresh
+                            let left = Self.signOutCleanupBudget - now().timeIntervalSince(started)
+                            if left > 0 { result = await boundedUnregister(deviceToken, on: endpoint, accessToken: token, approving: approving, within: left) }
+                        }
+                        if case .success = result { dropPushRemoval(PushRemoval(accountId: accountId, token: deviceToken)) }
+                    }
+                    // A token usable *now* (the cleanup may have used up the one it started with) -- of the session being ended: if
+                    // a newer sign-in has replaced it meanwhile, the one it started with is all there is to use.
+                    if stillThisSession() { token = try await accessToken(for: accountId, approving: approving) }
                     do {
                         let _: Google_Protobuf_Empty = try await rpc.call(
                             "DeleteRefreshToken", Rellm_DeleteRefreshTokenRequest(), on: endpoint, accessToken: token, approving: approving)
-                    } catch let error as RPCError where error.isInvalidAuthToken {
+                    } catch let error as RPCError where error.isInvalidAuthToken && stillThisSession() {
                         let fresh = try await refresh(accountId, approving: approving)
                         let _: Google_Protobuf_Empty = try await rpc.call(
                             "DeleteRefreshToken", Rellm_DeleteRefreshTokenRequest(), on: endpoint, accessToken: fresh, approving: approving)
@@ -398,6 +438,8 @@ actor AccountService {
                 }
             }
         }
+        // (Not a newer sign-in that took the account's place meanwhile.)
+        guard stillThisSession() else { return }
         book.rellm.removeAll { $0.id == accountId }
         notePushForgotten(accountId)
         // (Removals the server never confirmed stay queued under the account's id: signing back in to it resumes them.)

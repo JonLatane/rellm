@@ -16,7 +16,6 @@ final class PushCenter: ObservableObject {
     @Published private(set) var authorization: UNAuthorizationStatus = .notDetermined
 
     private weak var app: AppModel?
-    private var device: PushDevice?
     /// The token the last launch that got one registered (kept on the device): it is what a sign-out can still take off a server before
     /// Apple has handed this launch its token, and what a changed token retires.
     private static let savedDeviceKey = "rellm.push.device.v1"
@@ -99,12 +98,11 @@ final class PushCenter: ObservableObject {
     /// Apple handed over this install's token.
     func didRegister(deviceToken: Data) {
         let new = PushDevice(deviceToken: deviceToken, bundleId: Bundle.main.bundleIdentifier ?? "", sandbox: Self.usesSandbox)
-        device = new
         // Callbacks are handled one after another in the order they arrived (the previous one's saved token is read inside its own turn),
         // so a slower earlier one can never write an older token over a newer. In each turn the retirement of the token before it is
         // saved *with* the new token becoming current (`rotatePushDevice`, one step: a sign-out sees the old token or the new one with
         // the old queued) and before the new token replaces it as the one remembered -- quitting in between loses neither (the next
-        // launch retires it again, which is harmless) -- and only then is the new token handed to the servers.
+        // launch retires it again, which is harmless) -- and only then is the servers' sync run -- which reads the current token from the account service (the one source of truth) rather than a copy kept here, so no sync can write an older token over a newer one or ahead of its retirement.
         let before = handoff
         handoff = Task {
             await before?.value
@@ -130,7 +128,7 @@ final class PushCenter: ObservableObject {
         syncing = true
         repeat {
             syncAgain = false
-            await session.accounts.syncPush(device: device, enabled: wantsPush)
+            await session.accounts.syncPush(enabled: wantsPush)
         } while syncAgain
         syncing = false
     }

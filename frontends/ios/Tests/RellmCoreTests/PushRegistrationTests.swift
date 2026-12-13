@@ -370,6 +370,90 @@ final class PushSyncTests: XCTestCase {
         XCTAssertTrue(left.removals.isEmpty)
     }
 
+    func testASyncNeverWritesAnOlderTokenOverARotationAndAColdLaunchSyncKeepsTheSavedOne() async throws {
+        let fake = FakeRellm()
+        let (accounts, rellm) = try await signedIn(fake)
+        var saved = device
+        saved.token = String(repeating: "cd", count: 32)
+        await accounts.setPushDevice(saved)  // (what the last launch left, before Apple answers)
+        await accounts.syncPush(enabled: true)
+        let held = await accounts.pushDevice
+        XCTAssertEqual(held?.token, saved.token, "a sync before the new token arrives leaves the saved one in place")
+
+        await accounts.rotatePushDevice(to: device, retiring: saved.token)
+        await accounts.syncPush(enabled: true)
+        let after = await accounts.pushDevice
+        XCTAssertEqual(after?.token, device.token, "and one after the rotation uses -- never undoes -- the new token")
+
+        await accounts.signOut(accountId: rellm[0].id)
+        let removed = Set(fake.calls("UnregisterApnsDevice").compactMap { try? Rellm_UnregisterApnsDeviceRequest(serializedBytes: $0.body).deviceToken })
+        XCTAssertTrue(removed.isSuperset(of: [saved.token, device.token]), "a sign-out takes off both")
+    }
+
+    func testTheLiveDevicesTokenIsTakenOffFirstWhenTheBudgetIsShort() async throws {
+        let fake = FakeRellm()
+        let clock = PushClock(Date(timeIntervalSince1970: 1_000_000))
+        let (accounts, rellm) = try await signedIn(fake, now: { clock.date })
+        await accounts.syncPush(device: device, enabled: true)  // device.token starts "ab..", sorting after "00.."
+        await accounts.addPushRemoval(PushRemoval(accountId: rellm[0].id, token: String(repeating: "00", count: 32)))
+        fake.on("UnregisterApnsDevice") { _ in clock.advance(by: 1200); return .success([]) }
+        await accounts.signOut(accountId: rellm[0].id)
+        let asked = fake.calls("UnregisterApnsDevice").compactMap { try? Rellm_UnregisterApnsDeviceRequest(serializedBytes: $0.body).deviceToken }
+        XCTAssertEqual(asked, [device.token], "the budget went on the token that is really registered, not on an older one that sorts first")
+    }
+
+    func testARejectedAccessTokenIsReplacedForTheCleanupToo() async throws {
+        let fake = FakeRellm()
+        let (accounts, rellm) = try await signedIn(fake)
+        await accounts.syncPush(device: device, enabled: true)
+        fake.on("AccessToken") { _ in
+            var response = Rellm_AccessTokenResponse()
+            response.accessToken.token = "access-2"
+            response.accessToken.expiresAt = SwiftProtobuf.Google_Protobuf_Timestamp(date: Date().addingTimeInterval(900))
+            return .success(try response.serializedBytes())
+        }
+        let rejected = Flag()
+        fake.on("UnregisterApnsDevice") { call in
+            if call.authorization == "access", !rejected.isSet {
+                rejected.set(true)
+                return .failure(RPCError(code: RPCError.unauthenticated, message: "invalid_auth_token"))
+            }
+            return .success([])
+        }
+        let before = fake.calls("UnregisterApnsDevice").count
+        await accounts.signOut(accountId: rellm[0].id)
+        let calls = fake.calls("UnregisterApnsDevice").dropFirst(before)
+        XCTAssertEqual(calls.map(\.authorization), ["access", "access-2"], "rejected once, then repeated with a fresh token")
+        let left = await accounts.pushRetirements
+        XCTAssertTrue(left.removals.isEmpty)
+    }
+
+    func testASignInThatReplacesTheAccountDuringSignOutIsNeitherRevokedNorForgotten() async throws {
+        let fake = FakeRellm()
+        let (accounts, rellm) = try await signedIn(fake)
+        let id = rellm[0].id
+        let release = Flag()
+        fake.on("UnregisterApnsDevice") { _ in
+            while !release.isSet { Thread.sleep(forTimeInterval: 0.01) }
+            return .success([])
+        }
+        await accounts.addPushRemoval(PushRemoval(accountId: id, token: String(repeating: "cd", count: 32)))
+        let signingOut = Task { await accounts.signOut(accountId: id) }
+        try await Task.sleep(for: .milliseconds(300))
+        // (A login for the same account finishes while the cleanup is waiting on the server: its session is a newer one.)
+        await accounts.update { book in
+            book.rellm[book.rellm.firstIndex { $0.id == id }!].refreshToken = "newer-refresh"
+            book.rellm[book.rellm.firstIndex { $0.id == id }!].accessToken = "newer-access"
+        }
+        release.set(true)
+        await signingOut.value
+        let delete = fake.calls("DeleteRefreshToken")
+        XCTAssertEqual(delete.count, 1)
+        XCTAssertEqual(delete[0].authorization, "access", "the session being signed out was the one revoked, not the newer one")
+        let book = await accounts.book
+        XCTAssertEqual(book.rellm.first { $0.id == id }?.refreshToken, "newer-refresh", "the newer sign-in is still there")
+    }
+
     func testAnUnreachableServersCleanupDoesNotHoldUpAHealthyAccountsRegistration() async throws {
         let fake = FakeRellm()
         let (accounts, rellm) = try await signedIn(fake)
