@@ -193,7 +193,14 @@ final class StarredModel: ObservableObject {
                         added = group.posts.count
                     } else {
                         let known = Set(group.posts.map(\.id))
-                        let new = withoutRemovedStars(page.posts, accountId: id).filter { !known.contains($0.id) }
+                        // (A status can arrive under the account's own instance's id while a copy seen through another instance is
+                        // already listed -- the one a like made here added: the server's copy takes its place.)
+                        let incoming = withoutRemovedStars(page.posts, accountId: id)
+                        let canonical = incoming.filter { post in !known.contains(post.id) }
+                        for post in canonical {
+                            if let index = group.posts.firstIndex(where: { Self.sameStatus($0, post) }) { group.posts[index] = post }
+                        }
+                        let new = canonical.filter { post in !group.posts.contains { $0.id == post.id } }
                         group.posts += new
                         added = new.count
                     }
