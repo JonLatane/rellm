@@ -550,6 +550,10 @@ final class PushSyncTests: XCTestCase {
             response.accessToken.expiresAt = .init(date: Date().addingTimeInterval(900))
             return .success(try response.serializedBytes())
         }
+        // (Let go after a while whatever happens: a new session that joined the old refresh would wait for it, and must fail the
+        // assertion below rather than hang the run.)
+        let letGo = Task { try? await Task.sleep(for: .seconds(2)); release.set(true) }
+        defer { letGo.cancel(); release.set(true) }
         let expired = Date().addingTimeInterval(-10)
         await accounts.update { book in book.rellm[book.rellm.firstIndex { $0.id == id }!].accessTokenExpiresAt = expired }
         let old = Task { try? await accounts.accessToken(for: id) }
@@ -559,7 +563,9 @@ final class PushSyncTests: XCTestCase {
             book.rellm[book.rellm.firstIndex { $0.id == id }!].accessToken = nil
             book.rellm[book.rellm.firstIndex { $0.id == id }!].accessTokenExpiresAt = expired
         }
+        let began = Date()
         let token = try await accounts.accessToken(for: id)
+        XCTAssertLessThan(Date().timeIntervalSince(began), 1.5, "it did not wait for the old session's refresh")
         XCTAssertEqual(token, "new-session-access", "the new session got its own refresh, not the old one's answer or failure")
         release.set(true)
         _ = await old.value
