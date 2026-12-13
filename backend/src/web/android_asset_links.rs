@@ -101,7 +101,7 @@ mod tests {
     fn apps_are_parsed_normalized_and_malformed_ones_dropped() {
         let lower_no_colons = FP.replace(':', "").to_lowercase();
         let value = format!(
-            " org.rellm.app:{FP} , org.rellm.app:{lower_no_colons},org.rellm.jonline:{FP},nonsense,org.x:{FP},1bad.pkg:{FP},org.rellm.app:ABCD,org.rellm.app:{}",
+            " org.rellm.app:{FP} , org.rellm.app:{lower_no_colons},org.rellm.jonline:{FP},nonsense,single:{FP},1bad.pkg:{FP},org.rellm.app:ABCD,org.rellm.app:{}",
             "G".repeat(64)
         );
         let apps = parse_app_links(&value);
