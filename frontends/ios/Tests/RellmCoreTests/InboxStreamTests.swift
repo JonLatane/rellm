@@ -314,6 +314,61 @@ final class InboxStreamTests: XCTestCase {
         XCTAssertNil(end)
     }
 
+    /// A transport whose body is handed over one frame per pull, counting the pulls: what a read-ahead in the stream plumbing would
+    /// show up as (the default fake yields the whole body at once, so it can't).
+    private final class Pulled: HTTPTransport, @unchecked Sendable {
+        private let lock = NSLock()
+        private var chunks: [[UInt8]]
+        private var pulled = 0
+        var pulls: Int { lock.withLock { pulled } }
+
+        init(chunks: [[UInt8]]) { self.chunks = chunks }
+
+        func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+            // (The port probe: an empty unary answer.)
+            let body = InboxStreamTests.frame([]) + InboxStreamTests.frame(Array("grpc-status: 0\r\n".utf8), trailer: true)
+            return (Data(body), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: [:])!)
+        }
+
+        func stream(_ request: URLRequest, privateApproved: Bool) async throws -> (HTTPURLResponse, AsyncThrowingStream<[UInt8], Error>) {
+            (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: [:])!,
+             AsyncThrowingStream<[UInt8], Error>(unfolding: { [self] in
+                 lock.withLock { () -> [UInt8]? in
+                     pulled += 1
+                     return chunks.isEmpty ? nil : chunks.removeFirst()
+                 }
+             }))
+        }
+    }
+
+    func testTheConnectionIsReadNoFasterThanTheConsumerTakesFrames() async throws {
+        // Both kinds of stream -- an ordinary one and one approved for a private address (which races each read against a watcher):
+        // nothing is pulled from the connection before a frame is asked for, and then one frame's worth per frame asked for.
+        for host in ["rellm.example", "192.168.1.5"] {
+            let frames: [Rellm_InboxFrame] = (0..<10).map { index in
+                var frame = Rellm_InboxFrame()
+                frame.cursor = Google_Protobuf_Timestamp(date: Date(timeIntervalSince1970: 1000 + Double(index)))
+                return frame
+            }
+            let transport = Pulled(chunks: try frames.map { Self.frame(try $0.serializedBytes()) })
+            let rpc = RellmRPC(transport: transport, trust: DestinationTrust(["192.168.1.5"]))
+            let stream: AsyncThrowingStream<Rellm_InboxFrame, Error> = try await rpc.serverStream(
+                "StreamInbox", Rellm_StreamInboxRequest(), on: ServerEndpoint(host)!, accessToken: "token-1")
+            try await Task.sleep(for: .milliseconds(300))
+            XCTAssertEqual(transport.pulls, 0, "\(host): the connection was read before anything asked for a frame")
+            var iterator = stream.makeAsyncIterator()
+            let first = try await iterator.next()
+            XCTAssertEqual(first, frames[0])
+            try await Task.sleep(for: .milliseconds(300))
+            XCTAssertEqual(transport.pulls, 1, "\(host): the connection was read ahead of the consumer")
+            let second = try await iterator.next()
+            let third = try await iterator.next()
+            XCTAssertEqual([second, third], [frames[1], frames[2]])
+            try await Task.sleep(for: .milliseconds(300))
+            XCTAssertEqual(transport.pulls, 3, "\(host): more of the connection was read than the consumer took")
+        }
+    }
+
     func testAFrameLongerThanTheLimitIsRefusedBeforeItsBytesAreCollected() async throws {
         let tooLong = UInt32(GrpcWeb.FrameReader.maxFrame + 1)
         let header: [UInt8] = [0, UInt8(tooLong >> 24 & 0xFF), UInt8(tooLong >> 16 & 0xFF), UInt8(tooLong >> 8 & 0xFF), UInt8(tooLong & 0xFF)]

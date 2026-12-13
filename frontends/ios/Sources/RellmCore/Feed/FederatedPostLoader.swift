@@ -18,7 +18,8 @@ struct FederatedPostLoader: Sendable {
     private func mastodon(instance: String, id: String) async throws -> FeedThread? {
         let api = accounts.mastodonAPI
         let book = await accounts.book
-        let adapter = MastodonAdapter(instance: instance)
+        let viewer = book.enabledMastodon.first(where: { $0.instanceHost == instance })
+        let adapter = MastodonAdapter(instance: instance, viewerAccountId: viewer?.id)
         @Sendable func fetch(_ token: String?) async throws -> (JSON, ([JSON], [JSON])) {
             async let status = api.status(id: id, instance: instance, token: token)
             async let context = api.context(id: id, instance: instance, token: token)
@@ -45,6 +46,6 @@ struct FederatedPostLoader: Sendable {
         } else {
             json = try await api.postThread(uri: uri, host: nil, accessJwt: nil, appView: book.browsedBluesky)
         }
-        return BlueskyAdapter().thread(json)
+        return BlueskyAdapter(viewerAccountId: book.enabledBluesky.first?.id).thread(json)
     }
 }

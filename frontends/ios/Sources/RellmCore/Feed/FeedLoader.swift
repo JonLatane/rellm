@@ -250,8 +250,8 @@ struct FeedLoader: Sendable {
 
     private func mastodonPage(_ source: FeedSource, _ mode: FeedMode, _ cursor: String?, _ filter: FeedAuthorFilter?, _ before: Date?) async throws -> Page {
         let book = await accounts.book
-        let adapter = MastodonAdapter(instance: source.host)
         let account = book.enabledMastodon.first { $0.instanceHost == source.host }
+        let adapter = MastodonAdapter(instance: source.host, viewerAccountId: account?.id)
         let timeline: MastodonAPI.Timeline
         if let filter, filter.mastodonInstance == source.host, let id = filter.mastodonAccountId {
             timeline = .account(id: id)
@@ -280,8 +280,8 @@ struct FeedLoader: Sendable {
 
     private func blueskyPage(_ mode: FeedMode, _ cursor: String?, _ filter: FeedAuthorFilter?, _ search: String?, _ before: Date?) async throws -> Page {
         let book = await accounts.book
-        let adapter = BlueskyAdapter()
         let account = book.enabledBluesky.first
+        let adapter = BlueskyAdapter(viewerAccountId: account?.id)
         let api = accounts.blueskyAPI
         // A search -- or a cutoff, which Bluesky only knows as a search's `until` (a common word stands in for "everything",
         // as the web app does: `*` can't be combined with `until`) -- reads the whole network. A person's own posts have no search,

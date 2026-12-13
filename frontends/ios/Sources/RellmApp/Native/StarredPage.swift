@@ -280,8 +280,17 @@ final class StarredModel: ObservableObject {
 
     func isServerStarred(_ post: FeedPost, accountId: String) -> Bool {
         if let chosen = serverStarOverrides[starKey(accountId, post)] { return chosen }
+        // The reading account's own say, when the network gave it with the post: an existing like shows even though the account's
+        // list (capped, or not read yet) doesn't have the post.
+        if let viewer = post.viewerStar, viewer.accountId == accountId, viewer.liked { return true }
         guard let group = groups.first(where: { $0.id == accountId }) else { return false }
         return group.posts.contains { Self.sameStatus($0, post) }
+    }
+
+    /// The like record the network reported for the reading account (Bluesky), so an unlike of a like made elsewhere knows what to remove.
+    private nonisolated static func viewerLikeURI(_ post: FeedPost, accountId: String) -> String? {
+        guard let viewer = post.viewerStar, viewer.accountId == accountId, viewer.liked else { return nil }
+        return viewer.likeURI
     }
 
     /// The count to show: what the instance last said, else the post's own count moved by what was done here.
@@ -311,7 +320,7 @@ final class StarredModel: ObservableObject {
         serverStarDeltas[key] = (before.delta ?? 0) + (starring ? 1 : -1)
         serverStarCounts[key] = nil
         do {
-            let result = try await session.accounts.setServerStar(starring, post: post, accountId: accountId, knownLike: knownLikes[key])
+            let result = try await session.accounts.setServerStar(starring, post: post, accountId: accountId, knownLike: knownLikes[key] ?? Self.viewerLikeURI(post, accountId: accountId))
             switch result {
             case .mastodon(let count): serverStarCounts[key] = count
             case .blueskyLiked(let uri): knownLikes[key] = uri

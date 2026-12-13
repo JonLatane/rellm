@@ -57,6 +57,16 @@ struct FeedTag: Equatable, Hashable, Sendable {
     var status: Status
 }
 
+/// What the signed-in account that read a post says about its own like: only present when the read was made *as* that account and the
+/// network reported it (Mastodon's `favourited`, Bluesky's `viewer.like`). Without it the heart can only know about likes this device made.
+struct ViewerStar: Equatable, Sendable {
+    /// The account that made the read (whose like this is).
+    var accountId: String
+    var liked: Bool
+    /// Bluesky: the like record's `at://` URI when liked (what an unlike deletes).
+    var likeURI: String?
+}
+
 /// A post from any source, in the one shape the feed draws. Adapters (`RellmPostAdapter`, `MastodonAdapter`,
 /// `BlueskyAdapter`) build these; nothing outside them knows what the source looked like.
 struct FeedPost: Identifiable, Equatable, Sendable {
@@ -83,6 +93,8 @@ struct FeedPost: Identifiable, Equatable, Sendable {
     var link: String?
     var tags: [FeedTag] = []
     var boostedBy: FeedAuthor?
+    /// The reading account's own like of this post, when the network said (see `ViewerStar`).
+    var viewerStar: ViewerStar?
     /// A quoted post or event (shown embedded).
     var quoted: [FeedPost] = []
     /// When the post reached the reader's feed, if that differs from when it was written: a boost or repost is listed at
