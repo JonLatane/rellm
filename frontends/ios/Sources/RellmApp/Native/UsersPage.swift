@@ -88,7 +88,7 @@ private struct UsersBarAccessory: View {
             chips: model.chips, hasHidden: model.bar.hasHidden,
             toggleSource: { source in Task { await model.toggle(source: source) } }, toggleAuthor: { _ in },
             showAll: { Task { await model.showAll() } },
-            failures: model.failedHosts.map { (FeedSource(kind: .rellm, host: $0), "Couldn't load") },
+            failures: model.failures,
             noun: "people", showsAuthors: false, inset: CountabilibarView.inBar)
     }
 }
