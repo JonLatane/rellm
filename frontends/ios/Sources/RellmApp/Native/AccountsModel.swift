@@ -56,6 +56,48 @@ final class AccountsModel: ObservableObject {
         }
     }
 
+    /// What a text/email code sign-in step came to.
+    enum CodeStep: Equatable {
+        /// A code was sent: ask for it.
+        case challenge(VerificationChallenge)
+        case signedIn
+        /// `message` says why.
+        case failed
+    }
+
+    /// The ways `host` lets people sign in (password, and text/email codes where it offers them).
+    func loginMethods(host: String) async -> [ContactLoginMethod]? {
+        guard let server = ServerEndpoint(host)?.host else { return nil }
+        return await session.accounts.discoveredLoginMethods(host: server)
+    }
+
+    /// One phase of a text/email code sign-in (`AccountService.signIn(host:contact:code:consent:)`): no `code` asks the
+    /// server to send one, a code signs in. The server's code errors get the web app's wording (`ContactAuth.friendlyMessage`).
+    func codeSignIn(host: String, contact: ContactLogin, code: String?, consent: Bool) async -> CodeStep {
+        guard let server = ServerEndpoint(host)?.host else { message = Self.describe(AccountsFormError.badServer); return .failed }
+        isBusy = true
+        message = nil
+        defer { isBusy = false }
+        do {
+            switch try await session.accounts.signIn(host: server, contact: contact, code: code, consent: consent) {
+            case .challenge(let challenge):
+                return .challenge(challenge)
+            case .signedIn:
+                await session.accounts.rememberServer(server)
+                await session.reload()
+                return .signedIn
+            }
+        } catch is CancellationError {
+            return .failed
+        } catch let error as RPCError {
+            message = ContactAuth.friendlyMessage(error.message ?? "") ?? Self.describe(error)
+            return .failed
+        } catch {
+            message = Self.describe(error)
+            return .failed
+        }
+    }
+
     func signOut(_ account: RellmAccount) async {
         _ = await run { await session.accounts.signOut(accountId: account.id) }
     }

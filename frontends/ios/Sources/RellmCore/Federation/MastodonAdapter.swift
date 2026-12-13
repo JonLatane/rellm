@@ -4,6 +4,10 @@ import Foundation
 struct MastodonAdapter: Sendable {
     /// The instance the JSON came from (an account's own `acct` omits it for local users).
     let instance: String
+    /// Set when the JSON was read *as* this account (with its token): a status's `favourited` is then that account's own like.
+    var viewerAccountId: String? = nil
+    /// When the read began: made with the adapter, which loaders build before sending the request.
+    var viewerReadAt = Date()
 
     var source: FeedSource { FeedSource(kind: .mastodon, host: instance) }
 
@@ -32,7 +36,7 @@ struct MastodonAdapter: Sendable {
         let parser = HTMLContentParser(emoji: emoji, base: URL(string: "https://\(instance)"))
         let warning = status["spoiler_text"]?.text
         let link = status["url"]?.text ?? status["uri"]?.text
-        return FeedPost(
+        var post = FeedPost(
             id: "\(source.id)/\(id)", sourceId: id, source: source, author: author(account),
             createdAt: status["created_at"]?.date ?? Date(timeIntervalSince1970: 0), title: nil,
             content: parser.parse(status["content"]?.string ?? ""), contentWarning: warning,
@@ -42,6 +46,10 @@ struct MastodonAdapter: Sendable {
             replyCount: status["replies_count"]?.int ?? 0, likeCount: status["favourites_count"]?.int ?? 0,
             shareCount: status["reblogs_count"]?.int ?? 0,
             permalink: link.flatMap { LinkSafety.safeURL($0) }.flatMap { URL(string: $0) })
+        if let viewer = viewerAccountId, let favourited = status["favourited"]?.bool {
+            post.viewerStar = ViewerStar(accountId: viewer, liked: favourited, likeURI: nil, readAt: viewerReadAt)
+        }
+        return post
     }
 
     /// How deep and how many replies a thread page builds from a remote context.

@@ -18,8 +18,10 @@ struct FederatedPostLoader: Sendable {
     private func mastodon(instance: String, id: String) async throws -> FeedThread? {
         let api = accounts.mastodonAPI
         let book = await accounts.book
-        let adapter = MastodonAdapter(instance: instance)
+        let viewer = book.enabledMastodon.first(where: { $0.instanceHost == instance })
+        let clock = ReadClock()
         @Sendable func fetch(_ token: String?) async throws -> (JSON, ([JSON], [JSON])) {
+            clock.mark()
             async let status = api.status(id: id, instance: instance, token: token)
             async let context = api.context(id: id, instance: instance, token: token)
             let (one, around) = try await (status, context)
@@ -31,20 +33,23 @@ struct FederatedPostLoader: Sendable {
         } else {
             result = try await fetch(nil)
         }
+        let adapter = MastodonAdapter(instance: instance, viewerAccountId: viewer?.id, viewerReadAt: clock.value)
         return adapter.thread(status: result.0, ancestors: result.1.0, descendants: result.1.1)
     }
 
     private func bluesky(uri: String) async throws -> FeedThread? {
         let api = accounts.blueskyAPI
         let book = await accounts.book
+        let clock = ReadClock()
         let json: JSON
         if let account = book.enabledBluesky.first {
             json = try await accounts.performBluesky(accountId: account.id) {
-                try await api.postThread(uri: uri, host: $0.pdsHost, accessJwt: $0.accessJwt)
+                clock.mark()
+                return try await api.postThread(uri: uri, host: $0.pdsHost, accessJwt: $0.accessJwt)
             }
         } else {
             json = try await api.postThread(uri: uri, host: nil, accessJwt: nil, appView: book.browsedBluesky)
         }
-        return BlueskyAdapter().thread(json)
+        return BlueskyAdapter(viewerAccountId: book.enabledBluesky.first?.id, viewerReadAt: clock.value).thread(json)
     }
 }

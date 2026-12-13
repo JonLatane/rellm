@@ -10,10 +10,23 @@ protocol HTTPTransport: Sendable {
     /// server, the backend it names, a server the reader is signing in to this once -- so it may be on a private address and the
     /// address check is skipped for it (never for a redirect to another authority).
     func send(_ request: URLRequest, privateApproved: Bool) async throws -> (Data, HTTPURLResponse)
+    /// A response whose body arrives over time (a gRPC server stream): the status and headers as soon as they come, then the
+    /// body in pieces. The request's `timeoutInterval` is how long the body may go quiet before the stream fails.
+    /// `privateApproved` is as for `send`.
+    func stream(_ request: URLRequest, privateApproved: Bool) async throws -> (HTTPURLResponse, AsyncThrowingStream<[UInt8], Error>)
 }
 
 extension HTTPTransport {
     func send(_ request: URLRequest, privateApproved: Bool) async throws -> (Data, HTTPURLResponse) { try await send(request) }
+
+    /// For transports that can't stream (test fakes; Linux, whose `URLSession` has no `bytes(for:)`): the whole body, once.
+    func stream(_ request: URLRequest, privateApproved: Bool) async throws -> (HTTPURLResponse, AsyncThrowingStream<[UInt8], Error>) {
+        let (data, response) = try await send(request, privateApproved: privateApproved)
+        return (response, AsyncThrowingStream { continuation in
+            continuation.yield([UInt8](data))
+            continuation.finish()
+        })
+    }
 }
 
 struct URLSessionTransport: HTTPTransport {
@@ -39,19 +52,7 @@ struct URLSessionTransport: HTTPTransport {
 
     func send(_ request: URLRequest, privateApproved: Bool) async throws -> (Data, HTTPURLResponse) {
         let route = route(privateApproved)
-        let host = request.url?.host
-        // A public-looking name that resolves into the reader's network isn't asked (unless the reader approved that authority): the
-        // relay refuses it where the connection is made; without one it is looked up first -- behind a system proxy too, which may not
-        // carry this request (an exclusion, a PAC file's DIRECT), though a name only the proxy can resolve is let through (`proxiedCheck`).
-        if !privateApproved, route.relay == nil, let url = request.url, let host {
-            let port = url.port ?? (url.scheme == "http" ? 80 : 443)
-            let decision = route.proxied ? await addressGuard.proxiedCheck(host: host, port: port) : await addressGuard.check(host: host, port: port)
-            switch decision {
-            case .connect: break
-            case .refused: throw RellmClientError.destinationRefused
-            case .unresolved: throw URLError(.cannotFindHost)
-            }
-        }
+        try await checkAddress(of: request, route: route, privateApproved: privateApproved)
         do {
             let (data, response) = try await route.session.data(for: request)
             guard let http = response as? HTTPURLResponse else { throw RellmClientError.notHTTP }
@@ -64,15 +65,33 @@ struct URLSessionTransport: HTTPTransport {
             }
             return (data, http)
         } catch {
-            // The relay's refusal reaches the session as a generic proxy failure: it is reported as one only for the connection that
-            // failed (`failingURL`: after a redirect, the hop that was refused), never for a cancellation or a timeout.
-            if let relay = route.relay, let urlError = error as? URLError, urlError.code != .cancelled, urlError.code != .timedOut,
-                let failing = (urlError.failingURL ?? request.url)?.host, relay.refusedRecently(failing)
-            {
-                throw RellmClientError.destinationRefused
-            }
-            throw error
+            throw Self.reported(error, route: route, request: request)
         }
+    }
+
+    /// A public-looking name that resolves into the reader's network isn't asked (unless the reader approved that authority): the
+    /// relay refuses it where the connection is made; without one it is looked up first -- behind a system proxy too, which may not
+    /// carry this request (an exclusion, a PAC file's DIRECT), though a name only the proxy can resolve is let through (`proxiedCheck`).
+    private func checkAddress(of request: URLRequest, route: GuardedNetwork.Route, privateApproved: Bool) async throws {
+        guard !privateApproved, route.relay == nil, let url = request.url, let host = url.host else { return }
+        let port = url.port ?? (url.scheme == "http" ? 80 : 443)
+        let decision = route.proxied ? await addressGuard.proxiedCheck(host: host, port: port) : await addressGuard.check(host: host, port: port)
+        switch decision {
+        case .connect: break
+        case .refused: throw RellmClientError.destinationRefused
+        case .unresolved: throw URLError(.cannotFindHost)
+        }
+    }
+
+    /// The relay's refusal reaches the session as a generic proxy failure: it is reported as one only for the connection that
+    /// failed (`failingURL`: after a redirect, the hop that was refused), never for a cancellation or a timeout.
+    private static func reported(_ error: Error, route: GuardedNetwork.Route, request: URLRequest) -> Error {
+        if let relay = route.relay, let urlError = error as? URLError, urlError.code != .cancelled, urlError.code != .timedOut,
+            let failing = (urlError.failingURL ?? request.url)?.host, relay.refusedRecently(failing)
+        {
+            return RellmClientError.destinationRefused
+        }
+        return error
     }
 }
 
@@ -110,7 +129,51 @@ extension URLSessionTransport {
         next.url = to
         return next
     }
+
+    #if !canImport(FoundationNetworking)
+        /// The body handed on a gRPC-Web frame at a time (a frame is only useful whole, and each is passed on the moment its last
+        /// byte arrives, so a stream's events aren't held back waiting for more bytes). Cancelling the consumer cancels the request.
+        /// A stream follows no redirect to another authority (it carries credentials), and is judged by the same address rules as
+        /// a unary request.
+        func stream(_ request: URLRequest, privateApproved: Bool) async throws -> (HTTPURLResponse, AsyncThrowingStream<[UInt8], Error>) {
+            let route = route(privateApproved)
+            try await checkAddress(of: request, route: route, privateApproved: privateApproved)
+            do {
+                let (bytes, response) = try await route.session.bytes(for: request, delegate: SameAuthorityRedirects())
+                guard let http = response as? HTTPURLResponse else {
+                    bytes.task.cancel()
+                    throw RellmClientError.notHTTP
+                }
+                // Pull-based: a frame is read from the connection only when the consumer asks for one.
+                let task = bytes.task
+                let chunks = GrpcWeb.FrameChunks(bytes) { task.cancel() }
+                let stream = AsyncThrowingStream<[UInt8], Error>(unfolding: { try await chunks.next() })
+                return (http, stream)
+            } catch {
+                throw Self.reported(error, route: route, request: request)
+            }
+        }
+    #endif
 }
+
+#if !canImport(FoundationNetworking)
+    /// A stream carries the account's token and its reconnect policy reads the answer as the *server's*, so it follows a redirect
+    /// only within its own authority (host and port); any other is handed back as the response (a 3xx, which is no stream).
+    private final class SameAuthorityRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        func urlSession(
+            _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            completionHandler(Self.staysWithin(from: task.originalRequest?.url, to: request.url) ? request : nil)
+        }
+
+        static func staysWithin(from: URL?, to: URL?) -> Bool {
+            guard let from, let to, to.scheme?.lowercased() == "https", from.scheme?.lowercased() == "https",
+                let a = from.host?.lowercased(), let b = to.host?.lowercased() else { return false }
+            return a == b && (from.port ?? 443) == (to.port ?? 443)
+        }
+    }
+#endif
 
 enum RellmClientError: Error, Equatable {
     case notHTTP

@@ -17,6 +17,10 @@ enum BlueskyError: Error, Equatable {
     case sessionEnded
     case rateLimited
     case http(Int)
+    /// The PDS says the record asked for isn't there (`RecordNotFound`).
+    case recordNotFound
+    /// A conditional write named a record version (`swapRecord`) that is no longer the current one (`InvalidSwap`).
+    case invalidSwap
     case malformed
 }
 
@@ -189,6 +193,63 @@ struct BlueskyAPI: Sendable {
         return FeedPage(items: json["feed"]?.array ?? [], cursor: json["cursor"]?.text)
     }
 
+    // MARK: Likes
+
+    /// What a post's like needs: its `cid` (a like names the exact version it likes) and the account's own like of it, if any
+    /// (`viewer.like`, the like record's `at://` URI). `app.bsky.feed.getPosts` through the account's PDS, which answers for the
+    /// AppView with the account's view of the post.
+    func likeTarget(uri: String, pds: String, accessJwt: String) async throws -> (cid: String, viewerLike: String?) {
+        let json = try await get(host: pds, method: "app.bsky.feed.getPosts", query: [("uris", uri)], bearer: accessJwt)
+        guard let post = json["posts"]?.array.first, let cid = post["cid"]?.text else { throw BlueskyError.malformed }
+        return (cid, post["viewer"]?["like"]?.text)
+    }
+
+    /// Likes the post (`com.atproto.repo.createRecord` of an `app.bsky.feed.like`): the new like record's URI.
+    func like(uri: String, cid: String, repo: String, pds: String, accessJwt: String, now: Date = Date()) async throws -> String {
+        let body: [String: Any] = [
+            "repo": repo,
+            "collection": "app.bsky.feed.like",
+            "record": ["$type": "app.bsky.feed.like", "subject": ["uri": uri, "cid": cid], "createdAt": Self.timestamp(now)] as [String: Any],
+        ]
+        let json = try await post(
+            host: pds, method: "com.atproto.repo.createRecord", body: try JSONSerialization.data(withJSONObject: body), bearer: accessJwt)
+        guard let created = json["uri"]?.text else { throw BlueskyError.malformed }
+        return created
+    }
+
+    /// Removes a like (`com.atproto.repo.deleteRecord` of the like record, by the last part of its URI), only if `swapRecord`
+    /// (the CID of the record version that was checked) is still the current version: the PDS answers `InvalidSwap` --
+    /// `BlueskyError.invalidSwap` -- when another client has replaced it since. The CID is required, never optional: a delete
+    /// that could drop it would be an unconditional one.
+    func unlike(likeURI: String, repo: String, pds: String, accessJwt: String, swapRecord: String) async throws {
+        guard let rkey = likeURI.split(separator: "/").last.map(String.init), !rkey.isEmpty else { throw BlueskyError.malformed }
+        let body: [String: Any] = ["repo": repo, "collection": "app.bsky.feed.like", "rkey": rkey, "swapRecord": swapRecord]
+        _ = try await post(
+            host: pds, method: "com.atproto.repo.deleteRecord", body: try JSONSerialization.data(withJSONObject: body), bearer: accessJwt)
+    }
+
+    /// A like record as the account's own PDS has it: the post it likes (`value.subject.uri`) and the record's `cid`.
+    struct LikeRecord: Equatable, Sendable {
+        var subject: String
+        var cid: String?
+    }
+
+    /// The like record at `likeURI` on the account's own PDS (`com.atproto.repo.getRecord`, which -- unlike the AppView's
+    /// `viewer.like` -- knows a deletion at once, and one made by another client), or nil when the PDS says it has no such
+    /// record (`RecordNotFound` only; any other failure is thrown, so an outage never reads as "not liked"). A record key says
+    /// nothing about which post it likes, so a caller about to delete one checks `subject` first and deletes only that `cid`.
+    func likeRecord(likeURI: String, repo: String, pds: String, accessJwt: String) async throws -> LikeRecord? {
+        guard let rkey = likeURI.split(separator: "/").last.map(String.init), !rkey.isEmpty else { return nil }
+        do {
+            let record = try await get(
+                host: pds, method: "com.atproto.repo.getRecord",
+                query: [("repo", repo), ("collection", "app.bsky.feed.like"), ("rkey", rkey)], bearer: accessJwt)
+            return LikeRecord(subject: record["value"]?["subject"]?["uri"]?.text ?? "", cid: record["cid"]?.text)
+        } catch BlueskyError.recordNotFound {
+            return nil
+        }
+    }
+
     static func timestamp(_ date: Date) -> String {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime]
@@ -245,6 +306,8 @@ struct BlueskyAPI: Sendable {
             case (_, "InvalidToken"), (_, "AuthenticationRequired"): throw BlueskyError.expiredToken
             case (401, _), (400, "AuthFactorTokenRequired"): throw BlueskyError.invalidCredentials
             case (429, _): throw BlueskyError.rateLimited
+            case (_, "RecordNotFound"): throw BlueskyError.recordNotFound
+            case (_, "InvalidSwap"): throw BlueskyError.invalidSwap
             default: throw BlueskyError.http(response.statusCode)
             }
         }

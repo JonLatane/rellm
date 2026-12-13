@@ -105,6 +105,7 @@ final class StarredModel: ObservableObject {
     /// Reads the first page of every connected account's server-side stars (all of them again with `refreshAll`). Accounts that
     /// were switched off or signed out drop out; the others keep what they show while it is read again.
     func loadServer(refreshAll: Bool = false) async {
+        if refreshAll { serverStarOverrides = [:]; serverStarDeltas = [:]; serverStarCounts = [:] }
         let wanted = currentAccounts()
         let old = Dictionary(uniqueKeysWithValues: groups.map { ($0.id, $0) })
         groups = wanted.map { account in
@@ -145,6 +146,7 @@ final class StarredModel: ObservableObject {
     private func loadPage(of id: String, fromStart: Bool) async {
         guard let group = groups.first(where: { $0.id == id }), !group.loading else { return }
         let epoch = group.epoch
+        let started = Date()
         // (A read for a group that has since been replaced changes nothing.)
         func update(_ id: String, _ change: (inout ServerGroup) -> Void) {
             guard let index = groups.firstIndex(where: { $0.id == id && $0.epoch == epoch }) else { return }
@@ -180,11 +182,29 @@ final class StarredModel: ObservableObject {
                 var added = 0
                 update(id) { group in
                     if replacing {
-                        group.posts = page.posts
-                        added = page.posts.count
+                        // (The list counts as read from this moment only once its first page is in -- a failed or unfinished read
+                        // leaves the earlier evidence as it was.)
+                        listReadStarted[id] = started
+                        let shown = withoutRemovedStars(page.posts, accountId: id)
+                        // A like made here while this read was under way may not be in the page yet (the instance or AppView lags,
+                        // or the read began first): it stays, at the top, until the server's own list shows it.
+                        let listed = Set(shown.map(\.id))
+                        let fresh = group.posts.filter { post in
+                            serverStarOverrides[starKey(id, post)] == true && !listed.contains(post.id)
+                                && !shown.contains { Self.sameStatus($0, post) }
+                        }
+                        group.posts = fresh + shown
+                        added = group.posts.count
                     } else {
                         let known = Set(group.posts.map(\.id))
-                        let new = page.posts.filter { !known.contains($0.id) }
+                        // (A status can arrive under the account's own instance's id while a copy seen through another instance is
+                        // already listed -- the one a like made here added: the server's copy takes its place.)
+                        let incoming = withoutRemovedStars(page.posts, accountId: id)
+                        let canonical = incoming.filter { post in !known.contains(post.id) }
+                        for post in canonical {
+                            if let index = group.posts.firstIndex(where: { Self.sameStatus($0, post) }) { group.posts[index] = post }
+                        }
+                        let new = canonical.filter { post in !group.posts.contains { $0.id == post.id } }
                         group.posts += new
                         added = new.count
                     }
@@ -228,6 +248,138 @@ final class StarredModel: ObservableObject {
     }
 
     private nonisolated static func needsSignIn(_ error: Error) -> Bool { FeedFailure.message(for: error) == "Sign in again" }
+
+    // MARK: Starring a Mastodon / Bluesky post from a card
+
+    /// What the reader has just starred or unstarred through an account (`accountId|post.id`), which the account's list (read
+    /// earlier, and lagging behind a write on Bluesky) doesn't know yet. Dropped when the lists are read again from the start.
+    @Published private var serverStarOverrides: [String: Bool] = [:]
+    /// The net change to a post's like count from what the reader did here, for a post whose server didn't say a new count.
+    @Published private var serverStarDeltas: [String: Int] = [:]
+    /// The like count an account's instance reported after a favourite (Mastodon).
+    @Published private var serverStarCounts: [String: Int] = [:]
+    /// Bluesky like records made here (`accountId|post.id`), kept so an unlike straight after still finds its record.
+    private var knownLikes: [String: String] = [:]
+    /// The last star or unstar the network accepted from here (`accountId|post`) and when. Unlike the overrides it survives a list
+    /// refresh, so a card read before the write (its `viewerStar` older than this) can't bring the old state back.
+    private var lastWrites: [String: (liked: Bool, at: Date)] = [:]
+    private static let writeMemory: TimeInterval = 600
+    /// How long after a write a read of an account's list can still miss it (Bluesky's lag): a list read that began later than this
+    /// is newer than the write and is believed over it.
+    private static let listLag: TimeInterval = 5
+    /// When each account's list was last begun being read from the start.
+    private var listReadStarted: [String: Date] = [:]
+    @Published private(set) var starsInFlight: Set<String> = []
+    /// Why the last star couldn't be saved, and for which post; that post's button shows it and clears it (so only one alert
+    /// is up however many cards are on screen).
+    @Published var serverStarError: (postId: String, message: String)?
+
+    /// One post, however it was reached: a Mastodon status is named by its address (its ID means something only to the instance that
+    /// served it, so two copies of one post have two IDs), a Bluesky post by its `at://` URI.
+    private func starKey(_ accountId: String, _ post: FeedPost) -> String {
+        let identity = post.source.kind == .mastodon ? (post.permalink?.absoluteString ?? "\(post.source.host)/\(post.sourceId)") : post.sourceId
+        return "\(accountId)|\(identity)"
+    }
+
+    /// A page of an account's list without the posts the reader has taken back here since the read began (a read that started
+    /// before the write would otherwise bring them back).
+    private func withoutRemovedStars(_ posts: [FeedPost], accountId: String) -> [FeedPost] {
+        posts.filter { serverStarOverrides[starKey(accountId, $0)] != false }
+    }
+
+    /// The connected account a Mastodon/Bluesky post's star would go through; nil when there is none (or for a Rellm post), in
+    /// which case the card shows the plain count.
+    func serverStarAccount(for post: FeedPost) -> String? { session.book.serverStarAccountId(for: post.source) }
+
+    func isServerStarred(_ post: FeedPost, accountId: String) -> Bool {
+        if let chosen = serverStarOverrides[starKey(accountId, post)] { return chosen }
+        let key = starKey(accountId, post)
+        if let viewer = post.viewerStar, viewer.accountId == accountId {
+            // The reading account's own say, liked or not, unless the reader has written since that read.
+            if let write = lastWrites[key], write.at >= viewer.readAt { return write.liked }
+            return viewer.liked
+        }
+        let group = groups.first(where: { $0.id == accountId })
+        let listed = group?.posts.contains { Self.sameStatus($0, post) } ?? false
+        // No say from the network with this post: a write made here a moment ago beats the account's list unless that list is
+        // newer than the write (Bluesky's lags a few seconds behind it). A newer list proves a like by having the post; it proves
+        // an unlike by lacking it only if every page was read (a post may be on one not read yet).
+        if let write = lastWrites[key], Date().timeIntervalSince(write.at) < Self.writeMemory {
+            let listIsNewer = (listReadStarted[accountId] ?? .distantPast) >= write.at.addingTimeInterval(Self.listLag)
+            if !listIsNewer { return write.liked }
+            if listed { return true }
+            guard let group, group.loaded, !group.loading, group.next == nil else { return write.liked }
+            return false
+        }
+        return listed
+    }
+
+    /// The like record the network reported for the reading account (Bluesky), so an unlike of a like made elsewhere knows what to remove.
+    private nonisolated static func viewerLikeURI(_ post: FeedPost, accountId: String) -> String? {
+        guard let viewer = post.viewerStar, viewer.accountId == accountId, viewer.liked else { return nil }
+        return viewer.likeURI
+    }
+
+    /// The count to show: what the instance last said, else the post's own count moved by what was done here.
+    func serverStarCount(_ post: FeedPost, accountId: String) -> Int {
+        let key = starKey(accountId, post)
+        return serverStarCounts[key] ?? max(0, post.likeCount + (serverStarDeltas[key] ?? 0))
+    }
+
+    private nonisolated static func sameStatus(_ a: FeedPost, _ b: FeedPost) -> Bool {
+        if a.source == b.source && a.sourceId == b.sourceId { return true }
+        // (A status seen through another instance has another ID there, but the same address.)
+        if a.source.kind == .mastodon, let x = a.permalink, let y = b.permalink { return x == y }
+        return false
+    }
+
+    /// Favourites / likes the post through the account chosen for it, or takes it back. The card shows the change at once and goes
+    /// back to what it was (with `serverStarError` set) if the network refuses it.
+    func toggleServerStar(_ post: FeedPost) async {
+        guard let accountId = serverStarAccount(for: post) else { return }
+        let key = starKey(accountId, post)
+        guard !starsInFlight.contains(key) else { return }
+        let starring = !isServerStarred(post, accountId: accountId)
+        let before = (override: serverStarOverrides[key], delta: serverStarDeltas[key], count: serverStarCounts[key])
+        starsInFlight.insert(key)
+        defer { starsInFlight.remove(key) }
+        serverStarOverrides[key] = starring
+        serverStarDeltas[key] = (before.delta ?? 0) + (starring ? 1 : -1)
+        serverStarCounts[key] = nil
+        do {
+            let result = try await session.accounts.setServerStar(starring, post: post, accountId: accountId, knownLike: knownLikes[key] ?? Self.viewerLikeURI(post, accountId: accountId))
+            switch result {
+            case .mastodon(let count): serverStarCounts[key] = count
+            case .blueskyLiked(let uri): knownLikes[key] = uri
+            case .blueskyUnliked: knownLikes[key] = nil
+            case .unchanged:
+                // Already as asked (a like the list hadn't shown, one already gone): the count didn't move.
+                serverStarDeltas[key] = before.delta
+            }
+            lastWrites[key] = (starring, Date())
+            if lastWrites.count > 500, let oldest = lastWrites.min(by: { $0.value.at < $1.value.at })?.key { lastWrites[oldest] = nil }
+            // The account's list shows it too, so the Server tab and its count follow.
+            update(accountId) { group in
+                group.posts.removeAll { Self.sameStatus($0, post) }
+                if starring { group.posts.insert(post, at: 0) }
+            }
+        } catch {
+            serverStarOverrides[key] = before.override
+            serverStarDeltas[key] = before.delta
+            serverStarCounts[key] = before.count
+            serverStarError = (post.id, Self.starFailure(error))
+            if case AccountError.sessionEnded = error { await session.reload() }
+        }
+    }
+
+    private static func starFailure(_ error: Error) -> String {
+        switch error {
+        case AccountError.sessionEnded, AccountError.notSignedIn, MastodonError.unauthorized, BlueskyError.expiredToken:
+            return "Sign in to that account again to star posts."
+        case MastodonError.http(404): return "That server couldn't find this post."
+        default: return "Couldn't save the star. Check your connection and try again."
+        }
+    }
 
     /// How many posts the server tab lists, and whether there may be more than that.
     var serverCount: Int { groups.reduce(0) { $0 + $1.posts.count } }
