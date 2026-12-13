@@ -70,8 +70,6 @@ private struct MainTabs: View {
     /// inputs SwiftUI can't compare, which is what made following the finger choppy while the release animation, run by the render
     /// server, stayed smooth.)
     @State private var drag = TabDragState()
-    /// Waits a moment after a tab is selected, then mounts the tabs either side (see `prewarmNeighbors`).
-    @State private var prewarm: Task<Void, Never>?
     /// Tabs that have been shown: their pages exist (and keep their state) from then on.
     @State private var visited: Set<String> = ["home"]
     /// Tabs with a page pushed over their first one (a post, a profile): swiping sideways there is the back gesture's, not the tabs'.
@@ -133,10 +131,8 @@ private struct MainTabs: View {
             // A tab that is gone takes its pushed page with it: if it comes back, its page is a fresh root.
             pushedTabs.formIntersection(ids)
         }
-        .onAppear { prewarmNeighbors(of: selection) }
         .onChange(of: selection) { _, new in
             visited.insert(new)
-            prewarmNeighbors(of: new)
             session.accountsOpen = false
             session.panel = nil
             session.eventPreview = nil
@@ -427,20 +423,6 @@ private struct MainTabs: View {
                     // A touch the system took away (a call, a scroll that won) puts the pages back.
                     withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { drag.set(0) }
                 }))
-    }
-
-    /// Mounts the tabs either side of `tab` a moment after it is selected, so a swipe never has to build a page while the finger is
-    /// already moving the pages (that stalled the first frames of a swipe). The wait keeps a tab flicked through in passing from
-    /// loading its neighbors; a swipe that begins sooner still mounts them itself (`began`).
-    private func prewarmNeighbors(of tab: String) {
-        prewarm?.cancel()
-        prewarm = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(800))
-            guard !Task.isCancelled else { return }
-            let items = model.tabItems
-            guard let index = items.firstIndex(where: { $0.id == tab }) else { return }
-            for neighbor in [index - 1, index + 1] where items.indices.contains(neighbor) { visited.insert(items[neighbor].id) }
-        }
     }
 
     /// Drag distance beyond the end of the tabs: it follows the finger, ever more reluctantly.
