@@ -488,6 +488,20 @@ final class PushSyncTests: XCTestCase {
         XCTAssertEqual(fake.calls("RegisterApnsDevice").count, 0)
     }
 
+    func testAnUnconfirmedTokenOnlyOptsOutPausedAccountsNeverEnabledOnes() async throws {
+        let fake = FakeRellm()
+        let (accounts, rellm) = try await signedIn(fake)
+        await accounts.setEnabled(false, accountId: rellm[1].id)  // one account paused, one enabled
+        var saved = device
+        saved.token = String(repeating: "cd", count: 32)
+        await accounts.setPushDevice(saved)
+        await accounts.syncPush(enabled: true)
+        XCTAssertEqual(fake.calls("RegisterApnsDevice").count, 0, "nothing is registered with a token Apple hasn't confirmed")
+        let removed = fake.calls("UnregisterApnsDevice")
+        XCTAssertEqual(removed.count, 1, "only the paused account's registration comes off; the enabled one is not turned into an opt-out")
+        XCTAssertEqual(removed.first?.host?.contains(rellm[1].host), true)
+    }
+
     func testARefreshAnsweredAfterANewerSignInNeverOverwritesIt() async throws {
         let fake = FakeRellm()
         let (accounts, rellm) = try await signedIn(fake)
