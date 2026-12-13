@@ -358,9 +358,9 @@ Safari. Two halves, both needed:
   version's) and routes what `.onOpenURL` hands it through `AppRoute` (`AppModel.open`; a link that launches the app waits for the
   accounts to load). A link to a server the reader doesn't have goes to the browser. Every brand's App ID needs the **Associated
   Domains** capability in the Apple Developer portal (and its provisioning profile regenerated).
-* **The server** must say which apps may claim its links: set `APPLE_APP_IDS` (comma-separated `<TeamID>.<bundle id>`, e.g.
-  `DEF123GHIJ.org.rellm.app`) and it serves `/.well-known/apple-app-site-association` (404 while unset). In Kubernetes that is the
+* **The server** must say which apps may claim its links: set `APPLE_APP_IDS` (comma-separated `<App ID prefix>.<bundle id>`, e.g.
+  `DEF123GHIJ.org.rellm.app`; the prefix is the *App ID Prefix* on the App ID's page in the developer portal -- the Team ID for current App IDs, but copy it from there) and it serves `/.well-known/apple-app-site-association` (404 while unset). In Kubernetes that is the
   optional `rellm-ios-app` secret's `app-ids` key. Apple's CDN fetches the file once per install or update, so a change reaches
-  devices slowly; the app only claims `/post/*`, `/event/*` and `/messages` (a username or custom tab path stays in Safari).
+  devices slowly; the app only claims `/post/*`, `/event/*` and a plain `/messages` (one with a query or fragment stays in the browser; a username or custom tab path stays in Safari).
 
 None of this has been run on a device: CI only compiles the app.

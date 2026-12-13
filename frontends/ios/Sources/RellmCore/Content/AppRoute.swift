@@ -71,8 +71,10 @@ enum AppRoute: Hashable, Sendable {
         let authority = url.port.map { "\(host):\($0)" } ?? host
         guard let known = knownHosts.first(where: { $0 == authority }) else { return nil }
         let parts = url.pathComponents.filter { $0 != "/" }
-        // The Messages page (`/messages`, which the server's app-site association claims too; a bare path, no ID).
+        // The Messages page (`/messages`, which the server's app-site association claims too; a bare path, no ID). A link that selects
+        // something in it (`?thread=...`, `#message-...`) is the browser's: the native page can't show that selection.
         if parts == ["messages"] {
+            guard url.query == nil, url.fragment == nil else { return nil }
             self = .messages
             return
         }

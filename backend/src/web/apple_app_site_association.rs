@@ -44,7 +44,13 @@ pub fn build_association(app_ids: &[String]) -> Option<String> {
     if app_ids.is_empty() {
         return None;
     }
-    let components: Vec<serde_json::Value> = APP_LINK_PATHS.iter().map(|path| serde_json::json!({ "/": path })).collect();
+    // `/messages` opens the app's Messages page and nothing more: a link that selects a conversation, a message, a search or an order
+    // (`?...`, `#message-...`) stays in the browser, which can show it. (Components match in order, first match wins.)
+    let mut components: Vec<serde_json::Value> = vec![
+        serde_json::json!({ "/": "/messages", "?": "?*", "exclude": true }),
+        serde_json::json!({ "/": "/messages", "#": "?*", "exclude": true }),
+    ];
+    components.extend(APP_LINK_PATHS.iter().map(|path| serde_json::json!({ "/": path })));
     let file = serde_json::json!({
         "applinks": { "details": [{ "appIDs": app_ids, "components": components }] }
     });
@@ -83,7 +89,13 @@ mod tests {
         assert_eq!(details["appIDs"], serde_json::json!(["ABCDE12345.org.rellm.app"]));
         assert_eq!(
             details["components"],
-            serde_json::json!([{ "/": "/post/*" }, { "/": "/event/*" }, { "/": "/messages" }])
+            serde_json::json!([
+                { "/": "/messages", "?": "?*", "exclude": true },
+                { "/": "/messages", "#": "?*", "exclude": true },
+                { "/": "/post/*" },
+                { "/": "/event/*" },
+                { "/": "/messages" }
+            ])
         );
     }
 
