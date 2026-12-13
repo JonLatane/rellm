@@ -99,7 +99,7 @@ final class MastodonServerStarTests: XCTestCase {
 final class BlueskyServerStarTests: XCTestCase {
     private let post = federatedPost(FeedSource(kind: .bluesky, host: "bsky.app"), id: "at://did:plc:bob/app.bsky.feed.post/3k")
 
-    private func setup(viewerLike: String?, _ log: Log, recordMissing: Bool = false) async -> AccountService {
+    private func setup(viewerLike: String?, _ log: Log, recordMissing: Bool = false, missingKeys: Set<String> = []) async -> AccountService {
         let transport = FakeTransport { request in
             let path = request.url!.path
             let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
@@ -109,7 +109,9 @@ final class BlueskyServerStarTests: XCTestCase {
                 let like = viewerLike.map { #","viewer":{"like":"\#($0)"}"# } ?? ""
                 return (Data(#"{"posts":[{"cid":"bafy1"\#(like)}]}"#.utf8), 200, [:])
             case "/xrpc/com.atproto.repo.getRecord":
-                return recordMissing ? (Data(#"{"error":"RecordNotFound"}"#.utf8), 400, [:]) : (Data("{}".utf8), 200, [:])
+                let query = request.url?.query ?? ""
+                let gone = recordMissing || missingKeys.contains { query.hasSuffix("rkey=\($0)") || query.contains("rkey=\($0)&") }
+                return gone ? (Data(#"{"error":"RecordNotFound"}"#.utf8), 400, [:]) : (Data("{}".utf8), 200, [:])
             case "/xrpc/com.atproto.repo.createRecord":
                 return (Data(#"{"uri":"at://did:plc:abc/app.bsky.feed.like/NEW","cid":"c"}"#.utf8), 200, [:])
             default: return (Data("{}".utf8), 200, [:])
@@ -181,5 +183,22 @@ final class BlueskyServerStarTests: XCTestCase {
         let nothing = try await accounts.setServerStar(false, post: post, accountId: "bluesky:did:plc:abc")
         XCTAssertEqual(nothing, .unchanged, "no like to remove")
         XCTAssertEqual(log.paths.filter { $0.hasSuffix("createRecord") }.count, 0)
+    }
+
+    func testALikeAnotherClientRemovedAndReAddedIsFoundWhicheverRecordTheAppRemembers() async throws {
+        // The remembered record is gone; the AppView reports the replacement. Unliking removes the replacement, and liking leaves it be.
+        let remembered = "at://did:plc:abc/app.bsky.feed.like/OLD"
+        let replacement = "at://did:plc:abc/app.bsky.feed.like/REPLACED"
+        let log = Log()
+        let accounts = await setup(viewerLike: replacement, log, missingKeys: ["OLD"])
+        let removed = try await accounts.setServerStar(false, post: post, accountId: "bluesky:did:plc:abc", knownLike: remembered)
+        XCTAssertEqual(removed, .blueskyUnliked)
+        XCTAssertEqual(log.body(of: "/xrpc/com.atproto.repo.deleteRecord")?["rkey"] as? String, "REPLACED")
+
+        let kept = Log()
+        let other = await setup(viewerLike: replacement, kept, missingKeys: ["OLD"])
+        let liked = try await other.setServerStar(true, post: post, accountId: "bluesky:did:plc:abc", knownLike: remembered)
+        XCTAssertEqual(liked, .unchanged, "the live replacement already is the like: no duplicate")
+        XCTAssertFalse(kept.paths.contains("/xrpc/com.atproto.repo.createRecord"))
     }
 }

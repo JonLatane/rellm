@@ -65,21 +65,28 @@ extension AccountService {
             let api = blueskyAPI
             return try await performBluesky(accountId: accountId) { account in
                 let target = try await api.likeTarget(uri: post.sourceId, pds: account.pdsHost, accessJwt: account.accessJwt)
-                // (What this app did last is newer than what the lagging AppView says: a like made here wins over a stale viewer record.)
-                var existing = knownLike ?? target.viewerLike
-                // The AppView lags behind writes (a like just removed can still show as the viewer's), and another client may
-                // have removed the one remembered: before treating a like as already there, ask the account's own PDS.
-                if starring, let like = existing,
-                   try await !api.likeExists(likeURI: like, repo: account.did, pds: account.pdsHost, accessJwt: account.accessJwt) {
-                    existing = nil
+                // Two records may be claimed to be this account's like: the one remembered from a like made here and the one the
+                // AppView reports (which lags behind writes, and another client may have removed and re-added the like). Neither is
+                // believed alone -- each is asked of the account's own PDS, which knows a deletion at once -- and only those still
+                // there count.
+                var candidates: [String] = []
+                for uri in [knownLike, target.viewerLike].compactMap({ $0 }) where !candidates.contains(uri) { candidates.append(uri) }
+                var live: [String] = []
+                for uri in candidates {
+                    if try await api.likeExists(likeURI: uri, repo: account.did, pds: account.pdsHost, accessJwt: account.accessJwt) {
+                        live.append(uri)
+                    }
                 }
-                switch (starring, existing) {
+                switch (starring, live.first) {
                 case (true, nil):
                     let created = try await api.like(
                         uri: post.sourceId, cid: target.cid, repo: account.did, pds: account.pdsHost, accessJwt: account.accessJwt)
                     return .blueskyLiked(likeURI: created)
-                case (false, let like?):
-                    try await api.unlike(likeURI: like, repo: account.did, pds: account.pdsHost, accessJwt: account.accessJwt)
+                case (false, _) where !candidates.isEmpty:
+                    // Every live record for the post goes (one that is already gone needs nothing).
+                    for like in live {
+                        try await api.unlike(likeURI: like, repo: account.did, pds: account.pdsHost, accessJwt: account.accessJwt)
+                    }
                     return .blueskyUnliked
                 default:
                     return .unchanged
