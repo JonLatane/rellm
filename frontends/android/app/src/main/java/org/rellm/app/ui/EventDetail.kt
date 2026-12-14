@@ -279,10 +279,11 @@ private fun EventLinks(host: String, detail: RellmDataSource.EventDetail, occasi
     val context = LocalContext.current
     val starred = model.stars.isStarred(detail.post)
     FlowRow(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        // In a series the link is the shown date's own (`/event/<occasion post id>`, which the web app opens on that date).
+        // The link is the shown date's own (`/event/<occasion post id>`, which the web app opens on that date), even when this reader sees only one date: the
+        // recipient may see more, and the series' own link would let their app pick another.
         val shareLink = detail.permalink?.let { link ->
             val own = occasion?.post?.sourceId
-            if (detail.occasions.size > 1 && own != null && own != detail.post.sourceId) link.replace(Regex("/event/[^/?#]+"), "/event/$own") else link
+            if (own != null && own != detail.post.sourceId) link.replace(Regex("/event/[^/?#]+"), "/event/$own") else link
         }
         shareLink?.let { link ->
             OutlinedButton(onClick = { context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link), null)) }) {
