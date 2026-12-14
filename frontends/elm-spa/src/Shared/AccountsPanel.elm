@@ -594,9 +594,9 @@ type Msg
     | PushSubscriptionPortReceived Decode.Value
     | GotRegisterPushSubscriptionResult (Result Grpc.Error ( RellmAccount, PushSubscription ))
     | GotUnregisterPushSubscriptionResult (Result Grpc.Error RellmAccount)
-    | GotPushReregisterResult (Result Grpc.Error ( RellmAccount, PushSubscription ))
+    | GotPushReregisterResult String (Result Grpc.Error ( RellmAccount, PushSubscription ))
     | PushSubscriptionCheckReceived Decode.Value
-    | GotPushSubscriptionStatusResult String (Result Grpc.Error ( RellmAccount, GetPushSubscriptionStatusResponse ))
+    | GotPushSubscriptionStatusResult String String Bool (Result Grpc.Error ( RellmAccount, GetPushSubscriptionStatusResponse ))
     | PushSubscriptionChangeReceived Decode.Value
     | DismissFederatedSignInNotice
     | MastodonConnectClicked String
@@ -2007,6 +2007,53 @@ addPushEnabledAccount id ids =
         id :: ids
 
 
+{-| The account book after an answer to a request made as `account` with refresh token `sentWith`
+(already refreshed, as the answer carries it): the refreshed account is stored only while the book
+still holds that account *under the session the request was made with*. An answer that arrives
+after a sign-out must not bring the account back, and one that arrives after a fresh sign-in
+replaced the session must not put the older session's credentials over the newer ones.
+-}
+accountsAfterPushAnswer : Model -> String -> RellmAccount -> List RellmAccount
+accountsAfterPushAnswer model sentWith refreshed =
+    case model.accounts |> List.filter (\account -> rellmAccountId account == rellmAccountId refreshed) |> List.head of
+        Just current ->
+            if current.refreshToken.token == sentWith then
+                RellmAccounts.upsertRellmAccount refreshed model.accounts
+
+            else
+                model.accounts
+
+        Nothing ->
+            model.accounts
+
+
+accountStillSignedIn : Model -> RellmAccount -> Bool
+accountStillSignedIn model account =
+    model.accounts |> List.any (\other -> rellmAccountId other == rellmAccountId account)
+
+
+{-| `UnregisterPushSubscription` for `account`'s `endpoint` (silently: nothing the reader is waiting on). -}
+unregisterPushCmd : Model -> RellmAccount -> String -> Cmd Msg
+unregisterPushCmd model account endpoint =
+    RellmServers.rellmServerForHost model.servers account.server
+        |> Maybe.andThen RellmServers.connectionOf
+        |> Maybe.map
+            (\connection ->
+                RellmAccounts.performWithRellmAccount
+                    connection
+                    account
+                    (\accessToken ->
+                        Grpc.new Rellm.unregisterPushSubscription { endpoint = endpoint }
+                            |> Grpc.setHost (RellmServers.connectionUrl connection)
+                            |> RellmServers.withAccessToken (Just accessToken)
+                            |> Grpc.toTask
+                    )
+                    |> Task.map Tuple.first
+                    |> Task.attempt GotUnregisterPushSubscriptionResult
+            )
+        |> Maybe.withDefault Cmd.none
+
+
 {-| `RegisterPushSubscription` for `account` with `subscription`, answered as `GotPushReregisterResult`
 (whose failure is silent: nothing the reader clicked, so there is no button to show an error on).
 `Nothing` when it can't apply: the account's server isn't connected or advertises a different VAPID
@@ -2032,7 +2079,7 @@ reregisterPushCmd model subscription account =
                                 |> RellmServers.withAccessToken (Just accessToken)
                                 |> Grpc.toTask
                         )
-                        |> Task.attempt GotPushReregisterResult
+                        |> Task.attempt (GotPushReregisterResult account.refreshToken.token)
                 )
 
 
@@ -2114,7 +2161,7 @@ resolvePendingPushSubscriptionCheck model =
                                                     |> RellmServers.withAccessToken (Just accessToken)
                                                     |> Grpc.toTask
                                             )
-                                            |> Task.attempt (GotPushSubscriptionStatusResult check.endpoint)
+                                            |> Task.attempt (GotPushSubscriptionStatusResult check.endpoint account.refreshToken.token (List.member (rellmAccountId account) model.pushEnabledAccounts))
                                     )
                         )
                     |> Cmd.batch
@@ -4549,24 +4596,36 @@ sendUpdate req msg model =
                         Nothing ->
                             ( model, Cmd.none )
 
-        GotPushReregisterResult result ->
+        GotPushReregisterResult sentWith result ->
             case result of
                 Ok ( refreshedAccount, pushSubscription ) ->
-                    -- Same bookkeeping as a click's registration, minus the error display.
-                    let
-                        id : String
-                        id =
-                            rellmAccountId refreshedAccount
+                    if not (accountStillSignedIn model refreshedAccount) then
+                        -- Signed out while it was in flight: the server dropped the registration with the session
+                        -- (or does so now), and nothing here brings the account back.
+                        ( model, Cmd.none )
 
-                        newModel : Model
-                        newModel =
-                            { model
-                                | accounts = RellmAccounts.upsertRellmAccount refreshedAccount model.accounts
-                                , pushSubscriptions = Dict.insert id pushSubscription.endpoint model.pushSubscriptions
-                                , pushEnabledAccounts = addPushEnabledAccount id model.pushEnabledAccounts
-                            }
-                    in
-                    ( newModel, Cmd.batch [ persist newModel, broadcastPushSubscriptionChangeCmd id (Just pushSubscription.endpoint) ] )
+                    else if not (List.member (rellmAccountId refreshedAccount) model.pushEnabledAccounts) then
+                        -- The reader turned notifications off meanwhile: the registration that has just landed
+                        -- is taken off again rather than recorded.
+                        ( { model | accounts = accountsAfterPushAnswer model sentWith refreshedAccount }
+                        , unregisterPushCmd model refreshedAccount pushSubscription.endpoint
+                        )
+
+                    else
+                        -- Same bookkeeping as a click's registration, minus the error display.
+                        let
+                            id : String
+                            id =
+                                rellmAccountId refreshedAccount
+
+                            newModel : Model
+                            newModel =
+                                { model
+                                    | accounts = accountsAfterPushAnswer model sentWith refreshedAccount
+                                    , pushSubscriptions = Dict.insert id pushSubscription.endpoint model.pushSubscriptions
+                                }
+                        in
+                        ( newModel, Cmd.batch [ persist newModel, broadcastPushSubscriptionChangeCmd id (Just pushSubscription.endpoint) ] )
 
                 Err _ ->
                     -- Best-effort, like the startup check: the next sign-in or page load tries again.
@@ -4595,7 +4654,7 @@ sendUpdate req msg model =
             , Cmd.none
             )
 
-        GotPushSubscriptionStatusResult endpoint result ->
+        GotPushSubscriptionStatusResult endpoint sentWith hadIntent result ->
             case result of
                 Ok ( refreshedAccount, response ) ->
                     let
@@ -4603,48 +4662,58 @@ sendUpdate req msg model =
                         id =
                             rellmAccountId refreshedAccount
 
-                        -- Registered on the server, or not but the reader had turned it on for this account
-                        -- (the server forgot it with the session that made it): either way the subscription is
-                        -- registered *again* now, under this session -- it binds a registration made before
-                        -- registrations belonged to sessions, and puts back one a sign-out removed.
-                        wanted : Bool
-                        wanted =
-                            response.registered || List.member id model.pushEnabledAccounts
-
-                        newModel : Model
-                        newModel =
-                            { model
-                                | accounts = RellmAccounts.upsertRellmAccount refreshedAccount model.accounts
-                                , pushSubscriptions =
-                                    if response.registered then
-                                        Dict.insert id endpoint model.pushSubscriptions
-
-                                    else
-                                        model.pushSubscriptions
-                                , pushEnabledAccounts =
-                                    if wanted && not (List.member id model.pushEnabledAccounts) then
-                                        id :: model.pushEnabledAccounts
-
-                                    else
-                                        model.pushEnabledAccounts
-                            }
+                        -- Signed out, or notifications turned off, while the check was in flight: it says nothing now.
+                        stale : Bool
+                        stale =
+                            not (accountStillSignedIn model refreshedAccount) || (hadIntent && not (List.member id model.pushEnabledAccounts))
                     in
-                    ( newModel
-                    , if wanted then
-                        Cmd.batch
-                            [ model.browserPushSubscription
-                                |> Maybe.andThen (\subscription -> reregisterPushCmd newModel subscription refreshedAccount)
-                                |> Maybe.withDefault Cmd.none
-                            , if newModel.pushEnabledAccounts /= model.pushEnabledAccounts then
-                                persist newModel
+                    if stale then
+                        ( { model | accounts = accountsAfterPushAnswer model sentWith refreshedAccount }, Cmd.none )
 
-                              else
-                                Cmd.none
-                            ]
+                    else
+                        let
+                            -- Registered on the server, or not but the reader had turned it on for this account
+                            -- (the server forgot it with the session that made it): either way the subscription is
+                            -- registered *again* now, under this session -- it binds a registration made before
+                            -- registrations belonged to sessions, and puts back one a sign-out removed.
+                            wanted : Bool
+                            wanted =
+                                response.registered || List.member id model.pushEnabledAccounts
 
-                      else
-                        Cmd.none
-                    )
+                            newModel : Model
+                            newModel =
+                                { model
+                                    | accounts = accountsAfterPushAnswer model sentWith refreshedAccount
+                                    , pushSubscriptions =
+                                        if response.registered then
+                                            Dict.insert id endpoint model.pushSubscriptions
+
+                                        else
+                                            model.pushSubscriptions
+                                    , pushEnabledAccounts =
+                                        if wanted && not (List.member id model.pushEnabledAccounts) then
+                                            id :: model.pushEnabledAccounts
+
+                                        else
+                                            model.pushEnabledAccounts
+                                }
+                        in
+                        ( newModel
+                        , if wanted then
+                            Cmd.batch
+                                [ model.browserPushSubscription
+                                    |> Maybe.andThen (\subscription -> reregisterPushCmd newModel subscription refreshedAccount)
+                                    |> Maybe.withDefault Cmd.none
+                                , if newModel.pushEnabledAccounts /= model.pushEnabledAccounts then
+                                    persist newModel
+
+                                  else
+                                    Cmd.none
+                                ]
+
+                          else
+                            Cmd.none
+                        )
 
                 Err _ ->
                     -- Best-effort hydration -- if the check itself fails (network blip, an

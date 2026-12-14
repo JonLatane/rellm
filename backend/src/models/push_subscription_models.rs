@@ -37,6 +37,9 @@ pub fn upsert_push_subscription(
     new_subscription: &NewPushSubscription,
     conn: &mut PgPooledConnection,
 ) -> Result<PushSubscription, Status> {
+    // A registration only moves the binding *forward*: sessions are numbered as they are made, so a delayed registration of an older, still-live
+    // login arriving after a newer login registered the same endpoint cannot hand the row back to the older session (whose sign-out would then
+    // be the one to remove it, or fail to). A row with no session yet takes any.
     insert_into(push_subscriptions::table)
         .values(new_subscription)
         .on_conflict((push_subscriptions::user_id, push_subscriptions::endpoint))
@@ -44,7 +47,10 @@ pub fn upsert_push_subscription(
         .set((
             push_subscriptions::p256dh_key.eq(&new_subscription.p256dh_key),
             push_subscriptions::auth_key.eq(&new_subscription.auth_key),
-            push_subscriptions::refresh_token_id.eq(new_subscription.refresh_token_id),
+            // `GREATEST` ignores NULLs: a row with no session yet takes the new one, and the highest session number stays.
+            push_subscriptions::refresh_token_id.eq(diesel::dsl::sql::<diesel::sql_types::Nullable<diesel::sql_types::Int8>>(
+                "GREATEST(push_subscriptions.refresh_token_id, excluded.refresh_token_id)",
+            )),
         ))
         .get_result::<PushSubscription>(conn)
         .map_err(|e| match e {

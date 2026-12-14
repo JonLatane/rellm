@@ -214,3 +214,19 @@ fn two_accounts_can_share_one_endpoint_and_each_goes_with_its_own_session() {
         Ok(())
     });
 }
+
+#[test]
+fn a_late_registration_of_an_older_session_does_not_take_the_row_back() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        let a = create_user(conn, "webpush_older_late");
+        let (older, newer) = (session(conn, a.id), session(conn, a.id));
+        register_push_subscription(subscription_request(), &a, Some(newer), conn)?;
+        // The older login's registration arrives after the newer one's.
+        register_push_subscription(subscription_request(), &a, Some(older), conn)?;
+        // Signing out the newer session takes the subscription with it: it is not left bound to the older one.
+        sign_out(conn, newer);
+        assert!(!status(conn, &a));
+        Ok(())
+    });
+}
