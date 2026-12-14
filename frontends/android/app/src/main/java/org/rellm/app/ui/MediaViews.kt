@@ -30,6 +30,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.unit.IntSize
 import kotlin.math.abs
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -390,6 +391,8 @@ fun ImageGallery(
         /** How far the photo has followed a closing swipe (px). */
         var closeDrag by remember { mutableFloatStateOf(0f) }
         var closing by remember { mutableStateOf(false) }
+        /** The spring that settles a released swipe: a new drag cancels it, or it would overwrite the finger. */
+        var springBack by remember { mutableStateOf<Job?>(null) }
         val closeDistance = with(density) { 110.dp.toPx() }
         val fadeBlack = 1f - (abs(closeDrag) / with(density) { 300.dp.toPx() }).coerceIn(0f, 1f) * 0.75f
         val fadeChrome = 1f - (abs(closeDrag) / with(density) { 120.dp.toPx() }).coerceIn(0f, 1f)
@@ -409,12 +412,13 @@ fun ImageGallery(
             ) { page ->
                 ZoomablePhoto(
                     model.authorize(urls[page]), alts.getOrNull(page)?.ifEmpty { null },
-                    onCloseDrag = { dy -> if (!closing) closeDrag += dy },
+                    onCloseDrag = { dy -> if (!closing) { springBack?.cancel(); springBack = null; closeDrag += dy } },
+                    onCloseDragCancel = { if (!closing) springBack = scope.launch { animate(closeDrag, 0f, animationSpec = spring(stiffness = Spring.StiffnessMedium)) { v, _ -> closeDrag = v } } },
                     onCloseDragEnd = { velocity ->
                         // Past a distance, or a flick the same way: close; otherwise it springs back.
                         val away = abs(closeDrag) > closeDistance || (abs(velocity) > 1500f && velocity * closeDrag > 0f)
                         if (away && !closing) { closing = true; onClose() }
-                        else if (!closing) scope.launch { animate(closeDrag, 0f, animationSpec = spring(stiffness = Spring.StiffnessMedium)) { v, _ -> closeDrag = v } }
+                        else if (!closing) springBack = scope.launch { animate(closeDrag, 0f, animationSpec = spring(stiffness = Spring.StiffnessMedium)) { v, _ -> closeDrag = v } }
                     },
                 )
             }
@@ -452,7 +456,7 @@ private fun GalleryDisc(onClick: () -> Unit, description: String, content: @Comp
  * mostly-vertical one is the closing swipe, reported through [onCloseDrag]/[onCloseDragEnd] -- a zoomed photo is panned instead, so it never closes.
  */
 @Composable
-private fun ZoomablePhoto(model: Any?, description: String?, onCloseDrag: (Float) -> Unit, onCloseDragEnd: (Float) -> Unit) {
+private fun ZoomablePhoto(model: Any?, description: String?, onCloseDrag: (Float) -> Unit, onCloseDragCancel: () -> Unit, onCloseDragEnd: (Float) -> Unit) {
     var scale by remember { mutableFloatStateOf(1f) }
     var offsetX by remember { mutableFloatStateOf(0f) }
     var offsetY by remember { mutableFloatStateOf(0f) }
@@ -461,6 +465,7 @@ private fun ZoomablePhoto(model: Any?, description: String?, onCloseDrag: (Float
     var natural by remember { mutableStateOf(Size.Zero) }
     val closeDrag by rememberUpdatedState(onCloseDrag)
     val closeEnd by rememberUpdatedState(onCloseDragEnd)
+    val closeCancel by rememberUpdatedState(onCloseDragCancel)
 
     /** The pan limit along one axis: how far the zoomed photo (not the frame around it) is bigger than the frame, halved. */
     fun limit(frameSide: Int, naturalSide: Float, naturalOther: Float, frameOther: Int): Float {
@@ -491,6 +496,8 @@ private fun ZoomablePhoto(model: Any?, description: String?, onCloseDrag: (Float
                         event.changes.firstOrNull { it.pressed }?.let { tracker.addPosition(it.uptimeMillis, it.position) }
                         val pointers = event.changes.count { it.pressed }
                         if (pointers > 1 || scale > 1f) {
+                            // A second finger turns a closing swipe into a pinch: the photo goes back to where it was, not left half-dragged.
+                            if (axis == 1) closeCancel()
                             axis = 2
                             val zoom = event.calculateZoom()
                             val pan = event.calculatePan()

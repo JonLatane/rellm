@@ -912,7 +912,8 @@ update shared targetHost maybeServer msg model =
                                 | apnsEdit =
                                     Just
                                         { edit
-                                            | status =
+                                            | form = ApnsEdits.afterPartialSave edit.form newConfig.apnsConfig
+                                            , status =
                                                 AccountsPanel.Errored
                                                     "A saved key's team and key IDs change only together with its private key: paste the private key too (or clear the slot first)."
                                         }

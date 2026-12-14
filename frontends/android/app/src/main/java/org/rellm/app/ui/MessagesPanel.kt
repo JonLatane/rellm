@@ -58,7 +58,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -322,8 +322,13 @@ private fun MessageThreadPage(account: RellmAccount, thread: MessageThread, inbo
     // A conversation sits at the bottom, as in any chat: a short one hugs the reply box (the list's arrangement below) and a long one opens at its
     // newest message. It follows a new newest message -- not the count, which older messages loaded above would change too -- but only when there is
     // something to scroll: scrolling a conversation that fits "to the bottom" moved the content away from its anchor until the first touch.
-    val scrollable by remember { derivedStateOf { list.canScrollBackward || list.canScrollForward } }
-    LaunchedEffect(tm.messages.lastOrNull()?.id) { if (tm.messages.isNotEmpty() && scrollable) list.animateScrollToItem(list.layoutInfo.totalItemsCount) }
+    LaunchedEffect(tm.messages.lastOrNull()?.id) {
+        if (tm.messages.isEmpty()) return@LaunchedEffect
+        // The new message is laid out a frame or two after this effect starts: judge "is there anything to scroll" on that layout, not the old one.
+        withFrameNanos { }
+        withFrameNanos { }
+        if (list.canScrollBackward || list.canScrollForward) list.animateScrollToItem(list.layoutInfo.totalItemsCount)
+    }
     // The history usually ends in the very message the inbox preview already showed, so the newest id doesn't change when it lands above it: land on the
     // newest message once it first loads.
     LaunchedEffect(tm.loadedHistory) { if (tm.loadedHistory && tm.messages.isNotEmpty()) list.scrollToItem(list.layoutInfo.totalItemsCount) }

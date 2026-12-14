@@ -132,4 +132,27 @@ suite =
                     ( ApnsEdits.confirmedBy cleared (Just stored)
                     , ApnsEdits.confirmedBy cleared (Just { stored | sandbox = Nothing })
                     )
+        , test "after a partly confirmed save a retry sends only the slot still waiting, never the accepted slot's key again" <|
+            \_ ->
+                let
+                    edited : ApnsEdits.ApnsForm
+                    edited =
+                        ApnsEdits.formFrom (Just stored)
+                            |> ApnsEdits.setField SharedSlot KeyIdField "NEWKEY1234"
+                            |> ApnsEdits.setField SharedSlot PrivateKeyField "pem"
+                            |> ApnsEdits.setField SandboxSlot KeyIdField "OTHERKEY12"
+
+                    -- The shared slot was taken (with its key); the sandbox slot's IDs alone were ignored.
+                    answer : ApnsConfig
+                    answer =
+                        { stored | shared = Just { teamId = "TEAM123456", keyId = "NEWKEY1234", privateKey = "", privateKeySet = True } }
+
+                    retry : ApnsConfig
+                    retry =
+                        sent (ApnsEdits.afterPartialSave edited (Just answer))
+                in
+                Expect.equal ( Nothing, True )
+                    ( retry.shared
+                    , Maybe.map .keyId retry.sandbox == Just "OTHERKEY12"
+                    )
         ]

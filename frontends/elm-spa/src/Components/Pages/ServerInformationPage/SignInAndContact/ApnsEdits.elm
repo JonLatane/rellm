@@ -4,6 +4,7 @@ module Components.Pages.ServerInformationPage.SignInAndContact.ApnsEdits exposin
     , ApnsSlot(..)
     , SlotForm
     , apply
+    , afterPartialSave
     , confirmedBy
     , formFrom
     , setField
@@ -195,23 +196,57 @@ confirmedBy form maybeConfig =
         answered : (ApnsConfig -> Maybe ApnsKey) -> Maybe ApnsKey
         answered slot =
             maybeConfig |> Maybe.andThen slot
+    in
+    slotConfirmed form.shared originalShared (answered .shared)
+        && slotConfirmed form.production originalProduction (answered .production)
+        && slotConfirmed form.sandbox originalSandbox (answered .sandbox)
 
-        confirmed : SlotForm -> SlotForm -> Maybe ApnsKey -> Bool
-        confirmed now before answer =
-            if now == before then
-                True
+
+slotConfirmed : SlotForm -> SlotForm -> Maybe ApnsKey -> Bool
+slotConfirmed now before answer =
+    if now == before then
+        True
+
+    else
+        case answer of
+            Nothing ->
+                keyOf now == keyOf emptySlot
+
+            Just key ->
+                key.teamId == String.trim now.teamId && key.keyId == String.trim now.keyId
+
+
+{-| The form after a save that was only partly confirmed: a slot the server did take is now what the server says (its typed private
+key gone, so a retry never sends it again -- another admin may have rotated it since), a slot it did not stays as typed, and the
+baseline is the answer, so a retry sends only the slots still waiting.
+-}
+afterPartialSave : ApnsForm -> Maybe ApnsConfig -> ApnsForm
+afterPartialSave form maybeConfig =
+    let
+        ( originalShared, originalProduction, originalSandbox ) =
+            form.original
+
+        answeredForm : ApnsForm
+        answeredForm =
+            formFrom maybeConfig
+
+        pick : SlotForm -> SlotForm -> SlotForm -> Maybe ApnsKey -> SlotForm
+        pick now before answeredSlot answeredKey =
+            if slotConfirmed now before answeredKey then
+                answeredSlot
 
             else
-                case answer of
-                    Nothing ->
-                        keyOf now == keyOf emptySlot
+                now
 
-                    Just key ->
-                        key.teamId == String.trim now.teamId && key.keyId == String.trim now.keyId
+        answer : (ApnsConfig -> Maybe ApnsKey) -> Maybe ApnsKey
+        answer slot =
+            maybeConfig |> Maybe.andThen slot
     in
-    confirmed form.shared originalShared (answered .shared)
-        && confirmed form.production originalProduction (answered .production)
-        && confirmed form.sandbox originalSandbox (answered .sandbox)
+    { shared = pick form.shared originalShared answeredForm.shared (answer .shared)
+    , production = pick form.production originalProduction answeredForm.production (answer .production)
+    , sandbox = pick form.sandbox originalSandbox answeredForm.sandbox (answer .sandbox)
+    , original = answeredForm.original
+    }
 
 
 usingEnvironment : Maybe ApnsConfig -> Bool

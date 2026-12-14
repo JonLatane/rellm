@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -133,24 +134,43 @@ fun InlineText(inlines: List<RichInline>, actions: RichActions, style: TextStyle
     // starts a new row on the web. Otherwise the pictures sit under the text.
     val badgeRows = remember(inlines) {
         val rows = RichInline.lines(inlines).filter { line -> line.isNotEmpty() && !(line.all { it is RichInline.Text && it.text.isBlank() }) }
-        rows.takeIf { r -> r.isNotEmpty() && r.all { line -> line.all { it is RichInline.Image || (it is RichInline.Text && it.text.isBlank()) } } }
-            ?.map { line -> line.filterIsInstance<RichInline.Image>() }
+        rows.takeIf { r -> r.isNotEmpty() && r.all { line -> line.all { it.isPicture() || (it is RichInline.Text && it.text.isBlank()) } } }
+            ?.map { line -> line.flatMap { pictures(it, null) } }
     }
-    val standaloneImages = remember(inlines) { inlines.filterIsInstance<RichInline.Image>() }
+    // Pictures in a paragraph are drawn under its text, a linked one (a badge wrapped in its link) included.
+    val standaloneImages = remember(inlines) { inlines.flatMap { pictures(it, null) } }
     if (badgeRows != null) {
         Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             for (row in badgeRows) FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                for (image in row) AsyncImage(model = image.url, contentDescription = image.alt.ifEmpty { null }, modifier = Modifier.widthIn(max = 520.dp).clip(RoundedCornerShape(4.dp)))
+                for (badge in row) AsyncImage(
+                    model = badge.image.url, contentDescription = badge.image.alt.ifEmpty { null },
+                    modifier = Modifier.widthIn(max = 520.dp).clip(RoundedCornerShape(4.dp)).let { m -> badge.link?.let { url -> m.clickable { actions.openLink(url) } } ?: m },
+                )
             }
         }
         return
     }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (annotated.isNotEmpty()) Text(annotated, style = style, maxLines = maxLines, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-        for (image in standaloneImages) {
-            AsyncImage(model = image.url, contentDescription = image.alt.ifEmpty { null }, modifier = Modifier.widthIn(max = 520.dp).clip(RoundedCornerShape(6.dp)))
+        for (badge in standaloneImages) {
+            AsyncImage(
+                model = badge.image.url, contentDescription = badge.image.alt.ifEmpty { null },
+                modifier = Modifier.widthIn(max = 520.dp).clip(RoundedCornerShape(6.dp)).let { m -> badge.link?.let { url -> m.clickable { actions.openLink(url) } } ?: m },
+            )
         }
     }
+}
+
+/** A picture and the address it links to, when it sits inside a link (`[![build](badge.svg)](https://ci)`). */
+private data class Picture(val image: RichInline.Image, val link: String?)
+
+/** A bare picture, or a link made of nothing but pictures. */
+private fun RichInline.isPicture(): Boolean = this is RichInline.Image || (this is RichInline.Link && children.isNotEmpty() && children.all { it.isPicture() })
+
+private fun pictures(inline: RichInline, link: String?): List<Picture> = when (inline) {
+    is RichInline.Image -> listOf(Picture(inline, link))
+    is RichInline.Link -> inline.children.flatMap { pictures(it, link ?: inline.url) }
+    else -> emptyList()
 }
 
 private fun buildInline(inlines: List<RichInline>, actions: RichActions, links: TextLinkStyles, theme: AppTheme): AnnotatedString = buildAnnotatedString {
