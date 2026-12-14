@@ -767,7 +767,12 @@ final class SessionsModel: ObservableObject {
         self.account = account
     }
 
-    private var data: RellmDataSource? { session.dataSource(host: account.host, account: account.id) }
+    /// Acts as exactly this account -- switched off or not: its devices stay signed in either way, and are the reader's to manage.
+    private var data: RellmDataSource? {
+        var data = session.dataSource(host: account.host, account: account.id)
+        data?.includesSwitchedOff = true
+        return data
+    }
 
     /// Counts reads, so only the newest one's answer (or failure) is shown: a slower, older poll never lands over a refresh.
     private var loadSequence = 0
@@ -780,7 +785,8 @@ final class SessionsModel: ObservableObject {
         defer { if sequence == loadSequence { loading = false } }
         do {
             let latest = try await data.sessions()
-            guard sequence == loadSequence else { return }
+            // A read whose task was cancelled (paused, another tab) after the reply arrived must not publish it.
+            guard sequence == loadSequence, !Task.isCancelled else { return }
             if latest != items { withAnimation(Motion.smooth) { items = latest } }
             error = nil
         } catch {
