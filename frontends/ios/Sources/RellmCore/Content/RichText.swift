@@ -191,11 +191,21 @@ enum LinkSafety {
     /// Percent-encodes what a URL may not hold raw -- non-ASCII characters (a badge's emoji), spaces and control characters --
     /// and leaves every existing `%XX` alone. `URL(string:)` does that encoding itself, but when it has to it also re-encodes
     /// the `%` of an escape that is already there (`%20` -> `%2520`), so `shields.io/badge/🙏%20BUY%20ME-...` asked for a
-    /// label that literally reads "%20". Everything is ASCII by the time it reaches `URL(string:)`.
+    /// label that literally reads "%20". Everything after the host is ASCII by the time it reaches `URL(string:)`. The scheme
+    /// and host are left as typed (up to the first `/`, `?` or `#` after `://`): `URL(string:)` turns a non-ASCII host into its
+    /// punycode name (`bücher.de` -> `xn--bcher-kva.de`) but would take escapes in one for the literal name, and an
+    /// escape-free host does not trigger the `%` re-encoding in the rest.
     static func escapingNonASCII(_ text: String) -> String {
-        guard text.unicodeScalars.contains(where: { !$0.isASCII || $0.value <= 0x20 || $0.value == 0x7F }) else { return text }
-        var out = ""
-        for scalar in text.unicodeScalars {
+        var head = ""
+        var rest = Substring(text)
+        if let authority = text.range(of: "://") {
+            let end = text[authority.upperBound...].firstIndex(where: { "/?#".contains($0) }) ?? text.endIndex
+            head = String(text[..<end])
+            rest = text[end...]
+        }
+        guard rest.unicodeScalars.contains(where: { !$0.isASCII || $0.value <= 0x20 || $0.value == 0x7F }) else { return text }
+        var out = head
+        for scalar in rest.unicodeScalars {
             if scalar.isASCII, scalar.value > 0x20, scalar.value != 0x7F {
                 out.unicodeScalars.append(scalar)
             } else {

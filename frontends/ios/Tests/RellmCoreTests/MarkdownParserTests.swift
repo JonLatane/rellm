@@ -408,6 +408,8 @@ final class MarkdownParserTests: XCTestCase {
         XCTAssertEqual(LinkSafety.safeURL("https://x.example/a%20b?q=%E2%98%95"), "https://x.example/a%20b?q=%E2%98%95")
         XCTAssertEqual(LinkSafety.safeURL("https://x.example/é"), "https://x.example/%C3%A9")
         XCTAssertEqual(LinkSafety.safeURL("https://x.example/a b"), "https://x.example/a%20b")
+        // A non-ASCII host is left for `URL(string:)` to turn into punycode; only what follows it is escaped.
+        XCTAssertEqual(LinkSafety.safeURL("https://bücher.de/é%20x"), "https://xn--bcher-kva.de/%C3%A9%20x")
     }
 
     /// Badges written one to a line parse as images separated by a line break; the view lays each line out as its own row.
