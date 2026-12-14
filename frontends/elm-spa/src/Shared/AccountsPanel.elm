@@ -4533,7 +4533,17 @@ sendUpdate req msg model =
                             |> Maybe.andThen (\account -> RellmServers.rellmServerForHost model.servers account.server |> Maybe.andThen RellmServers.connectionOf |> Maybe.map (Tuple.pair account))
                     of
                         Just ( account, connection ) ->
-                            ( model
+                            ( { model
+                                | -- What the browser just subscribed with, kept so a later sign-in can register it again
+                                  -- (`pushReregistrations`): the startup check only knows a subscription that existed at load.
+                                  browserPushSubscription =
+                                    case RellmServers.rellmServerWebPushPublicKey model.servers account.server of
+                                        Just publicKey ->
+                                            Just { endpoint = keys.endpoint, publicKey = publicKey, p256dhKey = keys.p256dhKey, authKey = keys.authKey }
+
+                                        Nothing ->
+                                            model.browserPushSubscription
+                              }
                             , RellmAccounts.performWithRellmAccount
                                 connection
                                 account
@@ -4729,7 +4739,14 @@ sendUpdate req msg model =
                         | pushSubscriptions = Dict.insert id endpoint model.pushSubscriptions
                         , notificationErrors = Dict.remove id model.notificationErrors
                       }
-                    , Cmd.none
+                    , -- Another tab subscribed this browser: read its keys here too, so this tab can register it again for a
+                      -- later sign-in. (Only while this tab knows of none -- a re-registration broadcasts too, and two tabs
+                      -- must not keep answering each other.)
+                      if model.browserPushSubscription == Nothing then
+                        Ports.checkPushSubscription Encode.null
+
+                      else
+                        Cmd.none
                     )
 
                 Ok ( id, Nothing ) ->
