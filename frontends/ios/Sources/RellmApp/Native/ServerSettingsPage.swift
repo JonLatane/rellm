@@ -74,7 +74,10 @@ struct ServerSettingsPage: View {
         if let account = session.rellmAccounts.first(where: { $0.host == host }) {
             ServerSettingsHome(model: holder.model(session: session, app: app, account: account), host: host)
         } else {
-            ContentUnavailableView("Sign in as an admin of \(host) to change its settings", systemImage: "gearshape")
+            // (Any server's "info" button leads here: with no account on it there is only what everyone may read.)
+            ServerInfoView(host: host, note: "Sign in as an admin of \(host) to change its settings.")
+                .barTitle("Server Info")
+                .navigationBarTitleDisplayMode(.inline)
         }
     }
 
@@ -110,12 +113,12 @@ private struct ServerSettingsHome: View {
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             } else if !model.isAdmin {
-                ContentUnavailableView("Only admins can change \(host)'s settings", systemImage: "lock")
+                ServerInfoView(host: host, note: "Only admins can change \(host)'s settings.")
             } else {
                 list
             }
         }
-        .barTitle("Server Settings")
+        .barTitle(model.isAdmin || model.configuration == nil ? "Server Settings" : "Server Info")
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.load() }
     }
@@ -925,9 +928,85 @@ private struct SignInSettingsForm: View {
                 ("Management URL", \.stalwartManagementURL, false), ("Management token", \.stalwartManagementToken, true),
             ], extra: [("Receive mail", \.stalwartReceivingEnabled)], read: { $0.stalwartConfig }, write: { $0.stalwartConfig = $1 })
             }
+            ApnsKeysSection(model: model)
         }
         .barTitle("Sign-in and contact")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// The server's Apple Push (APNs) keys -- the Elm "Apple Push (APNs)" section. Three slots (one key for both environments, or one each
+/// for production and sandbox); a private key is write-only (the server only says one is saved, and a blank one keeps it). Saving
+/// replaces the server's `APNS_*` environment variables entirely.
+private struct ApnsKeysSection: View {
+    @ObservedObject var model: ServerSettingsModel
+    @State private var draft: ApnsKeysForm
+    @State private var saved: ApnsKeysForm
+    @State private var expanded = false
+
+    init(model: ServerSettingsModel) {
+        self.model = model
+        let form = ApnsKeysForm(model.current)
+        _draft = State(initialValue: form)
+        _saved = State(initialValue: form)
+    }
+
+    var body: some View {
+        Section {
+            DisclosureGroup(isExpanded: $expanded) {
+                Text(draft.usingEnvironment
+                     ? "No keys are saved here, so this server uses the APNS_* environment variables it was started with. Saving a key here replaces them."
+                     : "Keys saved here are used instead of the server's APNS_* environment variables. A private key is never shown again; leave it blank to keep the saved one.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                ForEach(ApnsKeysForm.Slot.allCases, id: \.self) { slot in
+                    slotFields(slot)
+                }
+                if let error = model.error { ErrorLine(message: error) }
+                Button {
+                    Task {
+                        let form = draft
+                        if await model.save({ form.apply(to: &$0) }) {
+                            let fresh = ApnsKeysForm(model.current)
+                            draft = fresh
+                            saved = fresh
+                        }
+                    }
+                } label: {
+                    BusyLabel(title: "Save Apple Push keys", systemImage: "checkmark", busy: model.saving)
+                }
+                .disabled(!draft.differs(from: saved) || model.saving)
+            } label: {
+                HStack {
+                    Text("Apple Push (APNs)")
+                    Spacer()
+                    if saved.usingEnvironment {
+                        Text("Environment").font(.footnote).foregroundStyle(.secondary)
+                    } else if ApnsKeysForm.Slot.allCases.contains(where: { saved[$0].privateKeySet }) {
+                        Text("On").font(.footnote).foregroundStyle(.green)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func slotFields(_ slot: ApnsKeysForm.Slot) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(slot.label).font(.subheadline.weight(.semibold))
+            let summary = saved[slot].summary
+            if !summary.isEmpty { Text(summary).font(.caption).foregroundStyle(.secondary) }
+            TextField("Team ID", text: binding(slot, \.teamID)).textInputAutocapitalization(.characters).autocorrectionDisabled()
+            TextField("Key ID", text: binding(slot, \.keyID)).textInputAutocapitalization(.characters).autocorrectionDisabled()
+            TextField(draft[slot].privateKeySet ? "Private key (.p8) — saved; paste to replace" : "Private key (.p8)",
+                      text: binding(slot, \.privateKey), axis: .vertical)
+                .lineLimit(1...4)
+                .font(.system(.footnote, design: .monospaced))
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+        }
+    }
+
+    private func binding(_ slot: ApnsKeysForm.Slot, _ path: WritableKeyPath<ApnsKeysForm.SlotForm, String>) -> Binding<String> {
+        Binding(get: { draft[slot][keyPath: path] }, set: { draft[slot][keyPath: path] = $0 })
     }
 }
 
