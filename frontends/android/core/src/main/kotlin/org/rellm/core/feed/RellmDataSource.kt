@@ -40,6 +40,12 @@ class RellmDataSource(
     val accountId: String? = null,
     /** Never sign in: the server's public content. */
     val anonymous: Boolean = false,
+    /**
+     * Let an account that is switched off (still signed in) act, when [accountId] names it: for managing that account's own signed-in devices,
+     * which switching an account off doesn't end. Browsing and everything else leaves it false, so a switched-off account is never used to read
+     * or post. It never lets another account, or a guest, stand in.
+     */
+    val includesSwitchedOff: Boolean = false,
 ) {
     val source = FeedSource(SourceKind.RELLM, endpoint.host)
     val adapter = RellmAdapter(endpoint)
@@ -47,7 +53,7 @@ class RellmDataSource(
     fun activeAccount(): RellmAccount? {
         if (anonymous) return null
         val book = accounts.book
-        if (accountId != null) return book.rellm.firstOrNull { it.id == accountId && it.host == endpoint.host && it.enabled && !it.needsPassword }
+        if (accountId != null) return book.rellm.firstOrNull { it.id == accountId && it.host == endpoint.host && (it.enabled || includesSwitchedOff) && !it.needsPassword }
         return book.activeRellmAccount(endpoint.host)
     }
 

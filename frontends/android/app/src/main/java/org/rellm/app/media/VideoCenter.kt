@@ -186,6 +186,16 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
         if (inlineHost == host) hostVisible = visible
     }
 
+    /**
+     * A page that was pushed over a tab was closed. A video still playing inline *in that page* ([host] starts with its scope) ends with it, as a
+     * video does on iOS when its page is popped. Not one that already carried on in the mini player (it was scrolled away, which keeps it going), one
+     * in system Picture in Picture, or one open in the full-screen viewer.
+     */
+    fun pageClosed(scope: String) {
+        val host = inlineHost ?: return
+        if (host.startsWith(scope) && hostVisible && !inSystemPip && !presented) close()
+    }
+
     /** The viewer's close button: with the video in Picture in Picture closing just hides the viewer; one opened from a post's own player goes back to the post, paused where it was; otherwise it ends the video. */
     fun dismissViewer() {
         when {

@@ -216,13 +216,13 @@ fun UserListPage(route: Route.UserList) {
     val users = remember(route) { model.pageModel("users:${route.host}:${route.userId}:${route.kind}") { UsersModel(model, listing, route.host to route.userId) } }
     Column(Modifier.fillMaxSize()) {
         Text(route.kind.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 16.dp, top = 12.dp))
-        UsersList(users, header = true, rowActions = if (route.kind == UserListKind.REQUESTS) { user -> RequestAnswer(route.host, user, users) } else null)
+        UsersList(users, header = true, rowActions = if (route.kind == UserListKind.REQUESTS) { user -> RequestAnswer(route.host, route.userId, user, users) } else null)
     }
 }
 
 /** Approve or turn away someone's request to follow the reader. */
 @Composable
-private fun RequestAnswer(host: String, user: FeedUser, users: UsersModel) {
+private fun RequestAnswer(host: String, ownerId: String, user: FeedUser, users: UsersModel) {
     val model = LocalModel.current
     val scope = rememberCoroutineScope()
     var error by remember { mutableStateOf<String?>(null) }
@@ -231,9 +231,9 @@ private fun RequestAnswer(host: String, user: FeedUser, users: UsersModel) {
         busy = true; error = null
         scope.launch {
             try {
-                val ds = model.dataSource(host)
-                val me = ds.activeAccount()?.userId ?: throw org.rellm.core.accounts.AccountException(org.rellm.core.accounts.AccountError.SESSION_ENDED)
-                ds.answerFollowRequest(user.author.id, me, approve)
+                // The owner's queue is theirs alone: answered as the reader's own account with this user ID, never the server's active one (which may be another).
+                val owner = model.accounts.book.ownRellmAccount(host, ownerId) ?: throw org.rellm.core.accounts.AccountException(org.rellm.core.accounts.AccountError.SESSION_ENDED)
+                model.dataSource(host, owner.id).answerFollowRequest(user.author.id, owner.userId, approve)
                 users.remove(user.listId)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { error = writeFailure(e) } finally { busy = false }
         }
@@ -290,7 +290,6 @@ fun ProfilePage(ref: ProfileRef) {
         LaunchedEffect(federated?.authors) { federated?.authors?.let { posts.setFederated(it); events.setFederated(it) } }
         val hidesStarted = model.branding.collectAsState().value.hidesStartedOrLongEventsByDefault
         LaunchedEffect(hidesStarted) { events.applyFilterDefault(hidesStarted) }
-        var section by remember(ref) { mutableStateOf(ProfileSection.POSTS) }
         val header: @Composable () -> Unit = {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -342,14 +341,15 @@ fun ProfilePage(ref: ProfileRef) {
                     if (profile.canFollow && ref is ProfileRef.Rellm && profile.userId != null) OutlinedButton({
                         nav.compose(ComposerRequest.Message(host, listOf(FeedAuthor(profile.userId, source, profile.name, profile.handle, profile.avatarUrl, ref))))
                     }) { Text("Message") }
-                    if (profile.self) Button({ book.rellmAccounts(host).firstOrNull { it.enabled }?.let { nav.push(Route.EditProfile(it.id)) } }) { Text("Edit Profile") }
+                    // The reader's own account with this user ID on this server: known from the book alone (the first account on a server isn't
+                    // necessarily the one being looked at).
+                    if (profile.self) Button({ (profile.userId?.let { book.ownRellmAccount(host, it) } ?: book.activeRellmAccount(host))?.let { nav.push(Route.EditProfile(it.id)) } }) { Text("Edit Profile") }
                     if (profile.self && profile.approvesFollowers && profile.userId != null) OutlinedButton({ nav.push(Route.UserList(host, profile.userId, UserListKind.REQUESTS)) }) { Text("Follow Requests") }
                     profile.webUrl?.let { url ->
                         val context = androidx.compose.ui.platform.LocalContext.current
                         OutlinedButton({ context.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, url), null)) }) { Text("Share") }
                         OutlinedButton({ nav.externalLink = url }) { Text("Open in Browser") }
                     }
-                    if (ref is ProfileRef.Rellm) PostsExportButton(FeedExportTarget.of(true, host, profile.userId, model.endpoint.host))
                 }
                 if (profile.email != null || profile.phone != null) Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     profile.email?.let { e -> TextButton({ nav.externalLink = "mailto:${e.value}" }, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) { Text("✉︎ ${e.value}") } }
@@ -358,38 +358,24 @@ fun ProfilePage(ref: ProfileRef) {
                 error?.let { ErrorLine(it) }
             }
             if (federated != null) FederatedProfilesSection(federated)
+            // A person's events, then their posts, one under the other as in the web app (a Mastodon or Bluesky profile has no events).
             if (ref is ProfileRef.Rellm) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    androidx.compose.material3.SingleChoiceSegmentedButtonRow(Modifier.weight(1f)) {
-                        for ((i, option) in ProfileSection.entries.withIndex()) {
-                            SegmentedButton(
-                                selected = section == option, onClick = { section = option },
-                                shape = androidx.compose.material3.SegmentedButtonDefaults.itemShape(i, ProfileSection.entries.size), label = { Text(option.title) },
-                            )
-                        }
-                    }
-                    if (section == ProfileSection.EVENTS) { EventFilterButton(events); EventLayoutButtons(events) }
-                }
-            }
-        }
-        CompositionLocalProvider(LocalUnverifiedAuthors provides (posts.filter?.unverifiedKeys ?: emptySet())) {
-            if (section == ProfileSection.POSTS || ref !is ProfileRef.Rellm) {
-                PostsList(posts, showHeader = false, extraHeader = { header() }, onRefresh = { federated?.load(force = true); posts.reload() })
-            } else {
+                SectionHeader("Events") { EventFilterButton(events); EventLayoutButtons(events) }
                 LaunchedEffect(book, events.filter) { events.start(); if (events.sources.isNotEmpty()) events.reload() }
-                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                    header()
+                Column(Modifier.fillMaxWidth()) {
                     if (events.loading) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
                     CountabilibarView(events.chips, events::toggle, events::toggle)
                     for (failed in events.failedHosts) ErrorLine(events.failureLine(failed), onRetry = events::reload)
                     EventsBody(events, Modifier.fillMaxWidth().height(460.dp))
                 }
             }
+            SectionHeader("Posts") { if (ref is ProfileRef.Rellm) PostsExportButton(FeedExportTarget.of(true, host, profile.userId, model.endpoint.host)) }
+        }
+        CompositionLocalProvider(LocalUnverifiedAuthors provides (posts.filter?.unverifiedKeys ?: emptySet())) {
+            PostsList(posts, showHeader = false, extraHeader = { header() }, onRefresh = { federated?.load(force = true); if (ref is ProfileRef.Rellm) events.reload(); posts.reload() })
         }
     }
 }
-
-private enum class ProfileSection(val title: String) { POSTS("Posts"), EVENTS("Events") }
 
 private suspend fun loadProfile(model: AppModel, ref: ProfileRef, host: String): ProfileData? {
     when (ref) {

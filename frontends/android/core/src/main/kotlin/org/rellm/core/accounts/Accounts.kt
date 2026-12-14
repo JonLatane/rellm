@@ -182,6 +182,13 @@ data class AccountBook(
     /** The account to act as on a server: the first that is switched on and still signed in. */
     fun activeRellmAccount(host: String): RellmAccount? = rellm.firstOrNull { it.host == host && it.enabled && !it.needsPassword }
 
+    /**
+     * The reader's own signed-in, enabled account when [userId] on [host] is them -- known from the book alone, so "this is my profile" never
+     * waits on (or depends on) a read from the server. (Hosts compare case-insensitively.)
+     */
+    fun ownRellmAccount(host: String, userId: String): RellmAccount? =
+        rellm.firstOrNull { it.userId == userId && it.host.equals(host, ignoreCase = true) && it.enabled && !it.needsPassword }
+
     val enabledMastodon: List<MastodonAccount> get() = mastodon.filter { it.enabled && !it.needsReauth }
     val enabledBluesky: List<BlueskyAccount> get() = bluesky.filter { it.enabled && !it.needsReauth }
 

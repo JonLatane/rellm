@@ -497,6 +497,13 @@ private fun AccountsAndServers() {
                         modifier = Modifier.animateItem(),
                     )
                 }
+                // The way to the Sessions page (every account's devices together), last in the accounts list as on the web. Shown whenever there is any
+                // Rellm account -- a switched-off one counts, its sessions are still signed in.
+                if (book.rellm.isNotEmpty()) item("manage-sessions") {
+                    Box(Modifier.fillMaxWidth().animateItem(), contentAlignment = Alignment.Center) {
+                        TextButton({ nav.closePanel(); nav.push(Route.Sessions) }) { Text("Manage Sessions...", fontSize = 13.sp) }
+                    }
+                }
             }
         }
         HorizontalDivider()

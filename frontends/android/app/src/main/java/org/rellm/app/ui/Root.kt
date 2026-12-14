@@ -176,7 +176,7 @@ fun Shell(model: AppModel, branding: ServerBranding) {
     val accountBook by model.accounts.bookFlow.collectAsState()
     // The tab being read survives the system killing the app in the background (the pages' own state doesn't).
     val nav = androidx.compose.runtime.saveable.rememberSaveable(saver = androidx.compose.runtime.saveable.Saver<Nav, Int>(save = { it.selectedTab }, restore = { saved -> Nav { tabs.size }.also { it.selectedTab = saved } })) { Nav { tabs.size } }
-        .also { it.mainHost = model.endpoint.host; it.accountHosts = accountBook.rellm.map { account -> account.host }.toSet() }
+        .also { it.mainHost = model.endpoint.host; it.accountHosts = accountBook.rellm.map { account -> account.host }.toSet(); it.onPageClosed = { route -> model.video.pageClosed("route:$route/") } }
     val context = LocalContext.current
     // A wide window (a tablet, a phone on its side, a desktop window) gets a sidebar in place of the bottom bar -- from 700 dp, the iOS app's width.
     val wide = LocalConfiguration.current.screenWidthDp >= 700

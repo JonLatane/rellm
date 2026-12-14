@@ -319,8 +319,8 @@ class AppModel(context: Context) {
 
     // Data sources
 
-    fun dataSource(host: String = endpoint.host, accountId: String? = null, anonymous: Boolean = false): RellmDataSource =
-        RellmDataSource(ServerEndpoint(host) ?: endpoint, rpc, accounts, accountId, anonymous)
+    fun dataSource(host: String = endpoint.host, accountId: String? = null, anonymous: Boolean = false, includesSwitchedOff: Boolean = false): RellmDataSource =
+        RellmDataSource(ServerEndpoint(host) ?: endpoint, rpc, accounts, accountId, anonymous, includesSwitchedOff)
 
     /**
      * Whether the app may contact [host] on its own account (`DestinationPolicy`): a public name, or one of the servers the reader has approved --

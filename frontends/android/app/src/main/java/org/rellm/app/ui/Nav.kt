@@ -76,14 +76,18 @@ class Nav(val tabCount: () -> Int) {
         if (stack.lastOrNull() != route) stack.add(route)
     }
 
+    /** Told of each page that leaves the stack (the root ends a video that was playing inline in it). */
+    var onPageClosed: ((Route) -> Unit)? = null
+
     fun pop(): Boolean {
         if (current.isEmpty()) return false
-        current.removeAt(current.lastIndex)
+        val closed = current.removeAt(current.lastIndex)
+        onPageClosed?.invoke(closed)
         return true
     }
 
     fun select(tab: Int) {
-        if (tab == selectedTab) { stack(tab).clear() } else selectedTab = tab
+        if (tab == selectedTab) { val closed = stack(tab).toList(); stack(tab).clear(); closed.forEach { onPageClosed?.invoke(it) } } else selectedTab = tab
         panel = null
     }
 
