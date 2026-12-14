@@ -4,7 +4,7 @@ use diesel::*;
 use tonic::{Code, Status};
 
 use crate::db_connection::PgPooledConnection;
-use crate::schema::apns_devices;
+use crate::schema::{apns_devices, user_refresh_tokens};
 
 /// A native app install's Apple Push Notification service token, registered for one user -- see
 /// `RegisterApnsDevice`'s own RPC doc comment.
@@ -61,6 +61,33 @@ pub fn delete_apns_device(user_id: i64, device_token: &str, conn: &mut PgPooledC
     Ok(())
 }
 
+/// Locks the session a device registration is made under (`FOR KEY SHARE`) for the rest of the transaction, *before* anything else it
+/// writes: signing a session out deletes its row and cascades to its registrations, so taking the session's lock first -- rather than
+/// deleting the old device row and only then, with the insert's foreign key, asking for the session -- gives both the same lock order
+/// (no deadlock that could abort the sign-out), makes a sign-out that is under way finish first, and fails a session that is already gone
+/// as `Unauthenticated`. `None` (no session known) locks nothing.
+pub fn lock_session_for_device_registration(session: Option<i64>, conn: &mut PgPooledConnection) -> Result<(), Status> {
+    let Some(session) = session else { return Ok(()) };
+    match user_refresh_tokens::table.filter(user_refresh_tokens::id.eq(session)).select(user_refresh_tokens::id).for_key_share().first::<i64>(conn).optional() {
+        Ok(Some(_)) => Ok(()),
+        Ok(None) => Err(Status::new(Code::Unauthenticated, "invalid_auth_token")),
+        Err(_) => Err(Status::new(Code::Internal, "error_registering_device")),
+    }
+}
+
+/// A device whose session has expired (but not yet been swept by `delete_expired_tokens`) is not notified, just as its access tokens no
+/// longer work; one with no recorded session is a registration from before sessions were recorded.
+macro_rules! session_still_live {
+    ($table:ident) => {
+        $table::refresh_token_id.is_null().or(dsl::exists(
+            user_refresh_tokens::table
+                .filter(user_refresh_tokens::id.nullable().eq($table::refresh_token_id))
+                .filter(user_refresh_tokens::expires_at.is_null().or(user_refresh_tokens::expires_at.gt(dsl::now.nullable()))),
+        ))
+    };
+}
+pub(crate) use session_still_live;
+
 /// Whether `bundle_id` may be registered or sent to, given `APNS_ALLOWED_BUNDLE_IDS` (comma-separated; unset or blank = any).
 pub fn bundle_id_allowed(bundle_id: &str, allowed: Option<&str>) -> bool {
     let list: Vec<&str> = allowed.map(|a| a.split(',').map(str::trim).filter(|s| !s.is_empty()).collect()).unwrap_or_default();
@@ -75,6 +102,7 @@ pub fn get_apns_devices_for_users(user_ids: &[i64], conn: &mut PgPooledConnectio
     }
     apns_devices::table
         .filter(apns_devices::user_id.eq_any(user_ids))
+        .filter(session_still_live!(apns_devices))
         .load::<ApnsDevice>(conn)
         .map_err(|_| Status::new(Code::Internal, "error_loading_apns_devices"))
         // (An operator who narrows `APNS_ALLOWED_BUNDLE_IDS` later also stops pushes to rows registered before.)

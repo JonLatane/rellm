@@ -68,10 +68,11 @@ class PushCenter(private val context: Context, private val accounts: AccountServ
             android.util.Log.w(TAG, "push unavailable: ${e.javaClass.simpleName}")
             return
         }
-        // Accounts signed in or out, switched on or off, or their session ended: registrations follow.
+        // Accounts signed in or out, switched on or off, their session ended, or a new session started under the same account (its refresh token
+        // changed: a registration belongs to the session that made it): registrations follow.
         scope.launch {
             accounts.bookFlow
-                .map { book -> book.rellm.map { Triple(it.id, it.enabled, it.needsPassword) } }
+                .map { book -> book.rellm.map { listOf(it.id, it.enabled, it.needsPassword, it.refreshToken) } }
                 .distinctUntilChanged()
                 .collect { sync(); askIfNeeded() }
         }

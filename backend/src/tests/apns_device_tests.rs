@@ -227,3 +227,27 @@ fn signing_in_again_registers_the_same_token_under_the_new_session() {
         Ok(())
     });
 }
+
+/// Lets `session_id` run out without the sweep (`delete_expired_tokens`) having removed it yet.
+fn expire(conn: &mut crate::db_connection::PgPooledConnection, session_id: i64) {
+    use diesel::prelude::*;
+    use crate::schema::user_refresh_tokens;
+    diesel::update(user_refresh_tokens::table.filter(user_refresh_tokens::id.eq(session_id)))
+        .set(user_refresh_tokens::expires_at.eq(Some(std::time::SystemTime::now() - std::time::Duration::from_secs(3600))))
+        .execute(conn)
+        .unwrap();
+}
+
+#[test]
+fn a_device_of_an_expired_session_is_not_notified_even_before_the_sweep() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        let user = create_user(conn, "apns_session_expired");
+        let phone = session(conn, user.id);
+        register_apns_device(request(&token("ab"), ApnsEnvironment::ApnsProduction), &user, Some(phone), conn)?;
+        assert_eq!(models::get_apns_devices_for_users(&[user.id], conn)?.len(), 1);
+        expire(conn, phone);
+        assert!(models::get_apns_devices_for_users(&[user.id], conn)?.is_empty());
+        Ok(())
+    });
+}

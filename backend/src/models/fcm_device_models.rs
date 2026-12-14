@@ -4,7 +4,7 @@ use diesel::*;
 use tonic::{Code, Status};
 
 use crate::db_connection::PgPooledConnection;
-use crate::schema::fcm_devices;
+use crate::schema::{fcm_devices, user_refresh_tokens};
 
 /// A native Android app install's Firebase Cloud Messaging registration token, registered for one user -- see
 /// `RegisterFcmDevice`'s own RPC doc comment. The Android twin of `ApnsDevice`.
@@ -68,6 +68,7 @@ pub fn get_fcm_devices_for_users(user_ids: &[i64], conn: &mut PgPooledConnection
     }
     fcm_devices::table
         .filter(fcm_devices::user_id.eq_any(user_ids))
+        .filter(super::apns_device_models::session_still_live!(fcm_devices))
         .load::<FcmDevice>(conn)
         .map_err(|_| Status::new(Code::Internal, "error_loading_fcm_devices"))
         // (An operator who narrows `FCM_ALLOWED_PACKAGE_NAMES` later also stops pushes to rows registered before.)
