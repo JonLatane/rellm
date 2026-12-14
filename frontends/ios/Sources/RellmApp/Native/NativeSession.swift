@@ -320,6 +320,13 @@ final class NativeSession: ObservableObject {
         preferences.setHasAdminAccount(isAdmin)
     }
 
+    /// The server said this account is no longer an admin: forget what was learned and ask again, so the Admin tab goes (or moves to
+    /// another admin account).
+    func forgetAdminStatus(of account: RellmAccount) async {
+        viewers[account.id] = nil
+        await refreshAdminState()
+    }
+
     /// Whether the account is an admin of its server, as `refreshAdminState` last learned (false until it has).
     func isAdmin(accountId: String) -> Bool { viewers[accountId]?.isAdmin == true }
 

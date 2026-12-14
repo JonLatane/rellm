@@ -31,12 +31,26 @@ final class RellmProfileModel: ObservableObject {
     /// whichever of several accounts on a server this is (the first one on it isn't necessarily the one being looked at).
     var ownAccount: RellmAccount? { userId.flatMap { session.book.ownRellmAccount(host: host, userId: $0) } }
 
+    /// The account the details were read as -- whose relationship to this person they show, and so the one a follow, unfollow or
+    /// "Edit Profile" tap acts as, even if the server's active account has changed since.
+    private var readAccountId: String?
+
+    /// That account, while it can still act.
+    var detailAccount: RellmAccount? {
+        guard let id = readAccountId else { return nil }
+        return session.book.rellm.first { $0.id == id && $0.host.caseInsensitiveCompare(host) == .orderedSame && $0.enabled && !$0.needsPassword }
+    }
+
+    /// Whose profile editor "Edit Profile" opens: the reader's own account for this person, never another account of the server.
+    var editAccount: RellmAccount? { ownAccount ?? detailAccount.flatMap { $0.userId == detail?.id ? $0 : nil } }
+
     func load(force: Bool = false) async {
         if started && !force { return }
         started = true
         loadError = nil
         viewer = await session.viewer(host: host)
         let own = ownAccount
+        readAccountId = (own ?? account)?.id
         // Read as the account whose profile it is, when it is the reader's own: asked as another account (or none) of the server,
         // the profile isn't necessarily readable, nor is it "yours".
         let viewerId = own?.userId ?? viewer?.userId
@@ -48,6 +62,7 @@ final class RellmProfileModel: ObservableObject {
                 // The account's session turned out to be over (the book now says so): carry on as whoever is the server's active account
                 // now -- their viewer, their relationship -- so what is shown and what a follow sends are one account.
                 viewer = await session.viewer(host: host, refresh: true)
+                readAccountId = account?.id
                 found = try await read(as: nil, viewerId: viewer?.userId)
             }
             if let found { detail = found }
@@ -66,15 +81,8 @@ final class RellmProfileModel: ObservableObject {
         return nil
     }
 
-    /// The viewer for the account that will act: the one held may be a previous active account's (it changed since the read).
-    private func actingViewer(for account: RellmAccount) async -> Viewer? {
-        if let viewer, viewer.userId == account.userId { return viewer }
-        viewer = await session.viewer(host: host)
-        return viewer?.userId == account.userId ? viewer : nil
-    }
-
     func follow() async {
-        guard let detail, let account, let viewer = await actingViewer(for: account), let data = session.dataSource(host: host, account: account.id) else {
+        guard let detail, let account = detailAccount, let data = session.dataSource(host: host, account: account.id) else {
             error = "Sign in to follow people."
             return
         }
@@ -82,7 +90,7 @@ final class RellmProfileModel: ObservableObject {
         error = nil
         defer { busy = false }
         do {
-            _ = try await data.follow(userId: detail.id, viewerId: viewer.userId)
+            _ = try await data.follow(userId: detail.id, viewerId: account.userId)
             await load(force: true)
         } catch {
             self.error = WriteFailure.message(for: error)
@@ -90,12 +98,12 @@ final class RellmProfileModel: ObservableObject {
     }
 
     func unfollow() async {
-        guard let detail, let account, let viewer = await actingViewer(for: account), let data = session.dataSource(host: host, account: account.id) else { return }
+        guard let detail, let account = detailAccount, let data = session.dataSource(host: host, account: account.id) else { return }
         busy = true
         error = nil
         defer { busy = false }
         do {
-            try await data.unfollow(userId: detail.id, viewerId: viewer.userId)
+            try await data.unfollow(userId: detail.id, viewerId: account.userId)
             await load(force: true)
         } catch {
             self.error = WriteFailure.message(for: error)
@@ -196,7 +204,7 @@ private struct RellmProfileContent: View {
         HStack(spacing: 8) {
             switch detail.follow {
             case .itself:
-                if let account = model.ownAccount ?? model.account { editButton(account) }
+                if let account = model.editAccount { editButton(account) }
                 if detail.approvesFollowers {
                     Button { openRoute(.userList(host: model.host, userId: detail.id, kind: .followRequests)) } label: {
                         Label("Follow Requests", systemImage: "person.badge.clock")
@@ -912,7 +920,10 @@ final class AdminSessionsModel: ObservableObject {
             guard sequence == loadSequence else { return }
             self.error = WriteFailure.message(for: error)
             // Access taken away (not a hiccup): what was privileged is no longer shown. An ended session also updates the book.
-            if let rpc = error as? RPCError, rpc.code == RPCError.permissionDenied { listing = nil }
+            if let rpc = error as? RPCError, rpc.isPermissionDenial {
+                listing = nil
+                await session.forgetAdminStatus(of: account)
+            }
             if case AccountError.sessionEnded = error { listing = nil; await session.reload() }
         }
     }

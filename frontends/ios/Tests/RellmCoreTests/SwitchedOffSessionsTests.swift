@@ -61,3 +61,18 @@ final class SwitchedOffSessionsTests: XCTestCase {
         _ = me
     }
 }
+
+/// How the backend says "not allowed": `GetAccountSessions` answers `InvalidArgument` / `permission_ADMIN_required`.
+final class PermissionDenialTests: XCTestCase {
+    func testTheBackendsAdminDenialCounts() {
+        XCTAssertTrue(RPCError(code: RPCError.invalidArgument, message: "permission_ADMIN_required").isPermissionDenial)
+        XCTAssertTrue(RPCError(code: RPCError.invalidArgument, message: "group_permission_MODERATE_USERS_required").isPermissionDenial)
+        XCTAssertTrue(RPCError(code: RPCError.permissionDenied, message: nil).isPermissionDenial)
+    }
+
+    func testOtherFailuresDoNot() {
+        XCTAssertFalse(RPCError(code: RPCError.invalidArgument, message: "invalid_username").isPermissionDenial)
+        XCTAssertFalse(RPCError(code: RPCError.unauthenticated, message: "invalid_auth_token").isPermissionDenial)
+        XCTAssertFalse(RPCError(code: RPCError.invalidArgument, message: nil).isPermissionDenial)
+    }
+}
