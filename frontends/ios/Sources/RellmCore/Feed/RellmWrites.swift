@@ -652,6 +652,17 @@ extension RellmDataSource {
         return response.users.first.map { ProfileDetail($0, adapter: adapter, viewerId: viewerId) }
     }
 
+    /// The same by user ID: what a profile opened from the Accounts panel's "View Profile" is read by, and the way to a person
+    /// whose username has changed. (There is no follow-relationship allowance here, so a profile whose visibility is limited is
+    /// found by its owner only.)
+    func profile(id: String, viewerId: String? = nil) async throws -> ProfileDetail? {
+        var request = Rellm_GetUsersRequest()
+        request.userID = id
+        let response: Rellm_GetUsersResponse = try await call("GetUsers", request)
+        let adapter = await adapter()
+        return response.users.first { $0.id == id }.map { ProfileDetail($0, adapter: adapter, viewerId: viewerId) }
+    }
+
     /// The signed-in account's own profile.
     func ownProfile() async throws -> ProfileDetail {
         let user: Rellm_User = try await call("GetCurrentUser", Google_Protobuf_Empty())

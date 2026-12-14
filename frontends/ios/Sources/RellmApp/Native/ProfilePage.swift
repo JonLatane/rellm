@@ -91,19 +91,12 @@ private struct ProfileBody: View {
     }
 }
 
-/// What a page that embeds both feeds shows under its header.
-enum FeedSection: String, CaseIterable, Identifiable {
-    case posts = "Posts", events = "Events"
-    var id: String { rawValue }
-}
-
 /// What a loaded profile shows. Also the Home tab's body when the tab is a person (a server's custom "profile" tab).
 struct ProfileLoaded: View {
     let summary: ProfileSummary
     @EnvironmentObject private var session: NativeSession
     @EnvironmentObject private var app: AppModel
     @StateObject private var holder = Holder()
-    @State private var section: FeedSection = .posts
     @Environment(\.appTheme) private var theme
 
     var body: some View {
@@ -113,26 +106,22 @@ struct ProfileLoaded: View {
                 header
                 if summary.isRellm { RellmProfileSection(summary: summary) }
                 if let federated = models.federated { FederatedProfilesSection(model: federated) }
+                // A person's events, then their posts, one under the other as in the web app (a Mastodon or Bluesky profile has no events).
                 if summary.isRellm {
-                    HStack(spacing: 10) {
-                        Picker("Show", selection: $section) { ForEach(FeedSection.allCases) { Text($0.rawValue).tag($0) } }
-                            .pickerStyle(.segmented)
-                            .blocksTabSwipe()
-                        // The person's own feeds, as the web profile's export buttons.
-                        if section == .posts, let target = models.posts.exportTarget { PostsExportButton(target: target) }
+                    VStack(alignment: .leading, spacing: 8) {
+                        SectionHeader(title: "Events", leading: AnyView(EventFilterToolbarButton(model: models.events))) {
+                            EventLayoutPicker(model: models.events).frame(width: 150)
+                            EventToolbarButtons(model: models.events)
+                        }
+                        EventsContent(model: models.events, showControls: false, strip: true).padding(.horizontal, 12)
                     }
-                    .padding(.horizontal, 12)
                 }
-                switch section {
-                case .posts: PostsFeedContent(model: models.posts, showControls: false)
-                case .events:
-                    HStack(spacing: 10) {
-                        EventFilterToolbarButton(model: models.events)
-                        EventLayoutPicker(model: models.events)
-                        EventToolbarButtons(model: models.events)
+                VStack(alignment: .leading, spacing: 8) {
+                    SectionHeader(title: "Posts") {
+                        // The person's own feed, as the web profile's export button.
+                        if summary.isRellm, let target = models.posts.exportTarget { PostsExportButton(target: target) }
                     }
-                    .padding(.horizontal, 12)
-                    EventsContent(model: models.events, showControls: false, strip: true).padding(.horizontal, 12)
+                    PostsFeedContent(model: models.posts, showControls: false)
                 }
             }
             .padding(.top, 8)
@@ -142,7 +131,8 @@ struct ProfileLoaded: View {
         .environment(\.unverifiedAuthors, models.posts.filter?.unverifiedKeys ?? [])
         .refreshable {
             await models.federated?.load(force: true)
-            if section == .posts { await models.posts.refresh() } else { await models.events.reload() }
+            if summary.isRellm { await models.events.reload() }
+            await models.posts.refresh()
         }
         .task { await models.federated?.load() }
         .onChange(of: app.branding.hidesStartedOrLongEventsByDefault) { _, hides in models.events.applyFilterDefault(hides) }
