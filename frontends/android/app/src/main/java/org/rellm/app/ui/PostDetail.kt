@@ -239,10 +239,29 @@ private fun ReplyBox(target: RellmDataSource.PostThread, root: RellmDataSource.P
     }
 }
 
+/** The server's refusal codes an admin can meet while saving the push keys (or a host), in words. */
+private val KNOWN_REFUSALS = mapOf(
+    "apns_team_id_invalid" to "A team ID is 10 letters or digits.",
+    "apns_key_id_invalid" to "A key ID is 10 letters or digits.",
+    "apns_team_id_required" to "Enter a team ID (here, or in the shared key) to go with that key.",
+    "apns_key_id_required" to "Enter the key's ID to go with its private key.",
+    "apns_private_key_required" to "Paste the private key (.p8) too: a key's IDs can only change together with its private key.",
+    "apns_key_required" to "Add a key ID and private key (.p8): a team ID alone can't sign pushes.",
+    "apns_private_key_invalid" to "That isn't a usable Apple private key. Paste the contents of the .p8 file.",
+    "failed_to_save_apns" to "The server couldn't save the Apple Push keys. Try again.",
+    "fcm_service_account_not_json" to "That isn't a JSON file. Paste the contents of the service account's .json key file.",
+    "fcm_service_account_invalid" to "That isn't a Firebase service account key: it needs a type of service_account, a project_id, a client_email and a private_key. (An app's google-services.json won't do.)",
+    "fcm_private_key_invalid" to "The private key in that file can't be used to sign. Generate a new key in the Firebase console.",
+    "fcm_service_account_too_large" to "That's too large to be a service account key file.",
+    "failed_to_save_fcm" to "The server couldn't save the Firebase Push key. Try again.",
+    "client_domain_too_long" to "A frontend or backend host can be at most 253 characters.",
+)
+
 /** What went wrong with a write, in words for the reader. */
 fun writeFailure(e: Throwable): String = when {
     e is org.rellm.core.RpcException && e.code == org.rellm.core.RpcException.PERMISSION_DENIED -> "You don't have permission to do that."
     e is org.rellm.core.RpcException && e.code == org.rellm.core.RpcException.UNAUTHENTICATED -> "Sign in again to do that."
+    e is org.rellm.core.RpcException && KNOWN_REFUSALS.containsKey(e.serverMessage.orEmpty()) -> KNOWN_REFUSALS.getValue(e.serverMessage.orEmpty())
     e is org.rellm.core.RpcException -> "The server refused: ${e.serverMessage ?: "error ${e.code}"}"
     e is org.rellm.core.accounts.AccountException -> "Sign in again to do that."
     else -> FeedFailure.message(e)

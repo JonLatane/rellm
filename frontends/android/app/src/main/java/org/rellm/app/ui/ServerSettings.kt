@@ -555,11 +555,11 @@ private fun ApnsKeysCard(config: ServerConfiguration, latest: () -> ServerConfig
                 Text(which.label, fontWeight = FontWeight.Medium)
                 saved[which].summary.takeIf { it.isNotEmpty() }?.let { Note(it) }
                 val plain = KeyboardOptions(autoCorrectEnabled = false, capitalization = KeyboardCapitalization.Characters, keyboardType = KeyboardType.Text)
-                OutlinedTextField(slot.teamId, { draft = draft.with(which, slot.copy(teamId = it)) }, Modifier.fillMaxWidth(), label = { Text("Team ID") }, singleLine = true, keyboardOptions = plain)
-                OutlinedTextField(slot.keyId, { draft = draft.with(which, slot.copy(keyId = it)) }, Modifier.fillMaxWidth(), label = { Text("Key ID") }, singleLine = true, keyboardOptions = plain)
+                OutlinedTextField(slot.teamId, { draft = draft.with(which, slot.copy(teamId = it)) }, Modifier.fillMaxWidth(), label = { Text("Team ID") }, singleLine = true, enabled = !saving, keyboardOptions = plain)
+                OutlinedTextField(slot.keyId, { draft = draft.with(which, slot.copy(keyId = it)) }, Modifier.fillMaxWidth(), label = { Text("Key ID") }, singleLine = true, enabled = !saving, keyboardOptions = plain)
                 OutlinedTextField(
                     slot.privateKey, { draft = draft.with(which, slot.copy(privateKey = it)) }, Modifier.fillMaxWidth(),
-                    label = { Text(if (slot.privateKeySet) "Private key (.p8) — saved; paste to replace" else "Private key (.p8)") }, minLines = 1, maxLines = 4,
+                    label = { Text(if (slot.privateKeySet) "Private key (.p8) — saved; paste to replace" else "Private key (.p8)") }, enabled = !saving, minLines = 1, maxLines = 4,
                     visualTransformation = PasswordVisualTransformation(), keyboardOptions = SecretKeyboard,
                 )
             }
@@ -568,7 +568,7 @@ private fun ApnsKeysCard(config: ServerConfiguration, latest: () -> ServerConfig
                 val form = draft
                 scope.launch {
                     failure = null
-                    if (!save { form.apply(it) }) { failure = "Couldn't save the Apple Push keys."; return@launch }
+                    if (!save { form.apply(it) }) return@launch
                     // The server's answer, read back: an older server accepts the call and ignores the keys, and a saved key's IDs only change with its private key.
                     val answer = latest()
                     if (form.isConfirmedBy(answer)) { val fresh = ApnsKeysDraft.of(answer); draft = fresh; saved = fresh }
@@ -601,7 +601,7 @@ private fun FcmKeyCard(config: ServerConfiguration, latest: () -> ServerConfigur
             draft.summary.takeIf { it.isNotEmpty() }?.let { Note(it) }
             OutlinedTextField(
                 draft.serviceAccountJson, { draft = draft.copy(serviceAccountJson = it) }, Modifier.fillMaxWidth(),
-                label = { Text(if (draft.serviceAccountSet) "Service account file — saved; paste to replace" else "Service account file (JSON)") }, minLines = 3, maxLines = 6,
+                label = { Text(if (draft.serviceAccountSet) "Service account file — saved; paste to replace" else "Service account file (JSON)") }, enabled = !saving, minLines = 3, maxLines = 6,
                 visualTransformation = PasswordVisualTransformation(), keyboardOptions = SecretKeyboard,
             )
             Note("In the Firebase console: Project settings, Service accounts, Generate new private key, then paste the file's contents. The account needs the Firebase Cloud Messaging API Admin (or Firebase Admin SDK Administrator) role. Leave it blank to keep the saved one.")
@@ -610,7 +610,7 @@ private fun FcmKeyCard(config: ServerConfiguration, latest: () -> ServerConfigur
                 val form = draft
                 scope.launch {
                     failure = null
-                    if (!save { form.apply(it) }) { failure = "Couldn't save the Firebase Push key."; return@launch }
+                    if (!save { form.apply(it) }) return@launch
                     // The server's answer, read back: an older server accepts the call and ignores the key.
                     val answer = latest()
                     if (form.isConfirmedBy(answer)) draft = FcmKeyDraft.of(answer) else failure = "The server didn't store the key. It may be too old to keep it here."
@@ -620,7 +620,7 @@ private fun FcmKeyCard(config: ServerConfiguration, latest: () -> ServerConfigur
                 TextButton({
                     scope.launch {
                         failure = null
-                        if (!save { FcmKeyDraft.remove(it) }) { failure = "Couldn't remove the Firebase Push key."; return@launch }
+                        if (!save { FcmKeyDraft.remove(it) }) return@launch
                         val answer = latest()
                         if (FcmKeyDraft.isRemovalConfirmedBy(answer)) draft = FcmKeyDraft.of(answer) else failure = "The server didn't remove the key. It may be too old to keep it here."
                     }

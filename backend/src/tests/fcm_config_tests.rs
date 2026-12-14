@@ -88,6 +88,23 @@ fn a_file_that_cannot_sign_is_refused_and_nothing_is_saved() {
 }
 
 #[test]
+fn only_a_real_change_reports_that_the_stored_key_changed() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        diesel::delete(fcm_credentials::table).execute(conn).unwrap();
+        let file = service_account("rellm-one");
+        let config = |json: &str, clear: bool| FcmConfig { service_account_json: json.into(), clear_service_account: clear, ..Default::default() };
+        assert!(fcm_config::save(&config(&file, false), conn)?, "a first key is a change");
+        assert!(!fcm_config::save(&config(&file, false), conn)?, "the same file again is not");
+        assert!(!fcm_config::save(&config("", false), conn)?, "a blank one keeps it");
+        assert!(fcm_config::save(&config(&service_account("rellm-two"), false), conn)?, "another file is");
+        assert!(fcm_config::save(&config("", true), conn)?, "removing one is");
+        assert!(!fcm_config::save(&config("", true), conn)?, "removing none is not");
+        Ok(())
+    });
+}
+
+#[test]
 fn a_saved_key_replaces_the_environment_variable_entirely() {
     let env = service_account("from-env");
     let saved = service_account("from-db");

@@ -5742,6 +5742,50 @@ grpcErrorToString err =
                 "refresh_token_not_found" ->
                     "That session has already ended."
 
+                -- `configure_server`: the Apple Push (APNs) keys (`web_push::apns_config`).
+                "apns_team_id_invalid" ->
+                    "A team ID is 10 letters or digits."
+
+                "apns_key_id_invalid" ->
+                    "A key ID is 10 letters or digits."
+
+                "apns_team_id_required" ->
+                    "Enter a team ID (here, or in the shared key) to go with that key."
+
+                "apns_key_id_required" ->
+                    "Enter the key's ID to go with its private key."
+
+                "apns_private_key_required" ->
+                    "Paste the private key (.p8) too: a key's IDs can only change together with its private key."
+
+                "apns_key_required" ->
+                    "Add a key ID and private key (.p8): a team ID alone can't sign pushes."
+
+                "apns_private_key_invalid" ->
+                    "That isn't a usable Apple private key. Paste the contents of the .p8 file."
+
+                "failed_to_save_apns" ->
+                    "The server couldn't save the Apple Push keys. Try again."
+
+                -- `configure_server`: the Firebase Push (FCM) service account (`web_push::fcm_config`).
+                "fcm_service_account_not_json" ->
+                    "That isn't a JSON file. Paste the contents of the service account's .json key file."
+
+                "fcm_service_account_invalid" ->
+                    "That isn't a Firebase service account key: it needs a type of service_account, a project_id, a client_email and a private_key. (An app's google-services.json won't do.)"
+
+                "fcm_private_key_invalid" ->
+                    "The private key in that file can't be used to sign. Generate a new key in the Firebase console."
+
+                "fcm_service_account_too_large" ->
+                    "That's too large to be a service account key file."
+
+                "failed_to_save_fcm" ->
+                    "The server couldn't save the Firebase Push key. Try again."
+
+                "client_domain_too_long" ->
+                    "A frontend or backend host can be at most 253 characters."
+
                 -- `save_subdomain_settings` / `logic::subdomain_site`: the owner's own site.
                 "site_name_too_long" ->
                     "The site name can be at most 100 characters."

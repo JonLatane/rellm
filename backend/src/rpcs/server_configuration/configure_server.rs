@@ -489,6 +489,7 @@ pub fn configure_server(
     let mut apns_refusal: Option<Status> = None;
     // ...and so does the FCM service account.
     let mut fcm_refusal: Option<Status> = None;
+    let mut fcm_changed = false;
     let result =
         conn.transaction::<models::ServerConfiguration, diesel::result::Error, _>(|conn| {
             if let Some(apns) = request.apns_config.as_ref() {
@@ -498,9 +499,12 @@ pub fn configure_server(
                 }
             }
             if let Some(fcm) = request.fcm_config.as_ref() {
-                if let Err(refusal) = crate::web_push::fcm_config::save(fcm, conn) {
-                    fcm_refusal = Some(refusal);
-                    return Err(diesel::result::Error::RollbackTransaction);
+                match crate::web_push::fcm_config::save(fcm, conn) {
+                    Ok(changed) => fcm_changed = changed,
+                    Err(refusal) => {
+                        fcm_refusal = Some(refusal);
+                        return Err(diesel::result::Error::RollbackTransaction);
+                    }
                 }
             }
             if let Some(connect) = request.app_store_connect_config.as_ref() {
@@ -553,7 +557,8 @@ pub fn configure_server(
             if request.apns_config.is_some() {
                 crate::web_push::apns::ApnsSender::invalidate();
             }
-            if request.fcm_config.is_some() {
+            // (Only when the stored key changed: a save that echoes the configuration keeps the warm access token.)
+            if fcm_changed {
                 crate::web_push::fcm::FcmSender::invalidate();
             }
             Ok(proto)

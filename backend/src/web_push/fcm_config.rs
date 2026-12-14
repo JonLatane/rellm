@@ -72,8 +72,10 @@ fn refusal(problem: KeyProblem) -> Status {
 }
 
 /// Applies `config`: a non-blank file replaces the saved one (after checking that it can sign), a blank one keeps it, and
-/// `clear_service_account` removes it. The caller leaves the message out entirely to leave everything alone.
-pub fn save(config: &FcmConfig, conn: &mut PgPooledConnection) -> Result<(), Status> {
+/// `clear_service_account` removes it. The caller leaves the message out entirely to leave everything alone. Answers whether what is
+/// stored changed, so the caller refreshes the sender (and drops its cached access token) only then, not on an unrelated save that
+/// echoes the configuration.
+pub fn save(config: &FcmConfig, conn: &mut PgPooledConnection) -> Result<bool, Status> {
     let json = config.service_account_json.trim();
     let internal = |e: diesel::result::Error| {
         log::error!("Failed to save the FCM service account: {:?}", crate::logic::log_redaction::safe_error(&e));
@@ -81,15 +83,18 @@ pub fn save(config: &FcmConfig, conn: &mut PgPooledConnection) -> Result<(), Sta
     };
     if json.is_empty() {
         if config.clear_service_account {
-            diesel::delete(fcm_credentials::table).execute(conn).map_err(internal)?;
+            return Ok(diesel::delete(fcm_credentials::table).execute(conn).map_err(internal)? > 0);
         }
-        return Ok(());
+        return Ok(false);
     }
     if json.len() > MAX_JSON_BYTES {
         return Err(Status::new(Code::InvalidArgument, "fcm_service_account_too_large"));
     }
     // (Only the *kind* of problem is reported: what's wrong with the file's shape, never a piece of it.)
     FcmCredentials::parse_checked(json).map_err(refusal)?;
+    if stored_json(conn).map_err(internal)?.as_deref() == Some(json) {
+        return Ok(false);
+    }
     diesel::insert_into(fcm_credentials::table)
         .values((fcm_credentials::id.eq(true), fcm_credentials::service_account_json.eq(json)))
         .on_conflict(fcm_credentials::id)
@@ -99,5 +104,5 @@ pub fn save(config: &FcmConfig, conn: &mut PgPooledConnection) -> Result<(), Sta
         .map_err(internal)?;
     // (No `FcmSender::invalidate()` here: the caller's transaction may not have committed yet, and a send that reads the old row in
     // between would cache it afresh. `ConfigureServer` invalidates once it has committed.)
-    Ok(())
+    Ok(true)
 }

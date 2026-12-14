@@ -82,8 +82,8 @@ import Components.Pages.ServerInformationPage.SignInAndContact.Status as Status
 import Components.Pages.ServerInformationPage.SignInAndContact.StatusView as StatusView
 import Effect exposing (Effect)
 import Grpc
-import Html exposing (Html, button, div, h2, h3, h4, input, option, p, select, span, text, textarea)
-import Html.Attributes exposing (attribute, class, disabled, placeholder, rows, selected, title, type_, value)
+import Html exposing (Html, button, div, h2, h3, h4, input, option, p, select, span, text)
+import Html.Attributes exposing (attribute, class, disabled, placeholder, selected, title, type_, value)
 import Html.Events exposing (onClick, onInput)
 import Proto.Rellm
     exposing
@@ -2587,8 +2587,9 @@ apnsEditView edit =
             , textRow "Key ID" "10-character key ID" busy (ApnsFieldChanged slot ApnsEdits.KeyIdField) slotForm.keyId
             , div [ class "sc-field" ]
                 [ Common.settingsRow "Private Key"
-                    (textarea
-                        [ class "server-details-rename-input"
+                    (input
+                        [ type_ "password"
+                        , class "server-details-rename-input"
                         , placeholder
                             (if slotForm.privateKeySet then
                                 "A private key is saved. Paste a new .p8 file's contents to replace it."
@@ -2600,7 +2601,6 @@ apnsEditView edit =
                         , onInput (ApnsFieldChanged slot ApnsEdits.PrivateKeyField)
                         , disabled busy
                         , attribute "autocomplete" "off"
-                        , rows 4
                         ]
                         []
                     )
@@ -2709,8 +2709,9 @@ fcmEditView edit =
     in
     [ div [ class "sc-field" ]
         [ Common.settingsRow "Service account file"
-            (textarea
-                [ class "server-details-rename-input"
+            (input
+                [ type_ "password"
+                , class "server-details-rename-input"
                 , placeholder
                     (if edit.form.serviceAccountSet then
                         "A service account is saved. Paste a new key file's contents to replace it."
@@ -2722,7 +2723,6 @@ fcmEditView edit =
                 , onInput FcmFileChanged
                 , disabled busy
                 , attribute "autocomplete" "off"
-                , rows 6
                 ]
                 []
             )

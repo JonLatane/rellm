@@ -1029,10 +1029,8 @@ private struct ApnsKeysSection: View {
             if !summary.isEmpty { Text(summary).font(.caption).foregroundStyle(.secondary) }
             TextField("Team ID", text: binding(slot, \.teamID)).textInputAutocapitalization(.characters).autocorrectionDisabled()
             TextField("Key ID", text: binding(slot, \.keyID)).textInputAutocapitalization(.characters).autocorrectionDisabled()
-            TextField(draft[slot].privateKeySet ? "Private key (.p8) — saved; paste to replace" : "Private key (.p8)",
-                      text: binding(slot, \.privateKey), axis: .vertical)
-                .lineLimit(1...4)
-                .font(.system(.footnote, design: .monospaced))
+            SecureField(draft[slot].privateKeySet ? "Private key (.p8) — saved; paste to replace" : "Private key (.p8)",
+                        text: binding(slot, \.privateKey))
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
         }
     }
@@ -1063,10 +1061,8 @@ private struct FcmKeySection: View {
                      : "A key saved here is used instead of the server's FCM_SERVICE_ACCOUNT_JSON environment variable. Paste the service account's .json file (Firebase console > Project settings > Service accounts). It is never shown again; leave the field blank to keep the saved one.")
                     .font(.footnote).foregroundStyle(.secondary)
                 if !draft.summary.isEmpty { Text(draft.summary).font(.caption).foregroundStyle(.secondary) }
-                TextField(draft.serviceAccountSet ? "Service account (.json) — saved; paste to replace" : "Service account (.json)",
-                          text: $draft.serviceAccountJson, axis: .vertical)
-                    .lineLimit(2...6)
-                    .font(.system(.footnote, design: .monospaced))
+                SecureField(draft.serviceAccountSet ? "Service account (.json) — saved; paste to replace" : "Service account (.json)",
+                            text: $draft.serviceAccountJson)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .disabled(model.saving)
                 if let error = model.error { ErrorLine(message: error) }
