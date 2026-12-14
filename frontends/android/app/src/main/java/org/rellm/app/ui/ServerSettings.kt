@@ -159,7 +159,7 @@ fun ServerSettingsPage(host: String, accountId: String) {
                     SettingsSection.About -> AboutForm(current, saving, error, notice) { edit -> save(edit) }
                     SettingsSection.Theme -> ThemeForm(current, account, saving, error, notice) { edit -> save(edit) }
                     SettingsSection.Search -> SearchForm(current, saving, error, notice) { edit -> save(edit) }
-                    SettingsSection.SignIn -> SignInForm(current, { configuration ?: current }, saving, error, notice) { edit -> save(edit) }
+                    SettingsSection.SignIn -> SignInForm(current, { configuration ?: current }, { error }, saving, error, notice) { edit -> save(edit) }
                     SettingsSection.Federation -> FederationForm(current, saving, error, notice) { edit -> save(edit) }
                     SettingsSection.Cdn -> CdnForm(current, saving, error, notice) { edit -> save(edit) }
                     SettingsSection.Cluster -> ClusterForm(current, saving, error, notice) { edit -> save(edit) }
@@ -503,7 +503,7 @@ private fun NavigationTabDialog(initial: NavigationTabDraft, onDismiss: () -> Un
 }
 
 @Composable
-private fun SignInForm(config: ServerConfiguration, latest: () -> ServerConfiguration, saving: Boolean, error: String?, notice: String?, save: Save) {
+private fun SignInForm(config: ServerConfiguration, latest: () -> ServerConfiguration, latestError: () -> String?, saving: Boolean, error: String?, notice: String?, save: Save) {
     var draft by remember { mutableStateOf(SignInDraft.of(config)) }
     var saved by remember { mutableStateOf(draft) }
     FormTitle("Sign-in and contact")
@@ -526,8 +526,8 @@ private fun SignInForm(config: ServerConfiguration, latest: () -> ServerConfigur
     HorizontalDivider()
     SectionHeader("Push notifications", Modifier)
     Note("The keys this server notifies the native apps' devices with (new Messages and fulfillment notes). Browsers use the Web Push keys on the web app. A private key is never shown again once saved.")
-    ApnsKeysCard(config, latest, saving, { error }, save)
-    FcmKeyCard(config, latest, saving, { error }, save)
+    ApnsKeysCard(config, latest, saving, latestError, save)
+    FcmKeyCard(config, latest, saving, latestError, save)
 }
 
 /** Apple Push (APNs): three key slots, a private key write-only (blank keeps the saved one). Saving replaces the server's `APNS_*` environment variables entirely. */
