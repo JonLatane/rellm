@@ -18,12 +18,18 @@ struct RichInlineText: View {
     var body: some View {
         let _ = emoji.revision  // redraw when an emoji lands
         if Self.hasImage(inlines) {
-            let segments = Self.segments(inlines, link: nil)
-            if Self.onlyImages(segments) {
-                // A row of badges: the pictures sit side by side and wrap, as in a README.
-                FlowLayout(spacing: 4, lineSpacing: 4) {
-                    ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
-                        if case .image(let url, let alt, let link) = segment { InlineImageView(url: url, alt: alt, link: link) }
+            // A row of badges: the pictures sit side by side and wrap, as in a README -- one row per source line, since a line
+            // break between badges starts a new row on the web. (A break is not text, so it used to make the run "mixed" and
+            // stacked every badge with a blank line of its own between them.)
+            let rows = RichInline.lines(inlines).map { Self.segments($0, link: nil) }.filter { !$0.isEmpty }
+            if rows.allSatisfy(Self.onlyImages) {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(rows.filter { $0.contains { if case .image = $0 { return true } else { return false } } }.enumerated()), id: \.offset) { _, segments in
+                        FlowLayout(spacing: 4, lineSpacing: 4) {
+                            ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
+                                if case .image(let url, let alt, let link) = segment { InlineImageView(url: url, alt: alt, link: link) }
+                            }
+                        }
                     }
                 }
             } else {
