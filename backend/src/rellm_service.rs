@@ -498,7 +498,7 @@ impl Rellm for RellmService {
         &self,
         request: Request<RegisterPushSubscriptionRequest>,
     ) -> Result<Response<PushSubscription>, Status> {
-        authenticated_rpc!(self, rpcs::register_push_subscription, request)
+        session_rpc!(self, rpcs::register_push_subscription, request)
     }
     async fn unregister_push_subscription(
         &self,

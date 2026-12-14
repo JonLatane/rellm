@@ -4,7 +4,8 @@ use diesel::*;
 use tonic::{Code, Status};
 
 use crate::db_connection::PgPooledConnection;
-use crate::schema::push_subscriptions;
+use crate::models::apns_device_models::session_still_live;
+use crate::schema::{push_subscriptions, user_refresh_tokens};
 
 #[derive(Debug, Queryable, Identifiable, Clone)]
 #[diesel(table_name = push_subscriptions)]
@@ -15,6 +16,8 @@ pub struct PushSubscription {
     pub p256dh_key: String,
     pub auth_key: String,
     pub created_at: SystemTime,
+    /// The session (refresh token) that registered it: the subscription goes when the session does. `None` for a row from before sessions were recorded.
+    pub refresh_token_id: Option<i64>,
 }
 
 #[derive(Debug, Insertable)]
@@ -24,6 +27,7 @@ pub struct NewPushSubscription {
     pub endpoint: String,
     pub p256dh_key: String,
     pub auth_key: String,
+    pub refresh_token_id: Option<i64>,
 }
 
 /// Registers `new_subscription`, or -- if `(user_id, endpoint)` is already on file -- updates its
@@ -40,9 +44,14 @@ pub fn upsert_push_subscription(
         .set((
             push_subscriptions::p256dh_key.eq(&new_subscription.p256dh_key),
             push_subscriptions::auth_key.eq(&new_subscription.auth_key),
+            push_subscriptions::refresh_token_id.eq(new_subscription.refresh_token_id),
         ))
         .get_result::<PushSubscription>(conn)
-        .map_err(|_| Status::new(Code::Internal, "error_registering_push_subscription"))
+        .map_err(|e| match e {
+            // The session was signed out between the request being authenticated and this write: nothing to register for.
+            result::Error::DatabaseError(result::DatabaseErrorKind::ForeignKeyViolation, _) => Status::new(Code::Unauthenticated, "invalid_auth_token"),
+            _ => Status::new(Code::Internal, "error_registering_push_subscription"),
+        })
 }
 
 /// Unregisters `user_id`'s subscription to `endpoint`. Not an error if no such row exists -- see
@@ -74,6 +83,7 @@ pub fn get_push_subscriptions_for_users(
     }
     push_subscriptions::table
         .filter(push_subscriptions::user_id.eq_any(user_ids))
+        .filter(session_still_live!(push_subscriptions))
         .load::<PushSubscription>(conn)
         .map_err(|_| Status::new(Code::Internal, "error_loading_push_subscriptions"))
 }

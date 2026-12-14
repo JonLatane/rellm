@@ -2645,6 +2645,10 @@ unregisterPushSubscription =
  Messages sent/delivered to them (in-app or via email) push a notification to it even while the
  browser tab is closed. *Authenticated.* Re-registering an already-registered `endpoint` (e.g.
  because `PushManager.subscribe()` refreshed its keys) updates it in place rather than erroring.
+ The subscription belongs to the *session* that made it (the refresh token behind the request's access token) and goes when
+ that session does -- sign-out, a password reset, expiry -- so a browser that signed out can't be sent message previews; the
+ web app registers it again when the reader signs in to an account that had notifications on. (Rows from before this was
+ recorded have no session and stay until the web app next registers them, which it does once per page load.)
  No-ops (server-side; not surfaced as an error to the caller) if the server has no
  [`WebPushConfig`](#rellm-WebPushConfig) configured - there's nothing to push notifications *with*.
 

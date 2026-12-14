@@ -1,0 +1,2 @@
+DROP INDEX push_subscriptions_refresh_token_id_idx;
+ALTER TABLE push_subscriptions DROP COLUMN refresh_token_id;

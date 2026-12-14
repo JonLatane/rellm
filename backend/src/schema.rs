@@ -582,6 +582,7 @@ diesel::table! {
         p256dh_key -> Varchar,
         auth_key -> Varchar,
         created_at -> Timestamp,
+        refresh_token_id -> Nullable<Int8>,
     }
 }
 
@@ -819,6 +820,7 @@ diesel::joinable!(post_sync_destinations -> sync_destinations (sync_destination_
 diesel::joinable!(post_tags -> posts (post_id));
 diesel::joinable!(posts -> sync_sources (sync_source_id));
 diesel::joinable!(posts -> users (user_id));
+diesel::joinable!(push_subscriptions -> user_refresh_tokens (refresh_token_id));
 diesel::joinable!(push_subscriptions -> users (user_id));
 diesel::joinable!(sync_destinations -> users (user_id));
 diesel::joinable!(sync_sources -> users (user_id));
