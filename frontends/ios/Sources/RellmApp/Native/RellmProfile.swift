@@ -45,8 +45,10 @@ final class RellmProfileModel: ObservableObject {
             do {
                 found = try await read(as: own?.id, viewerId: viewerId)
             } catch AccountError.sessionEnded where own != nil {
-                // The account's session turned out to be over: the public profile is still readable without it.
-                found = try await read(as: nil, viewerId: nil)
+                // The account's session turned out to be over (the book now says so): carry on as whoever is the server's active account
+                // now -- their viewer, their relationship -- so what is shown and what a follow sends are one account.
+                viewer = await session.viewer(host: host, refresh: true)
+                found = try await read(as: nil, viewerId: viewer?.userId)
             }
             if let found { detail = found }
             if detail == nil { loadError = "Couldn't load this profile's details." }
@@ -64,8 +66,15 @@ final class RellmProfileModel: ObservableObject {
         return nil
     }
 
+    /// The viewer for the account that will act: the one held may be a previous active account's (it changed since the read).
+    private func actingViewer(for account: RellmAccount) async -> Viewer? {
+        if let viewer, viewer.userId == account.userId { return viewer }
+        viewer = await session.viewer(host: host)
+        return viewer?.userId == account.userId ? viewer : nil
+    }
+
     func follow() async {
-        guard let detail, let viewer, let account, let data = session.dataSource(host: host, account: account.id) else {
+        guard let detail, let account, let viewer = await actingViewer(for: account), let data = session.dataSource(host: host, account: account.id) else {
             error = "Sign in to follow people."
             return
         }
@@ -81,7 +90,7 @@ final class RellmProfileModel: ObservableObject {
     }
 
     func unfollow() async {
-        guard let detail, let viewer, let account, let data = session.dataSource(host: host, account: account.id) else { return }
+        guard let detail, let account, let viewer = await actingViewer(for: account), let data = session.dataSource(host: host, account: account.id) else { return }
         busy = true
         error = nil
         defer { busy = false }
@@ -264,6 +273,9 @@ final class UserListModel: ObservableObject {
         self.kind = kind
     }
 
+    /// The account whose queue this is: the reader's own account with this user ID on this server (nil if it can't act any more).
+    private var actingAccount: RellmAccount? { session.book.ownRellmAccount(host: host, userId: userId) }
+
     func reload() async {
         generation += 1
         page = 0
@@ -282,7 +294,17 @@ final class UserListModel: ObservableObject {
         loading = true
         failed = false
         defer { if gen == generation { loading = false } }
-        guard let data = session.dataSource(host: host) else { return }
+        // Follow requests are the owner's own queue: read as that account (never the server's active one, which may be another).
+        let data: RellmDataSource?
+        if kind == .followRequests {
+            data = actingAccount.flatMap { session.dataSource(host: host, account: $0.id) }
+        } else {
+            data = session.dataSource(host: host)
+        }
+        guard let data else {
+            if gen == generation { failed = true }
+            return
+        }
         let text = search.trimmingCharacters(in: .whitespaces)
         do {
             let result = try await data.relatedUsers(text.isEmpty ? kind.listing : kind.searchListing, of: userId, search: text, page: page)
@@ -297,7 +319,7 @@ final class UserListModel: ObservableObject {
 
     /// Approves or turns away a request to follow the reader.
     func answer(_ user: FeedUser, approve: Bool) async -> String? {
-        guard let account = session.book.activeRellmAccount(on: host), let data = session.dataSource(host: host, account: account.id) else {
+        guard let account = actingAccount, let data = session.dataSource(host: host, account: account.id) else {
             return "Sign in to do that."
         }
         do {
