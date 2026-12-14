@@ -234,4 +234,19 @@ class PushRegistrationTests {
         assertEquals("fresh", after.refreshToken)
         assertEquals("access-of-the-new-session", after.accessToken)
     }
+
+    @Test fun aSignOutNeverEndsOrForgetsASessionThatReplacedTheOneItStartedWith() = runBlocking {
+        val server = Server()
+        val a = account("1")
+        val service = signedIn(server, a)
+        service.update { book -> book.copy(rellm = book.rellm.map { it.copy(accessToken = null, accessTokenExpiresAt = null) }) }
+        // The sign-out needs a fresh access token; while the old session's refresh is answered, the reader signs in again.
+        server.whileAnswering = {
+            service.update { book -> book.copy(rellm = book.rellm.map { it.copy(refreshToken = "fresh", accessToken = "access-of-the-new-session", accessTokenExpiresAt = System.currentTimeMillis() + 3_600_000) }) }
+        }
+        service.signOut(a.id)
+        server.whileAnswering = null
+        assertTrue("delete-session" !in server.calls, "the newer session is not revoked: ${server.calls}")
+        assertEquals("fresh", service.book.rellm.single().refreshToken, "and its entry is kept")
+    }
 }

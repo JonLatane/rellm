@@ -170,15 +170,18 @@ class AccountService(
     internal suspend fun refreshedAccessToken(accountId: String, approving: Boolean = false): String = refresh(accountId, approving)
 
     private suspend fun refresh(accountId: String, approving: Boolean = false): String {
+        // In flight per *session*, not per account: a request of a newer sign-in never joins -- or inherits the failure or the credential of -- the
+        // refresh of the session it replaced.
+        val key = accountId + "\u0000" + (book.rellm.firstOrNull { it.id == accountId }?.refreshToken ?: "")
         val running: CompletableDeferred<String>
         val runningApproves: Boolean
         val mine: Boolean
         lock.withLock {
-            val existing = refreshes[accountId]
+            val existing = refreshes[key]
             if (existing != null) {
                 runningApproves = existing.first; running = existing.second; mine = false
             } else {
-                runningApproves = approving; running = CompletableDeferred(); refreshes[accountId] = approving to running; mine = true
+                runningApproves = approving; running = CompletableDeferred(); refreshes[key] = approving to running; mine = true
             }
         }
         if (!mine) {
@@ -188,13 +191,13 @@ class AccountService(
             try {
                 return running.await()
             } catch (e: RefreshAbandoned) {
-                lock.withLock { if (refreshes[accountId]?.second === running) refreshes.remove(accountId) }
+                lock.withLock { if (refreshes[key]?.second === running) refreshes.remove(key) }
                 return refresh(accountId, approving)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e // this caller's own cancellation
             } catch (e: Exception) {
                 if (!approving || runningApproves) throw e
-                lock.withLock { if (refreshes[accountId]?.second === running) refreshes.remove(accountId) }
+                lock.withLock { if (refreshes[key]?.second === running) refreshes.remove(key) }
                 return refresh(accountId, approving = true)
             }
         }
@@ -211,7 +214,7 @@ class AccountService(
             running.completeExceptionally(e)
             throw e
         } finally {
-            lock.withLock { if (refreshes[accountId]?.second === running) refreshes.remove(accountId) }
+            lock.withLock { if (refreshes[key]?.second === running) refreshes.remove(key) }
         }
     }
 
@@ -278,11 +281,16 @@ class AccountService(
                     suspend fun delete(token: String) =
                         rpc.callUnit("DeleteRefreshToken", Authentication.DeleteRefreshTokenRequest.getDefaultInstance(), endpoint(account.host), token, approving)
                     try {
-                        delete(accessToken(accountId, approving))
+                        val token = accessToken(accountId, approving)
+                        // A sign-in that replaced the account's session meanwhile has its own tokens, which this sign-out never revokes or forgets.
+                        if (!stillThatSession(account)) return
+                        delete(token)
                     } catch (e: RpcException) {
                         // The stored access token is no good (expired early, revoked): the session itself may still be live, so end it with a fresh one.
                         if (!e.isInvalidAuthToken) throw e
-                        delete(refresh(accountId, approving))
+                        val token = refresh(accountId, approving)
+                        if (!stillThatSession(account)) return
+                        delete(token)
                     }
                     break
                 } catch (e: kotlinx.coroutines.CancellationException) {
@@ -296,9 +304,13 @@ class AccountService(
                 }
             }
         }
-        update { it.copy(rellm = it.rellm.filter { a -> a.id != accountId }) }
+        // Only the record of the session that was ended: a sign-in that replaced it keeps its entry (and its registrations).
+        if (!stillThatSession(account)) return
+        update { it.copy(rellm = it.rellm.filter { a -> !(a.id == accountId && a.refreshToken == account.refreshToken) }) }
         push.noteForgotten(accountId)
     }
+
+    private fun stillThatSession(account: RellmAccount) = book.rellm.any { it.id == account.id && it.refreshToken == account.refreshToken }
 
     /** A refresh whose caller went away before it finished: whoever was waiting on it asks again. */
     private class RefreshAbandoned : Exception("refresh abandoned")
