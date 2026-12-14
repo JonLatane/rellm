@@ -1105,23 +1105,17 @@ private struct MessageBubble: View {
     let unread: Bool
     let markUnread: () -> Void
     @Environment(\.appTheme) private var theme
-    /// How far the message has been dragged to the left.
-    @State private var dragX: CGFloat = 0
+    /// How far the message has been dragged to the left (a reference only `SwipeReveal` and the offset observe, so a touch
+    /// sample doesn't rebuild the bubble).
+    @State private var drag = FollowingOffset()
     private static let trigger: CGFloat = 72
 
     var body: some View {
         ZStack(alignment: .trailing) {
             // What the swipe is for, revealed behind the message.
-            if !unread && dragX < -8 {
-                Label("Mark unread", systemImage: "envelope.badge")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(dragX <= -Self.trigger ? theme.accent : Color.secondary)
-                    .opacity(min(1, Double(-dragX) / Double(Self.trigger)))
-                    .padding(.trailing, 4)
-                    .transition(.opacity)
-            }
+            SwipeReveal(offset: drag, unread: unread, trigger: Self.trigger)
             bubble
-                .offset(x: dragX)
+                .modifier(FollowingShift(offset: drag))
                 .simultaneousGesture(swipe)
         }
         .animation(.smooth(duration: 0.2), value: unread)
@@ -1179,14 +1173,33 @@ private struct MessageBubble: View {
         DragGesture(minimumDistance: 18, coordinateSpace: .local)
             .onChanged { drag in
                 guard !unread, abs(drag.translation.width) > abs(drag.translation.height) * 1.6 else { return }
-                dragX = min(0, max(-Self.trigger * 1.4, drag.translation.width))
+                self.drag.value = min(0, max(-Self.trigger * 1.4, drag.translation.width))
             }
             .onEnded { drag in
                 let triggered = !unread && drag.translation.width <= -Self.trigger
                     && abs(drag.translation.width) > abs(drag.translation.height) * 1.6
-                withAnimation(.snappy(duration: 0.25)) { dragX = 0 }
+                withAnimation(.snappy(duration: 0.25)) { self.drag.value = 0 }
                 if triggered { markUnread() }
             }
+    }
+}
+
+/// What a message's swipe is for, revealed behind the message as it is dragged left.
+private struct SwipeReveal: View {
+    @ObservedObject var offset: FollowingOffset
+    let unread: Bool
+    let trigger: CGFloat
+    @Environment(\.appTheme) private var theme
+
+    var body: some View {
+        let dragX = offset.value
+        if !unread && dragX < -8 {
+            Label("Mark unread", systemImage: "envelope.badge")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(dragX <= -trigger ? theme.accent : Color.secondary)
+                .opacity(min(1, Double(-dragX) / Double(trigger)))
+                .padding(.trailing, 4)
+        }
     }
 }
 

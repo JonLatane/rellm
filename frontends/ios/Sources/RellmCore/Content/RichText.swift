@@ -312,3 +312,36 @@ enum Linkifier {
         return text
     }
 }
+
+extension Array where Element == RichBlock {
+    /// The blocks with every image (and custom emoji) replaced by its alt text: for text the server wrote about itself, shown to someone
+    /// who may not have signed in or approved it, where fetching an image would tell a host the server chose that they looked.
+    var withoutImages: [RichBlock] {
+        compactMap { block in
+            switch block {
+            case .image(_, let alt):
+                return alt.isEmpty ? nil : .paragraph([.text(alt, RichStyle())])
+            case .paragraph(let inlines): return .paragraph(RichInline.withoutImages(inlines))
+            case .heading(let level, let inlines): return .heading(level: level, RichInline.withoutImages(inlines))
+            case .quote(let blocks): return .quote(blocks.withoutImages)
+            case .list(let ordered, let start, let items): return .list(ordered: ordered, start: start, items: items.map { $0.withoutImages })
+            case .table(let rows):
+                return .table(rows: rows.map { row in row.map { cell in var cell = cell; cell.content = RichInline.withoutImages(cell.content); return cell } })
+            case .code, .rule: return block
+            }
+        }
+    }
+}
+
+extension RichInline {
+    static func withoutImages(_ inlines: [RichInline]) -> [RichInline] {
+        inlines.map { inline in
+            switch inline {
+            case .image(_, let alt): return .text(alt, RichStyle())
+            case .emoji(let shortcode, _): return .text(":\(shortcode):", RichStyle())
+            case .link(let content, let url): return .link(withoutImages(content), url: url)
+            default: return inline
+            }
+        }
+    }
+}

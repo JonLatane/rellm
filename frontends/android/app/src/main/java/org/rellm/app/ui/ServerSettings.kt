@@ -56,9 +56,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import org.rellm.core.feed.ApnsKeysDraft
 import org.rellm.core.feed.ByteUnit
 import org.rellm.core.feed.CdnDraft
 import org.rellm.core.feed.ClusterDraft
+import org.rellm.core.feed.FcmKeyDraft
 import org.rellm.core.feed.FederatedHostDraft
 import org.rellm.core.feed.FederationDraft
 import org.rellm.core.feed.LogoSlot
@@ -157,7 +159,7 @@ fun ServerSettingsPage(host: String, accountId: String) {
                     SettingsSection.About -> AboutForm(current, saving, error, notice) { edit -> save(edit) }
                     SettingsSection.Theme -> ThemeForm(current, account, saving, error, notice) { edit -> save(edit) }
                     SettingsSection.Search -> SearchForm(current, saving, error, notice) { edit -> save(edit) }
-                    SettingsSection.SignIn -> SignInForm(current, saving, error, notice) { edit -> save(edit) }
+                    SettingsSection.SignIn -> SignInForm(current, { configuration ?: current }, saving, error, notice) { edit -> save(edit) }
                     SettingsSection.Federation -> FederationForm(current, saving, error, notice) { edit -> save(edit) }
                     SettingsSection.Cdn -> CdnForm(current, saving, error, notice) { edit -> save(edit) }
                     SettingsSection.Cluster -> ClusterForm(current, saving, error, notice) { edit -> save(edit) }
@@ -501,7 +503,7 @@ private fun NavigationTabDialog(initial: NavigationTabDraft, onDismiss: () -> Un
 }
 
 @Composable
-private fun SignInForm(config: ServerConfiguration, saving: Boolean, error: String?, notice: String?, save: Save) {
+private fun SignInForm(config: ServerConfiguration, latest: () -> ServerConfiguration, saving: Boolean, error: String?, notice: String?, save: Save) {
     var draft by remember { mutableStateOf(SignInDraft.of(config)) }
     var saved by remember { mutableStateOf(draft) }
     FormTitle("Sign-in and contact")
@@ -521,6 +523,111 @@ private fun SignInForm(config: ServerConfiguration, saving: Boolean, error: Stri
     HorizontalDivider()
     SectionHeader("Provider keys", Modifier)
     for (spec in Providers.phone + Providers.email) ProviderCard(spec, config, saving, save)
+    HorizontalDivider()
+    SectionHeader("Push notifications", Modifier)
+    Note("The keys this server notifies the native apps' devices with (new Messages and fulfillment notes). Browsers use the Web Push keys on the web app. A private key is never shown again once saved.")
+    ApnsKeysCard(config, latest, saving, save)
+    FcmKeyCard(config, latest, saving, save)
+}
+
+/** Apple Push (APNs): three key slots, a private key write-only (blank keeps the saved one). Saving replaces the server's `APNS_*` environment variables entirely. */
+@Composable
+private fun ApnsKeysCard(config: ServerConfiguration, latest: () -> ServerConfiguration, saving: Boolean, save: Save) {
+    val scope = rememberCoroutineScope()
+    var expanded by remember { mutableStateOf(false) }
+    var draft by remember { mutableStateOf(ApnsKeysDraft.of(config)) }
+    var saved by remember { mutableStateOf(draft) }
+    var failure by remember { mutableStateOf<String?>(null) }
+    val theme = LocalAppTheme.current
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(theme.surfaceVariant).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }, verticalAlignment = Alignment.CenterVertically) {
+            Text("Apple Push (APNs)", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+            if (saved.usingEnvironment) Text("Environment", color = theme.muted, fontSize = 13.sp) else if (saved.anySaved) Text("On", color = Color(0xFF2E9E5B), fontSize = 13.sp)
+            Text(if (expanded) "  ▲" else "  ▼", color = theme.muted)
+        }
+        if (expanded) {
+            Note(
+                if (draft.usingEnvironment) "No keys are saved here, so this server uses the APNS_* environment variables it was started with. Saving a key here replaces them."
+                else "Keys saved here are used instead of the server's APNS_* environment variables. A private key is never shown again; leave it blank to keep the saved one (paste it again to change its IDs).",
+            )
+            for (which in ApnsKeysDraft.Which.entries) {
+                val slot = draft[which]
+                Text(which.label, fontWeight = FontWeight.Medium)
+                saved[which].summary.takeIf { it.isNotEmpty() }?.let { Note(it) }
+                val plain = KeyboardOptions(autoCorrectEnabled = false, capitalization = KeyboardCapitalization.Characters, keyboardType = KeyboardType.Text)
+                OutlinedTextField(slot.teamId, { draft = draft.with(which, slot.copy(teamId = it)) }, Modifier.fillMaxWidth(), label = { Text("Team ID") }, singleLine = true, keyboardOptions = plain)
+                OutlinedTextField(slot.keyId, { draft = draft.with(which, slot.copy(keyId = it)) }, Modifier.fillMaxWidth(), label = { Text("Key ID") }, singleLine = true, keyboardOptions = plain)
+                OutlinedTextField(
+                    slot.privateKey, { draft = draft.with(which, slot.copy(privateKey = it)) }, Modifier.fillMaxWidth(),
+                    label = { Text(if (slot.privateKeySet) "Private key (.p8) — saved; paste to replace" else "Private key (.p8)") }, minLines = 1, maxLines = 4,
+                    visualTransformation = PasswordVisualTransformation(), keyboardOptions = SecretKeyboard,
+                )
+            }
+            failure?.let { ErrorLine(it) }
+            Button({
+                val form = draft
+                scope.launch {
+                    failure = null
+                    if (!save { form.apply(it) }) { failure = "Couldn't save the Apple Push keys."; return@launch }
+                    // The server's answer, read back: an older server accepts the call and ignores the keys, and a saved key's IDs only change with its private key.
+                    val answer = latest()
+                    if (form.isConfirmedBy(answer)) { val fresh = ApnsKeysDraft.of(answer); draft = fresh; saved = fresh }
+                    else failure = "The server didn't store the push keys as typed. It may be too old to keep them here, or a saved key's IDs can only change together with its private key (paste it again)."
+                }
+            }, Modifier.fillMaxWidth(), enabled = draft.differsFrom(saved) && !saving) { Text(if (saving) "Saving…" else "Save Apple Push keys") }
+        }
+    }
+}
+
+/** Firebase Push (FCM): the service account key file, write-only (a blank file keeps the saved one; Remove clears it). Saving replaces the server's `FCM_SERVICE_ACCOUNT_JSON` environment variable. */
+@Composable
+private fun FcmKeyCard(config: ServerConfiguration, latest: () -> ServerConfiguration, saving: Boolean, save: Save) {
+    val scope = rememberCoroutineScope()
+    var expanded by remember { mutableStateOf(false) }
+    var draft by remember { mutableStateOf(FcmKeyDraft.of(config)) }
+    var failure by remember { mutableStateOf<String?>(null) }
+    val theme = LocalAppTheme.current
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(theme.surfaceVariant).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }, verticalAlignment = Alignment.CenterVertically) {
+            Text("Firebase Push (FCM)", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+            if (draft.usingEnvironment) Text("Environment", color = theme.muted, fontSize = 13.sp) else if (draft.serviceAccountSet) Text("On", color = Color(0xFF2E9E5B), fontSize = 13.sp)
+            Text(if (expanded) "  ▲" else "  ▼", color = theme.muted)
+        }
+        if (expanded) {
+            Note(
+                if (draft.usingEnvironment) "No key is saved here, so this server uses the FCM_SERVICE_ACCOUNT_JSON environment variable it was started with. Saving a key here replaces it."
+                else "The Firebase service account this server notifies the Android app with. The app and this key must belong to the same Firebase project. A key saved here is used instead of FCM_SERVICE_ACCOUNT_JSON.",
+            )
+            draft.summary.takeIf { it.isNotEmpty() }?.let { Note(it) }
+            OutlinedTextField(
+                draft.serviceAccountJson, { draft = draft.copy(serviceAccountJson = it) }, Modifier.fillMaxWidth(),
+                label = { Text(if (draft.serviceAccountSet) "Service account file — saved; paste to replace" else "Service account file (JSON)") }, minLines = 3, maxLines = 6,
+                visualTransformation = PasswordVisualTransformation(), keyboardOptions = SecretKeyboard,
+            )
+            Note("In the Firebase console: Project settings, Service accounts, Generate new private key, then paste the file's contents. The account needs the Firebase Cloud Messaging API Admin (or Firebase Admin SDK Administrator) role. Leave it blank to keep the saved one.")
+            failure?.let { ErrorLine(it) }
+            Button({
+                val form = draft
+                scope.launch {
+                    failure = null
+                    if (!save { form.apply(it) }) { failure = "Couldn't save the Firebase Push key."; return@launch }
+                    // The server's answer, read back: an older server accepts the call and ignores the key.
+                    val answer = latest()
+                    if (form.isConfirmedBy(answer)) draft = FcmKeyDraft.of(answer) else failure = "The server didn't store the key. It may be too old to keep it here."
+                }
+            }, Modifier.fillMaxWidth(), enabled = draft.canSave && !saving) { Text(if (saving) "Saving…" else "Save Firebase Push key") }
+            if (draft.serviceAccountSet) {
+                TextButton({
+                    scope.launch {
+                        failure = null
+                        if (!save { FcmKeyDraft.remove(it) }) { failure = "Couldn't remove the Firebase Push key."; return@launch }
+                        val answer = latest()
+                        if (FcmKeyDraft.isRemovalConfirmedBy(answer)) draft = FcmKeyDraft.of(answer) else failure = "The server didn't remove the key. It may be too old to keep it here."
+                    }
+                }, enabled = !saving) { Text("Remove saved key") }
+            }
+        }
+    }
 }
 
 /** One provider's credentials: a collapsed card with an enabled switch, text fields (secrets hidden) and its own Save. */

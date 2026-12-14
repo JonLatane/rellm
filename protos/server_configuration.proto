@@ -191,6 +191,16 @@ message ServerConfiguration {
   // (`SyncApplePrice`). See [`AppStoreConnectConfig`](#rellm-AppStoreConnectConfig). Only serialized for admin users.
   optional AppStoreConnectConfig app_store_connect_config = 134;
 
+  // Apple Push Notification service keys, used to push Messages and fulfillment notes to the native app's devices. See
+  // [`ApnsConfig`](#rellm-ApnsConfig). Only serialized for admin users. (With none saved, the server's `APNS_*`
+  // environment variables are used instead.)
+  optional ApnsConfig apns_config = 135;
+
+  // The Firebase Cloud Messaging service account, used to push Messages and fulfillment notes to the native Android app's
+  // devices. See [`FcmConfig`](#rellm-FcmConfig). Only serialized for admin users. (With none saved, the server's
+  // `FCM_SERVICE_ACCOUNT_JSON` environment variable is used instead.)
+  optional FcmConfig fcm_config = 136;
+
   // Set *only* on the virtual configuration a server returns to requests addressed to a user's
   // Rellm Subdomain (`jon.bullcity.social` for `bullcity.social/jon` -- see [`SubdomainSettings`](#rellm-SubdomainSettings)).
   // Never stored on a real `ServerConfiguration` and ignored by [`ConfigureServer`](#grpc-api-ConfigureServer): it is
@@ -1251,6 +1261,66 @@ message AppStoreConnectConfig {
   string connect_private_key = 3;
   // Output only: a private key is stored (ignored by `ConfigureServer`), so a client can show "saved" without the key.
   bool connect_private_key_set = 4;
+}
+
+// The Apple Push Notification service (APNs) provider keys this server pushes to the native iOS/macOS app with. Create a
+// *Push Notification key* under Certificates, Identifiers & Profiles > Keys (a "Sandbox & Production" key serves both Apple
+// environments; one Apple scoped to a single environment serves only that one), then copy its Key ID, your Team ID and the
+// downloaded `.p8` private key. Only the team that owns an app's bundle ID can push to it, so a server only needs this when its
+// operator ships (or shares a team with) the app. Nothing here is used except to sign requests to Apple's push servers.
+//
+// Saving any slot replaces the server's `APNS_*` environment variables entirely (they are the fallback while nothing is
+// saved). On `ConfigureServer`, a slot left unset stays as it is, a slot sent with every field blank is removed, and a blank
+// `private_key` keeps the stored one.
+message ApnsConfig {
+  // One key for both Apple environments -- or, with only a team ID, the team the per-environment keys share.
+  optional ApnsKey shared = 1;
+  // A key just for production devices (TestFlight and App Store builds). Takes the place of `shared` there.
+  optional ApnsKey production = 2;
+  // A key just for sandbox devices (builds run from Xcode). Takes the place of `shared` there.
+  optional ApnsKey sandbox = 3;
+  // Output only (ignored by `ConfigureServer`): nothing is saved here and the server's own `APNS_*` environment variables
+  // are in use, so a client can say so.
+  bool using_environment = 4;
+}
+
+message ApnsKey {
+  // The developer team's 10-character ID. A per-environment slot may leave it blank to use the shared slot's.
+  string team_id = 1;
+  // The key's 10-character ID.
+  string key_id = 2;
+  // The contents of the `.p8` file (a PKCS#8 PEM, `-----BEGIN PRIVATE KEY-----`...). Never serialized once written
+  // (write-only; a blank value on `ConfigureServer` means "leave what's stored alone").
+  string private_key = 3;
+  // Output only: a private key is stored (ignored by `ConfigureServer`), so a client can show "saved" without the key.
+  bool private_key_set = 4;
+}
+
+// The Firebase Cloud Messaging (FCM) service account this server pushes to the native Android app with. In the Firebase console
+// open the project the Android apps are registered in (Project settings > Service accounts) and choose *Generate new private key*;
+// paste the downloaded JSON file's contents. The account needs permission to send messages (the "Firebase Cloud Messaging API
+// Admin" or "Firebase Admin SDK Administrator" role). One project's key serves every brand's app registered in it, so a server only
+// needs this when its operator ships (or shares a Firebase project with) the app. Nothing here is used except to sign requests to
+// Google's push servers.
+//
+// On `ConfigureServer`: leaving the whole message unset leaves what is saved alone; a non-blank `service_account_json` replaces
+// the saved key (after checking it can sign); a blank one *keeps* the saved key (so a settings save that echoes the configuration
+// as an admin read it never erases it); `clear_service_account` removes it. Saving a key replaces the server's
+// `FCM_SERVICE_ACCOUNT_JSON` environment variable entirely (the variable is the fallback while nothing is saved).
+message FcmConfig {
+  // The contents of the service account's `.json` key file. Never serialized once written (write-only).
+  string service_account_json = 1;
+  // Input only: remove the saved service account (the server falls back to `FCM_SERVICE_ACCOUNT_JSON`, if set).
+  bool clear_service_account = 2;
+  // Output only (ignored by `ConfigureServer`): a service account is saved, so a client can show "saved" without the key.
+  bool service_account_set = 3;
+  // Output only: the Firebase project the saved (or environment) service account belongs to (not a secret).
+  string project_id = 4;
+  // Output only: the service account's email address (not a secret).
+  string client_email = 5;
+  // Output only: nothing is saved here and the server's own `FCM_SERVICE_ACCOUNT_JSON` environment variable is in use, so a
+  // client can say so.
+  bool using_environment = 6;
 }
 
 // Postmark (https://postmarkapp.com) Config -- transactional email, sent via Postmark's Email API

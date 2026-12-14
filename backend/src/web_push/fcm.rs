@@ -3,13 +3,15 @@
 //! people; `send_message_notifications` and `send_fulfillment_note_notifications` fan out to a user's browsers, iPhones *and*
 //! Android devices.
 //!
-//! **Credentials** are server-wide and come from the environment, not the database: one Google *service account* key (Firebase
-//! console -> Project settings -> Service accounts -> Generate new private key, a JSON file) serves every brand's app, provided
-//! the apps all belong to the one Firebase project:
+//! **Credentials** are server-wide: one Google *service account* key (Firebase console -> Project settings -> Service accounts ->
+//! Generate new private key, a JSON file) serves every brand's app, provided the apps all belong to the one Firebase project. An
+//! admin saves it in the server's configuration (`FcmConfig`, kept in `fcm_credentials` by `fcm_config`); until one is saved, the
+//! environment variable decides:
 //!
 //! - `FCM_SERVICE_ACCOUNT_JSON`: that JSON file's contents (a single line is fine).
 //!
-//! Without it nothing is ever sent (and registering a device is still accepted). Messages go through the FCM HTTP v1 API
+//! `FcmSender::current` re-reads the saved key at most every 30 seconds (and at once after a save on this process), so another
+//! replica's save is picked up without a restart. Without either nothing is ever sent (and registering a device is still accepted). Messages go through the FCM HTTP v1 API
 //! (`projects/<project_id>/messages:send`), authenticated by a short-lived OAuth2 access token the server obtains by signing a JWT
 //! with the service account's RSA key (RS256) and exchanging it at Google's token endpoint; the token is cached until shortly
 //! before it expires and replaced early if FCM calls it expired. A registration token FCM says is dead (`UNREGISTERED`, or a
@@ -24,7 +26,7 @@
 
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
@@ -57,38 +59,81 @@ pub struct FcmCredentials {
     key_der: Vec<u8>,
 }
 
+/// Why a service account file can't be used. Only the *shape* of the problem: nothing from the file's content (no key material) is
+/// ever put in one, so it is safe to log and to show an admin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyProblem {
+    NotJson,
+    /// The file has no `project_id`, `client_email` or `private_key` (e.g. the app's `google-services.json` was pasted instead).
+    MissingField(&'static str),
+    /// A `type` other than `service_account` (an OAuth client or user credential).
+    NotAServiceAccount,
+    UnusableProjectId,
+    KeyNotPem,
+    KeyNotRsa,
+}
+
+impl KeyProblem {
+    pub fn describe(self) -> &'static str {
+        match self {
+            KeyProblem::NotJson => "the service account file is not JSON",
+            KeyProblem::MissingField("project_id") => "the service account file has no project_id",
+            KeyProblem::MissingField("client_email") => "the service account file has no client_email",
+            KeyProblem::MissingField(_) => "the service account file has no private_key",
+            KeyProblem::NotAServiceAccount => "the file is not a service account key",
+            KeyProblem::UnusableProjectId => "the service account file has an unusable project_id",
+            KeyProblem::KeyNotPem => "the service account's private_key is not a PEM private key",
+            KeyProblem::KeyNotRsa => "the service account's private_key is not an RSA PKCS#8 key",
+        }
+    }
+}
+
 impl FcmCredentials {
     /// From `FCM_SERVICE_ACCOUNT_JSON`; `None` unless it is set and usable (a half-configured server logs once and sends nothing
     /// rather than failing every Message).
     pub fn from_env() -> Option<Self> {
         let json = std::env::var("FCM_SERVICE_ACCOUNT_JSON").ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty())?;
-        match Self::parse(&json) {
+        match Self::parse_checked(&json) {
             Ok(credentials) => Some(credentials),
-            Err(error) => {
-                log::warn!("FCM is not configured: {}", error);
+            Err(problem) => {
+                log::warn!("FCM is not configured (FCM_SERVICE_ACCOUNT_JSON): {}", problem.describe());
                 None
             }
         }
     }
 
     pub fn parse(service_account_json: &str) -> Result<Self, String> {
-        let value: serde_json::Value =
-            serde_json::from_str(service_account_json).map_err(|_| "FCM_SERVICE_ACCOUNT_JSON is not JSON".to_string())?;
-        let field = |name: &str| value[name].as_str().map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
-        let project_id = field("project_id").ok_or("FCM_SERVICE_ACCOUNT_JSON has no project_id")?;
-        let client_email = field("client_email").ok_or("FCM_SERVICE_ACCOUNT_JSON has no client_email")?;
-        let private_key = field("private_key").ok_or("FCM_SERVICE_ACCOUNT_JSON has no private_key")?;
+        Self::parse_checked(service_account_json).map_err(|problem| problem.describe().to_string())
+    }
+
+    pub fn parse_checked(service_account_json: &str) -> Result<Self, KeyProblem> {
+        let value: serde_json::Value = serde_json::from_str(service_account_json).map_err(|_| KeyProblem::NotJson)?;
+        let field = |name: &'static str| value[name].as_str().map(str::trim).filter(|v| !v.is_empty()).map(str::to_string).ok_or(KeyProblem::MissingField(name));
+        let project_id = field("project_id")?;
+        let client_email = field("client_email")?;
+        let private_key = field("private_key")?;
+        if value["type"].as_str().is_some_and(|t| t != "service_account") {
+            return Err(KeyProblem::NotAServiceAccount);
+        }
         // A project ID is lowercase letters, digits and hyphens (it becomes part of a URL path).
         if !project_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == ':' || c == '.') {
-            return Err("FCM_SERVICE_ACCOUNT_JSON has an unusable project_id".to_string());
+            return Err(KeyProblem::UnusableProjectId);
         }
         let base64: String = private_key.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with("-----")).collect();
-        let key_der = base64::prelude::BASE64_STANDARD
-            .decode(base64.as_bytes())
-            .map_err(|_| "the service account's private_key is not a PEM private key".to_string())?;
-        // Prove the key is one `sign` can use, so a bad one is noticed at the first send.
-        RsaKeyPair::from_pkcs8(&key_der).map_err(|_| "the service account's private_key is not an RSA PKCS#8 key".to_string())?;
+        let key_der = base64::prelude::BASE64_STANDARD.decode(base64.as_bytes()).map_err(|_| KeyProblem::KeyNotPem)?;
+        // Prove the key is one `sign` can use, so a bad one is noticed now rather than at the first send.
+        RsaKeyPair::from_pkcs8(&key_der).map_err(|_| KeyProblem::KeyNotRsa)?;
         Ok(Self { project_id, client_email, key_der })
+    }
+
+    /// The Firebase project the key belongs to (not a secret).
+    pub fn project_id(&self) -> &str {
+        &self.project_id
+    }
+
+    /// The service account's email address (not a secret).
+    pub fn client_email(&self) -> &str {
+        &self.client_email
     }
 
     /// The RS256 JWT Google exchanges for an access token (`iss` = the service account, `aud` = the token endpoint).
@@ -275,30 +320,74 @@ pub struct FcmSender {
     token: Mutex<Option<(String, u64)>>,
 }
 
-static SHARED: OnceLock<Option<Arc<FcmSender>>> = OnceLock::new();
+/// What `FcmSender::current` last built, and from which saved key.
+struct CachedSender {
+    checked: std::time::Instant,
+    /// The saved service account file the sender was built from (`None` = the process environment).
+    saved: Option<String>,
+    sender: Option<Arc<FcmSender>>,
+}
+
+static CURRENT: Mutex<Option<CachedSender>> = Mutex::new(None);
+/// Bumped by every `invalidate`, so a refresh that read the key before one doesn't publish it afterwards.
+static INVALIDATIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// How long a built sender is trusted before the saved key is read again (another replica may have changed it).
+const RECHECK_INTERVAL: Duration = Duration::from_secs(30);
 
 impl FcmSender {
     pub fn new(credentials: FcmCredentials, transport: Arc<dyn FcmTransport>) -> Self {
         Self { credentials, transport, token: Mutex::new(None) }
     }
 
-    /// The process's sender, built from the environment on first use; `None` when FCM isn't configured.
-    pub fn shared() -> Option<Arc<FcmSender>> {
-        SHARED
-            .get_or_init(|| {
-                let credentials = FcmCredentials::from_env()?;
-                crate::init_crypto();
-                // (Bounded: a stalled request to Google must not hold a fan-out -- and the pooled database connection it runs on -- for ever.)
-                let client = match reqwest::Client::builder().connect_timeout(Duration::from_secs(5)).timeout(Duration::from_secs(10)).build() {
-                    Ok(client) => client,
-                    Err(error) => {
-                        log::warn!("FCM client could not be built: {:?}", crate::logic::log_redaction::safe_error(&error));
-                        return None;
-                    }
-                };
-                Some(Arc::new(FcmSender::new(credentials, Arc::new(ReqwestTransport { client }))))
-            })
-            .clone()
+    /// This server's sender: built from the service account an admin saved, else from the process environment; `None` when FCM isn't
+    /// configured. Cheap -- the saved key is read at most every `RECHECK_INTERVAL`, and the sender (with its access token) is kept
+    /// until the key changes.
+    pub fn current(conn: &mut crate::db_connection::PgPooledConnection) -> Option<Arc<FcmSender>> {
+        let fresh = |cache: &Option<CachedSender>| cache.as_ref().filter(|c| c.checked.elapsed() < RECHECK_INTERVAL).map(|c| c.sender.clone());
+        if let Some(sender) = fresh(&CURRENT.lock().unwrap_or_else(|e| e.into_inner())) {
+            return sender;
+        }
+        let generation = INVALIDATIONS.load(std::sync::atomic::Ordering::SeqCst);
+        let saved = match super::fcm_config::stored_json(conn) {
+            Ok(saved) => saved,
+            Err(error) => {
+                // A database hiccup keeps what is already built (and tries again at the next send).
+                log::warn!("The FCM service account could not be read: {:?}", crate::logic::log_redaction::safe_error(&error));
+                return CURRENT.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|c| c.sender.clone());
+            }
+        };
+        let mut cache = CURRENT.lock().unwrap_or_else(|e| e.into_inner());
+        if INVALIDATIONS.load(std::sync::atomic::Ordering::SeqCst) != generation {
+            // A save was committed while this key was being read: it may be the old one, so use it for this send only.
+            return Self::build(saved.as_deref());
+        }
+        if let Some(existing) = cache.as_mut().filter(|c| c.saved == saved) {
+            existing.checked = std::time::Instant::now();
+            return existing.sender.clone();
+        }
+        let sender = Self::build(saved.as_deref());
+        *cache = Some(CachedSender { checked: std::time::Instant::now(), saved, sender: sender.clone() });
+        sender
+    }
+
+    /// Forgets the built sender (after a save has *committed* on this process), so the next send reads the saved key.
+    pub fn invalidate() {
+        INVALIDATIONS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        *CURRENT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    fn build(saved: Option<&str>) -> Option<Arc<FcmSender>> {
+        let credentials = super::fcm_config::credentials_for(saved)?;
+        crate::init_crypto();
+        // (Bounded: a stalled request to Google must not hold a fan-out -- and the pooled database connection it runs on -- for ever.)
+        let client = match reqwest::Client::builder().connect_timeout(Duration::from_secs(5)).timeout(Duration::from_secs(10)).build() {
+            Ok(client) => client,
+            Err(error) => {
+                log::warn!("FCM client could not be built: {:?}", crate::logic::log_redaction::safe_error(&error));
+                return None;
+            }
+        };
+        Some(Arc::new(FcmSender::new(credentials, Arc::new(ReqwestTransport { client }))))
     }
 
     fn now() -> u64 {

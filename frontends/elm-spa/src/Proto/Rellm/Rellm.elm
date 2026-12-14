@@ -2538,7 +2538,8 @@ unregisterFcmDevice =
  Messages and fulfillment notes push a notification to it, as [`RegisterApnsDevice`](#grpc-api-RegisterApnsDevice) does for iPhones.
  *Authenticated.* The same token can be registered for several accounts (one per signed-in account on the device); re-registering
  updates it in place. Like the other push registrations this isn't an error when the server has no FCM credentials configured
- (`FCM_SERVICE_ACCOUNT_JSON` in its environment): nothing is sent until it has.
+ (an admin saves a service account in the server's configuration -- see [`FcmConfig`](#rellm-FcmConfig) -- or, failing that,
+ `FCM_SERVICE_ACCOUNT_JSON` is set in its environment): nothing is sent until it has.
 
 
 -}
@@ -2576,7 +2577,8 @@ unregisterApnsDevice =
  Messages and fulfillment notes push a notification to it as [`RegisterPushSubscription`](#grpc-api-RegisterPushSubscription)'s
  browsers do. *Authenticated.* The same token can be registered for several accounts (one per signed-in account on the device);
  re-registering updates it in place. Like Web Push registration this isn't an error when the server has no APNs credentials
- configured (`APNS_KEY_ID`, `APNS_TEAM_ID` and `APNS_PRIVATE_KEY` in its environment): nothing is sent until it has.
+ configured (an admin saves them in the server's configuration -- see [`ApnsConfig`](#rellm-ApnsConfig) -- or, failing
+ that, `APNS_KEY_ID`, `APNS_TEAM_ID` and `APNS_PRIVATE_KEY` are set in its environment): nothing is sent until it has.
 
 
 -}

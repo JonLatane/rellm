@@ -189,10 +189,6 @@ private struct MonthGrid: View {
 
     var body: some View {
         let pages = model.monthPages
-        // The height eases from this month's to the one being slid to (months have four to six weeks).
-        let progress = min(1, abs(pager.pan) / pageWidth)
-        let neighbor = pages[pager.pan < 0 ? 2 : 0].count
-        let height = (CGFloat(pages[1].count) + (CGFloat(neighbor) - CGFloat(pages[1].count)) * progress) * cellHeight
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 ForEach(Array(model.calendar.weekdaySymbols(short: false).enumerated()), id: \.offset) { _, symbol in
@@ -216,9 +212,7 @@ private struct MonthGrid: View {
                 }
             }
             .frame(width: pageWidth * 3, alignment: .topLeading)
-            .offset(x: pager.pan - pageWidth)
-            .frame(width: pageWidth, height: height, alignment: .topLeading)
-            .clipped()
+            .modifier(MonthSlide(offset: pager.offset, pageWidth: pageWidth, weeks: (pages[0].count, pages[1].count, pages[2].count), cellHeight: cellHeight))
         }
         // The width the parent offers: measured on a frame that takes whatever it is offered. The pages' own width is fixed from
         // this very number, so measuring *them* never shrank again after the screen turned from landscape back to portrait.
@@ -309,6 +303,27 @@ private struct MonthGrid: View {
     }
 }
 
+/// The month's three pages slid by the drag, in a window one page wide whose height eases from this month's to the one being slid to
+/// (months have four to six weeks). It reads the offset itself, so a touch re-runs this body and not the month's cells.
+private struct MonthSlide: ViewModifier {
+    @ObservedObject var offset: FollowingOffset
+    let pageWidth: CGFloat
+    /// How many weeks the month before, this month and the month after have.
+    let weeks: (previous: Int, current: Int, next: Int)
+    let cellHeight: CGFloat
+
+    func body(content: Content) -> some View {
+        let pan = offset.value
+        let progress = min(1, abs(pan) / pageWidth)
+        let neighbor = pan < 0 ? weeks.next : weeks.previous
+        let height = (CGFloat(weeks.current) + (CGFloat(neighbor) - CGFloat(weeks.current)) * progress) * cellHeight
+        content
+            .offset(x: pan - pageWidth)
+            .frame(width: pageWidth, height: height, alignment: .topLeading)
+            .clipped()
+    }
+}
+
 // MARK: - Week and day
 
 /// The hours of one or seven days, as FullCalendar's `timeGrid`: a column per day under a header (the weekday and date; in the
@@ -376,7 +391,7 @@ private struct TimeGridSection: View {
     private func strip<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         content()
             .frame(width: columnWidth * CGFloat(days.count), alignment: .leading)
-            .offset(x: pager.pan - columnWidth * CGFloat(visibleStart))
+            .modifier(FollowingShift(offset: pager.offset, rest: columnWidth * CGFloat(visibleStart)))
             .frame(width: columnWidth * CGFloat(visibleCount), alignment: .leading)
             .clipped()
     }
@@ -633,8 +648,14 @@ private struct PanWeek: ViewModifier {
 /// finger, an arrow or "Today" animates it), and the settling back to rest once the calendar has moved to the page it reached.
 @MainActor
 final class CalendarPager: ObservableObject {
-    /// How far the strip is from where it rests (negative: showing the page after).
-    @Published var pan: CGFloat = 0
+    /// How far the strip is from where it rests (negative: showing the page after). Held in its own object, observed only by the
+    /// small modifiers that move the pages (`FollowingShift`, `MonthSlide`): a drag changes it on every touch sample, and
+    /// publishing it from the pager rebuilt the calendar's every day cell and event chip each time (choppy drags).
+    let offset = FollowingOffset()
+    var pan: CGFloat {
+        get { offset.value }
+        set { if offset.value != newValue { offset.value = newValue } }
+    }
     /// One page's width in points (what an arrow slides): reported by whichever calendar is showing.
     var step: CGFloat = 0
     /// A slide is under way: another can't start until it lands.

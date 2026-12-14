@@ -144,6 +144,11 @@ notification (silent while the app is open -- the inbox stream has already updat
    kubectl create secret generic rellm-fcm --from-file=service-account-json=./firebase-service-account.json
    ```
    and restart the server pods. Locally, put it in `backend/.env` (see `.env-example`). Unset, the server accepts registrations but sends nothing.
+   **Or skip the secret and paste the file in the apps**: an admin can save it under *Sign In & Contact -> Firebase Push (FCM)* in the web app, the
+   iOS app's server settings or this app's (*Accounts -> a server -> Server Settings -> Sign-in and contact -> Push notifications*, next to the Apple Push keys). It is
+   write-only (the server only says one is saved, and its project/email), is checked to be able to sign before it is stored, takes effect within
+   30 s on every replica without a restart, and replaces `FCM_SERVICE_ACCOUNT_JSON` entirely while it exists ("Remove saved key" falls back to
+   the variable). It is kept in the database in plain text, like the other provider secrets.
    One project's key serves every brand's app in it; if the project also holds apps whose devices must not register here, list the allowed package
    names (comma-separated) in `FCM_ALLOWED_PACKAGE_NAMES`. **A server only notifies the apps registered in the Firebase project of its own
    key**, so a brand served by its own server (Bull City Social, Oak City Social) needs that server given the key of the project holding that

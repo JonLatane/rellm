@@ -1,4 +1,6 @@
+pub mod apns_config;
 pub mod apns;
+pub mod fcm_config;
 pub mod fcm;
 
 use std::sync::Arc;
@@ -129,13 +131,13 @@ async fn send_message_notifications(
     } else {
         vec![]
     };
-    let apns_sender = apns::ApnsSender::shared();
+    let apns_sender = apns::ApnsSender::current(&mut conn);
     let devices = if apns_sender.is_some() {
         models::get_apns_devices_for_users(&recipient_user_ids, &mut conn).map_err(|e| e.to_string())?
     } else {
         vec![]
     };
-    let fcm_sender = fcm::FcmSender::shared();
+    let fcm_sender = fcm::FcmSender::current(&mut conn);
     let android_devices = if fcm_sender.is_some() {
         models::get_fcm_devices_for_users(&recipient_user_ids, &mut conn).map_err(|e| e.to_string())?
     } else {
@@ -315,8 +317,8 @@ async fn send_fulfillment_note_notifications(
 ) -> Result<(), String> {
     let mut conn = pool.get().map_err(|e| e.to_string())?;
     let web_push_config = stored_web_push_config(&mut conn)?;
-    let apns_sender = apns::ApnsSender::shared();
-    let fcm_sender = fcm::FcmSender::shared();
+    let apns_sender = apns::ApnsSender::current(&mut conn);
+    let fcm_sender = fcm::FcmSender::current(&mut conn);
     if web_push_config.is_none() && apns_sender.is_none() && fcm_sender.is_none() {
         return Ok(());
     }

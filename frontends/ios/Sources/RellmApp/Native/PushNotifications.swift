@@ -16,18 +16,37 @@ final class PushCenter: ObservableObject {
     @Published private(set) var authorization: UNAuthorizationStatus = .notDetermined
 
     private weak var app: AppModel?
-    private var device: PushDevice?
     /// The token the last launch that got one registered (kept on the device): it is what a sign-out can still take off a server before
     /// Apple has handed this launch its token, and what a changed token retires.
     private static let savedDeviceKey = "rellm.push.device.v1"
+    /// Which device saved it (`identifierForVendor`, which differs between phones): `UserDefaults` is restored with a backup onto
+    /// another phone, and the token in it is then that *other* phone's -- never this one's to take off a server, so it reads as none.
+    private static let savedOwnerKey = "rellm.push.device.owner.v1"
+    private static var deviceMarker: String? { UIDevice.current.identifierForVendor?.uuidString }
     private var savedDevice: PushDevice? {
-        get { UserDefaults.standard.data(forKey: Self.savedDeviceKey).flatMap { try? JSONDecoder().decode(PushDevice.self, from: $0) } }
-        set { UserDefaults.standard.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.savedDeviceKey) }
+        get {
+            guard let marker = Self.deviceMarker, UserDefaults.standard.string(forKey: Self.savedOwnerKey) == marker else { return nil }
+            return UserDefaults.standard.data(forKey: Self.savedDeviceKey).flatMap { try? JSONDecoder().decode(PushDevice.self, from: $0) }
+        }
+        set {
+            UserDefaults.standard.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.savedDeviceKey)
+            UserDefaults.standard.set(newValue == nil ? nil : Self.deviceMarker, forKey: Self.savedOwnerKey)
+        }
     }
     private var foregroundObserver: NSObjectProtocol?
     /// A notification tapped before the app was ready to show where it points (a cold launch from it).
     private var tappedWhileLaunching = false
-    private var retiring: PushDevice?
+    /// Tokens still to come off a server (`AccountService.pushRetirements`): saved, so a removal that failed -- or a launch that ended
+    /// before it ran -- is retried at a later sync, however the new token fared.
+    private static let retirementsKey = "rellm.push.retirements.v1"
+    private static func savedRetirements() -> PushRetirements {
+        UserDefaults.standard.data(forKey: retirementsKey).flatMap { try? JSONDecoder().decode(PushRetirements.self, from: $0) } ?? PushRetirements()
+    }
+    /// The saved retirements are loaded into the account service (which then saves every change); nothing that retires a token or
+    /// reads the queue runs before.
+    private var restored: Task<Void, Never>?
+    /// The last APNs-token callback's turn (see `didRegister`).
+    private var handoff: Task<Void, Never>?
     private var syncing = false
     private var syncAgain = false
 
@@ -39,7 +58,15 @@ final class PushCenter: ObservableObject {
         self.app = app
         app.session.onAccountsChanged = { [weak self] in self?.accountsChanged() }
         // (The token the last launch had, until this one's arrives: a sign-out in the meantime still takes it off the server.)
-        if let saved = savedDevice { Task { await app.session.accounts.setPushDevice(saved) } }
+        let key = Self.retirementsKey
+        let saved = savedDevice
+        restored = Task {
+            if let saved { await app.session.accounts.setPushDevice(saved) }
+            await app.session.accounts.setPushRetirementsObserver(restoring: Self.savedRetirements()) { retirements in
+                UserDefaults.standard.set(try? JSONEncoder().encode(retirements), forKey: key)
+            }
+            accountsChanged()
+        }
         // Permission can be changed in the Settings app while this one is away; coming back reads it again.
         foregroundObserver = NotificationCenter.default.addObserver(
             forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main
@@ -81,18 +108,29 @@ final class PushCenter: ObservableObject {
     /// Apple handed over this install's token.
     func didRegister(deviceToken: Data) {
         let new = PushDevice(deviceToken: deviceToken, bundleId: Bundle.main.bundleIdentifier ?? "", sandbox: Self.usesSandbox)
-        let previous = savedDevice
-        device = new
-        savedDevice = new
-        // A token that differs from the last launch's retires that one (which a server may still hold).
-        if let previous, previous != new { retiring = previous }
-        Task { await syncServers() }
+        // Callbacks are handled one after another in the order they arrived (the previous one's saved token is read inside its own turn),
+        // so a slower earlier one can never write an older token over a newer. In each turn the retirement of the token before it is
+        // saved *with* the new token becoming current (`rotatePushDevice`, one step: a sign-out sees the old token or the new one with
+        // the old queued) and before the new token replaces it as the one remembered -- quitting in between loses neither (the next
+        // launch retires it again, which is harmless) -- and only then is the servers' sync run -- which reads the current token from the account service (the one source of truth) rather than a copy kept here, so no sync can write an older token over a newer one or ahead of its retirement.
+        let before = handoff
+        handoff = Task {
+            await before?.value
+            await restored?.value
+            let previous = savedDevice
+            if let accounts = app?.session.accounts {
+                await accounts.rotatePushDevice(to: new, retiring: previous?.token)
+            }
+            savedDevice = new
+            await syncServers()
+        }
     }
 
     /// Registers the token with the servers of the signed-in accounts (and unregisters the rest); runs one at a time, and once more
     /// if something changed while it ran.
     private func syncServers() async {
-        guard let session = app?.session else { return }
+        // (Not before the saved accounts are read: an account that isn't loaded yet is not a missing one.)
+        guard let session = app?.session, session.isLoaded else { return }
         if syncing {
             syncAgain = true
             return
@@ -100,9 +138,7 @@ final class PushCenter: ObservableObject {
         syncing = true
         repeat {
             syncAgain = false
-            let old = retiring
-            await session.accounts.syncPush(device: device, enabled: wantsPush, retiring: old)
-            if retiring == old { retiring = nil }
+            await session.accounts.syncPush(enabled: wantsPush)
         } while syncAgain
         syncing = false
     }
