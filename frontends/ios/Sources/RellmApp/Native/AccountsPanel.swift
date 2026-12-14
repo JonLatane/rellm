@@ -59,9 +59,6 @@ private struct AccountsPanelContent: View {
     let close: () -> Void
     @State private var form = AddFormState()
     @State private var myMediaFor: RellmAccount?
-    /// How far the card has been pulled down by its header.
-    /// (Held in a reference only `PullDown` observes: a touch sample would otherwise rebuild the whole panel.)
-    @State private var pull = FollowingOffset()
     @State private var expandedAccount: String?
 
     init(model: AccountsModel, details: AccountDetailsModel, brandings: ServerBrandingStore, logos: NetworkLogoStore, maxHeight: CGFloat, isOpen: Bool, close: @escaping () -> Void) {
@@ -73,9 +70,6 @@ private struct AccountsPanelContent: View {
         self.isOpen = isOpen
         self.close = close
     }
-
-    /// How far a downward swipe has to go (points) before letting go dismisses the panel.
-    private static let dismissDistance: CGFloat = 70
 
     var body: some View {
         VStack(spacing: 0) {
@@ -93,7 +87,6 @@ private struct AccountsPanelContent: View {
             }
         }
         .animation(Motion.smooth, value: model.isBusy)
-        .modifier(PullDown(offset: pull))
         // (Each time it opens: a reader with no account goes straight to the form, and other servers' branding is refreshed.)
         .onChange(of: isOpen, initial: true) { _, open in
             if open {
@@ -159,51 +152,17 @@ private struct AccountsPanelContent: View {
             .animation(Motion.smooth, value: model.message)
     }
 
-    /// A grab bar and the title. Dragging it *down* pulls the card down and, far enough (or flicked), closes it; sideways and
-    /// upward drags do nothing, and nothing below the header reacts to swipes at all.
+    /// The title and the close button. (The card isn't dragged shut: a tap outside it, the button or VoiceOver's escape closes it.)
     private var header: some View {
-        VStack(spacing: 6) {
-            Capsule().fill(.secondary.opacity(0.5)).frame(width: 40, height: 5).padding(.top, 8)
-            HStack {
-                Text("Accounts").font(.headline)
-                Spacer()
-                Button(action: close) { Image(systemName: "xmark.circle.fill").font(.title3).foregroundStyle(.secondary) }
-                    .accessibilityLabel("Close")
-            }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 8)
+        HStack {
+            Text("Accounts").font(.headline)
+            Spacer()
+            Button(action: close) { Image(systemName: "xmark.circle.fill").font(.title3).foregroundStyle(.secondary) }
+                .accessibilityLabel("Close")
         }
-        .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 8)
-                .onChanged { value in
-                    // Only a mostly vertical drag counts; the card follows it down and never goes above where it sits.
-                    // A pull that turns sideways or back up lets the card settle back where it sits.
-                    pull.value = Self.isDownward(value.translation) ? value.translation.height : 0
-                }
-                .onEnded { value in finish(value) }
-        )
-    }
-
-    /// A drag that goes down, and more down than sideways.
-    static func isDownward(_ translation: CGSize) -> Bool {
-        translation.height > 0 && translation.height >= abs(translation.width)
-    }
-
-    private func finish(_ value: DragGesture.Value) {
-        guard Self.isDownward(value.translation) else {
-            withAnimation(Motion.smooth) { pull.value = 0 }
-            return
-        }
-        let far = value.translation.height > Self.dismissDistance
-        // A quick flick counts too.
-        let flick = value.predictedEndTranslation.height > 260
-        if far || flick {
-            close()
-            pull.value = 0
-        } else {
-            withAnimation(Motion.smooth) { pull.value = 0 }
-        }
+        .padding(.horizontal, 16)
+        .padding(.top, 14)
+        .padding(.bottom, 8)
     }
 
     // MARK: Looks
@@ -1198,16 +1157,5 @@ private struct VideoSheetFlag: ViewModifier {
 
     func body(content: Content) -> some View {
         content.onChange(of: sheetUp) { _, up in video.sheetUp = up }
-    }
-}
-
-/// The card pulled down by its header, fading as it goes. Observes the offset itself so a touch re-runs only this.
-private struct PullDown: ViewModifier {
-    @ObservedObject var offset: FollowingOffset
-
-    func body(content: Content) -> some View {
-        content
-            .offset(y: offset.value)
-            .opacity(1 - min(0.5, Double(offset.value) / 400))
     }
 }
