@@ -6,6 +6,7 @@ import com.google.protobuf.Timestamp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.withLock
 import org.rellm.core.RellmRpc
 import org.rellm.core.RpcException
 import org.rellm.core.ServerEndpoint
@@ -827,11 +828,15 @@ class RellmDataSource(
             .marketProductsList.map(MarketAdapter::product).filter { !it.delisted }
 
     /** Reads the configuration afresh, lets [edit] change it, and saves it (`ConfigureServer` replaces the whole configuration). The saved configuration comes back. */
-    suspend fun configureServer(edit: (ServerConfigurationOuterClass.ServerConfiguration.Builder) -> Unit): ServerConfigurationOuterClass.ServerConfiguration {
-        val builder = serverConfiguration().toBuilder()
-        edit(builder)
-        return call("ConfigureServer", builder.build()) { ServerConfigurationOuterClass.ServerConfiguration.parseFrom(it) }
-    }
+    suspend fun configureServer(edit: (ServerConfigurationOuterClass.ServerConfiguration.Builder) -> Unit): ServerConfigurationOuterClass.ServerConfiguration =
+        // One save at a time from this app: two sections' Save buttons pressed together would otherwise read the same snapshot and each write
+        // back the other's old copy. (Between two *admins* there is still a window between the read and the write -- the call has no revision to
+        // check, here or in any other client.)
+        configureLock.withLock {
+            val builder = serverConfiguration().toBuilder()
+            edit(builder)
+            call("ConfigureServer", builder.build()) { ServerConfigurationOuterClass.ServerConfiguration.parseFrom(it) }
+        }
 
     /** Whether the server's Market is open (a server that doesn't say is taken to be open). */
     suspend fun marketEnabled(): Boolean = serverConfiguration().let { !it.hasMarketSettings() || it.marketSettings.enabled }
@@ -924,6 +929,7 @@ class RellmDataSource(
         const val EVENTS_PAGE_SIZE = 1000
         const val MAX_EVENT_PAGES = 10
         const val MAX_MESSAGE_PAGES = 10
+        private val configureLock = kotlinx.coroutines.sync.Mutex()
 
         /** The server says whether another page follows; only one that predates the field is guessed at from the size of the page. */
         fun hasNextPage(reported: Boolean?, count: Int, pageSize: Int): Boolean = reported ?: (count >= pageSize)

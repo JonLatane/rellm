@@ -7,6 +7,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -121,12 +123,28 @@ private fun TableBlock(table: RichBlock.Table, actions: RichActions, style: Text
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun InlineText(inlines: List<RichInline>, actions: RichActions, style: TextStyle, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE) {
     val theme = LocalAppTheme.current
     val links = TextLinkStyles(SpanStyle(color = theme.tint, textDecoration = TextDecoration.Underline))
     val annotated = remember(inlines, theme) { buildInline(inlines, actions, links, theme) }
+    // A run of nothing but pictures (a README's badges): side by side, wrapping -- one row per source line, since a line break between badges
+    // starts a new row on the web. Otherwise the pictures sit under the text.
+    val badgeRows = remember(inlines) {
+        val rows = RichInline.lines(inlines).filter { line -> line.isNotEmpty() && !(line.all { it is RichInline.Text && it.text.isBlank() }) }
+        rows.takeIf { r -> r.isNotEmpty() && r.all { line -> line.all { it is RichInline.Image || (it is RichInline.Text && it.text.isBlank()) } } }
+            ?.map { line -> line.filterIsInstance<RichInline.Image>() }
+    }
     val standaloneImages = remember(inlines) { inlines.filterIsInstance<RichInline.Image>() }
+    if (badgeRows != null) {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            for (row in badgeRows) FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                for (image in row) AsyncImage(model = image.url, contentDescription = image.alt.ifEmpty { null }, modifier = Modifier.widthIn(max = 520.dp).clip(RoundedCornerShape(4.dp)))
+            }
+        }
+        return
+    }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (annotated.isNotEmpty()) Text(annotated, style = style, maxLines = maxLines, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         for (image in standaloneImages) {

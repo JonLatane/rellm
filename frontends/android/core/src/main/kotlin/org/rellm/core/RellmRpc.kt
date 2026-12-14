@@ -1,6 +1,8 @@
 package org.rellm.core
 
 import com.google.protobuf.MessageLite
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -101,11 +103,15 @@ class RellmRpc(
         val generation = if (approving) null else trust.generation
         val discovery = if (generation != null) {
             lock.withLock { if (current(generation)) backends[on.host] else null } ?: RellmServerClient(transport, trust = trust).discover(on).also { resolved ->
+                // A lookup cut short by cancellation answers "the server itself" (`discover` treats any trouble that way): never remember that.
+                currentCoroutineContext().ensureActive()
                 lock.withLock { if (current(generation)) backends[on.host] = resolved }
             }
         } else {
             RellmServerClient(transport, trust = trust).discover(on)
         }
+        // ... nor use it for a call nobody waits for any more.
+        currentCoroutineContext().ensureActive()
         val backend = discovery.backend
         if (!RellmServerClient.permits(backend, on.host, trust)) throw DestinationRefusedException()
         // What this frontend may be asked at: a port the backend names, else the ports its approval allows. What was learned about the backend --
@@ -149,6 +155,9 @@ class RellmRpc(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
+                // A cancelled call stops here -- whatever it became on the way (an `IOException("Canceled")`, a timeout racing it): another port would
+                // only be tried on behalf of a call nobody wants.
+                currentCoroutineContext().ensureActive()
                 // The address rule refused it: nothing was sent, and the reason is one the reader can act on (add the server).
                 last = if (e.isPrivateAddressRefusal()) DestinationRefusedException() else e
             }
@@ -189,6 +198,7 @@ class RellmRpc(
                 throw e
             } catch (e: Exception) {
                 http?.close()
+                currentCoroutineContext().ensureActive()
                 last = if (e.isPrivateAddressRefusal()) DestinationRefusedException() else e
             }
         }

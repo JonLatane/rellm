@@ -58,6 +58,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -318,8 +319,11 @@ private fun MessageThreadPage(account: RellmAccount, thread: MessageThread, inbo
     // Nothing is read while the app isn't in front of the reader; messages still on screen start their time again.
     LaunchedEffect(active) { tm.setActive(active) }
     DisposableEffect(tm) { onDispose { tm.setActive(false) } }
-    // Follows the newest message -- not the count, which older messages loaded above would change too.
-    LaunchedEffect(tm.messages.lastOrNull()?.id) { if (tm.messages.isNotEmpty()) list.animateScrollToItem(list.layoutInfo.totalItemsCount) }
+    // A conversation sits at the bottom, as in any chat: a short one hugs the reply box (the list's arrangement below) and a long one opens at its
+    // newest message. It follows a new newest message -- not the count, which older messages loaded above would change too -- but only when there is
+    // something to scroll: scrolling a conversation that fits "to the bottom" moved the content away from its anchor until the first touch.
+    val scrollable by remember { derivedStateOf { list.canScrollBackward || list.canScrollForward } }
+    LaunchedEffect(tm.messages.lastOrNull()?.id) { if (tm.messages.isNotEmpty() && scrollable) list.animateScrollToItem(list.layoutInfo.totalItemsCount) }
     // The history usually ends in the very message the inbox preview already showed, so the newest id doesn't change when it lands above it: land on the
     // newest message once it first loads.
     LaunchedEffect(tm.loadedHistory) { if (tm.loadedHistory && tm.messages.isNotEmpty()) list.scrollToItem(list.layoutInfo.totalItemsCount) }
@@ -330,7 +334,7 @@ private fun MessageThreadPage(account: RellmAccount, thread: MessageThread, inbo
             Text(others.joinToString { it.name }.ifBlank { "Conversation" }, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             IconButton({ scope.launch { tm.markLastUnread() } }) { Icon(Icons.Filled.MarkEmailUnread, "Mark as unread") }
         }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.Bottom)) {
             if (tm.loading && tm.messages.isEmpty()) item("loading") { Box(Modifier.fillMaxWidth(), Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp)) } }
             // The history is read in pages and may be longer than the first ones: say so and offer the rest.
             if (tm.hasOlder) item("older") {

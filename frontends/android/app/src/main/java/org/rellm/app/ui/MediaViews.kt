@@ -13,7 +13,24 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.dismiss
+import androidx.compose.ui.unit.IntSize
+import kotlin.math.abs
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -345,7 +362,11 @@ fun GifvPlayer(item: RellmMedia, modifier: Modifier = Modifier, aspect: Float = 
 
 private const val MIN_GIF_MS = 10L
 
-/** Photos over the whole screen: swipe between a post's photos, pinch to zoom, double-tap to reset. */
+/**
+ * Photos over the whole screen: swipe between a post's photos, pinch to zoom (and pan while zoomed, inside the photo's own edges), double-tap
+ * to zoom and back, and swipe up or down to close -- the photo follows the finger and the black fades, as on iOS. Close, the position, the
+ * extra actions and details each sit on a dark disc so they read over a white photo too; TalkBack's dismiss closes it.
+ */
 @Composable
 fun ImageGallery(
     urls: List<String>, alts: List<String>, start: Int,
@@ -364,39 +385,139 @@ fun ImageGallery(
         return
     }
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
+        val density = LocalDensity.current
+        val scope = rememberCoroutineScope()
+        /** How far the photo has followed a closing swipe (px). */
+        var closeDrag by remember { mutableFloatStateOf(0f) }
+        var closing by remember { mutableStateOf(false) }
+        val closeDistance = with(density) { 110.dp.toPx() }
+        val fadeBlack = 1f - (abs(closeDrag) / with(density) { 300.dp.toPx() }).coerceIn(0f, 1f) * 0.75f
+        val fadeChrome = 1f - (abs(closeDrag) / with(density) { 120.dp.toPx() }).coerceIn(0f, 1f)
+        Box(
+            Modifier.fillMaxSize().background(Color.Black.copy(alpha = fadeBlack))
+                .semantics { dismiss { onClose(); true } },
+        ) {
             val pager = rememberPagerState(initialPage = start.coerceIn(0, urls.lastIndex)) { urls.size }
             var showDetails by remember { mutableStateOf(false) }
             LaunchedEffect(pager.currentPage) { onPage(pager.currentPage) }
-            HorizontalPager(pager, Modifier.fillMaxSize()) { page ->
-                var scale by remember { mutableFloatStateOf(1f) }
-                var offsetX by remember { mutableFloatStateOf(0f) }
-                var offsetY by remember { mutableFloatStateOf(0f) }
-                AsyncImage(
-                    model.authorize(urls[page]), alts.getOrNull(page)?.ifEmpty { null }, contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize()
-                        .pointerInput(Unit) {
-                            detectTransformGestures { _, pan, zoom, _ ->
-                                scale = (scale * zoom).coerceIn(1f, 5f)
-                                if (scale > 1f) { offsetX += pan.x; offsetY += pan.y } else { offsetX = 0f; offsetY = 0f }
-                            }
-                        }
-                        .pointerInput(Unit) { detectTapGestures(onDoubleTap = { scale = 1f; offsetX = 0f; offsetY = 0f }) }
-                        .graphicsLayer(scaleX = scale, scaleY = scale, translationX = offsetX, translationY = offsetY),
+            HorizontalPager(
+                pager,
+                Modifier.fillMaxSize().graphicsLayer {
+                    val shrink = 1f - (abs(closeDrag) / (1500f * density.density)).coerceAtMost(0.15f)
+                    scaleX = shrink; scaleY = shrink; translationY = closeDrag
+                },
+            ) { page ->
+                ZoomablePhoto(
+                    model.authorize(urls[page]), alts.getOrNull(page)?.ifEmpty { null },
+                    onCloseDrag = { dy -> if (!closing) closeDrag += dy },
+                    onCloseDragEnd = { velocity ->
+                        // Past a distance, or a flick the same way: close; otherwise it springs back.
+                        val away = abs(closeDrag) > closeDistance || (abs(velocity) > 1500f && velocity * closeDrag > 0f)
+                        if (away && !closing) { closing = true; onClose() }
+                        else if (!closing) scope.launch { animate(closeDrag, 0f, animationSpec = spring(stiffness = Spring.StiffnessMedium)) { v, _ -> closeDrag = v } }
+                    },
                 )
             }
-            Row(Modifier.statusBarsPadding().fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Close", tint = Color.White) }
+            Row(
+                Modifier.statusBarsPadding().fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).alpha(fadeChrome),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                GalleryDisc(onClose, "Close") { Icon(Icons.Filled.Close, null, tint = Color.White) }
+                androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+                if (urls.size > 1) Text(
+                    "${pager.currentPage + 1} / ${urls.size}", color = Color.White, fontSize = 13.sp,
+                    modifier = Modifier.height(36.dp).background(Color.Black.copy(alpha = 0.5f), CircleShape).padding(horizontal = 12.dp).wrapContentHeight(Alignment.CenterVertically),
+                )
                 androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
                 actions?.invoke(pager.currentPage)
-                if (details != null) IconButton(onClick = { showDetails = !showDetails }) { Icon(Icons.Filled.Info, "Details", tint = if (showDetails) Color(0xFFFFD54F) else Color.White) }
+                if (details != null) GalleryDisc({ showDetails = !showDetails }, "Details") { Icon(Icons.Filled.Info, null, tint = if (showDetails) Color(0xFFFFD54F) else Color.White) }
             }
             if (showDetails && details != null) Box(Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) { details(pager.currentPage) }
-            if (urls.size > 1 && !showDetails) Text("${pager.currentPage + 1} / ${urls.size}", color = Color.White, modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp))
             if (!showDetails) alts.getOrNull(pager.currentPage)?.takeIf { it.isNotEmpty() }?.let {
-                Text(it, color = Color.White, fontSize = 13.sp, modifier = Modifier.align(Alignment.BottomStart).padding(16.dp).padding(bottom = 28.dp).background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(6.dp)).padding(8.dp))
+                Text(it, color = Color.White, fontSize = 13.sp, modifier = Modifier.align(Alignment.BottomStart).alpha(fadeChrome).padding(16.dp).padding(bottom = 28.dp).background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(6.dp)).padding(8.dp))
             }
         }
     }
+}
+
+/** A 44 dp dark disc with a button on it: the gallery's controls, readable over any photo. */
+@Composable
+private fun GalleryDisc(onClick: () -> Unit, description: String, content: @Composable () -> Unit) {
+    IconButton(onClick, Modifier.size(44.dp).background(Color.Black.copy(alpha = 0.5f), CircleShape).semantics { contentDescription = description }) { content() }
+}
+
+/**
+ * One photo in the gallery. A pinch zooms it (up to 6x) and a drag while it is zoomed pans it, never past the photo's own edges (a wide photo in a
+ * tall frame can't be pulled off its edge to show black); a double tap zooms to 2.5x and back. At 1x a sideways drag belongs to the pager and a
+ * mostly-vertical one is the closing swipe, reported through [onCloseDrag]/[onCloseDragEnd] -- a zoomed photo is panned instead, so it never closes.
+ */
+@Composable
+private fun ZoomablePhoto(model: Any?, description: String?, onCloseDrag: (Float) -> Unit, onCloseDragEnd: (Float) -> Unit) {
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offsetX by remember { mutableFloatStateOf(0f) }
+    var offsetY by remember { mutableFloatStateOf(0f) }
+    var frame by remember { mutableStateOf(IntSize.Zero) }
+    /** The photo's own pixel size (0 until it loads): with the frame, the size it is shown at before zooming. */
+    var natural by remember { mutableStateOf(Size.Zero) }
+    val closeDrag by rememberUpdatedState(onCloseDrag)
+    val closeEnd by rememberUpdatedState(onCloseDragEnd)
+
+    /** The pan limit along one axis: how far the zoomed photo (not the frame around it) is bigger than the frame, halved. */
+    fun limit(frameSide: Int, naturalSide: Float, naturalOther: Float, frameOther: Int): Float {
+        val fit = if (naturalSide > 0f && naturalOther > 0f) minOf(frameSide / naturalSide, frameOther / naturalOther) else 0f
+        val shown = if (fit > 0f) naturalSide * fit else frameSide.toFloat()
+        return ((shown * scale - frameSide) / 2f).coerceAtLeast(0f)
+    }
+    fun clampPan() {
+        offsetX = offsetX.coerceIn(-limit(frame.width, natural.width, natural.height, frame.height), limit(frame.width, natural.width, natural.height, frame.height))
+        offsetY = offsetY.coerceIn(-limit(frame.height, natural.height, natural.width, frame.width), limit(frame.height, natural.height, natural.width, frame.width))
+    }
+
+    AsyncImage(
+        model, description, contentScale = ContentScale.Fit,
+        onSuccess = { natural = it.painter.intrinsicSize },
+        modifier = Modifier.fillMaxSize()
+            .onSizeChanged { frame = it }
+            .pointerInput(Unit) {
+                val slop = viewConfiguration.touchSlop
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    val tracker = VelocityTracker()
+                    var moved = Offset.Zero
+                    // 0 = undecided, 1 = the closing swipe, 2 = the pager's or a zoom/pan
+                    var axis = 0
+                    do {
+                        val event = awaitPointerEvent()
+                        event.changes.firstOrNull { it.pressed }?.let { tracker.addPosition(it.uptimeMillis, it.position) }
+                        val pointers = event.changes.count { it.pressed }
+                        if (pointers > 1 || scale > 1f) {
+                            axis = 2
+                            val zoom = event.calculateZoom()
+                            val pan = event.calculatePan()
+                            if (zoom != 1f || pan != Offset.Zero) {
+                                scale = (scale * zoom).coerceIn(1f, 6f)
+                                if (scale <= 1.01f) { scale = 1f; offsetX = 0f; offsetY = 0f } else { offsetX += pan.x; offsetY += pan.y; clampPan() }
+                                event.changes.forEach { if (it.positionChanged()) it.consume() }
+                            }
+                        } else if (pointers == 1 && axis != 2) {
+                            val pan = event.calculatePan()
+                            moved += pan
+                            if (axis == 0 && moved.getDistance() > slop) {
+                                axis = if (abs(moved.y) > abs(moved.x) * 1.2f) 1 else 2
+                                if (axis == 1) closeDrag(moved.y)
+                            } else if (axis == 1) closeDrag(pan.y)
+                            if (axis == 1) event.changes.forEach { if (it.positionChanged()) it.consume() }
+                        }
+                    } while (event.changes.any { it.pressed })
+                    if (axis == 1) closeEnd(tracker.calculateVelocity().y)
+                }
+            }
+            .pointerInput(Unit) {
+                detectTapGestures(onDoubleTap = {
+                    if (scale > 1f) { scale = 1f; offsetX = 0f; offsetY = 0f } else { scale = 2.5f; offsetX = 0f; offsetY = 0f }
+                })
+            }
+            .graphicsLayer(scaleX = scale, scaleY = scale, translationX = offsetX, translationY = offsetY),
+    )
 }
 

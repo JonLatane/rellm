@@ -52,4 +52,29 @@ class MarkdownTests {
         assertEquals(2, table.rows.size)
         assertTrue(table.rows[0].all { it.isHeader })
     }
+
+    /** A shields.io badge written `🙏%20BUY%20ME` keeps its escapes next to non-ASCII characters (the iOS app's same-named test). */
+    @Test fun imageUrlsKeepTheirEscapesNextToNonAsciiCharacters() {
+        val badge = "https://img.shields.io/badge/\uD83D\uDE4F%20BUY%20ME%20A%20COFFEE%20\u2615-VENMO-blue?style=for-the-badge"
+        val expected = "https://img.shields.io/badge/%F0%9F%99%8F%20BUY%20ME%20A%20COFFEE%20%E2%98%95-VENMO-blue?style=for-the-badge"
+        // (A paragraph of nothing but one image is an image block; with text around it, an inline image.)
+        assertEquals(listOf<RichBlock>(RichBlock.Image(expected, "x")), MarkdownParser().parse("![x]($badge)"))
+        val inline = MarkdownParser().parse("see ![x]($badge) here").single() as RichBlock.Paragraph
+        assertEquals(RichInline.Image(expected, "x"), inline.inlines.filterIsInstance<RichInline.Image>().single())
+        assertEquals(expected, LinkSafety.safeUrl(badge))
+        // Plain addresses are untouched, and a raw space or non-ASCII character is escaped once.
+        assertEquals("https://x.example/a%20b?q=%E2%98%95", LinkSafety.safeUrl("https://x.example/a%20b?q=%E2%98%95"))
+        assertEquals("https://x.example/%C3%A9", LinkSafety.safeUrl("https://x.example/\u00e9"))
+        assertEquals("https://x.example/a%20b", LinkSafety.safeUrl("https://x.example/a b"))
+    }
+
+    /** Badges written one to a line parse as images separated by a line break; the view lays each line out as its own row. */
+    @Test fun linesSplitAtLineBreaks() {
+        val paragraph = MarkdownParser().parse("![a](https://x.example/a.svg)\n![b](https://x.example/b.svg)").first() as RichBlock.Paragraph
+        assertEquals(
+            listOf(listOf<RichInline>(RichInline.Image("https://x.example/a.svg", "a")), listOf<RichInline>(RichInline.Image("https://x.example/b.svg", "b"))),
+            RichInline.lines(paragraph.inlines),
+        )
+        assertEquals(1, RichInline.lines(listOf(RichInline.Text("x"), RichInline.Image("https://x.example/a.svg", ""))).size)
+    }
 }

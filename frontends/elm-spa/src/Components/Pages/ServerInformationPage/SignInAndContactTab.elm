@@ -897,7 +897,29 @@ update shared targetHost maybeServer msg model =
                     ( model, Effect.none )
 
         GotApnsSaveResult (Ok ( maybeAccountsPanelMsg, newConfig )) ->
-            saved False maybeAccountsPanelMsg newConfig { model | apnsEdit = Nothing }
+            case model.apnsEdit of
+                Just edit ->
+                    if ApnsEdits.confirmedBy edit.form newConfig.apnsConfig then
+                        saved False maybeAccountsPanelMsg newConfig { model | apnsEdit = Nothing }
+
+                    else
+                        -- The server kept a saved key as it was (its IDs only change together with its private key, and another admin may
+                        -- have replaced it since): keep the editor open and say so, rather than closing as if the edit had been saved.
+                        saved False
+                            maybeAccountsPanelMsg
+                            newConfig
+                            { model
+                                | apnsEdit =
+                                    Just
+                                        { edit
+                                            | status =
+                                                AccountsPanel.Errored
+                                                    "A saved key's team and key IDs change only together with its private key: paste the private key too (or clear the slot first)."
+                                        }
+                            }
+
+                Nothing ->
+                    saved False maybeAccountsPanelMsg newConfig model
 
         GotApnsSaveResult (Err err) ->
             ( { model | apnsEdit = failed err model.apnsEdit }, Effect.none )

@@ -80,6 +80,13 @@ sealed interface RichInline {
     }
 
     companion object {
+        /** [inlines] cut at its top-level line breaks (a README's badges, one to a line): each line without the break itself. */
+        fun lines(inlines: List<RichInline>): List<List<RichInline>> {
+            val result = mutableListOf(mutableListOf<RichInline>())
+            for (inline in inlines) if (inline is LineBreak) result += mutableListOf<RichInline>() else result.last() += inline
+            return result
+        }
+
         fun plainText(inlines: List<RichInline>): String = inlines.joinToString("") {
             when (it) {
                 is Text -> it.text
@@ -97,7 +104,7 @@ sealed interface RichInline {
 /** Only `http`, `https` and `mailto` ever become links: nothing a stranger writes can do more than show text, links and images. */
 object LinkSafety {
     fun safeUrl(raw: String, base: String? = null): String? {
-        val text = raw.trim()
+        val text = escapingNonAscii(raw.trim())
         if (text.isEmpty()) return null
         val scheme = Regex("^([A-Za-z][A-Za-z0-9+.-]*):").find(text)?.groupValues?.get(1)?.lowercase()
         if (scheme != null) {
@@ -110,6 +117,35 @@ object LinkSafety {
         // No scheme: a path on the server the content came from.
         if (text.startsWith("/") && !text.startsWith("//") && base != null) return base.trimEnd('/') + text
         return null
+    }
+
+    /**
+     * Percent-encodes what a URL may not hold raw -- non-ASCII characters (a badge's emoji), spaces and control characters -- and leaves every
+     * existing `%XX` alone, so `shields.io/badge/🙏%20BUY%20ME-...` asks for the label it was written with (a parser that has to encode may
+     * re-encode the `%` of an escape already there: `%20` -> `%2520`). Scheme and host are left as typed (up to the first `/`, `?` or `#` after
+     * `://`); only what follows is escaped, one UTF-8 byte at a time. The same rule as the iOS app's `LinkSafety.escapingNonASCII`.
+     */
+    fun escapingNonAscii(text: String): String {
+        var head = ""
+        var rest = text
+        val authority = text.indexOf("://")
+        if (authority >= 0) {
+            var end = authority + 3
+            while (end < text.length && text[end] !in "/?#") end++
+            head = text.substring(0, end)
+            rest = text.substring(end)
+        }
+        if (rest.none { it.code > 0x7E || it.code <= 0x20 }) return text
+        val out = StringBuilder(head)
+        var i = 0
+        while (i < rest.length) {
+            val cp = rest.codePointAt(i)
+            val width = Character.charCount(cp)
+            if (cp in 0x21..0x7E) out.append(cp.toChar())
+            else for (b in String(Character.toChars(cp)).toByteArray(Charsets.UTF_8)) out.append('%').append("%02X".format(b.toInt() and 0xFF))
+            i += width
+        }
+        return out.toString()
     }
 
     private fun hostOnly(text: String): String? = Regex("^https?://([^/?#\\s]+)").find(text)?.let { text }

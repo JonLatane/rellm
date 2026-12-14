@@ -97,4 +97,39 @@ suite =
                     ( ApnsEdits.usingEnvironment (Just { stored | usingEnvironment = True })
                     , ApnsEdits.usingEnvironment Nothing
                     )
+        , test "a save is confirmed when the answer shows the typed IDs, or when an untouched form is answered with anything" <|
+            \_ ->
+                let
+                    edited : ApnsEdits.ApnsForm
+                    edited =
+                        ApnsEdits.formFrom (Just stored)
+                            |> ApnsEdits.setField SharedSlot KeyIdField "NEWKEY1234"
+                            |> ApnsEdits.setField SharedSlot PrivateKeyField "pem"
+
+                    answer : ApnsConfig
+                    answer =
+                        { stored | shared = Just { teamId = "TEAM123456", keyId = "NEWKEY1234", privateKey = "", privateKeySet = True } }
+                in
+                Expect.equal ( True, True )
+                    ( ApnsEdits.confirmedBy edited (Just answer)
+                    , ApnsEdits.confirmedBy (ApnsEdits.formFrom (Just stored)) Nothing
+                    )
+        , test "an edit of a saved key's IDs without its private key is answered with the old IDs, so it is not confirmed" <|
+            \_ ->
+                ApnsEdits.formFrom (Just stored)
+                    |> ApnsEdits.setField SharedSlot KeyIdField "NEWKEY1234"
+                    |> (\form -> ApnsEdits.confirmedBy form (Just stored))
+                    |> Expect.equal False
+        , test "clearing a slot is confirmed once the answer has no such slot" <|
+            \_ ->
+                let
+                    cleared : ApnsEdits.ApnsForm
+                    cleared =
+                        ApnsEdits.formFrom (Just stored)
+                            |> ApnsEdits.setField SandboxSlot KeyIdField ""
+                in
+                Expect.equal ( False, True )
+                    ( ApnsEdits.confirmedBy cleared (Just stored)
+                    , ApnsEdits.confirmedBy cleared (Just { stored | sandbox = Nothing })
+                    )
         ]

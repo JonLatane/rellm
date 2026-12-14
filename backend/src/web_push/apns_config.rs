@@ -129,6 +129,19 @@ fn plan(stored: &[StoredKey], config: &ApnsConfig) -> Result<Vec<(&'static str, 
         };
         next.push((slot, Some(row)));
     }
+    // A per-environment key that names no team of its own signs for the shared slot's. When the shared slot moves to another team (or is
+    // cleared), a key the request leaves as it was keeps the team it was saved under: its issuer is part of the credential, and a key that
+    // signs as a team it doesn't belong to can never authenticate.
+    let stored_shared_team = stored.iter().find(|k| k.slot == SHARED).map(|k| k.team_id.clone()).unwrap_or_default();
+    let new_shared_team = next.iter().find(|(slot, _)| *slot == SHARED).and_then(|(_, k)| k.as_ref()).map(|k| k.team_id.clone()).unwrap_or_default();
+    if !stored_shared_team.is_empty() && stored_shared_team != new_shared_team {
+        for (slot, key) in next.iter_mut() {
+            let Some(key) = key else { continue };
+            if *slot != SHARED && key.team_id.is_empty() && stored.iter().any(|s| s == key) {
+                key.team_id = stored_shared_team.clone();
+            }
+        }
+    }
     let shared_team = next.iter().find(|(slot, _)| *slot == SHARED).and_then(|(_, k)| k.as_ref()).map(|k| k.team_id.clone()).unwrap_or_default();
     for (slot, key) in &next {
         let Some(key) = key else { continue };

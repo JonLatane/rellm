@@ -39,8 +39,12 @@ final class PushCenter: ObservableObject {
     /// Tokens still to come off a server (`AccountService.pushRetirements`): saved, so a removal that failed -- or a launch that ended
     /// before it ran -- is retried at a later sync, however the new token fared.
     private static let retirementsKey = "rellm.push.retirements.v1"
+    /// Which device saved them, as for `savedOwnerKey`: the queue is restored from a backup onto another phone like the token, and its
+    /// tokens are the *other* phone's -- another phone would otherwise unregister them from the account it signs in to.
+    private static let retirementsOwnerKey = "rellm.push.retirements.owner.v1"
     private static func savedRetirements() -> PushRetirements {
-        UserDefaults.standard.data(forKey: retirementsKey).flatMap { try? JSONDecoder().decode(PushRetirements.self, from: $0) } ?? PushRetirements()
+        guard let marker = deviceMarker, UserDefaults.standard.string(forKey: retirementsOwnerKey) == marker else { return PushRetirements() }
+        return UserDefaults.standard.data(forKey: retirementsKey).flatMap { try? JSONDecoder().decode(PushRetirements.self, from: $0) } ?? PushRetirements()
     }
     /// The saved retirements are loaded into the account service (which then saves every change); nothing that retires a token or
     /// reads the queue runs before.
@@ -64,6 +68,7 @@ final class PushCenter: ObservableObject {
             if let saved { await app.session.accounts.setPushDevice(saved) }
             await app.session.accounts.setPushRetirementsObserver(restoring: Self.savedRetirements()) { retirements in
                 UserDefaults.standard.set(try? JSONEncoder().encode(retirements), forKey: key)
+                UserDefaults.standard.set(Self.deviceMarker, forKey: Self.retirementsOwnerKey)
             }
             accountsChanged()
         }

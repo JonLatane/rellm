@@ -78,6 +78,9 @@ class UsersModel(private val app: AppModel, private val listing: Users.UserListi
     private var committed = ""
     private var generation = 0
     private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate)
+    /** The requests that are out. They belong to the *question* they were asked (this search, this set of servers), not to the row that happened to
+     *  trigger them: a new question (another search, a reload) cancels them, as the iOS app's `cancelUnwanted` does -- nothing else does. */
+    private var requests: kotlinx.coroutines.Job? = null
 
     val servers: List<String>
         get() = if (relatedTo != null) listOf(relatedTo.first) else app.accounts.book.let { book -> book.rellmServers(app.endpoint.host).filter { !book.isPaused(FeedSource(SourceKind.RELLM, it)) } }
@@ -92,10 +95,11 @@ class UsersModel(private val app: AppModel, private val listing: Users.UserListi
         committed = search
         loading = true; error = null
         next.clear(); perServer.clear()
-        scope.launch {
+        requests?.cancel()
+        requests = scope.launch {
             val hosts = servers
             hosts.forEach { next[it] = 0 }
-            for (host in hosts) { if (mine != generation) return@launch; loadPage(host, mine) }
+            loadAll(hosts, mine)
             if (mine == generation) loading = false
         }
     }
@@ -106,10 +110,15 @@ class UsersModel(private val app: AppModel, private val listing: Users.UserListi
         val hosts = servers.filter { next[it] != null }
         if (hosts.isEmpty()) return
         loading = true
-        scope.launch {
-            for (host in hosts) { if (mine != generation) return@launch; loadPage(host, mine) }
+        requests = scope.launch {
+            loadAll(hosts, mine)
             if (mine == generation) loading = false
         }
+    }
+
+    /** Each server in its own request, side by side (every answer is taken in on the main thread, checked against the question it was for). */
+    private suspend fun loadAll(hosts: List<String>, mine: Int) = kotlinx.coroutines.coroutineScope {
+        for (host in hosts) launch { if (mine == generation) loadPage(host, mine) }
     }
 
     val canLoadMore: Boolean get() = servers.any { next[it] != null }

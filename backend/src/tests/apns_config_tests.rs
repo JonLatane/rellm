@@ -151,3 +151,23 @@ fn a_slot_left_out_of_a_save_is_not_touched_by_a_stale_echo_of_another() {
         Ok(())
     });
 }
+
+#[test]
+fn moving_the_shared_team_leaves_an_untouched_environment_key_under_the_team_it_was_saved_for() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        diesel::delete(apns_credentials::table).execute(conn).unwrap();
+        // A sandbox key that names no team signs for the shared slot's...
+        apns_config::save(&ApnsConfig { shared: key("TEAM123456", "SHAREDKEY1", &pem()), sandbox: key("", "SANDBOXKEY", &pem()), ..Default::default() }, conn).unwrap();
+        // ...until an admin moves the shared slot to a key of another team: the sandbox key stays under the team it was saved for.
+        apns_config::save(&ApnsConfig { shared: key("TEAM654321", "SHAREDKEY2", &pem()), ..Default::default() }, conn).unwrap();
+        let keys = stored_keys(conn).unwrap();
+        let team = |slot: &str| keys.iter().find(|k| k.slot == slot).map(|k| k.team_id.clone());
+        assert_eq!((team("shared"), team("sandbox")), (Some("TEAM654321".into()), Some("TEAM123456".into())));
+        // A sandbox key sent anew with its private key and no team follows the new shared team, as an admin entering it would expect.
+        apns_config::save(&ApnsConfig { sandbox: key("", "SANDBOX002", &pem()), ..Default::default() }, conn).unwrap();
+        let keys = stored_keys(conn).unwrap();
+        assert_eq!(keys.iter().find(|k| k.slot == "sandbox").map(|k| k.team_id.clone()), Some(String::new()));
+        Ok(())
+    });
+}

@@ -155,7 +155,10 @@ actor AccountService {
     func beginPushTeardown(_ accountId: String) async {
         pushSigningOut.insert(accountId)
         notePushForgotten(accountId)
-        if let inFlight = pushRegistering[accountId] { _ = await inFlight.value }
+        // (Waited for no longer than the cleanup budget: a registration stuck on a slow server or token refresh must not hold the sign-out
+        // up before it even starts -- ending the session is what matters most. One that outlives the wait is the remaining gap: it can
+        // reach the server after the unregister, but is never remembered here, `pushEpoch`.)
+        if let inFlight = pushRegistering[accountId] { _ = await bounded(cleanupBudget) { await inFlight.value } }
     }
     func endPushTeardown(_ accountId: String) { pushSigningOut.remove(accountId) }
     /// Records a registration only if the account's push state is still the one it was made under.

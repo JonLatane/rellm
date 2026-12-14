@@ -134,6 +134,8 @@ fun EventDetailPage(host: String, eventId: String, linkedOccasionId: String? = n
     val d = detail
     val occasion = d?.occasions?.firstOrNull { it.id == selected } ?: d?.occasions?.firstOrNull()
     val canEdit = d != null && viewer?.canEdit(d.editable.authorId) == true
+    // A moderator who isn't the author (or an admin) can't manage the event, but can still moderate its post -- as on the post page this one replaced.
+    val canModerate = d != null && viewer != null && (viewer!!.can(rellm.Permissions.Permission.MODERATE_POSTS) || viewer!!.can(rellm.Permissions.Permission.MODERATE_EVENTS))
     when {
         d != null -> PullToRefreshBox(refreshing, { scope.launch { refreshing = true; load(); refreshing = false } }, Modifier.fillMaxSize()) {
             LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -170,6 +172,16 @@ fun EventDetailPage(host: String, eventId: String, linkedOccasionId: String? = n
                 if (canEdit) item("manage") {
                     ManageSection(d, occasion, busy, { dialog = it }, Modifier.padding(horizontal = 12.dp))
                     actionError?.let { ErrorLine(it) }
+                }
+                if (canModerate) item("moderate") {
+                    Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ModerationMenu("Moderate Event") { status -> scope.launch { act { it.moderate(d.id, status) } } }
+                        // A date has its own post, moderated apart from its series' (`query_visible_events!` filters on it).
+                        occasion?.post?.takeIf { own -> own.sourceId != d.post.sourceId }?.let { own ->
+                            ModerationMenu("Moderate This Date") { status -> scope.launch { act { it.moderate(own.sourceId, status) } } }
+                        }
+                        actionError?.let { ErrorLine(it) }
+                    }
                 }
                 item("end") { Box(Modifier.padding(40.dp)) }
             }
@@ -209,6 +221,21 @@ fun EventDetailPage(host: String, eventId: String, linkedOccasionId: String? = n
             dismissButton = { TextButton(onClick = { dialog = null }) { Text("Cancel") } },
         )
         null -> {}
+    }
+}
+
+/** A button opening the four moderation statuses (what a moderator may set on a post). */
+@Composable
+private fun ModerationMenu(label: String, onPick: (rellm.VisibilityModeration.Moderation) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        OutlinedButton(onClick = { open = true }) { Text(label) }
+        DropdownMenu(open, { open = false }) {
+            for ((name, status) in listOf(
+                "Unmoderated" to rellm.VisibilityModeration.Moderation.UNMODERATED, "Pending" to rellm.VisibilityModeration.Moderation.PENDING,
+                "Approved" to rellm.VisibilityModeration.Moderation.APPROVED, "Rejected" to rellm.VisibilityModeration.Moderation.REJECTED,
+            )) DropdownMenuItem(text = { Text(name) }, onClick = { open = false; onPick(status) })
+        }
     }
 }
 

@@ -6,6 +6,7 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -387,8 +388,9 @@ private fun CountedIcon(
             @Composable
             fun corner(count: Int, alignment: Alignment, color: Color, more: Boolean = false) {
                 if (count > 0) Text(
-                    if (count > 99) "99+" else if (more) "$count+" else "$count", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1,
-                    modifier = Modifier.align(alignment).clip(CircleShape).background(color).padding(horizontal = 4.dp, vertical = 1.dp),
+                    if (count > 99) "99+" else if (more) "$count+" else "$count", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+                    // One line at its own width, whatever room the button's corner offers (the iOS app's `CornerCount` fix): "40+" never wraps.
+                    modifier = Modifier.align(alignment).wrapContentSize(unbounded = true, align = alignment).clip(CircleShape).background(color).padding(horizontal = 4.dp, vertical = 1.dp),
                 )
             }
             if (busy && topEnd == 0) CircularProgressIndicator(Modifier.align(Alignment.TopEnd).size(10.dp), strokeWidth = 1.5.dp, color = theme.onPrimary)

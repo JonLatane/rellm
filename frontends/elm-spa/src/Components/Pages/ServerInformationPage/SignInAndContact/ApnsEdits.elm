@@ -4,6 +4,7 @@ module Components.Pages.ServerInformationPage.SignInAndContact.ApnsEdits exposin
     , ApnsSlot(..)
     , SlotForm
     , apply
+    , confirmedBy
     , formFrom
     , setField
     , slotOf
@@ -179,6 +180,38 @@ apply form config =
             | apnsConfig =
                 Just { shared = shared, production = production, sandbox = sandbox, usingEnvironment = False }
         }
+
+
+{-| Whether the configuration a save answered with shows what the form asked for: every slot it changed is there with the typed
+team and key IDs (and a stored key), or gone if it was cleared. A saved key's IDs only change together with its private key, so an
+edit of just the IDs is answered with the old ones -- the editor then says why instead of closing as if it had been saved.
+-}
+confirmedBy : ApnsForm -> Maybe ApnsConfig -> Bool
+confirmedBy form maybeConfig =
+    let
+        ( originalShared, originalProduction, originalSandbox ) =
+            form.original
+
+        answered : (ApnsConfig -> Maybe ApnsKey) -> Maybe ApnsKey
+        answered slot =
+            maybeConfig |> Maybe.andThen slot
+
+        confirmed : SlotForm -> SlotForm -> Maybe ApnsKey -> Bool
+        confirmed now before answer =
+            if now == before then
+                True
+
+            else
+                case answer of
+                    Nothing ->
+                        keyOf now == keyOf emptySlot
+
+                    Just key ->
+                        key.teamId == String.trim now.teamId && key.keyId == String.trim now.keyId
+    in
+    confirmed form.shared originalShared (answered .shared)
+        && confirmed form.production originalProduction (answered .production)
+        && confirmed form.sandbox originalSandbox (answered .sandbox)
 
 
 usingEnvironment : Maybe ApnsConfig -> Bool

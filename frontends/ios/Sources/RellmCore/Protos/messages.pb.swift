@@ -645,6 +645,40 @@ nonisolated struct Rellm_UnregisterApnsDeviceRequest: Sendable {
   init() {}
 }
 
+/// Registers (or re-registers) an Android phone or tablet running the native Rellm app to get push notifications for the current
+/// user, through Firebase Cloud Messaging. See [`RegisterFcmDevice`](#grpc-api-RegisterFcmDevice)'s own RPC doc comment.
+nonisolated struct Rellm_RegisterFcmDeviceRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The registration token Firebase Cloud Messaging hands the app (`FirebaseMessaging.getToken`).
+  var registrationToken: String = String()
+
+  /// The app's package name (its application ID), one per brand: `org.rellm.app`. The server can limit which apps may register
+  /// (`FCM_ALLOWED_PACKAGE_NAMES`).
+  var packageName: String = String()
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+/// Unregisters a Firebase Cloud Messaging registration token for the current user, e.g. on sign-out. See
+/// [`UnregisterFcmDevice`](#grpc-api-UnregisterFcmDevice)'s own RPC doc comment.
+nonisolated struct Rellm_UnregisterFcmDeviceRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The token to unregister, as previously passed to [`RegisterFcmDevice`](#grpc-api-RegisterFcmDevice).
+  var registrationToken: String = String()
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
 // MARK: - Code below here is support for the SwiftProtobuf runtime.
 
 fileprivate nonisolated let _protobuf_package = "rellm"
@@ -1348,6 +1382,71 @@ nonisolated extension Rellm_UnregisterApnsDeviceRequest: SwiftProtobuf.Message, 
 
   static func ==(lhs: Rellm_UnregisterApnsDeviceRequest, rhs: Rellm_UnregisterApnsDeviceRequest) -> Bool {
     if lhs.deviceToken != rhs.deviceToken {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_RegisterFcmDeviceRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".RegisterFcmDeviceRequest"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}registration_token\0\u{3}package_name\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.registrationToken) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.packageName) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.registrationToken.isEmpty {
+      try visitor.visitSingularStringField(value: self.registrationToken, fieldNumber: 1)
+    }
+    if !self.packageName.isEmpty {
+      try visitor.visitSingularStringField(value: self.packageName, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_RegisterFcmDeviceRequest, rhs: Rellm_RegisterFcmDeviceRequest) -> Bool {
+    if lhs.registrationToken != rhs.registrationToken {return false}
+    if lhs.packageName != rhs.packageName {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_UnregisterFcmDeviceRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".UnregisterFcmDeviceRequest"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}registration_token\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.registrationToken) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.registrationToken.isEmpty {
+      try visitor.visitSingularStringField(value: self.registrationToken, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_UnregisterFcmDeviceRequest, rhs: Rellm_UnregisterFcmDeviceRequest) -> Bool {
+    if lhs.registrationToken != rhs.registrationToken {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

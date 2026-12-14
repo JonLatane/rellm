@@ -8,13 +8,13 @@ use tonic::{Code, Status};
 // use crate::conversions::*;
 use crate::protos::*;
 
+/// The longest a DNS name can be.
+const MAX_HOST_LENGTH: usize = 253;
+
 /// The structural rules for a `CustomNavigationTabSet`, shared by `ConfigureServer` (`ServerConfiguration.custom_tabs`)
 /// and `SaveSubdomainSettings` (`SubdomainSettings.custom_tabs`): the home page's target, distinct tab paths and
 /// built-in targets, valid paths, and the reserved paths only pointing at their own tab. What only one of the two
 /// allows (a subdomain has no People/Market tab) is checked by the caller.
-/// The longest a DNS name can be.
-const MAX_HOST_LENGTH: usize = 253;
-
 pub fn validate_custom_tab_set(custom_tabs: &CustomNavigationTabSet) -> Result<(), Status> {
     // `CustomHomePage`'s own proto doc restricts `target` to only `HOME_TAB` (i.e.
     // unset/default), `EVENTS_TAB`, `POSTS_TAB`, or a `post_id` -- its `oneof` doesn't even
