@@ -74,11 +74,11 @@ fn private_keys_are_write_only_and_a_blank_one_keeps_what_is_stored() {
         let keys = stored_keys(conn).unwrap();
         assert_eq!(keys.len(), 1);
         assert_eq!((keys[0].key_id.as_str(), keys[0].private_key.trim()), ("KEYID00001", pem().trim()));
-        // (The team ID, which isn't part of the key, can change on its own.)
+        // (A team ID sent without the key is no change either: team, key ID and private key are one credential.)
         config.apns_config = Some(ApnsConfig { shared: key("TEAM654321", "KEYID00001", ""), ..Default::default() });
         configure_server(config.clone(), &admin, conn)?;
-        assert_eq!(stored_keys(conn).unwrap()[0].team_id, "TEAM654321");
-        // A new key replaces both.
+        assert_eq!(stored_keys(conn).unwrap()[0].team_id, "TEAM123456");
+        // A new key replaces all of them.
         config.apns_config = Some(ApnsConfig { shared: key("TEAM654321", "KEYID00002", &pem()), ..Default::default() });
         configure_server(config.clone(), &admin, conn)?;
         assert_eq!(stored_keys(conn).unwrap()[0].key_id, "KEYID00002");
@@ -138,9 +138,16 @@ fn a_slot_left_out_of_a_save_is_not_touched_by_a_stale_echo_of_another() {
         apns_config::save(&ApnsConfig { production: key("", "PRODKEY001", &pem()), sandbox: key("", "SANDBOX002", &pem()), ..Default::default() }, conn).unwrap();
         // ...then a save from a snapshot taken before (the sandbox slot as it was, production absent) lands.
         apns_config::save(&ApnsConfig { sandbox: key("", "SANDBOXKEY", ""), ..Default::default() }, conn).unwrap();
+        // Another admin moves the shared slot to a key from a different team; a snapshot with the old team and key ID lands.
+        apns_config::save(&ApnsConfig { shared: key("TEAM654321", "SHAREDKEY2", &pem()), ..Default::default() }, conn).unwrap();
+        apns_config::save(&ApnsConfig { shared: key("TEAM123456", "SHAREDKEY1", ""), ..Default::default() }, conn).unwrap();
+        assert_eq!(
+            stored_keys(conn).unwrap().iter().find(|k| k.slot == "shared").map(|k| (k.team_id.clone(), k.key_id.clone())),
+            Some(("TEAM654321".to_string(), "SHAREDKEY2".to_string()))
+        );
         let keys = stored_keys(conn).unwrap();
         let id = |slot: &str| keys.iter().find(|k| k.slot == slot).map(|k| k.key_id.clone());
-        assert_eq!((id("production"), id("sandbox"), id("shared")), (Some("PRODKEY001".into()), Some("SANDBOX002".into()), Some("SHAREDKEY1".into())));
+        assert_eq!((id("production"), id("sandbox"), id("shared")), (Some("PRODKEY001".into()), Some("SANDBOX002".into()), Some("SHAREDKEY2".into())));
         Ok(())
     });
 }

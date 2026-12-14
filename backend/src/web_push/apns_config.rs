@@ -99,9 +99,10 @@ fn is_apple_id(id: &str) -> bool {
 /// include a key (a lone team ID would replace working environment variables with nothing to sign with).
 ///
 /// A slot the request leaves out (`None`) is left alone. **A request for a slot that already holds a key and carries no private key
-/// changes only its team ID**: the key ID goes with the private key (a stored key under a different ID is a key that can't
+/// changes nothing**: the team ID, key ID and private key are one credential (a key under another ID or team is one that can't
 /// authenticate), so a settings save that echoes a slot as the admin saw it -- possibly an older copy than another admin's rotation --
-/// can never pair an old ID with the newly stored key. Changing a saved key's ID means sending its private key with it.
+/// can never pair old IDs with the newly stored key. Changing a saved key's IDs means sending its private key with them (or clearing
+/// the slot). A team-only shared slot holds no key, so its team ID changes freely.
 fn plan(stored: &[StoredKey], config: &ApnsConfig) -> Result<Vec<(&'static str, Option<StoredKey>)>, Status> {
     let requested = [(SHARED, &config.shared), (PRODUCTION, &config.production), (SANDBOX, &config.sandbox)];
     let mut next: Vec<(&'static str, Option<StoredKey>)> = Vec::new();
@@ -117,10 +118,8 @@ fn plan(stored: &[StoredKey], config: &ApnsConfig) -> Result<Vec<(&'static str, 
             continue;
         }
         let row = match current {
-            // An echo of a saved key (or a team-ID change on it): the IDs of the key stay with the key.
-            Some(current) if private_key.is_empty() && !current.private_key.trim().is_empty() => {
-                StoredKey { team_id: team_id.to_string(), ..current }
-            }
+            // An echo of a saved key: its team ID, key ID and private key are one credential and stay together.
+            Some(current) if private_key.is_empty() && !current.private_key.trim().is_empty() => current,
             current => StoredKey {
                 slot: slot.to_string(),
                 team_id: team_id.to_string(),
