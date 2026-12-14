@@ -36,6 +36,16 @@ diesel::table! {
 }
 
 diesel::table! {
+    apns_credentials (slot) {
+        slot -> Varchar,
+        team_id -> Varchar,
+        key_id -> Varchar,
+        private_key -> Varchar,
+        updated_at -> Timestamp,
+    }
+}
+
+diesel::table! {
     apns_devices (id) {
         id -> Int8,
         user_id -> Int8,
@@ -800,6 +810,7 @@ diesel::joinable!(user_subdomains -> users (user_id));
 diesel::allow_tables_to_appear_in_same_query!(
     ai_provider_grants,
     ai_providers,
+    apns_credentials,
     apns_devices,
     app_store_connect_credentials,
     apple_purchase_intents,

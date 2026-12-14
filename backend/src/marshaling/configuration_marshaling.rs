@@ -468,6 +468,7 @@ impl ToProtoServerConfiguration for models::ServerConfiguration {
             // Filled in by `get_server_configuration`/`configure_server` for admins (the credentials live in their own
             // table, and `to_proto` has no connection).
             app_store_connect_config: None,
+            apns_config: None,
             preferred_verification_apis,
             available_verification_apis,
             supported_contact_protocols,

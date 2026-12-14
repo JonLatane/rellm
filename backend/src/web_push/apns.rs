@@ -3,10 +3,13 @@
 //! fulfillment note) to the same people; `send_message_notifications` and
 //! `send_fulfillment_note_notifications` fan out to a user's browsers *and* their registered devices.
 //!
-//! **Credentials** are server-wide and come from the environment, not the database -- an Apple
-//! Developer *Push Notification key* (Certificates, Identifiers & Profiles -> Keys, "Apple Push
-//! Notifications service (APNs)"). A key made as "Sandbox & Production" serves both Apple environments;
-//! a key Apple scoped to *one* environment serves only that one, so each environment can have its own:
+//! **Credentials** are server-wide -- an Apple Developer *Push Notification key* (Certificates,
+//! Identifiers & Profiles -> Keys, "Apple Push Notifications service (APNs)"). A key made as "Sandbox &
+//! Production" serves both Apple environments; a key Apple scoped to *one* environment serves only that
+//! one, so each environment can have its own. An admin sets them on the server's Sign In & Contact tab
+//! (below Web Push), where they are stored in `apns_credentials` (see `apns_config`; the private key is
+//! write-only, never sent back to any client). A server with nothing saved there falls back to its
+//! process environment, so a deployment that keeps them in a secret store still works:
 //!
 //! - `APNS_KEY_ID`: the key's 10-character ID,
 //! - `APNS_TEAM_ID`: the developer team's 10-character ID,
@@ -17,6 +20,12 @@
 //!   (`APNS_PRODUCTION_TEAM_ID`) for production. An environment with its own key ID or private key uses
 //!   *only* its own variables (both are then required; the team falls back to `APNS_TEAM_ID`); one
 //!   without uses the plain `APNS_*` ones. An environment with neither is simply never sent to.
+//!
+//! The saved keys (the three slots `shared`/`production`/`sandbox` mean exactly the plain, `APNS_PRODUCTION_*`
+//! and `APNS_SANDBOX_*` variables) replace the variables *entirely* once any is saved -- they are never mixed.
+//! `ApnsSender::current` re-reads them at most every 30 seconds (and at once after a save on this process), so a
+//! change reaches every replica without a restart, and rebuilds the sender -- dropping its cached provider
+//! tokens, which Apple wants reused -- only when a key actually changed.
 //!
 //! Without a key for an environment nothing is sent there (and registering a device is still
 //! accepted). Each environment has its own signer and its own cached provider token. Which app a
@@ -36,7 +45,7 @@
 
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::{Engine, prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD}};
@@ -70,7 +79,7 @@ impl ApnsEnvironment {
         if sandbox { ApnsEnvironment::Sandbox } else { ApnsEnvironment::Production }
     }
 
-    fn variable_prefix(self) -> &'static str {
+    pub(super) fn variable_prefix(self) -> &'static str {
         match self {
             ApnsEnvironment::Production => "APNS_PRODUCTION",
             ApnsEnvironment::Sandbox => "APNS_SANDBOX",
@@ -90,6 +99,28 @@ impl ApnsEnvironment {
             ApnsEnvironment::Sandbox => SANDBOX_HOST,
         }
     }
+}
+
+/// The base64 between a PEM's `-----BEGIN ...-----`/`-----END ...-----` markers, whitespace gone. Tolerant of what a paste does to
+/// a PEM: `\n` escapes for newlines (secret stores), or the newlines gone altogether (a one-line `<input>`), where the markers
+/// run into the base64.
+fn pem_body(pem: &str) -> String {
+    let normalized = pem.replace("\\n", "\n");
+    let mut body = String::new();
+    let mut rest = normalized.as_str();
+    while let Some(start) = rest.find("-----") {
+        body.push_str(&rest[..start]);
+        let after = &rest[start + 5..];
+        match after.find("-----") {
+            Some(end) => rest = &after[end + 5..],
+            None => {
+                rest = "";
+                break;
+            }
+        }
+    }
+    body.push_str(rest);
+    body.chars().filter(|c| !c.is_whitespace()).collect()
 }
 
 #[derive(Clone)]
@@ -146,8 +177,7 @@ impl ApnsCredentials {
 
     pub fn parse(key_id: &str, team_id: &str, private_key: &str) -> Result<Self, String> {
         // Secret stores often keep a PEM on one line, with `\n` in place of its newlines.
-        let normalized = private_key.replace("\\n", "\n");
-        let base64: String = normalized.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with("-----")).collect();
+        let base64 = pem_body(private_key);
         let key_der = BASE64_STANDARD.decode(base64.as_bytes()).map_err(|_| "APNS_PRIVATE_KEY is not a PEM private key".to_string())?;
         // Prove the key is one `sign` can use now, so a bad one is noticed at startup of the first send.
         EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &key_der, &SystemRandom::new())
@@ -347,7 +377,17 @@ pub struct ApnsSender {
     transport: Arc<dyn ApnsTransport>,
 }
 
-static SHARED: OnceLock<Option<Arc<ApnsSender>>> = OnceLock::new();
+/// What `ApnsSender::current` last built, and from which saved keys.
+struct CachedSender {
+    checked: std::time::Instant,
+    /// The saved keys the sender was built from (empty = the process environment).
+    keys: Vec<super::apns_config::StoredKey>,
+    sender: Option<Arc<ApnsSender>>,
+}
+
+static CURRENT: Mutex<Option<CachedSender>> = Mutex::new(None);
+/// How long a built sender is trusted before the saved keys are read again (another replica may have changed them).
+const RECHECK_INTERVAL: Duration = Duration::from_secs(30);
 
 impl ApnsSender {
     /// One key for both environments (a "Sandbox & Production" key).
@@ -359,32 +399,54 @@ impl ApnsSender {
         Self { production: production.map(Signer::new), sandbox: sandbox.map(Signer::new), transport }
     }
 
-    /// The process's sender, built from the environment on first use; `None` when APNs isn't configured for either environment.
-    pub fn shared() -> Option<Arc<ApnsSender>> {
-        SHARED
-            .get_or_init(|| {
-                let production = ApnsCredentials::from_env(ApnsEnvironment::Production);
-                let sandbox = ApnsCredentials::from_env(ApnsEnvironment::Sandbox);
-                if production.is_none() && sandbox.is_none() {
-                    return None;
-                }
-                crate::init_crypto();
-                // (Bounded: a stalled HTTP/2 request to Apple must not hold a fan-out -- and the pooled database connection it
-                // runs on -- for ever.)
-                let client = match reqwest::Client::builder()
-                    .connect_timeout(Duration::from_secs(5))
-                    .timeout(Duration::from_secs(10))
-                    .build()
-                {
-                    Ok(client) => client,
-                    Err(error) => {
-                        log::warn!("APNs client could not be built: {:?}", crate::logic::log_redaction::safe_error(&error));
-                        return None;
-                    }
-                };
-                Some(Arc::new(ApnsSender::with_environments(production, sandbox, Arc::new(ReqwestTransport { client }))))
-            })
-            .clone()
+    /// This server's sender: built from the keys an admin saved, else from the process environment; `None` when APNs isn't
+    /// configured for either Apple environment. Cheap -- the saved keys are read at most every `RECHECK_INTERVAL`, and the
+    /// sender (with its provider tokens) is kept until they change.
+    pub fn current(conn: &mut PgPooledConnection) -> Option<Arc<ApnsSender>> {
+        let fresh = |cache: &Option<CachedSender>| cache.as_ref().filter(|c| c.checked.elapsed() < RECHECK_INTERVAL).map(|c| c.sender.clone());
+        if let Some(sender) = fresh(&CURRENT.lock().unwrap_or_else(|e| e.into_inner())) {
+            return sender;
+        }
+        let keys = match super::apns_config::stored_keys(conn) {
+            Ok(keys) => keys,
+            Err(error) => {
+                // A database hiccup keeps what is already built (and tries again at the next send).
+                log::warn!("APNs keys could not be read: {:?}", crate::logic::log_redaction::safe_error(&error));
+                return CURRENT.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|c| c.sender.clone());
+            }
+        };
+        let mut cache = CURRENT.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(existing) = cache.as_mut().filter(|c| c.keys == keys) {
+            existing.checked = std::time::Instant::now();
+            return existing.sender.clone();
+        }
+        let sender = Self::build(&keys);
+        *cache = Some(CachedSender { checked: std::time::Instant::now(), keys, sender: sender.clone() });
+        sender
+    }
+
+    /// Forgets the built sender (after a save on this process), so the next send reads the saved keys.
+    pub fn invalidate() {
+        *CURRENT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    fn build(keys: &[super::apns_config::StoredKey]) -> Option<Arc<ApnsSender>> {
+        let production = super::apns_config::credentials_for(keys, ApnsEnvironment::Production);
+        let sandbox = super::apns_config::credentials_for(keys, ApnsEnvironment::Sandbox);
+        if production.is_none() && sandbox.is_none() {
+            return None;
+        }
+        crate::init_crypto();
+        // (Bounded: a stalled HTTP/2 request to Apple must not hold a fan-out -- and the pooled database connection it
+        // runs on -- for ever.)
+        let client = match reqwest::Client::builder().connect_timeout(Duration::from_secs(5)).timeout(Duration::from_secs(10)).build() {
+            Ok(client) => client,
+            Err(error) => {
+                log::warn!("APNs client could not be built: {:?}", crate::logic::log_redaction::safe_error(&error));
+                return None;
+            }
+        };
+        Some(Arc::new(ApnsSender::with_environments(production, sandbox, Arc::new(ReqwestTransport { client }))))
     }
 
     fn now() -> u64 {
@@ -491,6 +553,16 @@ mod tests {
         assert!(ApnsCredentials::parse("K", "T", "not a key").is_err());
         assert!(ApnsCredentials::parse("K", "T", "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----").is_err());
         assert!(ApnsCredentials::parse("", "T", &pem).is_err());
+    }
+
+    #[test]
+    fn a_pem_pasted_into_a_one_line_field_still_parses() {
+        // A single-line `<input>` drops the newlines, so the markers run into the base64 on both sides.
+        let (pem, _) = test_key();
+        let squashed: String = pem.chars().filter(|c| *c != '\n').collect();
+        assert!(squashed.starts_with("-----BEGIN PRIVATE KEY-----") && !squashed.contains('\n'));
+        assert!(ApnsCredentials::parse("K", "T", &squashed).is_ok());
+        assert!(ApnsCredentials::parse("K", "T", &format!("  {}\r\n", pem.replace('\n', "\r\n"))).is_ok());
     }
 
     #[test]

@@ -26,6 +26,7 @@ pub fn get_server_configuration(
         .unwrap_or(false);
     result.app_store_connect_config =
         if is_admin { crate::logic::app_store_connect::connect_config_proto(conn) } else { None };
+    result.apns_config = if is_admin { crate::web_push::apns_config::config_proto(conn) } else { None };
     if !is_admin {
         result.cluster_resources = None;
         // `twilio_config`/`bird_config`/`telnyx_config`/`preferred_verification_apis` are

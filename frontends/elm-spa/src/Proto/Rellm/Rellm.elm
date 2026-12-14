@@ -2536,7 +2536,8 @@ unregisterApnsDevice =
  Messages and fulfillment notes push a notification to it as [`RegisterPushSubscription`](#grpc-api-RegisterPushSubscription)'s
  browsers do. *Authenticated.* The same token can be registered for several accounts (one per signed-in account on the device);
  re-registering updates it in place. Like Web Push registration this isn't an error when the server has no APNs credentials
- configured (`APNS_KEY_ID`, `APNS_TEAM_ID` and `APNS_PRIVATE_KEY` in its environment): nothing is sent until it has.
+ configured (an admin saves them in the server's configuration -- see [`ApnsConfig`](#rellm-ApnsConfig) -- or, failing
+ that, `APNS_KEY_ID`, `APNS_TEAM_ID` and `APNS_PRIVATE_KEY` are set in its environment): nothing is sent until it has.
 
 
 -}

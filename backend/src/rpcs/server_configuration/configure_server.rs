@@ -485,8 +485,16 @@ pub fn configure_server(
     // inside the same transaction, so a bad key refuses the whole save -- and a save that fails afterwards leaves the stored
     // key as it was; an unset message leaves it alone.
     let mut connect_refusal: Option<Status> = None;
+    // The APNs push keys do the same (their own table, saved in this transaction, a bad one refusing the save).
+    let mut apns_refusal: Option<Status> = None;
     let result =
         conn.transaction::<models::ServerConfiguration, diesel::result::Error, _>(|conn| {
+            if let Some(apns) = request.apns_config.as_ref() {
+                if let Err(refusal) = crate::web_push::apns_config::save(apns, conn) {
+                    apns_refusal = Some(refusal);
+                    return Err(diesel::result::Error::RollbackTransaction);
+                }
+            }
             if let Some(connect) = request.app_store_connect_config.as_ref() {
                 if let Err(refusal) = crate::logic::app_store_connect::save_connect_credentials(
                     &connect.connect_issuer_id,
@@ -531,9 +539,11 @@ pub fn configure_server(
             log::info!("ConfigureServer: configuration updated");
             let mut proto = configuration.to_proto();
             proto.app_store_connect_config = crate::logic::app_store_connect::connect_config_proto(conn);
+            proto.apns_config = crate::web_push::apns_config::config_proto(conn);
             Ok(proto)
         }
         Err(_) if connect_refusal.is_some() => Err(connect_refusal.take().unwrap()),
+        Err(_) if apns_refusal.is_some() => Err(apns_refusal.take().unwrap()),
         Err(e) => {
             log::error!("ConfigureServer failed. Error: {:?}", crate::logic::log_redaction::safe_error(&e));
             Err(Status::new(Code::Internal, "error_updating"))

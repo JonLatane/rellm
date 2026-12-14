@@ -1,3 +1,4 @@
+pub mod apns_config;
 pub mod apns;
 
 use std::sync::Arc;
@@ -128,7 +129,7 @@ async fn send_message_notifications(
     } else {
         vec![]
     };
-    let apns_sender = apns::ApnsSender::shared();
+    let apns_sender = apns::ApnsSender::current(&mut conn);
     let devices = if apns_sender.is_some() {
         models::get_apns_devices_for_users(&recipient_user_ids, &mut conn).map_err(|e| e.to_string())?
     } else {
@@ -301,7 +302,7 @@ async fn send_fulfillment_note_notifications(
 ) -> Result<(), String> {
     let mut conn = pool.get().map_err(|e| e.to_string())?;
     let web_push_config = stored_web_push_config(&mut conn)?;
-    let apns_sender = apns::ApnsSender::shared();
+    let apns_sender = apns::ApnsSender::current(&mut conn);
     if web_push_config.is_none() && apns_sender.is_none() {
         return Ok(());
     }

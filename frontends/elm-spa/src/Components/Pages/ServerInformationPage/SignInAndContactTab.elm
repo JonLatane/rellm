@@ -64,6 +64,7 @@ across all states (always mounted, CSS-driven) -- keep it that way.
 
 import Components.Pages.ServerInformationPage.Common as Common
 import Components.Pages.ServerInformationPage.Dns.View as DnsView
+import Components.Pages.ServerInformationPage.SignInAndContact.ApnsEdits as ApnsEdits
 import Components.Pages.ServerInformationPage.SignInAndContact.EmailEdits as EmailEdits
     exposing
         ( MailgunField(..)
@@ -80,8 +81,8 @@ import Components.Pages.ServerInformationPage.SignInAndContact.Status as Status
 import Components.Pages.ServerInformationPage.SignInAndContact.StatusView as StatusView
 import Effect exposing (Effect)
 import Grpc
-import Html exposing (Html, button, div, h2, h3, h4, input, option, p, select, span, text)
-import Html.Attributes exposing (attribute, class, disabled, placeholder, selected, title, type_, value)
+import Html exposing (Html, button, div, h2, h3, h4, input, option, p, select, span, text, textarea)
+import Html.Attributes exposing (attribute, class, disabled, placeholder, rows, selected, title, type_, value)
 import Html.Events exposing (onClick, onInput)
 import Proto.Rellm
     exposing
@@ -128,6 +129,7 @@ type alias Model =
     , preferredEmailProvidersEdit : Maybe (OrderEdit EmailVerificationAPI)
     , webPushPublicKeyEdit : Maybe TextFieldEdit
     , webPushPrivateKeyEdit : Maybe TextFieldEdit
+    , apnsEdit : Maybe (Editing ApnsEdits.ApnsForm)
     , adminSignInAndContact : AdminSignInAndContactConfig
     , collapsedProviderSections : Set String
     , smsContactProtocolStatus : AccountsPanel.FormStatus
@@ -361,6 +363,11 @@ type Msg
     | WebPushPrivateKeyCancelClicked
     | WebPushPrivateKeySaveClicked
     | GotWebPushPrivateKeySaveResult (Result Grpc.Error ( Maybe AccountsPanel.Msg, ServerConfiguration ))
+    | ApnsEditClicked
+    | ApnsFieldChanged ApnsEdits.ApnsSlot ApnsEdits.ApnsField String
+    | ApnsCancelClicked
+    | ApnsSaveClicked
+    | GotApnsSaveResult (Result Grpc.Error ( Maybe AccountsPanel.Msg, ServerConfiguration ))
     | SmsContactProtocolToggled
     | GotSmsContactProtocolSaveResult (Result Grpc.Error ( Maybe AccountsPanel.Msg, ServerConfiguration ))
     | EmailContactProtocolToggled
@@ -487,6 +494,7 @@ init =
     , preferredEmailProvidersEdit = Nothing
     , webPushPublicKeyEdit = Nothing
     , webPushPrivateKeyEdit = Nothing
+    , apnsEdit = Nothing
     , adminSignInAndContact = AdminSignInAndContactNotFetched
     , collapsedProviderSections = Set.empty
     , smsContactProtocolStatus = AccountsPanel.Idle
@@ -858,6 +866,29 @@ update shared targetHost maybeServer msg model =
 
         GotSendgridSaveResult (Err err) ->
             ( { model | sendgridEdit = failed err model.sendgridEdit }, Effect.none )
+
+        ApnsEditClicked ->
+            ( { model | apnsEdit = idle (ApnsEdits.formFrom (adminConfig model |> Maybe.andThen .apnsConfig)) }, Effect.none )
+
+        ApnsFieldChanged slot field text ->
+            ( { model | apnsEdit = model.apnsEdit |> mapForm (ApnsEdits.setField slot field text) }, Effect.none )
+
+        ApnsCancelClicked ->
+            ( { model | apnsEdit = Nothing }, Effect.none )
+
+        ApnsSaveClicked ->
+            case model.apnsEdit of
+                Just edit ->
+                    save (\m -> { m | apnsEdit = submitting m.apnsEdit }) (ApnsEdits.apply edit.form) GotApnsSaveResult
+
+                Nothing ->
+                    ( model, Effect.none )
+
+        GotApnsSaveResult (Ok ( maybeAccountsPanelMsg, newConfig )) ->
+            saved False maybeAccountsPanelMsg newConfig { model | apnsEdit = Nothing }
+
+        GotApnsSaveResult (Err err) ->
+            ( { model | apnsEdit = failed err model.apnsEdit }, Effect.none )
 
         MailgunEditClicked ->
             ( { model | mailgunEdit = idle (EmailEdits.mailgunFormFrom (adminConfig model |> Maybe.andThen .mailgunConfig)) }, Effect.none )
@@ -1591,6 +1622,7 @@ view server maybeAdminAccount model =
                         , smsSection model maybeAdminAccount config
                         , emailSection model maybeAdminAccount config
                         , webPushSection server model maybeAdminAccount
+                        , apnsSection model maybeAdminAccount config
                         ]
 
                     AdminSignInAndContactFetchFailed err ->
@@ -2389,6 +2421,150 @@ webPushSection server model maybeAdminAccount =
                )
         )
 
+
+
+{-| Admin-only (so only in the loaded view): the Apple Push Notification service keys this server pushes to the native
+app's devices with, stored by the server (`ApnsConfig`) -- the counterpart of `webPushSection`'s VAPID keys, with the same
+rule for the private key: write-only, never shown again once saved.
+-}
+apnsSection : Model -> Maybe RellmAccount -> ServerConfiguration -> Html Msg
+apnsSection model maybeAdminAccount config =
+    div [ classes [ "sc-section", "sc-channel-apns", "server-details-facebook-auth" ] ]
+        (div [ class "sc-section-header" ]
+            [ span [ class "sc-section-icon", attribute "aria-hidden" "true" ] [ text "•" ]
+            , h3 [ class "sc-section-title" ] [ text "Apple Push (APNs)" ]
+            ]
+            :: p [ class "sc-section-blurb" ]
+                [ text "The Apple push key this server notifies the native iOS/macOS app's devices with. Only the team that owns an app's bundle ID can push to it, so this is for servers whose operator ships (or shares a team with) the app." ]
+            :: (case model.apnsEdit of
+                    Just edit ->
+                        apnsEditView edit
+
+                    Nothing ->
+                        apnsDisplayView maybeAdminAccount config.apnsConfig
+               )
+        )
+
+
+apnsSlotLabel : ApnsEdits.ApnsSlot -> String
+apnsSlotLabel slot =
+    case slot of
+        ApnsEdits.SharedSlot ->
+            "Key for both environments"
+
+        ApnsEdits.ProductionSlot ->
+            "Production-only key"
+
+        ApnsEdits.SandboxSlot ->
+            "Sandbox-only key"
+
+
+apnsSlots : List ApnsEdits.ApnsSlot
+apnsSlots =
+    [ ApnsEdits.SharedSlot, ApnsEdits.ProductionSlot, ApnsEdits.SandboxSlot ]
+
+
+apnsDisplayView : Maybe RellmAccount -> Maybe Proto.Rellm.ApnsConfig -> List (Html Msg)
+apnsDisplayView maybeAdminAccount maybeConfig =
+    let
+        form : ApnsEdits.ApnsForm
+        form =
+            ApnsEdits.formFrom maybeConfig
+
+        slotRow : ApnsEdits.ApnsSlot -> Html Msg
+        slotRow slot =
+            let
+                slotForm : ApnsEdits.SlotForm
+                slotForm =
+                    ApnsEdits.slotOf slot form
+            in
+            Common.settingsRow (apnsSlotLabel slot)
+                (valueText
+                    (if String.isEmpty slotForm.keyId && not slotForm.privateKeySet then
+                        if String.isEmpty slotForm.teamId then
+                            ""
+
+                        else
+                            "Team " ++ slotForm.teamId
+
+                     else
+                        slotForm.keyId
+                            ++ (if String.isEmpty slotForm.teamId then
+                                    ""
+
+                                else
+                                    " (team " ++ slotForm.teamId ++ ")"
+                               )
+                            ++ (if slotForm.privateKeySet then
+                                    " — private key saved"
+
+                                else
+                                    ""
+                               )
+                    )
+                )
+    in
+    List.map slotRow apnsSlots
+        ++ (if ApnsEdits.usingEnvironment maybeConfig then
+                [ Common.settingsNote "No key is saved here, so the server's own APNS_* environment variables are in use. Saving a key here replaces them." ]
+
+            else
+                []
+           )
+        ++ [ editButton maybeAdminAccount ApnsEditClicked "Edit Apple Push Keys" ]
+
+
+apnsEditView : Editing ApnsEdits.ApnsForm -> List (Html Msg)
+apnsEditView edit =
+    let
+        busy : Bool
+        busy =
+            edit.status == AccountsPanel.Submitting
+
+        slotRows : ApnsEdits.ApnsSlot -> List (Html Msg)
+        slotRows slot =
+            let
+                slotForm : ApnsEdits.SlotForm
+                slotForm =
+                    ApnsEdits.slotOf slot edit.form
+            in
+            [ h4 [ class "sc-subsection-title" ] [ text (apnsSlotLabel slot) ]
+            , textRow "Team ID"
+                (if slot == ApnsEdits.SharedSlot then
+                    "10-character team ID"
+
+                 else
+                    "Blank to use the shared team ID"
+                )
+                busy
+                (ApnsFieldChanged slot ApnsEdits.TeamIdField)
+                slotForm.teamId
+            , textRow "Key ID" "10-character key ID" busy (ApnsFieldChanged slot ApnsEdits.KeyIdField) slotForm.keyId
+            , div [ class "sc-field" ]
+                [ Common.settingsRow "Private Key"
+                    (textarea
+                        [ class "server-details-rename-input"
+                        , placeholder
+                            (if slotForm.privateKeySet then
+                                "A private key is saved. Paste a new .p8 file's contents to replace it."
+
+                             else
+                                "-----BEGIN PRIVATE KEY----- … (the .p8 file's contents)"
+                            )
+                        , value slotForm.privateKey
+                        , onInput (ApnsFieldChanged slot ApnsEdits.PrivateKeyField)
+                        , disabled busy
+                        , attribute "autocomplete" "off"
+                        , rows 4
+                        ]
+                        []
+                    )
+                ]
+            ]
+    in
+    List.concatMap slotRows apnsSlots
+        ++ [ Common.settingsNote "Create a Push Notification key under Certificates, Identifiers & Profiles, Keys (Apple Push Notifications service). A \"Sandbox & Production\" key goes in the first slot and serves both environments; a key Apple scoped to one environment goes in that environment's slot (its team ID may be left blank to use the first slot's, which may then hold just the team ID). The private key is never shown again once saved; leave it blank to keep the one saved. Clear every field of a slot to remove it. Saving a key here replaces the server's APNS_* environment variables, if it has any." ]
+        ++ formActions ApnsSaveClicked ApnsCancelClicked edit.status
 
 
 -- PROVIDER FORMS (new providers)

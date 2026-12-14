@@ -133,6 +133,8 @@
     - [GroupListingType](#rellm-GroupListingType)
   
 - [server_configuration.proto](#server_configuration-proto)
+    - [ApnsConfig](#rellm-ApnsConfig)
+    - [ApnsKey](#rellm-ApnsKey)
     - [AppStoreConnectConfig](#rellm-AppStoreConnectConfig)
     - [AppleConfig](#rellm-AppleConfig)
     - [BirdConfig](#rellm-BirdConfig)
@@ -1382,7 +1384,7 @@ discarded and a fresh keypair generated, so it&#39;s single-use per completed/fa
 | RegisterPushSubscription | [RegisterPushSubscriptionRequest](#rellm-RegisterPushSubscriptionRequest) | [PushSubscription](#rellm-PushSubscription) | Registers (or re-registers) a browser&#39;s Web Push subscription for the current user, so new Messages sent/delivered to them (in-app or via email) push a notification to it even while the browser tab is closed. *Authenticated.* Re-registering an already-registered `endpoint` (e.g. because `PushManager.subscribe()` refreshed its keys) updates it in place rather than erroring. No-ops (server-side; not surfaced as an error to the caller) if the server has no [`WebPushConfig`](#rellm-WebPushConfig) configured - there&#39;s nothing to push notifications *with*. |
 | UnregisterPushSubscription | [UnregisterPushSubscriptionRequest](#rellm-UnregisterPushSubscriptionRequest) | [.google.protobuf.Empty](#google-protobuf-Empty) | Unregisters a browser&#39;s Web Push subscription, e.g. on logout or when `PushManager.subscribe()` reports the subscription as no longer valid. *Authenticated.* Not an error if `endpoint` isn&#39;t currently registered to the calling user. |
 | GetPushSubscriptionStatus | [GetPushSubscriptionStatusRequest](#rellm-GetPushSubscriptionStatusRequest) | [GetPushSubscriptionStatusResponse](#rellm-GetPushSubscriptionStatusResponse) | Checks whether the calling user specifically (not just &#34;some account on this browser&#34;) has a [`PushSubscription`](#rellm-PushSubscription) registered for `endpoint`. *Authenticated.* Exists because a browser only ever exposes its own subscription&#39;s `endpoint`/keys, never *who* on the server side is registered against it - multiple local accounts on the same server can share one browser subscription (see [`RegisterPushSubscription`](#grpc-api-RegisterPushSubscription)&#39;s own doc comment), so knowing the endpoint alone isn&#39;t enough to know which of them are actually notified by it. |
-| RegisterApnsDevice | [RegisterApnsDeviceRequest](#rellm-RegisterApnsDeviceRequest) | [.google.protobuf.Empty](#google-protobuf-Empty) | Registers (or re-registers) a device running the native Rellm app (an Apple Push Notification service device token), so new Messages and fulfillment notes push a notification to it as [`RegisterPushSubscription`](#grpc-api-RegisterPushSubscription)&#39;s browsers do. *Authenticated.* The same token can be registered for several accounts (one per signed-in account on the device); re-registering updates it in place. Like Web Push registration this isn&#39;t an error when the server has no APNs credentials configured (`APNS_KEY_ID`, `APNS_TEAM_ID` and `APNS_PRIVATE_KEY` in its environment): nothing is sent until it has. |
+| RegisterApnsDevice | [RegisterApnsDeviceRequest](#rellm-RegisterApnsDeviceRequest) | [.google.protobuf.Empty](#google-protobuf-Empty) | Registers (or re-registers) a device running the native Rellm app (an Apple Push Notification service device token), so new Messages and fulfillment notes push a notification to it as [`RegisterPushSubscription`](#grpc-api-RegisterPushSubscription)&#39;s browsers do. *Authenticated.* The same token can be registered for several accounts (one per signed-in account on the device); re-registering updates it in place. Like Web Push registration this isn&#39;t an error when the server has no APNs credentials configured (an admin saves them in the server&#39;s configuration -- see [`ApnsConfig`](#rellm-ApnsConfig) -- or, failing that, `APNS_KEY_ID`, `APNS_TEAM_ID` and `APNS_PRIVATE_KEY` are set in its environment): nothing is sent until it has. |
 | UnregisterApnsDevice | [UnregisterApnsDeviceRequest](#rellm-UnregisterApnsDeviceRequest) | [.google.protobuf.Empty](#google-protobuf-Empty) | Unregisters a device token for the calling user, e.g. on sign-out. *Authenticated.* Not an error if it isn&#39;t registered. |
 | CreateFollow | [Follow](#rellm-Follow) | [Follow](#rellm-Follow) | Follow (or request to follow) a user. *Authenticated.* |
 | UpdateFollow | [Follow](#rellm-Follow) | [Follow](#rellm-Follow) | Used to approve follow requests. *Authenticated.* |
@@ -3879,6 +3881,50 @@ The type of group listing to get.
 
 
 
+<a name="rellm-ApnsConfig"></a>
+
+### ApnsConfig
+The Apple Push Notification service (APNs) provider keys this server pushes to the native iOS/macOS app with. Create a
+*Push Notification key* under Certificates, Identifiers &amp; Profiles &gt; Keys (a &#34;Sandbox &amp; Production&#34; key serves both Apple
+environments; one Apple scoped to a single environment serves only that one), then copy its Key ID, your Team ID and the
+downloaded `.p8` private key. Only the team that owns an app&#39;s bundle ID can push to it, so a server only needs this when its
+operator ships (or shares a team with) the app. Nothing here is used except to sign requests to Apple&#39;s push servers.
+
+Saving any slot replaces the server&#39;s `APNS_*` environment variables entirely (they are the fallback while nothing is
+saved). On `ConfigureServer`, a slot left unset stays as it is, a slot sent with every field blank is removed, and a blank
+`private_key` keeps the stored one.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| shared | [ApnsKey](#rellm-ApnsKey) | optional | One key for both Apple environments -- or, with only a team ID, the team the per-environment keys share. |
+| production | [ApnsKey](#rellm-ApnsKey) | optional | A key just for production devices (TestFlight and App Store builds). Takes the place of `shared` there. |
+| sandbox | [ApnsKey](#rellm-ApnsKey) | optional | A key just for sandbox devices (builds run from Xcode). Takes the place of `shared` there. |
+| using_environment | [bool](#bool) |  | Output only (ignored by `ConfigureServer`): nothing is saved here and the server&#39;s own `APNS_*` environment variables are in use, so a client can say so. |
+
+
+
+
+
+
+<a name="rellm-ApnsKey"></a>
+
+### ApnsKey
+
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| team_id | [string](#string) |  | The developer team&#39;s 10-character ID. A per-environment slot may leave it blank to use the shared slot&#39;s. |
+| key_id | [string](#string) |  | The key&#39;s 10-character ID. |
+| private_key | [string](#string) |  | The contents of the `.p8` file (a PKCS#8 PEM, `-----BEGIN PRIVATE KEY-----`...). Never serialized once written (write-only; a blank value on `ConfigureServer` means &#34;leave what&#39;s stored alone&#34;). |
+| private_key_set | [bool](#bool) |  | Output only: a private key is stored (ignored by `ConfigureServer`), so a client can show &#34;saved&#34; without the key. |
+
+
+
+
+
+
 <a name="rellm-AppStoreConnectConfig"></a>
 
 ### AppStoreConnectConfig
@@ -4492,6 +4538,7 @@ Configuration for a Rellm server instance.
 | sendgrid_config | [SendgridConfig](#rellm-SendgridConfig) | optional | SendGrid Config -- see [`SendgridConfig`](#rellm-SendgridConfig). Only serialized for admin users. |
 | mailgun_config | [MailgunConfig](#rellm-MailgunConfig) | optional | Mailgun Config -- see [`MailgunConfig`](#rellm-MailgunConfig). Only serialized for admin users. |
 | app_store_connect_config | [AppStoreConnectConfig](#rellm-AppStoreConnectConfig) | optional | App Store Connect API credentials, used to set a Market product&#39;s App Store price from this server (`SyncApplePrice`). See [`AppStoreConnectConfig`](#rellm-AppStoreConnectConfig). Only serialized for admin users. |
+| apns_config | [ApnsConfig](#rellm-ApnsConfig) | optional | Apple Push Notification service keys, used to push Messages and fulfillment notes to the native app&#39;s devices. See [`ApnsConfig`](#rellm-ApnsConfig). Only serialized for admin users. (With none saved, the server&#39;s `APNS_*` environment variables are used instead.) |
 | subdomain_settings | [SubdomainSettings](#rellm-SubdomainSettings) | optional | Set *only* on the virtual configuration a server returns to requests addressed to a user&#39;s Rellm Subdomain (`jon.bullcity.social` for `bullcity.social/jon` -- see [`SubdomainSettings`](#rellm-SubdomainSettings)). Never stored on a real `ServerConfiguration` and ignored by [`ConfigureServer`](#grpc-api-ConfigureServer): it is derived from the owner&#39;s [`UserSubdomain`](#rellm-UserSubdomain) (stored on the user), and edited through [`SaveSubdomainSettings`](#grpc-api-SaveSubdomainSettings). Clients tell a subdomain from a full server by checking `subdomain_settings?.subdomain_of`. |
 
 

@@ -1,0 +1,146 @@
+module Components.Pages.ServerInformationPage.SignInAndContact.ApnsEdits exposing
+    ( ApnsField(..)
+    , ApnsForm
+    , ApnsSlot(..)
+    , SlotForm
+    , apply
+    , formFrom
+    , setField
+    , slotOf
+    , usingEnvironment
+    )
+
+{-| The pure half of the Apple Push (APNs) editor on the Sign In & Contact tab: `ApnsForm` (what an
+admin is typing), `formFrom` (seeds it from the stored `ApnsConfig`) and `apply` (overlays it onto a
+freshly re-fetched `ServerConfiguration`, the transform `AccountsPanel.updateServerConfig` wants).
+
+Three slots, as the backend stores them: `Shared` (one key for both Apple environments -- or just the
+team ID the other two share), `Production` and `Sandbox` (a key of their own for that environment).
+
+The private key is write-only (`ApnsKey.privateKey` is blanked by `GetServerConfiguration`; only
+`privateKeySet` says one is stored), so `formFrom` seeds it blank and sending one blank means "keep what's
+stored". `apply` always sends all three slots: a slot with every field blank is a request to remove it
+(the backend deletes the row; for a slot that was never saved that does nothing), a slot with IDs and a
+blank key keeps its stored key.
+
+-}
+
+import Proto.Rellm exposing (ApnsConfig, ApnsKey, ServerConfiguration)
+
+
+type ApnsSlot
+    = SharedSlot
+    | ProductionSlot
+    | SandboxSlot
+
+
+type ApnsField
+    = TeamIdField
+    | KeyIdField
+    | PrivateKeyField
+
+
+type alias SlotForm =
+    { teamId : String
+    , keyId : String
+    , privateKey : String
+
+    -- A private key is already stored for this slot (the form's `privateKey` is blank regardless).
+    , privateKeySet : Bool
+    }
+
+
+type alias ApnsForm =
+    { shared : SlotForm
+    , production : SlotForm
+    , sandbox : SlotForm
+    }
+
+
+emptySlot : SlotForm
+emptySlot =
+    { teamId = "", keyId = "", privateKey = "", privateKeySet = False }
+
+
+slotFrom : Maybe ApnsKey -> SlotForm
+slotFrom maybeKey =
+    case maybeKey of
+        Just key ->
+            { teamId = key.teamId, keyId = key.keyId, privateKey = "", privateKeySet = key.privateKeySet }
+
+        Nothing ->
+            emptySlot
+
+
+formFrom : Maybe ApnsConfig -> ApnsForm
+formFrom maybeConfig =
+    { shared = slotFrom (maybeConfig |> Maybe.andThen .shared)
+    , production = slotFrom (maybeConfig |> Maybe.andThen .production)
+    , sandbox = slotFrom (maybeConfig |> Maybe.andThen .sandbox)
+    }
+
+
+slotOf : ApnsSlot -> ApnsForm -> SlotForm
+slotOf slot form =
+    case slot of
+        SharedSlot ->
+            form.shared
+
+        ProductionSlot ->
+            form.production
+
+        SandboxSlot ->
+            form.sandbox
+
+
+setField : ApnsSlot -> ApnsField -> String -> ApnsForm -> ApnsForm
+setField slot field text form =
+    let
+        update : SlotForm -> SlotForm
+        update slotForm =
+            case field of
+                TeamIdField ->
+                    { slotForm | teamId = text }
+
+                KeyIdField ->
+                    { slotForm | keyId = text }
+
+                PrivateKeyField ->
+                    { slotForm | privateKey = text }
+    in
+    case slot of
+        SharedSlot ->
+            { form | shared = update form.shared }
+
+        ProductionSlot ->
+            { form | production = update form.production }
+
+        SandboxSlot ->
+            { form | sandbox = update form.sandbox }
+
+
+keyOf : SlotForm -> ApnsKey
+keyOf slotForm =
+    { teamId = String.trim slotForm.teamId
+    , keyId = String.trim slotForm.keyId
+    , privateKey = String.trim slotForm.privateKey
+    , privateKeySet = False
+    }
+
+
+apply : ApnsForm -> ServerConfiguration -> ServerConfiguration
+apply form config =
+    { config
+        | apnsConfig =
+            Just
+                { shared = Just (keyOf form.shared)
+                , production = Just (keyOf form.production)
+                , sandbox = Just (keyOf form.sandbox)
+                , usingEnvironment = False
+                }
+    }
+
+
+usingEnvironment : Maybe ApnsConfig -> Bool
+usingEnvironment maybeConfig =
+    maybeConfig |> Maybe.map .usingEnvironment |> Maybe.withDefault False

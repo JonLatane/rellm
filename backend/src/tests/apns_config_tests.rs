@@ -1,0 +1,113 @@
+//! Specs for the APNs keys an admin saves in `ConfigureServer` (`web_push::apns_config`): write-only private keys, the three
+//! slots' rules, admin-only visibility, and the saved keys replacing the `APNS_*` variables.
+
+use base64::prelude::BASE64_STANDARD;
+use base64::Engine;
+use diesel::*;
+use tonic::Code;
+
+use crate::protos::*;
+use crate::rpcs::{configure_server, get_server_configuration};
+use crate::schema::apns_credentials;
+use crate::tests::factories::*;
+use crate::web_push::apns::ApnsEnvironment;
+use crate::web_push::apns_config::{self, credentials_for, stored_keys, StoredKey};
+
+/// A real P-256 key (the Apple test fixtures' leaf key), as a `.p8`'s PEM text.
+const KEY_DER: &[u8] = include_bytes!("fixtures/apple/leaf_key.pk8");
+
+fn pem() -> String {
+    let body = BASE64_STANDARD.encode(KEY_DER);
+    let lines: Vec<String> = body.as_bytes().chunks(64).map(|c| String::from_utf8_lossy(c).to_string()).collect();
+    format!("-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n", lines.join("\n"))
+}
+
+fn key(team: &str, key_id: &str, private_key: &str) -> Option<ApnsKey> {
+    Some(ApnsKey { team_id: team.into(), key_id: key_id.into(), private_key: private_key.into(), private_key_set: false })
+}
+
+fn stored(slot: &str, team: &str, key_id: &str) -> StoredKey {
+    StoredKey { slot: slot.into(), team_id: team.into(), key_id: key_id.into(), private_key: pem() }
+}
+
+#[test]
+fn saved_keys_present_the_slots_to_the_credential_rules_as_variables() {
+    // One shared key serves both environments.
+    let shared = [stored("shared", "TEAM123456", "SHAREDKEY1")];
+    assert!(credentials_for(&shared, ApnsEnvironment::Production).is_some());
+    assert!(credentials_for(&shared, ApnsEnvironment::Sandbox).is_some());
+
+    // A sandbox-only key (its team from the shared slot, which holds just a team ID) sends nothing to production.
+    let only_sandbox = [
+        StoredKey { slot: "shared".into(), team_id: "TEAM123456".into(), key_id: String::new(), private_key: String::new() },
+        StoredKey { slot: "sandbox".into(), team_id: String::new(), key_id: "SANDBOXKEY".into(), private_key: pem() },
+    ];
+    assert!(credentials_for(&only_sandbox, ApnsEnvironment::Sandbox).is_some());
+    assert!(credentials_for(&only_sandbox, ApnsEnvironment::Production).is_none());
+}
+
+#[test]
+fn private_keys_are_write_only_and_a_blank_one_keeps_what_is_stored() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        diesel::delete(apns_credentials::table).execute(conn).unwrap();
+        let admin = create_user(conn, "apns_cfg_admin");
+        let admin = grant_permissions(conn, &admin, vec![Permission::Admin]);
+        let other = create_user(conn, "apns_cfg_other");
+
+        let mut config = get_server_configuration((), &Some(&admin), conn)?;
+        config.apns_config = Some(ApnsConfig { shared: key("TEAM123456", "KEYID00001", &pem()), ..Default::default() });
+        let saved = configure_server(config.clone(), &admin, conn)?;
+        let shown = saved.apns_config.expect("the saving admin sees it").shared.expect("the shared slot");
+        assert_eq!((shown.private_key.as_str(), shown.private_key_set, shown.key_id.as_str()), ("", true, "KEYID00001"));
+
+        // Only an admin sees the IDs, and nobody sees the key.
+        let as_admin = get_server_configuration((), &Some(&admin), conn)?;
+        assert_eq!(as_admin.apns_config.unwrap().shared.unwrap().team_id, "TEAM123456");
+        assert!(get_server_configuration((), &Some(&other), conn)?.apns_config.is_none());
+        assert!(get_server_configuration((), &None, conn)?.apns_config.is_none());
+
+        // Saving the configuration back as it was read (blank key) keeps the stored key; a new key ID alone does too.
+        config.apns_config = Some(ApnsConfig { shared: key("TEAM123456", "KEYID00002", ""), ..Default::default() });
+        configure_server(config.clone(), &admin, conn)?;
+        let keys = stored_keys(conn).unwrap();
+        assert_eq!(keys.len(), 1);
+        assert_eq!((keys[0].key_id.as_str(), keys[0].private_key.trim()), ("KEYID00002", pem().trim()));
+
+        // An unset message leaves everything alone; a slot sent entirely blank is removed.
+        config.apns_config = None;
+        configure_server(config.clone(), &admin, conn)?;
+        assert_eq!(stored_keys(conn).unwrap().len(), 1);
+        config.apns_config = Some(ApnsConfig { shared: key("", "", ""), ..Default::default() });
+        configure_server(config, &admin, conn)?;
+        assert!(stored_keys(conn).unwrap().is_empty());
+        Ok(())
+    });
+}
+
+#[test]
+fn a_key_that_cannot_sign_or_a_half_key_is_refused_and_nothing_is_saved() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        diesel::delete(apns_credentials::table).execute(conn).unwrap();
+        let try_save = |conn: &mut crate::db_connection::PgPooledConnection, config: ApnsConfig| apns_config::save(&config, conn).unwrap_err();
+
+        let junk = try_save(conn, ApnsConfig { shared: key("TEAM123456", "KEYID00001", "not a key"), ..Default::default() });
+        assert_eq!((junk.code(), junk.message()), (Code::InvalidArgument, "apns_private_key_invalid"));
+        // A key with no team ID (and none to borrow from the shared slot).
+        let no_team = try_save(conn, ApnsConfig { production: key("", "KEYID00001", &pem()), ..Default::default() });
+        assert_eq!(no_team.message(), "apns_team_id_required");
+        // Blank private key with nothing stored to keep.
+        let no_key = try_save(conn, ApnsConfig { shared: key("TEAM123456", "KEYID00001", ""), ..Default::default() });
+        assert_eq!(no_key.message(), "apns_private_key_required");
+        // A per-environment slot is a key or nothing.
+        let team_only = try_save(conn, ApnsConfig { sandbox: key("TEAM123456", "", ""), ..Default::default() });
+        assert_eq!(team_only.message(), "apns_key_required");
+        assert!(stored_keys(conn).unwrap().is_empty());
+
+        // The per-environment key borrows the shared slot's team.
+        apns_config::save(&ApnsConfig { shared: key("TEAM123456", "", ""), sandbox: key("", "SANDBOXKEY", &pem()), ..Default::default() }, conn).unwrap();
+        assert_eq!(stored_keys(conn).unwrap().len(), 2);
+        Ok(())
+    });
+}
