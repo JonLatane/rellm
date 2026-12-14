@@ -49,23 +49,26 @@ final class RellmProfileModel: ObservableObject {
         started = true
         loadError = nil
         viewer = await session.viewer(host: host)
-        let own = ownAccount
-        readAccountId = (own ?? account)?.id
-        // Read as the account whose profile it is, when it is the reader's own: asked as another account (or none) of the server,
-        // the profile isn't necessarily readable, nor is it "yours".
-        let viewerId = own?.userId ?? viewer?.userId
+        // One account for this whole attempt -- the reader's own when it is their profile (asked as another account, or none, the
+        // profile isn't necessarily readable, nor is it "yours"), else the server's active one -- used for both lookups, and
+        // remembered with the details only once they have been read, so what is shown and what a tap does are one account.
+        let candidate = ownAccount ?? account
         do {
             var found: ProfileDetail?
+            var readAs = candidate
             do {
-                found = try await read(as: own?.id, viewerId: viewerId)
-            } catch AccountError.sessionEnded where own != nil {
-                // The account's session turned out to be over (the book now says so): carry on as whoever is the server's active account
-                // now -- their viewer, their relationship -- so what is shown and what a follow sends are one account.
+                found = try await read(as: candidate?.id, viewerId: candidate?.userId)
+            } catch AccountError.sessionEnded where candidate != nil {
+                // The account's session turned out to be over (the book now says so): carry on as whoever is the server's active
+                // account now -- their viewer, their relationship.
                 viewer = await session.viewer(host: host, refresh: true)
-                readAccountId = account?.id
-                found = try await read(as: nil, viewerId: viewer?.userId)
+                readAs = account
+                found = try await read(as: readAs?.id, viewerId: readAs?.userId)
             }
-            if let found { detail = found }
+            if let found {
+                detail = found
+                readAccountId = readAs?.id
+            }
             if detail == nil { loadError = "Couldn't load this profile's details." }
         } catch {
             // The header (from the lighter lookup) stays; only the extras are missing -- and the reader is told, not left guessing.

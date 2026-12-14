@@ -75,7 +75,8 @@ struct SectionHeader<Trailing: View>: View {
             } else if let heading {
                 heading
             } else {
-                Text(title).font(.title3.weight(.bold))
+                // The heading keeps its words whole; it is the controls beside it that give way on a narrow row.
+                Text(title).font(.title3.weight(.bold)).lineLimit(1).minimumScaleFactor(0.8).layoutPriority(1)
             }
             Spacer(minLength: 0)
             trailing()

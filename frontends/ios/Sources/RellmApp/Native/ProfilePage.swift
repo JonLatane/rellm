@@ -110,7 +110,7 @@ struct ProfileLoaded: View {
                 if summary.isRellm {
                     VStack(alignment: .leading, spacing: 8) {
                         SectionHeader(title: "Events", leading: AnyView(EventFilterToolbarButton(model: models.events))) {
-                            EventLayoutPicker(model: models.events).frame(width: 150)
+                            EventLayoutPicker(model: models.events).frame(maxWidth: 150)
                             EventToolbarButtons(model: models.events)
                         }
                         EventsContent(model: models.events, showControls: false, strip: true).padding(.horizontal, 12)
