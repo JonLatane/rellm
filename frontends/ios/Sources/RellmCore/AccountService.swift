@@ -164,6 +164,8 @@ actor AccountService {
     /// Records a registration only if the account's push state is still the one it was made under.
     func notePushRegistered(_ accountId: String, _ device: PushDevice, session: String, epoch: Int) {
         guard pushEpoch(accountId) == epoch else { return }
+        // (Only if the session is still the one it was made under: a sign-in during the call replaced it, and the next sync registers under the new one.)
+        guard book.rellm.first(where: { $0.id == accountId })?.refreshToken == session else { return }
         pushRegistrations.didRegister(accountId, device, session: session)
     }
 

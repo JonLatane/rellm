@@ -38,7 +38,7 @@ pub fn register_apns_device(
     let mut failure: Option<Status> = None;
     let outcome = conn.transaction::<(), diesel::result::Error, _>(|conn| {
         let step = (|| {
-            models::lock_session_for_device_registration(session, conn)?;
+            models::lock_session_for_device_registration(user.id, session, conn)?;
             models::lock_apns_devices_of(user.id, conn)?;
             models::delete_apns_device(user.id, &device_token, conn)?;
             models::upsert_apns_device(&new_device, conn)?;

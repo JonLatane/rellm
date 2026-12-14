@@ -34,7 +34,7 @@ pub fn register_fcm_device(
     let mut failure: Option<Status> = None;
     let outcome = conn.transaction::<(), diesel::result::Error, _>(|conn| {
         let step = (|| {
-            models::lock_session_for_device_registration(session, conn)?;
+            models::lock_session_for_device_registration(user.id, session, conn)?;
             models::lock_fcm_devices_of(user.id, conn)?;
             models::delete_fcm_device(user.id, &registration_token, conn)?;
             models::upsert_fcm_device(&new_device, conn)?;

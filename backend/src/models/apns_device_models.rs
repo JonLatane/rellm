@@ -4,7 +4,7 @@ use diesel::*;
 use tonic::{Code, Status};
 
 use crate::db_connection::PgPooledConnection;
-use crate::schema::{apns_devices, user_refresh_tokens};
+use crate::schema::{apns_devices, user_refresh_tokens, users};
 
 /// A native app install's Apple Push Notification service token, registered for one user -- see
 /// `RegisterApnsDevice`'s own RPC doc comment.
@@ -61,18 +61,26 @@ pub fn delete_apns_device(user_id: i64, device_token: &str, conn: &mut PgPooledC
     Ok(())
 }
 
-/// Locks the session a device registration is made under (`FOR KEY SHARE`) for the rest of the transaction, *before* anything else it
-/// writes: signing a session out deletes its row and cascades to its registrations, so taking the session's lock first -- rather than
-/// deleting the old device row and only then, with the insert's foreign key, asking for the session -- gives both the same lock order
-/// (no deadlock that could abort the sign-out), makes a sign-out that is under way finish first, and fails a session that is already gone
-/// as `Unauthenticated`. `None` (no session known) locks nothing.
-pub fn lock_session_for_device_registration(session: Option<i64>, conn: &mut PgPooledConnection) -> Result<(), Status> {
+/// Locks the user and the session a device registration is made under (`FOR KEY SHARE`, in that order) for the rest of the transaction,
+/// *before* anything else it writes. Signing a session out deletes its row and cascades to its registrations, and deleting an account
+/// deletes the user row, which cascades to the sessions and from there to the registrations: taking the same locks in the same order
+/// (user, then session, then device) means none of them can deadlock with a registration and abort -- a sign-out that would then leave
+/// the session active, or an account deletion that fails after part of it was committed. A sign-out or deletion under way finishes
+/// first, and a user or session that is already gone fails as `Unauthenticated`. `None` (no session known) locks only the user.
+pub fn lock_session_for_device_registration(user_id: i64, session: Option<i64>, conn: &mut PgPooledConnection) -> Result<(), Status> {
+    let internal = |_| Status::new(Code::Internal, "error_registering_device");
+    let gone = || Status::new(Code::Unauthenticated, "invalid_auth_token");
+    users::table.filter(users::id.eq(user_id)).select(users::id).for_key_share().first::<i64>(conn).optional().map_err(internal)?.ok_or_else(gone)?;
     let Some(session) = session else { return Ok(()) };
-    match user_refresh_tokens::table.filter(user_refresh_tokens::id.eq(session)).select(user_refresh_tokens::id).for_key_share().first::<i64>(conn).optional() {
-        Ok(Some(_)) => Ok(()),
-        Ok(None) => Err(Status::new(Code::Unauthenticated, "invalid_auth_token")),
-        Err(_) => Err(Status::new(Code::Internal, "error_registering_device")),
-    }
+    user_refresh_tokens::table
+        .filter(user_refresh_tokens::id.eq(session))
+        .select(user_refresh_tokens::id)
+        .for_key_share()
+        .first::<i64>(conn)
+        .optional()
+        .map_err(internal)?
+        .ok_or_else(gone)?;
+    Ok(())
 }
 
 /// A device whose session has expired (but not yet been swept by `delete_expired_tokens`) is not notified, just as its access tokens no

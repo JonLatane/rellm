@@ -158,7 +158,8 @@ suspend fun AccountService.syncPush(device: PushDevice?, enabled: Boolean, retir
                 state.setRegistering(action.accountId, call)
                 val registered = try { pushCall("RegisterFcmDevice", request, action.accountId) } finally { state.setRegistering(action.accountId, null) }
                 call.complete(registered)
-                if (registered) state.noteRegistered(action.accountId, device, session, epoch)
+                // (Only if the session is still the one it was made under: a sign-in during the call replaced it, and the next sync registers under the new one.)
+                if (registered && book.rellm.firstOrNull { it.id == action.accountId }?.refreshToken == session) state.noteRegistered(action.accountId, device, session, epoch)
             }
             // (A token that changed within this launch: the old one comes off the server before the new one goes on; if that fails it stays pending.)
             is PushAction.Replace -> if (action.oldToken !in pending && !unregisterCall(action.oldToken, action.accountId)) state.noteStale(action.oldToken)

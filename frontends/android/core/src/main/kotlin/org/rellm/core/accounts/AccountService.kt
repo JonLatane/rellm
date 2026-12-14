@@ -223,7 +223,9 @@ class AccountService(
             update { book ->
                 book.copy(
                     rellm = book.rellm.map {
-                        if (it.id != account.id) it else it.copy(
+                        // (Only the record this refresh was made for: a sign-in that replaced the session meanwhile has its own tokens, which an older
+                        // session's answer must not overwrite.)
+                        if (it.id != account.id || it.refreshToken != account.refreshToken) it else it.copy(
                             accessToken = response.accessToken.token, accessTokenExpiresAt = response.accessToken.expiryMillis(),
                             // A renewed refresh token (a sliding expiry) is returned only when there is one to store.
                             refreshToken = if (response.hasRefreshToken() && response.refreshToken.token.isNotEmpty()) response.refreshToken.token else it.refreshToken,
@@ -234,7 +236,7 @@ class AccountService(
             return response.accessToken.token
         } catch (e: RpcException) {
             if (e.isSessionEnded) {
-                update { book -> book.copy(rellm = book.rellm.map { if (it.id == account.id) it.copy(needsPassword = true, accessToken = null, accessTokenExpiresAt = null) else it }) }
+                update { book -> book.copy(rellm = book.rellm.map { if (it.id == account.id && it.refreshToken == account.refreshToken) it.copy(needsPassword = true, accessToken = null, accessTokenExpiresAt = null) else it }) }
                 throw AccountException(AccountError.SESSION_ENDED)
             }
             throw e

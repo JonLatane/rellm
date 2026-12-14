@@ -5,6 +5,7 @@ import org.rellm.core.HttpRequest
 import org.rellm.core.HttpResponse
 import org.rellm.core.HttpTransport
 import org.rellm.core.RellmRpc
+import rellm.Authentication
 import rellm.Messages
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -74,6 +75,8 @@ class PushRegistrationTests {
         val calls = mutableListOf<String>()
         var failRegister = false
         var failUnregisterOf: String? = null
+        /** Runs while a RegisterFcmDevice / AccessToken request is being answered: what happens in the app meanwhile (a sign-in that replaces the session). */
+        var whileAnswering: (() -> Unit)? = null
         private fun frame(flag: Int, payload: ByteArray) = byteArrayOf(flag.toByte()) + java.nio.ByteBuffer.allocate(4).putInt(payload.size).array() + payload
         private fun ok() = HttpResponse(200, mapOf("content-type" to "application/grpc-web+proto"), frame(0, ByteArray(0)) + frame(0x80, "grpc-status: 0\r\n".toByteArray()))
         override suspend fun send(request: HttpRequest): HttpResponse {
@@ -84,12 +87,20 @@ class PushRegistrationTests {
                 "RegisterFcmDevice" -> {
                     val r = Messages.RegisterFcmDeviceRequest.parseFrom(message)
                     calls += "register:${r.registrationToken}:${r.packageName}"
+                    whileAnswering?.invoke()
                     if (failRegister) HttpResponse(503, emptyMap(), ByteArray(0)) else ok()
                 }
                 "UnregisterFcmDevice" -> {
                     val token = Messages.UnregisterFcmDeviceRequest.parseFrom(message).registrationToken
                     calls += "unregister:$token"
                     if (token == failUnregisterOf) HttpResponse(503, emptyMap(), ByteArray(0)) else ok()
+                }
+                "AccessToken" -> {
+                    calls += "access-token"
+                    whileAnswering?.invoke()
+                    val answer = Authentication.AccessTokenResponse.newBuilder()
+                        .setAccessToken(Authentication.ExpirableToken.newBuilder().setToken("access-of-the-old-session")).build()
+                    HttpResponse(200, mapOf("content-type" to "application/grpc-web+proto"), frame(0, answer.toByteArray()) + frame(0x80, "grpc-status: 0\r\n".toByteArray()))
                 }
                 "DeleteRefreshToken" -> { calls += "delete-session"; ok() }
                 else -> HttpResponse(404, emptyMap(), ByteArray(0))
@@ -193,5 +204,34 @@ class PushRegistrationTests {
         service.syncPush(device, enabled = true)
         val done = service.syncPush(device.copy(token = "tok-2"), enabled = true, retiring = listOf(device))
         assertTrue("tok-1" !in done, "the ended account couldn't be asked, so tok-1 is still pending: $done")
+    }
+
+    @Test fun aRegistrationAnsweredAfterASignInReplacedTheSessionIsNotRememberedAsRegistered() = runBlocking {
+        val server = Server()
+        val service = signedIn(server, account("1"))
+        // The reader signs in again (a new refresh token) while the registration is being answered: it was made under the old session.
+        server.whileAnswering = { service.update { book -> book.copy(rellm = book.rellm.map { it.copy(refreshToken = "fresh") }) } }
+        service.syncPush(device, enabled = true)
+        server.whileAnswering = null
+        server.calls.clear()
+        service.syncPush(device, enabled = true)
+        assertEquals(listOf("register:tok-1:org.rellm.app"), server.calls, "registered again, now under the new session")
+        server.calls.clear()
+        service.syncPush(device, enabled = true)
+        assertTrue(server.calls.isEmpty())
+    }
+
+    @Test fun anOlderSessionsRefreshAnswerDoesNotOverwriteTheTokensOfASignInThatReplacedIt() = runBlocking {
+        val server = Server()
+        val service = signedIn(server, account("1").copy(accessToken = "expired"))
+        service.update { book -> book.copy(rellm = book.rellm.map { it.copy(accessToken = null, accessTokenExpiresAt = null) }) }
+        // While the old session's refresh is being answered the reader signs in again: a new refresh token and its own access token.
+        server.whileAnswering = {
+            service.update { book -> book.copy(rellm = book.rellm.map { it.copy(refreshToken = "fresh", accessToken = "access-of-the-new-session", accessTokenExpiresAt = System.currentTimeMillis() + 3_600_000) }) }
+        }
+        service.accessToken(service.book.rellm.first().id)
+        val after = service.book.rellm.first()
+        assertEquals("fresh", after.refreshToken)
+        assertEquals("access-of-the-new-session", after.accessToken)
     }
 }
