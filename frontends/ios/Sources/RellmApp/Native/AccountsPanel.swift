@@ -60,7 +60,8 @@ private struct AccountsPanelContent: View {
     @State private var form = AddFormState()
     @State private var myMediaFor: RellmAccount?
     /// How far the card has been pulled down by its header.
-    @State private var dragY: CGFloat = 0
+    /// (Held in a reference only `PullDown` observes: a touch sample would otherwise rebuild the whole panel.)
+    @State private var pull = FollowingOffset()
     @State private var expandedAccount: String?
 
     init(model: AccountsModel, details: AccountDetailsModel, brandings: ServerBrandingStore, logos: NetworkLogoStore, maxHeight: CGFloat, isOpen: Bool, close: @escaping () -> Void) {
@@ -92,8 +93,7 @@ private struct AccountsPanelContent: View {
             }
         }
         .animation(Motion.smooth, value: model.isBusy)
-        .offset(y: dragY)
-        .opacity(1 - min(0.5, Double(dragY) / 400))
+        .modifier(PullDown(offset: pull))
         // (Each time it opens: a reader with no account goes straight to the form, and other servers' branding is refreshed.)
         .onChange(of: isOpen, initial: true) { _, open in
             if open {
@@ -179,7 +179,7 @@ private struct AccountsPanelContent: View {
                 .onChanged { value in
                     // Only a mostly vertical drag counts; the card follows it down and never goes above where it sits.
                     // A pull that turns sideways or back up lets the card settle back where it sits.
-                    dragY = Self.isDownward(value.translation) ? value.translation.height : 0
+                    pull.value = Self.isDownward(value.translation) ? value.translation.height : 0
                 }
                 .onEnded { value in finish(value) }
         )
@@ -192,7 +192,7 @@ private struct AccountsPanelContent: View {
 
     private func finish(_ value: DragGesture.Value) {
         guard Self.isDownward(value.translation) else {
-            withAnimation(Motion.smooth) { dragY = 0 }
+            withAnimation(Motion.smooth) { pull.value = 0 }
             return
         }
         let far = value.translation.height > Self.dismissDistance
@@ -200,9 +200,9 @@ private struct AccountsPanelContent: View {
         let flick = value.predictedEndTranslation.height > 260
         if far || flick {
             close()
-            dragY = 0
+            pull.value = 0
         } else {
-            withAnimation(Motion.smooth) { dragY = 0 }
+            withAnimation(Motion.smooth) { pull.value = 0 }
         }
     }
 
@@ -1198,5 +1198,16 @@ private struct VideoSheetFlag: ViewModifier {
 
     func body(content: Content) -> some View {
         content.onChange(of: sheetUp) { _, up in video.sheetUp = up }
+    }
+}
+
+/// The card pulled down by its header, fading as it goes. Observes the offset itself so a touch re-runs only this.
+private struct PullDown: ViewModifier {
+    @ObservedObject var offset: FollowingOffset
+
+    func body(content: Content) -> some View {
+        content
+            .offset(y: offset.value)
+            .opacity(1 - min(0.5, Double(offset.value) / 400))
     }
 }
