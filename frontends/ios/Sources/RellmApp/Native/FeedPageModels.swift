@@ -910,41 +910,57 @@ final class UsersModel: ObservableObject {
         }
         guard !asked.isEmpty else { return }
         recompute()
-        await withTaskGroup(of: (FeedSource, Int, Int, Result<RellmDataSource.UsersResult, Error>).self) { group in
-            for (source, page, viewer, ticket) in asked {
-                group.addTask {
-                    // As the account the feed was reserved for (never whichever is active when the request goes out: if that
-                    // session has ended the request fails rather than being answered as a guest).
-                    let guest = viewer == Self.anonymous
-                    guard let data = await session.dataSource(host: source.host, account: guest ? nil : viewer, anonymous: guest) else {
-                        return (source, page, ticket, .failure(RellmClientError.emptyResponse))
-                    }
-                    do { return (source, page, ticket, .success(try await data.users(search: search, page: page))) } catch { return (source, page, ticket, .failure(error)) }
-                }
-            }
-            for await (source, page, ticket, result) in group {
-                // An answer to a different question (another search, a server since switched off and on, someone else signed in)
-                // is dropped.
-                guard gen == generation, var feed = feeds[source], feed.ticket == ticket, feed.viewer == viewer(on: source) else { continue }
-                feed.loading = false
-                switch result {
-                case .success(let result):
-                    let known = Set(feed.users.map(\.id))
-                    feed.users += result.users.filter { !known.contains($0.id) }
-                    feed.hasMore = result.hasMore
-                    feed.page = page + 1
-                    feed.failed = false
-                    feed.failure = nil
-                case .failure(let error):
-                    feed.failed = true
-                    feed.failure = FeedFailure.message(for: error)
-                }
-                feeds[source] = feed
-                recompute()
-            }
+        // One small task per server, each taking in its own answer when it arrives -- not a task group collecting a tuple of
+        // results. Opening People crashed in the Swift runtime as a task finished (`AsyncTask::completeFuture`, a pure-virtual
+        // call: a task completing against freed or corrupted memory), starting with the build whose group child result became
+        // a `Result<UsersResult, Error>` (#291); this keeps the machinery plain. (A mitigation: the cause was not reproduced
+        // outside the app.) A task keeps going if whoever awaits it is cancelled; its answer is still checked against the
+        // generation and ticket.
+        var requests: [Task<Void, Never>] = []
+        for (source, page, viewer, ticket) in asked {
+            requests.append(Task.detached { [weak self] in
+                let result = await Self.fetchPage(session: session, source: source, page: page, viewer: viewer, search: search)
+                await self?.take(result, from: source, page: page, ticket: ticket, generation: gen)
+            })
         }
+        for request in requests { await request.value }
         guard gen == generation else { return }
         await session.reload()
+    }
+
+    /// One page of one server's people, as the account the feed was reserved for (never whichever is active when the request goes
+    /// out: if that session has ended the request fails rather than being answered as a guest).
+    private nonisolated static func fetchPage(
+        session: NativeSession, source: FeedSource, page: Int, viewer: String, search: String
+    ) async -> Result<RellmDataSource.UsersResult, Error> {
+        let guest = viewer == anonymous
+        guard let data = await session.dataSource(host: source.host, account: guest ? nil : viewer, anonymous: guest) else {
+            return .failure(RellmClientError.emptyResponse)
+        }
+        do { return .success(try await data.users(search: search, page: page)) } catch { return .failure(error) }
+    }
+
+    /// An answer to a different question (another search, a server since switched off and on, someone else signed in) is dropped.
+    private func take(
+        _ result: Result<RellmDataSource.UsersResult, Error>, from source: FeedSource, page: Int, ticket: Int, generation gen: Int
+    ) {
+        guard gen == generation, var feed = feeds[source], feed.ticket == ticket, feed.viewer == viewer(on: source) else { return }
+        feed.loading = false
+        switch result {
+        case .success(let result):
+            // (Nobody appears twice, even if one page repeats them: the list is keyed by who they are.)
+            var known = Set(feed.users.map(\.id))
+            feed.users += result.users.filter { known.insert($0.id).inserted }
+            feed.hasMore = result.hasMore
+            feed.page = page + 1
+            feed.failed = false
+            feed.failure = nil
+        case .failure(let error):
+            feed.failed = true
+            feed.failure = FeedFailure.message(for: error)
+        }
+        feeds[source] = feed
+        recompute()
     }
 
     private func recompute() {
