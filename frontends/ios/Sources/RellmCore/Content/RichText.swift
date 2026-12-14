@@ -144,6 +144,15 @@ indirect enum RichInline: Equatable, Sendable {
     case image(url: String, alt: String)
     case lineBreak
 
+    /// `inlines` cut at its top-level line breaks (a README's badges, one to a line): each line without the break itself.
+    static func lines(_ inlines: [RichInline]) -> [[RichInline]] {
+        var result: [[RichInline]] = [[]]
+        for inline in inlines {
+            if case .lineBreak = inline { result.append([]) } else { result[result.count - 1].append(inline) }
+        }
+        return result
+    }
+
     static func plainText(_ inlines: [RichInline]) -> String {
         inlines.map { inline -> String in
             switch inline {

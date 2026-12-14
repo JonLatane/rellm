@@ -410,6 +410,17 @@ final class MarkdownParserTests: XCTestCase {
         XCTAssertEqual(LinkSafety.safeURL("https://x.example/a b"), "https://x.example/a%20b")
     }
 
+    /// Badges written one to a line parse as images separated by a line break; the view lays each line out as its own row.
+    func testLinesSplitAtLineBreaks() {
+        let blocks = parse("![a](https://x.example/a.svg)\n![b](https://x.example/b.svg)")
+        guard case .paragraph(let inlines)? = blocks.first else { return XCTFail("not a paragraph") }
+        XCTAssertEqual(RichInline.lines(inlines), [
+            [.image(url: "https://x.example/a.svg", alt: "a")],
+            [.image(url: "https://x.example/b.svg", alt: "b")],
+        ])
+        XCTAssertEqual(RichInline.lines([.text("x", []), .image(url: "https://x.example/a.svg", alt: "")]).count, 1)
+    }
+
     func testEmptyInput() {
         XCTAssertEqual(parse(""), [])
         XCTAssertEqual(parse("   \n\n  "), [])
