@@ -526,13 +526,14 @@ private fun SignInForm(config: ServerConfiguration, latest: () -> ServerConfigur
     HorizontalDivider()
     SectionHeader("Push notifications", Modifier)
     Note("The keys this server notifies the native apps' devices with (new Messages and fulfillment notes). Browsers use the Web Push keys on the web app. A private key is never shown again once saved.")
-    ApnsKeysCard(config, latest, saving, save)
-    FcmKeyCard(config, latest, saving, save)
+    ApnsKeysCard(config, latest, saving, error, save)
+    FcmKeyCard(config, latest, saving, error, save)
 }
 
 /** Apple Push (APNs): three key slots, a private key write-only (blank keeps the saved one). Saving replaces the server's `APNS_*` environment variables entirely. */
 @Composable
-private fun ApnsKeysCard(config: ServerConfiguration, latest: () -> ServerConfiguration, saving: Boolean, save: Save) {
+private fun ApnsKeysCard(config: ServerConfiguration, latest: () -> ServerConfiguration, saving: Boolean, saveError: String?, save: Save) {
+    var refused by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var expanded by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf(ApnsKeysDraft.of(config)) }
@@ -563,12 +564,14 @@ private fun ApnsKeysCard(config: ServerConfiguration, latest: () -> ServerConfig
                     visualTransformation = PasswordVisualTransformation(), keyboardOptions = SecretKeyboard,
                 )
             }
+            if (refused) saveError?.let { ErrorLine(it) }
             failure?.let { ErrorLine(it) }
             Button({
                 val form = draft
                 scope.launch {
                     failure = null
-                    if (!save { form.apply(it) }) return@launch
+                    refused = false
+                    if (!save { form.apply(it) }) { refused = true; return@launch }
                     // The server's answer, read back: an older server accepts the call and ignores the keys, and a saved key's IDs only change with its private key.
                     val answer = latest()
                     if (form.isConfirmedBy(answer)) { val fresh = ApnsKeysDraft.of(answer); draft = fresh; saved = fresh }
@@ -581,7 +584,8 @@ private fun ApnsKeysCard(config: ServerConfiguration, latest: () -> ServerConfig
 
 /** Firebase Push (FCM): the service account key file, write-only (a blank file keeps the saved one; Remove clears it). Saving replaces the server's `FCM_SERVICE_ACCOUNT_JSON` environment variable. */
 @Composable
-private fun FcmKeyCard(config: ServerConfiguration, latest: () -> ServerConfiguration, saving: Boolean, save: Save) {
+private fun FcmKeyCard(config: ServerConfiguration, latest: () -> ServerConfiguration, saving: Boolean, saveError: String?, save: Save) {
+    var refused by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var expanded by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf(FcmKeyDraft.of(config)) }
@@ -605,12 +609,14 @@ private fun FcmKeyCard(config: ServerConfiguration, latest: () -> ServerConfigur
                 visualTransformation = PasswordVisualTransformation(), keyboardOptions = SecretKeyboard,
             )
             Note("In the Firebase console: Project settings, Service accounts, Generate new private key, then paste the file's contents. The account needs the Firebase Cloud Messaging API Admin (or Firebase Admin SDK Administrator) role. Leave it blank to keep the saved one.")
+            if (refused) saveError?.let { ErrorLine(it) }
             failure?.let { ErrorLine(it) }
             Button({
                 val form = draft
                 scope.launch {
                     failure = null
-                    if (!save { form.apply(it) }) return@launch
+                    refused = false
+                    if (!save { form.apply(it) }) { refused = true; return@launch }
                     // The server's answer, read back: an older server accepts the call and ignores the key.
                     val answer = latest()
                     if (form.isConfirmedBy(answer)) draft = FcmKeyDraft.of(answer) else failure = "The server didn't store the key. It may be too old to keep it here."
@@ -620,7 +626,8 @@ private fun FcmKeyCard(config: ServerConfiguration, latest: () -> ServerConfigur
                 TextButton({
                     scope.launch {
                         failure = null
-                        if (!save { FcmKeyDraft.remove(it) }) return@launch
+                        refused = false
+                        if (!save { FcmKeyDraft.remove(it) }) { refused = true; return@launch }
                         val answer = latest()
                         if (FcmKeyDraft.isRemovalConfirmedBy(answer)) draft = FcmKeyDraft.of(answer) else failure = "The server didn't remove the key. It may be too old to keep it here."
                     }

@@ -92,17 +92,17 @@ pub fn save(config: &FcmConfig, conn: &mut PgPooledConnection) -> Result<bool, S
     }
     // (Only the *kind* of problem is reported: what's wrong with the file's shape, never a piece of it.)
     FcmCredentials::parse_checked(json).map_err(refusal)?;
-    if stored_json(conn).map_err(internal)?.as_deref() == Some(json) {
-        return Ok(false);
-    }
-    diesel::insert_into(fcm_credentials::table)
-        .values((fcm_credentials::id.eq(true), fcm_credentials::service_account_json.eq(json)))
-        .on_conflict(fcm_credentials::id)
-        .do_update()
-        .set((fcm_credentials::service_account_json.eq(json), fcm_credentials::updated_at.eq(diesel::dsl::now)))
-        .execute(conn)
-        .map_err(internal)?;
+    // One statement decides "unchanged": the conflicting row is locked and re-checked as it is updated, so another admin's rotation
+    // committed meanwhile is overwritten (never skipped on a stale read), and the row count says whether anything was written.
+    let written = diesel::sql_query(
+        "INSERT INTO fcm_credentials (id, service_account_json) VALUES (TRUE, $1) \
+         ON CONFLICT (id) DO UPDATE SET service_account_json = EXCLUDED.service_account_json, updated_at = NOW() \
+         WHERE fcm_credentials.service_account_json IS DISTINCT FROM EXCLUDED.service_account_json",
+    )
+    .bind::<diesel::sql_types::Text, _>(json)
+    .execute(conn)
+    .map_err(internal)?;
     // (No `FcmSender::invalidate()` here: the caller's transaction may not have committed yet, and a send that reads the old row in
     // between would cache it afresh. `ConfigureServer` invalidates once it has committed.)
-    Ok(true)
+    Ok(written > 0)
 }
