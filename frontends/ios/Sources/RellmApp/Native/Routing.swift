@@ -36,6 +36,7 @@ struct RouteDestination: View {
         case .fulfillmentThread(let accountId, let threadId, let admin): FulfillmentThreadRoute(accountId: accountId, threadId: threadId, admin: admin)
         case .editProfile(let accountId): EditProfilePage(accountId: accountId)
         case .serverSettings(let host): ServerSettingsPage(host: host)
+        case .sessions: AllSessionsPage()
         }
     }
 }

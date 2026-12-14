@@ -28,6 +28,10 @@ struct RellmDataSource: Sendable {
     /// Never use an account, even one that signs in meanwhile: a guest's listing must be a guest's. (`accountId` nil alone means
     /// "whichever account is active when the request goes out".)
     var anonymous = false
+    /// Let an account that is switched off (still signed in) act, when `accountId` names it: for managing that account's own signed-in
+    /// devices, which switching an account off doesn't end. Browsing and everything else leaves it `false`, so a switched-off account is
+    /// never used to read or post. It never lets another account, or a guest, stand in.
+    var includesSwitchedOff = false
 
     var source: FeedSource { FeedSource(kind: .rellm, host: endpoint.host) }
 
@@ -36,7 +40,7 @@ struct RellmDataSource: Sendable {
         if anonymous { return nil }
         let book = await accounts.book
         if let accountId {
-            return book.rellm.first { $0.id == accountId && $0.host == endpoint.host && $0.enabled && !$0.needsPassword }
+            return book.rellm.first { $0.id == accountId && $0.host == endpoint.host && ($0.enabled || includesSwitchedOff) && !$0.needsPassword }
         }
         return book.activeRellmAccount(on: endpoint.host)
     }
