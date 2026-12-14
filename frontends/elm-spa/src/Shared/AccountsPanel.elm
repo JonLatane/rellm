@@ -4772,9 +4772,10 @@ sendUpdate req msg model =
                         , notificationErrors = Dict.remove id model.notificationErrors
                       }
                     , -- Another tab subscribed this browser: read its keys here too, so this tab can register it again for a
-                      -- later sign-in. (Only while this tab knows of none -- a re-registration broadcasts too, and two tabs
-                      -- must not keep answering each other.)
-                      if model.browserPushSubscription == Nothing then
+                      -- later sign-in. (Only while this tab knows of none, or of a different one -- another tab replaced the browser's
+                      -- subscription, so the keys held here are dead. A re-registration broadcasts too, and two tabs that already
+                      -- agree must not keep answering each other.)
+                      if (model.browserPushSubscription |> Maybe.map .endpoint) /= Just endpoint then
                         Ports.checkPushSubscription Encode.null
 
                       else

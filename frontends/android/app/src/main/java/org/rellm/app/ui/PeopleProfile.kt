@@ -349,7 +349,9 @@ fun ProfilePage(ref: ProfileRef) {
                     }) { Text("Message") }
                     // The reader's own account with this user ID on this server: known from the book alone (the first account on a server isn't
                     // necessarily the one being looked at).
-                    if (profile.self) Button({ (profile.userId?.let { book.ownRellmAccount(host, it) } ?: book.activeRellmAccount(host))?.let { nav.push(Route.EditProfile(it.id)) } }) { Text("Edit Profile") }
+                    // (Only the account that *is* this person: another account on the same server would edit someone else's profile.)
+                    val ownAccount = profile.userId?.let { book.ownRellmAccount(host, it) }
+                    if (profile.self && ownAccount != null) Button({ nav.push(Route.EditProfile(ownAccount.id)) }) { Text("Edit Profile") }
                     if (profile.self && profile.approvesFollowers && profile.userId != null) OutlinedButton({ nav.push(Route.UserList(host, profile.userId, UserListKind.REQUESTS)) }) { Text("Follow Requests") }
                     profile.webUrl?.let { url ->
                         val context = androidx.compose.ui.platform.LocalContext.current

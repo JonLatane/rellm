@@ -45,8 +45,14 @@ pub fn upsert_push_subscription(
         .on_conflict((push_subscriptions::user_id, push_subscriptions::endpoint))
         .do_update()
         .set((
-            push_subscriptions::p256dh_key.eq(&new_subscription.p256dh_key),
-            push_subscriptions::auth_key.eq(&new_subscription.auth_key),
+            // The keys go with the session they were made for: a late registration of an *older* session leaves the newer one's keys alone
+            // (the row is bound to the newer session, and its keys must be the ones that session registered). A row with no session yet takes any.
+            push_subscriptions::p256dh_key.eq(diesel::dsl::sql::<diesel::sql_types::Text>(
+                "CASE WHEN excluded.refresh_token_id IS NULL OR push_subscriptions.refresh_token_id IS NULL OR excluded.refresh_token_id >= push_subscriptions.refresh_token_id THEN excluded.p256dh_key ELSE push_subscriptions.p256dh_key END",
+            )),
+            push_subscriptions::auth_key.eq(diesel::dsl::sql::<diesel::sql_types::Text>(
+                "CASE WHEN excluded.refresh_token_id IS NULL OR push_subscriptions.refresh_token_id IS NULL OR excluded.refresh_token_id >= push_subscriptions.refresh_token_id THEN excluded.auth_key ELSE push_subscriptions.auth_key END",
+            )),
             // `GREATEST` ignores NULLs: a row with no session yet takes the new one, and the highest session number stays.
             push_subscriptions::refresh_token_id.eq(diesel::dsl::sql::<diesel::sql_types::Nullable<diesel::sql_types::Int8>>(
                 "GREATEST(push_subscriptions.refresh_token_id, excluded.refresh_token_id)",

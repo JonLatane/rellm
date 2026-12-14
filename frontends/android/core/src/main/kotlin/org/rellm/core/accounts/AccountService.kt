@@ -263,8 +263,14 @@ class AccountService(
             signOutBeginning(account)
         } finally {
             push.endTeardown(accountId)
+            // A sign-in that replaced the session meanwhile had its push sync skipped while this sign-out was tearing the account down: ask again.
+            if (book.rellm.any { it.id == accountId }) _pushResync.value += 1
         }
     }
+
+    private val _pushResync = MutableStateFlow(0)
+    /** Bumps when a sign-out ended and left a replacement session for the same account: push registrations must be synced again. */
+    val pushResync: StateFlow<Int> = _pushResync.asStateFlow()
 
     private suspend fun signOutBeginning(account: RellmAccount) {
         val accountId = account.id

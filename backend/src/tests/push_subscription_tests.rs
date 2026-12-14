@@ -221,9 +221,13 @@ fn a_late_registration_of_an_older_session_does_not_take_the_row_back() {
     conn.test_transaction::<_, tonic::Status, _>(|conn| {
         let a = create_user(conn, "webpush_older_late");
         let (older, newer) = (session(conn, a.id), session(conn, a.id));
-        register_push_subscription(subscription_request(), &a, Some(newer), conn)?;
-        // The older login's registration arrives after the newer one's.
-        register_push_subscription(subscription_request(), &a, Some(older), conn)?;
+        let keyed = |p256dh: &str| RegisterPushSubscriptionRequest { p256dh_key: p256dh.to_string(), ..subscription_request() };
+        register_push_subscription(keyed("newer-keys"), &a, Some(newer), conn)?;
+        // The older login's registration arrives after the newer one's, with keys of its own: the row keeps the newer session's keys too.
+        register_push_subscription(keyed("older-keys"), &a, Some(older), conn)?;
+        let rows = crate::models::get_push_subscriptions_for_users(&[a.id], conn)?;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].p256dh_key, "newer-keys");
         // Signing out the newer session takes the subscription with it: it is not left bound to the older one.
         sign_out(conn, newer);
         assert!(!status(conn, &a));

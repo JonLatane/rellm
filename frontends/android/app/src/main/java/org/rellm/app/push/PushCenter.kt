@@ -11,6 +11,7 @@ import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -76,6 +77,8 @@ class PushCenter(private val context: Context, private val accounts: AccountServ
                 .distinctUntilChanged()
                 .collect { sync(); askIfNeeded() }
         }
+        // A sign-out that ended on an account a newer sign-in had taken over: that sign-in's sync was skipped while the sign-out ran.
+        scope.launch { accounts.pushResync.drop(1).collect { sync() } }
     }
 
     /** Firebase handed out a (new) token. The one it replaced is taken off the servers (it is remembered until that has been tried). */
