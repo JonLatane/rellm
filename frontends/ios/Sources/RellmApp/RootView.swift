@@ -64,8 +64,12 @@ private struct MainTabs: View {
     private static let restingInsetLimit: CGFloat = 60
 
     @State private var selection = "home"
-    /// A sideways swipe between tabs in progress: how far the pages are dragged (`TabSwipeRecognizer`).
-    @State private var dragOffset: CGFloat = 0
+    /// A sideways swipe between tabs in progress: how far the pages are dragged (`TabSwipeRecognizer`). Held in `@State` as a plain
+    /// reference -- never `@StateObject`/`@ObservedObject` here -- so this view does *not* re-run its body for every touch sample:
+    /// only `TabDragOffset`, which reads it, does. (Re-running `MainTabs.body` per touch rebuilt every `TabPage`, whose closure
+    /// inputs SwiftUI can't compare, which is what made following the finger choppy while the release animation, run by the render
+    /// server, stayed smooth.)
+    @State private var drag = TabDragState()
     /// Tabs that have been shown: their pages exist (and keep their state) from then on.
     @State private var visited: Set<String> = ["home"]
     /// Tabs with a page pushed over their first one (a post, a profile): swiping sideways there is the back gesture's, not the tabs'.
@@ -372,11 +376,13 @@ private struct MainTabs: View {
                     }
                 }
                 .frame(width: size.width, height: size.height)
-                .offset(x: CGFloat(index - selected) * size.width + dragOffset)
+                .offset(x: CGFloat(index - selected) * size.width)
                 .allowsHitTesting(index == selected && !session.accountsOpen && session.panel == nil && session.eventPreview == nil)
                 .accessibilityHidden(index != selected || covered)
             }
         }
+        // (All the pages move together with the finger; see `TabDragOffset`.)
+        .modifier(TabDragOffset(drag: drag))
         .frame(width: size.width, height: size.height)
         .clipped()
         .animation(reduceMotion ? nil : Animation.smooth(duration: 0.35), value: selection)
@@ -398,7 +404,7 @@ private struct MainTabs: View {
                 changed: { x in
                     // Past the first or last tab the pages resist.
                     let atEdge = (x > 0 && selected == 0) || (x < 0 && selected == items.count - 1)
-                    dragOffset = atEdge ? rubberBand(x, limit: size.width) : x
+                    drag.set(atEdge ? rubberBand(x, limit: size.width) : x)
                 },
                 ended: { translation, velocity in
                     // Where the pages would come to rest: the nearest tab to where they are, a decisive flick counting for
@@ -409,13 +415,13 @@ private struct MainTabs: View {
                     step = max(-1, min(1, step))
                     let target = max(0, min(items.count - 1, selected + step))
                     withAnimation(reduceMotion ? nil : .smooth(duration: 0.32)) {
-                        dragOffset = 0
+                        drag.set(0)
                         selection = items[target].id
                     }
                 },
                 cancelled: {
                     // A touch the system took away (a call, a scroll that won) puts the pages back.
-                    withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { dragOffset = 0 }
+                    withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { drag.set(0) }
                 }))
     }
 
