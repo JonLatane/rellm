@@ -75,7 +75,8 @@ final class RellmProfileModel: ObservableObject {
 
     private func read(as accountId: String?, viewerId: String?) async throws -> ProfileDetail? {
         guard let data = session.dataSource(host: host, account: accountId) else { return nil }
-        if let found = try await data.profile(username: username, viewerId: viewerId) { return found }
+        // A username that now belongs to someone else (it was reassigned since the header was read) is not this person.
+        if let found = try await data.profile(username: username, viewerId: viewerId), userId == nil || found.id == userId { return found }
         // A username the reader's request can't see (or one that was changed): the ID the header was read by.
         if let userId { return try await data.profile(id: userId, viewerId: viewerId) }
         return nil

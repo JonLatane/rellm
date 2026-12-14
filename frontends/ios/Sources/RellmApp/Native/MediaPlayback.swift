@@ -698,6 +698,9 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
         mountedHosts[host] = max((mountedHosts[host] ?? 1) - 1, 0)
         if mountedHosts[host] == 0 { mountedHosts[host] = nil }
         Task { @MainActor [weak self] in
+            // A real beat: the scroll-away handler (`inlineVisibility`) may run just after `onDisappear`, and a lazy list's own
+            // rebuild of the post remounts it; neither has happened yet when this task is first scheduled.
+            try? await Task.sleep(for: .milliseconds(200))
             guard let self, mountedHosts[host] == nil, inlineHost == host, presented == nil,
                   !isPictureInPicture, !scrollAwayPiPPending, progress.isPlaying else { return }
             close()

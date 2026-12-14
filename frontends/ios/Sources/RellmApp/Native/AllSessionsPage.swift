@@ -15,6 +15,7 @@ struct AllSessionsPage: View {
     @Environment(\.barInset) private var barInset
     /// Not while another tab, or a panel over this one, is showing: the page stays built but reads nothing.
     @Environment(\.tabIsFront) private var tabIsFront
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var model = AllSessionsModel()
     @State private var tab: Tab = .mine
     @State private var interval = SessionsRefreshInterval.standard
@@ -31,7 +32,8 @@ struct AllSessionsPage: View {
         var paused: Bool
         var showing: Bool
         var accounts: [String]
-        var adminServer: String?
+        /// The admin account the Admin tab acts as (not just its server: the first eligible admin there can change).
+        var adminAccountId: String?
     }
 
     var body: some View {
@@ -66,9 +68,9 @@ struct AllSessionsPage: View {
         .barTitle("Sessions")
         .navigationBarTitleDisplayMode(.inline)
         .animation(Motion.smooth, value: accounts.map(\.id))
-        .task(id: PollKey(tab: shownTab, interval: interval, paused: paused, showing: tabIsFront, accounts: accounts.map(\.id), adminServer: adminAccount?.host)) {
+        .task(id: PollKey(tab: shownTab, interval: interval, paused: paused, showing: tabIsFront && scenePhase == .active, accounts: accounts.map(\.id), adminAccountId: adminAccount?.id)) {
             model.prune(keeping: accounts)
-            await model.poll(tab: shownTab == .admin ? .admin : .mine, accounts: accounts, admin: adminAccount, every: paused || !tabIsFront ? nil : interval, session: session)
+            await model.poll(tab: shownTab == .admin ? .admin : .mine, accounts: accounts, admin: adminAccount, every: paused || !tabIsFront || scenePhase != .active ? nil : interval, session: session)
         }
         // An account on another server can reuse a local user ID, so what was unfolded on one server isn't unfolded on the next.
         .onChange(of: adminAccount?.host) { _, _ in expanded = [] }
