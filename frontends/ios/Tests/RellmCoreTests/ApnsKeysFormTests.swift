@@ -78,4 +78,34 @@ final class ApnsKeysFormTests: XCTestCase {
         XCTAssertEqual(ApnsKeysForm.SlotForm(teamID: "TEAM123456").summary, "Team TEAM123456")
         XCTAssertEqual(ApnsKeysForm.SlotForm().summary, "")
     }
+
+    func testASaveIsConfirmedOnlyByAnAnswerShowingWhatWasAsked() {
+        var form = ApnsKeysForm(stored())
+        form[.production].keyID = "PRODKEY001"
+        form[.production].teamID = "TEAM123456"
+        form[.production].privateKey = "pem"
+
+        // A server that predates the setting answers without it.
+        XCTAssertFalse(form.isConfirmed(by: Rellm_ServerConfiguration()))
+        // A current server answers with the slot and says a key is stored.
+        var answered = stored()
+        var production = Rellm_ApnsKey()
+        production.teamID = "TEAM123456"
+        production.keyID = "PRODKEY001"
+        production.privateKeySet = true
+        answered.apnsConfig.production = production
+        XCTAssertTrue(form.isConfirmed(by: answered))
+        // The old key ID coming back (the server keeps a saved key's ID when no key was pasted) is no confirmation.
+        var idOnly = ApnsKeysForm(stored())
+        idOnly[.shared].keyID = "OTHERKEY01"
+        XCTAssertFalse(idOnly.isConfirmed(by: stored()))
+        // Nothing changed: nothing to confirm. Clearing a slot is confirmed by its absence, even when no config comes back at all.
+        XCTAssertTrue(ApnsKeysForm(stored()).isConfirmed(by: Rellm_ServerConfiguration()))
+        var cleared = ApnsKeysForm(stored())
+        cleared[.sandbox] = .init()
+        var withoutSandbox = stored()
+        withoutSandbox.apnsConfig.clearSandbox()
+        XCTAssertTrue(cleared.isConfirmed(by: withoutSandbox))
+        XCTAssertFalse(cleared.isConfirmed(by: stored()))
+    }
 }

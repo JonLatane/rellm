@@ -540,6 +540,10 @@ pub fn configure_server(
             let mut proto = configuration.to_proto();
             proto.app_store_connect_config = crate::logic::app_store_connect::connect_config_proto(conn);
             proto.apns_config = crate::web_push::apns_config::config_proto(conn);
+            // (Now that the keys are committed: a send that read the old ones is not cached over them.)
+            if request.apns_config.is_some() {
+                crate::web_push::apns::ApnsSender::invalidate();
+            }
             Ok(proto)
         }
         Err(_) if connect_refusal.is_some() => Err(connect_refusal.take().unwrap()),

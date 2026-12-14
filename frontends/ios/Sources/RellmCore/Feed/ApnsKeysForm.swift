@@ -119,4 +119,32 @@ public struct ApnsKeysForm: Equatable, Sendable {
         if self[.sandbox] != original[.sandbox] { apns.sandbox = key(sandbox) }
         configuration.apnsConfig = apns
     }
+
+    /// Whether `configuration` -- what the server answered a save with -- shows what this form asked for: each changed slot present
+    /// with the IDs typed (and a private key stored, if one was sent), or absent if it was cleared. A server that predates the
+    /// setting accepts the call and ignores it, and one that keeps a saved key's IDs when none is pasted answers with the old IDs;
+    /// neither must read as saved.
+    func isConfirmed(by configuration: Rellm_ServerConfiguration) -> Bool {
+        let apns = configuration.hasApnsConfig ? configuration.apnsConfig : Rellm_ApnsConfig()
+        for slot in Slot.allCases where self[slot] != original[slot] {
+            let asked = self[slot]
+            let team = asked.teamID.trimmingCharacters(in: .whitespacesAndNewlines)
+            let keyID = asked.keyID.trimmingCharacters(in: .whitespacesAndNewlines)
+            let typedKey = !asked.privateKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let (has, answered): (Bool, Rellm_ApnsKey) = {
+                switch slot {
+                case .shared: return (apns.hasShared, apns.shared)
+                case .production: return (apns.hasProduction, apns.production)
+                case .sandbox: return (apns.hasSandbox, apns.sandbox)
+                }
+            }()
+            if team.isEmpty && keyID.isEmpty && !typedKey {
+                if has { return false }
+            } else {
+                guard has, answered.teamID == team, answered.keyID == keyID else { return false }
+                if typedKey && !answered.privateKeySet { return false }
+            }
+        }
+        return true
+    }
 }

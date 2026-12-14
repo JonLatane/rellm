@@ -24,10 +24,10 @@ struct ServerInfoView: View {
                     row("Server", host)
                 }
                 if info.hasDescription_p, !info.description_p.isEmpty {
-                    Section("Description") { RichBlocksView(blocks: MarkdownParser(base: URL(string: "https://\(host)/")).parse(info.description_p)) }
+                    Section("Description") { RichBlocksView(blocks: MarkdownParser(base: URL(string: "https://\(host)/")).parse(info.description_p).withoutImages) }
                 }
-                if !info.privacyPolicy.isEmpty { Section("Privacy policy") { RichBlocksView(blocks: MarkdownParser(base: URL(string: "https://\(host)/")).parse(info.privacyPolicy)) } }
-                if !info.mediaPolicy.isEmpty { Section("Media policy") { RichBlocksView(blocks: MarkdownParser(base: URL(string: "https://\(host)/")).parse(info.mediaPolicy)) } }
+                if !info.privacyPolicy.isEmpty { Section("Privacy policy") { RichBlocksView(blocks: MarkdownParser(base: URL(string: "https://\(host)/")).parse(info.privacyPolicy).withoutImages) } }
+                if !info.mediaPolicy.isEmpty { Section("Media policy") { RichBlocksView(blocks: MarkdownParser(base: URL(string: "https://\(host)/")).parse(info.mediaPolicy).withoutImages) } }
             } else if let failure {
                 Section { ErrorLine(message: failure) }
             } else {

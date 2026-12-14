@@ -12,7 +12,7 @@
 use diesel::prelude::*;
 use tonic::{Code, Status};
 
-use super::apns::{ApnsCredentials, ApnsEnvironment, ApnsSender};
+use super::apns::{ApnsCredentials, ApnsEnvironment};
 use crate::db_connection::PgPooledConnection;
 use crate::protos::{ApnsConfig, ApnsKey};
 use crate::schema::apns_credentials;
@@ -214,7 +214,8 @@ pub fn save(config: &ApnsConfig, conn: &mut PgPooledConnection) -> Result<(), St
             Ok(Ok(()))
         })
         .map_err(internal)?;
+    // (No `ApnsSender::invalidate()` here: the caller's transaction may not have committed yet, and a send that reads the old rows
+    // in between would cache them afresh. `ConfigureServer` invalidates once it has committed.)
     outcome?;
-    ApnsSender::invalidate();
     Ok(())
 }

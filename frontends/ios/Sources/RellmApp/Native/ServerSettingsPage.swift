@@ -8,7 +8,8 @@ import SwiftUI
 @MainActor
 final class ServerSettingsModel: ObservableObject {
     @Published private(set) var configuration: Rellm_ServerConfiguration?
-    @Published private(set) var isAdmin = true
+    /// Whether the lookup said this account is an admin (false until it answers, and if it fails: the editor never opens on a guess).
+    @Published private(set) var isAdmin = false
     @Published private(set) var loadFailed = false
     @Published private(set) var saving = false
     @Published var error: String?
@@ -29,7 +30,7 @@ final class ServerSettingsModel: ObservableObject {
 
     func load() async {
         guard let data else { return }
-        if let viewer = await session.viewer(host: account.host, refresh: true) { isAdmin = viewer.isAdmin }
+        isAdmin = await session.viewer(host: account.host, refresh: true)?.isAdmin ?? false
         do {
             configuration = try await data.serverConfiguration()
             loadFailed = false
@@ -69,23 +70,46 @@ struct ServerSettingsPage: View {
     @EnvironmentObject private var session: NativeSession
     @EnvironmentObject private var app: AppModel
     @StateObject private var holder = Holder()
+    /// The signed-in account on this server that is an admin (the first one found), once the lookup has run.
+    @State private var adminAccountId: String?
+    @State private var lookedUp = false
+
+    private var accountsHere: [RellmAccount] { session.rellmAccounts.filter { $0.host == host } }
 
     var body: some View {
-        if let account = session.rellmAccounts.first(where: { $0.host == host }) {
-            ServerSettingsHome(model: holder.model(session: session, app: app, account: account), host: host)
-        } else {
-            // (Any server's "info" button leads here: with no account on it there is only what everyone may read.)
-            ServerInfoView(host: host, note: "Sign in as an admin of \(host) to change its settings.")
-                .barTitle("Server Info")
-                .navigationBarTitleDisplayMode(.inline)
+        Group {
+            if let account = accountsHere.first(where: { $0.id == adminAccountId }) {
+                ServerSettingsHome(model: holder.model(session: session, app: app, account: account), host: host)
+            } else if !lookedUp && !accountsHere.isEmpty {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).barTitle("Server Settings")
+            } else {
+                // (Any server's "info" button leads here: without an admin account on it there is only what everyone may read.)
+                ServerInfoView(host: host, note: accountsHere.isEmpty
+                               ? "Sign in as an admin of \(host) to change its settings."
+                               : "Only admins can change \(host)'s settings.")
+                    .barTitle("Server Info")
+            }
+        }
+        .navigationBarTitleDisplayMode(.inline)
+        // Which of the accounts on this server is an admin is asked again whenever the accounts here change.
+        .task(id: accountsHere.map(\.id)) {
+            lookedUp = false
+            var found: String?
+            for account in accountsHere {
+                guard let data = session.dataSource(host: host, account: account.id) else { continue }
+                if (try? await data.viewer())?.isAdmin == true { found = account.id; break }
+            }
+            adminAccountId = found
+            lookedUp = true
         }
     }
 
+    /// One model per account (a different admin account, or one whose session ended, never inherits the previous one's data source).
     @MainActor
     final class Holder: ObservableObject {
         private var created: ServerSettingsModel?
         func model(session: NativeSession, app: AppModel, account: RellmAccount) -> ServerSettingsModel {
-            if let created { return created }
+            if let created, created.account.id == account.id { return created }
             let model = ServerSettingsModel(session: session, app: app, account: account)
             created = model
             return model
@@ -961,14 +985,21 @@ private struct ApnsKeysSection: View {
                 ForEach(ApnsKeysForm.Slot.allCases, id: \.self) { slot in
                     slotFields(slot)
                 }
+                .disabled(model.saving)
                 if let error = model.error { ErrorLine(message: error) }
                 Button {
                     Task {
                         let form = draft
                         if await model.save({ form.apply(to: &$0) }) {
-                            let fresh = ApnsKeysForm(model.current)
-                            draft = fresh
-                            saved = fresh
+                            if form.isConfirmed(by: model.current) {
+                                let fresh = ApnsKeysForm(model.current)
+                                draft = fresh
+                                saved = fresh
+                            } else {
+                                // (An older server accepts the call and ignores the keys; a saved key's IDs only change with its private key.)
+                                model.notice = nil
+                                model.error = "The server didn't store the push keys as typed. It may be too old to keep them here, or a saved key's IDs can only change together with its private key (paste it again)."
+                            }
                         }
                     }
                 } label: {

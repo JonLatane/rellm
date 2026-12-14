@@ -386,6 +386,8 @@ struct CachedSender {
 }
 
 static CURRENT: Mutex<Option<CachedSender>> = Mutex::new(None);
+/// Bumped by every `invalidate`, so a refresh that read the keys before one doesn't publish them afterwards.
+static INVALIDATIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// How long a built sender is trusted before the saved keys are read again (another replica may have changed them).
 const RECHECK_INTERVAL: Duration = Duration::from_secs(30);
 
@@ -407,6 +409,7 @@ impl ApnsSender {
         if let Some(sender) = fresh(&CURRENT.lock().unwrap_or_else(|e| e.into_inner())) {
             return sender;
         }
+        let generation = INVALIDATIONS.load(std::sync::atomic::Ordering::SeqCst);
         let keys = match super::apns_config::stored_keys(conn) {
             Ok(keys) => keys,
             Err(error) => {
@@ -416,6 +419,10 @@ impl ApnsSender {
             }
         };
         let mut cache = CURRENT.lock().unwrap_or_else(|e| e.into_inner());
+        if INVALIDATIONS.load(std::sync::atomic::Ordering::SeqCst) != generation {
+            // A save was committed while these keys were being read: they may be the old ones, so use them for this send only.
+            return Self::build(&keys);
+        }
         if let Some(existing) = cache.as_mut().filter(|c| c.keys == keys) {
             existing.checked = std::time::Instant::now();
             return existing.sender.clone();
@@ -425,8 +432,9 @@ impl ApnsSender {
         sender
     }
 
-    /// Forgets the built sender (after a save on this process), so the next send reads the saved keys.
+    /// Forgets the built sender (after a save has *committed* on this process), so the next send reads the saved keys.
     pub fn invalidate() {
+        INVALIDATIONS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         *CURRENT.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
