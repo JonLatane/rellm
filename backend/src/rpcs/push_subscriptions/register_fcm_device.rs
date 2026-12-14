@@ -8,10 +8,12 @@ use crate::rpcs::validations::*;
 
 /// Registers (or re-registers) `user`'s native Android app registration token -- see `RegisterFcmDevice`'s own RPC doc comment.
 /// Like `register_apns_device` it doesn't check that the server has FCM credentials: a token with nothing configured to send to
-/// it is harmless, and refusing it would make the app special-case a server setting it has no other reason to know about.
+/// it is harmless, and refusing it would make the app special-case a server setting it has no other reason to know about. The registration
+/// belongs to the calling `session` and goes when it does (sign-out, password reset, expiry); the app registers again whenever it signs in.
 pub fn register_fcm_device(
     request: RegisterFcmDeviceRequest,
     user: &models::User,
+    session: Option<i64>,
     conn: &mut PgPooledConnection,
 ) -> Result<(), Status> {
     validate_fcm_registration_token(&request.registration_token)?;
@@ -25,7 +27,7 @@ pub fn register_fcm_device(
         return Err(Status::new(Code::InvalidArgument, "invalid_package_name"));
     }
     let registration_token = request.registration_token.clone();
-    let new_device = models::NewFcmDevice { user_id: user.id, registration_token: request.registration_token, package_name: request.package_name };
+    let new_device = models::NewFcmDevice { user_id: user.id, registration_token: request.registration_token, package_name: request.package_name, refresh_token_id: session };
     // One account's registrations are changed one at a time, all or nothing: the token is put in as the *newest* row (a phone
     // that registers again is the one in use, so a full account sheds its least recently registered devices, never it), and the
     // trim that follows sees exactly this state.

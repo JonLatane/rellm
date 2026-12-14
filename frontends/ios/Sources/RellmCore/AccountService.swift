@@ -162,9 +162,9 @@ actor AccountService {
     }
     func endPushTeardown(_ accountId: String) { pushSigningOut.remove(accountId) }
     /// Records a registration only if the account's push state is still the one it was made under.
-    func notePushRegistered(_ accountId: String, _ device: PushDevice, epoch: Int) {
+    func notePushRegistered(_ accountId: String, _ device: PushDevice, session: String, epoch: Int) {
         guard pushEpoch(accountId) == epoch else { return }
-        pushRegistrations.didRegister(accountId, device)
+        pushRegistrations.didRegister(accountId, device, session: session)
     }
 
     // MARK: Persistence

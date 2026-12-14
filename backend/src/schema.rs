@@ -53,6 +53,7 @@ diesel::table! {
         bundle_id -> Varchar,
         sandbox -> Bool,
         created_at -> Timestamp,
+        refresh_token_id -> Nullable<Int8>,
     }
 }
 
@@ -200,6 +201,7 @@ diesel::table! {
         registration_token -> Varchar,
         package_name -> Varchar,
         created_at -> Timestamp,
+        refresh_token_id -> Nullable<Int8>,
     }
 }
 
@@ -768,6 +770,7 @@ diesel::table! {
 diesel::joinable!(ai_provider_grants -> ai_providers (ai_provider_id));
 diesel::joinable!(ai_provider_grants -> users (grantee_id));
 diesel::joinable!(ai_providers -> users (user_id));
+diesel::joinable!(apns_devices -> user_refresh_tokens (refresh_token_id));
 diesel::joinable!(apns_devices -> users (user_id));
 diesel::joinable!(apple_purchase_intents -> market_products (product_id));
 diesel::joinable!(apple_purchase_intents -> market_subscriptions (subscription_id));
@@ -782,6 +785,7 @@ diesel::joinable!(auth_attempts -> users (user_id));
 diesel::joinable!(contact_consents -> users (user_id));
 diesel::joinable!(event_embeddings -> events (event_id));
 diesel::joinable!(events -> posts (post_id));
+diesel::joinable!(fcm_devices -> user_refresh_tokens (refresh_token_id));
 diesel::joinable!(fcm_devices -> users (user_id));
 diesel::joinable!(federated_accounts -> federated_servers (federated_server_id));
 diesel::joinable!(federated_accounts -> users (user_id));

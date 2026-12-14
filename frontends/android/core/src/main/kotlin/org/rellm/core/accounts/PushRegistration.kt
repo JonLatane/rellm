@@ -26,6 +26,12 @@ sealed interface PushAction {
 /** What this launch has told each server about the device, so a sync only sends what changed. */
 data class PushRegistrations(
     val registered: Map<String, PushDevice> = emptyMap(),
+    /**
+     * The session (the account's refresh token) each registration was made under. The server ties a registration to the session that made it
+     * and drops it when that session ends, so a new session -- the reader signed in again after a password reset or an expired session --
+     * has no registration until it makes one, even for the same device token.
+     */
+    val sessions: Map<String, String> = emptyMap(),
     /** Accounts the server was told (or confirmed) it has no registration for. */
     val off: Set<String> = emptySet(),
 ) {
@@ -40,7 +46,7 @@ data class PushRegistrations(
         for (account in accounts) {
             if (account.needsPassword) continue
             if (enabled && account.enabled) {
-                if (registered[account.id] != device) {
+                if (registered[account.id] != device || sessions[account.id] != account.refreshToken) {
                     val old = registered[account.id]
                     if (old != null && old.token != device.token) actions += PushAction.Replace(account.id, old.token)
                     actions += PushAction.Register(account.id)
@@ -52,10 +58,11 @@ data class PushRegistrations(
         return actions
     }
 
-    fun didRegister(accountId: String, device: PushDevice) = copy(registered = registered + (accountId to device), off = off - accountId)
-    fun didUnregister(accountId: String) = copy(registered = registered - accountId, off = off + accountId)
+    fun didRegister(accountId: String, device: PushDevice, session: String) =
+        copy(registered = registered + (accountId to device), sessions = sessions + (accountId to session), off = off - accountId)
+    fun didUnregister(accountId: String) = copy(registered = registered - accountId, sessions = sessions - accountId, off = off + accountId)
     /** An account that was signed out or removed. */
-    fun forget(accountId: String) = copy(registered = registered - accountId, off = off - accountId)
+    fun forget(accountId: String) = copy(registered = registered - accountId, sessions = sessions - accountId, off = off - accountId)
 }
 
 /** The mutable side of push registration: what was told to whom, and the sign-out choreography that keeps a late registration from outliving it. */
@@ -92,8 +99,8 @@ internal class PushState {
     fun noteUnregistered(accountId: String) = synchronized(lock) { registrations = registrations.didUnregister(accountId) }
 
     /** Records a registration only if the account's push state is still the one it was made under. */
-    fun noteRegistered(accountId: String, device: PushDevice, epoch: Int) = synchronized(lock) {
-        if ((epochs[accountId] ?: 0) == epoch) registrations = registrations.didRegister(accountId, device)
+    fun noteRegistered(accountId: String, device: PushDevice, session: String, epoch: Int) = synchronized(lock) {
+        if ((epochs[accountId] ?: 0) == epoch) registrations = registrations.didRegister(accountId, device, session)
     }
 
     fun noteForgotten(accountId: String) = synchronized(lock) {
@@ -144,12 +151,14 @@ suspend fun AccountService.syncPush(device: PushDevice?, enabled: Boolean, retir
                 // (Not for an account being signed out; and a sign-out waits for this call, `beginTeardown`.)
                 if (state.isSigningOut(action.accountId)) continue
                 val epoch = state.epoch(action.accountId)
+                // (The session the call is made under, read before it: a sign-in that replaces it meanwhile must not be taken for registered.)
+                val session = book.rellm.firstOrNull { it.id == action.accountId }?.refreshToken ?: continue
                 val request = Messages.RegisterFcmDeviceRequest.newBuilder().setRegistrationToken(device.token).setPackageName(device.packageName).build()
                 val call = CompletableDeferred<Boolean>()
                 state.setRegistering(action.accountId, call)
                 val registered = try { pushCall("RegisterFcmDevice", request, action.accountId) } finally { state.setRegistering(action.accountId, null) }
                 call.complete(registered)
-                if (registered) state.noteRegistered(action.accountId, device, epoch)
+                if (registered) state.noteRegistered(action.accountId, device, session, epoch)
             }
             // (A token that changed within this launch: the old one comes off the server before the new one goes on; if that fails it stays pending.)
             is PushAction.Replace -> if (action.oldToken !in pending && !unregisterCall(action.oldToken, action.accountId)) state.noteStale(action.oldToken)

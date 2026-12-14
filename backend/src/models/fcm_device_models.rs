@@ -16,6 +16,8 @@ pub struct FcmDevice {
     pub registration_token: String,
     pub package_name: String,
     pub created_at: SystemTime,
+    /// The session (refresh token) that registered it: the registration goes when the session does. `None` for a row from before sessions were recorded.
+    pub refresh_token_id: Option<i64>,
 }
 
 #[derive(Debug, Insertable)]
@@ -24,18 +26,24 @@ pub struct NewFcmDevice {
     pub user_id: i64,
     pub registration_token: String,
     pub package_name: String,
+    pub refresh_token_id: Option<i64>,
 }
 
 /// Registers `new_device`, or -- if `(user_id, registration_token)` is already on file -- updates its package in place
-/// (re-registering on every launch must never be an error).
+/// (re-registering on every launch must never be an error). It is also bound to the registering session (the row moves to the newest session
+/// that registers it), and a session that has ended meanwhile fails it as `Unauthenticated`.
 pub fn upsert_fcm_device(new_device: &NewFcmDevice, conn: &mut PgPooledConnection) -> Result<FcmDevice, Status> {
     insert_into(fcm_devices::table)
         .values(new_device)
         .on_conflict((fcm_devices::user_id, fcm_devices::registration_token))
         .do_update()
-        .set(fcm_devices::package_name.eq(&new_device.package_name))
+        .set((fcm_devices::package_name.eq(&new_device.package_name), fcm_devices::refresh_token_id.eq(new_device.refresh_token_id)))
         .get_result::<FcmDevice>(conn)
-        .map_err(|_| Status::new(Code::Internal, "error_registering_fcm_device"))
+        .map_err(|e| match e {
+            // The session was signed out between the request being authenticated and this write: nothing to register for.
+            result::Error::DatabaseError(result::DatabaseErrorKind::ForeignKeyViolation, _) => Status::new(Code::Unauthenticated, "invalid_auth_token"),
+            _ => Status::new(Code::Internal, "error_registering_fcm_device"),
+        })
 }
 
 /// Unregisters `user_id`'s `registration_token`. Not an error if no such row exists.

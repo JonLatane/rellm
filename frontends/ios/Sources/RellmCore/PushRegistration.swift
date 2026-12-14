@@ -69,6 +69,10 @@ struct PushRetirements: Codable, Equatable, Sendable {
 /// What this launch has told each server about the device, so a sync only sends what changed.
 struct PushRegistrations: Equatable, Sendable {
     private(set) var registered: [String: PushDevice] = [:]
+    /// The session (the account's refresh token) each registration was made under. The server ties a registration to the session that made
+    /// it and drops it when that session ends, so a new session -- the reader signed in again after a password reset or an expired session --
+    /// has no registration until it makes one, even for the same device token.
+    private(set) var sessions: [String: String] = [:]
     /// Accounts the server was told (or confirmed) it has no registration for.
     private(set) var off: Set<String> = []
 
@@ -80,7 +84,7 @@ struct PushRegistrations: Equatable, Sendable {
         var actions: [PushAction] = []
         for account in accounts where !account.needsPassword {
             if enabled && account.enabled {
-                if registered[account.id] != device {
+                if registered[account.id] != device || sessions[account.id] != account.refreshToken {
                     if let old = registered[account.id], old.token != device.token { actions.append(.replace(accountId: account.id, oldToken: old.token)) }
                     actions.append(.register(accountId: account.id))
                 }
@@ -91,19 +95,22 @@ struct PushRegistrations: Equatable, Sendable {
         return actions
     }
 
-    mutating func didRegister(_ accountId: String, _ device: PushDevice) {
+    mutating func didRegister(_ accountId: String, _ device: PushDevice, session: String) {
         registered[accountId] = device
+        sessions[accountId] = session
         off.remove(accountId)
     }
 
     mutating func didUnregister(_ accountId: String) {
         registered[accountId] = nil
+        sessions[accountId] = nil
         off.insert(accountId)
     }
 
     /// An account that was signed out or removed.
     mutating func forget(_ accountId: String) {
         registered[accountId] = nil
+        sessions[accountId] = nil
         off.remove(accountId)
     }
 }
@@ -152,11 +159,13 @@ extension AccountService {
                 // (Not for an account being signed out; and a sign-out waits for this call, `beginPushTeardown`.)
                 guard !isPushSigningOut(accountId) else { continue }
                 let epoch = pushEpoch(accountId)
+                // (The session the call is made under, read before it: a sign-in that replaces it meanwhile must not be taken for registered.)
+                guard let session = book.rellm.first(where: { $0.id == accountId })?.refreshToken else { continue }
                 let registering = Task { await self.pushCall("RegisterApnsDevice", request, accountId: accountId) }
                 setPushRegistering(accountId, registering)
                 let done = await registering.value
                 setPushRegistering(accountId, nil)
-                if done { notePushRegistered(accountId, device, epoch: epoch) }
+                if done { notePushRegistered(accountId, device, session: session, epoch: epoch) }
             case .replace:
                 continue  // (queued above)
             case .unregister(let accountId):

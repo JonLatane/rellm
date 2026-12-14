@@ -24,7 +24,7 @@ final class PushPlanTests: XCTestCase {
         let first = state.plan(accounts: accounts, device: device, enabled: true)
         XCTAssertEqual(first, [.register(accountId: "rellm:a.example:a"), .unregister(accountId: "rellm:b.example:b")], "an ended session can't be reached")
 
-        state.didRegister("rellm:a.example:a", device)
+        state.didRegister("rellm:a.example:a", device, session: "r")
         state.didUnregister("rellm:b.example:b")
         XCTAssertEqual(state.plan(accounts: accounts, device: device, enabled: true), [], "nothing changed, nothing sent")
     }
@@ -32,7 +32,7 @@ final class PushPlanTests: XCTestCase {
     func testANewTokenRegistersAgainAndSwitchingAnAccountOnOrOffFollows() {
         var state = PushRegistrations()
         let a = account("a")
-        state.didRegister(a.id, device)
+        state.didRegister(a.id, device, session: "r")
         var renewed = device
         renewed.token = String(repeating: "cd", count: 32)
         XCTAssertEqual(
@@ -46,10 +46,23 @@ final class PushPlanTests: XCTestCase {
         XCTAssertEqual(state.plan(accounts: [a], device: device, enabled: true), [.register(accountId: a.id)], "switched back on")
     }
 
+    func testASessionThatReplacesTheOneRegisteredRegistersAgainWithTheSameToken() {
+        // The server drops a registration with the session that made it (a password reset, an expired session); signing in again is a new
+        // session, and the same device token has to be registered under it.
+        var state = PushRegistrations()
+        let a = account("a")
+        state.didRegister(a.id, device, session: "r")
+        var signedInAgain = a
+        signedInAgain.refreshToken = "r2"
+        XCTAssertEqual(state.plan(accounts: [signedInAgain], device: device, enabled: true), [.register(accountId: a.id)])
+        state.didRegister(a.id, device, session: "r2")
+        XCTAssertEqual(state.plan(accounts: [signedInAgain], device: device, enabled: true), [], "registered under the new session")
+    }
+
     func testTurningNotificationsOffUnregistersEverythingAndNoDeviceDoesNothing() {
         var state = PushRegistrations()
         let a = account("a")
-        state.didRegister(a.id, device)
+        state.didRegister(a.id, device, session: "r")
         XCTAssertEqual(state.plan(accounts: [a], device: device, enabled: false), [.unregister(accountId: a.id)])
         XCTAssertEqual(state.plan(accounts: [a], device: nil, enabled: true), [], "no token yet (permission not given)")
     }
@@ -128,7 +141,7 @@ final class PushSyncTests: XCTestCase {
         let epoch = await accounts.pushEpoch(id)
         await accounts.signOut(accountId: id)
         // The registration that was in flight when the reader signed out lands late.
-        await accounts.notePushRegistered(id, device, epoch: epoch)
+        await accounts.notePushRegistered(id, device, session: "r", epoch: epoch)
         let registrations = await accounts.pushRegistrations
         XCTAssertNil(registrations.registered[id], "a signed-back-in account must register again")
     }

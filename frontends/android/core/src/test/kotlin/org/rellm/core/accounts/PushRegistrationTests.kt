@@ -23,6 +23,16 @@ class PushRegistrationTests {
         override fun write(value: String?) { text = value }
     }
 
+    @Test fun aSessionThatReplacesTheOneRegisteredRegistersAgainWithTheSameToken() {
+        // The server drops a registration with the session that made it (a password reset, an expired session); signing in again is a new
+        // session, and the same device token has to be registered under it.
+        val a = account("1")
+        val registered = PushRegistrations().didRegister(a.id, device, a.refreshToken)
+        val signedInAgain = a.copy(refreshToken = "fresh")
+        assertEquals(listOf(PushAction.Register(a.id)), registered.plan(listOf(signedInAgain), device, true))
+        assertEquals(emptyList(), registered.didRegister(a.id, device, "fresh").plan(listOf(signedInAgain), device, true), "registered under the new session")
+    }
+
     @Test fun nothingIsPlannedWithoutADevice() {
         assertEquals(emptyList(), PushRegistrations().plan(listOf(account("1")), null, true))
     }
@@ -34,7 +44,7 @@ class PushRegistrationTests {
         var registrations = PushRegistrations()
         assertEquals(listOf(PushAction.Register(on.id), PushAction.Unregister(off.id)), registrations.plan(listOf(on, off, ended), device, true))
 
-        registrations = registrations.didRegister(on.id, device).didUnregister(off.id)
+        registrations = registrations.didRegister(on.id, device, on.refreshToken).didUnregister(off.id)
         assertEquals(emptyList(), registrations.plan(listOf(on, off, ended), device, true), "nothing changed, nothing sent")
 
         // Switching the account on registers it (and clears its "off" mark); the setting off unregisters everything.
@@ -45,7 +55,7 @@ class PushRegistrationTests {
 
     @Test fun aChangedTokenReplacesTheOldOne() {
         val a = account("1")
-        val registrations = PushRegistrations().didRegister(a.id, device)
+        val registrations = PushRegistrations().didRegister(a.id, device, a.refreshToken)
         val fresh = device.copy(token = "tok-2")
         assertEquals(listOf(PushAction.Replace(a.id, "tok-1"), PushAction.Register(a.id)), registrations.plan(listOf(a), fresh, true))
         // A changed package alone just registers again (same token: the server updates the row in place).
@@ -54,7 +64,7 @@ class PushRegistrationTests {
 
     @Test fun forgettingAnAccountClearsItsState() {
         val a = account("1")
-        val registrations = PushRegistrations().didRegister(a.id, device).forget(a.id)
+        val registrations = PushRegistrations().didRegister(a.id, device, a.refreshToken).forget(a.id)
         assertEquals(listOf(PushAction.Register(a.id)), registrations.plan(listOf(a), device, true))
         assertEquals(listOf(PushAction.Unregister(a.id)), PushRegistrations().didUnregister(a.id).forget(a.id).plan(listOf(a.copy(enabled = false)), device, true))
     }

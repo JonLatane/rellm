@@ -2537,7 +2537,8 @@ unregisterFcmDevice =
  Registers (or re-registers) an Android device running the native Rellm app (a Firebase Cloud Messaging registration token), so new
  Messages and fulfillment notes push a notification to it, as [`RegisterApnsDevice`](#grpc-api-RegisterApnsDevice) does for iPhones.
  *Authenticated.* The same token can be registered for several accounts (one per signed-in account on the device); re-registering
- updates it in place. Like the other push registrations this isn't an error when the server has no FCM credentials configured
+ updates it in place. Like [`RegisterApnsDevice`](#grpc-api-RegisterApnsDevice), the registration belongs to the session that made it
+ and goes when that session does; the app registers again after every sign-in. Like the other push registrations this isn't an error when the server has no FCM credentials configured
  (an admin saves a service account in the server's configuration -- see [`FcmConfig`](#rellm-FcmConfig) -- or, failing that,
  `FCM_SERVICE_ACCOUNT_JSON` is set in its environment): nothing is sent until it has.
 
@@ -2576,7 +2577,10 @@ unregisterApnsDevice =
  Registers (or re-registers) a device running the native Rellm app (an Apple Push Notification service device token), so new
  Messages and fulfillment notes push a notification to it as [`RegisterPushSubscription`](#grpc-api-RegisterPushSubscription)'s
  browsers do. *Authenticated.* The same token can be registered for several accounts (one per signed-in account on the device);
- re-registering updates it in place. Like Web Push registration this isn't an error when the server has no APNs credentials
+ re-registering updates it in place. The registration belongs to the *session* that made it (the refresh token behind the
+ request's access token) and goes when that session does -- sign-out, a password reset, expiry -- so a device that signed out
+ can't be sent message previews, whatever request was still in flight; the app registers again after every sign-in. (Rows from
+ before this was recorded have no session and stay until the app next registers.) Like Web Push registration this isn't an error when the server has no APNs credentials
  configured (an admin saves them in the server's configuration -- see [`ApnsConfig`](#rellm-ApnsConfig) -- or, failing
  that, `APNS_KEY_ID`, `APNS_TEAM_ID` and `APNS_PRIVATE_KEY` are set in its environment): nothing is sent until it has.
 

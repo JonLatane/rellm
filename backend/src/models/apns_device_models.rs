@@ -17,6 +17,8 @@ pub struct ApnsDevice {
     pub bundle_id: String,
     pub sandbox: bool,
     pub created_at: SystemTime,
+    /// The session (refresh token) that registered it: the registration goes when the session does. `None` for a row from before sessions were recorded.
+    pub refresh_token_id: Option<i64>,
 }
 
 #[derive(Debug, Insertable)]
@@ -26,19 +28,29 @@ pub struct NewApnsDevice {
     pub device_token: String,
     pub bundle_id: String,
     pub sandbox: bool,
+    pub refresh_token_id: Option<i64>,
 }
 
 /// Registers `new_device`, or -- if `(user_id, device_token)` is already on file -- updates its bundle
 /// and environment in place (a build moving between TestFlight and Xcode keeps its token string only
-/// when it is the same environment, but re-registering on every launch must never be an error).
+/// when it is the same environment, but re-registering on every launch must never be an error). It is also bound to the registering session
+/// (the row moves to the newest session that registers it), and a session that has ended meanwhile fails it as `Unauthenticated`.
 pub fn upsert_apns_device(new_device: &NewApnsDevice, conn: &mut PgPooledConnection) -> Result<ApnsDevice, Status> {
     insert_into(apns_devices::table)
         .values(new_device)
         .on_conflict((apns_devices::user_id, apns_devices::device_token))
         .do_update()
-        .set((apns_devices::bundle_id.eq(&new_device.bundle_id), apns_devices::sandbox.eq(new_device.sandbox)))
+        .set((
+            apns_devices::bundle_id.eq(&new_device.bundle_id),
+            apns_devices::sandbox.eq(new_device.sandbox),
+            apns_devices::refresh_token_id.eq(new_device.refresh_token_id),
+        ))
         .get_result::<ApnsDevice>(conn)
-        .map_err(|_| Status::new(Code::Internal, "error_registering_apns_device"))
+        .map_err(|e| match e {
+            // The session was signed out between the request being authenticated and this write: nothing to register for.
+            result::Error::DatabaseError(result::DatabaseErrorKind::ForeignKeyViolation, _) => Status::new(Code::Unauthenticated, "invalid_auth_token"),
+            _ => Status::new(Code::Internal, "error_registering_apns_device"),
+        })
 }
 
 /// Unregisters `user_id`'s `device_token`. Not an error if no such row exists.

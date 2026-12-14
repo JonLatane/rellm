@@ -7,12 +7,14 @@ use crate::protos::*;
 use crate::rpcs::validations::*;
 
 /// Registers (or re-registers) `user`'s native-app device token -- see `RegisterApnsDevice`'s own RPC
-/// doc comment. Like `register_push_subscription` it doesn't check that the server has APNs
+/// doc comment. The registration belongs to the calling `session` and goes when it does (sign-out, password reset, expiry); the app
+/// registers again whenever it signs in. Like `register_push_subscription` it doesn't check that the server has APNs
 /// credentials: a token with nothing configured to send to it is harmless, and refusing it would make
 /// the app special-case a server setting it has no other reason to know about.
 pub fn register_apns_device(
     request: RegisterApnsDeviceRequest,
     user: &models::User,
+    session: Option<i64>,
     conn: &mut PgPooledConnection,
 ) -> Result<(), Status> {
     validate_apns_device_token(&request.device_token)?;
@@ -28,7 +30,7 @@ pub fn register_apns_device(
     }
     let sandbox = request.environment() == ApnsEnvironment::ApnsSandbox;
     let device_token = request.device_token.clone();
-    let new_device = models::NewApnsDevice { user_id: user.id, device_token: request.device_token, bundle_id: request.bundle_id, sandbox };
+    let new_device = models::NewApnsDevice { user_id: user.id, device_token: request.device_token, bundle_id: request.bundle_id, sandbox, refresh_token_id: session };
     // One account's registrations are changed one at a time, all or nothing: the token is put in as the *newest* row (a phone
     // that registers again is the one in use, so a full account sheds its least recently registered devices, never it), and the
     // trim that follows sees exactly this state -- two registrations at the limit can't each pick a different row to drop for
