@@ -178,29 +178,34 @@ final class AllSessionsModel: ObservableObject {
         admins = admins.filter { ids.contains($0.key) }
     }
 
-    /// Reads what `tab` shows now (every account's devices, or the admin server's accounts), each read in a task of its own so a
-    /// slow server doesn't hold up the others, and cancelled with the caller.
-    func refresh(tab: Which, accounts: [RellmAccount], admin: RellmAccount?, session: NativeSession) async {
-        var loads: [Load] = []
+    /// What `tab` shows: every account's devices, or the admin server's accounts. One load per server read.
+    private func loads(tab: Which, accounts: [RellmAccount], admin: RellmAccount?, session: NativeSession) -> [Load] {
         switch tab {
-        case .mine: loads = accounts.map { .devices(card(for: $0, session: session)) }
-        case .admin: if let admin { loads.append(.accounts(self.admin(for: admin, session: session))) }
+        case .mine: return accounts.map { .devices(card(for: $0, session: session)) }
+        case .admin: return admin.map { [.accounts(self.admin(for: $0, session: session))] } ?? []
         }
-        guard !loads.isEmpty else { return }
+    }
+
+    /// One read, with the spinner up while any read is in flight.
+    private func read(_ load: Load) async {
         inFlight += 1
         refreshing = true
         defer {
             inFlight -= 1
             if inFlight == 0 { refreshing = false }
         }
-        let tasks = loads.map { load in
-            Task { @MainActor in
-                switch load {
-                case .devices(let model): await model.load()
-                case .accounts(let model): await model.load()
-                }
-            }
+        switch load {
+        case .devices(let model): await model.load()
+        case .accounts(let model): await model.load()
         }
+    }
+
+    /// Reads what `tab` shows now (pull to refresh), every read in a task of its own so a slow server doesn't hold up the others,
+    /// and cancelled with the caller.
+    func refresh(tab: Which, accounts: [RellmAccount], admin: RellmAccount?, session: NativeSession) async {
+        let loads = loads(tab: tab, accounts: accounts, admin: admin, session: session)
+        guard !loads.isEmpty else { return }
+        let tasks = loads.map { load in Task { @MainActor in await self.read(load) } }
         await withTaskCancellationHandler {
             for task in tasks { await task.value }
         } onCancel: {
@@ -208,12 +213,20 @@ final class AllSessionsModel: ObservableObject {
         }
     }
 
-    /// Reads now and then every `interval` until cancelled; `nil` (paused) reads nothing at all.
+    /// Reads now and then every `interval` until cancelled; `nil` (paused) reads nothing at all. Each server runs its own loop --
+    /// read, wait, read -- so a slow one never delays another's next read, and never has two reads of its own stacked.
     func poll(tab: Which, accounts: [RellmAccount], admin: RellmAccount?, every interval: SessionsRefreshInterval?, session: NativeSession) async {
         guard let interval else { return }
-        while !Task.isCancelled {
-            await refresh(tab: tab, accounts: accounts, admin: admin, session: session)
-            try? await Task.sleep(for: .seconds(interval.seconds))
+        let loads = loads(tab: tab, accounts: accounts, admin: admin, session: session)
+        await withTaskGroup(of: Void.self) { group in
+            for load in loads {
+                group.addTask { @MainActor in
+                    while !Task.isCancelled {
+                        await self.read(load)
+                        try? await Task.sleep(for: .seconds(interval.seconds))
+                    }
+                }
+            }
         }
     }
 }
