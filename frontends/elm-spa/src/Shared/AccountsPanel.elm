@@ -3179,6 +3179,9 @@ sendUpdate req msg model =
                                 | accounts = persisted.accounts
                                 , servers = keptServers
                                 , pushEnabledAccounts = persisted.pushAccounts
+
+                                -- (An account the other tab removed took its registration with it.)
+                                , pushSubscriptions = Dict.filter (\id _ -> List.any (\account -> rellmAccountId account == id) persisted.accounts) model.pushSubscriptions
                             }
                     in
                     ( newModel, Cmd.batch (newServerCmds ++ missingServerCmds) )
@@ -4471,6 +4474,7 @@ sendUpdate req msg model =
                             model.pushSubscriptions
                                 |> Dict.toList
                                 |> List.any (\( otherId, otherEndpoint ) -> otherId /= id && otherEndpoint == endpoint)
+                                |> (||) (List.any (\otherId -> otherId /= id) model.pushEnabledAccounts)
                                 |> not
 
                         newModel : Model
@@ -4480,6 +4484,14 @@ sendUpdate req msg model =
                                 , pushEnabledAccounts = List.filter ((/=) id) model.pushEnabledAccounts
                                 , notificationErrors = Dict.remove id model.notificationErrors
                                 , pendingNotificationAccountId = Just id
+
+                                -- (The browser's subscription is gone with its last account: nothing may register it again.)
+                                , browserPushSubscription =
+                                    if lastAccountOnThisEndpoint then
+                                        Nothing
+
+                                    else
+                                        model.browserPushSubscription
                             }
                     in
                     ( newModel
@@ -4750,7 +4762,29 @@ sendUpdate req msg model =
                     )
 
                 Ok ( id, Nothing ) ->
-                    ( { model | pushSubscriptions = Dict.remove id model.pushSubscriptions }, Cmd.none )
+                    let
+                        remaining : Dict String String
+                        remaining =
+                            Dict.remove id model.pushSubscriptions
+                    in
+                    ( { model
+                        | pushSubscriptions = remaining
+
+                        -- The other tab took the browser's subscription down with its last account: this tab's copy of it is dead.
+                        , browserPushSubscription =
+                            case model.browserPushSubscription of
+                                Just subscription ->
+                                    if List.member subscription.endpoint (Dict.values remaining) then
+                                        model.browserPushSubscription
+
+                                    else
+                                        Nothing
+
+                                Nothing ->
+                                    Nothing
+                      }
+                    , Cmd.none
+                    )
 
                 Err _ ->
                     ( model, Cmd.none )
