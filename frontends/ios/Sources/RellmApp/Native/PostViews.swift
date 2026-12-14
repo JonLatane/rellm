@@ -321,6 +321,8 @@ struct MediaGrid: View {
     @State private var hidden: Bool
     /// The photo open full screen (the post's photos, swiped through).
     @State private var viewing: MediaItem?
+    /// What the gallery zooms open from and back to (iOS 18+): each photo's tile.
+    @Namespace private var zoomSpace
 
     init(media: [FeedMedia], sensitive: Bool, source: FeedSource, scope: String) {
         self.media = media
@@ -335,7 +337,7 @@ struct MediaGrid: View {
         ZStack {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 6) {
                 ForEach(Array(media.enumerated()), id: \.offset) { index, item in
-                    MediaTile(item: item, single: media.count == 1, source: source, hostKey: "\(location)|\(scope)#\(index)", concealed: hidden) { opened in
+                    MediaTile(item: item, single: media.count == 1, source: source, hostKey: "\(location)|\(scope)#\(index)", concealed: hidden, zoomSpace: zoomSpace) { opened in
                         viewing = MediaItem(attachment: opened, source: source)
                     }
                 }
@@ -351,7 +353,7 @@ struct MediaGrid: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .fullScreenCover(item: $viewing) { start in
-            ImageGallery(items: media.filter { $0.kind == .image }.map { MediaItem(attachment: $0, source: source) }, start: start)
+            ImageGallery(items: media.filter { $0.kind == .image }.map { MediaItem(attachment: $0, source: source) }, start: start, zoomSpace: zoomSpace)
         }
     }
 }
@@ -364,6 +366,8 @@ private struct MediaTile: View {
     let hostKey: String
     /// The sensitive-content warning is still up over the grid.
     let concealed: Bool
+    /// What a photo's tile is registered in as the gallery's zoom source.
+    let zoomSpace: Namespace.ID
     /// Opens a photo in the post's gallery.
     let openImage: (FeedMedia) -> Void
     @EnvironmentObject private var playback: PlaybackCenter
@@ -378,6 +382,7 @@ private struct MediaTile: View {
                 openImage(item)
             } label: { picture(item.previewURL ?? item.url) }
                 .buttonStyle(.plain)
+                .imageZoomSource(id: MediaItem(attachment: item, source: source).id, in: zoomSpace)
                 .accessibilityLabel(item.alt.isEmpty ? "Image" : item.alt)
         case .video where item.isLooping:
             // A Mastodon gifv: a silent clip that loops by itself, like the GIF it came from.
