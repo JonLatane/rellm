@@ -920,7 +920,7 @@ final class UsersModel: ObservableObject {
         // results. Opening People crashed in the Swift runtime as a task finished (`AsyncTask::completeFuture`, a pure-virtual
         // call: a task completing against freed or corrupted memory), starting with the build whose group child result became
         // a `Result<UsersResult, Error>` (#291); this keeps the machinery plain. (A mitigation, confirmed on a device to stop
-        // the crash; the cause was not reproduced outside the app.) A task keeps going if the view that awaits it is cancelled (a row
+        // the crash -- the tester didn't say which build; the cause was not reproduced outside the app.) A task keeps going if the view that awaits it is cancelled (a row
         // scrolling away); only a change of question cancels it (`cancelUnwanted`), and its answer is still checked against the
         // generation and ticket.
         var out: [Task<Void, Never>] = []

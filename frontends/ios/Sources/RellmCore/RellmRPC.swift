@@ -64,10 +64,18 @@ final class RellmRPC: Sendable {
                 await route.learned(authority, locator)
                 throw error
             } catch {
+                // A cancelled call stops here: it isn't a reason to probe the next port (or to start its address check).
+                try Self.stopIfCancelled(error)
                 lastError = error
             }
         }
         throw lastError
+    }
+
+    /// Rethrows `error` if the task running the call has been cancelled -- whatever it became on the way (a `URLError.cancelled`, a
+    /// `CancellationError`, a timeout racing it) -- since another candidate would only be tried on behalf of a call nobody wants.
+    private static func stopIfCancelled(_ error: Error) throws {
+        if Task.isCancelled || error is CancellationError { throw error }
     }
 
     /// Where calls to a server go: the backend's addresses to try, in order, whether the caller's own policy approved them for the
@@ -96,6 +104,9 @@ final class RellmRPC: Sendable {
         } else {
             found = await RellmServerClient(transport: transport, trust: trust).discover(endpoint)
         }
+        // A lookup cut short by cancellation answers "the server itself" (`discover` treats any trouble that way): neither use that
+        // for a call nobody waits for any more nor, above all, let it be remembered (`AuthorityCache.backend` skips it too).
+        try Task.checkCancellation()
         let backend = found.backend
         guard RellmServerClient.permits(backend: backend, frontend: endpoint.host, trust: trust) else { throw RellmClientError.destinationRefused }
         // Approved for the reader's network by this call's own trust (a sign-in's one-call approval included), so the transport's
@@ -153,6 +164,7 @@ final class RellmRPC: Sendable {
                 // The server answered, but has no such method: another port won't have it either.
                 throw RellmClientError.httpStatus(status)
             } catch {
+                try Self.stopIfCancelled(error)
                 lastError = error
             }
         }
@@ -278,7 +290,8 @@ private actor AuthorityCache {
     ) async -> RellmServerClient.Discovery {
         if current(generation), let known = backends[endpoint.host] { return known }
         let resolved = await resolve()
-        if current(generation) { backends[endpoint.host] = resolved }
+        // A lookup that was cancelled didn't find the backend, it gave up: "the server itself" must not be remembered as the answer.
+        if !Task.isCancelled, current(generation) { backends[endpoint.host] = resolved }
         return resolved
     }
 
