@@ -1,3 +1,6 @@
+pub mod apns_config;
+pub mod apns;
+
 use std::sync::Arc;
 
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
@@ -117,21 +120,24 @@ async fn send_message_notifications(
 ) -> Result<(), String> {
     let mut conn = pool.get().map_err(|e| e.to_string())?;
 
+    // No VAPID keys configured on this server -- no browser to send to (see `RegisterPushSubscription`'s own
+    // doc comment on why registration itself doesn't gate on this). The native app's devices are separate:
+    // they need the server's APNs credentials (see `apns`), not VAPID keys.
     let web_push_config = stored_web_push_config(&mut conn)?;
-    // No VAPID keys configured on this server -- nothing to sign/send with, and nothing to
-    // configure this behind (see `RegisterPushSubscription`'s own doc comment on why registration
-    // itself doesn't gate on this).
-    let Some(web_push_config) = web_push_config else {
-        return Ok(());
+    let subscriptions = if web_push_config.is_some() {
+        models::get_push_subscriptions_for_users(&recipient_user_ids, &mut conn).map_err(|e| e.to_string())?
+    } else {
+        vec![]
     };
-
-    let subscriptions = models::get_push_subscriptions_for_users(&recipient_user_ids, &mut conn)
-        .map_err(|e| e.to_string())?;
-    if subscriptions.is_empty() {
+    let apns_sender = apns::ApnsSender::current(&mut conn);
+    let devices = if apns_sender.is_some() {
+        models::get_apns_devices_for_users(&recipient_user_ids, &mut conn).map_err(|e| e.to_string())?
+    } else {
+        vec![]
+    };
+    if subscriptions.is_empty() && devices.is_empty() {
         return Ok(());
     }
-
-    let sender = PushSender::new(&web_push_config)?;
 
     let frontend_host = stored_frontend_host(&mut conn)?;
     let url = notification_url(frontend_host.as_deref(), messaging_group_id, message_id);
@@ -139,11 +145,30 @@ async fn send_message_notifications(
     let body = build_body(content.subject.as_deref(), &content.body_text);
     let icon = build_icon_url(frontend_host.as_deref(), content.sender_avatar_media_id);
 
-    let payload = serde_json::to_vec(&PushPayload { title, body, url, icon, host: frontend_host })
-        .map_err(|e| e.to_string())?;
+    // (A browser-side problem -- a blank or invalid signing key -- is logged and leaves the native devices below to be notified.)
+    if let (Some(web_push_config), false) = (web_push_config.as_ref(), subscriptions.is_empty()) {
+        match (PushSender::new(web_push_config), serde_json::to_vec(&PushPayload {
+            title: title.clone(),
+            body: body.clone(),
+            url: url.clone(),
+            icon,
+            host: frontend_host.clone(),
+        })) {
+            (Ok(sender), Ok(payload)) => {
+                for subscription in subscriptions {
+                    sender.send(&subscription, &payload, &mut conn).await;
+                }
+            }
+            (Err(error), _) => log::warn!("Web Push not sent: {}", error),
+            (_, Err(error)) => log::warn!("Web Push not sent: {}", error),
+        }
+    }
 
-    for subscription in subscriptions {
-        sender.send(&subscription, &payload, &mut conn).await;
+    if let Some(apns_sender) = apns_sender {
+        let payload = apns::ApnsNotification { title, body, url, host: frontend_host }.payload();
+        for device in devices {
+            apns_sender.send(&device, &payload, &mut conn).await;
+        }
     }
 
     Ok(())
@@ -276,54 +301,100 @@ async fn send_fulfillment_note_notifications(
     content: FulfillmentNoteNotificationContent,
 ) -> Result<(), String> {
     let mut conn = pool.get().map_err(|e| e.to_string())?;
-    let Some(web_push_config) = stored_web_push_config(&mut conn)? else {
-        return Ok(());
-    };
-    let frontend_host = stored_frontend_host(&mut conn)?;
-    let recipients = fulfillment_note_recipients(&content, &mut conn).map_err(|e| e.to_string())?;
-    if recipients.is_empty() {
+    let web_push_config = stored_web_push_config(&mut conn)?;
+    let apns_sender = apns::ApnsSender::current(&mut conn);
+    if web_push_config.is_none() && apns_sender.is_none() {
         return Ok(());
     }
-    let sender = PushSender::new(&web_push_config)?;
+    let frontend_host = stored_frontend_host(&mut conn)?;
+    let user_ids = fulfillment_note_recipient_ids(&content, &mut conn).map_err(|e| e.to_string())?;
+    let subscriptions = if web_push_config.is_some() {
+        models::get_push_subscriptions_for_users(&user_ids, &mut conn).map_err(|e| e.to_string())?
+    } else {
+        vec![]
+    };
+    let devices = if apns_sender.is_some() {
+        models::get_apns_devices_for_users(&user_ids, &mut conn).map_err(|e| e.to_string())?
+    } else {
+        vec![]
+    };
+    if subscriptions.is_empty() && devices.is_empty() {
+        return Ok(());
+    }
 
     let body = fulfillment_note_body(&content.note_text, content.new_status_label.as_deref());
     let title = fulfillment_note_title(frontend_host.as_deref());
+    let url_for = |user_id: i64| {
+        fulfillment_note_url(frontend_host.as_deref(), user_id == content.buyer_id, &content.buyer_username, &content.subscription_id)
+    };
 
-    for subscription in recipients {
-        let url = fulfillment_note_url(
-            frontend_host.as_deref(),
-            subscription.user_id == content.buyer_id,
-            &content.buyer_username,
-            &content.subscription_id,
-        );
-        let payload = serde_json::to_vec(&PushPayload {
-            title: title.clone(),
-            body: body.clone(),
-            url,
-            icon: None,
-            // `host` makes an open tab refresh that server's Messages *and* Fulfillment threads
-            // (`MessagesPage.PushNotificationReceived`), so the unread badge updates live.
-            host: frontend_host.clone(),
-        })
-        .map_err(|e| e.to_string())?;
-        sender.send(&subscription, &payload, &mut conn).await;
+    // (A browser-side problem is logged and leaves the native devices below to be notified.)
+    if let (Some(web_push_config), false) = (web_push_config.as_ref(), subscriptions.is_empty()) {
+        match PushSender::new(web_push_config) {
+            Ok(sender) => {
+                for subscription in subscriptions {
+                    let payload = match serde_json::to_vec(&PushPayload {
+                        title: title.clone(),
+                        body: body.clone(),
+                        url: url_for(subscription.user_id),
+                        icon: None,
+                        // `host` makes an open tab refresh that server's Messages *and* Fulfillment threads
+                        // (`MessagesPage.PushNotificationReceived`), so the unread badge updates live.
+                        host: frontend_host.clone(),
+                    }) {
+                        Ok(payload) => payload,
+                        Err(error) => {
+                            log::warn!("Web Push not sent: {}", error);
+                            continue;
+                        }
+                    };
+                    sender.send(&subscription, &payload, &mut conn).await;
+                }
+            }
+            Err(error) => log::warn!("Web Push not sent: {}", error),
+        }
+    }
+
+    if let Some(apns_sender) = apns_sender {
+        for device in devices {
+            let payload = apns::ApnsNotification {
+                title: title.clone(),
+                body: body.clone(),
+                url: url_for(device.user_id),
+                host: frontend_host.clone(),
+            }
+            .payload();
+            apns_sender.send(&device, &payload, &mut conn).await;
+        }
     }
     Ok(())
+}
+
+/// Who should get `content`'s notification: the buyer and every Admin, except the author. A user who is
+/// both counts once. Worked out at send time, so someone who stopped being an Admin stops receiving the
+/// admin side.
+fn fulfillment_note_recipient_ids(
+    content: &FulfillmentNoteNotificationContent,
+    conn: &mut crate::db_connection::PgPooledConnection,
+) -> Result<Vec<i64>, tonic::Status> {
+    let mut user_ids = models::get_admin_user_ids(conn)?;
+    user_ids.push(content.buyer_id);
+    user_ids.retain(|id| *id != content.author_user_id);
+    user_ids.sort_unstable();
+    user_ids.dedup();
+    Ok(user_ids)
 }
 
 /// Every Web Push subscription that should get `content`'s notification: all of the buyer's and all
 /// of every Admin's, except the author's own. A user who is both the buyer and an Admin counts once
 /// (and gets the buyer deep link -- see `fulfillment_note_url`). Worked out at send time, so
 /// someone who stopped being an Admin stops receiving the admin side.
+#[cfg(test)]
 pub(crate) fn fulfillment_note_recipients(
     content: &FulfillmentNoteNotificationContent,
     conn: &mut crate::db_connection::PgPooledConnection,
 ) -> Result<Vec<models::PushSubscription>, tonic::Status> {
-    let mut user_ids = models::get_admin_user_ids(conn)?;
-    user_ids.push(content.buyer_id);
-    user_ids.retain(|id| *id != content.author_user_id);
-    user_ids.sort_unstable();
-    user_ids.dedup();
+    let user_ids = fulfillment_note_recipient_ids(content, conn)?;
     models::get_push_subscriptions_for_users(&user_ids, conn)
 }
 

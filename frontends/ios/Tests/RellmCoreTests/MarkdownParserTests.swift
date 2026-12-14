@@ -428,3 +428,19 @@ final class MarkdownParserTests: XCTestCase {
         XCTAssertEqual(parse("   \n\n  "), [])
     }
 }
+
+final class WithoutImagesTests: XCTestCase {
+    func testImagesBecomeTheirAltTextEverywhere() {
+        let blocks: [RichBlock] = [
+            .image(url: "https://x.example/a.png", alt: "logo"),
+            .image(url: "https://x.example/b.png", alt: ""),
+            .paragraph([.text("hi ", RichStyle()), .image(url: "https://x.example/c.png", alt: "badge"), .link([.image(url: "https://x.example/d.png", alt: "d")], url: "https://y.example")]),
+            .quote([.image(url: "https://x.example/e.png", alt: "e")]),
+        ]
+        XCTAssertEqual(blocks.withoutImages, [
+            .paragraph([.text("logo", RichStyle())]),
+            .paragraph([.text("hi ", RichStyle()), .text("badge", RichStyle()), .link([.text("d", RichStyle())], url: "https://y.example")]),
+            .quote([.paragraph([.text("e", RichStyle())])]),
+        ])
+    }
+}

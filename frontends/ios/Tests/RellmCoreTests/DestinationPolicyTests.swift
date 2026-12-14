@@ -459,6 +459,7 @@ final class DestinationPolicyTests: XCTestCase {
         let accessRequests = Counter()
         var token = Rellm_AccessTokenResponse()
         token.accessToken.token = "new"
+        token.accessToken.expiresAt = SwiftProtobuf.Google_Protobuf_Timestamp(date: Date().addingTimeInterval(900))
         let tokenBytes: [UInt8] = try token.serializedBytes()
         func frame(_ message: [UInt8]) -> Data {
             let trailers = Array("grpc-status: 0\r\n".utf8)

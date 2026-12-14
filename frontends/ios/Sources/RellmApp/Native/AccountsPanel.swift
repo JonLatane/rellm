@@ -240,6 +240,11 @@ private struct AccountsPanelContent: View {
             fixed: index == 0,
             external: external, remove: remove, disconnected: disconnected,
             reconnect: host.map { host in { Task { await brandings.refresh([host], force: true) } } },
+            info: host.map { host in {
+                // Closes the panel and opens the server's information/settings page, as "View Profile" does for an account.
+                close()
+                session.pendingRoute = .serverSettings(host: host)
+            } },
             select: {
                 // A server's chip fills the form's Server field, as in the web app.
                 switch chip {
@@ -416,6 +421,8 @@ private struct ServerChipView: View {
     let remove: (() -> Void)?
     let disconnected: Bool
     let reconnect: (() -> Void)?
+    /// Opens the server's information (and, for an admin of it, its settings): only a Rellm server has any.
+    let info: (() -> Void)?
     let select: () -> Void
 
     static let width: CGFloat = 138
@@ -448,6 +455,9 @@ private struct ServerChipView: View {
                     Button(action: reconnect) { Image(systemName: "arrow.clockwise") }.accessibilityLabel("Reconnect")
                 } else if let external {
                     Link(destination: external) { Image(systemName: "arrow.up.right.square") }.accessibilityLabel("Open \(look.host)")
+                }
+                if let info {
+                    Button(action: info) { Image(systemName: "info.circle") }.accessibilityLabel("\(look.name) server info")
                 }
                 if let remove {
                     Button(action: remove) { Image(systemName: "xmark") }.accessibilityLabel("Remove \(look.name)")

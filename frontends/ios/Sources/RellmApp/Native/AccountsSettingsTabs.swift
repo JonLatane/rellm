@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// The Accounts panel's tabs, as the web app's: "Accounts & Servers" (the servers, the accounts and the way to add either),
 /// "Settings" (the reader's preferences) and -- only while an enabled account is an admin -- "Debug".
@@ -67,11 +68,36 @@ struct AccountsTabs<Accounts: View>: View {
 private struct SettingsTab: View {
     @ObservedObject var preferences: UserPreferences
     @EnvironmentObject private var app: AppModel
+    @EnvironmentObject private var push: PushCenter
     @Environment(\.appTheme) private var theme
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Notifications").font(.subheadline.weight(.semibold))
+                    Toggle(
+                        "Push Notifications",
+                        isOn: Binding(
+                            get: { preferences.pushEnabled },
+                            set: {
+                                preferences.setPushEnabled($0)
+                                push.preferenceChanged()
+                            })
+                    )
+                    .tint(theme.accent)
+                    .font(.subheadline)
+                    Text("New messages and subscription updates on the accounts that are switched on, even while the app is closed.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if preferences.pushEnabled, push.authorization == .denied {
+                        Text("Notifications are turned off for this app in the system's Settings.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Button("Open Settings") {
+                            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                        }
+                        .font(.caption.weight(.medium))
+                    }
+                }
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Default Posts Feed").font(.subheadline.weight(.semibold))
                     Picker("Default Posts Feed", selection: Binding(get: { preferences.defaultFeed(server: app.branding.defaultFeedMode) }, set: { preferences.setPostsSort($0) })) {
