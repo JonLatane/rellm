@@ -684,6 +684,26 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
         }
     }
 
+    /// How many on-screen `InlineVideoPlayer`s carry each `hostKey` (a rebuilt post is briefly gone and back, so one view leaving
+    /// isn't the post leaving).
+    private var mountedHosts: [String: Int] = [:]
+
+    func inlineHostMounted(_ host: String) { mountedHosts[host, default: 0] += 1 }
+
+    /// A player's view left the hierarchy -- its page was popped, or the lazy list dropped it. Scrolling away already moved a
+    /// playing video to Picture in Picture (or paused it), so what is left here is a video still *playing* inline with nobody
+    /// showing it, which is a page closed under it: it ends, unless it is in Picture in Picture or the viewer.
+    /// Called a beat after `onDisappear` so the scroll-away handler (which can run in either order, on iOS 17) has had its say.
+    func inlineHostUnmounted(_ host: String) {
+        mountedHosts[host] = max((mountedHosts[host] ?? 1) - 1, 0)
+        if mountedHosts[host] == 0 { mountedHosts[host] = nil }
+        Task { @MainActor [weak self] in
+            guard let self, mountedHosts[host] == nil, inlineHost == host, presented == nil,
+                  !isPictureInPicture, !scrollAwayPiPPending, progress.isPlaying else { return }
+            close()
+        }
+    }
+
     private func inlineScrolledAway(host: String) {
         guard inlineHost == host, presented == nil, !isPictureInPicture, progress.isPlaying else { return }
         if pip?.isPictureInPicturePossible == true {
@@ -1059,6 +1079,8 @@ struct InlineVideoPlayer: View {
         .onChange(of: inViewport && tabIsSelected, initial: true) { _, visible in
             video.inlineVisibility(host: hostKey, visible: visible)
         }
+        .onAppear { video.inlineHostMounted(hostKey) }
+        .onDisappear { video.inlineHostUnmounted(hostKey) }
         .accessibilityElement(children: .contain)
     }
 
