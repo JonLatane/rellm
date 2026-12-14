@@ -174,7 +174,7 @@ final class TabDragState: ObservableObject {
 
 /// How far something is from rest while a finger drags it (a calendar's pages, a message): the same idea as
 /// `TabDragState` for any drag. A reference changed on every touch sample, which only a small modifier observes (`FollowingShift`,
-/// ...), so a touch re-runs one `.offset` and not the (large) view being moved -- keeping the distance in `@State`
+/// `SwipeReveal`), so a touch re-runs one `.offset` and not the (large) view being moved -- keeping the distance in `@State`
 /// of that view rebuilt all of it per sample, which is what made drags choppy while the release animation, run by the render
 /// server, was smooth. Hold it in plain `@State` (not `@StateObject`/`@ObservedObject`) so the holder never subscribes.
 @MainActor

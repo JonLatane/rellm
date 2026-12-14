@@ -163,7 +163,7 @@ indirect enum RichInline: Equatable, Sendable {
 /// and every other scheme never becomes a link.
 enum LinkSafety {
     static func safeURL(_ raw: String, relativeTo base: URL? = nil) -> String? {
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = escapingNonASCII(raw.trimmingCharacters(in: .whitespacesAndNewlines))
         guard !text.isEmpty else { return nil }
         if let url = URL(string: text), let scheme = url.scheme?.lowercased() {
             switch scheme {
@@ -177,6 +177,23 @@ enum LinkSafety {
             return url.absoluteString
         }
         return nil
+    }
+
+    /// Percent-encodes what a URL may not hold raw -- non-ASCII characters (a badge's emoji), spaces and control characters --
+    /// and leaves every existing `%XX` alone. `URL(string:)` does that encoding itself, but when it has to it also re-encodes
+    /// the `%` of an escape that is already there (`%20` -> `%2520`), so `shields.io/badge/🙏%20BUY%20ME-...` asked for a
+    /// label that literally reads "%20". Everything is ASCII by the time it reaches `URL(string:)`.
+    static func escapingNonASCII(_ text: String) -> String {
+        guard text.unicodeScalars.contains(where: { !$0.isASCII || $0.value <= 0x20 || $0.value == 0x7F }) else { return text }
+        var out = ""
+        for scalar in text.unicodeScalars {
+            if scalar.isASCII, scalar.value > 0x20, scalar.value != 0x7F {
+                out.unicodeScalars.append(scalar)
+            } else {
+                for byte in String(scalar).utf8 { out += String(format: "%%%02X", byte) }
+            }
+        }
+        return out
     }
 }
 
