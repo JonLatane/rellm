@@ -769,14 +769,24 @@ final class SessionsModel: ObservableObject {
 
     private var data: RellmDataSource? { session.dataSource(host: account.host, account: account.id) }
 
+    /// Counts reads, so only the newest one's answer (or failure) is shown: a slower, older poll never lands over a refresh.
+    private var loadSequence = 0
+
     func load() async {
         guard let data else { return }
+        loadSequence += 1
+        let sequence = loadSequence
         loading = true
-        defer { loading = false }
+        defer { if sequence == loadSequence { loading = false } }
         do {
-            items = try await data.sessions()
+            let latest = try await data.sessions()
+            guard sequence == loadSequence else { return }
+            if latest != items { withAnimation(Motion.smooth) { items = latest } }
             error = nil
         } catch {
+            // A read cancelled because the page was left surfaces as a URLError, not a CancellationError: neither is a failure.
+            guard !Task.isCancelled, !(error is CancellationError), (error as? URLError)?.code != .cancelled else { return }
+            guard sequence == loadSequence else { return }
             self.error = WriteFailure.message(for: error)
         }
     }
@@ -930,7 +940,7 @@ struct SessionsPage: View {
 }
 
 /// The reader's own devices (observing the model, so a load redraws them).
-private struct MySessionsRows: View {
+struct MySessionsRows: View {
     @ObservedObject var model: SessionsModel
     @Binding var renaming: SessionItem?
     @Binding var newName: String
@@ -968,7 +978,7 @@ private struct MySessionsRows: View {
 }
 
 /// The admin listing's rows (observing the model, so each poll redraws them).
-private struct AdminSessionsRows: View {
+struct AdminSessionsRows: View {
     @ObservedObject var model: AdminSessionsModel
     @Binding var expanded: Set<String>
 
