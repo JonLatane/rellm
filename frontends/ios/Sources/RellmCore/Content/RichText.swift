@@ -144,6 +144,15 @@ indirect enum RichInline: Equatable, Sendable {
     case image(url: String, alt: String)
     case lineBreak
 
+    /// `inlines` cut at its top-level line breaks (a README's badges, one to a line): each line without the break itself.
+    static func lines(_ inlines: [RichInline]) -> [[RichInline]] {
+        var result: [[RichInline]] = [[]]
+        for inline in inlines {
+            if case .lineBreak = inline { result.append([]) } else { result[result.count - 1].append(inline) }
+        }
+        return result
+    }
+
     static func plainText(_ inlines: [RichInline]) -> String {
         inlines.map { inline -> String in
             switch inline {
@@ -163,7 +172,7 @@ indirect enum RichInline: Equatable, Sendable {
 /// and every other scheme never becomes a link.
 enum LinkSafety {
     static func safeURL(_ raw: String, relativeTo base: URL? = nil) -> String? {
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = escapingNonASCII(raw.trimmingCharacters(in: .whitespacesAndNewlines))
         guard !text.isEmpty else { return nil }
         if let url = URL(string: text), let scheme = url.scheme?.lowercased() {
             switch scheme {
@@ -177,6 +186,33 @@ enum LinkSafety {
             return url.absoluteString
         }
         return nil
+    }
+
+    /// Percent-encodes what a URL may not hold raw -- non-ASCII characters (a badge's emoji), spaces and control characters --
+    /// and leaves every existing `%XX` alone. `URL(string:)` does that encoding itself, but when it has to it also re-encodes
+    /// the `%` of an escape that is already there (`%20` -> `%2520`), so `shields.io/badge/🙏%20BUY%20ME-...` asked for a
+    /// label that literally reads "%20". Everything after the host is ASCII by the time it reaches `URL(string:)`. The scheme
+    /// and host are left as typed (up to the first `/`, `?` or `#` after `://`): `URL(string:)` turns a non-ASCII host into its
+    /// punycode name (`bücher.de` -> `xn--bcher-kva.de`) but would take escapes in one for the literal name, and an
+    /// escape-free host does not trigger the `%` re-encoding in the rest.
+    static func escapingNonASCII(_ text: String) -> String {
+        var head = ""
+        var rest = Substring(text)
+        if let authority = text.range(of: "://") {
+            let end = text[authority.upperBound...].firstIndex(where: { "/?#".contains($0) }) ?? text.endIndex
+            head = String(text[..<end])
+            rest = text[end...]
+        }
+        guard rest.unicodeScalars.contains(where: { !$0.isASCII || $0.value <= 0x20 || $0.value == 0x7F }) else { return text }
+        var out = head
+        for scalar in rest.unicodeScalars {
+            if scalar.isASCII, scalar.value > 0x20, scalar.value != 0x7F {
+                out.unicodeScalars.append(scalar)
+            } else {
+                for byte in String(scalar).utf8 { out += String(format: "%%%02X", byte) }
+            }
+        }
+        return out
     }
 }
 

@@ -396,6 +396,33 @@ final class MarkdownParserTests: XCTestCase {
         XCTAssertEqual(parse("1 < 2 and <span>x</span>").first?.plainText, "1 < 2 and <span>x</span>")
     }
 
+    /// `URL(string:)` re-encodes the `%` of an existing escape when the address also holds a non-ASCII character, so a
+    /// shields.io badge written `🙏%20BUY%20ME` asked for -- and drew -- a label reading "%20BUY%20ME".
+    func testImageURLsKeepTheirEscapesNextToNonASCIICharacters() {
+        let badge = "https://img.shields.io/badge/🙏%20BUY%20ME%20A%20COFFEE%20☕-VENMO-blue?style=for-the-badge"
+        let expected = "https://img.shields.io/badge/%F0%9F%99%8F%20BUY%20ME%20A%20COFFEE%20%E2%98%95-VENMO-blue?style=for-the-badge"
+        XCTAssertEqual(parse("![x](\(badge))"), [.paragraph([.image(url: expected, alt: "x")])])
+        XCTAssertEqual(parse("<img src=\"\(badge)\" alt=\"x\">"), [.paragraph([.image(url: expected, alt: "x")])])
+        XCTAssertEqual(LinkSafety.safeURL(badge), expected)
+        // Plain addresses are untouched, and a raw space or non-ASCII character is escaped once.
+        XCTAssertEqual(LinkSafety.safeURL("https://x.example/a%20b?q=%E2%98%95"), "https://x.example/a%20b?q=%E2%98%95")
+        XCTAssertEqual(LinkSafety.safeURL("https://x.example/é"), "https://x.example/%C3%A9")
+        XCTAssertEqual(LinkSafety.safeURL("https://x.example/a b"), "https://x.example/a%20b")
+        // A non-ASCII host is left for `URL(string:)` to turn into punycode; only what follows it is escaped.
+        XCTAssertEqual(LinkSafety.safeURL("https://bücher.de/é%20x"), "https://xn--bcher-kva.de/%C3%A9%20x")
+    }
+
+    /// Badges written one to a line parse as images separated by a line break; the view lays each line out as its own row.
+    func testLinesSplitAtLineBreaks() {
+        let blocks = parse("![a](https://x.example/a.svg)\n![b](https://x.example/b.svg)")
+        guard case .paragraph(let inlines)? = blocks.first else { return XCTFail("not a paragraph") }
+        XCTAssertEqual(RichInline.lines(inlines), [
+            [.image(url: "https://x.example/a.svg", alt: "a")],
+            [.image(url: "https://x.example/b.svg", alt: "b")],
+        ])
+        XCTAssertEqual(RichInline.lines([.text("x", []), .image(url: "https://x.example/a.svg", alt: "")]).count, 1)
+    }
+
     func testEmptyInput() {
         XCTAssertEqual(parse(""), [])
         XCTAssertEqual(parse("   \n\n  "), [])
