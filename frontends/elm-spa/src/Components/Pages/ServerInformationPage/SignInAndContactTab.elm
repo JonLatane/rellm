@@ -2563,7 +2563,7 @@ apnsEditView edit =
             ]
     in
     List.concatMap slotRows apnsSlots
-        ++ [ Common.settingsNote "Create a Push Notification key under Certificates, Identifiers & Profiles, Keys (Apple Push Notifications service). A \"Sandbox & Production\" key goes in the first slot and serves both environments; a key Apple scoped to one environment goes in that environment's slot (its team ID may be left blank to use the first slot's, which may then hold just the team ID). The private key is never shown again once saved; leave it blank to keep the one saved. Clear every field of a slot to remove it. Saving a key here replaces the server's APNS_* environment variables, if it has any." ]
+        ++ [ Common.settingsNote "Create a Push Notification key under Certificates, Identifiers & Profiles, Keys (Apple Push Notifications service). A \"Sandbox & Production\" key goes in the first slot and serves both environments; a key Apple scoped to one environment goes in that environment's slot (its team ID may be left blank to use the first slot's, which may then hold just the team ID). The private key is never shown again once saved; leave it blank to keep the one saved. Clear every field of a slot to remove it. To change a saved key's IDs, paste its private key again. Saving a key here replaces the server's APNS_* environment variables, if it has any." ]
         ++ formActions ApnsSaveClicked ApnsCancelClicked edit.status
 
 

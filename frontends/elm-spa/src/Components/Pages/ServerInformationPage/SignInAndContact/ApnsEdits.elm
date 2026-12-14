@@ -54,6 +54,9 @@ type alias ApnsForm =
     { shared : SlotForm
     , production : SlotForm
     , sandbox : SlotForm
+
+    -- The three slots as the form opened (shared, production, sandbox): what `apply` compares against.
+    , original : ( SlotForm, SlotForm, SlotForm )
     }
 
 
@@ -74,9 +77,23 @@ slotFrom maybeKey =
 
 formFrom : Maybe ApnsConfig -> ApnsForm
 formFrom maybeConfig =
-    { shared = slotFrom (maybeConfig |> Maybe.andThen .shared)
-    , production = slotFrom (maybeConfig |> Maybe.andThen .production)
-    , sandbox = slotFrom (maybeConfig |> Maybe.andThen .sandbox)
+    let
+        shared : SlotForm
+        shared =
+            slotFrom (maybeConfig |> Maybe.andThen .shared)
+
+        production : SlotForm
+        production =
+            slotFrom (maybeConfig |> Maybe.andThen .production)
+
+        sandbox : SlotForm
+        sandbox =
+            slotFrom (maybeConfig |> Maybe.andThen .sandbox)
+    in
+    { shared = shared
+    , production = production
+    , sandbox = sandbox
+    , original = ( shared, production, sandbox )
     }
 
 
@@ -130,15 +147,38 @@ keyOf slotForm =
 
 apply : ApnsForm -> ServerConfiguration -> ServerConfiguration
 apply form config =
-    { config
-        | apnsConfig =
-            Just
-                { shared = Just (keyOf form.shared)
-                , production = Just (keyOf form.production)
-                , sandbox = Just (keyOf form.sandbox)
-                , usingEnvironment = False
-                }
-    }
+    let
+        ( originalShared, originalProduction, originalSandbox ) =
+            form.original
+
+        changed : SlotForm -> SlotForm -> Maybe ApnsKey
+        changed now before =
+            if now == before then
+                Nothing
+
+            else
+                Just (keyOf now)
+
+        shared : Maybe ApnsKey
+        shared =
+            changed form.shared originalShared
+
+        production : Maybe ApnsKey
+        production =
+            changed form.production originalProduction
+
+        sandbox : Maybe ApnsKey
+        sandbox =
+            changed form.sandbox originalSandbox
+    in
+    if shared == Nothing && production == Nothing && sandbox == Nothing then
+        { config | apnsConfig = Nothing }
+
+    else
+        { config
+            | apnsConfig =
+                Just { shared = shared, production = production, sandbox = sandbox, usingEnvironment = False }
+        }
 
 
 usingEnvironment : Maybe ApnsConfig -> Bool

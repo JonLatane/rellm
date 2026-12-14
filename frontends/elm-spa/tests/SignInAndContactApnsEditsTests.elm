@@ -41,13 +41,11 @@ suite =
                     , { teamId = "", keyId = "SANDBOXKEY", privateKey = "", privateKeySet = True }
                     ]
                     (List.map (\slot -> ApnsEdits.slotOf slot form) [ SharedSlot, ProductionSlot, SandboxSlot ])
-        , test "saving untouched sends the IDs and a blank key (which the server reads as keep it)" <|
+        , test "saving untouched sends no APNs data at all, so nothing is written back from a stale snapshot" <|
             \_ ->
-                sent (ApnsEdits.formFrom (Just stored))
-                    |> .shared
-                    |> Maybe.map (\key -> ( key.keyId, key.privateKey ))
-                    |> Expect.equal (Just ( "SHAREDKEY1", "" ))
-        , test "a typed private key is sent trimmed, to its slot only" <|
+                (ApnsEdits.apply (ApnsEdits.formFrom (Just stored)) { defaultServerConfiguration | apnsConfig = Just stored }).apnsConfig
+                    |> Expect.equal Nothing
+        , test "a typed private key is sent trimmed, for its slot only" <|
             \_ ->
                 let
                     config : ApnsConfig
@@ -58,12 +56,17 @@ suite =
                             |> sent
                 in
                 Expect.equal
-                    ( Just "PRODKEY001", Just "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----", Just "" )
-                    ( config.production |> Maybe.map .keyId
-                    , config.production |> Maybe.map .privateKey
-                    , config.shared |> Maybe.map .privateKey
-                    )
-        , test "all three slots are always sent, so a slot with every field blank is a request to remove it" <|
+                    { keyId = Just "PRODKEY001"
+                    , privateKey = Just "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----"
+                    , shared = Nothing
+                    , sandbox = Nothing
+                    }
+                    { keyId = config.production |> Maybe.map .keyId
+                    , privateKey = config.production |> Maybe.map .privateKey
+                    , shared = config.shared
+                    , sandbox = config.sandbox
+                    }
+        , test "a slot with every field blank is a request to remove it, sent only if it was changed to that" <|
             \_ ->
                 let
                     config : ApnsConfig
@@ -73,17 +76,21 @@ suite =
                             |> ApnsEdits.setField SandboxSlot TeamIdField ""
                             |> sent
                 in
-                -- (A saved key whose IDs are cleared has no private key typed either, so the slot is entirely blank.)
-                Expect.equal (Just ( "", "", "" ))
-                    (config.sandbox |> Maybe.map (\key -> ( key.teamId, key.keyId, key.privateKey )))
+                Expect.equal ( Just ( "", "", "" ), Nothing, Nothing )
+                    ( config.sandbox |> Maybe.map (\key -> ( key.teamId, key.keyId, key.privateKey ))
+                    , config.shared
+                    , config.production
+                    )
         , test "the output-only flags are never sent" <|
             \_ ->
                 let
                     config : ApnsConfig
                     config =
-                        sent (ApnsEdits.formFrom (Just { stored | usingEnvironment = True }))
+                        ApnsEdits.formFrom (Just { stored | usingEnvironment = True })
+                            |> ApnsEdits.setField SandboxSlot PrivateKeyField "pem"
+                            |> sent
                 in
-                Expect.equal ( False, Just False ) ( config.usingEnvironment, config.shared |> Maybe.map .privateKeySet )
+                Expect.equal ( False, Just False ) ( config.usingEnvironment, config.sandbox |> Maybe.map .privateKeySet )
         , test "using the environment is read straight off the config" <|
             \_ ->
                 Expect.equal ( True, False )

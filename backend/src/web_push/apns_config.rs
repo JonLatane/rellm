@@ -87,23 +87,24 @@ pub fn config_proto(conn: &mut PgPooledConnection) -> Option<ApnsConfig> {
     Some(ApnsConfig { shared: slot(SHARED), production: slot(PRODUCTION), sandbox: slot(SANDBOX), using_environment })
 }
 
-/// Saves the slots the request carries (`None` leaves a slot alone). A slot sent with everything blank is cleared; a blank
-/// private key keeps the stored one (the call is refused when there is none to keep). Every slot is checked *as it will be
-/// stored* -- a key that can't sign is refused now rather than at the first push -- and the result as a whole: the shared slot
-/// is a key (key ID + private key + team ID) or just the team ID the per-environment keys share, and a per-environment key needs a
-/// team ID from its own slot or the shared one.
-pub fn save(config: &ApnsConfig, conn: &mut PgPooledConnection) -> Result<(), Status> {
-    let internal = |e: diesel::result::Error| {
-        log::error!("Failed to save APNs keys: {:?}", crate::logic::log_redaction::safe_error(&e));
-        Status::new(Code::Internal, "failed_to_save_apns")
-    };
+/// Apple's team and key IDs are 10 letters or digits; anything else can never authenticate, so it is refused at save time.
+fn is_apple_id(id: &str) -> bool {
+    id.len() == 10 && id.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
+/// What every slot holds after applying `config` to the `stored` rows (`None` = no row), or the refusal. Pure, so it is the same
+/// whatever the database says, and every slot is checked *as it will be stored*: a key that can't sign is refused now rather than at
+/// the first push, and the result as a whole -- the shared slot is a key (key ID + private key + team ID) or just the team ID the
+/// per-environment keys share, a per-environment key needs a team ID from its own slot or the shared one, and the saved rows must
+/// include a key (a lone team ID would replace working environment variables with nothing to sign with).
+///
+/// A slot the request leaves out (`None`) is left alone. **A request for a slot that already holds a key and carries no private key
+/// changes only its team ID**: the key ID goes with the private key (a stored key under a different ID is a key that can't
+/// authenticate), so a settings save that echoes a slot as the admin saw it -- possibly an older copy than another admin's rotation --
+/// can never pair an old ID with the newly stored key. Changing a saved key's ID means sending its private key with it.
+fn plan(stored: &[StoredKey], config: &ApnsConfig) -> Result<Vec<(&'static str, Option<StoredKey>)>, Status> {
     let requested = [(SHARED, &config.shared), (PRODUCTION, &config.production), (SANDBOX, &config.sandbox)];
-    if requested.iter().all(|(_, key)| key.is_none()) {
-        return Ok(());
-    }
-    let stored = stored_keys(conn).map_err(internal)?;
-    // What each slot will hold afterwards (`None` = no row).
-    let mut next: Vec<(&str, Option<StoredKey>)> = Vec::new();
+    let mut next: Vec<(&'static str, Option<StoredKey>)> = Vec::new();
     for (slot, key) in requested {
         let current = stored.iter().find(|k| k.slot == slot).cloned();
         let Some(key) = key else {
@@ -115,8 +116,19 @@ pub fn save(config: &ApnsConfig, conn: &mut PgPooledConnection) -> Result<(), St
             next.push((slot, None));
             continue;
         }
-        let private_key = if private_key.is_empty() { current.map(|c| c.private_key).unwrap_or_default() } else { private_key.to_string() };
-        next.push((slot, Some(StoredKey { slot: slot.to_string(), team_id: team_id.to_string(), key_id: key_id.to_string(), private_key })));
+        let row = match current {
+            // An echo of a saved key (or a team-ID change on it): the IDs of the key stay with the key.
+            Some(current) if private_key.is_empty() && !current.private_key.trim().is_empty() => {
+                StoredKey { team_id: team_id.to_string(), ..current }
+            }
+            current => StoredKey {
+                slot: slot.to_string(),
+                team_id: team_id.to_string(),
+                key_id: key_id.to_string(),
+                private_key: if private_key.is_empty() { current.map(|c| c.private_key).unwrap_or_default() } else { private_key.to_string() },
+            },
+        };
+        next.push((slot, Some(row)));
     }
     let shared_team = next.iter().find(|(slot, _)| *slot == SHARED).and_then(|(_, k)| k.as_ref()).map(|k| k.team_id.clone()).unwrap_or_default();
     for (slot, key) in &next {
@@ -126,12 +138,18 @@ pub fn save(config: &ApnsConfig, conn: &mut PgPooledConnection) -> Result<(), St
             // (A per-environment slot with only a team ID is no key for anything.)
             return Err(Status::new(Code::InvalidArgument, "apns_key_required"));
         }
+        if !key.team_id.is_empty() && !is_apple_id(&key.team_id) {
+            return Err(Status::new(Code::InvalidArgument, "apns_team_id_invalid"));
+        }
         if has_key {
             if key.key_id.is_empty() || key.private_key.is_empty() {
                 return Err(Status::new(
                     Code::InvalidArgument,
                     if key.private_key.is_empty() { "apns_private_key_required" } else { "apns_key_id_required" },
                 ));
+            }
+            if !is_apple_id(&key.key_id) {
+                return Err(Status::new(Code::InvalidArgument, "apns_key_id_invalid"));
             }
             let team = if key.team_id.is_empty() { shared_team.as_str() } else { key.team_id.as_str() };
             if team.is_empty() {
@@ -141,35 +159,62 @@ pub fn save(config: &ApnsConfig, conn: &mut PgPooledConnection) -> Result<(), St
             ApnsCredentials::parse(&key.key_id, team, &key.private_key).map_err(|_| Status::new(Code::InvalidArgument, "apns_private_key_invalid"))?;
         }
     }
-    conn.transaction::<_, diesel::result::Error, _>(|conn| {
-        for (slot, key) in &next {
-            match key {
-                Some(key) => {
-                    diesel::insert_into(apns_credentials::table)
-                        .values((
-                            apns_credentials::slot.eq(*slot),
-                            apns_credentials::team_id.eq(&key.team_id),
-                            apns_credentials::key_id.eq(&key.key_id),
-                            apns_credentials::private_key.eq(&key.private_key),
-                        ))
-                        .on_conflict(apns_credentials::slot)
-                        .do_update()
-                        .set((
-                            apns_credentials::team_id.eq(&key.team_id),
-                            apns_credentials::key_id.eq(&key.key_id),
-                            apns_credentials::private_key.eq(&key.private_key),
-                            apns_credentials::updated_at.eq(diesel::dsl::now),
-                        ))
-                        .execute(conn)?;
-                }
-                None => {
-                    diesel::delete(apns_credentials::table.filter(apns_credentials::slot.eq(*slot))).execute(conn)?;
+    let saved: Vec<&StoredKey> = next.iter().filter_map(|(_, k)| k.as_ref()).collect();
+    if !saved.is_empty() && saved.iter().all(|k| k.key_id.is_empty() && k.private_key.is_empty()) {
+        // Saved rows replace the environment variables entirely, so they must be able to sign for something.
+        return Err(Status::new(Code::InvalidArgument, "apns_key_required"));
+    }
+    Ok(next)
+}
+
+/// Saves the slots the request carries (`None` leaves a slot alone; see `plan` for what is checked). The read of the stored rows and
+/// the writes are one transaction under an advisory lock, so two admins saving different slots at once can't each restore the
+/// other's old row.
+pub fn save(config: &ApnsConfig, conn: &mut PgPooledConnection) -> Result<(), Status> {
+    let internal = |e: diesel::result::Error| {
+        log::error!("Failed to save APNs keys: {:?}", crate::logic::log_redaction::safe_error(&e));
+        Status::new(Code::Internal, "failed_to_save_apns")
+    };
+    if config.shared.is_none() && config.production.is_none() && config.sandbox.is_none() {
+        return Ok(());
+    }
+    let outcome = conn
+        .transaction::<Result<(), Status>, diesel::result::Error, _>(|conn| {
+            diesel::sql_query("SELECT pg_advisory_xact_lock(hashtext('apns_credentials'))").execute(conn)?;
+            let stored = stored_keys(conn)?;
+            let next = match plan(&stored, config) {
+                Ok(next) => next,
+                Err(status) => return Ok(Err(status)),
+            };
+            for (slot, key) in &next {
+                match key {
+                    Some(key) => {
+                        diesel::insert_into(apns_credentials::table)
+                            .values((
+                                apns_credentials::slot.eq(*slot),
+                                apns_credentials::team_id.eq(&key.team_id),
+                                apns_credentials::key_id.eq(&key.key_id),
+                                apns_credentials::private_key.eq(&key.private_key),
+                            ))
+                            .on_conflict(apns_credentials::slot)
+                            .do_update()
+                            .set((
+                                apns_credentials::team_id.eq(&key.team_id),
+                                apns_credentials::key_id.eq(&key.key_id),
+                                apns_credentials::private_key.eq(&key.private_key),
+                                apns_credentials::updated_at.eq(diesel::dsl::now),
+                            ))
+                            .execute(conn)?;
+                    }
+                    None => {
+                        diesel::delete(apns_credentials::table.filter(apns_credentials::slot.eq(*slot))).execute(conn)?;
+                    }
                 }
             }
-        }
-        Ok(())
-    })
-    .map_err(internal)?;
+            Ok(Ok(()))
+        })
+        .map_err(internal)?;
+    outcome?;
     ApnsSender::invalidate();
     Ok(())
 }

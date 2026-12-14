@@ -7,8 +7,10 @@ import Foundation
 /// Three slots as the server stores them: `shared` (one key for both Apple environments -- or just the team ID the other two
 /// share), `production` and `sandbox` (a key of their own for that environment). A private key is write-only: the server only says
 /// whether one is saved (`privateKeySet`), so the form starts with every key blank, and a blank key sent back means "keep what is
-/// stored". `apply` always sends all three slots: a slot with every field blank asks for the slot to be removed (for one that was
-/// never saved that does nothing); a slot left unsent would be left alone.
+/// stored". `apply` sends only the slots *changed* from what the form opened with (`original`), so an untouched slot is never written
+/// back from a stale snapshot -- another admin's key added or rotated meanwhile survives -- and nothing at all when nothing changed.
+/// A changed slot with every field blank asks for its removal. (The server keeps a saved key's IDs when no private key comes with
+/// them, so a key's IDs change only together with a pasted key.)
 public struct ApnsKeysForm: Equatable, Sendable {
     public enum Slot: CaseIterable, Sendable {
         case shared, production, sandbox
@@ -51,12 +53,15 @@ public struct ApnsKeysForm: Equatable, Sendable {
     public var sandbox: SlotForm
     /// Nothing is saved on the server and its own `APNS_*` environment variables are in use (saving here replaces them).
     public var usingEnvironment: Bool
+    /// The slots as the form opened: what `apply` compares against.
+    public private(set) var original: [Slot: SlotForm]
 
     public init(shared: SlotForm = SlotForm(), production: SlotForm = SlotForm(), sandbox: SlotForm = SlotForm(), usingEnvironment: Bool = false) {
         self.shared = shared
         self.production = production
         self.sandbox = sandbox
         self.usingEnvironment = usingEnvironment
+        self.original = [.shared: shared, .production: production, .sandbox: sandbox]
     }
 
     init(_ config: Rellm_ServerConfiguration) {
@@ -86,12 +91,16 @@ public struct ApnsKeysForm: Equatable, Sendable {
         }
     }
 
-    /// Whether the form differs from what the server holds: a typed key, or changed IDs.
-    public func differs(from original: ApnsKeysForm) -> Bool {
-        Slot.allCases.contains { self[$0] != original[$0] }
+    /// Whether the form differs from what it opened with (a typed key, or changed IDs).
+    var isChanged: Bool { Slot.allCases.contains { self[$0] != original[$0] } }
+
+    /// Whether the form differs from `other`'s slots.
+    public func differs(from other: ApnsKeysForm) -> Bool {
+        Slot.allCases.contains { self[$0] != other[$0] }
     }
 
-    /// The form's keys onto `configuration`'s `apns_config` (trimmed; the output-only flags are never sent).
+    /// The changed slots onto `configuration`'s `apns_config` (trimmed; the output-only flags are never sent). Nothing changed: no
+    /// `apns_config` at all, which the server reads as "leave the keys alone".
     func apply(to configuration: inout Rellm_ServerConfiguration) {
         func key(_ slot: SlotForm) -> Rellm_ApnsKey {
             var key = Rellm_ApnsKey()
@@ -100,10 +109,14 @@ public struct ApnsKeysForm: Equatable, Sendable {
             key.privateKey = slot.privateKey.trimmingCharacters(in: .whitespacesAndNewlines)
             return key
         }
+        guard isChanged else {
+            configuration.clearApnsConfig()
+            return
+        }
         var apns = Rellm_ApnsConfig()
-        apns.shared = key(shared)
-        apns.production = key(production)
-        apns.sandbox = key(sandbox)
+        if self[.shared] != original[.shared] { apns.shared = key(shared) }
+        if self[.production] != original[.production] { apns.production = key(production) }
+        if self[.sandbox] != original[.sandbox] { apns.sandbox = key(sandbox) }
         configuration.apnsConfig = apns
     }
 }

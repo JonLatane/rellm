@@ -67,12 +67,21 @@ fn private_keys_are_write_only_and_a_blank_one_keeps_what_is_stored() {
         assert!(get_server_configuration((), &Some(&other), conn)?.apns_config.is_none());
         assert!(get_server_configuration((), &None, conn)?.apns_config.is_none());
 
-        // Saving the configuration back as it was read (blank key) keeps the stored key; a new key ID alone does too.
+        // Saving the configuration back as it was read (blank key) keeps the stored key, and a key ID sent without its private key
+        // is ignored -- the ID goes with the key, so a stale echo can never pair an old ID with a newly rotated key.
         config.apns_config = Some(ApnsConfig { shared: key("TEAM123456", "KEYID00002", ""), ..Default::default() });
         configure_server(config.clone(), &admin, conn)?;
         let keys = stored_keys(conn).unwrap();
         assert_eq!(keys.len(), 1);
-        assert_eq!((keys[0].key_id.as_str(), keys[0].private_key.trim()), ("KEYID00002", pem().trim()));
+        assert_eq!((keys[0].key_id.as_str(), keys[0].private_key.trim()), ("KEYID00001", pem().trim()));
+        // (The team ID, which isn't part of the key, can change on its own.)
+        config.apns_config = Some(ApnsConfig { shared: key("TEAM654321", "KEYID00001", ""), ..Default::default() });
+        configure_server(config.clone(), &admin, conn)?;
+        assert_eq!(stored_keys(conn).unwrap()[0].team_id, "TEAM654321");
+        // A new key replaces both.
+        config.apns_config = Some(ApnsConfig { shared: key("TEAM654321", "KEYID00002", &pem()), ..Default::default() });
+        configure_server(config.clone(), &admin, conn)?;
+        assert_eq!(stored_keys(conn).unwrap()[0].key_id, "KEYID00002");
 
         // An unset message leaves everything alone; a slot sent entirely blank is removed.
         config.apns_config = None;
@@ -103,11 +112,35 @@ fn a_key_that_cannot_sign_or_a_half_key_is_refused_and_nothing_is_saved() {
         // A per-environment slot is a key or nothing.
         let team_only = try_save(conn, ApnsConfig { sandbox: key("TEAM123456", "", ""), ..Default::default() });
         assert_eq!(team_only.message(), "apns_key_required");
+        // A team ID alone would replace working environment variables with nothing that can sign; Apple's IDs are 10 letters/digits.
+        let lone_team = try_save(conn, ApnsConfig { shared: key("TEAM123456", "", ""), ..Default::default() });
+        assert_eq!(lone_team.message(), "apns_key_required");
+        let short_key_id = try_save(conn, ApnsConfig { shared: key("TEAM123456", "KEY1", &pem()), ..Default::default() });
+        assert_eq!(short_key_id.message(), "apns_key_id_invalid");
+        let odd_team = try_save(conn, ApnsConfig { shared: key("TEAM 12345", "KEYID00001", &pem()), ..Default::default() });
+        assert_eq!(odd_team.message(), "apns_team_id_invalid");
         assert!(stored_keys(conn).unwrap().is_empty());
 
         // The per-environment key borrows the shared slot's team.
         apns_config::save(&ApnsConfig { shared: key("TEAM123456", "", ""), sandbox: key("", "SANDBOXKEY", &pem()), ..Default::default() }, conn).unwrap();
         assert_eq!(stored_keys(conn).unwrap().len(), 2);
+        Ok(())
+    });
+}
+
+#[test]
+fn a_slot_left_out_of_a_save_is_not_touched_by_a_stale_echo_of_another() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        diesel::delete(apns_credentials::table).execute(conn).unwrap();
+        apns_config::save(&ApnsConfig { shared: key("TEAM123456", "SHAREDKEY1", &pem()), sandbox: key("", "SANDBOXKEY", &pem()), ..Default::default() }, conn).unwrap();
+        // Another admin adds a production key and rotates the sandbox one...
+        apns_config::save(&ApnsConfig { production: key("", "PRODKEY001", &pem()), sandbox: key("", "SANDBOX002", &pem()), ..Default::default() }, conn).unwrap();
+        // ...then a save from a snapshot taken before (the sandbox slot as it was, production absent) lands.
+        apns_config::save(&ApnsConfig { sandbox: key("", "SANDBOXKEY", ""), ..Default::default() }, conn).unwrap();
+        let keys = stored_keys(conn).unwrap();
+        let id = |slot: &str| keys.iter().find(|k| k.slot == slot).map(|k| k.key_id.clone());
+        assert_eq!((id("production"), id("sandbox"), id("shared")), (Some("PRODKEY001".into()), Some("SANDBOX002".into()), Some("SHAREDKEY1".into())));
         Ok(())
     });
 }

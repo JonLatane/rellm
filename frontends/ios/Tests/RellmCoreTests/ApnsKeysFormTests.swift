@@ -37,15 +37,13 @@ final class ApnsKeysFormTests: XCTestCase {
         XCTAssertEqual(ApnsKeysForm(Rellm_ServerConfiguration()), ApnsKeysForm())
     }
 
-    func testSavingUntouchedSendsTheIDsAndABlankKeySoTheServerKeepsIt() {
+    func testSavingUntouchedSendsNoApnsDataAtAll() {
         var configuration = stored()
         ApnsKeysForm(configuration).apply(to: &configuration)
-        XCTAssertEqual(configuration.apnsConfig.shared.keyID, "SHAREDKEY1")
-        XCTAssertEqual(configuration.apnsConfig.shared.privateKey, "")
-        XCTAssertFalse(configuration.apnsConfig.shared.privateKeySet)
+        XCTAssertFalse(configuration.hasApnsConfig)
     }
 
-    func testATypedKeyIsSentTrimmedToItsOwnSlotOnly() {
+    func testATypedKeyIsSentTrimmedForItsOwnSlotOnly() {
         var form = ApnsKeysForm(stored())
         form[.production].keyID = " PRODKEY001 "
         form[.production].privateKey = "  -----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----  \n"
@@ -53,18 +51,20 @@ final class ApnsKeysFormTests: XCTestCase {
         form.apply(to: &configuration)
         XCTAssertEqual(configuration.apnsConfig.production.keyID, "PRODKEY001")
         XCTAssertEqual(configuration.apnsConfig.production.privateKey, "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----")
-        XCTAssertEqual(configuration.apnsConfig.shared.privateKey, "")
+        XCTAssertFalse(configuration.apnsConfig.hasShared)
+        XCTAssertFalse(configuration.apnsConfig.hasSandbox)
     }
 
-    func testEverySlotIsAlwaysSentSoAnEntirelyBlankOneAsksForRemoval() {
+    func testASlotChangedToEntirelyBlankAsksForRemovalAndOthersAreLeftOut() {
         var form = ApnsKeysForm(stored())
         form[.sandbox].keyID = ""
         var configuration = Rellm_ServerConfiguration()
         form.apply(to: &configuration)
-        XCTAssertTrue(configuration.apnsConfig.hasShared && configuration.apnsConfig.hasProduction && configuration.apnsConfig.hasSandbox)
+        XCTAssertTrue(configuration.apnsConfig.hasSandbox)
         XCTAssertEqual(configuration.apnsConfig.sandbox.keyID, "")
         XCTAssertEqual(configuration.apnsConfig.sandbox.teamID, "")
         XCTAssertEqual(configuration.apnsConfig.sandbox.privateKey, "")
+        XCTAssertFalse(configuration.apnsConfig.hasShared || configuration.apnsConfig.hasProduction)
     }
 
     func testTheFormKnowsWhenItDiffersAndHowToSummarizeASlot() {

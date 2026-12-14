@@ -956,7 +956,7 @@ private struct ApnsKeysSection: View {
             DisclosureGroup(isExpanded: $expanded) {
                 Text(draft.usingEnvironment
                      ? "No keys are saved here, so this server uses the APNS_* environment variables it was started with. Saving a key here replaces them."
-                     : "Keys saved here are used instead of the server's APNS_* environment variables. A private key is never shown again; leave it blank to keep the saved one.")
+                     : "Keys saved here are used instead of the server's APNS_* environment variables. A private key is never shown again; leave it blank to keep the saved one (paste it again to change its IDs).")
                     .font(.footnote).foregroundStyle(.secondary)
                 ForEach(ApnsKeysForm.Slot.allCases, id: \.self) { slot in
                     slotFields(slot)
