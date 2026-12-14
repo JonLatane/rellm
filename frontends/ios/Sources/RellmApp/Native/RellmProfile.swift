@@ -857,6 +857,8 @@ final class SessionsModel: ObservableObject {
             guard !Task.isCancelled, !(error is CancellationError), (error as? URLError)?.code != .cancelled else { return }
             guard sequence == loadSequence else { return }
             self.error = WriteFailure.message(for: error)
+            // The account's session turned out to be over (the service has marked it): bring the page's copy of the book up to date.
+            if case AccountError.sessionEnded = error { await session.reload() }
         }
     }
 
@@ -909,6 +911,9 @@ final class AdminSessionsModel: ObservableObject {
             guard !Task.isCancelled, !(error is CancellationError), (error as? URLError)?.code != .cancelled else { return }
             guard sequence == loadSequence else { return }
             self.error = WriteFailure.message(for: error)
+            // Access taken away (not a hiccup): what was privileged is no longer shown. An ended session also updates the book.
+            if let rpc = error as? RPCError, rpc.code == RPCError.permissionDenied { listing = nil }
+            if case AccountError.sessionEnded = error { listing = nil; await session.reload() }
         }
     }
 

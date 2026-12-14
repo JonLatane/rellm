@@ -13,6 +13,8 @@ struct AllSessionsPage: View {
 
     @EnvironmentObject private var session: NativeSession
     @Environment(\.barInset) private var barInset
+    /// Not while another tab, or a panel over this one, is showing: the page stays built but reads nothing.
+    @Environment(\.tabIsFront) private var tabIsFront
     @StateObject private var model = AllSessionsModel()
     @State private var tab: Tab = .mine
     @State private var interval = SessionsRefreshInterval.standard
@@ -27,6 +29,7 @@ struct AllSessionsPage: View {
         var tab: Tab
         var interval: SessionsRefreshInterval
         var paused: Bool
+        var showing: Bool
         var accounts: [String]
         var adminServer: String?
     }
@@ -63,10 +66,12 @@ struct AllSessionsPage: View {
         .barTitle("Sessions")
         .navigationBarTitleDisplayMode(.inline)
         .animation(Motion.smooth, value: accounts.map(\.id))
-        .task(id: PollKey(tab: shownTab, interval: interval, paused: paused, accounts: accounts.map(\.id), adminServer: adminAccount?.host)) {
+        .task(id: PollKey(tab: shownTab, interval: interval, paused: paused, showing: tabIsFront, accounts: accounts.map(\.id), adminServer: adminAccount?.host)) {
             model.prune(keeping: accounts)
-            await model.poll(tab: shownTab == .admin ? .admin : .mine, accounts: accounts, admin: adminAccount, every: paused ? nil : interval, session: session)
+            await model.poll(tab: shownTab == .admin ? .admin : .mine, accounts: accounts, admin: adminAccount, every: paused || !tabIsFront ? nil : interval, session: session)
         }
+        // An account on another server can reuse a local user ID, so what was unfolded on one server isn't unfolded on the next.
+        .onChange(of: adminAccount?.host) { _, _ in expanded = [] }
         .refreshable { await model.refresh(tab: shownTab == .admin ? .admin : .mine, accounts: accounts, admin: adminAccount, session: session) }
     }
 
@@ -157,9 +162,10 @@ final class AllSessionsModel: ObservableObject {
     }
 
     func admin(for account: RellmAccount, session: NativeSession) -> AdminSessionsModel {
-        if let existing = admins[account.host] { return existing }
+        // Per account, not per server: the first eligible admin on a server can change, and a model pins the account it acts as.
+        if let existing = admins[account.id] { return existing }
         let model = AdminSessionsModel(session: session, account: account)
-        admins[account.host] = model
+        admins[account.id] = model
         return model
     }
 
@@ -167,6 +173,7 @@ final class AllSessionsModel: ObservableObject {
     func prune(keeping accounts: [RellmAccount]) {
         let ids = Set(accounts.map(\.id))
         cards = cards.filter { ids.contains($0.key) }
+        admins = admins.filter { ids.contains($0.key) }
     }
 
     /// Reads what `tab` shows now (every account's devices, or the admin server's accounts), each read in a task of its own so a
