@@ -63,12 +63,15 @@ final class PushCenter: ObservableObject {
         app.session.onAccountsChanged = { [weak self] in self?.accountsChanged() }
         // (The token the last launch had, until this one's arrives: a sign-out in the meantime still takes it off the server.)
         let key = Self.retirementsKey
+        // (Read here, on the main actor: the observer below is a `Sendable` closure.)
+        let ownerKey = Self.retirementsOwnerKey
+        let marker = Self.deviceMarker
         let saved = savedDevice
         restored = Task {
             if let saved { await app.session.accounts.setPushDevice(saved) }
             await app.session.accounts.setPushRetirementsObserver(restoring: Self.savedRetirements()) { retirements in
                 UserDefaults.standard.set(try? JSONEncoder().encode(retirements), forKey: key)
-                UserDefaults.standard.set(Self.deviceMarker, forKey: Self.retirementsOwnerKey)
+                UserDefaults.standard.set(marker, forKey: ownerKey)
             }
             accountsChanged()
         }
