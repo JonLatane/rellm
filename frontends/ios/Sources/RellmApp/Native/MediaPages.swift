@@ -109,6 +109,8 @@ struct MediaListContent: View {
     /// The tokens this list's media is drawn with (an account's own, in its My Media): the queue it starts is played with them.
     @Environment(\.mediaAuthorizer) private var listAuthorizer
     @State private var viewing: MediaItem?
+    /// What the gallery zooms open from and back to (iOS 18+): each photo's tile.
+    @Namespace private var zoomSpace
     @State private var searchText = ""
 
     var body: some View {
@@ -125,7 +127,7 @@ struct MediaListContent: View {
         .task { await model.loadIfNeeded() }
         .fullScreenCover(item: $viewing) { item in
             // (Reads the model's items as they stand, so what loads while swiping in the gallery joins it.)
-            ImageGallery(items: model.items.filter { $0.kind == .image }, start: item, hasMore: model.hasMore) {
+            ImageGallery(items: model.items.filter { $0.kind == .image }, start: item, hasMore: model.hasMore, zoomSpace: zoomSpace) {
                 await model.loadMoreImages()
             }
         }
@@ -168,6 +170,7 @@ struct MediaListContent: View {
                         guard !TabSwipeGuard.swallowsTap else { return }
                         viewing = item
                     }
+                        .imageZoomSource(id: item.id, in: zoomSpace)
                         .onAppear { Task { await model.loadMoreIfNeeded(after: item) } }
                 }
             }
@@ -425,103 +428,234 @@ struct ShareSheet: UIViewControllerRepresentable {
 
 // MARK: Images, full screen
 
-/// Photos one at a time, swiping between them, with pinch to zoom and a details drawer.
+extension View {
+    /// Marks this view as where an `ImageGallery` zooms open from (and closes back to) on iOS 18+, where the system has the zoom
+    /// transition; earlier systems just present the gallery.
+    @ViewBuilder
+    func imageZoomSource(id: String, in space: Namespace.ID) -> some View {
+        if #available(iOS 18.0, *) { matchedTransitionSource(id: id, in: space) } else { self }
+    }
+
+    @ViewBuilder
+    fileprivate func imageZoomTransition(sourceID: String, in space: Namespace.ID?) -> some View {
+        if #available(iOS 18.0, *), let space { navigationTransition(.zoom(sourceID: sourceID, in: space)) } else { self }
+    }
+}
+
+/// Photos one at a time, swiping between them, with pinch to zoom (and pan while zoomed), a details drawer, and a swipe up or
+/// down that closes it. Where the photo came from (`zoomSpace`, with `View.imageZoomSource`), it zooms open from that tile and
+/// closes back to the one on show; the tile is whichever photo the reader swiped to.
 struct ImageGallery: View {
     let items: [MediaItem]
     /// Whether the list the photos come from has more to load, and how to ask for it: swiping near the last one does.
     var hasMore = false
     var loadMore: () async -> Void = {}
+    var zoomSpace: Namespace.ID?
     /// Bumped whenever the reader is near the end: the `.task` below runs the loading, so closing the gallery cancels it.
     @State private var demand = 0
     @State var selection: String
     @State private var showsDetails = false
+    /// The photos pinched in past 1x: a drag on one of those pans it, so it doesn't close the gallery.
+    @State private var zoomed: Set<String> = []
+    /// How far the photo has followed a closing swipe. Held in an object only `GalleryDragStyle`/`GalleryDragFade` observe, so a touch
+    /// re-runs those modifiers' bodies and not this view's (and the pages').
+    @State private var closeDrag = FollowingOffset()
+    /// What the swipe in progress turned out to be, decided once by its first movement.
+    @State private var swipeAxis: Axis?
     @Environment(\.dismiss) private var dismiss
 
-    init(items: [MediaItem], start: MediaItem, hasMore: Bool = false, loadMore: @escaping () async -> Void = {}) {
+    init(items: [MediaItem], start: MediaItem, hasMore: Bool = false, zoomSpace: Namespace.ID? = nil, loadMore: @escaping () async -> Void = {}) {
         self.items = items
         self.hasMore = hasMore
         self.loadMore = loadMore
+        self.zoomSpace = zoomSpace
         _selection = State(initialValue: start.id)
     }
 
     var body: some View {
         ZStack(alignment: .top) {
-            Color.black.ignoresSafeArea()
+            Color.black.ignoresSafeArea().modifier(GalleryDragFade(offset: closeDrag, floor: 0.25, distance: 300))
             TabView(selection: $selection) {
                 ForEach(items) { item in
-                    ZoomableImage(item: item).tag(item.id)
+                    ZoomableImage(item: item, isZoomed: zoomedBinding(for: item.id)).tag(item.id)
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
             .ignoresSafeArea()
-            .onChange(of: selection) { _, _ in loadMoreIfNearEnd() }
+            .modifier(GalleryDragStyle(offset: closeDrag))
+            .simultaneousGesture(closeSwipe)
+            .onChange(of: selection) { _, _ in loadMoreIfNeeded() }
             // (Also when it opens on one of the last photos, and after each page lands: the reader may be at the end already.)
-            .onChange(of: items.count) { _, _ in loadMoreIfNearEnd() }
-            .onAppear { loadMoreIfNearEnd() }
+            .onChange(of: items.count) { _, _ in loadMoreIfNeeded() }
+            .onAppear { loadMoreIfNeeded() }
             .task(id: demand) {
                 guard demand > 0 else { return }
                 await loadMore()
             }
-            HStack {
-                Button { dismiss() } label: { Image(systemName: "xmark.circle.fill").font(.title) }
-                    .accessibilityLabel("Close")
-                Spacer()
-                if let index = items.firstIndex(where: { $0.id == selection }), items.count > 1 {
-                    Text("\(index + 1) / \(items.count)\(hasMore ? "+" : "")").font(.footnote.monospacedDigit())
-                    Spacer()
-                }
-                if let current {
-                    if current.visibility == .globalPublic, let url = current.fileURL {
-                        ShareLink(item: url) { Image(systemName: "square.and.arrow.up").font(.title3) }
-                    }
-                    Button { withAnimation { showsDetails.toggle() } } label: { Image(systemName: "info.circle").font(.title3) }
-                        .accessibilityLabel("Details")
-                }
-            }
-            .symbolRenderingMode(.hierarchical)
-            .foregroundStyle(.white)
-            .padding(16)
+            chrome.modifier(GalleryDragFade(offset: closeDrag, floor: 0, distance: 120))
         }
         .overlay(alignment: .bottom) {
             if showsDetails, let current { MediaDetails(item: current).transition(.move(edge: .bottom)) }
         }
+        // The black is faded by the swipe, so the cover itself has none (what's behind shows through as it goes).
+        .presentationBackground(.clear)
+        // The swipe above is the way out (the system's own, on the zoom transition, would race it).
+        .interactiveDismissDisabled()
+        .imageZoomTransition(sourceID: selection, in: zoomSpace)
+        .accessibilityAction(.escape) { dismiss() }
+    }
+
+    /// Close, the position, share and details: each on its own dark disc, so they read over a white photo too (and a photo can't
+    /// swallow them -- they are above the pages).
+    private var chrome: some View {
+        HStack(spacing: 10) {
+            Button { dismiss() } label: { disc("xmark") }
+                .accessibilityLabel("Close")
+            Spacer()
+            if let index = items.firstIndex(where: { $0.id == selection }), items.count > 1 {
+                Text("\(index + 1) / \(items.count)\(hasMore ? "+" : "")")
+                    .font(.footnote.monospacedDigit())
+                    .padding(.horizontal, 12)
+                    .frame(height: 36)
+                    .background(.black.opacity(0.5), in: Capsule())
+                Spacer()
+            }
+            if let current {
+                if current.visibility == .globalPublic, let url = current.fileURL {
+                    ShareLink(item: url) { disc("square.and.arrow.up") }
+                }
+                Button { withAnimation { showsDetails.toggle() } } label: { disc("info") }
+                    .accessibilityLabel("Details")
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+    }
+
+    private func disc(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 16, weight: .semibold))
+            .frame(width: 44, height: 44)
+            .background(.black.opacity(0.5), in: Circle())
+            .contentShape(Circle())
+    }
+
+    /// A mostly-vertical drag moves the photo with the finger and closes the gallery past a distance or a flick; a sideways one is
+    /// the pages' (and a photo pinched in is panned instead).
+    private var closeSwipe: some Gesture {
+        DragGesture(minimumDistance: 14)
+            .onChanged { drag in
+                if swipeAxis == nil { swipeAxis = abs(drag.translation.height) > abs(drag.translation.width) * 1.2 ? .vertical : .horizontal }
+                guard swipeAxis == .vertical, !zoomed.contains(selection) else { return }
+                closeDrag.value = drag.translation.height
+            }
+            .onEnded { drag in
+                defer { swipeAxis = nil }
+                guard swipeAxis == .vertical, !zoomed.contains(selection) else { return }
+                if abs(drag.translation.height) > 110 || abs(drag.predictedEndTranslation.height) > 380 {
+                    dismiss()
+                } else {
+                    withAnimation(.spring(duration: 0.3)) { closeDrag.value = 0 }
+                }
+            }
+    }
+
+    private func zoomedBinding(for id: String) -> Binding<Bool> {
+        Binding(
+            get: { zoomed.contains(id) },
+            set: { if $0 { zoomed.insert(id) } else { zoomed.remove(id) } })
     }
 
     private var current: MediaItem? { items.first { $0.id == selection } }
 
-    private func loadMoreIfNearEnd() {
+    private func loadMoreIfNeeded() {
         if hasMore, let index = items.firstIndex(where: { $0.id == selection }), index >= items.count - 3 { demand += 1 }
+    }
+}
+
+/// Moves and shrinks the photos with a closing swipe.
+private struct GalleryDragStyle: ViewModifier {
+    @ObservedObject var offset: FollowingOffset
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(1 - min(abs(offset.value) / 1500, 0.15))
+            .offset(y: offset.value)
+    }
+}
+
+/// Fades what it wraps, down to `floor`, as a closing swipe goes `distance` points.
+private struct GalleryDragFade: ViewModifier {
+    @ObservedObject var offset: FollowingOffset
+    let floor: Double
+    let distance: Double
+
+    func body(content: Content) -> some View {
+        content.opacity(1 - min(abs(offset.value) / distance, 1) * (1 - floor))
     }
 }
 
 private struct ZoomableImage: View {
     let item: MediaItem
+    /// Whether the photo is pinched in (the gallery's closing swipe then leaves it alone).
+    @Binding var isZoomed: Bool
     @State private var scale: CGFloat = 1
     @State private var baseScale: CGFloat = 1
+    @State private var pan: CGSize = .zero
+    @State private var basePan: CGSize = .zero
 
     var body: some View {
-        Group {
-            if let url = item.viewURL ?? item.fileURL {
-                MediaImage(url: url) { phase in
-                    switch phase {
-                    case .success(let image): image.resizable().scaledToFit()
-                    case .failure: Label("Couldn't load this image", systemImage: "photo").foregroundStyle(.white)
-                    default: ProgressView().tint(.white)
+        GeometryReader { geometry in
+            Group {
+                if let url = item.viewURL ?? item.fileURL {
+                    MediaImage(url: url) { phase in
+                        switch phase {
+                        case .success(let image): image.resizable().scaledToFit()
+                        case .failure: Label("Couldn't load this image", systemImage: "photo").foregroundStyle(.white)
+                        default: ProgressView().tint(.white)
+                        }
                     }
                 }
             }
-        }
-        .scaleEffect(scale)
-        .gesture(
-            MagnifyGesture()
-                .onChanged { scale = max(1, min(6, baseScale * $0.magnification)) }
-                .onEnded { _ in
-                    baseScale = scale
-                    if scale < 1.05 { withAnimation { scale = 1; baseScale = 1 } }
+            .frame(width: geometry.size.width, height: geometry.size.height)
+            .scaleEffect(scale)
+            .offset(pan)
+            .gesture(
+                MagnifyGesture()
+                    .onChanged { scale = max(1, min(6, baseScale * $0.magnification)) }
+                    .onEnded { _ in
+                        baseScale = scale
+                        if scale < 1.05 { reset() } else { pan = clamped(pan, in: geometry.size); basePan = pan }
+                    }
+            )
+            // A zoomed photo is dragged around inside its frame (and the pages and the closing swipe wait while it is).
+            .gesture(
+                DragGesture()
+                    .onChanged { pan = clamped(CGSize(width: basePan.width + $0.translation.width, height: basePan.height + $0.translation.height), in: geometry.size) }
+                    .onEnded { _ in basePan = pan },
+                including: scale > 1 ? .all : .subviews
+            )
+            .onTapGesture(count: 2) {
+                withAnimation {
+                    if scale > 1 { reset(animated: false) } else { scale = 2.5; baseScale = 2.5 }
                 }
-        )
-        .onTapGesture(count: 2) { withAnimation { scale = scale > 1 ? 1 : 2.5; baseScale = scale } }
+            }
+        }
+        .onChange(of: scale > 1) { _, zoomed in isZoomed = zoomed }
         .accessibilityLabel(item.title)
+    }
+
+    private func reset(animated: Bool = true) {
+        let apply = { scale = 1; baseScale = 1; pan = .zero; basePan = .zero }
+        if animated { withAnimation { apply() } } else { apply() }
+    }
+
+    /// Keeps a zoomed photo's edges from being dragged past the frame's.
+    private func clamped(_ offset: CGSize, in size: CGSize) -> CGSize {
+        let limitX = size.width * (scale - 1) / 2
+        let limitY = size.height * (scale - 1) / 2
+        return CGSize(width: max(-limitX, min(limitX, offset.width)), height: max(-limitY, min(limitY, offset.height)))
     }
 }
 
