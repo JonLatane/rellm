@@ -462,6 +462,10 @@ struct ImageGallery: View {
     @State private var closeDrag = FollowingOffset()
     /// What the swipe in progress turned out to be, decided once by its first movement.
     @State private var swipeAxis: Axis?
+    /// A closing swipe is under the finger (true until it ends *or is cancelled* -- a call or a system gesture takes the touch
+    /// without an `onEnded`): when it goes false and the gallery isn't closing, the photo comes back whatever ended it.
+    @GestureState private var isSwiping = false
+    @State private var isClosing = false
     @Environment(\.dismiss) private var dismiss
 
     init(items: [MediaItem], start: MediaItem, hasMore: Bool = false, zoomSpace: Namespace.ID? = nil, loadMore: @escaping () async -> Void = {}) {
@@ -484,6 +488,11 @@ struct ImageGallery: View {
             .ignoresSafeArea()
             .modifier(GalleryDragStyle(offset: closeDrag))
             .simultaneousGesture(closeSwipe)
+            .onChange(of: isSwiping) { _, swiping in
+                guard !swiping, !isClosing else { return }
+                swipeAxis = nil
+                if closeDrag.value != 0 { withAnimation(.spring(duration: 0.3)) { closeDrag.value = 0 } }
+            }
             .onChange(of: selection) { _, _ in loadMoreIfNeeded() }
             // (Also when it opens on one of the last photos, and after each page lands: the reader may be at the end already.)
             .onChange(of: items.count) { _, _ in loadMoreIfNeeded() }
@@ -545,18 +554,18 @@ struct ImageGallery: View {
     /// the pages' (and a photo pinched in is panned instead).
     private var closeSwipe: some Gesture {
         DragGesture(minimumDistance: 14)
+            .updating($isSwiping) { _, swiping, _ in swiping = true }
             .onChanged { drag in
                 if swipeAxis == nil { swipeAxis = abs(drag.translation.height) > abs(drag.translation.width) * 1.2 ? .vertical : .horizontal }
                 guard swipeAxis == .vertical, !zoomed.contains(selection) else { return }
                 closeDrag.value = drag.translation.height
             }
             .onEnded { drag in
-                defer { swipeAxis = nil }
+                // (Whatever it was, a swipe that doesn't close springs back in `onChange(of: isSwiping)`.)
                 guard swipeAxis == .vertical, !zoomed.contains(selection) else { return }
                 if abs(drag.translation.height) > 110 || abs(drag.predictedEndTranslation.height) > 380 {
+                    isClosing = true
                     dismiss()
-                } else {
-                    withAnimation(.spring(duration: 0.3)) { closeDrag.value = 0 }
                 }
             }
     }
@@ -572,6 +581,12 @@ struct ImageGallery: View {
     private func loadMoreIfNeeded() {
         if hasMore, let index = items.firstIndex(where: { $0.id == selection }), index >= items.count - 3 { demand += 1 }
     }
+}
+
+/// The size a photo is shown at before zooming (see `ZoomableImage.clamped`).
+private struct FittedPhotoSizeKey: PreferenceKey {
+    static let defaultValue: CGSize = .zero
+    static func reduce(value: inout CGSize, nextValue: () -> CGSize) { value = nextValue() }
 }
 
 /// Moves and shrinks the photos with a closing swipe.
@@ -604,6 +619,8 @@ private struct ZoomableImage: View {
     @State private var baseScale: CGFloat = 1
     @State private var pan: CGSize = .zero
     @State private var basePan: CGSize = .zero
+    /// The photo's own size as shown at 1x (aspect-fitted in the frame): what a zoomed photo may be dragged within.
+    @State private var fitted: CGSize = .zero
 
     var body: some View {
         GeometryReader { geometry in
@@ -611,7 +628,9 @@ private struct ZoomableImage: View {
                 if let url = item.viewURL ?? item.fileURL {
                     MediaImage(url: url) { phase in
                         switch phase {
-                        case .success(let image): image.resizable().scaledToFit()
+                        case .success(let image):
+                            image.resizable().scaledToFit()
+                                .background(GeometryReader { Color.clear.preference(key: FittedPhotoSizeKey.self, value: $0.size) })
                         case .failure: Label("Couldn't load this image", systemImage: "photo").foregroundStyle(.white)
                         default: ProgressView().tint(.white)
                         }
@@ -642,6 +661,7 @@ private struct ZoomableImage: View {
                 }
             }
         }
+        .onPreferenceChange(FittedPhotoSizeKey.self) { fitted = $0 }
         .onChange(of: scale > 1) { _, zoomed in isZoomed = zoomed }
         .accessibilityLabel(item.title)
     }
@@ -651,10 +671,12 @@ private struct ZoomableImage: View {
         if animated { withAnimation { apply() } } else { apply() }
     }
 
-    /// Keeps a zoomed photo's edges from being dragged past the frame's.
+    /// Keeps a zoomed photo's edges from being dragged past the frame's: only as far as the photo (not the frame around it) is
+    /// bigger than the frame, so a wide photo in a tall frame can't be pulled off its edge to show black.
     private func clamped(_ offset: CGSize, in size: CGSize) -> CGSize {
-        let limitX = size.width * (scale - 1) / 2
-        let limitY = size.height * (scale - 1) / 2
+        let shown = fitted == .zero ? size : fitted
+        let limitX = max(0, (shown.width * scale - size.width) / 2)
+        let limitY = max(0, (shown.height * scale - size.height) / 2)
         return CGSize(width: max(-limitX, min(limitX, offset.width)), height: max(-limitY, min(limitY, offset.height)))
     }
 }
