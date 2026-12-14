@@ -126,7 +126,13 @@ class UsersModel(private val app: AppModel, private val listing: Users.UserListi
     private suspend fun loadPage(host: String, mine: Int) {
         val page = next[host] ?: return
         try {
-            val ds = app.dataSource(host)
+            // A person's follow-request queue is theirs alone: read as the reader's own account with that user ID (never the server's first one,
+            // which may be another person's), the same account `RequestAnswer` answers as -- and never as anyone else if it can no longer act.
+            val ds = if (listing == Users.UserListingType.FOLLOW_REQUESTS && relatedTo != null) {
+                val owner = app.accounts.book.ownRellmAccount(host, relatedTo.second)
+                    ?: throw org.rellm.core.accounts.AccountException(org.rellm.core.accounts.AccountError.SESSION_ENDED)
+                app.dataSource(host, owner.id)
+            } else app.dataSource(host)
             val result = if (relatedTo != null) ds.relatedUsers(listing, relatedTo.second, committed.ifBlank { null }, page) else ds.users(listing, committed.ifBlank { null }, page)
             if (mine != generation) return
             perServer[host] = (perServer[host] ?: emptyList()) + result.users

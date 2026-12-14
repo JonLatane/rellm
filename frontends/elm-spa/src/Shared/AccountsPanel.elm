@@ -592,8 +592,8 @@ type Msg
     | EnableNotificationsClicked RellmAccount
     | DisableNotificationsClicked RellmAccount
     | PushSubscriptionPortReceived Decode.Value
-    | GotRegisterPushSubscriptionResult (Result Grpc.Error ( RellmAccount, PushSubscription ))
-    | GotUnregisterPushSubscriptionResult (Result Grpc.Error RellmAccount)
+    | GotRegisterPushSubscriptionResult String (Result Grpc.Error ( RellmAccount, PushSubscription ))
+    | GotUnregisterPushSubscriptionResult String (Result Grpc.Error RellmAccount)
     | GotPushReregisterResult String (Result Grpc.Error ( RellmAccount, PushSubscription ))
     | PushSubscriptionCheckReceived Decode.Value
     | GotPushSubscriptionStatusResult String String Bool (Result Grpc.Error ( RellmAccount, GetPushSubscriptionStatusResponse ))
@@ -2018,13 +2018,33 @@ accountsAfterPushAnswer model sentWith refreshed =
     case model.accounts |> List.filter (\account -> rellmAccountId account == rellmAccountId refreshed) |> List.head of
         Just current ->
             if current.refreshToken.token == sentWith then
-                RellmAccounts.upsertRellmAccount refreshed model.accounts
+                -- Only what the request could have changed -- its tokens -- not the whole snapshot it was made with (the reader may
+                -- have switched this account off, or reordered it, meanwhile).
+                model.accounts
+                    |> List.map
+                        (\account ->
+                            if rellmAccountId account == rellmAccountId refreshed then
+                                { account | accessToken = refreshed.accessToken, refreshToken = refreshed.refreshToken }
+
+                            else
+                                account
+                        )
 
             else
                 model.accounts
 
         Nothing ->
             model.accounts
+
+
+{-| The book's own record of `account` (under whatever session it holds now), if it is still signed in and its session isn't over: what a
+registration made after an answer arrives must be made as -- not as the snapshot the answered request began with.
+-}
+currentAccountFor : Model -> RellmAccount -> Maybe RellmAccount
+currentAccountFor model account =
+    model.accounts
+        |> List.filter (\other -> rellmAccountId other == rellmAccountId account && not other.needsPassword)
+        |> List.head
 
 
 accountStillSignedIn : Model -> RellmAccount -> Bool
@@ -2049,7 +2069,7 @@ unregisterPushCmd model account endpoint =
                             |> Grpc.toTask
                     )
                     |> Task.map Tuple.first
-                    |> Task.attempt GotUnregisterPushSubscriptionResult
+                    |> Task.attempt (GotUnregisterPushSubscriptionResult account.refreshToken.token)
             )
         |> Maybe.withDefault Cmd.none
 
@@ -4517,7 +4537,7 @@ sendUpdate req msg model =
                                     |> Grpc.toTask
                             )
                             |> Task.map Tuple.first
-                            |> Task.attempt GotUnregisterPushSubscriptionResult
+                            |> Task.attempt (GotUnregisterPushSubscriptionResult account.refreshToken.token)
                         , broadcastPushSubscriptionChangeCmd id Nothing
                         ]
                     )
@@ -4566,7 +4586,7 @@ sendUpdate req msg model =
                                         |> RellmServers.withAccessToken (Just accessToken)
                                         |> Grpc.toTask
                                 )
-                                |> Task.attempt GotRegisterPushSubscriptionResult
+                                |> Task.attempt (GotRegisterPushSubscriptionResult account.refreshToken.token)
                             )
 
                         Nothing ->
@@ -4582,14 +4602,14 @@ sendUpdate req msg model =
                 Err _ ->
                     ( model, Cmd.none )
 
-        GotRegisterPushSubscriptionResult result ->
+        GotRegisterPushSubscriptionResult sentWith result ->
             case result of
                 Ok ( refreshedAccount, pushSubscription ) ->
                     let
                         newModel : Model
                         newModel =
                             { model
-                                | accounts = RellmAccounts.upsertRellmAccount refreshedAccount model.accounts
+                                | accounts = accountsAfterPushAnswer model sentWith refreshedAccount
 
                                 -- `Dict.insert`, not `Dict.singleton` -- `Ports.subscribeToPush`'s
                                 -- JS side reuses the existing browser subscription when its key
@@ -4653,13 +4673,13 @@ sendUpdate req msg model =
                     -- Best-effort, like the startup check: the next sign-in or page load tries again.
                     ( model, Cmd.none )
 
-        GotUnregisterPushSubscriptionResult result ->
+        GotUnregisterPushSubscriptionResult sentWith result ->
             case result of
                 Ok refreshedAccount ->
                     let
                         newModel : Model
                         newModel =
-                            { model | accounts = RellmAccounts.upsertRellmAccount refreshedAccount model.accounts }
+                            { model | accounts = accountsAfterPushAnswer model sentWith refreshedAccount }
                     in
                     ( newModel, persist newModel )
 
@@ -4724,7 +4744,7 @@ sendUpdate req msg model =
                         , if wanted then
                             Cmd.batch
                                 [ model.browserPushSubscription
-                                    |> Maybe.andThen (\subscription -> reregisterPushCmd newModel subscription refreshedAccount)
+                                    |> Maybe.andThen (\subscription -> currentAccountFor newModel refreshedAccount |> Maybe.andThen (reregisterPushCmd newModel subscription))
                                     |> Maybe.withDefault Cmd.none
                                 , if newModel.pushEnabledAccounts /= model.pushEnabledAccounts then
                                     persist newModel
