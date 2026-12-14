@@ -708,6 +708,9 @@ struct MessageThreadPage: View {
     @State private var reply = ""
     @State private var sending = false
     @State private var error: String?
+    /// Whether the messages are taller than the room they have (iOS 18's scroll geometry; on iOS 17 it stays false and the bottom anchor
+    /// alone keeps the newest message in view).
+    @State private var canScroll = false
 
     var body: some View {
         let model = holder.model(session: session, account: account, thread: thread)
@@ -742,14 +745,16 @@ struct MessageThreadPage: View {
                     .padding(12)
                 }
                 .reportsScroll()
-                // Follows the newest message -- not the count, which older messages loaded above would change too.
+                // A conversation sits at the bottom, as in any chat: a short one hugs the reply box instead of hanging from the top, and
+                // a long one opens at its newest message -- also when the history lands above the preview the inbox already showed (the
+                // newest id doesn't change then) or older messages are loaded. The anchor holds the bottom edge through size changes.
+                .defaultScrollAnchor(.bottom)
+                .modifier(TracksScrollable(canScroll: $canScroll))
+                // Follows a new newest message (not the count, which older messages loaded above would change too) -- but only when
+                // there is something to scroll: on a conversation that fits, scrolling its last message "to the bottom" moved the
+                // content away from its anchor until the first touch put it back (the glitch on first scroll).
                 .onChange(of: model.messages.last?.id) { _, lastId in
-                    if let lastId { withAnimation { proxy.scrollTo(lastId, anchor: .bottom) } }
-                }
-                // The history usually ends in the very message the inbox preview already showed, so the newest id doesn't change when
-                // it lands above it: land on the newest message once it first loads (not on a later refresh that may have failed).
-                .onChange(of: model.loadedHistory) { _, loaded in
-                    if loaded, let lastId = model.messages.last?.id { proxy.scrollTo(lastId, anchor: .bottom) }
+                    if canScroll, let lastId { withAnimation { proxy.scrollTo(lastId, anchor: .bottom) } }
                 }
             }
             // The reply box sits above the bottom bar and the mini player (the page runs under them), and above the keyboard.
@@ -1181,6 +1186,24 @@ private struct MessageBubble: View {
                 withAnimation(.snappy(duration: 0.25)) { self.drag.value = 0 }
                 if triggered { markUnread() }
             }
+    }
+}
+
+/// Reports whether a scroll view's content is taller than the scroll view (iOS 18+; elsewhere it reports nothing).
+private struct TracksScrollable: ViewModifier {
+    @Binding var canScroll: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, macOS 15.0, *) {
+            content.onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.contentSize.height > geometry.containerSize.height + 1
+            } action: { _, scrollable in
+                canScroll = scrollable
+            }
+        } else {
+            content
+        }
     }
 }
 
