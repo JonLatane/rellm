@@ -2037,6 +2037,15 @@ accountsAfterPushAnswer model sentWith refreshed =
             model.accounts
 
 
+{-| Whether `account` is still signed in on the session (refresh token) `sentWith` -- what a reply to a request made under that session
+needs before it may change anything the reader's preferences record.
+-}
+accountStillOnSession : Model -> String -> RellmAccount -> Bool
+accountStillOnSession model sentWith account =
+    model.accounts
+        |> List.any (\other -> rellmAccountId other == rellmAccountId account && other.refreshToken.token == sentWith)
+
+
 {-| The book's own record of `account` (under whatever session it holds now), if it is still signed in and its session isn't over: what a
 registration made after an answer arrives must be made as -- not as the snapshot the answered request began with.
 -}
@@ -4605,6 +4614,13 @@ sendUpdate req msg model =
         GotRegisterPushSubscriptionResult sentWith result ->
             case result of
                 Ok ( refreshedAccount, pushSubscription ) ->
+                    if not (accountStillOnSession model sentWith refreshedAccount) then
+                        -- The session this was made under is over (signed out, or replaced by a new sign-in): the server bound the
+                        -- registration to it and drops it with it, so neither the opt-in nor the subscription is recorded here -- a
+                        -- replacement login starts without notifications until the reader turns them on.
+                        ( model, Cmd.none )
+
+                    else
                     let
                         newModel : Model
                         newModel =

@@ -130,7 +130,11 @@ class UsersModel(private val app: AppModel, private val listing: Users.UserListi
             // which may be another person's), the same account `RequestAnswer` answers as -- and never as anyone else if it can no longer act.
             val ds = if (listing == Users.UserListingType.FOLLOW_REQUESTS && relatedTo != null) {
                 val owner = app.accounts.book.ownRellmAccount(host, relatedTo.second)
-                    ?: throw org.rellm.core.accounts.AccountException(org.rellm.core.accounts.AccountError.SESSION_ENDED)
+                    ?: run {
+                        // The owner signed out (or can no longer act): the queue they had read must not stay on screen under the error.
+                        if (mine == generation) { perServer.remove(host); publish() }
+                        throw org.rellm.core.accounts.AccountException(org.rellm.core.accounts.AccountError.SESSION_ENDED)
+                    }
                 app.dataSource(host, owner.id)
             } else app.dataSource(host)
             val result = if (relatedTo != null) ds.relatedUsers(listing, relatedTo.second, committed.ifBlank { null }, page) else ds.users(listing, committed.ifBlank { null }, page)
