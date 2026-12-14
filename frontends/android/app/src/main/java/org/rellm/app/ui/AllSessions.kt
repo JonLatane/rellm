@@ -32,6 +32,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -118,7 +119,8 @@ fun SessionsPage() {
         } else if (accounts.isEmpty()) {
             Text("No one is signed in.", color = theme.muted)
         } else {
-            for (account in accounts) AccountSessionsSection(account, model.card(account)) { scope.launch { model.refresh(false, accounts, adminAccount) } }
+            // (Keyed by account, so the rename dialog and folded state stay with the account that opened them when another's section disappears.)
+            for (account in accounts) key(account.id) { AccountSessionsSection(account, model.card(account)) { scope.launch { model.refresh(false, accounts, adminAccount) } } }
         }
     }
 }
