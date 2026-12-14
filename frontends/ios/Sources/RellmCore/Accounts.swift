@@ -139,6 +139,12 @@ struct AccountBook: Codable, Equatable, Sendable {
         rellm.first { $0.host == host && $0.enabled && !$0.needsPassword }
     }
 
+    /// The reader's own signed-in, enabled account when `userId` on `host` is them -- known from the book alone, so "this is my
+    /// profile" never waits on (or depends on) a read from the server. (Hosts compare case-insensitively.)
+    func ownRellmAccount(host: String, userId: String) -> RellmAccount? {
+        rellm.first { $0.userId == userId && $0.host.caseInsensitiveCompare(host) == .orderedSame && $0.enabled && !$0.needsPassword }
+    }
+
     var enabledMastodon: [MastodonAccount] { mastodon.filter { $0.enabled && !$0.needsReauth } }
     var enabledBluesky: [BlueskyAccount] { bluesky.filter { $0.enabled && !$0.needsReauth } }
 

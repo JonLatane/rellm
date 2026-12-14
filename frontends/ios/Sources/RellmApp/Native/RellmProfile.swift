@@ -9,31 +9,59 @@ final class RellmProfileModel: ObservableObject {
     @Published private(set) var viewer: Viewer?
     @Published private(set) var busy = false
     @Published var error: String?
+    /// Why the details (counts, follow state) couldn't be read, while there are none to show.
+    @Published private(set) var loadError: String?
     let host: String
     let username: String
+    /// The person's user ID, when the header had it.
+    let userId: String?
     private let session: NativeSession
     private var started = false
 
-    init(session: NativeSession, host: String, username: String) {
+    init(session: NativeSession, host: String, username: String, userId: String? = nil) {
         self.session = session
         self.host = host
         self.username = username
+        self.userId = userId
     }
 
     var account: RellmAccount? { session.book.activeRellmAccount(on: host) }
 
+    /// The reader's own account when this is their profile. Known from the account book, so "Edit Profile" shows at once and
+    /// whichever of several accounts on a server this is (the first one on it isn't necessarily the one being looked at).
+    var ownAccount: RellmAccount? { userId.flatMap { session.book.ownRellmAccount(host: host, userId: $0) } }
+
     func load(force: Bool = false) async {
         if started && !force { return }
         started = true
-        async let who = session.viewer(host: host)
-        let signedIn = await who
-        viewer = signedIn
-        guard let data = session.dataSource(host: host) else { return }
+        loadError = nil
+        viewer = await session.viewer(host: host)
+        let own = ownAccount
+        // Read as the account whose profile it is, when it is the reader's own: asked as another account (or none) of the server,
+        // the profile isn't necessarily readable, nor is it "yours".
+        let viewerId = own?.userId ?? viewer?.userId
         do {
-            detail = try await data.profile(username: username, viewerId: signedIn?.userId) ?? detail
+            var found: ProfileDetail?
+            do {
+                found = try await read(as: own?.id, viewerId: viewerId)
+            } catch AccountError.sessionEnded where own != nil {
+                // The account's session turned out to be over: the public profile is still readable without it.
+                found = try await read(as: nil, viewerId: nil)
+            }
+            if let found { detail = found }
+            if detail == nil { loadError = "Couldn't load this profile's details." }
         } catch {
-            // The header (from the lighter lookup) stays; only the extras are missing.
+            // The header (from the lighter lookup) stays; only the extras are missing -- and the reader is told, not left guessing.
+            if detail == nil { loadError = WriteFailure.message(for: error) }
         }
+    }
+
+    private func read(as accountId: String?, viewerId: String?) async throws -> ProfileDetail? {
+        guard let data = session.dataSource(host: host, account: accountId) else { return nil }
+        if let found = try await data.profile(username: username, viewerId: viewerId) { return found }
+        // A username the reader's request can't see (or one that was changed): the ID the header was read by.
+        if let userId { return try await data.profile(id: userId, viewerId: viewerId) }
+        return nil
     }
 
     func follow() async {
@@ -76,7 +104,7 @@ struct RellmProfileSection: View {
 
     var body: some View {
         if case .rellm(let username, let host)? = summary.author.profile {
-            let model = holder.model(session: session, host: host ?? summary.author.source.host, username: username)
+            let model = holder.model(session: session, host: host ?? summary.author.source.host, username: username, userId: summary.filter.rellmUserId)
             RellmProfileContent(model: model, summary: summary)
                 .task { await model.load() }
         }
@@ -85,9 +113,9 @@ struct RellmProfileSection: View {
     @MainActor
     final class Holder: ObservableObject {
         private var created: RellmProfileModel?
-        func model(session: NativeSession, host: String, username: String) -> RellmProfileModel {
+        func model(session: NativeSession, host: String, username: String, userId: String?) -> RellmProfileModel {
             if let created { return created }
-            let model = RellmProfileModel(session: session, host: host, username: username)
+            let model = RellmProfileModel(session: session, host: host, username: username, userId: userId)
             created = model
             return model
         }
@@ -102,15 +130,31 @@ private struct RellmProfileContent: View {
     @Environment(\.appTheme) private var theme
 
     var body: some View {
-        if let detail = model.detail {
-            VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 10) {
+            if let detail = model.detail {
                 counts(detail)
                 actions(detail)
                 if let error = model.error { ErrorLine(message: error) }
                 contacts(detail)
+            } else {
+                // Not read yet (or it couldn't be): the reader's own profile still has its Edit button, and a failure says so.
+                if let account = model.ownAccount {
+                    HStack { editButton(account); Spacer(minLength: 0) }.font(.subheadline)
+                }
+                if let message = model.loadError {
+                    HStack(spacing: 10) {
+                        ErrorLine(message: message)
+                        Button("Try Again") { Task { await model.load(force: true) } }.buttonStyle(.bordered).font(.subheadline)
+                    }
+                }
             }
-            .padding(.horizontal, 12)
         }
+        .padding(.horizontal, 12)
+    }
+
+    private func editButton(_ account: RellmAccount) -> some View {
+        Button { openRoute(.editProfile(accountId: account.id)) } label: { Label("Edit Profile", systemImage: "pencil") }
+            .buttonStyle(.borderedProminent)
     }
 
     private func counts(_ detail: ProfileDetail) -> some View {
@@ -143,10 +187,7 @@ private struct RellmProfileContent: View {
         HStack(spacing: 8) {
             switch detail.follow {
             case .itself:
-                if let account = model.account {
-                    Button { openRoute(.editProfile(accountId: account.id)) } label: { Label("Edit Profile", systemImage: "pencil") }
-                        .buttonStyle(.borderedProminent)
-                }
+                if let account = model.ownAccount ?? model.account { editButton(account) }
                 if detail.approvesFollowers {
                     Button { openRoute(.userList(host: model.host, userId: detail.id, kind: .followRequests)) } label: {
                         Label("Follow Requests", systemImage: "person.badge.clock")
