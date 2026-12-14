@@ -327,6 +327,11 @@ private struct CornerCount: View {
         if value > 0 {
             Text(capsAt99 && value > 99 ? "99+" : "\(value)\(more ? "+" : "")")
                 .font(.system(size: 10, weight: .bold))
+                .monospacedDigit()
+                // One line at its own width, whatever room the overlay it sits in is offered: a badge only a few points wide (the
+                // button's corner, with a spinner beside it while the stars load) used to wrap "40+" onto two lines.
+                .lineLimit(1)
+                .fixedSize()
                 .foregroundStyle(foreground)
                 .padding(.horizontal, 4)
                 .frame(minWidth: 15, minHeight: 15)
@@ -394,6 +399,8 @@ struct StarredBarButton: View {
                         }
                         CornerCount(value: serverCount, more: server.serverHasMore, capsAt99: false, color: theme.onBar, foreground: theme.bar)
                     }
+                    // Its own width, growing leftwards over the star (the overlay's room is only the button's): never squeezed.
+                    .fixedSize()
                     .offset(x: 3, y: -1)
                 }
         }

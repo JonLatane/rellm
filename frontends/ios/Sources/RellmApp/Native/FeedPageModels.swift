@@ -833,6 +833,10 @@ final class UsersModel: ObservableObject {
         var ticket = 0
     }
     private var lastTicket = 0
+    /// The requests that are out, by the ticket of the feed each was reserved for. They belong to the *question* they were asked
+    /// (this search, this set of servers and accounts), not to the view that happened to trigger them: a row scrolling away
+    /// cancels its own `.task` but not these, and what changes the question cancels them (`cancelUnwanted`).
+    private var requests: [Int: Task<Void, Never>] = [:]
 
     private let session: NativeSession
     private var feeds: [FeedSource: Feed] = [:]
@@ -859,6 +863,7 @@ final class UsersModel: ObservableObject {
         generation += 1
         activeSearch = search
         feeds = [:]
+        cancelUnwanted()
         failedHosts = []
         failureMessages = [:]
         recompute()
@@ -869,6 +874,7 @@ final class UsersModel: ObservableObject {
     func contextChanged() async {
         let current = Set(sources)
         feeds = feeds.filter { current.contains($0.key) && $0.value.viewer == viewer(on: $0.key) }
+        cancelUnwanted()
         recompute()
         await load(sources.filter { bar.shouldFetch($0) && feeds[$0] == nil })
     }
@@ -913,17 +919,20 @@ final class UsersModel: ObservableObject {
         // One small task per server, each taking in its own answer when it arrives -- not a task group collecting a tuple of
         // results. Opening People crashed in the Swift runtime as a task finished (`AsyncTask::completeFuture`, a pure-virtual
         // call: a task completing against freed or corrupted memory), starting with the build whose group child result became
-        // a `Result<UsersResult, Error>` (#291); this keeps the machinery plain. (A mitigation: the cause was not reproduced
-        // outside the app.) A task keeps going if whoever awaits it is cancelled; its answer is still checked against the
+        // a `Result<UsersResult, Error>` (#291); this keeps the machinery plain. (A mitigation, confirmed on a device to stop
+        // the crash -- the tester didn't say which build; the cause was not reproduced outside the app.) A task keeps going if the view that awaits it is cancelled (a row
+        // scrolling away); only a change of question cancels it (`cancelUnwanted`), and its answer is still checked against the
         // generation and ticket.
-        var requests: [Task<Void, Never>] = []
+        var out: [Task<Void, Never>] = []
         for (source, page, viewer, ticket) in asked {
-            requests.append(Task.detached { [weak self] in
+            let request = Task.detached { [weak self] in
                 let result = await Self.fetchPage(session: session, source: source, page: page, viewer: viewer, search: search)
                 await self?.take(result, from: source, page: page, ticket: ticket, generation: gen)
-            })
+            }
+            requests[ticket] = request
+            out.append(request)
         }
-        for request in requests { await request.value }
+        for request in out { await request.value }
         guard gen == generation else { return }
         await session.reload()
     }
@@ -940,10 +949,21 @@ final class UsersModel: ObservableObject {
         do { return .success(try await data.users(search: search, page: page)) } catch { return .failure(error) }
     }
 
+    /// Cancels the requests whose answer would be dropped anyway: those of a feed that has gone (another search, a server switched
+    /// off, someone else signed in). A cancelled request's failure is never recorded -- `take` finds no feed with its ticket.
+    private func cancelUnwanted() {
+        let wanted = Set(feeds.values.filter(\.loading).map(\.ticket))
+        for (ticket, request) in requests where !wanted.contains(ticket) {
+            request.cancel()
+            requests[ticket] = nil
+        }
+    }
+
     /// An answer to a different question (another search, a server since switched off and on, someone else signed in) is dropped.
     private func take(
         _ result: Result<RellmDataSource.UsersResult, Error>, from source: FeedSource, page: Int, ticket: Int, generation gen: Int
     ) {
+        requests[ticket] = nil
         guard gen == generation, var feed = feeds[source], feed.ticket == ticket, feed.viewer == viewer(on: source) else { return }
         feed.loading = false
         switch result {
