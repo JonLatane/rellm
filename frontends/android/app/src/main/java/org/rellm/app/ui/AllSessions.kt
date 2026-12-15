@@ -278,7 +278,8 @@ class AdminSessionsModel(private val app: AppModel, val account: RellmAccount) {
             if (mine != sequence) return
             error = FeedFailure.message(e)
             // Access taken away (not a hiccup): what was privileged is no longer shown.
-            if ((e as? RpcException)?.code == RpcException.PERMISSION_DENIED || (e as? AccountException)?.error == AccountError.SESSION_ENDED) listing = null
+            if ((e as? RpcException)?.isPermissionDenial == true) { listing = null; app.forgetAdminStatus(account) }
+            if ((e as? AccountException)?.error == AccountError.SESSION_ENDED) listing = null
         }
     }
 }

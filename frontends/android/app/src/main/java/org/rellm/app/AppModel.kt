@@ -26,6 +26,7 @@ import org.rellm.core.ServerBranding
 import org.rellm.core.ServerEndpoint
 import org.rellm.core.OkHttpTransport
 import org.rellm.core.accounts.AccountService
+import org.rellm.core.accounts.RellmAccount
 import org.rellm.core.feed.FeedLoader
 import org.rellm.core.feed.MediaAuthorizer
 import org.rellm.core.feed.RellmDataSource
@@ -281,6 +282,12 @@ class AppModel(context: Context) {
         }
     }
     val hasAdminAccount: Boolean get() = adminHosts.value.isNotEmpty()
+
+    /** The server said this account is no longer an admin: forget what was learned and ask again, so the Admin tab goes (or moves to another admin account). */
+    fun forgetAdminStatus(account: RellmAccount) {
+        adminAccountIds.value = adminAccountIds.value - account.id
+        refreshAdminState()
+    }
 
     private fun fileFor(host: String) = File(cacheDir, host.replace(Regex("[^A-Za-z0-9.-]"), "_") + ".json")
 

@@ -15,7 +15,18 @@ class RpcException(val code: Int, val serverMessage: String?) : Exception("gRPC 
     /** `AccessToken` only: the refresh token is gone or expired -- the session is over, ask for the password again. */
     val isSessionEnded: Boolean get() = code == UNAUTHENTICATED && serverMessage == "not_authorized"
 
+    /**
+     * The server refused for want of a permission: `PermissionDenied`, or -- how the backend's `validate_permission` says it -- `InvalidArgument`
+     * with `permission_<NAME>_required` (or `group_permission_<NAME>_required`).
+     */
+    val isPermissionDenial: Boolean get() {
+        if (code == PERMISSION_DENIED) return true
+        val message = serverMessage ?: return false
+        return code == INVALID_ARGUMENT && (message.startsWith("permission_") || message.startsWith("group_permission_")) && message.endsWith("_required")
+    }
+
     companion object {
+        const val INVALID_ARGUMENT = 3
         const val RESOURCE_EXHAUSTED = 8
         const val NOT_FOUND = 5
         const val PERMISSION_DENIED = 7

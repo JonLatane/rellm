@@ -263,6 +263,8 @@ private data class ProfileData(
     val counts: List<Pair<String, Int>>, val userId: String?, val follow: FollowState, val webUrl: String?, val filter: FeedAuthorFilter,
     val canFollow: Boolean, val followerLists: Boolean, val self: Boolean, val visibilityNote: String? = null,
     val approvesFollowers: Boolean = false, val email: ContactDetail? = null, val phone: ContactDetail? = null,
+    /** The account the details were read as -- whose relationship to this person they show, so the one a follow or unfollow acts as. */
+    val readAs: String? = null,
 )
 
 @Composable
@@ -288,7 +290,15 @@ fun ProfilePage(ref: ProfileRef) {
     val profile = data
     SourceThemed(source) {
         val theme = LocalAppTheme.current
-        if (profile == null) { if (error != null) ErrorLine(error!!, onRetry = { reload++ }) else Loading(Modifier.fillMaxSize()); return@SourceThemed }
+        if (profile == null) {
+            if (error != null) Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                // The reader's own profile still has its Edit button when its details couldn't be read.
+                val own = (ref as? ProfileRef.Rellm)?.userId?.let { book.ownRellmAccount(host, it) }
+                if (own != null) Button({ nav.push(Route.EditProfile(own.id)) }) { Text("Edit Profile") }
+                ErrorLine(error!!, onRetry = { reload++ })
+            } else Loading(Modifier.fillMaxSize())
+            return@SourceThemed
+        }
         val posts = remember(ref) { model.pageModel("profile:${source.id}:${profile.handle}") { PostsModel(model, filter = profile.filter) } }
         val events = remember(ref) { model.pageModel("profile-events:${source.id}:${profile.handle}") { EventsModel(model, filter = profile.filter, embedded = true, remembersLayout = false) } }
         // A Rellm person's linked profiles: read along with theirs while the reader has them on.
@@ -326,7 +336,8 @@ fun ProfilePage(ref: ProfileRef) {
                             busy = true
                             scope.launch {
                                 try {
-                                    val ds = model.dataSource(host)
+                                    // As the account the details were read as, even if the server's active account has changed since.
+                                    val ds = model.dataSource(host, profile.readAs)
                                     val me = ds.activeAccount()?.userId ?: return@launch
                                     work(ds, me); reload++
                                 } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { error = writeFailure(e) } finally { busy = false }
@@ -420,7 +431,7 @@ private suspend fun loadProfile(model: AppModel, ref: ProfileRef, host: String):
                 webUrl = ds.endpoint.url("/${user.username}"), filter = FeedAuthorFilter(rellmHost = host, rellmUserId = user.id),
                 canFollow = viewer != null && !self, followerLists = true, self = self,
                 approvesFollowers = user.defaultFollowModeration == rellm.VisibilityModeration.Moderation.PENDING,
-                email = ProfileDetail.of(user).email, phone = ProfileDetail.of(user).phone,
+                email = ProfileDetail.of(user).email, phone = ProfileDetail.of(user).phone, readAs = viewer?.id,
             )
         }
         is ProfileRef.Mastodon -> {
