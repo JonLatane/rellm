@@ -249,7 +249,7 @@ pre {
   position: fixed;
   left: 50%;
   bottom: calc(5.5rem + env(safe-area-inset-bottom));
-  z-index: 30;
+  z-index: 36; /* above `ui/modal.css`'s 34/35 (modals, the calendar preview card and its backdrop), like the sign-in toast */
   box-sizing: border-box;
   max-width: min(26rem, calc(100vw - 2rem));
   padding: 0.6rem 2.4rem 0.6rem 0.9rem;

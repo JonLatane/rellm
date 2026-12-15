@@ -1772,6 +1772,11 @@ sharedUpdate req msg model =
                                         sharedUpdate req (AudioPlayerPanelMsg (AudioPlayerPanel.AttachPostUrl media.id handoff.host handoff.postUrl)) m
                                             |> Tuple.mapSecond (\c2 -> Cmd.batch [ c, c2 ])
                                    )
+                                -- A retry that worked: the earlier "couldn't open that track" no longer applies.
+                                |> (\( m, c ) ->
+                                        sharedUpdate req (AudioPlayerPanelMsg AudioPlayerPanel.NoticeDismissed) m
+                                            |> Tuple.mapSecond (\c2 -> Cmd.batch [ c, c2 ])
+                                   )
 
                         -- The lookup answered with nothing (a track that's gone, or one this viewer may not see): say so.
                         ( True, Nothing ) ->
