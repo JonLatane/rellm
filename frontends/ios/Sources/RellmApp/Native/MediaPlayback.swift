@@ -690,7 +690,7 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
         guard let origin = returnHosts.removeValue(forKey: host), inlineHost == host, presented == nil else { return }
         inlineHost = origin
         hostHidden = !visibleHosts.contains(origin)
-        if hostHidden { inlineScrolledAway(host: origin) }
+        if hostHidden { floatWhenPossible(host: origin) }
     }
 
     /// The inline player's "expand": the full-screen viewer, carrying on from the same moment.
@@ -716,6 +716,8 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
             comeBackFromScrollAway()
             scrollAwayPiPPending = false
         } else {
+            // Gone again before a window that was going to take it back in had opened: it stays out until the post is back.
+            if returnAfterStart { returnAfterStart = false; returnWhenVisible = true }
             // (Floating already -- the reader's own PiP button -- and then scrolled away: it comes back when the post does.)
             if pip?.isPictureInPictureActive == true, presented == nil { returnWhenVisible = true }
             inlineScrolledAway(host: host)
@@ -767,6 +769,27 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
             returnWhenVisible = true
             pip?.startPictureInPicture()
         } else {
+            player?.pause()
+        }
+    }
+
+    /// Like `inlineScrolledAway`, for a video whose post is out of view but whose layer is not drawn yet (the viewer or gallery that
+    /// had it just closed, a return from Picture in Picture just finished): PiP is not possible until SwiftUI has put the layer back
+    /// in a view, so it is asked for again for up to a second before the video is paused as it would be where there is no PiP.
+    private func floatWhenPossible(host: String) {
+        Task { @MainActor [weak self] in
+            for _ in 0..<10 {
+                try? await Task.sleep(for: .milliseconds(100))
+                // (The post came back, the video changed or ended, or something else already moved it: nothing left to do.)
+                guard let self, inlineHost == host, presented == nil, hostHidden, !isPictureInPicture, !returningInline, progress.isPlaying else { return }
+                if pip?.isPictureInPicturePossible == true {
+                    scrollAwayPiPPending = true
+                    returnWhenVisible = true
+                    pip?.startPictureInPicture()
+                    return
+                }
+            }
+            guard let self, inlineHost == host, presented == nil, hostHidden, !isPictureInPicture, progress.isPlaying else { return }
             player?.pause()
         }
     }
@@ -827,7 +850,7 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
             // Opened from a post's own player: back to the post, playing on if it was (in Picture in Picture if the post has since
             // scrolled away).
             presented = nil
-            if hostHidden, let host = inlineHost { inlineScrolledAway(host: host) }
+            if hostHidden, let host = inlineHost { floatWhenPossible(host: host) }
         } else {
             close()
         }
@@ -880,7 +903,13 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
         // Coming back into the post or the viewer: a video that was playing keeps playing.
         let resume = resumeOnStop
         resumeOnStop = false
-        if returningInline { returningInline = false; if resume { player?.play() }; return }
+        if returningInline {
+            returningInline = false
+            if resume { player?.play() }
+            // The post left the screen again while the window was closing: out it goes again, rather than playing unseen.
+            if hostHidden, let host = inlineHost { floatWhenPossible(host: host) }
+            return
+        }
         if restoringFromPiP { restoringFromPiP = false; if resume { player?.play() }; return }
         // The PiP window's close button (or the video ending there): the video is done, unless the reader is looking at it in the
         // viewer or the post.
