@@ -112,25 +112,69 @@ svg { z-index: 99; position: fixed; border: 0px; top: 0px; right: 0; }
       <li>
         <p><a href="#authentication-proto">authentication.proto</a></p>
         <ul>
-          <li><a href="#rellm-AccessTokenRequest">AccessTokenRequest</a></li>
-          <li><a href="#rellm-AccessTokenResponse">AccessTokenResponse</a></li>
-          <li><a href="#rellm-AccountSessions">AccountSessions</a></li>
-          <li><a href="#rellm-CreateAccountRequest">CreateAccountRequest</a></li>
-          <li><a href="#rellm-CreateThirdPartyRefreshTokenRequest">CreateThirdPartyRefreshTokenRequest</a></li>
-          <li><a href="#rellm-DeleteRefreshTokenRequest">DeleteRefreshTokenRequest</a></li>
-          <li><a href="#rellm-EmailLoginRequest">EmailLoginRequest</a></li>
-          <li><a href="#rellm-ExpirableToken">ExpirableToken</a></li>
-          <li><a href="#rellm-GetAccountSessionsRequest">GetAccountSessionsRequest</a></li>
-          <li><a href="#rellm-GetAccountSessionsResponse">GetAccountSessionsResponse</a></li>
-          <li><a href="#rellm-LoginRequest">LoginRequest</a></li>
-          <li><a href="#rellm-RefreshTokenMetadata">RefreshTokenMetadata</a></li>
-          <li><a href="#rellm-RefreshTokenResponse">RefreshTokenResponse</a></li>
-          <li><a href="#rellm-ResetPasswordRequest">ResetPasswordRequest</a></li>
-          <li><a href="#rellm-SMSLoginRequest">SMSLoginRequest</a></li>
-          <li><a href="#rellm-UpdateRefreshTokenRequest">UpdateRefreshTokenRequest</a></li>
-          <li><a href="#rellm-UserRefreshTokensResponse">UserRefreshTokensResponse</a></li>
-          <li><a href="#rellm-UsernamePasswordLoginRequest">UsernamePasswordLoginRequest</a></li>
-          <li><a href="#rellm-VerificationChallenge">VerificationChallenge</a></li>
+          <li>
+            <p><a href="#rellm-AccessTokenRequest">AccessTokenRequest</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-AccessTokenResponse">AccessTokenResponse</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-AccountSessions">AccountSessions</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-CreateAccountRequest">CreateAccountRequest</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-CreateThirdPartyRefreshTokenRequest">CreateThirdPartyRefreshTokenRequest</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-DeleteRefreshTokenRequest">DeleteRefreshTokenRequest</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-EmailLoginRequest">EmailLoginRequest</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-ExpirableToken">ExpirableToken</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-GetAccountSessionsRequest">GetAccountSessionsRequest</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-GetAccountSessionsResponse">GetAccountSessionsResponse</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-LoginRequest">LoginRequest</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-RefreshTokenMetadata">RefreshTokenMetadata</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-RefreshTokenResponse">RefreshTokenResponse</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-ResetPasswordRequest">ResetPasswordRequest</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-SMSLoginRequest">SMSLoginRequest</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-SessionPushRegistration">SessionPushRegistration</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-UpdateRefreshTokenRequest">UpdateRefreshTokenRequest</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-UserRefreshTokensResponse">UserRefreshTokensResponse</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-UsernamePasswordLoginRequest">UsernamePasswordLoginRequest</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-VerificationChallenge">VerificationChallenge</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-SessionPushRegistration-Channel">SessionPushRegistration.Channel</a></p>
+          </li>
         </ul>
       </li>
       <li>
@@ -3333,6 +3377,12 @@ directory</a> is (<code>{name}</code> denotes a
           <td>optional</td>
           <td>When the session was last active: the last time an access token was minted from its refresh token (a signed-in client does so whenever its short-lived access token runs out, so this is accurate to roughly the access token's own lifetime, 15 minutes). Equals <code>created_at</code> for a session that has only ever had its sign-in's access token.</td>
         </tr>
+        <tr>
+          <td>push_registrations</td>
+          <td><a href="#rellm-SessionPushRegistration">SessionPushRegistration</a></td>
+          <td>repeated</td>
+          <td>The push-notification registrations this session made -- the browser's Web Push subscription, an iOS app's APNs device, an Android app's FCM device -- which go when the session does (sign-out, a password reset, an expired session). Empty when the session never registered one. Registrations from before sessions were recorded belong to no session and aren't listed.</td>
+        </tr>
       </tbody>
     </table>
     <p><a name="rellm-RefreshTokenResponse"></a></p>
@@ -3467,6 +3517,48 @@ directory</a> is (<code>{name}</code> denotes a
         </tr>
       </tbody>
     </table>
+    <p><a name="rellm-SessionPushRegistration"></a></p>
+    <h3 id="sessionpushregistration"><a class="anchor" aria-hidden="true" tabindex="-1" href="#sessionpushregistration"><span class="octicon octicon-link"></span></a>SessionPushRegistration</h3>
+    <p>
+      One push-notification registration, as listed on the session that made it (<code>RefreshTokenMetadata.push_registrations</code>).
+      Describes where it delivers, never the secret endpoint or device token itself.
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Label</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>channel</td>
+          <td><a href="#rellm-SessionPushRegistration-Channel">SessionPushRegistration.Channel</a></td>
+          <td></td>
+          <td></td>
+        </tr>
+        <tr>
+          <td>target</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>What it delivers to: for <code>WEB</code> the push service's host name (e.g. <code>fcm.googleapis.com</code>, <code>web.push.apple.com</code>); for <code>APNS</code> the app's bundle ID; for <code>FCM</code> the app's package name.</td>
+        </tr>
+        <tr>
+          <td>sandbox</td>
+          <td><a href="#bool">bool</a></td>
+          <td></td>
+          <td><code>APNS</code> only: the token is for Apple's sandbox (a development build) rather than production.</td>
+        </tr>
+        <tr>
+          <td>created_at</td>
+          <td><a href="#google-protobuf-Timestamp">google.protobuf.Timestamp</a></td>
+          <td>optional</td>
+          <td>When the registration was made (registering again moves it to the newest session and resets this).</td>
+        </tr>
+      </tbody>
+    </table>
     <p><a name="rellm-UpdateRefreshTokenRequest"></a></p>
     <h3 id="updaterefreshtokenrequest"><a class="anchor" aria-hidden="true" tabindex="-1" href="#updaterefreshtokenrequest"><span class="octicon octicon-link"></span></a>UpdateRefreshTokenRequest</h3>
     <p>Request to rename a session's device.</p>
@@ -3593,6 +3685,39 @@ directory</a> is (<code>{name}</code> denotes a
           <td><a href="#google-protobuf-Timestamp">google.protobuf.Timestamp</a></td>
           <td></td>
           <td>The earliest a new code can be requested for the same contact method.</td>
+        </tr>
+      </tbody>
+    </table>
+    <p><a name="rellm-SessionPushRegistration-Channel"></a></p>
+    <h3 id="sessionpushregistrationchannel"><a class="anchor" aria-hidden="true" tabindex="-1" href="#sessionpushregistrationchannel"><span class="octicon octicon-link"></span></a>SessionPushRegistration.Channel</h3>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Number</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>CHANNEL_UNKNOWN</td>
+          <td>0</td>
+          <td></td>
+        </tr>
+        <tr>
+          <td>WEB</td>
+          <td>1</td>
+          <td>A browser's Web Push subscription (<code>RegisterPushSubscription</code>).</td>
+        </tr>
+        <tr>
+          <td>APNS</td>
+          <td>2</td>
+          <td>An iOS/macOS app's Apple Push device (<code>RegisterApnsDevice</code>).</td>
+        </tr>
+        <tr>
+          <td>FCM</td>
+          <td>3</td>
+          <td>An Android app's Firebase Cloud Messaging device (<code>RegisterFcmDevice</code>).</td>
         </tr>
       </tbody>
     </table>

@@ -62,6 +62,7 @@ account is fetched afresh. Tokens never go in a DOM `id` (the animation keys are
 -}
 
 import Components.Pages.ServerInformationPage.SignInAndContact.Status as Status
+import Components.SessionPushRegistrations as SessionPushRegistrations
 import Components.Users as Users
 import Browser.Navigation as Nav
 import Dict exposing (Dict)
@@ -1887,6 +1888,12 @@ sessionView timeZone now tab maybeCard row =
                             , title (SharedTime.formatDateTime timeZone (timestampToPosix at))
                             ]
                             [ text (lastActiveLabel now (timestampToPosix at)) ]
+
+                    Nothing ->
+                        text ""
+                , case SessionPushRegistrations.summary session.pushRegistrations of
+                    Just line ->
+                        div [ class "sessions-push" ] [ text line ]
 
                     Nothing ->
                         text ""

@@ -771,6 +771,11 @@ nonisolated struct Rellm_RefreshTokenMetadata: Sendable {
   /// Clears the value of `lastActiveAt`. Subsequent reads from it will return its default value.
   mutating func clearLastActiveAt() {self._lastActiveAt = nil}
 
+  /// The push-notification registrations this session made -- the browser's Web Push subscription, an iOS app's APNs device,
+  /// an Android app's FCM device -- which go when the session does (sign-out, a password reset, an expired session). Empty when
+  /// the session never registered one. Registrations from before sessions were recorded belong to no session and aren't listed.
+  var pushRegistrations: [Rellm_SessionPushRegistration] = []
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
@@ -779,6 +784,87 @@ nonisolated struct Rellm_RefreshTokenMetadata: Sendable {
   fileprivate var _deviceName: String? = nil
   fileprivate var _createdAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
   fileprivate var _lastActiveAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+}
+
+/// One push-notification registration, as listed on the session that made it (`RefreshTokenMetadata.push_registrations`).
+/// Describes where it delivers, never the secret endpoint or device token itself.
+nonisolated struct Rellm_SessionPushRegistration: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var channel: Rellm_SessionPushRegistration.Channel = .unknown
+
+  /// What it delivers to: for `WEB` the push service's host name (e.g. `fcm.googleapis.com`, `web.push.apple.com`); for `APNS`
+  /// the app's bundle ID; for `FCM` the app's package name.
+  var target: String = String()
+
+  /// `APNS` only: the token is for Apple's sandbox (a development build) rather than production.
+  var sandbox: Bool = false
+
+  /// When the registration was made (registering again moves it to the newest session and resets this).
+  var createdAt: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_createdAt ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_createdAt = newValue}
+  }
+  /// Returns true if `createdAt` has been explicitly set.
+  var hasCreatedAt: Bool {self._createdAt != nil}
+  /// Clears the value of `createdAt`. Subsequent reads from it will return its default value.
+  mutating func clearCreatedAt() {self._createdAt = nil}
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  enum Channel: SwiftProtobuf.Enum, Swift.CaseIterable {
+    typealias RawValue = Int
+    case unknown // = 0
+
+    /// A browser's Web Push subscription (`RegisterPushSubscription`).
+    case web // = 1
+
+    /// An iOS/macOS app's Apple Push device (`RegisterApnsDevice`).
+    case apns // = 2
+
+    /// An Android app's Firebase Cloud Messaging device (`RegisterFcmDevice`).
+    case fcm // = 3
+    case UNRECOGNIZED(Int)
+
+    init() {
+      self = .unknown
+    }
+
+    init?(rawValue: Int) {
+      switch rawValue {
+      case 0: self = .unknown
+      case 1: self = .web
+      case 2: self = .apns
+      case 3: self = .fcm
+      default: self = .UNRECOGNIZED(rawValue)
+      }
+    }
+
+    var rawValue: Int {
+      switch self {
+      case .unknown: return 0
+      case .web: return 1
+      case .apns: return 2
+      case .fcm: return 3
+      case .UNRECOGNIZED(let i): return i
+      }
+    }
+
+    // The compiler won't synthesize support with the UNRECOGNIZED case.
+    nonisolated static let allCases: [Rellm_SessionPushRegistration.Channel] = [
+      .unknown,
+      .web,
+      .apns,
+      .fcm,
+    ]
+
+  }
+
+  init() {}
+
+  fileprivate var _createdAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
 }
 
 /// Request to sign out of one session, or of every other one.
@@ -1634,7 +1720,7 @@ nonisolated extension Rellm_UserRefreshTokensResponse: SwiftProtobuf.Message, Sw
 
 nonisolated extension Rellm_RefreshTokenMetadata: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".RefreshTokenMetadata"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{3}expires_at\0\u{3}device_name\0\u{3}is_this_device\0\u{3}third_party\0\u{3}created_at\0\u{3}last_active_at\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{3}expires_at\0\u{3}device_name\0\u{3}is_this_device\0\u{3}third_party\0\u{3}created_at\0\u{3}last_active_at\0\u{3}push_registrations\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1649,6 +1735,7 @@ nonisolated extension Rellm_RefreshTokenMetadata: SwiftProtobuf.Message, SwiftPr
       case 5: try { try decoder.decodeSingularBoolField(value: &self.thirdParty) }()
       case 6: try { try decoder.decodeSingularMessageField(value: &self._createdAt) }()
       case 7: try { try decoder.decodeSingularMessageField(value: &self._lastActiveAt) }()
+      case 8: try { try decoder.decodeRepeatedMessageField(value: &self.pushRegistrations) }()
       default: break
       }
     }
@@ -1680,6 +1767,9 @@ nonisolated extension Rellm_RefreshTokenMetadata: SwiftProtobuf.Message, SwiftPr
     try { if let v = self._lastActiveAt {
       try visitor.visitSingularMessageField(value: v, fieldNumber: 7)
     } }()
+    if !self.pushRegistrations.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.pushRegistrations, fieldNumber: 8)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -1691,9 +1781,63 @@ nonisolated extension Rellm_RefreshTokenMetadata: SwiftProtobuf.Message, SwiftPr
     if lhs.thirdParty != rhs.thirdParty {return false}
     if lhs._createdAt != rhs._createdAt {return false}
     if lhs._lastActiveAt != rhs._lastActiveAt {return false}
+    if lhs.pushRegistrations != rhs.pushRegistrations {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
+}
+
+nonisolated extension Rellm_SessionPushRegistration: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".SessionPushRegistration"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}channel\0\u{1}target\0\u{1}sandbox\0\u{3}created_at\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularEnumField(value: &self.channel) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.target) }()
+      case 3: try { try decoder.decodeSingularBoolField(value: &self.sandbox) }()
+      case 4: try { try decoder.decodeSingularMessageField(value: &self._createdAt) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    if self.channel != .unknown {
+      try visitor.visitSingularEnumField(value: self.channel, fieldNumber: 1)
+    }
+    if !self.target.isEmpty {
+      try visitor.visitSingularStringField(value: self.target, fieldNumber: 2)
+    }
+    if self.sandbox != false {
+      try visitor.visitSingularBoolField(value: self.sandbox, fieldNumber: 3)
+    }
+    try { if let v = self._createdAt {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 4)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_SessionPushRegistration, rhs: Rellm_SessionPushRegistration) -> Bool {
+    if lhs.channel != rhs.channel {return false}
+    if lhs.target != rhs.target {return false}
+    if lhs.sandbox != rhs.sandbox {return false}
+    if lhs._createdAt != rhs._createdAt {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_SessionPushRegistration.Channel: SwiftProtobuf._ProtoNameProviding {
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0CHANNEL_UNKNOWN\0\u{1}WEB\0\u{1}APNS\0\u{1}FCM\0")
 }
 
 nonisolated extension Rellm_DeleteRefreshTokenRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {

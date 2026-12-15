@@ -234,3 +234,61 @@ fn a_late_registration_of_an_older_session_does_not_take_the_row_back() {
         Ok(())
     });
 }
+
+#[test]
+fn a_session_lists_the_push_registrations_it_made_without_their_secrets() {
+    use crate::rpcs::{get_account_sessions, get_current_user_refresh_tokens, register_apns_device, register_fcm_device, update_refresh_token};
+    use crate::protos::session_push_registration::Channel;
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        let admin = create_user(conn, "session_push_admin");
+        let admin = grant_permissions(conn, &admin, vec![Permission::Admin]);
+        let user = create_user(conn, "session_push_listing");
+        let (phone, browser, bare) = (session(conn, user.id), session(conn, user.id), session(conn, user.id));
+        register_push_subscription(subscription_request(), &user, Some(browser), conn)?;
+        register_apns_device(
+            RegisterApnsDeviceRequest {
+                device_token: "ab".repeat(32),
+                bundle_id: "org.rellm.app".to_string(),
+                environment: ApnsEnvironment::ApnsSandbox as i32,
+            },
+            &user,
+            Some(phone),
+            conn,
+        )?;
+        register_fcm_device(
+            RegisterFcmDeviceRequest { registration_token: format!("cd:APA91b{}", "x".repeat(40)), package_name: "org.rellm.android".to_string() },
+            &user,
+            Some(phone),
+            conn,
+        )?;
+
+        let listed = get_current_user_refresh_tokens((), &user, Some(browser), conn)?.refresh_tokens;
+        let of = |id: i64| listed.iter().find(|s| s.id == id as u64).unwrap();
+        // The browser's subscription: where it goes, never the endpoint's secret path.
+        let web = &of(browser).push_registrations;
+        assert_eq!(web.len(), 1);
+        assert_eq!((web[0].channel, web[0].target.as_str()), (Channel::Web as i32, "fcm.googleapis.com"));
+        // The phone's two registrations, with the environment of the Apple one.
+        let mut native: Vec<_> = of(phone).push_registrations.iter().map(|r| (r.channel, r.target.clone(), r.sandbox)).collect();
+        native.sort();
+        assert_eq!(native, vec![(Channel::Apns as i32, "org.rellm.app".to_string(), true), (Channel::Fcm as i32, "org.rellm.android".to_string(), false)]);
+        assert!(of(bare).push_registrations.is_empty());
+
+        // The admin listing and a rename answer carry them too.
+        let account = get_account_sessions(GetAccountSessionsRequest { limit: None }, &admin, None, conn)?
+            .accounts
+            .into_iter()
+            .find(|a| a.user.as_ref().and_then(|u| u.username.as_deref()) == Some("session_push_listing"))
+            .unwrap();
+        assert_eq!(account.sessions.iter().map(|s| s.push_registrations.len()).sum::<usize>(), 3);
+        let renamed = update_refresh_token(UpdateRefreshTokenRequest { id: Some(phone as u64), device_name: "Pixel".into() }, &user, Some(browser), conn)?;
+        assert_eq!(renamed.push_registrations.len(), 2);
+
+        // Signing a session out takes its registrations from the list with it.
+        sign_out(conn, phone);
+        let after = get_current_user_refresh_tokens((), &user, Some(browser), conn)?.refresh_tokens;
+        assert_eq!(after.iter().map(|s| s.push_registrations.len()).sum::<usize>(), 1);
+        Ok(())
+    });
+}

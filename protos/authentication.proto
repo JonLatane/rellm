@@ -285,6 +285,32 @@ message RefreshTokenMetadata {
   // so whenever its short-lived access token runs out, so this is accurate to roughly the access token's own lifetime, 15
   // minutes). Equals `created_at` for a session that has only ever had its sign-in's access token.
   optional google.protobuf.Timestamp last_active_at = 7;
+  // The push-notification registrations this session made -- the browser's Web Push subscription, an iOS app's APNs device,
+  // an Android app's FCM device -- which go when the session does (sign-out, a password reset, an expired session). Empty when
+  // the session never registered one. Registrations from before sessions were recorded belong to no session and aren't listed.
+  repeated SessionPushRegistration push_registrations = 8;
+}
+
+// One push-notification registration, as listed on the session that made it (`RefreshTokenMetadata.push_registrations`).
+// Describes where it delivers, never the secret endpoint or device token itself.
+message SessionPushRegistration {
+  enum Channel {
+    CHANNEL_UNKNOWN = 0;
+    // A browser's Web Push subscription (`RegisterPushSubscription`).
+    WEB = 1;
+    // An iOS/macOS app's Apple Push device (`RegisterApnsDevice`).
+    APNS = 2;
+    // An Android app's Firebase Cloud Messaging device (`RegisterFcmDevice`).
+    FCM = 3;
+  }
+  Channel channel = 1;
+  // What it delivers to: for `WEB` the push service's host name (e.g. `fcm.googleapis.com`, `web.push.apple.com`); for `APNS`
+  // the app's bundle ID; for `FCM` the app's package name.
+  string target = 2;
+  // `APNS` only: the token is for Apple's sandbox (a development build) rather than production.
+  bool sandbox = 3;
+  // When the registration was made (registering again moves it to the newest session and resets this).
+  optional google.protobuf.Timestamp created_at = 4;
 }
 
 // Request to sign out of one session, or of every other one.

@@ -173,7 +173,8 @@
   font-size: 0.85rem;
 }
 
-.sessions-last-active {
+.sessions-last-active,
+.sessions-push {
   color: var(--muted);
   font-size: 0.85rem;
 }

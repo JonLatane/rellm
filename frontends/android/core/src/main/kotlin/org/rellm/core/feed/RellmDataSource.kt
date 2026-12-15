@@ -878,15 +878,32 @@ class RellmDataSource(
 
     // Sessions
 
-    data class SessionItem(val id: Long, val deviceName: String, val isThisDevice: Boolean, val lastActive: Instant?, val createdAt: Instant?)
+    data class SessionItem(
+        val id: Long, val deviceName: String, val isThisDevice: Boolean, val lastActive: Instant?, val createdAt: Instant?,
+        /** The push notifications this session registered (they end with it). */
+        val push: List<SessionPush> = emptyList(),
+    )
+
+    private fun sessionItem(it: Authentication.RefreshTokenMetadata) = SessionItem(
+        it.id, if (it.hasDeviceName()) it.deviceName else "", it.isThisDevice,
+        if (it.hasLastActiveAt()) it.lastActiveAt.toInstant() else null, if (it.hasCreatedAt()) it.createdAt.toInstant() else null,
+        it.pushRegistrationsList.map { push ->
+            SessionPush(
+                when (push.channel) {
+                    Authentication.SessionPushRegistration.Channel.WEB -> SessionPush.Kind.WEB
+                    Authentication.SessionPushRegistration.Channel.APNS -> SessionPush.Kind.APNS
+                    Authentication.SessionPushRegistration.Channel.FCM -> SessionPush.Kind.FCM
+                    else -> SessionPush.Kind.OTHER
+                },
+                push.target, push.sandbox, if (push.hasCreatedAt()) push.createdAt.toInstant() else null,
+            )
+        },
+    )
 
     suspend fun sessions(): List<SessionItem> {
         val response = call("GetCurrentUserRefreshTokens", Empty.getDefaultInstance()) { Authentication.UserRefreshTokensResponse.parseFrom(it) }
         return response.refreshTokensList.map {
-            SessionItem(
-                it.id, if (it.hasDeviceName()) it.deviceName else "", it.isThisDevice,
-                if (it.hasLastActiveAt()) it.lastActiveAt.toInstant() else null, if (it.hasCreatedAt()) it.createdAt.toInstant() else null,
-            )
+            sessionItem(it)
         }.sortedWith(compareByDescending<SessionItem> { it.isThisDevice }.thenByDescending { it.lastActive ?: Instant.EPOCH })
     }
 
@@ -903,12 +920,7 @@ class RellmDataSource(
             response.accountsList.map { entry ->
                 AccountSessionsItem(
                     adapter.author(entry.user), if (entry.hasLastActiveAt()) entry.lastActiveAt.toInstant() else null,
-                    entry.sessionsList.map {
-                        SessionItem(
-                            it.id, if (it.hasDeviceName()) it.deviceName else "", it.isThisDevice,
-                            if (it.hasLastActiveAt()) it.lastActiveAt.toInstant() else null, if (it.hasCreatedAt()) it.createdAt.toInstant() else null,
-                        )
-                    }.sortedByDescending { it.lastActive ?: Instant.EPOCH },
+                    entry.sessionsList.map { sessionItem(it) }.sortedByDescending { it.lastActive ?: Instant.EPOCH },
                 )
             },
             response.hasMore,

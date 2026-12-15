@@ -173,6 +173,7 @@ private fun AccountSessionsSection(account: RellmAccount, model: SessionsModel, 
             Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(s.deviceName.ifBlank { "Unnamed device" } + if (s.isThisDevice) " (this device)" else "", fontWeight = FontWeight.SemiBold)
                 s.lastActive?.let { Text("Last active ${timeAgo(it)}", fontSize = 12.sp, color = theme.muted) }
+                org.rellm.core.feed.SessionPush.summary(s.push)?.let { Text(it, fontSize = 12.sp, color = theme.muted) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton({ renaming = s }) { Text("Rename") }
                     if (!s.isThisDevice) TextButton({ scope.launch { model.signOut(s) } }) { Text("Sign out") }
@@ -212,6 +213,7 @@ private fun AdminSessionsRows(model: AdminSessionsModel, expanded: Set<String>, 
             if (unfolded) for (s in entry.sessions) Column(Modifier.padding(start = 12.dp, top = 6.dp)) {
                 Text(s.deviceName.ifBlank { "Unnamed device" } + if (s.isThisDevice) " (this device)" else "", fontSize = 14.sp, fontWeight = FontWeight.Medium)
                 s.lastActive?.let { Text("Last active ${timeAgo(it)}", fontSize = 12.sp, color = theme.muted) }
+                org.rellm.core.feed.SessionPush.summary(s.push)?.let { Text(it, fontSize = 12.sp, color = theme.muted) }
             }
         }
     }

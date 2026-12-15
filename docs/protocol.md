@@ -22,10 +22,13 @@
     - [RefreshTokenResponse](#rellm-RefreshTokenResponse)
     - [ResetPasswordRequest](#rellm-ResetPasswordRequest)
     - [SMSLoginRequest](#rellm-SMSLoginRequest)
+    - [SessionPushRegistration](#rellm-SessionPushRegistration)
     - [UpdateRefreshTokenRequest](#rellm-UpdateRefreshTokenRequest)
     - [UserRefreshTokensResponse](#rellm-UserRefreshTokensResponse)
     - [UsernamePasswordLoginRequest](#rellm-UsernamePasswordLoginRequest)
     - [VerificationChallenge](#rellm-VerificationChallenge)
+  
+    - [SessionPushRegistration.Channel](#rellm-SessionPushRegistration-Channel)
   
 - [visibility_moderation.proto](#visibility_moderation-proto)
     - [Moderation](#rellm-Moderation)
@@ -1742,6 +1745,7 @@ Does not include the token itself.
 | third_party | [bool](#bool) |  |  |
 | created_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | When the refresh token was created, i.e. when this device signed in. |
 | last_active_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | When the session was last active: the last time an access token was minted from its refresh token (a signed-in client does so whenever its short-lived access token runs out, so this is accurate to roughly the access token&#39;s own lifetime, 15 minutes). Equals `created_at` for a session that has only ever had its sign-in&#39;s access token. |
+| push_registrations | [SessionPushRegistration](#rellm-SessionPushRegistration) | repeated | The push-notification registrations this session made -- the browser&#39;s Web Push subscription, an iOS app&#39;s APNs device, an Android app&#39;s FCM device -- which go when the session does (sign-out, a password reset, an expired session). Empty when the session never registered one. Registrations from before sessions were recorded belong to no session and aren&#39;t listed. |
 
 
 
@@ -1799,6 +1803,25 @@ a login.
 | device_name | [string](#string) | optional | The name of the device being used to login, shown in the user&#39;s list of sessions (`GetCurrentUserRefreshTokens`) and renameable there (`UpdateRefreshToken`). See `RefreshTokenMetadata.device_name` for the rules; if unset, the server describes the device from the request&#39;s `User-Agent` (e.g. &#34;Firefox 127 on Android 14&#34;). |
 | user_id | [string](#string) | optional | Only needed if (unusually) more than one account has this contact method verified: picks which account to log into. Otherwise ignored. |
 | consent_to_contact | [bool](#bool) |  | The person signing in attests that they consent to being sent one-time sign-in codes by SMS (the sign-in form&#39;s consent checkbox). Send it on **both** phases. Only matters when the matched account&#39;s phone `ContactMethod.consent_state` is not `CONTACT_CONSENT_GRANTED` (they unchecked it, or replied STOP): with it set, phase 1 sends the code anyway, and phase 2 -- once the code proves control of the phone number -- records the consent (`CONTACT_CONSENT_GRANTED`, with a server-timestamped `consent_history` entry). Without it, a contact method that doesn&#39;t consent is sent nothing (the response is unchanged, see [`LoginRequest`](#rellm-LoginRequest)). Never changes consent on its own: an unverified phase 2 changes nothing, so it can&#39;t be used to grant consent for a number you don&#39;t control. |
+
+
+
+
+
+
+<a name="rellm-SessionPushRegistration"></a>
+
+### SessionPushRegistration
+One push-notification registration, as listed on the session that made it (`RefreshTokenMetadata.push_registrations`).
+Describes where it delivers, never the secret endpoint or device token itself.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| channel | [SessionPushRegistration.Channel](#rellm-SessionPushRegistration-Channel) |  |  |
+| target | [string](#string) |  | What it delivers to: for `WEB` the push service&#39;s host name (e.g. `fcm.googleapis.com`, `web.push.apple.com`); for `APNS` the app&#39;s bundle ID; for `FCM` the app&#39;s package name. |
+| sandbox | [bool](#bool) |  | `APNS` only: the token is for Apple&#39;s sandbox (a development build) rather than production. |
+| created_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | When the registration was made (registering again moves it to the newest session and resets this). |
 
 
 
@@ -1873,6 +1896,20 @@ first phase of an SMS/email login or account creation.
 
 
  
+
+
+<a name="rellm-SessionPushRegistration-Channel"></a>
+
+### SessionPushRegistration.Channel
+
+
+| Name | Number | Description |
+| ---- | ------ | ----------- |
+| CHANNEL_UNKNOWN | 0 |  |
+| WEB | 1 | A browser&#39;s Web Push subscription (`RegisterPushSubscription`). |
+| APNS | 2 | An iOS/macOS app&#39;s Apple Push device (`RegisterApnsDevice`). |
+| FCM | 3 | An Android app&#39;s Firebase Cloud Messaging device (`RegisterFcmDevice`). |
+
 
  
 
