@@ -2,6 +2,8 @@ pub mod apns_config;
 pub mod apns;
 pub mod fcm_config;
 pub mod fcm;
+#[cfg(test)]
+pub mod test_key;
 
 use std::sync::Arc;
 

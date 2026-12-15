@@ -500,10 +500,9 @@ mod tests {
     use super::*;
     use ring::rand::SecureRandom;
 
-    /// A throwaway service account in the shape of Google's key file, with a freshly made RSA key (a fixed test one, generated once).
+    /// A throwaway service account in the shape of Google's key file, around a 2048-bit RSA key the specs generate (`test_key`).
     fn service_account() -> String {
-        // (A throwaway 2048-bit key made for these specs; kept as bare base64 so it is never mistaken for a real credential.)
-        let pem = format!("-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n", include_str!("test_rsa_key.b64").trim());
+        let pem = crate::web_push::test_key::pkcs8_pem();
         json!({ "type": "service_account", "project_id": "rellm-test", "client_email": "push@rellm-test.iam.gserviceaccount.com", "private_key": pem }).to_string()
     }
 

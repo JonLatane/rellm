@@ -4601,6 +4601,7 @@ dependencies = [
  "rocket-cache-response",
  "rocket_async_compression",
  "rrule",
+ "rsa",
  "rss",
  "rust-s3",
  "rustls",

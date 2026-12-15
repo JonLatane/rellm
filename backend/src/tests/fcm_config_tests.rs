@@ -13,10 +13,9 @@ use crate::tests::factories::*;
 use crate::web_push::fcm::FcmCredentials;
 use crate::web_push::fcm_config::{self, credentials_for, stored_json};
 
-/// A service account file around a throwaway 2048-bit RSA key made for these specs (kept as bare base64 so it is never mistaken for
-/// a real credential).
+/// A service account file around a throwaway 2048-bit RSA key the specs generate (`web_push::test_key`).
 fn service_account(project: &str) -> String {
-    let pem = format!("-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n", include_str!("../web_push/test_rsa_key.b64").trim());
+    let pem = crate::web_push::test_key::pkcs8_pem();
     json!({ "type": "service_account", "project_id": project, "client_email": format!("push@{}.iam.gserviceaccount.com", project), "private_key": pem }).to_string()
 }
 
