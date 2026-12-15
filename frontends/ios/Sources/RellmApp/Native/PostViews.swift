@@ -380,8 +380,9 @@ struct MediaGrid: View {
         return media.filter { ($0.kind == .image || ($0.kind == .video && !$0.isLooping)) && seen.insert(MediaItem(attachment: $0, source: source).id).inserted }
     }
 
-    /// A video still playing when the gallery closes can only be in Picture in Picture (anything else ends with its page): it goes
-    /// back to the tile it started from, so the post shows the "Playing in Picture in Picture" control that brings it back.
+    /// A video in Picture in Picture when the gallery closes goes back to the tile it started from (so the post shows it, and the
+    /// scroll-away rules apply). One playing in the gallery's page goes back the same way from `VideoCenter.inlineHostUnmounted`
+    /// as the page leaves -- this runs after the dismissal animation, which is too late to be the only hand-back.
     private func handBackPictureInPicture() {
         guard video.isPictureInPicture else { return }
         // The tile the video was expanded from (a file the post names twice has two tiles and one gallery page).
