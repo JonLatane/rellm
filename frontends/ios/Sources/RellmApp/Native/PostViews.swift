@@ -434,19 +434,15 @@ private struct MediaTile: View {
                 onExpand: { openImage(item) })
                 .imageZoomSource(id: MediaItem(attachment: item, source: source).id, in: zoomSpace)
         case .audio:
-            // The app's own audio player (its mini player, background playback), not the browser.
+            // Opens in the app's own audio player (its mini player, background playback) -- not played inside the post -- as
+            // the web app's post cards hand a track to its audio bar. The tile is the track's waveform, as there.
             Button {
                 guard !TabSwipeGuard.swallowsTap else { return }
                 playback.play([MediaItem(attachment: item, source: source)], startAt: 0, authorizer: authorizer)
-            } label: {
-                Label(item.alt.isEmpty ? "Audio" : item.alt, systemImage: "play.circle")
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.secondary.opacity(0.15))
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(item.alt.isEmpty ? "Play audio" : "Play audio: " + item.alt)
+            } label: { audioTile }
+                .buttonStyle(.plain)
+                .accessibilityLabel(item.alt.isEmpty ? "Play audio" : "Play audio: " + item.alt)
+                .accessibilityHint("Opens it in the audio player")
         case .other:
             Link(destination: item.url) {
                 Label("Attachment", systemImage: "paperclip")
@@ -455,6 +451,45 @@ private struct MediaTile: View {
                     .background(Color.secondary.opacity(0.15))
             }
         }
+    }
+
+    /// An audio track in the grid: its waveform (squashed into a strip, not cropped -- it has no detail to lose) with a play button, or
+    /// a plain tile with the title where the server made none (not processed yet, a federated attachment with no preview).
+    private var audioTile: some View {
+        ZStack {
+            if let preview = item.previewURL {
+                MediaImage(url: preview) { phase in
+                    switch phase {
+                    case .success(let image):
+                        if item.previewIsWaveform { image.resizable() } else { image.resizable().scaledToFill() }
+                    case .failure:
+                        audioPlaceholder
+                    default:
+                        Color.secondary.opacity(0.12)
+                    }
+                }
+            } else {
+                audioPlaceholder
+            }
+            Image(systemName: "play.fill")
+                .font(.title3)
+                .foregroundStyle(.white)
+                .frame(width: 48, height: 48)
+                .background(Circle().fill(.black.opacity(0.6)))
+        }
+        .aspectRatio(single ? 2.5 : 2, contentMode: .fit)
+        .frame(maxWidth: .infinity)
+        .background(Color.secondary.opacity(0.12))
+        .clipShape(RoundedRectangle(cornerRadius: 4))
+        .contentShape(Rectangle())
+    }
+
+    private var audioPlaceholder: some View {
+        VStack(spacing: 4) {
+            Image(systemName: "waveform").font(.title2).foregroundStyle(.secondary)
+            Text(item.alt.isEmpty ? "Audio" : item.alt).font(.caption).lineLimit(2).multilineTextAlignment(.center).foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 60)
     }
 
     private func picture(_ url: URL) -> some View {

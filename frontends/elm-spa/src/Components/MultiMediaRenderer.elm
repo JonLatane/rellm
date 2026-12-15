@@ -133,7 +133,7 @@ render layout previewSizing server maybeAccount playState onPlayClicked onImageC
             in
             div [ classes ("multi-media-single" :: previewClasses) ]
                 [ div [ class "multi-media-single-item" ]
-                    [ MediaRenderer.view singleSizing MediaRenderer.ToWidthAndHeight server maybeAccount True playState onPlayClicked onImageClicked single ]
+                    [ MediaRenderer.viewInPost singleSizing MediaRenderer.ToWidthAndHeight server maybeAccount True playState onPlayClicked onImageClicked single ]
                 ]
 
         _ ->
@@ -144,7 +144,7 @@ render layout previewSizing server maybeAccount playState onPlayClicked onImageC
                             |> List.indexedMap
                                 (\index mediaRef ->
                                     div [ class "multi-media-gallery-item" ]
-                                        [ MediaRenderer.view MediaRenderer.Natural MediaRenderer.ToWidthAndHeight server maybeAccount (index == 0) playState onPlayClicked onImageClicked mediaRef ]
+                                        [ MediaRenderer.viewInPost MediaRenderer.Natural MediaRenderer.ToWidthAndHeight server maybeAccount (index == 0) playState onPlayClicked onImageClicked mediaRef ]
                                 )
                         )
 
@@ -159,6 +159,6 @@ render layout previewSizing server maybeAccount playState onPlayClicked onImageC
                             |> List.indexedMap
                                 (\index mediaRef ->
                                     div [ class "multi-media-item" ]
-                                        [ MediaRenderer.view stripSizing MediaRenderer.ToHeight server maybeAccount (index == 0) playState onPlayClicked onImageClicked mediaRef ]
+                                        [ MediaRenderer.viewInPost stripSizing MediaRenderer.ToHeight server maybeAccount (index == 0) playState onPlayClicked onImageClicked mediaRef ]
                                 )
                         )

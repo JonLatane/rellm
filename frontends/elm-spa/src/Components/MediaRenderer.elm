@@ -1,4 +1,4 @@
-module Components.MediaRenderer exposing (MediaSize(..), Model, Msg(..), ResolutionTier(..), SizeConstraint(..), contentTypeOf, init, naturalVideo, posterFrame, videoDownloadSizes, videoPosterUrl, update, view, viewAutoplay, viewWithResolution, authorizedUrl, coverArtUrl, thumbnailUrl, url)
+module Components.MediaRenderer exposing (MediaSize(..), Model, Msg(..), ResolutionTier(..), SizeConstraint(..), contentTypeOf, init, naturalVideo, posterFrame, videoDownloadSizes, videoPosterUrl, update, view, viewAutoplay, viewInPost, viewWithResolution, authorizedUrl, coverArtUrl, thumbnailUrl, url)
 
 {-| Renders a single `Proto.Rellm.MediaReference` -- an image, a video, or
 (for anything else, e.g. a PDF) a browser-native `<object>` embed with a
@@ -194,6 +194,61 @@ and needs setting via `property` rather than `attribute` regardless -- see
 viewAutoplay : MediaSize -> SizeConstraint -> RellmServer -> Maybe RellmAccount -> Bool -> Model -> (String -> msg) -> (String -> msg) -> MediaReference -> Html msg
 viewAutoplay =
     viewHelper True Nothing
+
+
+{-| `view` for a post's (or event's) media -- `Components.MultiMediaRenderer`. Identical except for audio on one of our own
+servers: it renders as its waveform with a play button, and tapping it opens the track in the app-wide audio player
+(`Shared.AudioPlayerPanel`, the bar over the page) rather than mounting an `<audio>` strip in the post. `public/rellm-media.js`
+turns the click on `data-rellm-open-in-player` into the same `rellm-audio-handoff` a playing card makes. A federated
+attachment (an external `url`, no server of ours to fetch it from) keeps the inline `<audio>`, since the bar can't open it.
+The media viewer and the media lists use plain `view`: they have a player of their own.
+-}
+viewInPost : MediaSize -> SizeConstraint -> RellmServer -> Maybe RellmAccount -> Bool -> Model -> (String -> msg) -> (String -> msg) -> MediaReference -> Html msg
+viewInPost mediaSize sizeConstraint server maybeAccount preloadVideo playState onPlayClicked onImageClicked media =
+    if String.startsWith "audio/" (contentTypeOf media) && media.url == Nothing && server.frontendHost /= "" then
+        let
+            tier : ResolutionTier
+            tier =
+                thumbnailTier Nothing mediaSize
+
+            sizeClass : String
+            sizeClass =
+                mediaSizeClass mediaSize ++ " " ++ sizeConstraintClass sizeConstraint
+
+            title : String
+            title =
+                Maybe.withDefault "Audio" media.name
+        in
+        div
+            [ class "media-renderer-audio-preview media-renderer-audio-in-player"
+            , attribute "data-rellm-open-in-player" ""
+            , attribute "data-media-id" media.id
+            , attribute "data-host" server.frontendHost
+            ]
+            [ if media.sizes |> List.any (\size -> size.conversion == audioPreviewThumbnailConversion tier) then
+                div [ class "media-renderer-audio-waveform" ]
+                    [ img
+                        [ class ("media-renderer-audio-preview-image " ++ sizeClass)
+                        , src (thumbnailUrl "audio" tier server maybeAccount media)
+                        , alt title
+                        , attribute "loading" "lazy"
+                        ]
+                        []
+                    ]
+
+              else
+                -- Not processed yet (or no waveform made): a plain tile of the same size, with the title.
+                div [ class ("media-renderer-audio-preview-image media-renderer-audio-placeholder " ++ sizeClass) ] [ text title ]
+            , button
+                [ class "media-renderer-play-button"
+                , attribute "aria-label" ("Play " ++ title ++ " in the audio player")
+                , attribute "title" "Play in the audio player"
+                ]
+                [ text Glyph.play ]
+            ]
+
+    else
+        view mediaSize sizeConstraint server maybeAccount preloadVideo playState onPlayClicked onImageClicked media
 
 
 viewHelper : Bool -> Maybe ResolutionTier -> MediaSize -> SizeConstraint -> RellmServer -> Maybe RellmAccount -> Bool -> Model -> (String -> msg) -> (String -> msg) -> MediaReference -> Html msg

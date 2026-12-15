@@ -188,6 +188,23 @@ rellm-video:fullscreen > .media-renderer-video {
   height: 88px;
 }
 
+/* A post's audio tile (`viewInPost`): the whole waveform opens the track in the audio bar. Without a waveform yet it is a plain
+   tile of the same size, showing the title. */
+.media-renderer-audio-in-player {
+  cursor: pointer;
+}
+
+.media-renderer-audio-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  padding: 0.5rem 3.5rem;
+  overflow: hidden;
+  text-align: center;
+  cursor: pointer;
+}
+
 /* A play button over the waveform only (not the `<audio>` strip below it): the wrapper is
    `position: relative`, and the button only ever renders before the player mounts. */
 .media-renderer-audio-preview .media-renderer-play-button {

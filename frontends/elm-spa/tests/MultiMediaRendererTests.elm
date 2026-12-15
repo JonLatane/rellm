@@ -26,10 +26,52 @@ item id =
     }
 
 
+track : String -> Maybe String -> MediaReference
+track id maybeUrl =
+    { defaultMediaReference
+        | id = id
+        , url = maybeUrl
+        , sizes =
+            [ { defaultMediaSize | conversion = MEDIACONVERSIONORIGINAL, contentType = "audio/mpeg" }
+            , { defaultMediaSize | conversion = AUDIOPREVIEWTHUMBNAILMEDIUM, contentType = "image/png" }
+            ]
+    }
+
+
+audioInPostTests : Test
+audioInPostTests =
+    describe "a post's audio opens in the audio player"
+        [ test "a track on our server is its waveform and a play button, with no inline <audio>, mixed in with the other media" <|
+            \_ ->
+                Html.div []
+                    [ MultiMediaRenderer.view MEDIALAYOUTSTANDARD (RellmServerFactory.connected "rellm.org") Nothing MediaRenderer.init (\_ -> ()) (\_ -> ()) [ item "v", track "a" Nothing ] ]
+                    |> Query.fromHtml
+                    |> Expect.all
+                        [ Query.findAll [ Selector.tag "rellm-video" ] >> Query.count (Expect.equal 1)
+                        , Query.find [ Selector.attribute (Html.Attributes.attribute "data-rellm-open-in-player" "") ]
+                            >> Expect.all
+                                [ Query.has [ Selector.attribute (Html.Attributes.attribute "data-media-id" "a"), Selector.attribute (Html.Attributes.attribute "data-host" "rellm.org") ]
+                                , Query.find [ Selector.class "media-renderer-audio-preview-image" ] >> Query.has [ Selector.tag "img" ]
+                                , Query.hasNot [ Selector.tag "audio" ]
+                                ]
+                        ]
+        , test "a federated attachment (an external url) stays an inline <audio>: the bar can't open it" <|
+            \_ ->
+                Html.div []
+                    [ MultiMediaRenderer.view MEDIALAYOUTSTANDARD (RellmServerFactory.connected "rellm.org") Nothing MediaRenderer.init (\_ -> ()) (\_ -> ()) [ track "a" (Just "https://example.com/a.mp3") ] ]
+                    |> Query.fromHtml
+                    |> Expect.all
+                        [ Query.hasNot [ Selector.attribute (Html.Attributes.attribute "data-rellm-open-in-player" "") ]
+                        , Query.has [ Selector.tag "audio" ]
+                        ]
+        ]
+
+
 suite : Test
 suite =
     describe "Components.MultiMediaRenderer"
-        [ describe "viewNatural"
+        [ audioInPostTests
+        , describe "viewNatural"
             [ test "stacks every item at Natural size, ignoring the post's strip layout" <|
                 \_ ->
                     let

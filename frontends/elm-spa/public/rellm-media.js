@@ -8,6 +8,7 @@
 //     either panel -- so you never hear two. Silent autoplay previews neither pause anything nor get paused.
 //   * Audio handoff: a post card's `<audio>` that's playing when its page is navigated away from (or whose "play in the
 //     audio player" button is pressed) moves to the audio bar, at the same moment, like a video moves to the miniplayer.
+//     A post's audio tile (`data-rellm-open-in-player`) makes the same handoff when tapped, with nothing playing yet.
 //     The `rellm-audio-handoff` window event carries `{ id, host, positionMs, playing, postUrl }`; `index.html` forwards it to
 //     Elm over a port, and `Shared` fetches the track and opens it in `Shared.AudioPlayerPanel`.
 //
@@ -145,6 +146,23 @@
     if (audio && handoffAudio(audio, !audio.paused)) {
       audio.pause();
     }
+  });
+
+  // A post's audio tile (`Components.MediaRenderer.viewInPost`: a waveform with a play button) opens its track in the audio bar:
+  // the same `rellm-audio-handoff` a playing card makes, from the start and playing. There is no `<audio>` in the post.
+  document.addEventListener("click", function (event) {
+    var tile = event.target.closest && event.target.closest("[data-rellm-open-in-player]");
+    if (!tile || !tile.getAttribute("data-media-id") || !tile.getAttribute("data-host")) { return; }
+    event.preventDefault();
+    window.dispatchEvent(new CustomEvent("rellm-audio-handoff", {
+      detail: {
+        id: tile.getAttribute("data-media-id"),
+        host: tile.getAttribute("data-host"),
+        positionMs: 0,
+        playing: true,
+        postUrl: postLinkFor(tile, window.location.href)
+      }
+    }));
   });
 
   // ---- opening a video in the media viewer -----------------------------------------------------------------
