@@ -70,6 +70,12 @@ pub fn update_post(
         moderator
     );
 
+    // The narrow write is the moderator's: an author with no moderation permission has nothing to apply, and must not be able to write back
+    // the moderation state they read (a moderator may have decided since).
+    if moderation_only && !(admin || moderator) {
+        return Err(Status::new(Code::PermissionDenied, "moderation_permission_required"));
+    }
+
     if !self_update {
         let mut required_permissions = vec![Permission::Admin, Permission::ModeratePosts];
         if is_event_context {

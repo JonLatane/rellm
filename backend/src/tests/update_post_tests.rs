@@ -245,6 +245,23 @@ fn moderation_only_applies_the_decision_and_leaves_the_content_alone() {
             assert_eq!(updated.visibility, Visibility::ServerPublic as i32);
         }
 
+        // The narrow write is a moderator's: the author, who has no moderation permission, can't use it to write back a decision they read
+        // before a moderator's (that would undo the moderator's).
+        let refused = update_post(
+            Post {
+                id: post.id.clone(),
+                moderation: Moderation::Approved as i32,
+                moderation_only: Some(true),
+                ..Default::default()
+            },
+            &author,
+            conn,
+        );
+        assert_eq!(
+            refused.err().map(|e| e.code()),
+            Some(tonic::Code::PermissionDenied)
+        );
+
         // Without the flag an admin's update is still a full edit.
         let edited = update_post(
             Post {

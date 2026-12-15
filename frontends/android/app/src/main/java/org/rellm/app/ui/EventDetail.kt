@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import org.rellm.core.RpcException
 import org.rellm.core.feed.EventCalendar
 import org.rellm.core.feed.ExportLinks
 import org.rellm.core.feed.FeedFailure
@@ -114,7 +115,8 @@ fun EventDetailPage(host: String, eventId: String, linkedOccasionId: String? = n
             // (The link's ID may name one occasion's post; once the event is known, it is asked for by its own ID.)
             val handedOver = if (!usedPreloaded) preloaded else null
             usedPreloaded = true
-            val fetched = handedOver ?: data.eventDetail(detail?.id ?: eventId)
+            // `GetEvents` answers NOT_FOUND (not an empty list) when no date is visible any more -- a rejected series, or its last visible date.
+            val fetched = handedOver ?: try { data.eventDetail(detail?.id ?: eventId) } catch (e: RpcException) { if (e.code == RpcException.NOT_FOUND) null else throw e }
             val loaded = if (fetched == null) heldEvent else {
                 // Back in the listing (restored, or never hidden): nothing to hold any more.
                 heldEvent = null
@@ -230,7 +232,15 @@ fun EventDetailPage(host: String, eventId: String, linkedOccasionId: String? = n
         ManageDialog.DeleteOccasion -> AlertDialog(
             onDismissRequest = { dialog = null }, title = { Text("Delete this occasion?") }, text = { Text("The event's other occasions stay.") },
             confirmButton = {
-                TextButton(onClick = { dialog = null; occasion?.let { o -> scope.launch { if (act { it.deleteOccasion(o.id, d) }) { selected = null; heldDates = heldDates - o.id } } } }) { Text("Delete Occasion") }
+                TextButton(onClick = {
+                    dialog = null
+                    occasion?.let { o ->
+                        // Forgotten before the write, whose reload would otherwise merge a held copy of this date back in; kept again if it fails.
+                        val held = heldDates[o.id]
+                        heldDates = heldDates - o.id
+                        scope.launch { if (act { it.deleteOccasion(o.id, d) }) selected = null else if (held != null) heldDates = heldDates + (o.id to held) }
+                    }
+                }) { Text("Delete Occasion") }
             },
             dismissButton = { TextButton(onClick = { dialog = null }) { Text("Cancel") } },
         )

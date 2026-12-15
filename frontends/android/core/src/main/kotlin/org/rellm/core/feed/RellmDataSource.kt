@@ -351,10 +351,8 @@ class RellmDataSource(
     suspend fun moderate(postId: String, to: VisibilityModeration.Moderation) {
         // `moderation_only` makes a server that knows it apply only the decision, so a moderator or Admin can never put an older copy of the
         // title, content or media over what the author edited meanwhile. The post is still read and sent whole: a server that predates the flag
-        // ignores it and would treat a bare request's omitted content as empty.
-        // (A rejected post can be one the listing no longer returns to its moderator: then only the decision is sent, which is all a server that
-        // knows the flag needs.)
-        val base = try { currentPost(postId).toBuilder() } catch (e: RpcException) { if (e.code == RpcException.NOT_FOUND) Posts.Post.newBuilder().setId(postId) else throw e }
+        // ignores it and would treat a bare request's omitted content as empty -- so if it can't be read, nothing is sent at all.
+        val base = currentPost(postId).toBuilder()
         call("UpdatePost", base.setModeration(to).setModerationOnly(true).build()) { }
     }
 
