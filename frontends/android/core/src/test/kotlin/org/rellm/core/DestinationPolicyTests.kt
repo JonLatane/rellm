@@ -309,6 +309,28 @@ class DestinationPolicyTests {
         }
     }
 
+    @Test fun aRefusalAtALaterAddressDoesNotHideAnEarlierAttemptThatMayHaveBeenSent() = runBlocking {
+        // The first gRPC port is tried and its answer is lost; the next is refused by the address rule. The call must not read as "nothing was
+        // sent" -- a caller that repeats a refused call (a sign-out, with the one-call approval) would repeat what may have worked.
+        var rpcCalls = 0
+        val transport = object : HttpTransport {
+            override suspend fun send(request: HttpRequest): HttpResponse {
+                if (request.url.endsWith("/backend_host")) return HttpResponse(404, emptyMap(), ByteArray(0), request.url)
+                rpcCalls++
+                throw if (rpcCalls == 1) java.io.IOException("connection reset") else PrivateAddressRefusedException()
+            }
+        }
+        val rpc = RellmRpc(transport, trust = DestinationTrust(listOf("192.168.1.5")))
+        try {
+            rpc.call("DeleteRefreshToken", Empty.getDefaultInstance(), ServerEndpoint("192.168.1.5")!!) { it }
+            fail("expected a failure")
+        } catch (e: DestinationRefusedException) {
+            fail("a request may have been sent")
+        } catch (e: java.io.IOException) {
+        }
+        assertTrue(rpcCalls >= 2, "the second address was tried")
+    }
+
     @Test fun anRpcRefusedByTheAddressRuleSaysSo() = LoopbackServer().use { server ->
         runBlocking {
             // A public name the policy lets through by name, whose address turns out to be private: the call fails as a refusal the reader can act on.

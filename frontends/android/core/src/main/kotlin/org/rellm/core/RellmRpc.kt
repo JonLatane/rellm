@@ -153,6 +153,9 @@ class RellmRpc(
         val route = route(on, approving)
         val candidates = route.candidates
         var last: Exception = ClientException("empty response")
+        // Set once any address has been tried and failed for another reason than the address rule: that request may have reached its server (and
+        // done its work) with only the answer lost, so a later address's refusal must not make the whole call read as "nothing was sent".
+        var mayHaveBeenSent = false
         for ((index, authority) in candidates.withIndex()) {
             val isLast = index == candidates.lastIndex
             try {
@@ -170,7 +173,7 @@ class RellmRpc(
                 // only be tried on behalf of a call nobody wants.
                 currentCoroutineContext().ensureActive()
                 // The address rule refused it: nothing was sent, and the reason is one the reader can act on (add the server).
-                last = if (e.isPrivateAddressRefusal()) DestinationRefusedException() else e
+                if (e.isPrivateAddressRefusal()) { if (!mayHaveBeenSent) last = DestinationRefusedException() } else { mayHaveBeenSent = true; last = e }
             }
         }
         throw last

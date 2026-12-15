@@ -422,9 +422,10 @@ type alias Model =
     -- page load re-checks every account against the server (`resolvePendingPushSubscriptionCheck`).
     , pendingPushReregistrations : List String
 
-    -- The accounts whose "Enable notifications" click is waiting for the server's answer (not persisted). An answer that arrives after
-    -- the session was replaced only carries the click over to the new session if the reader still wants it: turning notifications off
-    -- meanwhile takes the account out of here, and the late answer is then taken off the server again instead of recorded.
+    -- The accounts the reader has clicked "Enable notifications" for and not since turned off or failed (not persisted). Every answer to
+    -- a click is checked against it, so two clicks' answers both land, while turning notifications off meanwhile (which takes the account
+    -- out of here) makes any late answer be taken off the server again instead of recorded. A failed registration takes out only the
+    -- account it was sent for.
     , pushEnableRequests : List String
 
     -- The account `FederatedAccountReceived` most recently landed -- either side of the
@@ -4703,7 +4704,6 @@ sendUpdate req msg model =
                                         if stillWanted then
                                             { model
                                                 | pushEnabledAccounts = addPushEnabledAccount id model.pushEnabledAccounts
-                                                , pushEnableRequests = List.filter ((/=) id) model.pushEnableRequests
                                                 , notificationErrors = Dict.remove id model.notificationErrors
                                             }
 
@@ -4740,7 +4740,6 @@ sendUpdate req msg model =
                         newModel =
                             { model
                                 | accounts = accountsAfterPushAnswer model sentWith refreshedAccount
-                                , pushEnableRequests = List.filter ((/=) (rellmAccountId refreshedAccount)) model.pushEnableRequests
 
                                 -- `Dict.insert`, not `Dict.singleton` -- `Ports.subscribeToPush`'s
                                 -- JS side reuses the existing browser subscription when its key
@@ -4762,11 +4761,13 @@ sendUpdate req msg model =
                     )
 
                 Err error ->
-                    case model.pendingNotificationAccountId of
-                        Just id ->
+                    -- The account whose registration failed is the one the request was *sent* for -- never `pendingNotificationAccountId`,
+                    -- which is whichever account was clicked last.
+                    case model.accounts |> List.filter (\a -> a.refreshToken.token == sentWith) |> List.head of
+                        Just failed ->
                             ( { model
-                                | notificationErrors = Dict.insert id (grpcErrorToString error) model.notificationErrors
-                                , pushEnableRequests = List.filter ((/=) id) model.pushEnableRequests
+                                | notificationErrors = Dict.insert (rellmAccountId failed) (grpcErrorToString error) model.notificationErrors
+                                , pushEnableRequests = List.filter ((/=) (rellmAccountId failed)) model.pushEnableRequests
                               }
                             , Cmd.none
                             )
