@@ -281,6 +281,9 @@ final class StarredModel: ObservableObject {
     /// When each account's list was last begun being read from the start.
     private var listReadStarted: [String: Date] = [:]
     @Published private(set) var starsInFlight: Set<String> = []
+    /// The state a network write was asked for and the network refused, per star: the next tap on that heart sends it again (an
+    /// ordinary tap goes by what the heart shows).
+    private var failedStarWrites: [String: Bool] = [:]
     /// Why the last star couldn't be saved, and for which post; that post's button shows it and clears it (so only one alert
     /// is up however many cards are on screen).
     @Published var serverStarError: (postId: String, message: String)?
@@ -357,31 +360,36 @@ final class StarredModel: ObservableObject {
     /// Stars or unstars a Mastodon / Bluesky post from a card, as the web app's `ToggleFederatedStar`: it is always kept on this
     /// device, and when an account of that network is connected it is also favourited / liked there (or taken back).
     ///
-    /// With an account, *the network's state decides which way a tap goes*: a like that failed leaves the bookmark behind (the
-    /// heart stays filled and the error says to try again), and the tap that retries must send the like again, not take the
-    /// bookmark off. A tap while the network is still answering the last one is ignored, so the two never disagree.
+    /// An ordinary tap goes by what the heart shows (bookmarked here, or liked there): filled takes both off, empty puts both on. The
+    /// exception is a tap right after the network refused a write: that one sends the refused state again (a like that failed
+    /// leaves the bookmark and the error says to try again, so the retry must like, not take the bookmark off). A tap while the
+    /// network is still answering the last one is ignored, so the two never disagree.
     func toggleFederatedStar(_ post: FeedPost) async {
         let address = post.permalink?.absoluteString
         let accountId = serverStarAccount(for: post)
+        let deviceStarred = session.isStarred(source: post.source, postId: post.sourceId, address: address)
         let starring: Bool
         if let accountId {
-            guard !starsInFlight.contains(starKey(accountId, post)) else { return }
-            starring = !isServerStarred(post, accountId: accountId)
+            let key = starKey(accountId, post)
+            guard !starsInFlight.contains(key) else { return }
+            // (Only while the device still says what it did when the write failed: anything since then settles it.)
+            if let failed = failedStarWrites.removeValue(forKey: key), failed == deviceStarred { starring = failed } else { starring = !isFederatedStarred(post) }
         } else {
-            starring = !session.isStarred(source: post.source, postId: post.sourceId, address: address)
+            starring = !deviceStarred
         }
         session.setDeviceStar(starring, source: post.source, postId: post.sourceId, address: address)
-        guard accountId != nil else { return }
-        await toggleServerStar(post)
+        guard let accountId, isServerStarred(post, accountId: accountId) != starring else { return }
+        await toggleServerStar(post, starring: starring)
     }
 
     /// Favourites / likes the post through the account chosen for it, or takes it back. The card shows the change at once and goes
     /// back to what it was (with `serverStarError` set) if the network refuses it.
-    func toggleServerStar(_ post: FeedPost) async {
+    func toggleServerStar(_ post: FeedPost, starring desired: Bool? = nil) async {
         guard let accountId = serverStarAccount(for: post) else { return }
         let key = starKey(accountId, post)
         guard !starsInFlight.contains(key) else { return }
-        let starring = !isServerStarred(post, accountId: accountId)
+        let starring = desired ?? !isServerStarred(post, accountId: accountId)
+        failedStarWrites[key] = nil
         let before = (override: serverStarOverrides[key], delta: serverStarDeltas[key], count: serverStarCounts[key])
         starsInFlight.insert(key)
         defer { starsInFlight.remove(key) }
@@ -406,6 +414,7 @@ final class StarredModel: ObservableObject {
                 if starring { group.posts.insert(post, at: 0) }
             }
         } catch {
+            failedStarWrites[key] = starring
             serverStarOverrides[key] = before.override
             serverStarDeltas[key] = before.delta
             serverStarCounts[key] = before.count

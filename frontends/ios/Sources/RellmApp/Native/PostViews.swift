@@ -324,6 +324,8 @@ struct MediaGrid: View {
     @EnvironmentObject private var video: VideoCenter
     /// What the gallery zooms open from and back to (iOS 18+): each photo's tile.
     @Namespace private var zoomSpace
+    /// The tile a video was expanded from, so Picture in Picture goes back to that one when the gallery closes.
+    @State private var originTile: (itemId: String, host: String)?
 
     init(media: [FeedMedia], sensitive: Bool, source: FeedSource, scope: String) {
         self.media = media
@@ -341,7 +343,12 @@ struct MediaGrid: View {
                     MediaTile(item: item, single: media.count == 1, source: source, hostKey: "\(location)|\(scope)#\(index)", concealed: hidden, zoomSpace: zoomSpace) { opened in
                         let selected = MediaItem(attachment: opened, source: source)
                         // A video playing in its tile carries on in the gallery's page for it.
-                        if opened.kind == .video { video.moveInline(from: "\(location)|\(scope)#\(index)", to: galleryHostKey(selected.id)) }
+                        if opened.kind == .video {
+                            video.moveInline(from: "\(location)|\(scope)#\(index)", to: galleryHostKey(selected.id))
+                            originTile = (selected.id, "\(location)|\(scope)#\(index)")
+                        } else {
+                            originTile = nil
+                        }
                         viewing = selected
                     }
                 }
@@ -376,6 +383,8 @@ struct MediaGrid: View {
     /// back to the tile it started from, so the post shows the "Playing in Picture in Picture" control that brings it back.
     private func handBackPictureInPicture() {
         guard video.isPictureInPicture else { return }
+        // The tile the video was expanded from (a file the post names twice has two tiles and one gallery page).
+        if let origin = originTile { video.moveInline(from: galleryHostKey(origin.itemId), to: origin.host) }
         for (index, item) in media.enumerated() where item.kind == .video {
             video.moveInline(from: galleryHostKey(MediaItem(attachment: item, source: source).id), to: "\(location)|\(scope)#\(index)")
         }
