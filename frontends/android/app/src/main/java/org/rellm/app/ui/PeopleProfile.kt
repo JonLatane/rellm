@@ -295,8 +295,8 @@ fun ProfilePage(ref: ProfileRef) {
                 // The reader's own profile still has its Edit button when its details couldn't be read.
                 // (A link with only a username -- an author card -- is matched by it: it only decides whether a button is offered.)
                 val own = (ref as? ProfileRef.Rellm)?.let { r ->
-                    r.userId?.let { book.ownRellmAccount(host, it) }
-                        ?: book.rellm.firstOrNull { it.enabled && !it.needsPassword && it.host.equals(host, ignoreCase = true) && it.username.equals(r.username, ignoreCase = true) }
+                    if (r.userId != null) book.ownRellmAccount(host, r.userId!!)
+                    else book.rellm.firstOrNull { it.enabled && !it.needsPassword && it.host.equals(host, ignoreCase = true) && it.username.equals(r.username, ignoreCase = true) }
                 }
                 if (own != null) Button({ nav.push(Route.EditProfile(own.id)) }) { Text("Edit Profile") }
                 ErrorLine(error!!, onRetry = { reload++ })

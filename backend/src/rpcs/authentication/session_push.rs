@@ -86,7 +86,9 @@ pub(super) fn attach_push_registrations(
 
     for session in sessions.iter_mut() {
         let mut registrations = found.remove(&(session.id as i64)).unwrap_or_default();
-        // Newest first (each query is), and no more than a screenful: an account piling up subscriptions can't make every read heavy.
+        // Newest first across the three channels (each query is newest first, but only within its own), then no more than a screenful:
+        // an account piling up subscriptions can't make every read heavy, and what is cut is the oldest, whatever its channel.
+        registrations.sort_by_key(|r| std::cmp::Reverse(r.created_at.as_ref().map(|t| (t.seconds, t.nanos))));
         registrations.truncate(MAX_LISTED_PER_SESSION);
         session.push_registrations = registrations;
     }
