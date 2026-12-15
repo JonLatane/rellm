@@ -103,24 +103,24 @@ fun EventDetailPage(host: String, eventId: String, linkedOccasionId: String? = n
         if (id == selected || id == null) rsvps = answer
     }
     var usedPreloaded by remember(host, eventId) { mutableStateOf(false) }
-    // What a moderator last saw of an event or date they moderated: once rejected it is no longer in the public listing, but they must still
-    // be able to restore it, so a reload that no longer returns it keeps it here (until they leave the page).
-    var moderated by remember(host, eventId) { mutableStateOf<RellmDataSource.EventDetail?>(null) }
+    // What this moderator last saw of an event, or a date, they moderated: once rejected it is no longer in the public listing, but they must
+    // still be able to restore it. So a reload that no longer returns *that event* (or *that date*) keeps it here -- only what they moderated,
+    // never a date someone deleted -- and only for the account that moderated it (a different account, or a signed-out reader, sees only what
+    // the server says it may).
+    var heldEvent by remember(host, eventId, account?.id) { mutableStateOf<RellmDataSource.EventDetail?>(null) }
+    var heldDates by remember(host, eventId, account?.id) { mutableStateOf<Map<String, RellmDataSource.OccasionDetail>>(emptyMap()) }
     suspend fun load() {
         try {
             // (The link's ID may name one occasion's post; once the event is known, it is asked for by its own ID.)
             val handedOver = if (!usedPreloaded) preloaded else null
             usedPreloaded = true
             val fetched = handedOver ?: data.eventDetail(detail?.id ?: eventId)
-            val held = moderated
-            val loaded = when {
-                held == null -> fetched
-                fetched == null -> held
-                else -> {
-                    val present = fetched.occasions.map { it.id }.toSet()
-                    val hidden = held.occasions.filter { it.id !in present }
-                    if (hidden.isEmpty()) fetched else fetched.copy(occasions = (fetched.occasions + hidden).sortedBy { it.startsAt })
-                }
+            val loaded = if (fetched == null) heldEvent else {
+                // Back in the listing (restored, or never hidden): nothing to hold any more.
+                heldEvent = null
+                val present = fetched.occasions.map { it.id }.toSet()
+                heldDates = heldDates.filterKeys { it !in present }
+                if (heldDates.isEmpty()) fetched else fetched.copy(occasions = (fetched.occasions + heldDates.values).sortedBy { it.startsAt })
             }
             if (loaded == null) { missing = true; detail = null } else {
                 detail = loaded; failure = null; missing = false
@@ -188,10 +188,18 @@ fun EventDetailPage(host: String, eventId: String, linkedOccasionId: String? = n
                 }
                 if (canModerate) item("moderate") {
                     Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        ModerationMenu("Moderate Event") { status -> moderated = d; scope.launch { act { it.moderate(d.id, status) } } }
+                        ModerationMenu("Moderate Event") { status ->
+                            heldEvent = d
+                            scope.launch { if (!act { it.moderate(d.id, status) }) heldEvent = null }
+                        }
                         // A date has its own post, moderated apart from its series' (`query_visible_events!` filters on it).
-                        occasion?.post?.takeIf { own -> own.sourceId != d.post.sourceId }?.let { own ->
-                            ModerationMenu("Moderate This Date") { status -> moderated = d; scope.launch { act { it.moderate(own.sourceId, status) } } }
+                        occasion?.let { held ->
+                            held.post.takeIf { own -> own.sourceId != d.post.sourceId }?.let { own ->
+                                ModerationMenu("Moderate This Date") { status ->
+                                    heldDates = heldDates + (held.id to held)
+                                    scope.launch { if (!act { it.moderate(own.sourceId, status) }) heldDates = heldDates - held.id }
+                                }
+                            }
                         }
                         actionError?.let { ErrorLine(it) }
                     }
@@ -222,7 +230,7 @@ fun EventDetailPage(host: String, eventId: String, linkedOccasionId: String? = n
         ManageDialog.DeleteOccasion -> AlertDialog(
             onDismissRequest = { dialog = null }, title = { Text("Delete this occasion?") }, text = { Text("The event's other occasions stay.") },
             confirmButton = {
-                TextButton(onClick = { dialog = null; occasion?.let { o -> scope.launch { if (act { it.deleteOccasion(o.id, d) }) { selected = null } } } }) { Text("Delete Occasion") }
+                TextButton(onClick = { dialog = null; occasion?.let { o -> scope.launch { if (act { it.deleteOccasion(o.id, d) }) { selected = null; heldDates = heldDates - o.id } } } }) { Text("Delete Occasion") }
             },
             dismissButton = { TextButton(onClick = { dialog = null }) { Text("Cancel") } },
         )

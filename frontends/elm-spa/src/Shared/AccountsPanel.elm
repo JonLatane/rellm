@@ -422,6 +422,11 @@ type alias Model =
     -- page load re-checks every account against the server (`resolvePendingPushSubscriptionCheck`).
     , pendingPushReregistrations : List String
 
+    -- The accounts whose "Enable notifications" click is waiting for the server's answer (not persisted). An answer that arrives after
+    -- the session was replaced only carries the click over to the new session if the reader still wants it: turning notifications off
+    -- meanwhile takes the account out of here, and the late answer is then taken off the server again instead of recorded.
+    , pushEnableRequests : List String
+
     -- The account `FederatedAccountReceived` most recently landed -- either side of the
     -- cross-server SSO hand-off (`Pages.Auth.From.EncryptedAccountAuthTokens_` auto-adding a
     -- transferred account, or `Pages.Auth.To.Key_`'s own "sign back in here" second login), both of
@@ -601,6 +606,7 @@ type Msg
     | GotRegisterPushSubscriptionResult String (Result Grpc.Error ( RellmAccount, PushSubscription ))
     | GotUnregisterPushSubscriptionResult String (Result Grpc.Error RellmAccount)
     | GotPushReregisterResult String (Result Grpc.Error ( RellmAccount, PushSubscription ))
+    | PushReregisterRetryDue String
     | PushSubscriptionCheckReceived Decode.Value
     | GotPushSubscriptionStatusResult String String Bool (Result Grpc.Error ( RellmAccount, GetPushSubscriptionStatusResponse ))
     | PushSubscriptionChangeReceived Decode.Value
@@ -1719,6 +1725,7 @@ init req flags blueskyAccountsFlags mastodonAccountsAndServersFlags =
       , browserPushSubscription = Nothing
       , pushEnabledAccounts = persisted.pushAccounts
       , pendingPushReregistrations = []
+      , pushEnableRequests = []
       , federatedSignInNotice = Nothing
       , mastodonAccounts = persistedMastodon.accounts
       , mastodonConnectPopupOpen = Nothing
@@ -2016,6 +2023,9 @@ pushReregistrations before after =
                         )
                     )
 
+        -- Waiting: those that couldn't be sent yet (nothing to send, no connection). One that *was* sent leaves the list here -- so it
+        -- isn't sent again on every update while the answer is on its way -- and comes back through `PushReregisterRetryDue` if the
+        -- request fails, so a transient error doesn't leave notifications off until the next sign-in or page load.
         stillWaiting : List String
         stillWaiting =
             attempts
@@ -4523,6 +4533,7 @@ sendUpdate req msg model =
                     ( { model
                         | notificationErrors = Dict.remove (rellmAccountId account) model.notificationErrors
                         , pendingNotificationAccountId = Just (rellmAccountId account)
+                        , pushEnableRequests = addPushEnabledAccount (rellmAccountId account) model.pushEnableRequests
                       }
                     , Ports.subscribeToPush
                         (Encode.object
@@ -4560,6 +4571,7 @@ sendUpdate req msg model =
                             { model
                                 | pushSubscriptions = Dict.remove id model.pushSubscriptions
                                 , pushEnabledAccounts = List.filter ((/=) id) model.pushEnabledAccounts
+                                , pushEnableRequests = List.filter ((/=) id) model.pushEnableRequests
                                 , notificationErrors = Dict.remove id model.notificationErrors
                                 , pendingNotificationAccountId = Just id
 
@@ -4609,6 +4621,7 @@ sendUpdate req msg model =
                             { model
                                 | pushSubscriptions = Dict.remove id model.pushSubscriptions
                                 , pushEnabledAccounts = List.filter ((/=) id) model.pushEnabledAccounts
+                                , pushEnableRequests = List.filter ((/=) id) model.pushEnableRequests
                             }
                     in
                     ( newModel, persist newModel )
@@ -4655,7 +4668,12 @@ sendUpdate req msg model =
                 -- so a real failure (e.g. the browser blocking notifications for this site, or iOS
                 -- Safari requiring the site be added to the Home Screen first) is actually visible.
                 Ok ( id, Err reason ) ->
-                    ( { model | notificationErrors = Dict.insert id reason model.notificationErrors }, Cmd.none )
+                    ( { model
+                        | notificationErrors = Dict.insert id reason model.notificationErrors
+                        , pushEnableRequests = List.filter ((/=) id) model.pushEnableRequests
+                      }
+                    , Cmd.none
+                    )
 
                 Err _ ->
                     ( model, Cmd.none )
@@ -4676,24 +4694,45 @@ sendUpdate req msg model =
                                     id =
                                         rellmAccountId current
 
+                                    stillWanted : Bool
+                                    stillWanted =
+                                        List.member id model.pushEnableRequests
+
                                     newModel : Model
                                     newModel =
-                                        { model
-                                            | pushEnabledAccounts = addPushEnabledAccount id model.pushEnabledAccounts
-                                            , notificationErrors = Dict.remove id model.notificationErrors
-                                        }
+                                        if stillWanted then
+                                            { model
+                                                | pushEnabledAccounts = addPushEnabledAccount id model.pushEnabledAccounts
+                                                , pushEnableRequests = List.filter ((/=) id) model.pushEnableRequests
+                                                , notificationErrors = Dict.remove id model.notificationErrors
+                                            }
+
+                                        else
+                                            model
                                 in
-                                ( newModel
-                                , Cmd.batch
-                                    [ persist newModel
-                                    , newModel.browserPushSubscription
-                                        |> Maybe.andThen (\subscription -> reregisterPushCmd newModel subscription current)
-                                        |> Maybe.withDefault Cmd.none
-                                    ]
-                                )
+                                if stillWanted then
+                                    ( newModel
+                                    , Cmd.batch
+                                        [ persist newModel
+                                        , newModel.browserPushSubscription
+                                            |> Maybe.andThen (\subscription -> reregisterPushCmd newModel subscription current)
+                                            |> Maybe.withDefault Cmd.none
+                                        ]
+                                    )
+
+                                else
+                                    -- The reader turned notifications off while this was in flight: the registration that has just landed
+                                    -- (under a session that is still live) is taken off again, never carried over.
+                                    ( newModel, unregisterPushCmd newModel current pushSubscription.endpoint )
 
                             Nothing ->
                                 ( model, Cmd.none )
+
+                    else if not (List.member (rellmAccountId refreshedAccount) model.pushEnableRequests) then
+                        -- Turned off again while the click's registration was in flight: it is taken off, not recorded.
+                        ( { model | accounts = accountsAfterPushAnswer model sentWith refreshedAccount }
+                        , unregisterPushCmd model refreshedAccount pushSubscription.endpoint
+                        )
 
                     else
                     let
@@ -4701,6 +4740,7 @@ sendUpdate req msg model =
                         newModel =
                             { model
                                 | accounts = accountsAfterPushAnswer model sentWith refreshedAccount
+                                , pushEnableRequests = List.filter ((/=) (rellmAccountId refreshedAccount)) model.pushEnableRequests
 
                                 -- `Dict.insert`, not `Dict.singleton` -- `Ports.subscribeToPush`'s
                                 -- JS side reuses the existing browser subscription when its key
@@ -4724,7 +4764,12 @@ sendUpdate req msg model =
                 Err error ->
                     case model.pendingNotificationAccountId of
                         Just id ->
-                            ( { model | notificationErrors = Dict.insert id (grpcErrorToString error) model.notificationErrors }, Cmd.none )
+                            ( { model
+                                | notificationErrors = Dict.insert id (grpcErrorToString error) model.notificationErrors
+                                , pushEnableRequests = List.filter ((/=) id) model.pushEnableRequests
+                              }
+                            , Cmd.none
+                            )
 
                         Nothing ->
                             ( model, Cmd.none )
@@ -4761,8 +4806,20 @@ sendUpdate req msg model =
                         ( newModel, Cmd.batch [ persist newModel, broadcastPushSubscriptionChangeCmd id (Just pushSubscription.endpoint) ] )
 
                 Err _ ->
-                    -- Best-effort, like the startup check: the next sign-in or page load tries again.
-                    ( model, Cmd.none )
+                    -- Tried again in a while (never at once: this runs after every update), for as long as the account is still signed in
+                    -- with notifications on.
+                    case model.accounts |> List.filter (\a -> a.refreshToken.token == sentWith) |> List.head of
+                        Just account ->
+                            ( model
+                            , Process.sleep 30000 |> Task.perform (\_ -> PushReregisterRetryDue (rellmAccountId account))
+                            )
+
+                        Nothing ->
+                            ( model, Cmd.none )
+
+        PushReregisterRetryDue id ->
+            -- `pushReregistrations` (after every update) picks it up from the pending list when it is still wanted.
+            ( { model | pendingPushReregistrations = addPushEnabledAccount id model.pendingPushReregistrations }, Cmd.none )
 
         GotUnregisterPushSubscriptionResult sentWith result ->
             case result of

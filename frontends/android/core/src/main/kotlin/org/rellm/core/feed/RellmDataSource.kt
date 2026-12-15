@@ -8,6 +8,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.withLock
 import org.rellm.core.RellmRpc
+import org.rellm.core.DestinationRefusedException
 import org.rellm.core.RpcException
 import org.rellm.core.ServerEndpoint
 import org.rellm.core.accounts.AccountError
@@ -68,8 +69,9 @@ class RellmDataSource(
                 } catch (e: Exception) {
                     // Managing a switched-off account's own devices (includesSwitchedOff) is the reader's deliberate act on a session that is still
                     // theirs, so it reaches that account's server whatever its approval (a paused private one too), for this call only -- as a sign-out
-                    // does: the ordinary route first, repeated with the one-call approval only when it never reached the server (not when it answered).
-                    if (!includesSwitchedOff || account.enabled || e is RpcException || e is AccountException) throw e
+                    // does: the ordinary route first, repeated with the one-call approval only when the guard refused it before anything was sent (never after a request went out: a lost answer
+                    // must not be repeated, since the first attempt may have done its work).
+                    if (!includesSwitchedOff || account.enabled || e !is DestinationRefusedException) throw e
                     accounts.perform(account.id, approving = true) { token -> rpc.call(method, request, endpoint, token, approving = true, parse = parse) }
                 }
             } catch (e: AccountException) {
@@ -347,9 +349,13 @@ class RellmDataSource(
 
     /** Changes the moderation status only (an admin or a moderator). */
     suspend fun moderate(postId: String, to: VisibilityModeration.Moderation) {
-        // Only the decision is sent (`moderation_only`): the post is not read first and written back, so a moderator or Admin can never put an
-        // older copy of the title, content or media over what the author edited meanwhile.
-        call("UpdatePost", Posts.Post.newBuilder().setId(postId).setModeration(to).setModerationOnly(true).build()) { }
+        // `moderation_only` makes a server that knows it apply only the decision, so a moderator or Admin can never put an older copy of the
+        // title, content or media over what the author edited meanwhile. The post is still read and sent whole: a server that predates the flag
+        // ignores it and would treat a bare request's omitted content as empty.
+        // (A rejected post can be one the listing no longer returns to its moderator: then only the decision is sent, which is all a server that
+        // knows the flag needs.)
+        val base = try { currentPost(postId).toBuilder() } catch (e: RpcException) { if (e.code == RpcException.NOT_FOUND) Posts.Post.newBuilder().setId(postId) else throw e }
+        call("UpdatePost", base.setModeration(to).setModerationOnly(true).build()) { }
     }
 
     suspend fun deletePost(id: String) {

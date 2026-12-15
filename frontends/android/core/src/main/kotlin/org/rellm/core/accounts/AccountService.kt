@@ -246,8 +246,10 @@ class AccountService(
         }
     }
 
-    /** Runs [body] with the account's access token; if the server says the token is no good, gets a fresh one and tries once more. */
-    /** [approving]: the reader's own act on their own signed-in account (managing its devices), which may reach a paused private server for this call only. */
+    /**
+     * Runs [body] with the account's access token; if the server says the token is no good, gets a fresh one and tries once more.
+     * [approving]: the reader's own act on their own signed-in account (managing its devices), which may reach a paused private server for this call only.
+     */
     suspend fun <T> perform(accountId: String, approving: Boolean = false, body: suspend (String) -> T): T {
         val token = accessToken(accountId, approving)
         return try {
