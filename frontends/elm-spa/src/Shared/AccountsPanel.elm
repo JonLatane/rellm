@@ -416,6 +416,12 @@ type alias Model =
     -- `pushReregistrations` to put it back when a session is replaced.
     , pushEnabledAccounts : List String
 
+    -- The accounts in `pushEnabledAccounts` whose session changed but whose registration couldn't be
+    -- made *yet* -- the browser's subscription isn't known, or the account's server isn't connected --
+    -- retried after every update until it can (`pushReregistrations`), then dropped. Not persisted: a
+    -- page load re-checks every account against the server (`resolvePendingPushSubscriptionCheck`).
+    , pendingPushReregistrations : List String
+
     -- The account `FederatedAccountReceived` most recently landed -- either side of the
     -- cross-server SSO hand-off (`Pages.Auth.From.EncryptedAccountAuthTokens_` auto-adding a
     -- transferred account, or `Pages.Auth.To.Key_`'s own "sign back in here" second login), both of
@@ -1712,6 +1718,7 @@ init req flags blueskyAccountsFlags mastodonAccountsAndServersFlags =
       , pendingPushSubscriptionCheck = Nothing
       , browserPushSubscription = Nothing
       , pushEnabledAccounts = persisted.pushAccounts
+      , pendingPushReregistrations = []
       , federatedSignInNotice = Nothing
       , mastodonAccounts = persistedMastodon.accounts
       , mastodonConnectPopupOpen = Nothing
@@ -1961,7 +1968,8 @@ updateHelp req msg model =
         ( resolvedModel, resolveCmd ) =
             resolvePendingPushSubscriptionCheck updatedModel
     in
-    ( resolvedModel, Cmd.batch [ cmd, resolveCmd, pushReregistrations model resolvedModel ] )
+    pushReregistrations model resolvedModel
+        |> Tuple.mapBoth identity (\reregisterCmd -> Cmd.batch [ cmd, resolveCmd, reregisterCmd ])
 
 
 {-| Registers the browser's Web Push subscription again for every account that has notifications on
@@ -1975,27 +1983,60 @@ that is not a change. Needs the browser's subscription to be known and to belong
 server's VAPID key (it cannot be registered with one that doesn't), and does nothing for an account
 whose session is over.
 -}
-pushReregistrations : Model -> Model -> Cmd Msg
+pushReregistrations : Model -> Model -> ( Model, Cmd Msg )
 pushReregistrations before after =
-    case after.browserPushSubscription of
-        Nothing ->
-            Cmd.none
+    let
+        sessionChanged : RellmAccount -> Bool
+        sessionChanged account =
+            before.accounts
+                |> List.filter (\old -> rellmAccountId old == rellmAccountId account)
+                |> List.head
+                |> Maybe.map (\old -> old.refreshToken.token /= account.refreshToken.token || old.needsPassword)
+                |> Maybe.withDefault True
 
-        Just subscription ->
+        -- What still wants a registration: a session that just changed, or one that changed earlier and couldn't be registered
+        -- yet (its server was still connecting, say), for an account that still has notifications on and a live session.
+        wanting : List RellmAccount
+        wanting =
             after.accounts
                 |> List.filter
                     (\account ->
                         List.member (rellmAccountId account) after.pushEnabledAccounts
                             && not account.needsPassword
-                            && (before.accounts
-                                    |> List.filter (\old -> rellmAccountId old == rellmAccountId account)
-                                    |> List.head
-                                    |> Maybe.map (\old -> old.refreshToken.token /= account.refreshToken.token || old.needsPassword)
-                                    |> Maybe.withDefault True
-                               )
+                            && (sessionChanged account || List.member (rellmAccountId account) after.pendingPushReregistrations)
                     )
-                |> List.filterMap (reregisterPushCmd after subscription)
-                |> Cmd.batch
+
+        attempts : List ( RellmAccount, Maybe (Cmd Msg) )
+        attempts =
+            wanting
+                |> List.map
+                    (\account ->
+                        ( account
+                        , after.browserPushSubscription |> Maybe.andThen (\subscription -> reregisterPushCmd after subscription account)
+                        )
+                    )
+
+        stillWaiting : List String
+        stillWaiting =
+            attempts
+                |> List.filter
+                    (\( _, attempt ) ->
+                        case attempt of
+                            Nothing ->
+                                True
+
+                            Just _ ->
+                                False
+                    )
+                |> List.map (\( account, _ ) -> rellmAccountId account)
+    in
+    ( if stillWaiting == after.pendingPushReregistrations then
+        after
+
+      else
+        { after | pendingPushReregistrations = stillWaiting }
+    , attempts |> List.filterMap Tuple.second |> Cmd.batch
+    )
 
 
 addPushEnabledAccount : String -> List String -> List String
@@ -3209,8 +3250,16 @@ sendUpdate req msg model =
                                 , servers = keptServers
                                 , pushEnabledAccounts = persisted.pushAccounts
 
-                                -- (An account the other tab removed took its registration with it.)
-                                , pushSubscriptions = Dict.filter (\id _ -> List.any (\account -> rellmAccountId account == id) persisted.accounts) model.pushSubscriptions
+                                -- (An account the other tab removed took its registration with it, and one it turned notifications off
+                                -- for -- possibly while that account's server was unreachable, so the opt-out was only persisted --
+                                -- no longer shows them as on here.)
+                                , pushSubscriptions =
+                                    Dict.filter
+                                        (\id _ ->
+                                            List.any (\account -> rellmAccountId account == id) persisted.accounts
+                                                && not (List.member id model.pushEnabledAccounts && not (List.member id persisted.pushAccounts))
+                                        )
+                                        model.pushSubscriptions
                             }
                     in
                     ( newModel, Cmd.batch (newServerCmds ++ missingServerCmds) )
@@ -4615,10 +4664,36 @@ sendUpdate req msg model =
             case result of
                 Ok ( refreshedAccount, pushSubscription ) ->
                     if not (accountStillOnSession model sentWith refreshedAccount) then
-                        -- The session this was made under is over (signed out, or replaced by a new sign-in): the server bound the
-                        -- registration to it and drops it with it, so neither the opt-in nor the subscription is recorded here -- a
-                        -- replacement login starts without notifications until the reader turns them on.
-                        ( model, Cmd.none )
+                        -- The session this was made under is over. Signed out: the server dropped the registration with it, so nothing
+                        -- is recorded. *Replaced* by a sign-in another tab brought in: the old session is still live on the server and
+                        -- now holds a registration this book doesn't know, which nothing would ever remove (signing out of the
+                        -- replacement ends only the replacement) -- so the reader's click is carried over to the session in use: the
+                        -- opt-in is recorded and the subscription registered again as it, which moves the server's row to that session.
+                        case currentAccountFor model refreshedAccount of
+                            Just current ->
+                                let
+                                    id : String
+                                    id =
+                                        rellmAccountId current
+
+                                    newModel : Model
+                                    newModel =
+                                        { model
+                                            | pushEnabledAccounts = addPushEnabledAccount id model.pushEnabledAccounts
+                                            , notificationErrors = Dict.remove id model.notificationErrors
+                                        }
+                                in
+                                ( newModel
+                                , Cmd.batch
+                                    [ persist newModel
+                                    , newModel.browserPushSubscription
+                                        |> Maybe.andThen (\subscription -> reregisterPushCmd newModel subscription current)
+                                        |> Maybe.withDefault Cmd.none
+                                    ]
+                                )
+
+                            Nothing ->
+                                ( model, Cmd.none )
 
                     else
                     let

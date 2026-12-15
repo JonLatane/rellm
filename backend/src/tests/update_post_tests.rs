@@ -194,3 +194,71 @@ fn admin_publishing_someone_elses_post_sets_published_at() {
         Ok(())
     });
 }
+
+#[test]
+fn moderation_only_applies_the_decision_and_leaves_the_content_alone() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let author = create_user(conn, "uppt_author6");
+        let author = grant_permissions(
+            conn,
+            &author,
+            vec![Permission::CreatePosts, Permission::PublishPostsLocally],
+        );
+        let admin = create_user(conn, "uppt_admin6");
+        let admin = grant_permissions(conn, &admin, vec![Permission::Admin]);
+        let moderator = create_user(conn, "uppt_mod6");
+        let moderator = grant_permissions(conn, &moderator, vec![Permission::ModeratePosts]);
+        let post = create_post(
+            Post {
+                title: Some("Original".to_string()),
+                content: Some("Original content".to_string()),
+                visibility: Visibility::ServerPublic as i32,
+                ..Default::default()
+            },
+            &author,
+            conn,
+        )?;
+
+        // A moderator or an admin who only moderates (a client that read the post earlier and writes it back later would undo the
+        // author's edits) changes the decision and nothing else -- whatever else the request carries.
+        for (who, moderation) in [
+            (&moderator, Moderation::Rejected),
+            (&admin, Moderation::Approved),
+        ] {
+            let updated = update_post(
+                Post {
+                    id: post.id.clone(),
+                    title: Some("Stale title".to_string()),
+                    content: Some("Stale content".to_string()),
+                    visibility: Visibility::Private as i32,
+                    moderation: moderation as i32,
+                    moderation_only: Some(true),
+                    ..Default::default()
+                },
+                who,
+                conn,
+            )?;
+            assert_eq!(updated.moderation, moderation as i32);
+            assert_eq!(updated.title.as_deref(), Some("Original"));
+            assert_eq!(updated.content.as_deref(), Some("Original content"));
+            assert_eq!(updated.visibility, Visibility::ServerPublic as i32);
+        }
+
+        // Without the flag an admin's update is still a full edit.
+        let edited = update_post(
+            Post {
+                id: post.id.clone(),
+                title: Some("Original".to_string()),
+                content: Some("Edited content".to_string()),
+                visibility: Visibility::ServerPublic as i32,
+                moderation: Moderation::Approved as i32,
+                ..Default::default()
+            },
+            &admin,
+            conn,
+        )?;
+        assert_eq!(edited.content.as_deref(), Some("Edited content"));
+        Ok(())
+    });
+}

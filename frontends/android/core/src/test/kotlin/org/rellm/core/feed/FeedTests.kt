@@ -576,9 +576,13 @@ class PerAccountFrontierTests {
         assertEquals(listOf("b", "a1", "a2", "c"), pager.safe().map { it.sourceId })
     }
 
-    @Test fun anUnfinishedAccountWithNothingLoadedDoesNotBlankTheOthers() {
+    @Test fun anUnfinishedAccountWithNothingLoadedYetHoldsTheOthersBackSoItsPostsCannotJumpAheadLater() {
         val pager = FeedPager(listOf(src))
+        // "failed" owes a first page (it could hold anything up to now): nothing may be shown above what it will bring.
         pager.land(src, listOf(post(src, "m1", 100, "me"), post(src, "m2", 50, "me")), "m:1,0", unfinishedAuthors = listOf("me", "failed"))
-        assertEquals(listOf("m1"), pager.safe().map { it.sourceId })
+        assertEquals(emptyList(), pager.safe().map { it.sourceId })
+        // Once it answers, its posts take their place and the usual frontier applies again.
+        pager.land(src, listOf(post(src, "f1", 120, "failed"), post(src, "f2", 80, "failed")), "m:1,1", unfinishedAuthors = listOf("me", "failed"))
+        assertEquals(listOf("f1", "m1"), pager.safe().map { it.sourceId }, "safe down to the newest-reaching unfinished account (80), f2 ties it")
     }
 }

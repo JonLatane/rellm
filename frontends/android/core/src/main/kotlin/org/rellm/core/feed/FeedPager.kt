@@ -61,13 +61,15 @@ class FeedPager(sources: List<FeedSource>, var order: FeedOrder = FeedOrder.RECE
         val authors = feed.unfinishedAuthors
         if (!authors.isNullOrEmpty()) {
             // Each unfinished account owes posts older than its own oldest, so the list is only safe down to the *newest* of those. One with
-            // nothing loaded (it failed, to be asked again) can't be placed, so it doesn't blank what the others have shown.
+            // nothing loaded yet (its first page hasn't landed, or failed and is being asked again) could owe anything up to now, so it
+            // holds the whole source back until it answers: showing the others first would let its posts land above ones already read.
             val oldest = HashMap<String, Long>()
             for (post in feed.posts) {
                 val at = post.sortDate.toEpochMilli()
                 oldest[post.author.id] = minOf(oldest[post.author.id] ?: Long.MAX_VALUE, at)
             }
-            authors.mapNotNull { oldest[it] }.maxOrNull()?.let { return it }
+            if (authors.any { it !in oldest }) return Long.MAX_VALUE
+            authors.maxOf { oldest.getValue(it) }.let { return it }
         }
         return feed.posts.minOf { it.sortDate.toEpochMilli() }
     }

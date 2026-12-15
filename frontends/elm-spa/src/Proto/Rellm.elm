@@ -3606,6 +3606,7 @@ fieldNumbersPost :
     , syncSource : Int
     , quotedPost : Int
     , tags : Int
+    , moderationOnly : Int
     }
 fieldNumbersPost =
     Proto.Rellm.Internals_.fieldNumbersProto__Rellm__Post

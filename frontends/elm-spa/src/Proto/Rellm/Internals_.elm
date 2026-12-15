@@ -5425,6 +5425,7 @@ fieldNumbersProto__Rellm__Post :
     , syncSource : Int
     , quotedPost : Int
     , tags : Int
+    , moderationOnly : Int
     }
 fieldNumbersProto__Rellm__Post =
     { id = 1
@@ -5454,6 +5455,7 @@ fieldNumbersProto__Rellm__Post =
     , syncSource = 26
     , quotedPost = 27
     , tags = 28
+    , moderationOnly = 29
     }
 
 
@@ -5489,6 +5491,7 @@ defaultProto__Rellm__Post =
     , syncSource = Nothing
     , quotedPost = Nothing
     , tags = []
+    , moderationOnly = Nothing
     }
 
 
@@ -5568,6 +5571,10 @@ decodeProto__Rellm__Post =
             (Protobuf.Decode.map Proto__Rellm__Tag_ <| Protobuf.Decode.lazy <| \_ -> decodeProto__Rellm__Tag)
             .tags
             (\a r -> { r | tags = a })
+        , Protobuf.Decode.optional
+            29
+            (Protobuf.Decode.map Just Protobuf.Decode.bool)
+            (\a r -> { r | moderationOnly = a })
         ]
 
 
@@ -5629,6 +5636,7 @@ encodeProto__Rellm__Post value =
                 value.quotedPost
           )
         , ( 28, (Protobuf.Encode.list (unwrapProto__Rellm__Tag >> encodeProto__Rellm__Tag)) value.tags )
+        , ( 29, (Maybe.map Protobuf.Encode.bool >> Maybe.withDefault Protobuf.Encode.none) value.moderationOnly )
         ]
 
 
@@ -5663,6 +5671,7 @@ type alias Proto__Rellm__Post =
     , syncSource : Maybe Proto__Rellm__SyncSource
     , quotedPost : Maybe Proto__Rellm__Post_
     , tags : List Proto__Rellm__Tag_
+    , moderationOnly : Maybe Bool
     }
 
 

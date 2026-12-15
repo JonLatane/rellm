@@ -120,7 +120,7 @@ class MediaModel(private val app: AppModel, private val host: String?, val kind:
     private fun sources(): List<FeedSource> {
         host?.let { return listOf(FeedSource(SourceKind.RELLM, it)) }
         val book = app.accounts.book
-        return book.rellmServers(app.endpoint.host).map { FeedSource(SourceKind.RELLM, it) }.filter { it.host == app.endpoint.host || !book.isPaused(it) }
+        return book.rellmServers(app.endpoint.host).map { FeedSource(SourceKind.RELLM, it) }.filter { !book.isPaused(it) }
     }
 
     fun updateSearch(text: String) { search = text }

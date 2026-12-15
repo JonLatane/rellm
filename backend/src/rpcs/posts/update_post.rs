@@ -61,6 +61,8 @@ pub fn update_post(
     };
 
     let self_update = existing_post.user_id == Some(user.id);
+    // Only the moderation decision applies: nothing of the title, content, media or visibility the request carries.
+    let moderation_only = request.moderation_only.unwrap_or(false);
     log::info!(
         "self_update: {}, admin: {}, moderator: {}",
         self_update,
@@ -76,7 +78,7 @@ pub fn update_post(
         validate_any_permission(&Some(user), required_permissions)?;
     }
 
-    if admin || self_update {
+    if (admin || self_update) && !moderation_only {
         match request.visibility() {
             Visibility::GlobalPublic => validate_permission(
                 &Some(user),
@@ -101,7 +103,7 @@ pub fn update_post(
     let transaction_result: Result<models::Post, diesel::result::Error> = conn
         .transaction::<models::Post, diesel::result::Error, _>(|conn| {
             let now = SystemTime::now();
-            if admin || self_update {
+            if (admin || self_update) && !moderation_only {
                 // Only Events/Occasions support title and link updates.
                 if vec![PostContext::Event, PostContext::Occasion]
                     .iter()

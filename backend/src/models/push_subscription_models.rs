@@ -98,9 +98,15 @@ pub fn get_push_subscriptions_for_users(
     if user_ids.is_empty() {
         return Ok(vec![]);
     }
+    // A registration with no session is a legacy one (from before registrations belonged to sessions), and is only sent to for
+    // `UNBOUND_PUSH_GRACE`: after that it is *dormant* -- kept, so the account still shows as registered for that browser and the web
+    // app's next page load binds it again (`GetPushSubscriptionStatus`), but never sent a preview, which is what a browser that signed
+    // out before sessions were recorded would otherwise keep getting.
+    let unbound_cutoff = SystemTime::now() - UNBOUND_PUSH_GRACE;
     push_subscriptions::table
         .filter(push_subscriptions::user_id.eq_any(user_ids))
         .filter(session_still_live!(push_subscriptions))
+        .filter(push_subscriptions::refresh_token_id.is_not_null().or(push_subscriptions::created_at.ge(unbound_cutoff)))
         .load::<PushSubscription>(conn)
         .map_err(|_| Status::new(Code::Internal, "error_loading_push_subscriptions"))
 }
@@ -133,17 +139,23 @@ pub fn delete_push_subscription_by_id(id: i64, conn: &mut PgPooledConnection) ->
     Ok(())
 }
 
-/// How long a push registration with no session (`refresh_token_id` NULL) is kept. Registrations made before they belonged to sessions are
-/// like that; a client that is still in use registers again at its next launch or page load, which binds the row to its session and restarts
-/// its clock, so what is still unbound after this long belongs to a browser or phone nobody has opened since -- often one that signed out
-/// *before* registrations were tied to sessions, which nothing else would ever remove, so it would keep being sent message previews.
+/// How long a push registration with no session (`refresh_token_id` NULL) is still *sent to*. Registrations made before they belonged
+/// to sessions are like that; a client that is still in use registers again at its next launch or page load, which binds the row to its
+/// session and restarts its clock. What is still unbound after this long belongs to a browser or phone nobody has opened since --
+/// often one that signed out *before* registrations were tied to sessions, which nothing else would ever stop, so it would keep
+/// being sent message previews. The row is not deleted then (see [`UNBOUND_PUSH_RETENTION`]): it stays as the account's record of
+/// that browser's opt-in, so a reader who comes back after a long absence is still shown as registered and is re-bound at once.
 pub const UNBOUND_PUSH_GRACE: std::time::Duration = std::time::Duration::from_secs(14 * 24 * 60 * 60);
 
-/// Deletes every Web Push, APNs and FCM registration that still has no session and is older than [`UNBOUND_PUSH_GRACE`]; returns how
-/// many went. Called by the `delete_expired_tokens` job. (The Web Push migration restarts every existing row's clock, so the grace
-/// is counted from the deploy, not from when the browser first subscribed.)
+/// How long a push registration with no session is kept at all. Past [`UNBOUND_PUSH_GRACE`] it is dormant (never sent to); past this
+/// it is deleted, as a browser or phone nobody has opened in half a year is not coming back.
+pub const UNBOUND_PUSH_RETENTION: std::time::Duration = std::time::Duration::from_secs(180 * 24 * 60 * 60);
+
+/// Deletes every Web Push, APNs and FCM registration that still has no session and is older than [`UNBOUND_PUSH_RETENTION`]; returns
+/// how many went. Called by the `delete_expired_tokens` job. (The Web Push migration restarts every existing row's clock, so the
+/// periods are counted from the deploy, not from when the browser first subscribed.)
 pub fn prune_unbound_push_registrations(conn: &mut PgConnection) -> usize {
-    let cutoff = SystemTime::now() - UNBOUND_PUSH_GRACE;
+    let cutoff = SystemTime::now() - UNBOUND_PUSH_RETENTION;
     // A failed delete is logged (by table and error code, never row data) and counts as none gone, so one table failing -- say a jobs pod
     // that starts before that table's migration finished -- neither hides itself nor stops the other two from being swept.
     fn swept<E: std::fmt::Debug>(table: &str, result: Result<usize, E>) -> usize {

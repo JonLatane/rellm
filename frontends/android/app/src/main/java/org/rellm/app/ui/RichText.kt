@@ -27,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -143,8 +144,8 @@ fun InlineText(inlines: List<RichInline>, actions: RichActions, style: TextStyle
         Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             for (row in badgeRows) FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 for (badge in row) AsyncImage(
-                    model = badge.image.url, contentDescription = badge.image.alt.ifEmpty { null },
-                    modifier = Modifier.widthIn(max = 520.dp).clip(RoundedCornerShape(4.dp)).let { m -> badge.link?.let { url -> m.clickable { actions.openLink(url) } } ?: m },
+                    model = badge.image.url, contentDescription = badge.accessibleName(),
+                    modifier = Modifier.widthIn(max = 520.dp).clip(RoundedCornerShape(4.dp)).let { m -> badge.link?.let { url -> m.clickable(onClickLabel = badge.accessibleName(), role = Role.Button) { actions.openLink(url) } } ?: m },
                 )
             }
         }
@@ -154,15 +155,19 @@ fun InlineText(inlines: List<RichInline>, actions: RichActions, style: TextStyle
         if (annotated.isNotEmpty()) Text(annotated, style = style, maxLines = maxLines, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         for (badge in standaloneImages) {
             AsyncImage(
-                model = badge.image.url, contentDescription = badge.image.alt.ifEmpty { null },
-                modifier = Modifier.widthIn(max = 520.dp).clip(RoundedCornerShape(6.dp)).let { m -> badge.link?.let { url -> m.clickable { actions.openLink(url) } } ?: m },
+                model = badge.image.url, contentDescription = badge.accessibleName(),
+                modifier = Modifier.widthIn(max = 520.dp).clip(RoundedCornerShape(6.dp)).let { m -> badge.link?.let { url -> m.clickable(onClickLabel = badge.accessibleName(), role = Role.Button) { actions.openLink(url) } } ?: m },
             )
         }
     }
 }
 
 /** A picture and the address it links to, when it sits inside a link (`[![build](badge.svg)](https://ci)`). */
-private data class Picture(val image: RichInline.Image, val link: String?)
+private data class Picture(val image: RichInline.Image, val link: String?) {
+    /** What a screen reader says: the alt text; for a picture that is a link and has none (most badges), the link's host, never nothing; plain decoration stays silent. */
+    fun accessibleName(): String? = image.alt.ifBlank { null }
+        ?: link?.let { url -> "Link to " + (runCatching { java.net.URI(url).host }.getOrNull()?.takeIf { it.isNotBlank() } ?: url) }
+}
 
 /** A bare picture, or a link made of nothing but pictures. */
 private fun RichInline.isPicture(): Boolean = this is RichInline.Image || (this is RichInline.Link && children.isNotEmpty() && children.all { it.isPicture() })

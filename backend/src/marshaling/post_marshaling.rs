@@ -150,6 +150,8 @@ impl ToProtoMarshalablePost for MarshalablePost {
             context: post.context.to_i32_post_context(),
             visibility: post.visibility.to_i32_visibility(),
             moderation: post.moderation.to_i32_moderation(),
+            // Request-only (UpdatePost): never part of what the server says about a post.
+            moderation_only: None,
             post_media_layout: post.post_media_layout.to_i32_post_media_layout(),
 
             replies: replies

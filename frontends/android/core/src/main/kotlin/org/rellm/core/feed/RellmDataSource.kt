@@ -61,7 +61,17 @@ class RellmDataSource(
         val account = activeAccount()
         if (account != null) {
             try {
-                return accounts.perform(account.id) { token -> rpc.call(method, request, endpoint, token, parse = parse) }
+                return try {
+                    accounts.perform(account.id) { token -> rpc.call(method, request, endpoint, token, parse = parse) }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Managing a switched-off account's own devices (includesSwitchedOff) is the reader's deliberate act on a session that is still
+                    // theirs, so it reaches that account's server whatever its approval (a paused private one too), for this call only -- as a sign-out
+                    // does: the ordinary route first, repeated with the one-call approval only when it never reached the server (not when it answered).
+                    if (!includesSwitchedOff || account.enabled || e is RpcException || e is AccountException) throw e
+                    accounts.perform(account.id, approving = true) { token -> rpc.call(method, request, endpoint, token, approving = true, parse = parse) }
+                }
             } catch (e: AccountException) {
                 // The session is over (the Accounts panel will say so); the server's public content is still readable.
                 if (e.error != AccountError.SESSION_ENDED || accountId != null) throw e
@@ -337,7 +347,9 @@ class RellmDataSource(
 
     /** Changes the moderation status only (an admin or a moderator). */
     suspend fun moderate(postId: String, to: VisibilityModeration.Moderation) {
-        call("UpdatePost", currentPost(postId).toBuilder().setModeration(to).build()) { }
+        // Only the decision is sent (`moderation_only`): the post is not read first and written back, so a moderator or Admin can never put an
+        // older copy of the title, content or media over what the author edited meanwhile.
+        call("UpdatePost", Posts.Post.newBuilder().setId(postId).setModeration(to).setModerationOnly(true).build()) { }
     }
 
     suspend fun deletePost(id: String) {

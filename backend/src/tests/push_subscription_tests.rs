@@ -329,13 +329,14 @@ fn legacy_registrations(conn: &mut crate::db_connection::PgPooledConnection, use
 }
 
 #[test]
-fn registrations_nobody_bound_to_a_session_are_pruned_after_the_grace_period() {
+fn unbound_registrations_go_dormant_after_the_grace_period_and_are_pruned_after_the_retention() {
     use diesel::prelude::*;
     use crate::schema::{apns_devices, fcm_devices, push_subscriptions};
     let mut conn = test_conn();
     conn.test_transaction::<_, tonic::Status, _>(|conn| {
         let user = create_user(conn, "push_unbound_prune");
-        legacy_registrations(conn, user.id, "stale", 30);
+        legacy_registrations(conn, user.id, "abandoned", 400);
+        legacy_registrations(conn, user.id, "dormant", 30);
         legacy_registrations(conn, user.id, "recent", 3);
         // One bound to a live session survives however old it is.
         let tokens = crate::auth::generate_refresh_and_access_token(user.id, conn, &None, None);
@@ -349,21 +350,30 @@ fn registrations_nobody_bound_to_a_session_are_pruned_after_the_grace_period() {
             conn,
         )?;
         diesel::update(push_subscriptions::table.filter(push_subscriptions::endpoint.eq("https://push.example/bound")))
-            .set(push_subscriptions::created_at.eq(std::time::SystemTime::now() - std::time::Duration::from_secs(60 * 24 * 60 * 60)))
+            .set(push_subscriptions::created_at.eq(std::time::SystemTime::now() - std::time::Duration::from_secs(400 * 24 * 60 * 60)))
             .execute(conn)
             .unwrap();
 
+        // Dormant: past the grace period an unbound row is no longer sent to, but is still there as the account's record of the opt-in.
+        let sent_to: Vec<String> = crate::models::get_push_subscriptions_for_users(&[user.id], conn)?.into_iter().map(|s| s.endpoint).collect();
+        assert!(sent_to.contains(&"https://push.example/recent".to_string()), "within the grace period it is sent to");
+        assert!(sent_to.contains(&"https://push.example/bound".to_string()), "a session-bound one is sent to however old");
+        assert!(!sent_to.contains(&"https://push.example/dormant".to_string()), "past the grace period it is dormant");
+        assert!(!sent_to.contains(&"https://push.example/abandoned".to_string()));
+        assert!(crate::models::push_subscription_exists(user.id, "https://push.example/dormant", conn)?, "still reported as registered, so a returning browser re-binds it");
+
         let pruned = crate::models::prune_unbound_push_registrations(conn);
-        assert!(pruned >= 3, "the stale web, APNs and FCM rows went ({pruned})");
+        assert!(pruned >= 3, "the abandoned web, APNs and FCM rows went ({pruned})");
 
         let endpoints: Vec<String> = push_subscriptions::table.filter(push_subscriptions::user_id.eq(user.id)).select(push_subscriptions::endpoint).load(conn).unwrap();
-        assert!(!endpoints.contains(&"https://push.example/stale".to_string()));
-        assert!(endpoints.contains(&"https://push.example/recent".to_string()), "within the grace period");
+        assert!(!endpoints.contains(&"https://push.example/abandoned".to_string()));
+        assert!(endpoints.contains(&"https://push.example/dormant".to_string()), "kept until the retention period");
+        assert!(endpoints.contains(&"https://push.example/recent".to_string()));
         assert!(endpoints.contains(&"https://push.example/bound".to_string()), "a session-bound one is never pruned by age");
-        let apns: Vec<String> = apns_devices::table.filter(apns_devices::user_id.eq(user.id)).select(apns_devices::device_token).load(conn).unwrap();
-        assert_eq!(apns, vec!["recent-apns".to_string()]);
-        let fcm: Vec<String> = fcm_devices::table.filter(fcm_devices::user_id.eq(user.id)).select(fcm_devices::registration_token).load(conn).unwrap();
-        assert_eq!(fcm, vec!["recent-fcm".to_string()]);
+        let apns: Vec<String> = apns_devices::table.filter(apns_devices::user_id.eq(user.id)).select(apns_devices::device_token).order(apns_devices::device_token).load(conn).unwrap();
+        assert_eq!(apns, vec!["dormant-apns".to_string(), "recent-apns".to_string()]);
+        let fcm: Vec<String> = fcm_devices::table.filter(fcm_devices::user_id.eq(user.id)).select(fcm_devices::registration_token).order(fcm_devices::registration_token).load(conn).unwrap();
+        assert_eq!(fcm, vec!["dormant-fcm".to_string(), "recent-fcm".to_string()]);
         Ok(())
     });
 }

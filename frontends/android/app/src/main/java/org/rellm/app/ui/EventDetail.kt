@@ -103,12 +103,25 @@ fun EventDetailPage(host: String, eventId: String, linkedOccasionId: String? = n
         if (id == selected || id == null) rsvps = answer
     }
     var usedPreloaded by remember(host, eventId) { mutableStateOf(false) }
+    // What a moderator last saw of an event or date they moderated: once rejected it is no longer in the public listing, but they must still
+    // be able to restore it, so a reload that no longer returns it keeps it here (until they leave the page).
+    var moderated by remember(host, eventId) { mutableStateOf<RellmDataSource.EventDetail?>(null) }
     suspend fun load() {
         try {
             // (The link's ID may name one occasion's post; once the event is known, it is asked for by its own ID.)
             val handedOver = if (!usedPreloaded) preloaded else null
             usedPreloaded = true
-            val loaded = handedOver ?: data.eventDetail(detail?.id ?: eventId)
+            val fetched = handedOver ?: data.eventDetail(detail?.id ?: eventId)
+            val held = moderated
+            val loaded = when {
+                held == null -> fetched
+                fetched == null -> held
+                else -> {
+                    val present = fetched.occasions.map { it.id }.toSet()
+                    val hidden = held.occasions.filter { it.id !in present }
+                    if (hidden.isEmpty()) fetched else fetched.copy(occasions = (fetched.occasions + hidden).sortedBy { it.startsAt })
+                }
+            }
             if (loaded == null) { missing = true; detail = null } else {
                 detail = loaded; failure = null; missing = false
                 if (selected == null || loaded.occasions.none { it.id == selected }) {
@@ -175,10 +188,10 @@ fun EventDetailPage(host: String, eventId: String, linkedOccasionId: String? = n
                 }
                 if (canModerate) item("moderate") {
                     Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        ModerationMenu("Moderate Event") { status -> scope.launch { act { it.moderate(d.id, status) } } }
+                        ModerationMenu("Moderate Event") { status -> moderated = d; scope.launch { act { it.moderate(d.id, status) } } }
                         // A date has its own post, moderated apart from its series' (`query_visible_events!` filters on it).
                         occasion?.post?.takeIf { own -> own.sourceId != d.post.sourceId }?.let { own ->
-                            ModerationMenu("Moderate This Date") { status -> scope.launch { act { it.moderate(own.sourceId, status) } } }
+                            ModerationMenu("Moderate This Date") { status -> moderated = d; scope.launch { act { it.moderate(own.sourceId, status) } } }
                         }
                         actionError?.let { ErrorLine(it) }
                     }

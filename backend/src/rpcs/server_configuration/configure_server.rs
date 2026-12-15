@@ -490,6 +490,11 @@ pub fn configure_server(
     // ...and so does the FCM service account.
     let mut fcm_refusal: Option<Status> = None;
     let mut fcm_changed = false;
+    // What the push keys read as *inside* this transaction, right after this save wrote them (under its advisory lock): the answer
+    // describes exactly what this request left behind, so a client comparing it with what it sent -- the editors keep a typed
+    // private key for a retry when the IDs differ -- never sees another admin's rotation that committed a moment later.
+    let mut apns_answer: Option<Option<crate::protos::ApnsConfig>> = None;
+    let mut fcm_answer: Option<Option<crate::protos::FcmConfig>> = None;
     let result =
         conn.transaction::<models::ServerConfiguration, diesel::result::Error, _>(|conn| {
             if let Some(apns) = request.apns_config.as_ref() {
@@ -497,10 +502,14 @@ pub fn configure_server(
                     apns_refusal = Some(refusal);
                     return Err(diesel::result::Error::RollbackTransaction);
                 }
+                apns_answer = Some(crate::web_push::apns_config::config_proto(conn));
             }
             if let Some(fcm) = request.fcm_config.as_ref() {
                 match crate::web_push::fcm_config::save(fcm, conn) {
-                    Ok(changed) => fcm_changed = changed,
+                    Ok(changed) => {
+                        fcm_changed = changed;
+                        fcm_answer = Some(crate::web_push::fcm_config::config_proto(conn));
+                    }
                     Err(refusal) => {
                         fcm_refusal = Some(refusal);
                         return Err(diesel::result::Error::RollbackTransaction);
@@ -551,8 +560,9 @@ pub fn configure_server(
             log::info!("ConfigureServer: configuration updated");
             let mut proto = configuration.to_proto();
             proto.app_store_connect_config = crate::logic::app_store_connect::connect_config_proto(conn);
-            proto.apns_config = crate::web_push::apns_config::config_proto(conn);
-            proto.fcm_config = crate::web_push::fcm_config::config_proto(conn);
+            // (A save that carried the keys answers with what it read in its own transaction; one that didn't, with the current ones.)
+            proto.apns_config = apns_answer.unwrap_or_else(|| crate::web_push::apns_config::config_proto(conn));
+            proto.fcm_config = fcm_answer.unwrap_or_else(|| crate::web_push::fcm_config::config_proto(conn));
             // (Now that the keys are committed: a send that read the old ones is not cached over them.)
             if request.apns_config.is_some() {
                 crate::web_push::apns::ApnsSender::invalidate();

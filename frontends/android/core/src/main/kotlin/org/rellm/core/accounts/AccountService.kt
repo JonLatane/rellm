@@ -247,12 +247,13 @@ class AccountService(
     }
 
     /** Runs [body] with the account's access token; if the server says the token is no good, gets a fresh one and tries once more. */
-    suspend fun <T> perform(accountId: String, body: suspend (String) -> T): T {
-        val token = accessToken(accountId)
+    /** [approving]: the reader's own act on their own signed-in account (managing its devices), which may reach a paused private server for this call only. */
+    suspend fun <T> perform(accountId: String, approving: Boolean = false, body: suspend (String) -> T): T {
+        val token = accessToken(accountId, approving)
         return try {
             body(token)
         } catch (e: RpcException) {
-            if (e.isInvalidAuthToken) body(refresh(accountId)) else throw e
+            if (e.isInvalidAuthToken) body(refresh(accountId, approving)) else throw e
         }
     }
 
