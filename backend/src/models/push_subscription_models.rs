@@ -5,7 +5,7 @@ use tonic::{Code, Status};
 
 use crate::db_connection::PgPooledConnection;
 use crate::models::apns_device_models::session_still_live;
-use crate::schema::{push_subscriptions, user_refresh_tokens};
+use crate::schema::{apns_devices, fcm_devices, push_subscriptions, user_refresh_tokens};
 
 #[derive(Debug, Queryable, Identifiable, Clone)]
 #[diesel(table_name = push_subscriptions)]
@@ -131,4 +131,27 @@ pub fn delete_push_subscription_by_id(id: i64, conn: &mut PgPooledConnection) ->
         .execute(conn)
         .map_err(|_| Status::new(Code::Internal, "error_pruning_push_subscription"))?;
     Ok(())
+}
+
+/// How long a push registration with no session (`refresh_token_id` NULL) is kept. Registrations made before they belonged to sessions are
+/// like that; a client that is still in use registers again at its next launch or page load, which binds the row to its session and restarts
+/// its clock, so what is still unbound after this long belongs to a browser or phone nobody has opened since -- often one that signed out
+/// *before* registrations were tied to sessions, which nothing else would ever remove, so it would keep being sent message previews.
+pub const UNBOUND_PUSH_GRACE: std::time::Duration = std::time::Duration::from_secs(14 * 24 * 60 * 60);
+
+/// Deletes every Web Push, APNs and FCM registration that still has no session and is older than [`UNBOUND_PUSH_GRACE`]; returns how
+/// many went. Called by the `delete_expired_tokens` job. (The Web Push migration restarts every existing row's clock, so the grace
+/// is counted from the deploy, not from when the browser first subscribed.)
+pub fn prune_unbound_push_registrations(conn: &mut PgConnection) -> usize {
+    let cutoff = SystemTime::now() - UNBOUND_PUSH_GRACE;
+    let web = delete(push_subscriptions::table.filter(push_subscriptions::refresh_token_id.is_null()).filter(push_subscriptions::created_at.lt(cutoff)))
+        .execute(conn)
+        .unwrap_or(0);
+    let apns = delete(apns_devices::table.filter(apns_devices::refresh_token_id.is_null()).filter(apns_devices::created_at.lt(cutoff)))
+        .execute(conn)
+        .unwrap_or(0);
+    let fcm = delete(fcm_devices::table.filter(fcm_devices::refresh_token_id.is_null()).filter(fcm_devices::created_at.lt(cutoff)))
+        .execute(conn)
+        .unwrap_or(0);
+    web + apns + fcm
 }

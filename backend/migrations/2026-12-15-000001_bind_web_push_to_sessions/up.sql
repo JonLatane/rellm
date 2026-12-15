@@ -3,7 +3,13 @@
 -- takes the subscription with it, so a browser that signed out (or whose account was removed from it) can't be sent message previews. The
 -- web app registers again whenever the reader signs in to an account that had notifications on (it remembers which).
 --
--- Rows from before this column have no session (NULL) and stay as they are until the web app registers again, which it does once per page
--- load for every account the server still lists as registered; registering again binds the row to the registering session.
+-- Rows from before this column have no session (NULL). They can't just be deleted: the web app finds out which accounts a browser is
+-- registered for by asking the server, and registers the confirmed ones again once per page load, which binds the row to that session -- so a
+-- browser still in use heals itself at its next visit, but only if its row is still there to be confirmed. What nobody has bound after
+-- `UNBOUND_PUSH_GRACE` (14 days) is a browser nobody has opened since, often one that signed out before registrations belonged to sessions
+-- (which nothing else would ever remove): the `delete_expired_tokens` job deletes those. The clock for that is the row's `created_at`, which
+-- registering again also resets, so it is restarted here: the grace is counted from this deploy, not from when the browser first subscribed.
 ALTER TABLE push_subscriptions ADD COLUMN refresh_token_id BIGINT REFERENCES user_refresh_tokens(id) ON DELETE CASCADE;
 CREATE INDEX push_subscriptions_refresh_token_id_idx ON push_subscriptions(refresh_token_id);
+
+UPDATE push_subscriptions SET created_at = now() WHERE refresh_token_id IS NULL;

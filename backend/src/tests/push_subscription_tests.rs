@@ -292,3 +292,109 @@ fn a_session_lists_the_push_registrations_it_made_without_their_secrets() {
         Ok(())
     });
 }
+
+/// A registration made before registrations belonged to sessions (`refresh_token_id` NULL), `age_days` old -- the three channels.
+fn legacy_registrations(conn: &mut crate::db_connection::PgPooledConnection, user_id: i64, tag: &str, age_days: u64) {
+    use diesel::prelude::*;
+    use crate::models::{NewApnsDevice, NewFcmDevice, NewPushSubscription};
+    use crate::schema::{apns_devices, fcm_devices, push_subscriptions};
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(age_days * 24 * 60 * 60);
+    crate::models::upsert_push_subscription(
+        &NewPushSubscription { user_id, endpoint: format!("https://push.example/{tag}"), p256dh_key: "k".into(), auth_key: "a".into(), refresh_token_id: None },
+        conn,
+    )
+    .unwrap();
+    diesel::update(push_subscriptions::table.filter(push_subscriptions::endpoint.eq(format!("https://push.example/{tag}"))))
+        .set(push_subscriptions::created_at.eq(old))
+        .execute(conn)
+        .unwrap();
+    crate::models::upsert_apns_device(
+        &NewApnsDevice { user_id, device_token: format!("{tag}-apns"), bundle_id: "org.rellm.app".into(), sandbox: false, refresh_token_id: None },
+        conn,
+    )
+    .unwrap();
+    diesel::update(apns_devices::table.filter(apns_devices::device_token.eq(format!("{tag}-apns"))))
+        .set(apns_devices::created_at.eq(old))
+        .execute(conn)
+        .unwrap();
+    crate::models::upsert_fcm_device(
+        &NewFcmDevice { user_id, registration_token: format!("{tag}-fcm"), package_name: "org.rellm.app".into(), refresh_token_id: None },
+        conn,
+    )
+    .unwrap();
+    diesel::update(fcm_devices::table.filter(fcm_devices::registration_token.eq(format!("{tag}-fcm"))))
+        .set(fcm_devices::created_at.eq(old))
+        .execute(conn)
+        .unwrap();
+}
+
+#[test]
+fn registrations_nobody_bound_to_a_session_are_pruned_after_the_grace_period() {
+    use diesel::prelude::*;
+    use crate::schema::{apns_devices, fcm_devices, push_subscriptions};
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        let user = create_user(conn, "push_unbound_prune");
+        legacy_registrations(conn, user.id, "stale", 30);
+        legacy_registrations(conn, user.id, "recent", 3);
+        // One bound to a live session survives however old it is.
+        let tokens = crate::auth::generate_refresh_and_access_token(user.id, conn, &None, None);
+        let session: i64 = crate::schema::user_refresh_tokens::table
+            .filter(crate::schema::user_refresh_tokens::token.eq(tokens.refresh_token.unwrap().token))
+            .select(crate::schema::user_refresh_tokens::id)
+            .first(conn)
+            .unwrap();
+        crate::models::upsert_push_subscription(
+            &crate::models::NewPushSubscription { user_id: user.id, endpoint: "https://push.example/bound".into(), p256dh_key: "k".into(), auth_key: "a".into(), refresh_token_id: Some(session) },
+            conn,
+        )?;
+        diesel::update(push_subscriptions::table.filter(push_subscriptions::endpoint.eq("https://push.example/bound")))
+            .set(push_subscriptions::created_at.eq(std::time::SystemTime::now() - std::time::Duration::from_secs(60 * 24 * 60 * 60)))
+            .execute(conn)
+            .unwrap();
+
+        let pruned = crate::models::prune_unbound_push_registrations(conn);
+        assert!(pruned >= 3, "the stale web, APNs and FCM rows went ({pruned})");
+
+        let endpoints: Vec<String> = push_subscriptions::table.filter(push_subscriptions::user_id.eq(user.id)).select(push_subscriptions::endpoint).load(conn).unwrap();
+        assert!(!endpoints.contains(&"https://push.example/stale".to_string()));
+        assert!(endpoints.contains(&"https://push.example/recent".to_string()), "within the grace period");
+        assert!(endpoints.contains(&"https://push.example/bound".to_string()), "a session-bound one is never pruned by age");
+        let apns: Vec<String> = apns_devices::table.filter(apns_devices::user_id.eq(user.id)).select(apns_devices::device_token).load(conn).unwrap();
+        assert_eq!(apns, vec!["recent-apns".to_string()]);
+        let fcm: Vec<String> = fcm_devices::table.filter(fcm_devices::user_id.eq(user.id)).select(fcm_devices::registration_token).load(conn).unwrap();
+        assert_eq!(fcm, vec!["recent-fcm".to_string()]);
+        Ok(())
+    });
+}
+
+#[test]
+fn registering_again_binds_a_legacy_row_and_restarts_its_grace_clock() {
+    use diesel::prelude::*;
+    use crate::schema::push_subscriptions;
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        let user = create_user(conn, "push_unbound_rebind");
+        legacy_registrations(conn, user.id, "rebind", 30);
+        let tokens = crate::auth::generate_refresh_and_access_token(user.id, conn, &None, None);
+        let session: i64 = crate::schema::user_refresh_tokens::table
+            .filter(crate::schema::user_refresh_tokens::token.eq(tokens.refresh_token.unwrap().token))
+            .select(crate::schema::user_refresh_tokens::id)
+            .first(conn)
+            .unwrap();
+        // What the web app does at its next page load for a registration the server confirms.
+        crate::models::upsert_push_subscription(
+            &crate::models::NewPushSubscription { user_id: user.id, endpoint: "https://push.example/rebind".into(), p256dh_key: "k".into(), auth_key: "a".into(), refresh_token_id: Some(session) },
+            conn,
+        )?;
+        crate::models::prune_unbound_push_registrations(conn);
+        let (bound, age): (Option<i64>, std::time::SystemTime) = push_subscriptions::table
+            .filter(push_subscriptions::endpoint.eq("https://push.example/rebind"))
+            .select((push_subscriptions::refresh_token_id, push_subscriptions::created_at))
+            .first(conn)
+            .unwrap();
+        assert_eq!(bound, Some(session));
+        assert!(age > std::time::SystemTime::now() - std::time::Duration::from_secs(60 * 60), "registering again restarted the clock");
+        Ok(())
+    });
+}
