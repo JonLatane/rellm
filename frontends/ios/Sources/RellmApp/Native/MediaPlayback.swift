@@ -659,6 +659,18 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
         player?.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
+    /// Pauses the open video (a swipe to another page of a gallery).
+    func pause() { player?.pause() }
+
+    /// Hands the video playing inline in one place (a post's tile) to another (the gallery that opens over the post, where its
+    /// page draws it from the same moment). Nothing happens unless `host` is the one playing it.
+    func moveInline(from host: String, to newHost: String) {
+        // (Also while the video is in Picture in Picture: its window outlives the page that started it.)
+        guard inlineHost == host, presented == nil else { return }
+        inlineHost = newHost
+        hostHidden = false
+    }
+
     /// The inline player's "expand": the full-screen viewer, carrying on from the same moment.
     func expand() {
         if let item { presented = item }
@@ -1045,6 +1057,12 @@ struct InlineVideoPlayer: View {
     /// The poster's own proportions (width over height), where the network told us; otherwise 16:9.
     var aspectRatio: Double?
     var alt = ""
+    /// What "full screen" does: the post's gallery (the post's photos and videos, swiped through), which the post gives it. Without
+    /// one it opens the video's own viewer.
+    var onExpand: (() -> Void)?
+    /// Shown as a page of that gallery: already full screen (no expand button), and not tied to a scroll view -- the gallery pauses
+    /// the video when the reader swipes to another page.
+    var inGallery = false
     @EnvironmentObject private var video: VideoCenter
     @EnvironmentObject private var playback: PlaybackCenter
     @Environment(\.mediaAuthorizer) private var authorizer
@@ -1065,7 +1083,7 @@ struct InlineVideoPlayer: View {
                     Color.black
                 } else {
                     InlineVideoSurface(layer: video.inlineLayer)
-                    InlineControls(item: item, progress: video.progress)
+                    InlineControls(item: item, canExpand: !inGallery, expand: onExpand ?? { video.expand() }, progress: video.progress)
                 }
             } else {
                 poster
@@ -1076,7 +1094,7 @@ struct InlineVideoPlayer: View {
         .background(Color.black)
         .clipped()
         // A playing video whose post has left the window carries on in Picture in Picture (or pauses where there is none).
-        .modifier(ScrolledAway { inViewport = $0 })
+        .modifier(ScrolledAway { if !inGallery { inViewport = $0 } })
         // In view = in the scroll view's window *and* on the tab that is showing (a tab that is no longer the one showing stays
         // built, off to the side).
         .onChange(of: inViewport && tabIsSelected, initial: true) { _, visible in
@@ -1136,6 +1154,8 @@ struct InlineVideoPlayer: View {
 /// Play/pause, a scrubber, the time, Picture in Picture and expand, over the inline video. A tap on the picture toggles play.
 private struct InlineControls: View {
     let item: MediaItem
+    var canExpand = true
+    var expand: () -> Void = {}
     @EnvironmentObject private var video: VideoCenter
     @ObservedObject var progress: VideoProgress
     @State private var scrubbing: Double?
@@ -1182,10 +1202,12 @@ private struct InlineControls: View {
                         }
                         .accessibilityLabel("Picture in Picture")
                     }
-                    Button { video.expand() } label: {
-                        Image(systemName: "arrow.up.left.and.arrow.down.right").frame(width: 32, height: 32)
+                    if canExpand {
+                        Button { expand() } label: {
+                            Image(systemName: "arrow.up.left.and.arrow.down.right").frame(width: 32, height: 32)
+                        }
+                        .accessibilityLabel("Full screen")
                     }
-                    .accessibilityLabel("Full screen")
                 }
                 .font(.footnote)
                 .foregroundStyle(.white)

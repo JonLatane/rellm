@@ -652,6 +652,43 @@ final class WritesTests: XCTestCase {
         XCTAssertEqual(try! JSONDecoder().decode(StarredPosts.self, from: data), stars)
     }
 
+    func testStarsOfMastodonAndBlueskyPostsAreBookmarksOnTheDevice() throws {
+        let mastodon = FeedSource(kind: .mastodon, host: "mastodon.social")
+        let bluesky = FeedSource.bluesky
+        let rellm = FeedSource(kind: .rellm, host: "mastodon.social")
+        var stars = StarredPosts()
+        XCTAssertTrue(stars.set(true, source: mastodon, postId: "1"), "a first star changes something")
+        XCTAssertFalse(stars.set(true, source: mastodon, postId: "1"), "already starred: nothing changes")
+        XCTAssertTrue(stars.toggle(source: bluesky, postId: "at://did:plc:x/app.bsky.feed.post/3k"))
+        XCTAssertTrue(stars.isStarred(source: mastodon, postId: "1"))
+        XCTAssertFalse(stars.isStarred(source: rellm, postId: "1"), "a Rellm server of the same name is another post")
+        XCTAssertFalse(stars.isStarred(host: "mastodon.social", postId: "1"))
+        XCTAssertEqual(stars.entries.map(\.source.kind), [.bluesky, .mastodon])
+        XCTAssertEqual(stars.hosts, [], "only Rellm servers are listed as hosts")
+        XCTAssertEqual(stars.entries(on: "mastodon.social"), [])
+        // Saved and read back, and an entry saved before posts of the other networks could be starred is a Rellm post.
+        let data = try JSONEncoder().encode(stars)
+        XCTAssertEqual(try JSONDecoder().decode(StarredPosts.self, from: data), stars)
+        let old = #"{"entries":[{"host":"rellm.org","postId":"a","starredAt":0}]}"#.data(using: .utf8)!
+        let decoded = try JSONDecoder().decode(StarredPosts.self, from: old)
+        XCTAssertTrue(decoded.isStarred(host: "rellm.org", postId: "a"))
+        XCTAssertTrue(stars.set(false, source: mastodon, postId: "1"))
+        XCTAssertFalse(stars.isStarred(source: mastodon, postId: "1"))
+    }
+
+    func testAMastodonStatusStarredThroughAnotherInstanceIsTheSameStar() {
+        let origin = FeedSource(kind: .mastodon, host: "mastodon.social")
+        let home = FeedSource(kind: .mastodon, host: "hachyderm.io")
+        var stars = StarredPosts()
+        stars.set(true, source: origin, postId: "111", address: "https://mastodon.social/@a/111")
+        // The account's own instance knows the status by another ID, but it is the same address.
+        XCTAssertTrue(stars.isStarred(source: home, postId: "999", address: "https://mastodon.social/@a/111"))
+        XCTAssertFalse(stars.isStarred(source: home, postId: "999", address: "https://mastodon.social/@a/222"))
+        XCTAssertFalse(stars.isStarred(source: home, postId: "999"), "no address, no match")
+        XCTAssertTrue(stars.set(false, source: home, postId: "999", address: "https://mastodon.social/@a/111"))
+        XCTAssertTrue(stars.entries.isEmpty, "unstarring through the other instance takes the bookmark off")
+    }
+
     func testVisibilityChoicesRoundTrip() {
         for choice in VisibilityChoice.allCases { XCTAssertEqual(VisibilityChoice(choice.proto), choice) }
         XCTAssertNil(VisibilityChoice(.unknown))

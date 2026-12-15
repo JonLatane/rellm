@@ -98,10 +98,8 @@ struct PostCard: View {
             counter("arrow.2.squarepath", post.shareCount, "boosts")
             if post.source.kind == .rellm {
                 StarButton(post: post)
-            } else if let accountId = session.starredModel.serverStarAccount(for: post) {
-                FederatedStarButton(post: post, accountId: accountId, model: session.starredModel)
             } else {
-                counter("heart", post.likeCount, "likes")
+                FederatedStarButton(post: post, model: session.starredModel)
             }
             Spacer()
             if let link = session.webLink(for: post) {
@@ -174,37 +172,40 @@ struct StarButton: View {
     }
 }
 
-/// Favourites a Mastodon post / likes a Bluesky one through the connected account that goes with it (the web app's server star).
+/// The heart on a Mastodon or Bluesky post. It always works: the post is kept on this device (as a Rellm post's star is), and
+/// when an account of that network is connected it is also favourited / liked there (the web app's `ToggleFederatedStar`).
 struct FederatedStarButton: View {
     let post: FeedPost
-    let accountId: String
     @ObservedObject private var model: StarredModel
+    @EnvironmentObject private var session: NativeSession
     @Environment(\.appTheme) private var theme
 
-    init(post: FeedPost, accountId: String, model: StarredModel) {
+    init(post: FeedPost, model: StarredModel) {
         self.post = post
-        self.accountId = accountId
         _model = ObservedObject(wrappedValue: model)
     }
 
     var body: some View {
-        let starred = model.isServerStarred(post, accountId: accountId)
+        let accountId = model.serverStarAccount(for: post)
+        let starred = model.isFederatedStarred(post)
         let count = model.serverStarCount(post, accountId: accountId)
         let noun = post.source.kind == .bluesky ? "likes" : "favourites"
+        let network = post.source.kind == .bluesky ? "Bluesky" : "Mastodon"
         Button {
-            Task { await model.toggleServerStar(post) }
+            Task { await model.toggleFederatedStar(post) }
         } label: {
             Label("\(count)", systemImage: starred ? "heart.fill" : "heart")
                 .foregroundStyle(starred ? Color(hex: theme.theme.primaryAnchorColor) : Color.secondary)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(starred ? "Liked, \(count) \(noun)" : "Like, \(count) \(noun)")
-        .accessibilityHint("Saves this to your account on \(post.source.kind == .bluesky ? "Bluesky" : "Mastodon")")
+        .accessibilityLabel(starred ? "Starred, \(count) \(noun)" : "Star, \(count) \(noun)")
+        .accessibilityHint(accountId == nil ? "Keeps this post in your Starred list on this device" : "Saves this to your account on \(network) and to your Starred list")
         .alert(
             "Couldn't save the star",
             isPresented: Binding(
                 get: { model.serverStarError?.postId == post.id }, set: { if !$0 { model.serverStarError = nil } })
         ) {
+            if model.hasFailedStar(post) { Button("Try Again") { Task { await model.retryFailedStar(post) } } }
             Button("OK", role: .cancel) {}
         } message: {
             Text(model.serverStarError?.message ?? "")
@@ -319,10 +320,13 @@ struct MediaGrid: View {
     /// `InlineVideoPlayer`, so a post the lazy list rebuilds is still the one that was playing.
     let scope: String
     @State private var hidden: Bool
-    /// The photo open full screen (the post's photos, swiped through).
+    /// The photo or video open full screen (the post's photos and videos, swiped through).
     @State private var viewing: MediaItem?
+    @EnvironmentObject private var video: VideoCenter
     /// What the gallery zooms open from and back to (iOS 18+): each photo's tile.
     @Namespace private var zoomSpace
+    /// The tile a video was expanded from, so Picture in Picture goes back to that one when the gallery closes.
+    @State private var originTile: (itemId: String, host: String)?
 
     init(media: [FeedMedia], sensitive: Bool, source: FeedSource, scope: String) {
         self.media = media
@@ -338,7 +342,15 @@ struct MediaGrid: View {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 6) {
                 ForEach(Array(media.enumerated()), id: \.offset) { index, item in
                     MediaTile(item: item, single: media.count == 1, source: source, hostKey: "\(location)|\(scope)#\(index)", concealed: hidden, zoomSpace: zoomSpace) { opened in
-                        viewing = MediaItem(attachment: opened, source: source)
+                        let selected = MediaItem(attachment: opened, source: source)
+                        // A video playing in its tile carries on in the gallery's page for it.
+                        if opened.kind == .video {
+                            video.moveInline(from: "\(location)|\(scope)#\(index)", to: galleryHostKey(selected.id))
+                            originTile = (selected.id, "\(location)|\(scope)#\(index)")
+                        } else {
+                            originTile = nil
+                        }
+                        viewing = selected
                     }
                 }
             }
@@ -352,10 +364,35 @@ struct MediaGrid: View {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 12))
-        .fullScreenCover(item: $viewing) { start in
-            ImageGallery(items: media.filter { $0.kind == .image }.map { MediaItem(attachment: $0, source: source) }, start: start, zoomSpace: zoomSpace)
+        .fullScreenCover(item: $viewing, onDismiss: handBackPictureInPicture) { start in
+            let shown = galleryMedia
+            MediaGallery(
+                items: shown.map { MediaItem(attachment: $0, source: source) }, start: start, zoomSpace: zoomSpace,
+                videoHostKey: galleryHostKey,
+                aspectRatios: Dictionary(shown.compactMap { media in media.aspectRatio.map { (MediaItem(attachment: media, source: source).id, $0) } }, uniquingKeysWith: { first, _ in first }))
         }
     }
+
+    /// What the gallery pages through: the post's photos and videos together, as the web app's viewer does (audio plays in the mini
+    /// player; a Mastodon `gifv` is a silent loop its tile plays itself). A file the post names twice is one page.
+    private var galleryMedia: [FeedMedia] {
+        var seen = Set<String>()
+        return media.filter { ($0.kind == .image || ($0.kind == .video && !$0.isLooping)) && seen.insert(MediaItem(attachment: $0, source: source).id).inserted }
+    }
+
+    /// A video still playing when the gallery closes can only be in Picture in Picture (anything else ends with its page): it goes
+    /// back to the tile it started from, so the post shows the "Playing in Picture in Picture" control that brings it back.
+    private func handBackPictureInPicture() {
+        guard video.isPictureInPicture else { return }
+        // The tile the video was expanded from (a file the post names twice has two tiles and one gallery page).
+        if let origin = originTile { video.moveInline(from: galleryHostKey(origin.itemId), to: origin.host) }
+        for (index, item) in media.enumerated() where item.kind == .video {
+            video.moveInline(from: galleryHostKey(MediaItem(attachment: item, source: source).id), to: "\(location)|\(scope)#\(index)")
+        }
+    }
+
+    /// Names the gallery's player for a video (see `InlineVideoPlayer.hostKey`).
+    private func galleryHostKey(_ itemId: String) -> String { "gallery|\(location)|\(scope)|\(itemId)" }
 }
 
 private struct MediaTile: View {
@@ -368,7 +405,7 @@ private struct MediaTile: View {
     let concealed: Bool
     /// What a photo's tile is registered in as the gallery's zoom source.
     let zoomSpace: Namespace.ID
-    /// Opens a photo in the post's gallery.
+    /// Opens a photo or video in the post's gallery.
     let openImage: (FeedMedia) -> Void
     @EnvironmentObject private var playback: PlaybackCenter
     @Environment(\.mediaAuthorizer) private var authorizer
@@ -391,7 +428,11 @@ private struct MediaTile: View {
                 .id(item.url)
         case .video:
             // Plays right in the post, moves to Picture in Picture as the post scrolls away, and expands to the viewer.
-            InlineVideoPlayer(item: MediaItem(attachment: item, source: source), hostKey: hostKey, aspectRatio: item.aspectRatio, alt: item.alt)
+            // "Full screen" opens the post's gallery on this video, so the photos beside it are a swipe away.
+            InlineVideoPlayer(
+                item: MediaItem(attachment: item, source: source), hostKey: hostKey, aspectRatio: item.aspectRatio, alt: item.alt,
+                onExpand: { openImage(item) })
+                .imageZoomSource(id: MediaItem(attachment: item, source: source).id, in: zoomSpace)
         case .audio:
             // The app's own audio player (its mini player, background playback), not the browser.
             Button {

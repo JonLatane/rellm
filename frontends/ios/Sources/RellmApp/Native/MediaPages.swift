@@ -127,7 +127,7 @@ struct MediaListContent: View {
         .task { await model.loadIfNeeded() }
         .fullScreenCover(item: $viewing) { item in
             // (Reads the model's items as they stand, so what loads while swiping in the gallery joins it.)
-            ImageGallery(items: model.items.filter { $0.kind == .image }, start: item, hasMore: model.hasMore, zoomSpace: zoomSpace) {
+            MediaGallery(items: model.items.filter { $0.kind == .image }, start: item, hasMore: model.hasMore, zoomSpace: zoomSpace) {
                 await model.loadMoreImages()
             }
         }
@@ -429,7 +429,7 @@ struct ShareSheet: UIViewControllerRepresentable {
 // MARK: Images, full screen
 
 extension View {
-    /// Marks this view as where an `ImageGallery` zooms open from (and closes back to) on iOS 18+, where the system has the zoom
+    /// Marks this view as where an `MediaGallery` zooms open from (and closes back to) on iOS 18+, where the system has the zoom
     /// transition; earlier systems just present the gallery.
     @ViewBuilder
     func imageZoomSource(id: String, in space: Namespace.ID) -> some View {
@@ -442,15 +442,21 @@ extension View {
     }
 }
 
-/// Photos one at a time, swiping between them, with pinch to zoom (and pan while zoomed), a details drawer, and a swipe up or
-/// down that closes it. Where the photo came from (`zoomSpace`, with `View.imageZoomSource`), it zooms open from that tile and
+/// Photos and videos one at a time, swiping between them (a post's two photos and its video, say, as the web app's viewer pages
+/// through a post's media), with pinch to zoom (and pan while zoomed) on a photo, the video's own controls on a video page, a
+/// details drawer, and a swipe up or down that closes it. Where the photo came from (`zoomSpace`, with `View.imageZoomSource`), it zooms open from that tile and
 /// closes back to the one on show; the tile is whichever photo the reader swiped to.
-struct ImageGallery: View {
+struct MediaGallery: View {
     let items: [MediaItem]
     /// Whether the list the photos come from has more to load, and how to ask for it: swiping near the last one does.
     var hasMore = false
     var loadMore: () async -> Void = {}
     var zoomSpace: Namespace.ID?
+    /// Names the player a video page draws its video with (`InlineVideoPlayer.hostKey`), by the item's ID.
+    var videoHostKey: (String) -> String = { "gallery|\($0)" }
+    /// A video's own proportions (width over height) by item ID, where the network said.
+    var aspectRatios: [String: Double] = [:]
+    @EnvironmentObject private var video: VideoCenter
     /// Bumped whenever the reader is near the end: the `.task` below runs the loading, so closing the gallery cancels it.
     @State private var demand = 0
     @State var selection: String
@@ -468,8 +474,14 @@ struct ImageGallery: View {
     @State private var isClosing = false
     @Environment(\.dismiss) private var dismiss
 
-    init(items: [MediaItem], start: MediaItem, hasMore: Bool = false, zoomSpace: Namespace.ID? = nil, loadMore: @escaping () async -> Void = {}) {
+    init(
+        items: [MediaItem], start: MediaItem, hasMore: Bool = false, zoomSpace: Namespace.ID? = nil,
+        videoHostKey: @escaping (String) -> String = { "gallery|\($0)" }, aspectRatios: [String: Double] = [:],
+        loadMore: @escaping () async -> Void = {}
+    ) {
         self.items = items
+        self.videoHostKey = videoHostKey
+        self.aspectRatios = aspectRatios
         self.hasMore = hasMore
         self.loadMore = loadMore
         self.zoomSpace = zoomSpace
@@ -481,7 +493,11 @@ struct ImageGallery: View {
             Color.black.ignoresSafeArea().modifier(GalleryDragFade(offset: closeDrag, floor: 0.25, distance: 300))
             TabView(selection: $selection) {
                 ForEach(items) { item in
-                    ZoomableImage(item: item, isZoomed: zoomedBinding(for: item.id)).tag(item.id)
+                    if item.kind == .video {
+                        GalleryVideoPage(item: item, hostKey: videoHostKey(item.id), aspectRatio: aspectRatios[item.id]).tag(item.id)
+                    } else {
+                        ZoomableImage(item: item, isZoomed: zoomedBinding(for: item.id)).tag(item.id)
+                    }
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
@@ -493,10 +509,18 @@ struct ImageGallery: View {
                 swipeAxis = nil
                 if closeDrag.value != 0 { withAnimation(.spring(duration: 0.3)) { closeDrag.value = 0 } }
             }
-            .onChange(of: selection) { _, _ in loadMoreIfNeeded() }
+            .onChange(of: selection) { _, now in
+                loadMoreIfNeeded()
+                // A video that is playing stops when the reader swipes to another page (its own page is the only place it plays).
+                if video.item?.id != now, video.inlineHost != nil, !video.isPictureInPicture { video.pause() }
+            }
             // (Also when it opens on one of the last photos, and after each page lands: the reader may be at the end already.)
             .onChange(of: items.count) { _, _ in loadMoreIfNeeded() }
-            .onAppear { loadMoreIfNeeded() }
+            .onAppear {
+                loadMoreIfNeeded()
+                // (A video playing in the post under the gallery goes quiet, unless it is the one the gallery opened on.)
+                if video.inlineHost != nil, video.item?.id != selection, !video.isPictureInPicture { video.pause() }
+            }
             .task(id: demand) {
                 guard demand > 0 else { return }
                 await loadMore()
@@ -580,6 +604,21 @@ struct ImageGallery: View {
 
     private func loadMoreIfNeeded() {
         if hasMore, let index = items.firstIndex(where: { $0.id == selection }), index >= items.count - 3 { demand += 1 }
+    }
+}
+
+/// A video as a page of the gallery: its poster with a play button, then the video with its controls (play, scrubber, Picture in
+/// Picture) -- the same player as in the post, without "full screen" since it is already.
+private struct GalleryVideoPage: View {
+    let item: MediaItem
+    let hostKey: String
+    let aspectRatio: Double?
+
+    var body: some View {
+        InlineVideoPlayer(item: item, hostKey: hostKey, aspectRatio: aspectRatio, alt: item.title, inGallery: true)
+            .frame(maxHeight: .infinity)
+            // The player is at most a screen wide; it sits in the middle of the black page.
+            .accessibilityLabel(item.title)
     }
 }
 
