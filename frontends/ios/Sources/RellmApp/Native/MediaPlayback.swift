@@ -534,6 +534,8 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
     private var visibleHosts: Set<String> = []
     /// For a gallery's player, the post tile the video came from: closing the gallery hands it back there, still playing.
     private var returnHosts: [String: String] = [:]
+    /// The post whose video is waiting for its layer to be drawn so it can float (`floatWhenPossible`).
+    private var floatingHost: String?
     private var statusObservation: NSKeyValueObservation?
     private var displayObserver: Any?
     private weak var displayObserverPlayer: AVPlayer?
@@ -757,13 +759,14 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
             guard let self, mountedHosts[host] == nil, inlineHost == host, presented == nil else { return }
             // The gallery closing: the video goes back to its tile (playing, if it was) rather than ending with the gallery.
             if returnHosts[host] != nil { handBackFromGallery(host); return }
-            guard !isPictureInPicture, !scrollAwayPiPPending, progress.isPlaying else { return }
+            guard !isPictureInPicture, !scrollAwayPiPPending, floatingHost == nil, progress.isPlaying else { return }
             close()
         }
     }
 
     private func inlineScrolledAway(host: String) {
-        guard inlineHost == host, presented == nil, !isPictureInPicture, progress.isPlaying else { return }
+        // (A float already waiting for the layer decides for itself.)
+        guard inlineHost == host, floatingHost != host, presented == nil, !isPictureInPicture, progress.isPlaying else { return }
         if pip?.isPictureInPicturePossible == true {
             scrollAwayPiPPending = true
             returnWhenVisible = true
@@ -777,21 +780,29 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
     /// had it just closed, a return from Picture in Picture just finished): PiP is not possible until SwiftUI has put the layer back
     /// in a view, so it is asked for again for up to a second before the video is paused as it would be where there is no PiP.
     private func floatWhenPossible(host: String) {
+        guard floatingHost == nil else { return }
+        floatingHost = host
         Task { @MainActor [weak self] in
-            for _ in 0..<10 {
-                try? await Task.sleep(for: .milliseconds(100))
-                // (The post came back, the video changed or ended, or something else already moved it: nothing left to do.)
-                guard let self, inlineHost == host, presented == nil, hostHidden, !isPictureInPicture, !returningInline, progress.isPlaying else { return }
-                if pip?.isPictureInPicturePossible == true {
-                    scrollAwayPiPPending = true
-                    returnWhenVisible = true
-                    pip?.startPictureInPicture()
-                    return
-                }
-            }
-            guard let self, inlineHost == host, presented == nil, hostHidden, !isPictureInPicture, progress.isPlaying else { return }
-            player?.pause()
+            await self?.waitAndFloat(host: host)
+            if self?.floatingHost == host { self?.floatingHost = nil }
         }
+    }
+
+    /// While a float is being waited for the other handlers (a late "hidden", the unmount check) leave the video alone (`floatingHost`).
+    private func waitAndFloat(host: String) async {
+        for _ in 0..<10 {
+            try? await Task.sleep(for: .milliseconds(100))
+            // (The post came back, the video changed or ended, or something else already moved it: nothing left to do.)
+            guard floatingHost == host, inlineHost == host, presented == nil, hostHidden, !isPictureInPicture, !returningInline, progress.isPlaying else { return }
+            if pip?.isPictureInPicturePossible == true {
+                scrollAwayPiPPending = true
+                returnWhenVisible = true
+                pip?.startPictureInPicture()
+                return
+            }
+        }
+        guard floatingHost == host, inlineHost == host, presented == nil, hostHidden, !isPictureInPicture, progress.isPlaying else { return }
+        player?.pause()
     }
 
     /// The post's player, from the PiP window: the video comes back into the post.
@@ -826,6 +837,7 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
         returnAfterStart = false
         resumeOnStop = false
         returnHosts = [:]
+        floatingHost = nil
         hostHidden = false
         playbackSession += 1
         inlineLayer.player = nil
@@ -850,7 +862,11 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
             // Opened from a post's own player: back to the post, playing on if it was (in Picture in Picture if the post has since
             // scrolled away).
             presented = nil
-            if hostHidden, let host = inlineHost { floatWhenPossible(host: host) }
+            if let host = inlineHost {
+                // (From what the scroll view reports now, not the cached flag: the tile may have been dropped while the viewer was up.)
+                hostHidden = !visibleHosts.contains(host)
+                if hostHidden { floatWhenPossible(host: host) }
+            }
         } else {
             close()
         }
