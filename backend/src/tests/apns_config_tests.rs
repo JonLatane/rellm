@@ -13,11 +13,10 @@ use crate::tests::factories::*;
 use crate::web_push::apns::ApnsEnvironment;
 use crate::web_push::apns_config::{self, credentials_for, stored_keys, StoredKey};
 
-/// A real P-256 key (the Apple test fixtures' leaf key), as a `.p8`'s PEM text.
-const KEY_DER: &[u8] = include_bytes!("fixtures/apple/leaf_key.pk8");
+/// A throwaway P-256 key the specs generate (`web_push::test_key`), as a `.p8`'s PEM text.
 
 fn pem() -> String {
-    let body = BASE64_STANDARD.encode(KEY_DER);
+    let body = BASE64_STANDARD.encode(crate::web_push::test_key::p256_pkcs8());
     let lines: Vec<String> = body.as_bytes().chunks(64).map(|c| String::from_utf8_lossy(c).to_string()).collect();
     format!("-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n", lines.join("\n"))
 }

@@ -16,3 +16,14 @@ pub fn pkcs8_pem() -> String {
     })
     .clone()
 }
+
+/// A fresh P-256 key as PKCS#8 DER (what an Apple `.p8` holds), made once per test process. For the specs that only need *a* signing key
+/// (the APNs and App Store Connect settings); the Apple purchase specs keep their fixture chain, whose leaf key pairs with a committed certificate.
+pub fn p256_pkcs8() -> Vec<u8> {
+    static KEY: OnceLock<Vec<u8>> = OnceLock::new();
+    KEY.get_or_init(|| {
+        use ring::signature::{EcdsaKeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
+        EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &ring::rand::SystemRandom::new()).expect("generate a test P-256 key").as_ref().to_vec()
+    })
+    .clone()
+}
