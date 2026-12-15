@@ -536,6 +536,9 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
     private var returnHosts: [String: String] = [:]
     /// The post whose video is waiting for its layer to be drawn so it can float (`floatWhenPossible`).
     private var floatingHost: String?
+    /// Which wait that is: a float for another post (the video moved on while one was pending) replaces it, and the old wait, seeing
+    /// its token gone, neither starts PiP, pauses nor clears the new one.
+    private var floatToken = 0
     private var statusObservation: NSKeyValueObservation?
     private var displayObserver: Any?
     private weak var displayObserverPlayer: AVPlayer?
@@ -683,6 +686,8 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
         // (Also while the video is in Picture in Picture: its window outlives the page that started it.)
         guard inlineHost == host, presented == nil else { return }
         inlineHost = newHost
+        floatingHost = nil
+        floatToken += 1
         if newHost.hasPrefix("gallery|") { returnHosts[newHost] = host; hostHidden = false } else { hostHidden = !visibleHosts.contains(newHost) }
     }
 
@@ -780,20 +785,23 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
     /// had it just closed, a return from Picture in Picture just finished): PiP is not possible until SwiftUI has put the layer back
     /// in a view, so it is asked for again for up to a second before the video is paused as it would be where there is no PiP.
     private func floatWhenPossible(host: String) {
-        guard floatingHost == nil else { return }
+        // (One wait per destination: the same post asking again joins the one already waiting.)
+        guard floatingHost != host else { return }
+        floatToken += 1
+        let token = floatToken
         floatingHost = host
         Task { @MainActor [weak self] in
-            await self?.waitAndFloat(host: host)
-            if self?.floatingHost == host { self?.floatingHost = nil }
+            await self?.waitAndFloat(host: host, token: token)
+            if self?.floatToken == token { self?.floatingHost = nil }
         }
     }
 
     /// While a float is being waited for the other handlers (a late "hidden", the unmount check) leave the video alone (`floatingHost`).
-    private func waitAndFloat(host: String) async {
+    private func waitAndFloat(host: String, token: Int) async {
         for _ in 0..<10 {
             try? await Task.sleep(for: .milliseconds(100))
             // (The post came back, the video changed or ended, or something else already moved it: nothing left to do.)
-            guard floatingHost == host, inlineHost == host, presented == nil, hostHidden, !isPictureInPicture, !returningInline, progress.isPlaying else { return }
+            guard floatToken == token, inlineHost == host, presented == nil, hostHidden, !isPictureInPicture, !returningInline, progress.isPlaying else { return }
             if pip?.isPictureInPicturePossible == true {
                 scrollAwayPiPPending = true
                 returnWhenVisible = true
@@ -801,7 +809,7 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
                 return
             }
         }
-        guard floatingHost == host, inlineHost == host, presented == nil, hostHidden, !isPictureInPicture, progress.isPlaying else { return }
+        guard floatToken == token, inlineHost == host, presented == nil, hostHidden, !isPictureInPicture, progress.isPlaying else { return }
         player?.pause()
     }
 
@@ -838,6 +846,7 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
         resumeOnStop = false
         returnHosts = [:]
         floatingHost = nil
+        floatToken += 1
         hostHidden = false
         playbackSession += 1
         inlineLayer.player = nil
