@@ -329,7 +329,7 @@ fn legacy_registrations(conn: &mut crate::db_connection::PgPooledConnection, use
 }
 
 #[test]
-fn unbound_registrations_go_dormant_after_the_grace_period_and_are_pruned_after_the_retention() {
+fn unbound_registrations_go_dormant_after_the_grace_period_and_native_ones_are_pruned_after_the_retention() {
     use diesel::prelude::*;
     use crate::schema::{apns_devices, fcm_devices, push_subscriptions};
     let mut conn = test_conn();
@@ -363,10 +363,10 @@ fn unbound_registrations_go_dormant_after_the_grace_period_and_are_pruned_after_
         assert!(crate::models::push_subscription_exists(user.id, "https://push.example/dormant", conn)?, "still reported as registered, so a returning browser re-binds it");
 
         let pruned = crate::models::prune_unbound_push_registrations(conn);
-        assert!(pruned >= 3, "the abandoned web, APNs and FCM rows went ({pruned})");
+        assert!(pruned >= 2, "the abandoned APNs and FCM rows went ({pruned})");
 
         let endpoints: Vec<String> = push_subscriptions::table.filter(push_subscriptions::user_id.eq(user.id)).select(push_subscriptions::endpoint).load(conn).unwrap();
-        assert!(!endpoints.contains(&"https://push.example/abandoned".to_string()));
+        assert!(endpoints.contains(&"https://push.example/abandoned".to_string()), "a browser's row is the only record of its opt-in: kept however old");
         assert!(endpoints.contains(&"https://push.example/dormant".to_string()), "kept until the retention period");
         assert!(endpoints.contains(&"https://push.example/recent".to_string()));
         assert!(endpoints.contains(&"https://push.example/bound".to_string()), "a session-bound one is never pruned by age");
