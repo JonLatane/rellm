@@ -401,16 +401,34 @@ final class NativeSession: ObservableObject {
     /// Tells the feeds on screen to load again.
     func contentChanged() { contentRevision += 1 }
 
+    /// Reads a Mastodon / Bluesky post by its ID (what the Starred list does for a post starred on this device).
+    var federatedPosts: FederatedPostLoader { FederatedPostLoader(accounts: accounts) }
+
     func isStarred(host: String, postId: String) -> Bool { starred.isStarred(host: host, postId: postId) }
+
+    func isStarred(source: FeedSource, postId: String) -> Bool { starred.isStarred(source: source, postId: postId) }
+
+    private func saveStarred(_ next: StarredPosts) {
+        starred = next
+        if let data = try? JSONEncoder().encode(next) { defaults.set(data, forKey: Self.starredKey) }
+    }
 
     /// Stars or unstars a Rellm post: remembered on this device at once, and counted on its server (best effort -- starring
     /// needs no account, and a failure to count doesn't undo the reader's own star).
     func toggleStar(host: String, postId: String) async -> Int? {
         var next = starred
         let nowStarred = next.toggle(host: host, postId: postId)
-        starred = next
-        if let data = try? JSONEncoder().encode(next) { defaults.set(data, forKey: Self.starredKey) }
+        saveStarred(next)
         guard let source = dataSource(host: host) else { return nil }
         return try? await source.setStarred(postId: postId, starred: nowStarred)
+    }
+
+    /// Stars (or, with `false`, unstars) a Mastodon or Bluesky post *on this device* -- a bookmark that needs no account and
+    /// leaves the network's own count alone (`StarredModel.toggleFederatedStar` also favourites/likes it through a connected
+    /// account).
+    func setDeviceStar(_ starring: Bool, source: FeedSource, postId: String) {
+        var next = starred
+        guard next.set(starring, source: source, postId: postId) else { return }
+        saveStarred(next)
     }
 }

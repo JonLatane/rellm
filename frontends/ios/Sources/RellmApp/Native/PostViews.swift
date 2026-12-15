@@ -98,10 +98,8 @@ struct PostCard: View {
             counter("arrow.2.squarepath", post.shareCount, "boosts")
             if post.source.kind == .rellm {
                 StarButton(post: post)
-            } else if let accountId = session.starredModel.serverStarAccount(for: post) {
-                FederatedStarButton(post: post, accountId: accountId, model: session.starredModel)
             } else {
-                counter("heart", post.likeCount, "likes")
+                FederatedStarButton(post: post, model: session.starredModel)
             }
             Spacer()
             if let link = session.webLink(for: post) {
@@ -174,32 +172,34 @@ struct StarButton: View {
     }
 }
 
-/// Favourites a Mastodon post / likes a Bluesky one through the connected account that goes with it (the web app's server star).
+/// The heart on a Mastodon or Bluesky post. It always works: the post is kept on this device (as a Rellm post's star is), and
+/// when an account of that network is connected it is also favourited / liked there (the web app's `ToggleFederatedStar`).
 struct FederatedStarButton: View {
     let post: FeedPost
-    let accountId: String
     @ObservedObject private var model: StarredModel
+    @EnvironmentObject private var session: NativeSession
     @Environment(\.appTheme) private var theme
 
-    init(post: FeedPost, accountId: String, model: StarredModel) {
+    init(post: FeedPost, model: StarredModel) {
         self.post = post
-        self.accountId = accountId
         _model = ObservedObject(wrappedValue: model)
     }
 
     var body: some View {
-        let starred = model.isServerStarred(post, accountId: accountId)
+        let accountId = model.serverStarAccount(for: post)
+        let starred = model.isFederatedStarred(post)
         let count = model.serverStarCount(post, accountId: accountId)
         let noun = post.source.kind == .bluesky ? "likes" : "favourites"
+        let network = post.source.kind == .bluesky ? "Bluesky" : "Mastodon"
         Button {
-            Task { await model.toggleServerStar(post) }
+            Task { await model.toggleFederatedStar(post) }
         } label: {
             Label("\(count)", systemImage: starred ? "heart.fill" : "heart")
                 .foregroundStyle(starred ? Color(hex: theme.theme.primaryAnchorColor) : Color.secondary)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(starred ? "Liked, \(count) \(noun)" : "Like, \(count) \(noun)")
-        .accessibilityHint("Saves this to your account on \(post.source.kind == .bluesky ? "Bluesky" : "Mastodon")")
+        .accessibilityLabel(starred ? "Starred, \(count) \(noun)" : "Star, \(count) \(noun)")
+        .accessibilityHint(accountId == nil ? "Keeps this post in your Starred list on this device" : "Saves this to your account on \(network) and to your Starred list")
         .alert(
             "Couldn't save the star",
             isPresented: Binding(

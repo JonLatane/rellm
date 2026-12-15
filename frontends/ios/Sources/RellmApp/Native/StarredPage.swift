@@ -20,7 +20,10 @@ final class StarredModel: ObservableObject {
 
     init(session: NativeSession) { self.session = session }
 
-    nonisolated static func key(_ entry: StarredPosts.Entry) -> String { "\(entry.host)/\(entry.postId)" }
+    /// A Rellm post is "host/id" (as it has always been); the other networks' are told apart by a prefix.
+    nonisolated static func key(_ entry: StarredPosts.Entry) -> String {
+        entry.source.kind == .rellm ? "\(entry.host)/\(entry.postId)" : "\(entry.source.kind.rawValue):\(entry.host)/\(entry.postId)"
+    }
 
     // MARK: Stars on this device
 
@@ -35,8 +38,13 @@ final class StarredModel: ObservableObject {
         await withTaskGroup(of: (String, FeedPost?, Bool).self) { group in
             for entry in entries {
                 group.addTask {
-                    guard let data = await session.dataSource(host: entry.host) else { return (Self.key(entry), nil, true) }
                     do {
+                        if entry.source.kind != .rellm {
+                            // A Mastodon / Bluesky post is read from its own network (as the card's page does).
+                            let thread = try await session.federatedPosts.load(source: entry.source, id: entry.postId)
+                            return (Self.key(entry), thread?.post, thread == nil)
+                        }
+                        guard let data = await session.dataSource(host: entry.host) else { return (Self.key(entry), nil, true) }
                         let post = try await data.post(id: entry.postId)
                         return (Self.key(entry), post, post == nil)
                     } catch {
@@ -321,7 +329,9 @@ final class StarredModel: ObservableObject {
     }
 
     /// The count to show: what the instance last said, else the post's own count moved by what was done here.
-    func serverStarCount(_ post: FeedPost, accountId: String) -> Int {
+    func serverStarCount(_ post: FeedPost, accountId: String?) -> Int {
+        // (With no account the star is a bookmark on this device: it isn't a star on the network, so its count stays as it was.)
+        guard let accountId else { return post.likeCount }
         let key = starKey(accountId, post)
         return serverStarCounts[key] ?? max(0, post.likeCount + (serverStarDeltas[key] ?? 0))
     }
@@ -331,6 +341,24 @@ final class StarredModel: ObservableObject {
         // (A status seen through another instance has another ID there, but the same address.)
         if a.source.kind == .mastodon, let x = a.permalink, let y = b.permalink { return x == y }
         return false
+    }
+
+    /// Whether the reader has starred a Mastodon / Bluesky post: bookmarked on this device (needs no account), or favourited /
+    /// liked through a connected account (a like made elsewhere shows too).
+    func isFederatedStarred(_ post: FeedPost) -> Bool {
+        if session.isStarred(source: post.source, postId: post.sourceId) { return true }
+        guard let accountId = serverStarAccount(for: post) else { return false }
+        return isServerStarred(post, accountId: accountId)
+    }
+
+    /// Stars or unstars a Mastodon / Bluesky post from a card, as the web app's `ToggleFederatedStar`: it is always kept on this
+    /// device, and when an account of that network is connected it is also favourited / liked there (or taken back). The
+    /// network is only asked when it disagrees with the change (a post it already likes isn't liked again).
+    func toggleFederatedStar(_ post: FeedPost) async {
+        let starring = !isFederatedStarred(post)
+        session.setDeviceStar(starring, source: post.source, postId: post.sourceId)
+        guard let accountId = serverStarAccount(for: post), isServerStarred(post, accountId: accountId) != starring else { return }
+        await toggleServerStar(post)
     }
 
     /// Favourites / likes the post through the account chosen for it, or takes it back. The card shows the change at once and goes
@@ -511,6 +539,15 @@ private struct StarredContent: View {
         .onChange(of: accountIds) { _, _ in Task { await model.loadServer() } }
     }
 
+    /// Takes a post off this device's list (a Rellm post is uncounted on its server too).
+    private func remove(_ entry: StarredPosts.Entry) {
+        if entry.source.kind == .rellm {
+            Task { _ = await session.toggleStar(host: entry.host, postId: entry.postId) }
+        } else {
+            session.setDeviceStar(false, source: entry.source, postId: entry.postId)
+        }
+    }
+
     private var accountIds: [String] { (session.book.enabledMastodon.map(\.id)) + (session.book.enabledBluesky.map(\.id)) }
 
     // MARK: Tabs
@@ -559,7 +596,7 @@ private struct StarredContent: View {
                 HStack {
                     Label("This post isn't available any more", systemImage: "questionmark.folder").foregroundStyle(.secondary)
                     Spacer()
-                    Button("Remove") { Task { _ = await session.toggleStar(host: entry.host, postId: entry.postId) } }
+                    Button("Remove") { remove(entry) }
                 }
                 .padding(14)
                 .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
