@@ -814,7 +814,7 @@ nonisolated struct Rellm_SessionPushRegistration: Sendable {
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
-  enum Channel: SwiftProtobuf.Enum, Swift.CaseIterable {
+  nonisolated enum Channel: SwiftProtobuf.Enum, Swift.CaseIterable {
     typealias RawValue = Int
     case unknown // = 0
 
@@ -853,7 +853,7 @@ nonisolated struct Rellm_SessionPushRegistration: Sendable {
     }
 
     // The compiler won't synthesize support with the UNRECOGNIZED case.
-    nonisolated static let allCases: [Rellm_SessionPushRegistration.Channel] = [
+    static let allCases: [Rellm_SessionPushRegistration.Channel] = [
       .unknown,
       .web,
       .apns,

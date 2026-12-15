@@ -33,7 +33,7 @@ final class FcmKeyFormTests: XCTestCase {
         var configuration = Rellm_ServerConfiguration()
         form.apply(to: &configuration)
         XCTAssertEqual(configuration.fcmConfig.serviceAccountJson, "{\"type\":\"service_account\"}")
-        XCTAssertFalse(configuration.fcmConfig.clearServiceAccount)
+        XCTAssertFalse(configuration.fcmConfig.clearServiceAccount_p)
         XCTAssertFalse(configuration.fcmConfig.serviceAccountSet)
         XCTAssertTrue(form.isConfirmed(by: stored()))
         XCTAssertFalse(form.isConfirmed(by: Rellm_ServerConfiguration()))
@@ -42,7 +42,7 @@ final class FcmKeyFormTests: XCTestCase {
     func testRemovalIsAnExplicitRequest() {
         var configuration = Rellm_ServerConfiguration()
         FcmKeyForm.applyRemoval(to: &configuration)
-        XCTAssertTrue(configuration.fcmConfig.clearServiceAccount)
+        XCTAssertTrue(configuration.fcmConfig.clearServiceAccount_p)
         XCTAssertEqual(configuration.fcmConfig.serviceAccountJson, "")
         XCTAssertFalse(FcmKeyForm.isRemovalConfirmed(by: stored()))
         XCTAssertTrue(FcmKeyForm.isRemovalConfirmed(by: Rellm_ServerConfiguration()))

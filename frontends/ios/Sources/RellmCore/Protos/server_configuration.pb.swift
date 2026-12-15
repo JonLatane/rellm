@@ -999,8 +999,8 @@ nonisolated struct Rellm_ServerConfiguration: @unchecked Sendable {
   /// Clears the value of `apnsConfig`. Subsequent reads from it will return its default value.
   mutating func clearApnsConfig() {_uniqueStorage()._apnsConfig = nil}
 
-  /// The Firebase Cloud Messaging service account, used to push Messages and fulfillment notes to the Android app's devices.
-  /// See [`FcmConfig`](#rellm-FcmConfig). Only serialized for admin users. (With none saved, the server's
+  /// The Firebase Cloud Messaging service account, used to push Messages and fulfillment notes to the native Android app's
+  /// devices. See [`FcmConfig`](#rellm-FcmConfig). Only serialized for admin users. (With none saved, the server's
   /// `FCM_SERVICE_ACCOUNT_JSON` environment variable is used instead.)
   var fcmConfig: Rellm_FcmConfig {
     get {_storage._fcmConfig ?? Rellm_FcmConfig()}
@@ -2761,42 +2761,6 @@ nonisolated struct Rellm_AppStoreConnectConfig: Sendable {
   init() {}
 }
 
-/// The Firebase Cloud Messaging service account: the `.json` key file downloaded from Firebase console > Project settings >
-/// Service accounts (any account that may send messages for the project), used to push Messages and fulfillment notes to the
-/// Android app's devices. One file serves every brand's app in its Firebase project. Nothing here is used except to sign requests
-/// to Google's push servers.
-///
-/// Saving a key replaces the server's `FCM_SERVICE_ACCOUNT_JSON` environment variable entirely (the variable is the fallback while
-/// nothing is saved). On `ConfigureServer`, a non-blank `service_account_json` replaces the stored one (after it is checked to
-/// sign), a blank one keeps it (so a configuration saved as an admin read it never erases it); `clear_service_account` removes it.
-nonisolated struct Rellm_FcmConfig: Sendable {
-  // SwiftProtobuf.Message conformance is added in an extension below. See the
-  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
-  // methods supported on all messages.
-
-  /// The contents of the service account's `.json` key file. Never serialized once written (write-only).
-  var serviceAccountJson: String = String()
-
-  /// Input only: remove the saved service account (the server falls back to `FCM_SERVICE_ACCOUNT_JSON`, if set).
-  var clearServiceAccount: Bool = false
-
-  /// Output only (ignored by `ConfigureServer`): a service account is saved, so a client can show "saved" without the key.
-  var serviceAccountSet: Bool = false
-
-  /// Output only: the Firebase project the saved (or environment) service account belongs to (not a secret).
-  var projectID: String = String()
-
-  /// Output only: the service account's email address (not a secret).
-  var clientEmail: String = String()
-
-  /// Output only: nothing is saved here and the server's own `FCM_SERVICE_ACCOUNT_JSON` environment variable is in use.
-  var usingEnvironment: Bool = false
-
-  var unknownFields = SwiftProtobuf.UnknownStorage()
-
-  init() {}
-}
-
 /// The Apple Push Notification service (APNs) provider keys this server pushes to the native iOS/macOS app with. Create a
 /// *Push Notification key* under Certificates, Identifiers & Profiles > Keys (a "Sandbox & Production" key serves both Apple
 /// environments; one Apple scoped to a single environment serves only that one), then copy its Key ID, your Team ID and the
@@ -2871,6 +2835,46 @@ nonisolated struct Rellm_ApnsKey: Sendable {
 
   /// Output only: a private key is stored (ignored by `ConfigureServer`), so a client can show "saved" without the key.
   var privateKeySet: Bool = false
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+/// The Firebase Cloud Messaging (FCM) service account this server pushes to the native Android app with. In the Firebase console
+/// open the project the Android apps are registered in (Project settings > Service accounts) and choose *Generate new private key*;
+/// paste the downloaded JSON file's contents. The account needs permission to send messages (the "Firebase Cloud Messaging API
+/// Admin" or "Firebase Admin SDK Administrator" role). One project's key serves every brand's app registered in it, so a server only
+/// needs this when its operator ships (or shares a Firebase project with) the app. Nothing here is used except to sign requests to
+/// Google's push servers.
+///
+/// On `ConfigureServer`: leaving the whole message unset leaves what is saved alone; a non-blank `service_account_json` replaces
+/// the saved key (after checking it can sign); a blank one *keeps* the saved key (so a settings save that echoes the configuration
+/// as an admin read it never erases it); `clear_service_account` removes it. Saving a key replaces the server's
+/// `FCM_SERVICE_ACCOUNT_JSON` environment variable entirely (the variable is the fallback while nothing is saved).
+nonisolated struct Rellm_FcmConfig: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The contents of the service account's `.json` key file. Never serialized once written (write-only).
+  var serviceAccountJson: String = String()
+
+  /// Input only: remove the saved service account (the server falls back to `FCM_SERVICE_ACCOUNT_JSON`, if set).
+  var clearServiceAccount_p: Bool = false
+
+  /// Output only (ignored by `ConfigureServer`): a service account is saved, so a client can show "saved" without the key.
+  var serviceAccountSet: Bool = false
+
+  /// Output only: the Firebase project the saved (or environment) service account belongs to (not a secret).
+  var projectID: String = String()
+
+  /// Output only: the service account's email address (not a secret).
+  var clientEmail: String = String()
+
+  /// Output only: nothing is saved here and the server's own `FCM_SERVICE_ACCOUNT_JSON` environment variable is in use, so a
+  /// client can say so.
+  var usingEnvironment: Bool = false
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -5141,61 +5145,6 @@ nonisolated extension Rellm_AppStoreConnectConfig: SwiftProtobuf.Message, SwiftP
   }
 }
 
-nonisolated extension Rellm_FcmConfig: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
-  static let protoMessageName: String = _protobuf_package + ".FcmConfig"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}service_account_json\0\u{3}clear_service_account\0\u{3}service_account_set\0\u{3}project_id\0\u{3}client_email\0\u{3}using_environment\0")
-
-  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
-    while let fieldNumber = try decoder.nextFieldNumber() {
-      // The use of inline closures is to circumvent an issue where the compiler
-      // allocates stack space for every case branch when no optimizations are
-      // enabled. https://github.com/apple/swift-protobuf/issues/1034
-      switch fieldNumber {
-      case 1: try { try decoder.decodeSingularStringField(value: &self.serviceAccountJson) }()
-      case 2: try { try decoder.decodeSingularBoolField(value: &self.clearServiceAccount) }()
-      case 3: try { try decoder.decodeSingularBoolField(value: &self.serviceAccountSet) }()
-      case 4: try { try decoder.decodeSingularStringField(value: &self.projectID) }()
-      case 5: try { try decoder.decodeSingularStringField(value: &self.clientEmail) }()
-      case 6: try { try decoder.decodeSingularBoolField(value: &self.usingEnvironment) }()
-      default: break
-      }
-    }
-  }
-
-  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
-    if !self.serviceAccountJson.isEmpty {
-      try visitor.visitSingularStringField(value: self.serviceAccountJson, fieldNumber: 1)
-    }
-    if self.clearServiceAccount != false {
-      try visitor.visitSingularBoolField(value: self.clearServiceAccount, fieldNumber: 2)
-    }
-    if self.serviceAccountSet != false {
-      try visitor.visitSingularBoolField(value: self.serviceAccountSet, fieldNumber: 3)
-    }
-    if !self.projectID.isEmpty {
-      try visitor.visitSingularStringField(value: self.projectID, fieldNumber: 4)
-    }
-    if !self.clientEmail.isEmpty {
-      try visitor.visitSingularStringField(value: self.clientEmail, fieldNumber: 5)
-    }
-    if self.usingEnvironment != false {
-      try visitor.visitSingularBoolField(value: self.usingEnvironment, fieldNumber: 6)
-    }
-    try unknownFields.traverse(visitor: &visitor)
-  }
-
-  static func ==(lhs: Rellm_FcmConfig, rhs: Rellm_FcmConfig) -> Bool {
-    if lhs.serviceAccountJson != rhs.serviceAccountJson {return false}
-    if lhs.clearServiceAccount != rhs.clearServiceAccount {return false}
-    if lhs.serviceAccountSet != rhs.serviceAccountSet {return false}
-    if lhs.projectID != rhs.projectID {return false}
-    if lhs.clientEmail != rhs.clientEmail {return false}
-    if lhs.usingEnvironment != rhs.usingEnvironment {return false}
-    if lhs.unknownFields != rhs.unknownFields {return false}
-    return true
-  }
-}
-
 nonisolated extension Rellm_ApnsConfig: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".ApnsConfig"
   static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}shared\0\u{1}production\0\u{1}sandbox\0\u{3}using_environment\0")
@@ -5285,6 +5234,61 @@ nonisolated extension Rellm_ApnsKey: SwiftProtobuf.Message, SwiftProtobuf._Messa
     if lhs.keyID != rhs.keyID {return false}
     if lhs.privateKey != rhs.privateKey {return false}
     if lhs.privateKeySet != rhs.privateKeySet {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_FcmConfig: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".FcmConfig"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}service_account_json\0\u{3}clear_service_account\0\u{3}service_account_set\0\u{3}project_id\0\u{3}client_email\0\u{3}using_environment\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.serviceAccountJson) }()
+      case 2: try { try decoder.decodeSingularBoolField(value: &self.clearServiceAccount_p) }()
+      case 3: try { try decoder.decodeSingularBoolField(value: &self.serviceAccountSet) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.projectID) }()
+      case 5: try { try decoder.decodeSingularStringField(value: &self.clientEmail) }()
+      case 6: try { try decoder.decodeSingularBoolField(value: &self.usingEnvironment) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.serviceAccountJson.isEmpty {
+      try visitor.visitSingularStringField(value: self.serviceAccountJson, fieldNumber: 1)
+    }
+    if self.clearServiceAccount_p != false {
+      try visitor.visitSingularBoolField(value: self.clearServiceAccount_p, fieldNumber: 2)
+    }
+    if self.serviceAccountSet != false {
+      try visitor.visitSingularBoolField(value: self.serviceAccountSet, fieldNumber: 3)
+    }
+    if !self.projectID.isEmpty {
+      try visitor.visitSingularStringField(value: self.projectID, fieldNumber: 4)
+    }
+    if !self.clientEmail.isEmpty {
+      try visitor.visitSingularStringField(value: self.clientEmail, fieldNumber: 5)
+    }
+    if self.usingEnvironment != false {
+      try visitor.visitSingularBoolField(value: self.usingEnvironment, fieldNumber: 6)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_FcmConfig, rhs: Rellm_FcmConfig) -> Bool {
+    if lhs.serviceAccountJson != rhs.serviceAccountJson {return false}
+    if lhs.clearServiceAccount_p != rhs.clearServiceAccount_p {return false}
+    if lhs.serviceAccountSet != rhs.serviceAccountSet {return false}
+    if lhs.projectID != rhs.projectID {return false}
+    if lhs.clientEmail != rhs.clientEmail {return false}
+    if lhs.usingEnvironment != rhs.usingEnvironment {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

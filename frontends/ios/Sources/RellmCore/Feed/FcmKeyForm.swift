@@ -58,7 +58,7 @@ public struct FcmKeyForm: Equatable, Sendable {
     /// Asks for the saved service account to be removed (the server falls back to its `FCM_SERVICE_ACCOUNT_JSON`, if it has one).
     static func applyRemoval(to configuration: inout Rellm_ServerConfiguration) {
         var fcm = Rellm_FcmConfig()
-        fcm.clearServiceAccount = true
+        fcm.clearServiceAccount_p = true
         configuration.fcmConfig = fcm
     }
 

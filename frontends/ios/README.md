@@ -161,7 +161,7 @@ scripts/generate-protos.sh   regenerates Sources/RellmCore/Protos from ../../pro
 
 `Sources/RellmCore` is compiled into the app target directly, so app code doesn't `import RellmCore`; `Package.swift`
 exists for tests. Both depend on SwiftProtobuf (pinned to the version that generated `Protos/`). After editing anything under
-`protos/`, run `scripts/generate-protos.sh` and commit the result.
+`protos/`, run `scripts/generate-protos.sh` and commit the result. In a Claude cloud session: `export PATH=/opt/swift/usr/bin:$PATH` first (see `.claude/skills/ios-swift-protos`).
 
 
 
