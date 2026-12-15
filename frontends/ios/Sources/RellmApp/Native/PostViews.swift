@@ -319,8 +319,9 @@ struct MediaGrid: View {
     /// `InlineVideoPlayer`, so a post the lazy list rebuilds is still the one that was playing.
     let scope: String
     @State private var hidden: Bool
-    /// The photo open full screen (the post's photos, swiped through).
+    /// The photo or video open full screen (the post's photos and videos, swiped through).
     @State private var viewing: MediaItem?
+    @EnvironmentObject private var video: VideoCenter
     /// What the gallery zooms open from and back to (iOS 18+): each photo's tile.
     @Namespace private var zoomSpace
 
@@ -338,7 +339,10 @@ struct MediaGrid: View {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 6) {
                 ForEach(Array(media.enumerated()), id: \.offset) { index, item in
                     MediaTile(item: item, single: media.count == 1, source: source, hostKey: "\(location)|\(scope)#\(index)", concealed: hidden, zoomSpace: zoomSpace) { opened in
-                        viewing = MediaItem(attachment: opened, source: source)
+                        let selected = MediaItem(attachment: opened, source: source)
+                        // A video playing in its tile carries on in the gallery's page for it.
+                        if opened.kind == .video { video.moveInline(from: "\(location)|\(scope)#\(index)", to: galleryHostKey(selected.id)) }
+                        viewing = selected
                     }
                 }
             }
@@ -353,9 +357,17 @@ struct MediaGrid: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .fullScreenCover(item: $viewing) { start in
-            ImageGallery(items: media.filter { $0.kind == .image }.map { MediaItem(attachment: $0, source: source) }, start: start, zoomSpace: zoomSpace)
+            // The post's photos and videos together, as the web app's viewer pages through them (audio plays in the mini player).
+            let shown = media.filter { $0.kind == .image || $0.kind == .video }
+            MediaGallery(
+                items: shown.map { MediaItem(attachment: $0, source: source) }, start: start, zoomSpace: zoomSpace,
+                videoHostKey: galleryHostKey,
+                aspectRatios: Dictionary(shown.compactMap { media in media.aspectRatio.map { (MediaItem(attachment: media, source: source).id, $0) } }, uniquingKeysWith: { first, _ in first }))
         }
     }
+
+    /// Names the gallery's player for a video (see `InlineVideoPlayer.hostKey`).
+    private func galleryHostKey(_ itemId: String) -> String { "gallery|\(location)|\(scope)|\(itemId)" }
 }
 
 private struct MediaTile: View {
@@ -368,7 +380,7 @@ private struct MediaTile: View {
     let concealed: Bool
     /// What a photo's tile is registered in as the gallery's zoom source.
     let zoomSpace: Namespace.ID
-    /// Opens a photo in the post's gallery.
+    /// Opens a photo or video in the post's gallery.
     let openImage: (FeedMedia) -> Void
     @EnvironmentObject private var playback: PlaybackCenter
     @Environment(\.mediaAuthorizer) private var authorizer
@@ -387,11 +399,16 @@ private struct MediaTile: View {
         case .video where item.isLooping:
             // A Mastodon gifv: a silent clip that loops by itself, like the GIF it came from.
             GifvPlayer(item: MediaItem(attachment: item, source: source), aspectRatio: item.aspectRatio, alt: item.alt, concealed: concealed)
+                .imageZoomSource(id: MediaItem(attachment: item, source: source).id, in: zoomSpace)
                 // (A refreshed post whose clip at this position changed starts that one, not the old file.)
                 .id(item.url)
         case .video:
             // Plays right in the post, moves to Picture in Picture as the post scrolls away, and expands to the viewer.
-            InlineVideoPlayer(item: MediaItem(attachment: item, source: source), hostKey: hostKey, aspectRatio: item.aspectRatio, alt: item.alt)
+            // "Full screen" opens the post's gallery on this video, so the photos beside it are a swipe away.
+            InlineVideoPlayer(
+                item: MediaItem(attachment: item, source: source), hostKey: hostKey, aspectRatio: item.aspectRatio, alt: item.alt,
+                onExpand: { openImage(item) })
+                .imageZoomSource(id: MediaItem(attachment: item, source: source).id, in: zoomSpace)
         case .audio:
             // The app's own audio player (its mini player, background playback), not the browser.
             Button {
