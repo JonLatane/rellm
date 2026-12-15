@@ -125,6 +125,7 @@ private struct AccountsPanelContent: View {
                         VStack(alignment: .leading, spacing: 14) {
                             Divider()
                             accountList
+                            manageSessionsLink
                         }
                         .transition(.opacity.combined(with: .move(edge: .top)))
                     }
@@ -265,6 +266,21 @@ private struct AccountsPanelContent: View {
             }
         }
         .animatedReorder(rows.map(\.key))
+    }
+
+    /// The way to the Sessions page (every account's devices together), last in the accounts list as on the web. Shown whenever there
+    /// is any Rellm account -- a switched-off one counts, its sessions are still signed in.
+    @ViewBuilder private var manageSessionsLink: some View {
+        if !session.book.rellm.isEmpty {
+            Button {
+                close()
+                session.pendingRoute = .sessions
+            } label: {
+                Label("Manage Sessions...", systemImage: "iphone.and.arrow.forward").font(.footnote)
+            }
+            .frame(maxWidth: .infinity)
+            .accessibilityHint("Opens every account's signed-in devices")
+        }
     }
 
     /// "View Profile" in an account's options: closes the panel and opens the account's own profile page.

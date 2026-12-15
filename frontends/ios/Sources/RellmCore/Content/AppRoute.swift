@@ -54,6 +54,8 @@ enum AppRoute: Hashable, Sendable {
     case editProfile(accountId: String)
     /// A server's settings (what an admin changes).
     case serverSettings(host: String)
+    /// Every signed-in account's sessions together (the web app's `/sessions` page), with the Admin tab for an admin.
+    case sessions
 
     var isUserList: Bool {
         if case .userList = self { return true }

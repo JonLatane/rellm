@@ -17,12 +17,20 @@ struct RPCError: Error, Equatable, Sendable {
     static let resourceExhausted = 8
     static let notFound = 5
     static let permissionDenied = 7
+    static let invalidArgument = 3
     static let unimplemented = 12
 
     /// The access token is missing, wrong or expired: ask `AccessToken` for a new one and retry.
     var isInvalidAuthToken: Bool { code == Self.unauthenticated && message == "invalid_auth_token" }
     /// `AccessToken` only: the refresh token is gone or expired -- the session is over, ask for the password again.
     var isSessionEnded: Bool { code == Self.unauthenticated && message == "not_authorized" }
+    /// The server refused for want of a permission: `PermissionDenied`, or -- how the backend's `validate_permission` says it --
+    /// `InvalidArgument` with `permission_<NAME>_required` (or `group_permission_<NAME>_required`).
+    var isPermissionDenial: Bool {
+        if code == Self.permissionDenied { return true }
+        guard code == Self.invalidArgument, let message else { return false }
+        return (message.hasPrefix("permission_") || message.hasPrefix("group_permission_")) && message.hasSuffix("_required")
+    }
 }
 
 /// Calls a Rellm server's unary RPCs over gRPC-Web, with SwiftProtobuf messages -- what every Rellm client does

@@ -9,35 +9,84 @@ final class RellmProfileModel: ObservableObject {
     @Published private(set) var viewer: Viewer?
     @Published private(set) var busy = false
     @Published var error: String?
+    /// Why the details (counts, follow state) couldn't be read, while there are none to show.
+    @Published private(set) var loadError: String?
     let host: String
     let username: String
+    /// The person's user ID, when the header had it.
+    let userId: String?
     private let session: NativeSession
     private var started = false
 
-    init(session: NativeSession, host: String, username: String) {
+    init(session: NativeSession, host: String, username: String, userId: String? = nil) {
         self.session = session
         self.host = host
         self.username = username
+        self.userId = userId
     }
 
     var account: RellmAccount? { session.book.activeRellmAccount(on: host) }
 
+    /// The reader's own account when this is their profile. Known from the account book, so "Edit Profile" shows at once and
+    /// whichever of several accounts on a server this is (the first one on it isn't necessarily the one being looked at).
+    var ownAccount: RellmAccount? { userId.flatMap { session.book.ownRellmAccount(host: host, userId: $0) } }
+
+    /// The account the details were read as -- whose relationship to this person they show, and so the one a follow, unfollow or
+    /// "Edit Profile" tap acts as, even if the server's active account has changed since.
+    private var readAccountId: String?
+
+    /// That account, while it can still act.
+    var detailAccount: RellmAccount? {
+        guard let id = readAccountId else { return nil }
+        return session.book.rellm.first { $0.id == id && $0.host.caseInsensitiveCompare(host) == .orderedSame && $0.enabled && !$0.needsPassword }
+    }
+
+    /// Whose profile editor "Edit Profile" opens: the reader's own account for this person, never another account of the server.
+    var editAccount: RellmAccount? { ownAccount ?? detailAccount.flatMap { $0.userId == detail?.id ? $0 : nil } }
+
     func load(force: Bool = false) async {
         if started && !force { return }
         started = true
-        async let who = session.viewer(host: host)
-        let signedIn = await who
-        viewer = signedIn
-        guard let data = session.dataSource(host: host) else { return }
+        loadError = nil
+        viewer = await session.viewer(host: host)
+        // One account for this whole attempt -- the reader's own when it is their profile (asked as another account, or none, the
+        // profile isn't necessarily readable, nor is it "yours"), else the server's active one -- used for both lookups, and
+        // remembered with the details only once they have been read, so what is shown and what a tap does are one account.
+        let candidate = ownAccount ?? account
         do {
-            detail = try await data.profile(username: username, viewerId: signedIn?.userId) ?? detail
+            var found: ProfileDetail?
+            var readAs = candidate
+            do {
+                found = try await read(as: candidate?.id, viewerId: candidate?.userId)
+            } catch AccountError.sessionEnded where candidate != nil {
+                // The account's session turned out to be over (the book now says so): carry on as whoever is the server's active
+                // account now -- their viewer, their relationship.
+                viewer = await session.viewer(host: host, refresh: true)
+                readAs = account
+                found = try await read(as: readAs?.id, viewerId: readAs?.userId)
+            }
+            if let found {
+                detail = found
+                readAccountId = readAs?.id
+            }
+            if detail == nil { loadError = "Couldn't load this profile's details." }
         } catch {
-            // The header (from the lighter lookup) stays; only the extras are missing.
+            // The header (from the lighter lookup) stays; only the extras are missing -- and the reader is told, not left guessing.
+            if detail == nil { loadError = WriteFailure.message(for: error) }
         }
     }
 
+    private func read(as accountId: String?, viewerId: String?) async throws -> ProfileDetail? {
+        guard let data = session.dataSource(host: host, account: accountId) else { return nil }
+        // A username that now belongs to someone else (it was reassigned since the header was read) is not this person.
+        if let found = try await data.profile(username: username, viewerId: viewerId), userId == nil || found.id == userId { return found }
+        // A username the reader's request can't see (or one that was changed): the ID the header was read by.
+        if let userId { return try await data.profile(id: userId, viewerId: viewerId) }
+        return nil
+    }
+
     func follow() async {
-        guard let detail, let viewer, let account, let data = session.dataSource(host: host, account: account.id) else {
+        guard let detail, let account = detailAccount, let data = session.dataSource(host: host, account: account.id) else {
             error = "Sign in to follow people."
             return
         }
@@ -45,7 +94,7 @@ final class RellmProfileModel: ObservableObject {
         error = nil
         defer { busy = false }
         do {
-            _ = try await data.follow(userId: detail.id, viewerId: viewer.userId)
+            _ = try await data.follow(userId: detail.id, viewerId: account.userId)
             await load(force: true)
         } catch {
             self.error = WriteFailure.message(for: error)
@@ -53,12 +102,12 @@ final class RellmProfileModel: ObservableObject {
     }
 
     func unfollow() async {
-        guard let detail, let viewer, let account, let data = session.dataSource(host: host, account: account.id) else { return }
+        guard let detail, let account = detailAccount, let data = session.dataSource(host: host, account: account.id) else { return }
         busy = true
         error = nil
         defer { busy = false }
         do {
-            try await data.unfollow(userId: detail.id, viewerId: viewer.userId)
+            try await data.unfollow(userId: detail.id, viewerId: account.userId)
             await load(force: true)
         } catch {
             self.error = WriteFailure.message(for: error)
@@ -76,7 +125,7 @@ struct RellmProfileSection: View {
 
     var body: some View {
         if case .rellm(let username, let host)? = summary.author.profile {
-            let model = holder.model(session: session, host: host ?? summary.author.source.host, username: username)
+            let model = holder.model(session: session, host: host ?? summary.author.source.host, username: username, userId: summary.filter.rellmUserId)
             RellmProfileContent(model: model, summary: summary)
                 .task { await model.load() }
         }
@@ -85,9 +134,9 @@ struct RellmProfileSection: View {
     @MainActor
     final class Holder: ObservableObject {
         private var created: RellmProfileModel?
-        func model(session: NativeSession, host: String, username: String) -> RellmProfileModel {
+        func model(session: NativeSession, host: String, username: String, userId: String?) -> RellmProfileModel {
             if let created { return created }
-            let model = RellmProfileModel(session: session, host: host, username: username)
+            let model = RellmProfileModel(session: session, host: host, username: username, userId: userId)
             created = model
             return model
         }
@@ -102,15 +151,31 @@ private struct RellmProfileContent: View {
     @Environment(\.appTheme) private var theme
 
     var body: some View {
-        if let detail = model.detail {
-            VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 10) {
+            if let detail = model.detail {
                 counts(detail)
                 actions(detail)
                 if let error = model.error { ErrorLine(message: error) }
                 contacts(detail)
+            } else {
+                // Not read yet (or it couldn't be): the reader's own profile still has its Edit button, and a failure says so.
+                if let account = model.ownAccount {
+                    HStack { editButton(account); Spacer(minLength: 0) }.font(.subheadline)
+                }
+                if let message = model.loadError {
+                    HStack(spacing: 10) {
+                        ErrorLine(message: message)
+                        Button("Try Again") { Task { await model.load(force: true) } }.buttonStyle(.bordered).font(.subheadline)
+                    }
+                }
             }
-            .padding(.horizontal, 12)
         }
+        .padding(.horizontal, 12)
+    }
+
+    private func editButton(_ account: RellmAccount) -> some View {
+        Button { openRoute(.editProfile(accountId: account.id)) } label: { Label("Edit Profile", systemImage: "pencil") }
+            .buttonStyle(.borderedProminent)
     }
 
     private func counts(_ detail: ProfileDetail) -> some View {
@@ -143,10 +208,7 @@ private struct RellmProfileContent: View {
         HStack(spacing: 8) {
             switch detail.follow {
             case .itself:
-                if let account = model.account {
-                    Button { openRoute(.editProfile(accountId: account.id)) } label: { Label("Edit Profile", systemImage: "pencil") }
-                        .buttonStyle(.borderedProminent)
-                }
+                if let account = model.editAccount { editButton(account) }
                 if detail.approvesFollowers {
                     Button { openRoute(.userList(host: model.host, userId: detail.id, kind: .followRequests)) } label: {
                         Label("Follow Requests", systemImage: "person.badge.clock")
@@ -223,6 +285,9 @@ final class UserListModel: ObservableObject {
         self.kind = kind
     }
 
+    /// The account whose queue this is: the reader's own account with this user ID on this server (nil if it can't act any more).
+    private var actingAccount: RellmAccount? { session.book.ownRellmAccount(host: host, userId: userId) }
+
     func reload() async {
         generation += 1
         page = 0
@@ -241,7 +306,17 @@ final class UserListModel: ObservableObject {
         loading = true
         failed = false
         defer { if gen == generation { loading = false } }
-        guard let data = session.dataSource(host: host) else { return }
+        // Follow requests are the owner's own queue: read as that account (never the server's active one, which may be another).
+        let data: RellmDataSource?
+        if kind == .followRequests {
+            data = actingAccount.flatMap { session.dataSource(host: host, account: $0.id) }
+        } else {
+            data = session.dataSource(host: host)
+        }
+        guard let data else {
+            if gen == generation { failed = true }
+            return
+        }
         let text = search.trimmingCharacters(in: .whitespaces)
         do {
             let result = try await data.relatedUsers(text.isEmpty ? kind.listing : kind.searchListing, of: userId, search: text, page: page)
@@ -256,7 +331,7 @@ final class UserListModel: ObservableObject {
 
     /// Approves or turns away a request to follow the reader.
     func answer(_ user: FeedUser, approve: Bool) async -> String? {
-        guard let account = session.book.activeRellmAccount(on: host), let data = session.dataSource(host: host, account: account.id) else {
+        guard let account = actingAccount, let data = session.dataSource(host: host, account: account.id) else {
             return "Sign in to do that."
         }
         do {
@@ -767,17 +842,35 @@ final class SessionsModel: ObservableObject {
         self.account = account
     }
 
-    private var data: RellmDataSource? { session.dataSource(host: account.host, account: account.id) }
+    /// Acts as exactly this account -- switched off or not: its devices stay signed in either way, and are the reader's to manage.
+    private var data: RellmDataSource? {
+        var data = session.dataSource(host: account.host, account: account.id)
+        data?.includesSwitchedOff = true
+        return data
+    }
+
+    /// Counts reads, so only the newest one's answer (or failure) is shown: a slower, older poll never lands over a refresh.
+    private var loadSequence = 0
 
     func load() async {
         guard let data else { return }
+        loadSequence += 1
+        let sequence = loadSequence
         loading = true
-        defer { loading = false }
+        defer { if sequence == loadSequence { loading = false } }
         do {
-            items = try await data.sessions()
+            let latest = try await data.sessions()
+            // A read whose task was cancelled (paused, another tab) after the reply arrived must not publish it.
+            guard sequence == loadSequence, !Task.isCancelled else { return }
+            if latest != items { withAnimation(Motion.smooth) { items = latest } }
             error = nil
         } catch {
+            // A read cancelled because the page was left surfaces as a URLError, not a CancellationError: neither is a failure.
+            guard !Task.isCancelled, !(error is CancellationError), (error as? URLError)?.code != .cancelled else { return }
+            guard sequence == loadSequence else { return }
             self.error = WriteFailure.message(for: error)
+            // The account's session turned out to be over (the service has marked it): bring the page's copy of the book up to date.
+            if case AccountError.sessionEnded = error { await session.reload() }
         }
     }
 
@@ -830,6 +923,12 @@ final class AdminSessionsModel: ObservableObject {
             guard !Task.isCancelled, !(error is CancellationError), (error as? URLError)?.code != .cancelled else { return }
             guard sequence == loadSequence else { return }
             self.error = WriteFailure.message(for: error)
+            // Access taken away (not a hiccup): what was privileged is no longer shown. An ended session also updates the book.
+            if let rpc = error as? RPCError, rpc.isPermissionDenial {
+                listing = nil
+                await session.forgetAdminStatus(of: account)
+            }
+            if case AccountError.sessionEnded = error { listing = nil; await session.reload() }
         }
     }
 
@@ -930,7 +1029,7 @@ struct SessionsPage: View {
 }
 
 /// The reader's own devices (observing the model, so a load redraws them).
-private struct MySessionsRows: View {
+struct MySessionsRows: View {
     @ObservedObject var model: SessionsModel
     @Binding var renaming: SessionItem?
     @Binding var newName: String
@@ -968,7 +1067,7 @@ private struct MySessionsRows: View {
 }
 
 /// The admin listing's rows (observing the model, so each poll redraws them).
-private struct AdminSessionsRows: View {
+struct AdminSessionsRows: View {
     @ObservedObject var model: AdminSessionsModel
     @Binding var expanded: Set<String>
 
