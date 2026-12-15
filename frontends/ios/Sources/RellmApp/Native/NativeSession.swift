@@ -406,7 +406,9 @@ final class NativeSession: ObservableObject {
 
     func isStarred(host: String, postId: String) -> Bool { starred.isStarred(host: host, postId: postId) }
 
-    func isStarred(source: FeedSource, postId: String) -> Bool { starred.isStarred(source: source, postId: postId) }
+    func isStarred(source: FeedSource, postId: String, address: String? = nil) -> Bool {
+        starred.isStarred(source: source, postId: postId, address: address)
+    }
 
     private func saveStarred(_ next: StarredPosts) {
         starred = next
@@ -426,9 +428,9 @@ final class NativeSession: ObservableObject {
     /// Stars (or, with `false`, unstars) a Mastodon or Bluesky post *on this device* -- a bookmark that needs no account and
     /// leaves the network's own count alone (`StarredModel.toggleFederatedStar` also favourites/likes it through a connected
     /// account).
-    func setDeviceStar(_ starring: Bool, source: FeedSource, postId: String) {
+    func setDeviceStar(_ starring: Bool, source: FeedSource, postId: String, address: String? = nil) {
         var next = starred
-        guard next.set(starring, source: source, postId: postId) else { return }
+        guard next.set(starring, source: source, postId: postId, address: address) else { return }
         saveStarred(next)
     }
 }

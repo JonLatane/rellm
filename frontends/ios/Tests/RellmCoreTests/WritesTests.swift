@@ -676,6 +676,19 @@ final class WritesTests: XCTestCase {
         XCTAssertFalse(stars.isStarred(source: mastodon, postId: "1"))
     }
 
+    func testAMastodonStatusStarredThroughAnotherInstanceIsTheSameStar() {
+        let origin = FeedSource(kind: .mastodon, host: "mastodon.social")
+        let home = FeedSource(kind: .mastodon, host: "hachyderm.io")
+        var stars = StarredPosts()
+        stars.set(true, source: origin, postId: "111", address: "https://mastodon.social/@a/111")
+        // The account's own instance knows the status by another ID, but it is the same address.
+        XCTAssertTrue(stars.isStarred(source: home, postId: "999", address: "https://mastodon.social/@a/111"))
+        XCTAssertFalse(stars.isStarred(source: home, postId: "999", address: "https://mastodon.social/@a/222"))
+        XCTAssertFalse(stars.isStarred(source: home, postId: "999"), "no address, no match")
+        XCTAssertTrue(stars.set(false, source: home, postId: "999", address: "https://mastodon.social/@a/111"))
+        XCTAssertTrue(stars.entries.isEmpty, "unstarring through the other instance takes the bookmark off")
+    }
+
     func testVisibilityChoicesRoundTrip() {
         for choice in VisibilityChoice.allCases { XCTAssertEqual(VisibilityChoice(choice.proto), choice) }
         XCTAssertNil(VisibilityChoice(.unknown))

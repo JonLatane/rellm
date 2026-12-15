@@ -665,6 +665,7 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
     /// Hands the video playing inline in one place (a post's tile) to another (the gallery that opens over the post, where its
     /// page draws it from the same moment). Nothing happens unless `host` is the one playing it.
     func moveInline(from host: String, to newHost: String) {
+        // (Also while the video is in Picture in Picture: its window outlives the page that started it.)
         guard inlineHost == host, presented == nil else { return }
         inlineHost = newHost
         hostHidden = false

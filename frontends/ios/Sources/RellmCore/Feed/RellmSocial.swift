@@ -241,18 +241,23 @@ struct StarredPosts: Codable, Equatable, Sendable {
         /// Which network the post is from; nil for Rellm -- every entry written before posts of the other networks could be
         /// starred has no such field, and is a Rellm post.
         var network: SourceKind?
+        /// A Mastodon status's own address (`FeedPost.permalink`): its ID means something only to the instance that served it, so the
+        /// same status starred through another instance (an account's favourites) is recognised by this.
+        var address: String?
 
         var source: FeedSource { FeedSource(kind: network ?? .rellm, host: host) }
     }
 
     private(set) var entries: [Entry] = []
 
-    private static func matches(_ entry: Entry, _ source: FeedSource, _ postId: String) -> Bool {
-        entry.host == source.host && entry.postId == postId && entry.source.kind == source.kind
+    private static func matches(_ entry: Entry, _ source: FeedSource, _ postId: String, _ address: String?) -> Bool {
+        if entry.host == source.host && entry.postId == postId && entry.source.kind == source.kind { return true }
+        if source.kind == .mastodon, entry.source.kind == .mastodon, let address, let saved = entry.address { return address == saved }
+        return false
     }
 
-    func isStarred(source: FeedSource, postId: String) -> Bool {
-        entries.contains { Self.matches($0, source, postId) }
+    func isStarred(source: FeedSource, postId: String, address: String? = nil) -> Bool {
+        entries.contains { Self.matches($0, source, postId, address) }
     }
 
     func isStarred(host: String, postId: String) -> Bool {
@@ -261,12 +266,13 @@ struct StarredPosts: Codable, Equatable, Sendable {
 
     /// Toggles a post; returns whether it is starred afterwards.
     @discardableResult
-    mutating func toggle(source: FeedSource, postId: String, now: Date = Date()) -> Bool {
-        if let index = entries.firstIndex(where: { Self.matches($0, source, postId) }) {
-            entries.remove(at: index)
+    mutating func toggle(source: FeedSource, postId: String, address: String? = nil, now: Date = Date()) -> Bool {
+        if isStarred(source: source, postId: postId, address: address) {
+            entries.removeAll { Self.matches($0, source, postId, address) }
             return false
         }
-        entries.insert(Entry(host: source.host, postId: postId, starredAt: now, network: source.kind == .rellm ? nil : source.kind), at: 0)
+        entries.insert(
+            Entry(host: source.host, postId: postId, starredAt: now, network: source.kind == .rellm ? nil : source.kind, address: address), at: 0)
         return true
     }
 
@@ -277,14 +283,14 @@ struct StarredPosts: Codable, Equatable, Sendable {
 
     /// Stars (`starred`) or unstars a post; returns whether that changed anything.
     @discardableResult
-    mutating func set(_ starred: Bool, source: FeedSource, postId: String, now: Date = Date()) -> Bool {
-        guard isStarred(source: source, postId: postId) != starred else { return false }
-        toggle(source: source, postId: postId, now: now)
+    mutating func set(_ starred: Bool, source: FeedSource, postId: String, address: String? = nil, now: Date = Date()) -> Bool {
+        guard isStarred(source: source, postId: postId, address: address) != starred else { return false }
+        toggle(source: source, postId: postId, address: address, now: now)
         return true
     }
 
     mutating func remove(host: String, postId: String) {
-        entries.removeAll { Self.matches($0, FeedSource(kind: .rellm, host: host), postId) }
+        entries.removeAll { Self.matches($0, FeedSource(kind: .rellm, host: host), postId, nil) }
     }
 
     /// The Rellm servers with a starred post.

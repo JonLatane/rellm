@@ -41,14 +41,17 @@ final class StarredModel: ObservableObject {
                     do {
                         if entry.source.kind != .rellm {
                             // A Mastodon / Bluesky post is read from its own network (as the card's page does).
-                            let thread = try await session.federatedPosts.load(source: entry.source, id: entry.postId)
-                            return (Self.key(entry), thread?.post, thread == nil)
+                            // (The post alone: a saved post shows no conversation, and a failing one mustn't hide it.)
+                            let post = try await session.federatedPosts.post(source: entry.source, id: entry.postId)
+                            return (Self.key(entry), post, post == nil)
                         }
                         guard let data = await session.dataSource(host: entry.host) else { return (Self.key(entry), nil, true) }
                         let post = try await data.post(id: entry.postId)
                         return (Self.key(entry), post, post == nil)
                     } catch {
-                        // A server that didn't answer isn't a post that is gone: it is left to try again.
+                        // A deleted status is answered 404 / 410 by its instance: gone, as a Rellm server's "not found". Anything else
+                        // (a server that didn't answer) isn't a post that is gone: it is left to try again.
+                        if case MastodonError.http(let status) = error, status == 404 || status == 410 { return (Self.key(entry), nil, true) }
                         return (Self.key(entry), nil, false)
                     }
                 }
@@ -346,18 +349,29 @@ final class StarredModel: ObservableObject {
     /// Whether the reader has starred a Mastodon / Bluesky post: bookmarked on this device (needs no account), or favourited /
     /// liked through a connected account (a like made elsewhere shows too).
     func isFederatedStarred(_ post: FeedPost) -> Bool {
-        if session.isStarred(source: post.source, postId: post.sourceId) { return true }
+        if session.isStarred(source: post.source, postId: post.sourceId, address: post.permalink?.absoluteString) { return true }
         guard let accountId = serverStarAccount(for: post) else { return false }
         return isServerStarred(post, accountId: accountId)
     }
 
     /// Stars or unstars a Mastodon / Bluesky post from a card, as the web app's `ToggleFederatedStar`: it is always kept on this
-    /// device, and when an account of that network is connected it is also favourited / liked there (or taken back). The
-    /// network is only asked when it disagrees with the change (a post it already likes isn't liked again).
+    /// device, and when an account of that network is connected it is also favourited / liked there (or taken back).
+    ///
+    /// With an account, *the network's state decides which way a tap goes*: a like that failed leaves the bookmark behind (the
+    /// heart stays filled and the error says to try again), and the tap that retries must send the like again, not take the
+    /// bookmark off. A tap while the network is still answering the last one is ignored, so the two never disagree.
     func toggleFederatedStar(_ post: FeedPost) async {
-        let starring = !isFederatedStarred(post)
-        session.setDeviceStar(starring, source: post.source, postId: post.sourceId)
-        guard let accountId = serverStarAccount(for: post), isServerStarred(post, accountId: accountId) != starring else { return }
+        let address = post.permalink?.absoluteString
+        let accountId = serverStarAccount(for: post)
+        let starring: Bool
+        if let accountId {
+            guard !starsInFlight.contains(starKey(accountId, post)) else { return }
+            starring = !isServerStarred(post, accountId: accountId)
+        } else {
+            starring = !session.isStarred(source: post.source, postId: post.sourceId, address: address)
+        }
+        session.setDeviceStar(starring, source: post.source, postId: post.sourceId, address: address)
+        guard accountId != nil else { return }
         await toggleServerStar(post)
     }
 
@@ -544,7 +558,7 @@ private struct StarredContent: View {
         if entry.source.kind == .rellm {
             Task { _ = await session.toggleStar(host: entry.host, postId: entry.postId) }
         } else {
-            session.setDeviceStar(false, source: entry.source, postId: entry.postId)
+            session.setDeviceStar(false, source: entry.source, postId: entry.postId, address: entry.address)
         }
     }
 
@@ -605,6 +619,8 @@ private struct StarredContent: View {
                     Label("Couldn't load this post", systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
                     Spacer()
                     Button("Retry") { Task { await model.load() } }
+                    // (A post that can never be read again -- its network gone, say -- mustn't strand its entry.)
+                    Button("Remove", role: .destructive) { remove(entry) }
                 }
                 .padding(14)
                 .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))

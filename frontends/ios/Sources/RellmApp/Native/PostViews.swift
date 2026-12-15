@@ -356,13 +356,28 @@ struct MediaGrid: View {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 12))
-        .fullScreenCover(item: $viewing) { start in
-            // The post's photos and videos together, as the web app's viewer pages through them (audio plays in the mini player).
-            let shown = media.filter { $0.kind == .image || $0.kind == .video }
+        .fullScreenCover(item: $viewing, onDismiss: handBackPictureInPicture) { start in
+            let shown = galleryMedia
             MediaGallery(
                 items: shown.map { MediaItem(attachment: $0, source: source) }, start: start, zoomSpace: zoomSpace,
                 videoHostKey: galleryHostKey,
                 aspectRatios: Dictionary(shown.compactMap { media in media.aspectRatio.map { (MediaItem(attachment: media, source: source).id, $0) } }, uniquingKeysWith: { first, _ in first }))
+        }
+    }
+
+    /// What the gallery pages through: the post's photos and videos together, as the web app's viewer does (audio plays in the mini
+    /// player; a Mastodon `gifv` is a silent loop its tile plays itself). A file the post names twice is one page.
+    private var galleryMedia: [FeedMedia] {
+        var seen = Set<String>()
+        return media.filter { ($0.kind == .image || ($0.kind == .video && !$0.isLooping)) && seen.insert(MediaItem(attachment: $0, source: source).id).inserted }
+    }
+
+    /// A video still playing when the gallery closes can only be in Picture in Picture (anything else ends with its page): it goes
+    /// back to the tile it started from, so the post shows the "Playing in Picture in Picture" control that brings it back.
+    private func handBackPictureInPicture() {
+        guard video.isPictureInPicture else { return }
+        for (index, item) in media.enumerated() where item.kind == .video {
+            video.moveInline(from: galleryHostKey(MediaItem(attachment: item, source: source).id), to: "\(location)|\(scope)#\(index)")
         }
     }
 
@@ -399,7 +414,6 @@ private struct MediaTile: View {
         case .video where item.isLooping:
             // A Mastodon gifv: a silent clip that loops by itself, like the GIF it came from.
             GifvPlayer(item: MediaItem(attachment: item, source: source), aspectRatio: item.aspectRatio, alt: item.alt, concealed: concealed)
-                .imageZoomSource(id: MediaItem(attachment: item, source: source).id, in: zoomSpace)
                 // (A refreshed post whose clip at this position changed starts that one, not the old file.)
                 .id(item.url)
         case .video:
