@@ -380,8 +380,9 @@ struct MediaGrid: View {
         return media.filter { ($0.kind == .image || ($0.kind == .video && !$0.isLooping)) && seen.insert(MediaItem(attachment: $0, source: source).id).inserted }
     }
 
-    /// A video still playing when the gallery closes can only be in Picture in Picture (anything else ends with its page): it goes
-    /// back to the tile it started from, so the post shows the "Playing in Picture in Picture" control that brings it back.
+    /// A video in Picture in Picture when the gallery closes goes back to the tile it started from (so the post shows it, and the
+    /// scroll-away rules apply). One playing in the gallery's page goes back the same way from `VideoCenter.inlineHostUnmounted`
+    /// as the page leaves -- this runs after the dismissal animation, which is too late to be the only hand-back.
     private func handBackPictureInPicture() {
         guard video.isPictureInPicture else { return }
         // The tile the video was expanded from (a file the post names twice has two tiles and one gallery page).
@@ -434,19 +435,15 @@ private struct MediaTile: View {
                 onExpand: { openImage(item) })
                 .imageZoomSource(id: MediaItem(attachment: item, source: source).id, in: zoomSpace)
         case .audio:
-            // The app's own audio player (its mini player, background playback), not the browser.
+            // Opens in the app's own audio player (its mini player, background playback) -- not played inside the post -- as
+            // the web app's post cards hand a track to its audio bar. The tile is the track's waveform, as there.
             Button {
                 guard !TabSwipeGuard.swallowsTap else { return }
                 playback.play([MediaItem(attachment: item, source: source)], startAt: 0, authorizer: authorizer)
-            } label: {
-                Label(item.alt.isEmpty ? "Audio" : item.alt, systemImage: "play.circle")
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.secondary.opacity(0.15))
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(item.alt.isEmpty ? "Play audio" : "Play audio: " + item.alt)
+            } label: { audioTile }
+                .buttonStyle(.plain)
+                .accessibilityLabel(item.alt.isEmpty ? "Play audio" : "Play audio: " + item.alt)
+                .accessibilityHint("Opens it in the audio player")
         case .other:
             Link(destination: item.url) {
                 Label("Attachment", systemImage: "paperclip")
@@ -454,6 +451,47 @@ private struct MediaTile: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color.secondary.opacity(0.15))
             }
+        }
+    }
+
+    /// An audio track in the grid: its waveform (squashed into a strip, not cropped -- it has no detail to lose) with a play button, or
+    /// a plain tile with the title where the server made none (not processed yet, a federated attachment with no preview).
+    private var audioTile: some View {
+        ZStack {
+            if let preview = item.previewURL {
+                MediaImage(url: preview) { phase in
+                    switch phase {
+                    case .success(let image):
+                        if item.previewIsWaveform { image.resizable() } else { image.resizable().scaledToFill() }
+                    case .failure:
+                        audioPlaceholder
+                    default:
+                        Color.secondary.opacity(0.12)
+                    }
+                }
+            } else {
+                audioPlaceholder
+            }
+            Image(systemName: "play.fill")
+                .font(single ? .title3 : .callout)
+                .foregroundStyle(.white)
+                .frame(width: single ? 48 : 36, height: single ? 48 : 36)
+                .background(Circle().fill(.black.opacity(0.6)))
+        }
+        .aspectRatio(single ? 2.5 : 2, contentMode: .fit)
+        .frame(maxWidth: .infinity)
+        .background(Color.secondary.opacity(0.12))
+        .clipShape(RoundedRectangle(cornerRadius: 4))
+        .contentShape(Rectangle())
+    }
+
+    private var audioPlaceholder: some View {
+        // The play button sits over the middle, so the title rides the bottom edge instead of under it.
+        VStack {
+            Spacer(minLength: 0)
+            Text(item.alt.isEmpty ? "Audio" : item.alt)
+                .font(.caption2).lineLimit(1).multilineTextAlignment(.center).foregroundStyle(.secondary)
+                .padding(.horizontal, 8).padding(.bottom, 4)
         }
     }
 

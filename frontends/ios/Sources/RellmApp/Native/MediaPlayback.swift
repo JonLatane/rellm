@@ -521,6 +521,24 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
     private var pip: AVPictureInPictureController?
     /// The reader asked to come back to the post from Picture in Picture (not to the full-screen viewer, not to end the video).
     private var returningInline = false
+    /// The video floats because its post scrolled away (or was scrolled away while it floated): it comes back into the post by
+    /// itself when the post is in view again.
+    private var returnWhenVisible = false
+    /// The post came back into view while the floating window was still opening: it goes back in as soon as it has opened.
+    private var returnAfterStart = false
+    /// The video was playing when its Picture in Picture window began to close (to come back into the post or the viewer):
+    /// whatever the system does to the player on the way, it carries on.
+    private var resumeOnStop = false
+    /// Which inline players (`hostKey`s) the scroll view has in view right now -- kept for every player, not only the one with the
+    /// video, so a video handed back to a tile (from the gallery) knows whether that tile is showing.
+    private var visibleHosts: Set<String> = []
+    /// For a gallery's player, the post tile the video came from: closing the gallery hands it back there, still playing.
+    private var returnHosts: [String: String] = [:]
+    /// The post whose video is waiting for its layer to be drawn so it can float (`floatWhenPossible`).
+    private var floatingHost: String?
+    /// Which wait that is: a float for another post (the video moved on while one was pending) replaces it, and the old wait, seeing
+    /// its token gone, neither starts PiP, pauses nor clears the new one.
+    private var floatToken = 0
     private var statusObservation: NSKeyValueObservation?
     private var displayObserver: Any?
     private weak var displayObserverPlayer: AVPlayer?
@@ -668,7 +686,18 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
         // (Also while the video is in Picture in Picture: its window outlives the page that started it.)
         guard inlineHost == host, presented == nil else { return }
         inlineHost = newHost
-        hostHidden = false
+        floatingHost = nil
+        floatToken += 1
+        if newHost.hasPrefix("gallery|") { returnHosts[newHost] = host; hostHidden = false } else { hostHidden = !visibleHosts.contains(newHost) }
+    }
+
+    /// The gallery that was showing the video closed: the video goes back to the tile it came from and carries on there -- playing
+    /// in the post if the post is in view, in Picture in Picture if it has scrolled away.
+    private func handBackFromGallery(_ host: String) {
+        guard let origin = returnHosts.removeValue(forKey: host), inlineHost == host, presented == nil else { return }
+        inlineHost = origin
+        hostHidden = !visibleHosts.contains(origin)
+        if hostHidden { floatWhenPossible(host: origin) }
     }
 
     /// The inline player's "expand": the full-screen viewer, carrying on from the same moment.
@@ -687,12 +716,31 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
     /// miniplayer takes a playing inline video that scrolls away), or -- where that isn't possible -- pauses.
     /// The post showing the video came into view or left it (scrolled, or its tab selected / deselected).
     func inlineVisibility(host: String, visible: Bool) {
+        if visible { visibleHosts.insert(host) } else { visibleHosts.remove(host) }
         guard inlineHost == host else { return }
         hostHidden = !visible
         if visible {
+            comeBackFromScrollAway()
             scrollAwayPiPPending = false
         } else {
+            // Gone again before a window that was going to take it back in had opened: it stays out until the post is back.
+            if returnAfterStart { returnAfterStart = false; returnWhenVisible = true }
+            // (Floating already -- the reader's own PiP button -- and then scrolled away: it comes back when the post does.)
+            if pip?.isPictureInPictureActive == true, presented == nil { returnWhenVisible = true }
             inlineScrolledAway(host: host)
+        }
+    }
+
+    /// The post is in view again: a video that floated off because it scrolled away goes back into it, playing on.
+    private func comeBackFromScrollAway() {
+        guard returnWhenVisible, presented == nil else { return }
+        if pip?.isPictureInPictureActive == true {
+            returnWhenVisible = false
+            returnFromPictureInPicture()
+        } else if isPictureInPicture || scrollAwayPiPPending {
+            // Still opening: go back in the moment it has.
+            returnWhenVisible = false
+            returnAfterStart = true
         }
     }
 
@@ -708,31 +756,68 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
     /// Called a beat after `onDisappear` so the scroll-away handler (which can run in either order, on iOS 17) has had its say.
     func inlineHostUnmounted(_ host: String) {
         mountedHosts[host] = max((mountedHosts[host] ?? 1) - 1, 0)
-        if mountedHosts[host] == 0 { mountedHosts[host] = nil }
+        if mountedHosts[host] == 0 { mountedHosts[host] = nil; visibleHosts.remove(host) }
         Task { @MainActor [weak self] in
             // A real beat: the scroll-away handler (`inlineVisibility`) may run just after `onDisappear`, and a lazy list's own
             // rebuild of the post remounts it; neither has happened yet when this task is first scheduled.
             try? await Task.sleep(for: .milliseconds(200))
-            guard let self, mountedHosts[host] == nil, inlineHost == host, presented == nil,
-                  !isPictureInPicture, !scrollAwayPiPPending, progress.isPlaying else { return }
+            guard let self, mountedHosts[host] == nil, inlineHost == host, presented == nil else { return }
+            // The gallery closing: the video goes back to its tile (playing, if it was) rather than ending with the gallery.
+            if returnHosts[host] != nil { handBackFromGallery(host); return }
+            guard !isPictureInPicture, !scrollAwayPiPPending, floatingHost == nil, progress.isPlaying else { return }
             close()
         }
     }
 
     private func inlineScrolledAway(host: String) {
-        guard inlineHost == host, presented == nil, !isPictureInPicture, progress.isPlaying else { return }
+        // (A float already waiting for the layer decides for itself.)
+        guard inlineHost == host, floatingHost != host, presented == nil, !isPictureInPicture, progress.isPlaying else { return }
         if pip?.isPictureInPicturePossible == true {
             scrollAwayPiPPending = true
+            returnWhenVisible = true
             pip?.startPictureInPicture()
         } else {
             player?.pause()
         }
     }
 
+    /// Like `inlineScrolledAway`, for a video whose post is out of view but whose layer is not drawn yet (the viewer or gallery that
+    /// had it just closed, a return from Picture in Picture just finished): PiP is not possible until SwiftUI has put the layer back
+    /// in a view, so it is asked for again for up to a second before the video is paused as it would be where there is no PiP.
+    private func floatWhenPossible(host: String) {
+        // (One wait per destination: the same post asking again joins the one already waiting.)
+        guard floatingHost != host else { return }
+        floatToken += 1
+        let token = floatToken
+        floatingHost = host
+        Task { @MainActor [weak self] in
+            await self?.waitAndFloat(host: host, token: token)
+            if self?.floatToken == token { self?.floatingHost = nil }
+        }
+    }
+
+    /// While a float is being waited for the other handlers (a late "hidden", the unmount check) leave the video alone (`floatingHost`).
+    private func waitAndFloat(host: String, token: Int) async {
+        for _ in 0..<10 {
+            try? await Task.sleep(for: .milliseconds(100))
+            // (The post came back, the video changed or ended, or something else already moved it: nothing left to do.)
+            guard floatToken == token, inlineHost == host, presented == nil, hostHidden, !isPictureInPicture, !returningInline, progress.isPlaying else { return }
+            if pip?.isPictureInPicturePossible == true {
+                scrollAwayPiPPending = true
+                returnWhenVisible = true
+                pip?.startPictureInPicture()
+                return
+            }
+        }
+        guard floatToken == token, inlineHost == host, presented == nil, hostHidden, !isPictureInPicture, progress.isPlaying else { return }
+        player?.pause()
+    }
+
     /// The post's player, from the PiP window: the video comes back into the post.
     func returnFromPictureInPicture() {
         if pip?.isPictureInPictureActive == true {
             returningInline = true
+            resumeOnStop = progress.isPlaying
             pip?.stopPictureInPicture()
         } else if isPictureInPicture {
             // The window is the full-screen viewer's own (not ours to stop): open the viewer, which is where it restores to.
@@ -756,6 +841,12 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
             pip?.stopPictureInPicture()
         }
         scrollAwayPiPPending = false
+        returnWhenVisible = false
+        returnAfterStart = false
+        resumeOnStop = false
+        returnHosts = [:]
+        floatingHost = nil
+        floatToken += 1
         hostHidden = false
         playbackSession += 1
         inlineLayer.player = nil
@@ -777,9 +868,14 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
         if isPictureInPicture {
             presented = nil
         } else if inlineItemId != nil && inlineItemId == item?.id {
-            // Opened from a post's own player: back to the post, paused where it was.
-            player?.pause()
+            // Opened from a post's own player: back to the post, playing on if it was (in Picture in Picture if the post has since
+            // scrolled away).
             presented = nil
+            if let host = inlineHost {
+                // (From what the scroll view reports now, not the cached flag: the tile may have been dropped while the viewer was up.)
+                hostHidden = !visibleHosts.contains(host)
+                if hostHidden { floatWhenPossible(host: host) }
+            }
         } else {
             close()
         }
@@ -802,8 +898,19 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
         scrollAwayPiPPending = false
     }
 
+    func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
+        // The post came back into view while the window was opening.
+        if returnAfterStart { returnAfterStart = false; returnFromPictureInPicture() }
+    }
+
+    func pictureInPictureControllerWillStopPictureInPicture(_ controller: AVPictureInPictureController) {
+        if ignoredPiPStops == 0 { resumeOnStop = progress.isPlaying }
+    }
+
     func pictureInPictureController(_ controller: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
         isPictureInPicture = false
+        returnAfterStart = false
+        returnWhenVisible = false
         // A video that scrolled away and couldn't float would play on with nothing to see.
         if scrollAwayPiPPending, hostHidden, presented == nil { player?.pause() }
         scrollAwayPiPPending = false
@@ -816,8 +923,19 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
             return
         }
         isPictureInPicture = false
-        if returningInline { returningInline = false; return }
-        if restoringFromPiP { restoringFromPiP = false; return }
+        returnWhenVisible = false
+        returnAfterStart = false
+        // Coming back into the post or the viewer: a video that was playing keeps playing.
+        let resume = resumeOnStop
+        resumeOnStop = false
+        if returningInline {
+            returningInline = false
+            if resume { player?.play() }
+            // The post left the screen again while the window was closing: out it goes again, rather than playing unseen.
+            if hostHidden, let host = inlineHost { floatWhenPossible(host: host) }
+            return
+        }
+        if restoringFromPiP { restoringFromPiP = false; if resume { player?.play() }; return }
         // The PiP window's close button (or the video ending there): the video is done, unless the reader is looking at it in the
         // viewer or the post.
         if presented == nil || UIApplication.shared.applicationState == .background { close() }
@@ -1077,6 +1195,8 @@ struct InlineVideoPlayer: View {
         ZStack {
             if isCurrent {
                 if video.isPictureInPicture {
+                    // (The video's layer stays in the hierarchy while it floats, so it is still there to come back to.)
+                    InlineVideoSurface(layer: video.inlineLayer)
                     pictureInPicturePlaceholder
                 } else if video.presented != nil {
                     // The full-screen viewer has the video; keep the box so the post doesn't jump.
@@ -1152,6 +1272,8 @@ struct InlineVideoPlayer: View {
 }
 
 /// Play/pause, a scrubber, the time, Picture in Picture and expand, over the inline video. A tap on the picture toggles play.
+/// A wide player has them in one row; a narrow one (a tile of a two-column grid) puts the scrubber on a thin row of its own above
+/// the buttons, so neither the scrubber nor the times are squeezed to nothing (the times are one line, never wrapped).
 private struct InlineControls: View {
     let item: MediaItem
     var canExpand = true
@@ -1160,63 +1282,100 @@ private struct InlineControls: View {
     @ObservedObject var progress: VideoProgress
     @State private var scrubbing: Double?
 
+    /// Below this width (points) the scrubber gets its own row.
+    private static let narrowWidth: CGFloat = 300
+
     var body: some View {
-        ZStack {
-            Color.clear.contentShape(Rectangle())
-                .onTapGesture {
-                    guard !TabSwipeGuard.swallowsTap else { return }
-                    video.togglePlay()
-                }
-            if !progress.isPlaying {
-                Image(systemName: "play.circle.fill").font(.system(size: 44)).foregroundStyle(.white).shadow(radius: 4)
-                    .allowsHitTesting(false)
-            }
-            VStack(spacing: 0) {
-                Spacer(minLength: 0)
-                HStack(spacing: 8) {
-                    Button { video.togglePlay() } label: {
-                        Image(systemName: progress.isPlaying ? "pause.fill" : "play.fill").frame(width: 32, height: 32)
+        GeometryReader { geometry in
+            let narrow = geometry.size.width < Self.narrowWidth
+            ZStack {
+                Color.clear.contentShape(Rectangle())
+                    .onTapGesture {
+                        guard !TabSwipeGuard.swallowsTap else { return }
+                        video.togglePlay()
                     }
-                    .accessibilityLabel(progress.isPlaying ? "Pause" : "Play")
-                    Text(clock(scrubbing ?? progress.seconds)).font(.caption2.monospacedDigit())
-                    if progress.duration > 0 {
-                        Slider(
-                            value: Binding(get: { scrubbing ?? progress.seconds }, set: { scrubbing = $0 }),
-                            in: 0...progress.duration
-                        ) { editing in
-                            if !editing, let target = scrubbing {
-                                video.seek(to: target)
-                                scrubbing = nil
+                if !progress.isPlaying {
+                    Image(systemName: "play.circle.fill").font(.system(size: 44)).foregroundStyle(.white).shadow(radius: 4)
+                        .allowsHitTesting(false)
+                }
+                VStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    VStack(spacing: 0) {
+                        if narrow {
+                            if progress.duration > 0 { scrubber.padding(.horizontal, 6).frame(height: 18) }
+                            HStack(spacing: 4) {
+                                playButton
+                                Text(pairClock).font(.caption2.monospacedDigit()).lineLimit(1).fixedSize()
+                                Spacer(minLength: 0)
+                                trailingButtons
+                            }
+                        } else {
+                            HStack(spacing: 8) {
+                                playButton
+                                Text(clock(scrubbing ?? progress.seconds)).font(.caption2.monospacedDigit()).lineLimit(1).fixedSize()
+                                if progress.duration > 0 {
+                                    scrubber
+                                    Text(clock(progress.duration)).font(.caption2.monospacedDigit()).lineLimit(1).fixedSize()
+                                } else {
+                                    Spacer(minLength: 0)
+                                }
+                                trailingButtons
                             }
                         }
-                        .controlSize(.mini)
-                        .tint(.white)
-                        .accessibilityLabel("Position")
-                        Text(clock(progress.duration)).font(.caption2.monospacedDigit())
-                    } else {
-                        Spacer(minLength: 0)
                     }
-                    if video.canPictureInPicture {
-                        Button { video.startPictureInPicture() } label: {
-                            Image(systemName: "pip.enter").frame(width: 32, height: 32)
-                        }
-                        .accessibilityLabel("Picture in Picture")
-                    }
-                    if canExpand {
-                        Button { expand() } label: {
-                            Image(systemName: "arrow.up.left.and.arrow.down.right").frame(width: 32, height: 32)
-                        }
-                        .accessibilityLabel("Full screen")
-                    }
+                    .font(.footnote)
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(LinearGradient(colors: [.clear, .black.opacity(0.65)], startPoint: .top, endPoint: .bottom))
+                    .blocksTabSwipe()
                 }
-                .font(.footnote)
-                .foregroundStyle(.white)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 2)
-                .background(LinearGradient(colors: [.clear, .black.opacity(0.65)], startPoint: .top, endPoint: .bottom))
-                .blocksTabSwipe()
             }
         }
+    }
+
+    private var playButton: some View {
+        Button { video.togglePlay() } label: {
+            Image(systemName: progress.isPlaying ? "pause.fill" : "play.fill").frame(width: 30, height: 30)
+        }
+        .accessibilityLabel(progress.isPlaying ? "Pause" : "Play")
+    }
+
+    @ViewBuilder private var trailingButtons: some View {
+        if video.canPictureInPicture {
+            Button { video.startPictureInPicture() } label: {
+                Image(systemName: "pip.enter").frame(width: 30, height: 30)
+            }
+            .accessibilityLabel("Picture in Picture")
+        }
+        if canExpand {
+            Button { expand() } label: {
+                Image(systemName: "arrow.up.left.and.arrow.down.right").frame(width: 30, height: 30)
+            }
+            .accessibilityLabel("Full screen")
+        }
+    }
+
+    private var scrubber: some View {
+        Slider(
+            value: Binding(get: { min(scrubbing ?? progress.seconds, progress.duration) }, set: { scrubbing = $0 }),
+            in: 0...max(progress.duration, 1)
+        ) { editing in
+            if !editing, let target = scrubbing {
+                video.seek(to: target)
+                scrubbing = nil
+            }
+        }
+        .controlSize(.mini)
+        .tint(.white)
+        .frame(minWidth: 40)
+        .accessibilityLabel("Position")
+    }
+
+    /// "0:09 / 0:11" (just the elapsed time until the length is known).
+    private var pairClock: String {
+        let elapsed = clock(scrubbing ?? progress.seconds)
+        return progress.duration > 0 ? elapsed + " / " + clock(progress.duration) : elapsed
     }
 
     private func clock(_ seconds: Double) -> String {

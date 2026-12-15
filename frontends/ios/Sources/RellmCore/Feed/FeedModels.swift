@@ -39,6 +39,9 @@ struct FeedMedia: Equatable, Hashable, Sendable {
     /// A silent clip that plays by itself and repeats, as an animated GIF does (Mastodon's `gifv`: a GIF it converted to MP4):
     /// no controls, no Picture in Picture, no sound.
     var isLooping = false
+    /// `previewURL` is an audio track's waveform (the server's `AUDIO_PREVIEW_THUMBNAIL_*`, a square image meant to be squashed into a
+    /// strip, as the web app draws it) rather than a picture to crop.
+    var previewIsWaveform = false
 }
 
 /// A link card (Mastodon `card`, Bluesky `external` embed).
