@@ -205,6 +205,7 @@ struct FederatedStarButton: View {
             isPresented: Binding(
                 get: { model.serverStarError?.postId == post.id }, set: { if !$0 { model.serverStarError = nil } })
         ) {
+            if model.hasFailedStar(post) { Button("Try Again") { Task { await model.retryFailedStar(post) } } }
             Button("OK", role: .cancel) {}
         } message: {
             Text(model.serverStarError?.message ?? "")

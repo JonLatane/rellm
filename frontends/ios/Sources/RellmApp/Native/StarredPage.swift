@@ -281,8 +281,8 @@ final class StarredModel: ObservableObject {
     /// When each account's list was last begun being read from the start.
     private var listReadStarted: [String: Date] = [:]
     @Published private(set) var starsInFlight: Set<String> = []
-    /// The state a network write was asked for and the network refused, per star: the next tap on that heart sends it again (an
-    /// ordinary tap goes by what the heart shows).
+    /// The state a network write was asked for and the network refused, per star: the error's "Try Again" sends it again (an ordinary
+    /// tap goes by what the heart shows, and forgets it).
     private var failedStarWrites: [String: Bool] = [:]
     /// Why the last star couldn't be saved, and for which post; that post's button shows it and clears it (so only one alert
     /// is up however many cards are on screen).
@@ -360,26 +360,37 @@ final class StarredModel: ObservableObject {
     /// Stars or unstars a Mastodon / Bluesky post from a card, as the web app's `ToggleFederatedStar`: it is always kept on this
     /// device, and when an account of that network is connected it is also favourited / liked there (or taken back).
     ///
-    /// An ordinary tap goes by what the heart shows (bookmarked here, or liked there): filled takes both off, empty puts both on. The
-    /// exception is a tap right after the network refused a write: that one sends the refused state again (a like that failed
-    /// leaves the bookmark and the error says to try again, so the retry must like, not take the bookmark off). A tap while the
-    /// network is still answering the last one is ignored, so the two never disagree.
+    /// A tap goes by what the heart shows (`isFederatedStarred`: bookmarked here *or* liked there): filled takes both off, empty puts
+    /// both on -- so a bookmark made signed out is taken off, not liked, after signing in, and a heart whose network write keeps being
+    /// refused can still be taken off. Trying a refused write again is its own action (`retryFailedStar`, the error's "Try Again"). A tap
+    /// while the network is still answering the last one is ignored, so the two never disagree.
     func toggleFederatedStar(_ post: FeedPost) async {
         let address = post.permalink?.absoluteString
         let accountId = serverStarAccount(for: post)
-        let deviceStarred = session.isStarred(source: post.source, postId: post.sourceId, address: address)
-        let starring: Bool
+        let starring = !isFederatedStarred(post)
         if let accountId {
             let key = starKey(accountId, post)
             guard !starsInFlight.contains(key) else { return }
-            // (Only while the device still says what it did when the write failed: anything since then settles it.)
-            if let failed = failedStarWrites.removeValue(forKey: key), failed == deviceStarred { starring = failed } else { starring = !isFederatedStarred(post) }
-        } else {
-            starring = !deviceStarred
+            failedStarWrites[key] = nil
         }
         session.setDeviceStar(starring, source: post.source, postId: post.sourceId, address: address)
         guard let accountId, isServerStarred(post, accountId: accountId) != starring else { return }
         await toggleServerStar(post, starring: starring)
+    }
+
+    /// Whether the network refused the last star write for this post and it can be sent again.
+    func hasFailedStar(_ post: FeedPost) -> Bool {
+        guard let accountId = serverStarAccount(for: post) else { return false }
+        return failedStarWrites[starKey(accountId, post)] != nil
+    }
+
+    /// Sends the write the network refused again (a like that failed leaves the bookmark; this likes it).
+    func retryFailedStar(_ post: FeedPost) async {
+        guard let accountId = serverStarAccount(for: post) else { return }
+        let key = starKey(accountId, post)
+        guard !starsInFlight.contains(key), let wanted = failedStarWrites[key] else { return }
+        session.setDeviceStar(wanted, source: post.source, postId: post.sourceId, address: post.permalink?.absoluteString)
+        await toggleServerStar(post, starring: wanted)
     }
 
     /// Favourites / likes the post through the account chosen for it, or takes it back. The card shows the change at once and goes
