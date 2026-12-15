@@ -110,6 +110,9 @@ fun EventDetailPage(host: String, eventId: String, linkedOccasionId: String? = n
     // the server says it may).
     var heldEvent by remember(host, eventId, account?.id) { mutableStateOf<RellmDataSource.EventDetail?>(null) }
     var heldDates by remember(host, eventId, account?.id) { mutableStateOf<Map<String, RellmDataSource.OccasionDetail>>(emptyMap()) }
+    // Whether the *series* was moderated (so all of heldEvent's dates are kept), as against only some dates -- then heldEvent is just the header
+    // the held dates are shown under, once the server has no visible date left to build the page from.
+    var heldSeries by remember(host, eventId, account?.id) { mutableStateOf(false) }
     suspend fun load() {
         try {
             // (The link's ID may name one occasion's post; once the event is known, it is asked for by its own ID.)
@@ -117,9 +120,13 @@ fun EventDetailPage(host: String, eventId: String, linkedOccasionId: String? = n
             usedPreloaded = true
             // `GetEvents` answers NOT_FOUND (not an empty list) when no date is visible any more -- a rejected series, or its last visible date.
             val fetched = handedOver ?: try { data.eventDetail(detail?.id ?: eventId) } catch (e: RpcException) { if (e.code == RpcException.NOT_FOUND) null else throw e }
-            val loaded = if (fetched == null) heldEvent else {
+            val loaded = if (fetched == null) heldEvent?.let { base ->
+                // Not listed any more: the series as it was (rejected), or its header with the dates that were rejected (the last visible one).
+                val dates = if (heldSeries) base.occasions else heldDates.values.sortedBy { it.startsAt }
+                if (dates.isEmpty()) null else base.copy(occasions = dates)
+            } else {
                 // Back in the listing (restored, or never hidden): nothing to hold any more.
-                heldEvent = null
+                heldEvent = null; heldSeries = false
                 val present = fetched.occasions.map { it.id }.toSet()
                 heldDates = heldDates.filterKeys { it !in present }
                 if (heldDates.isEmpty()) fetched else fetched.copy(occasions = (fetched.occasions + heldDates.values).sortedBy { it.startsAt })
@@ -191,15 +198,18 @@ fun EventDetailPage(host: String, eventId: String, linkedOccasionId: String? = n
                 if (canModerate) item("moderate") {
                     Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         ModerationMenu("Moderate Event") { status ->
-                            heldEvent = d
-                            scope.launch { if (!act { it.moderate(d.id, status) }) heldEvent = null }
+                            val (before, beforeSeries) = heldEvent to heldSeries
+                            heldEvent = d; heldSeries = true
+                            scope.launch { if (!act { it.moderate(d.id, status) }) { heldEvent = before; heldSeries = beforeSeries } }
                         }
                         // A date has its own post, moderated apart from its series' (`query_visible_events!` filters on it).
                         occasion?.let { held ->
                             held.post.takeIf { own -> own.sourceId != d.post.sourceId }?.let { own ->
                                 ModerationMenu("Moderate This Date") { status ->
+                                    val (beforeEvent, beforeDates) = heldEvent to heldDates
+                                    heldEvent = heldEvent ?: d
                                     heldDates = heldDates + (held.id to held)
-                                    scope.launch { if (!act { it.moderate(own.sourceId, status) }) heldDates = heldDates - held.id }
+                                    scope.launch { if (!act { it.moderate(own.sourceId, status) }) { heldEvent = beforeEvent; heldDates = beforeDates } }
                                 }
                             }
                         }
@@ -235,10 +245,11 @@ fun EventDetailPage(host: String, eventId: String, linkedOccasionId: String? = n
                 TextButton(onClick = {
                     dialog = null
                     occasion?.let { o ->
-                        // Forgotten before the write, whose reload would otherwise merge a held copy of this date back in; kept again if it fails.
-                        val held = heldDates[o.id]
+                        // Forgotten (as a held date and from the held series) before the write, whose reload would otherwise bring this date back; kept again if it fails.
+                        val (beforeEvent, beforeDates) = heldEvent to heldDates
                         heldDates = heldDates - o.id
-                        scope.launch { if (act { it.deleteOccasion(o.id, d) }) selected = null else if (held != null) heldDates = heldDates + (o.id to held) }
+                        heldEvent = heldEvent?.let { base -> base.copy(occasions = base.occasions.filter { it.id != o.id }) }
+                        scope.launch { if (act { it.deleteOccasion(o.id, d) }) selected = null else { heldEvent = beforeEvent; heldDates = beforeDates } }
                     }
                 }) { Text("Delete Occasion") }
             },
