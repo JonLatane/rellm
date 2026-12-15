@@ -470,7 +470,7 @@ replyCardView accountsPanelModel model post =
             ]
         , case maybeServer of
             Just server ->
-                MultiMediaRenderer.previewExtraSmall server maybeAccount MediaRenderer.init (\_ -> NoOp) (\_ -> NoOp) post.media
+                MultiMediaRenderer.previewExtraSmallOwnClicks server maybeAccount MediaRenderer.init (\_ -> NoOp) (\_ -> NoOp) post.media
 
             Nothing ->
                 text ""

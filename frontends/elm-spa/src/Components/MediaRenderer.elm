@@ -238,7 +238,7 @@ viewInPost mediaSize sizeConstraint server maybeAccount preloadVideo playState o
 
               else
                 -- Not processed yet (or no waveform made): a plain tile of the same size, with the title.
-                div [ class ("media-renderer-audio-preview-image media-renderer-audio-placeholder " ++ sizeClass) ] [ text title ]
+                div [ class ("media-renderer-audio-preview-image media-renderer-audio-placeholder " ++ sizeClass) ] [ span [] [ text title ] ]
             , button
                 [ class "media-renderer-play-button"
                 , attribute "aria-label" ("Play " ++ title ++ " in the audio player")

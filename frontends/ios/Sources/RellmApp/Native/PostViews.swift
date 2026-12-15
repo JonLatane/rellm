@@ -472,9 +472,9 @@ private struct MediaTile: View {
                 audioPlaceholder
             }
             Image(systemName: "play.fill")
-                .font(.title3)
+                .font(single ? .title3 : .callout)
                 .foregroundStyle(.white)
-                .frame(width: 48, height: 48)
+                .frame(width: single ? 48 : 36, height: single ? 48 : 36)
                 .background(Circle().fill(.black.opacity(0.6)))
         }
         .aspectRatio(single ? 2.5 : 2, contentMode: .fit)
@@ -485,11 +485,13 @@ private struct MediaTile: View {
     }
 
     private var audioPlaceholder: some View {
-        VStack(spacing: 4) {
-            Image(systemName: "waveform").font(.title2).foregroundStyle(.secondary)
-            Text(item.alt.isEmpty ? "Audio" : item.alt).font(.caption).lineLimit(2).multilineTextAlignment(.center).foregroundStyle(.secondary)
+        // The play button sits over the middle, so the title rides the bottom edge instead of under it.
+        VStack {
+            Spacer(minLength: 0)
+            Text(item.alt.isEmpty ? "Audio" : item.alt)
+                .font(.caption2).lineLimit(1).multilineTextAlignment(.center).foregroundStyle(.secondary)
+                .padding(.horizontal, 8).padding(.bottom, 4)
         }
-        .padding(.horizontal, 60)
     }
 
     private func picture(_ url: URL) -> some View {

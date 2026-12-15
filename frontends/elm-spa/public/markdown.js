@@ -129,10 +129,21 @@
     nodes.forEach(linkifyText);
   }
 
+  // DOMPurify keeps `data-*` attributes, and a few of them are instructions to the app: `rellm-media.js` turns a click on
+  // `[data-rellm-open-in-player]` (or a playing `<audio data-media-id data-host>`) into "open this track in the audio bar".
+  // Those are the app's own markup, never an author's -- a post's text could otherwise dress a link up as a tile and make a
+  // reader's tap play (or fetch) a track they never chose -- so they are stripped from anything an author wrote.
+  var FORBIDDEN_AUTHOR_ATTRS = [
+    "data-rellm-open-in-player",
+    "data-rellm-handoff",
+    "data-media-id",
+    "data-host",
+  ];
+
   function renderMarkdown(el) {
     var content = el._content || "";
     var raw = looksLikeHtml(content) ? content : window.marked.parse(content, { breaks: true, gfm: true });
-    var clean = window.DOMPurify.sanitize(raw, { ADD_ATTR: ["target"] });
+    var clean = window.DOMPurify.sanitize(raw, { ADD_ATTR: ["target"], FORBID_ATTR: FORBIDDEN_AUTHOR_ATTRS });
     el.innerHTML = clean;
     linkifyMentions(el);
     el.querySelectorAll("pre code").forEach(function (block) {

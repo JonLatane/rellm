@@ -55,6 +55,12 @@ audioInPostTests =
                                 , Query.hasNot [ Selector.tag "audio" ]
                                 ]
                         ]
+        , test "the composer's/no-op strip keeps its own click callbacks: a track there is not a player-opening tile" <|
+            \_ ->
+                Html.div []
+                    [ MultiMediaRenderer.previewExtraSmallOwnClicks (RellmServerFactory.connected "rellm.org") Nothing MediaRenderer.init (\_ -> ()) (\_ -> ()) [ track "a" Nothing ] ]
+                    |> Query.fromHtml
+                    |> Query.hasNot [ Selector.attribute (Html.Attributes.attribute "data-rellm-open-in-player" "") ]
         , test "a federated attachment (an external url) stays an inline <audio>: the bar can't open it" <|
             \_ ->
                 Html.div []

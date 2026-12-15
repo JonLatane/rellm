@@ -1695,7 +1695,24 @@ sharedUpdate req msg model =
         -- isn't ours to open), and the card only knows the track's id, so it's fetched first.
         AudioHandoffRequested (Just handoff) ->
             if RellmServers.knownConnectedRellmServer model.accounts.servers handoff.host /= Nothing then
-                ( model, fetchTrack model handoff.host handoff.id (GotHandoffTrack handoff model.panels.audioPlayerPanel.selectionGeneration) )
+                let
+                    -- Each request is its own generation, so two quick taps on different tracks can't both be "current":
+                    -- whichever reply is for the later tap wins, in either arrival order.
+                    generation : Int
+                    generation =
+                        model.panels.audioPlayerPanel.selectionGeneration + 1
+
+                    panels : Panels
+                    panels =
+                        model.panels
+
+                    audioPlayerPanel : AudioPlayerPanel.Model
+                    audioPlayerPanel =
+                        panels.audioPlayerPanel
+                in
+                ( { model | panels = { panels | audioPlayerPanel = { audioPlayerPanel | selectionGeneration = generation } } }
+                , fetchTrack model handoff.host handoff.id (GotHandoffTrack handoff generation)
+                )
 
             else
                 ( model, Cmd.none )

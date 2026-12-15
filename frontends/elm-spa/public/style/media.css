@@ -196,13 +196,22 @@ rellm-video:fullscreen > .media-renderer-video {
 
 .media-renderer-audio-placeholder {
   display: flex;
-  align-items: center;
+  align-items: flex-end; /* the play button sits over the middle, so the title rides the bottom edge instead of under it */
   justify-content: center;
   box-sizing: border-box;
-  padding: 0.5rem 3.5rem;
+  padding: 0.3rem 0.5rem;
   overflow: hidden;
   text-align: center;
+  font-size: 0.8rem;
+  line-height: 1.2;
   cursor: pointer;
+}
+
+.media-renderer-audio-placeholder > * {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* A play button over the waveform only (not the `<audio>` strip below it): the wrapper is
