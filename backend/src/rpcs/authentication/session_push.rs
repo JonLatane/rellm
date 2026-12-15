@@ -9,6 +9,9 @@ use crate::protos::session_push_registration::Channel;
 use crate::protos::*;
 use crate::schema::{apns_devices, fcm_devices, push_subscriptions};
 
+/// The most registrations listed for one session.
+const MAX_LISTED_PER_SESSION: usize = 20;
+
 /// Fills in `push_registrations` on each of `sessions` (session IDs are `RefreshTokenMetadata.id`): the Web Push subscriptions, APNs
 /// devices and FCM devices bound to that session (`refresh_token_id`). Only what each delivers *to* is reported -- the push service's
 /// host, the app's bundle ID or package name -- never the endpoint or device token, which are secrets.
@@ -82,7 +85,10 @@ pub(super) fn attach_push_registrations(
     }
 
     for session in sessions.iter_mut() {
-        session.push_registrations = found.remove(&(session.id as i64)).unwrap_or_default();
+        let mut registrations = found.remove(&(session.id as i64)).unwrap_or_default();
+        // Newest first (each query is), and no more than a screenful: an account piling up subscriptions can't make every read heavy.
+        registrations.truncate(MAX_LISTED_PER_SESSION);
+        session.push_registrations = registrations;
     }
     Ok(())
 }
@@ -96,7 +102,11 @@ pub(super) fn push_service_host(endpoint: &str) -> String {
         .map(|(_, rest)| rest)
         .and_then(|rest| rest.split(['/', '?', '#']).next())
         .and_then(|authority| authority.rsplit('@').next())
-        .map(|host_port| host_port.split(':').next().unwrap_or(host_port).to_ascii_lowercase())
+        .map(|host_port| match host_port.strip_prefix('[') {
+            // An IPv6 literal keeps its brackets and everything inside them; only a port after them goes.
+            Some(rest) => rest.split_once(']').map_or(String::new(), |(addr, _)| format!("[{}]", addr)).to_ascii_lowercase(),
+            None => host_port.split(':').next().unwrap_or(host_port).to_ascii_lowercase(),
+        })
         .unwrap_or_default();
     if host.is_empty() { "unknown".to_string() } else { host }
 }
@@ -110,6 +120,7 @@ mod tests {
         assert_eq!(push_service_host("https://fcm.googleapis.com/fcm/send/abc:def"), "fcm.googleapis.com");
         assert_eq!(push_service_host("https://Web.Push.Apple.com:443/wpush/v2/SECRET?x=1"), "web.push.apple.com");
         assert_eq!(push_service_host("https://user:pw@updates.push.services.mozilla.com/wpush/v2/x"), "updates.push.services.mozilla.com");
+        assert_eq!(push_service_host("https://[2001:DB8::1]:8443/wpush/SECRET"), "[2001:db8::1]");
         assert_eq!(push_service_host("not a url"), "unknown");
         assert_eq!(push_service_host("https:///path"), "unknown");
     }

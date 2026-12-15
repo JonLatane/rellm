@@ -38,6 +38,12 @@ on:
         options: [internal, alpha, beta]
         required: false
         default: "internal"
+      status:
+        description: "Release status. Empty: the repository variable ANDROID_PLAY_STATUS, else draft (see frontends/android/README.md)."
+        type: choice
+        options: ["", draft, completed]
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -216,11 +222,14 @@ jobs:
           PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
           APPLICATION_ID: ${{ steps.app.outputs.id }}
           TRACK: ${{ inputs.track || 'internal' }}
+          # `draft` until the first releases have been rolled out by hand in Play Console (Play refuses anything else for an app
+          # that has never had a release); then set the repository variable ANDROID_PLAY_STATUS to `completed`.
+          STATUS: ${{ inputs.status || vars.ANDROID_PLAY_STATUS || 'draft' }}
         run: |
           set -euo pipefail
           bundle="$(ls frontends/android/app/build/outputs/bundle/release/*.aab | head -n 1)"
           python3 frontends/android/scripts/play_upload.py \
-            --package "$APPLICATION_ID" --bundle "$bundle" --track "$TRACK" \
+            --package "$APPLICATION_ID" --bundle "$bundle" --track "$TRACK" --status "$STATUS" \
             --mapping frontends/android/app/build/outputs/mapping/release/mapping.txt
 
       - name: Remove the keystore

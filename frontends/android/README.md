@@ -58,6 +58,14 @@ Add `brands/<name>/` with:
 
 The CI discovers brands from this directory, so a new one is built (and uploaded, once its secrets exist) with no workflow change.
 
+**Shipping a new brand's app** (every future brand/app follows this order):
+
+1. Add the directory above and merge it; PRs build it (lint + unsigned bundle) with no secrets.
+2. Play Console: create the app with the `applicationId`, finish its setup, invite the service account (see *One-time Play Console setup*), and create the GitHub environment `android-<brand>` with its five secrets.
+3. The next push to `main` (or a manual run for that brand) uploads its first bundle as a **draft** (`ANDROID_PLAY_STATUS` unset or `draft`) -- Play accepts nothing else for an app that has never had a release.
+4. In Play Console, roll that draft out to Internal testing once.
+5. From then on uploads for it can be `completed`. `ANDROID_PLAY_STATUS` is one variable for every brand, so while *another* brand is still waiting for its first release keep it at `draft`, or run that brand by hand (*Actions -> Android -> Run workflow*: brand + `status`); once every brand has been rolled out, set it to `completed`.
+
 ## CI and Google Play
 
 `.github/workflows/android.yml` runs only when `frontends/android/**`, `docs/branding/**`, `protos/**` (the client is generated from them) or the
@@ -73,7 +81,7 @@ the upload. (The server's own CI/CD ignores changes that are only under `fronten
 
 1. **Create the app** in the [Play Console](https://play.google.com/console) with the brand's package name (`applicationId`, e.g.
    `org.rellm.bullcity`). Complete the store listing and content declarations enough for an internal-testing release.
-2. **Do the first upload by hand.** Play only accepts API uploads for an app that has had a release: build once
+2. **Do the first upload by hand (optional -- CI can upload it as a draft, see below).** Play only accepts completed API releases for an app that has had a release: build once
    on your own machine -- CI uploads only the *debug* APK as an artifact, and its release bundle is unsigned -- with
    `ANDROID_KEYSTORE_FILE`/`ANDROID_KEYSTORE_PASSWORD`/`ANDROID_KEY_ALIAS`/`ANDROID_KEY_PASSWORD` set to the upload key from step 3 (make the key first) and
    `./gradlew :app:bundleRelease -Pbrand=<name> -PversionCode=1`, then upload the `.aab` from `app/build/outputs/bundle/release/` to the
@@ -108,8 +116,12 @@ comes from, so after setting up check *Settings -> Secrets and variables -> Acti
 and delete them. The next push to `main` (or *Actions -> Android -> Run workflow*, which can pick one brand and a track) uploads the brand.
 The upload job runs nothing it downloads while holding signing material: no third-party action and no `pip install` -- `scripts/play_upload.py`
 uses only the Python standard library (and `openssl` to sign the service account's OAuth assertion) to call the Play Developer API.
-A new release lands as *completed* on the track; if the app is still a draft in the Play Console, Play only accepts `draft` releases --
-finish the app's setup there first.
+A new release lands as a **draft** on the track until you say otherwise: Play only accepts `draft` releases for an app that has never had
+a release, so CI can upload the very first bundle too (no manual build) -- but a draft isn't published, so open the track in Play Console
+and roll each brand's draft out to Internal testing once (finishing the app's setup there first). After that, set the repository variable
+`ANDROID_PLAY_STATUS` to `completed` (*Settings -> Secrets and variables -> Actions -> Variables*; no PR needed) and later uploads go out
+by themselves; a manual run can also pick `draft`/`completed` per run. (Not tried against a real Play account.) Step 2 above then
+becomes optional: uploading the first bundle by hand still works.
 
 ## Push notifications (Firebase Cloud Messaging)
 

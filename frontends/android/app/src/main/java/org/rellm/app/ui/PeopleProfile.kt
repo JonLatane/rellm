@@ -293,7 +293,11 @@ fun ProfilePage(ref: ProfileRef) {
         if (profile == null) {
             if (error != null) Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 // The reader's own profile still has its Edit button when its details couldn't be read.
-                val own = (ref as? ProfileRef.Rellm)?.userId?.let { book.ownRellmAccount(host, it) }
+                // (A link with only a username -- an author card -- is matched by it: it only decides whether a button is offered.)
+                val own = (ref as? ProfileRef.Rellm)?.let { r ->
+                    r.userId?.let { book.ownRellmAccount(host, it) }
+                        ?: book.rellm.firstOrNull { it.enabled && !it.needsPassword && it.host.equals(host, ignoreCase = true) && it.username.equals(r.username, ignoreCase = true) }
+                }
                 if (own != null) Button({ nav.push(Route.EditProfile(own.id)) }) { Text("Edit Profile") }
                 ErrorLine(error!!, onRetry = { reload++ })
             } else Loading(Modifier.fillMaxSize())
@@ -406,17 +410,18 @@ private suspend fun loadProfile(model: AppModel, ref: ProfileRef, host: String):
             // Read as the pinned account only while it can act: one switched off or signed out since would make the data source refuse before
             // asking, though the profile is readable without it. (And if its session turns out to be over, the read is made without it.)
             val pinned = ref.accountId?.takeIf { id -> model.accounts.book.rellm.any { it.id == id && it.host == host && it.enabled && !it.needsPassword } }
-            suspend fun lookup(account: String?): Pair<RellmDataSource, Users.User?> {
+            // The account is noted *before* asking, so the relationship shown and the account Follow/Unfollow act as are the one whose token was sent.
+            suspend fun lookup(account: String?): Triple<RellmDataSource, Users.User?, org.rellm.core.accounts.RellmAccount?> {
                 val source = model.dataSource(host, account)
+                val viewer = source.activeAccount()
                 val id = ref.userId
-                return source to (if (id != null) source.userById(id) else source.user(ref.username))
+                return Triple(source, if (id != null) source.userById(id) else source.user(ref.username), viewer)
             }
-            val (ds, user) = try { lookup(pinned) } catch (e: org.rellm.core.accounts.AccountException) {
+            val (ds, user, viewer) = try { lookup(pinned) } catch (e: org.rellm.core.accounts.AccountException) {
                 if (pinned != null && e.error == org.rellm.core.accounts.AccountError.SESSION_ENDED) lookup(null) else throw e
             }
             if (user == null) throw IllegalStateException("No one by that name.")
             val author = ds.adapter.author(user)
-            val viewer = ds.activeAccount()
             val self = viewer?.userId == user.id
             val counts = buildList {
                 if (user.hasFollowerCount()) add("Followers" to user.followerCount)
