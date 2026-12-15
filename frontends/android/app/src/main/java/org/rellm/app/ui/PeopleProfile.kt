@@ -412,8 +412,10 @@ private suspend fun loadProfile(model: AppModel, ref: ProfileRef, host: String):
             val pinned = ref.accountId?.takeIf { id -> model.accounts.book.rellm.any { it.id == id && it.host == host && it.enabled && !it.needsPassword } }
             // The account is noted *before* asking, so the relationship shown and the account Follow/Unfollow act as are the one whose token was sent.
             suspend fun lookup(account: String?): Triple<RellmDataSource, Users.User?, org.rellm.core.accounts.RellmAccount?> {
-                val source = model.dataSource(host, account)
-                val viewer = source.activeAccount()
+                val probe = model.dataSource(host, account)
+                val viewer = probe.activeAccount()
+                // An unpinned read is pinned to the account just noted, so a switch of the active account in between can't send another's token.
+                val source = if (account == null && viewer != null) model.dataSource(host, viewer.id) else probe
                 val id = ref.userId
                 return Triple(source, if (id != null) source.userById(id) else source.user(ref.username), viewer)
             }

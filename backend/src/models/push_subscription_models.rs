@@ -54,7 +54,10 @@ pub fn upsert_push_subscription(
                 "CASE WHEN excluded.refresh_token_id IS NULL OR push_subscriptions.refresh_token_id IS NULL OR excluded.refresh_token_id >= push_subscriptions.refresh_token_id THEN excluded.auth_key ELSE push_subscriptions.auth_key END",
             )),
             // Registering again is a new registration: the sessions pages show when it was made.
-            push_subscriptions::created_at.eq(diesel::dsl::now),
+            // (Only when this registration is the one that wins the binding, like the keys: a late one of an older session changes nothing.)
+            push_subscriptions::created_at.eq(diesel::dsl::sql::<diesel::sql_types::Timestamp>(
+                "CASE WHEN excluded.refresh_token_id IS NULL OR push_subscriptions.refresh_token_id IS NULL OR excluded.refresh_token_id >= push_subscriptions.refresh_token_id THEN now() ELSE push_subscriptions.created_at END",
+            )),
             // `GREATEST` ignores NULLs: a row with no session yet takes the new one, and the highest session number stays.
             push_subscriptions::refresh_token_id.eq(diesel::dsl::sql::<diesel::sql_types::Nullable<diesel::sql_types::Int8>>(
                 "GREATEST(push_subscriptions.refresh_token_id, excluded.refresh_token_id)",
