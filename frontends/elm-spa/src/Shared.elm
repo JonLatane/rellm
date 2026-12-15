@@ -985,6 +985,21 @@ syncVideoPanel before after panel =
                     panel
 
 
+{-| The line shown when a post's audio tile couldn't open its track (`GotHandoffTrack`).
+-}
+handoffNotice : Model -> ( Model, Cmd Msg )
+handoffNotice model =
+    let
+        panels : Panels
+        panels =
+            model.panels
+
+        ( audioPlayerPanel, cmd ) =
+            AudioPlayerPanel.update (AudioPlayerPanel.NoticeShown "Couldn't open that track. Try again in a moment.") panels.audioPlayerPanel
+    in
+    ( { model | panels = { panels | audioPlayerPanel = audioPlayerPanel } }, Cmd.map AudioPlayerPanelMsg cmd )
+
+
 {-| `GetMedia` for track `id` on `host` (an enabled account there is used, if there is one), whose result goes to `toMsg`.
 -}
 fetchTrack : Model -> String -> String -> (Result Grpc.Error ( Maybe AccountsPanel.Msg, GetMediaResponse ) -> Msg) -> Cmd Msg
@@ -1758,13 +1773,23 @@ sharedUpdate req msg model =
                                             |> Tuple.mapSecond (\c2 -> Cmd.batch [ c, c2 ])
                                    )
 
+                        -- The lookup answered with nothing (a track that's gone, or one this viewer may not see): say so.
+                        ( True, Nothing ) ->
+                            handoffNotice withAccounts
+                                |> Tuple.mapSecond (\c -> Cmd.batch [ Cmd.map AccountsPanelMsg accountsPanelCmd, c ])
+
                         -- The player was closed or moved on while this was being fetched: it's no longer wanted.
                         _ ->
                             ( withAccounts, Cmd.map AccountsPanelMsg accountsPanelCmd )
 
-                -- Missing, private or unreachable: the card's audio just stays where it is.
+                -- Unreachable, or refused: the tile is the only control the post has, so a silent failure would read as a dead
+                -- button. (Only for the latest tap -- a reply to one the reader has since replaced says nothing.)
                 Err _ ->
-                    ( model, Cmd.none )
+                    if model.panels.audioPlayerPanel.selectionGeneration == generation then
+                        handoffNotice model
+
+                    else
+                        ( model, Cmd.none )
 
         AudioPlayerPanelMsg rawSubMsg ->
             let

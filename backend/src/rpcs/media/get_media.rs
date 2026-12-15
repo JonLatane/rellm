@@ -160,7 +160,16 @@ pub fn get_media(
     }
 
     let licensed_globally = licensed_media_visible_globally(conn);
-    let mut query = query_visible_media!(user, licensed_globally);
+    // An Admin asking for one media item by id sees it whatever its visibility, as `media_visible_to_viewer` (the media
+    // file endpoint's rule) already lets them fetch its bytes: the audio bar looks a post's track up by id, and an admin
+    // reading another user's private post must be able to play it. Listings (no `media_id`) are unchanged.
+    let admin_by_id = requested_media_id.is_some()
+        && user.is_some_and(|u| u.permissions.to_proto_permissions().contains(&Permission::Admin));
+    let mut query = if admin_by_id {
+        media::table.into_boxed()
+    } else {
+        query_visible_media!(user, licensed_globally)
+    };
     if let Some(media_id) = requested_media_id {
         query = query.filter(media::id.eq(media_id));
     }

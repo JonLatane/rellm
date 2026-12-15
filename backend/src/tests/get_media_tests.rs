@@ -86,6 +86,23 @@ fn by_id_lets_owner_fetch_their_private_media_but_hides_it_from_others() {
 }
 
 #[test]
+fn by_id_lets_an_admin_fetch_any_media_but_listings_stay_filtered() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let owner = create_user(conn, "gm_adm_owner");
+        let admin = create_user(conn, "gm_adm_admin");
+        let admin = grant_permissions(conn, &admin, vec![Permission::Admin]);
+        let private = create_media_with_opts(conn, Some(&owner), opts("audio/mpeg", Visibility::Private));
+        let by_id = GetMediaRequest { media_id: Some(private.id.to_proto_id()), ..Default::default() };
+        assert_eq!(ids(&get_media(by_id, &Some(&admin), conn)?), vec![private.id.to_proto_id()]);
+        // Browsing is not "by id": an admin's listing still leaves out other people's private media.
+        let by_owner = GetMediaRequest { user_id: Some(owner.id.to_proto_id()), ..Default::default() };
+        assert!(get_media(by_owner, &Some(&admin), conn)?.media.is_empty());
+        Ok(())
+    });
+}
+
+#[test]
 fn server_wide_browse_filters_by_content_type_wildcard_and_exact() {
     let mut conn = test_conn();
     conn.test_transaction::<_, Status, _>(|conn| {
