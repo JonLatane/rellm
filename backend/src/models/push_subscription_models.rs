@@ -144,14 +144,16 @@ pub const UNBOUND_PUSH_GRACE: std::time::Duration = std::time::Duration::from_se
 /// is counted from the deploy, not from when the browser first subscribed.)
 pub fn prune_unbound_push_registrations(conn: &mut PgConnection) -> usize {
     let cutoff = SystemTime::now() - UNBOUND_PUSH_GRACE;
-    let web = delete(push_subscriptions::table.filter(push_subscriptions::refresh_token_id.is_null()).filter(push_subscriptions::created_at.lt(cutoff)))
-        .execute(conn)
-        .unwrap_or(0);
-    let apns = delete(apns_devices::table.filter(apns_devices::refresh_token_id.is_null()).filter(apns_devices::created_at.lt(cutoff)))
-        .execute(conn)
-        .unwrap_or(0);
-    let fcm = delete(fcm_devices::table.filter(fcm_devices::refresh_token_id.is_null()).filter(fcm_devices::created_at.lt(cutoff)))
-        .execute(conn)
-        .unwrap_or(0);
+    // A failed delete is logged (by table and error code, never row data) and counts as none gone, so one table failing -- say a jobs pod
+    // that starts before that table's migration finished -- neither hides itself nor stops the other two from being swept.
+    fn swept<E: std::fmt::Debug>(table: &str, result: Result<usize, E>) -> usize {
+        result.unwrap_or_else(|e| {
+            log::warn!("Could not delete unbound {} registrations: {}", table, crate::logic::log_redaction::safe_error(&e));
+            0
+        })
+    }
+    let web = swept("Web Push", delete(push_subscriptions::table.filter(push_subscriptions::refresh_token_id.is_null()).filter(push_subscriptions::created_at.lt(cutoff))).execute(conn));
+    let apns = swept("APNs", delete(apns_devices::table.filter(apns_devices::refresh_token_id.is_null()).filter(apns_devices::created_at.lt(cutoff))).execute(conn));
+    let fcm = swept("FCM", delete(fcm_devices::table.filter(fcm_devices::refresh_token_id.is_null()).filter(fcm_devices::created_at.lt(cutoff))).execute(conn));
     web + apns + fcm
 }
