@@ -144,7 +144,7 @@ jobs:
   # takes ~10 minutes a brand and reads live content.
   screenshots:
     name: Capture ${{ matrix.brand }}
-    needs: [brands, build]
+    needs: brands
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: xcode-27
     timeout-minutes: 45
@@ -179,10 +179,16 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/derived-ios" \
             CODE_SIGNING_ALLOWED=NO \
             -quiet
+      - name: Screenshots (iPhone and iPad simulators)
+        working-directory: frontends/ios
+        run: |
+          Store/capture-ios.sh "$BRAND" "$RUNNER_TEMP/derived-ios/Build/Products/Release-iphonesimulator/Rellm.app" "$RUNNER_TEMP/raw"
       # An unsigned Mac build won't start on Apple silicon, and an ad-hoc one is killed if it claims entitlements that need
       # a provisioning profile (associated domains, push): so this copy is ad-hoc signed with none. (It isn't sandboxed,
       # which only matters to the App Store, not to a screenshot.)
       - name: Build for macOS (Mac Catalyst), ad-hoc signed
+        id: mac_build
+        continue-on-error: true
         working-directory: frontends/ios
         run: |
           set -o pipefail
@@ -199,12 +205,10 @@ jobs:
             CODE_SIGN_ENTITLEMENTS= \
             ENABLE_HARDENED_RUNTIME=NO \
             -quiet
-      - name: Screenshots (iPhone and iPad simulators)
-        working-directory: frontends/ios
-        run: |
-          Store/capture-ios.sh "$BRAND" "$RUNNER_TEMP/derived-ios/Build/Products/Release-iphonesimulator/Rellm.app" "$RUNNER_TEMP/raw"
-      # Best effort: a runner that won't let `screencapture` see windows must not lose the iPhone and iPad images.
+      # Best effort, and after the iPhone and iPad capture: a Mac build that fails, or a runner that won't let
+      # `screencapture` see windows, must not lose the iPhone and iPad images.
       - name: Screenshots (Mac window)
+        if: steps.mac_build.outcome == 'success'
         continue-on-error: true
         working-directory: frontends/ios
         run: |
@@ -221,7 +225,9 @@ jobs:
   store_images:
     name: Listing images ${{ matrix.brand }}
     needs: [brands, screenshots]
-    if: ${{ !cancelled() && needs.screenshots.result == 'success' }}
+    # One brand's failed capture must not stop another brand's images: run unless the captures were skipped (a PR) or
+    # the run was cancelled; a brand whose raw artifact is missing fails its own download step.
+    if: ${{ !cancelled() && needs.screenshots.result != 'skipped' }}
     runs-on: ubuntu-26.04
     strategy:
       fail-fast: false
