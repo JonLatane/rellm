@@ -151,8 +151,10 @@ jobs:
   # store_assets ticked. Pushes to main run it for every brand: drop `github.event_name == 'push' ||` below to make it manual-only.
   store_assets:
     name: Store images ${{ matrix.brand }}
+    # `build` is one aggregate of every brand's matrix job, so it is red when any brand's build is: run regardless (`!cancelled()`), and a brand whose
+    # build failed simply has no APK to download, which fails only that brand's job here.
     needs: [brands, build]
-    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.store_assets)
+    if: ${{ !cancelled() && needs.brands.result == 'success' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.store_assets)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
     strategy:

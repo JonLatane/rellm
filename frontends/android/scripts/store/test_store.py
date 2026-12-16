@@ -81,6 +81,44 @@ class ListingTests(unittest.TestCase):
             self.assertTrue(320 <= min(w, h) and max(w, h) <= 3840 and max(w, h) <= 2 * min(w, h), name)
 
 
+class StripTests(unittest.TestCase):
+    def test_locates_the_bar_and_the_rail_and_names_what_is_in_it(self):
+        bar = capture.parse_nodes(PHONE)
+        kind, at, width, height = capture.locate_strip(bar)
+        self.assertEqual((kind, at), ("bar", 2225))
+        self.assertEqual(capture.visible_labels(bar), ["Events", "Home", "People", "Posts"])
+        wide = capture.parse_nodes(RAIL.replace("</hierarchy>", node("f", (0, 0, 1600, 2560), clickable="false") + "</hierarchy>"))
+        self.assertEqual(capture.locate_strip(wide)[0], "rail")
+
+    def test_a_missed_tab_pans_the_strip_back(self):
+        swipes = []
+
+        class FakeAdb:
+            def dump(self):
+                return PHONE
+
+            def swipe(self, *a):
+                swipes.append(a)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = {"offset": 0}
+            orig_sleep = capture.time.sleep
+            capture.time.sleep = lambda s: orig_sleep(min(s, 0.01))
+            real_time = capture.time.time
+            clock = [real_time()]
+            capture.time.time = lambda: clock.__setitem__(0, clock[0] + 1.5) or clock[0]
+            try:
+                node_, seen = capture.find_with_scroll(FakeAdb(), ["Market"], 30, tmp, "x", state)
+            finally:
+                capture.time.sleep, capture.time.time = orig_sleep, real_time
+        self.assertIsNone(node_)
+        self.assertIn("Home", seen)
+        forward = [s for s in swipes if s[0] > s[2]]
+        back = [s for s in swipes if s[0] < s[2]]
+        self.assertEqual(len(forward), 4)
+        self.assertGreaterEqual(len(back), len(forward), "the strip is left where it started")
+
+
 class WorkflowTests(unittest.TestCase):
     def test_workflow_uses_the_emulator_profiles_and_device_names_of_the_table(self):
         with open(os.path.join(storelib.ANDROID_DIR, "..", "..", ".github", "workflows", "android.yml"), encoding="utf-8") as f:
@@ -135,7 +173,7 @@ class FakeAdbTests(unittest.TestCase):
             # The market lookup waits 12 s for a tab that never comes; shorten it for the test.
             code = (f"import sys; sys.path.insert(0, {HERE!r}); import capture; "
                     "orig = capture.find_with_scroll; "
-                    "capture.find_with_scroll = lambda adb, t, timeout, d, l: orig(adb, t, min(timeout, 3), d, l); "
+                    "capture.find_with_scroll = lambda adb, t, timeout, d, l, st: orig(adb, t, min(timeout, 3), d, l, st); "
                     f"sys.argv = ['capture.py', '--brand', 'zz_test', '--device', 'phone', '--apk', {apk!r}, '--out', {out!r}]; "
                     "sys.exit(capture.main())")
             result = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=120)

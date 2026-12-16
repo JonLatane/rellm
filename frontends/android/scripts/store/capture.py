@@ -142,34 +142,75 @@ def prepare_device(adb, rotation, package):
     adb.shell("wm dismiss-keyguard", check=False)
 
 
-def find_with_scroll(adb, titles, timeout, debug_dir, label):
-    """Polls the screen for a tab until `timeout`, scrolling the tab strip sideways when it isn't in view. Returns the node, or None."""
-    deadline = time.time() + timeout
+def locate_strip(nodes):
+    """Where the tabs are panned: ("bar", y) for the bottom bar, ("rail", x) for a wide screen's side rail, None when neither is on screen."""
+    width, height = screen_size(nodes)
+    bottom = [n for n in nodes if n.center[1] > height * 0.8]
+    if bottom:
+        return "bar", sorted(n.center[1] for n in bottom)[len(bottom) // 2], width, height
+    rail = [n for n in nodes if n.center[0] < width * 0.2 and n.center[1] > height * 0.1]
+    if rail:
+        return "rail", sorted(n.center[0] for n in rail)[len(rail) // 2], width, height
+    return None
+
+
+def pan(adb, strip, forward):
+    """Pans the tab strip toward its later tabs (forward) or back toward Home."""
+    kind, at, width, height = strip
+    a, b = (0.8, 0.2) if forward else (0.2, 0.8)
+    if kind == "bar":
+        adb.swipe(int(width * a), at, int(width * b), at)
+    else:
+        adb.swipe(at, int(height * (a - 0.1)), at, int(height * (b - 0.1)))
+
+
+def visible_labels(nodes):
+    """The labels in the tab strip right now, for a message that says what was there instead."""
+    strip = locate_strip(nodes)
+    if not strip:
+        return []
+    width, height = strip[2], strip[3]
+    near = [n for n in nodes if (n.center[1] > height * 0.8 if strip[0] == "bar" else n.center[0] < width * 0.2)]
+    return sorted({(n.text or n.desc).split(",")[0].strip() for n in near if (n.text or n.desc)})
+
+
+def find_with_scroll(adb, titles, timeout, debug_dir, label, strip_state):
+    """Polls the screen for a tab until `timeout`, panning the tab strip sideways when it isn't in view. `strip_state["offset"]` is how far the strip
+    has been panned by earlier calls: each search starts by panning back to Home, and a search that gives up pans back what it moved, so one
+    missing tab never leaves the strip somewhere the next search can't see Home. Returns (node or None, the labels last seen in the strip)."""
+    started = time.time()
+    deadline = started + timeout
     scrolls = 0
+    seen = []
     while True:
         xml = adb.dump()
         if xml:
             with open(os.path.join(debug_dir, f"{label}.xml"), "w", encoding="utf-8") as f:
                 f.write(xml)
             nodes = parse_nodes(xml)
+            seen = visible_labels(nodes) or seen
+            strip = locate_strip(nodes) if nodes else None
+            if strip and strip_state["offset"] > 0:
+                for _ in range(strip_state["offset"] + 1):
+                    pan(adb, strip, forward=False)
+                strip_state["offset"] = 0
+                time.sleep(1)
+                continue
             node = pick_tab(nodes, titles)
             if node:
-                return node
-            # Another tab of the strip is in view but this one is off to the side: pan the strip (or the rail) and look again.
-            if nodes and scrolls < 4 and time.time() > deadline - timeout + 4:
-                width, height = screen_size(nodes)
-                anchor = pick_tab(nodes, ["home"])
-                if anchor:
-                    ax, ay = anchor.center
-                    if ay > height * 0.8:
-                        adb.swipe(int(width * 0.8), ay, int(width * 0.2), ay)
-                    else:
-                        adb.swipe(ax, int(height * 0.7), ax, int(height * 0.3))
-                    scrolls += 1
-                    time.sleep(1)
-                    continue
+                strip_state["offset"] += scrolls
+                return node, seen
+            # Other tabs of the strip are in view but this one is off to the side: pan the strip and look again.
+            if strip and scrolls < 4 and time.time() > started + 4:
+                pan(adb, strip, forward=True)
+                scrolls += 1
+                time.sleep(1)
+                continue
         if time.time() > deadline:
-            return None
+            if scrolls and xml and nodes and (strip := locate_strip(nodes)):
+                for _ in range(scrolls + 1):
+                    pan(adb, strip, forward=False)
+            return None, seen
         time.sleep(2)
 
 
@@ -199,15 +240,16 @@ def main():
     adb.shell(f"am start -W -n {package}/{ACTIVITY}", timeout=120)
 
     settle = float(listing.get("settle_seconds", 8))
-    shots, skipped, first_lookup = [], [], True
+    shots, skipped, first_lookup, strip_state = [], [], True, {"offset": 0}
     for index, shot in enumerate(listing["shots"], start=1):
         label = f"{index:02d}-{shot['id']}"
         titles = shot["tab"] if shot.get("tab") else ["Home"]
         # The first look waits for the app to start and its server's branding (the tabs) to arrive; later ones only for a tab to scroll into view.
-        node = find_with_scroll(adb, titles, 150 if first_lookup else 12, debug_dir, label)
+        node, seen = find_with_scroll(adb, titles, 150 if first_lookup else 12, debug_dir, label, strip_state)
         first_lookup = False
         if node is None:
-            message = f"{label}: no tab titled {' / '.join(titles)} on screen ({package}); see debug/{device['dir']}/{label}.xml"
+            message = (f"{label}: no tab titled {' / '.join(titles)} on screen ({package}); the tab bar showed: {', '.join(seen) or 'nothing'}. "
+                       f"If the server calls it something else, set \"tab\" for this shot in store/{args.brand}.json. See debug/{device['dir']}/{label}.xml")
             if shot.get("optional"):
                 print(f"::warning::{message}")
                 skipped.append(shot["id"])
