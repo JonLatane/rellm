@@ -1,0 +1,56 @@
+# App Store screenshots
+
+CI makes each brand's App Store listing images, from the brand's own live server, with no manual step. Two jobs in
+`.github/workflows/ios.yml` (main and manual runs only; ~10 minutes a brand):
+
+1. **Capture** (`screenshots`, macOS): builds the Release app, then for every screen in the config
+   - `capture-ios.sh` boots the newest *iPhone N Pro Max* (6.9") and *iPad Pro 13-inch* simulators, sets the 9:41 /
+     full-battery status bar and light appearance, installs the app and launches it on that screen
+     (`-RellmScreenshotTab events`, handled by `Sources/RellmApp/ScreenshotMode.swift`), waits for the content to load
+     (`STORE_SETTLE_SECONDS`, 15), and takes `simctl io screenshot`;
+   - `capture-mac.sh` runs an ad-hoc-signed Mac Catalyst build as a 1440x900 pt window (`-RellmScreenshotWindow`) and
+     `screencapture`s that window (`window-id.swift` finds it). This step is best effort (`continue-on-error`): it needs
+     the runner to allow screen recording, and has never run on a Mac runner -- if the Mac images are missing, read its log.
+   Artifact `store-raw-<brand>`: `iphone/`, `ipad/`, `mac/`, files `NN-<screen>.png` at native resolution.
+2. **Render** (`store_images`, Linux): `compose.mjs` (Playwright) puts each capture in a device frame under its headline
+   and description, on the brand's color, and adds a first `01-splash.png` (the app's icon and name, the tagline, the first
+   screen). Artifact `app-store-screenshots-<brand>`, one folder per size:
+
+   | Folder | Pixels | For |
+   |---|---|---|
+   | `iphone-6.9` | 1320 x 2868 | iPhone 6.9" (the one App Store Connect requires; smaller iPhones scale from it) |
+   | `iphone-6.5` | 1284 x 2778 | iPhone 6.5" |
+   | `ipad-13` | 2064 x 2752 | iPad 13" |
+   | `mac-2880x1800`, `mac-1440x900` | 16:10 | Mac |
+
+   PNGs are flattened (no alpha channel) when ImageMagick is available. Upload them in App Store Connect by hand: the
+   file names sort in display order.
+
+## What the screenshots say
+
+`store.default.json` is the default for every brand: a `tagline` (the splash image's line), a `primary` color, and the
+`screens` -- `id` (file name), `tab` (which tab to open: `home` or the tab's path, `events`, `posts`, `people`, `market`...),
+`headline` and `description`. A brand lays `Brands/<brand>/store.json` over it (a shallow merge: its `screens` *replace*
+the list, its `primary`/`tagline` replace those). Set `primary` to the brand's color (`docs/branding/README.md`); text
+turns black or white to suit.
+
+A tab the server doesn't have leaves the app on Home, so the capture would be a copy of the Home one: `compose.mjs` leaves
+out a screenshot that is byte-identical to an earlier one and warns. Only list a tab in a brand's `screens` if its server
+has it.
+
+The screenshots show whatever the server shows when CI runs. Look at the artifact before using it: live content can
+include real people's names and posts, and a quiet server makes a sparse screen. To show specific content, change the
+server's content, not the capture.
+
+## Try it
+
+```
+frontends/ios/scripts/generate.sh bullcity
+xcodebuild build -project frontends/ios/Rellm.xcodeproj -scheme Rellm -configuration Release \
+  -destination 'generic/platform=iOS Simulator' -derivedDataPath /tmp/dd CODE_SIGNING_ALLOWED=NO
+frontends/ios/Store/capture-ios.sh bullcity /tmp/dd/Build/Products/Release-iphonesimulator/Rellm.app /tmp/raw
+cd frontends/ios/Store && npm install --no-save playwright && node compose.mjs --brand bullcity --raw /tmp/raw --out /tmp/listing
+```
+
+`compose.mjs` runs anywhere with Playwright, so the templates can be tuned on any machine from a downloaded
+`store-raw-<brand>` artifact; the layout is `pageHtml` in it.
