@@ -2,6 +2,10 @@
 """Uploads an Android App Bundle to a Google Play track through the Play Developer API (edits).
 
     play_upload.py --package org.rellm.app --bundle app-release.aab --track internal [--status completed|draft] [--mapping mapping.txt]
+                   [--notes release-notes.txt]
+
+`--notes` is the release's "What's new" (en-US; Play shows at most 500 characters, so a longer file is cut at a line). A `completed`
+release that Play refuses because the app's setup in Play Console is unfinished (it accepts only drafts then) is uploaded again as a `draft`.
 
 The service-account JSON key comes from the PLAY_SERVICE_ACCOUNT_JSON environment variable (never a file argument, so it never lands
 in a process listing). Standard library only (plus the `openssl` command-line tool the runner already has, which signs the OAuth
@@ -25,6 +29,8 @@ UPLOAD = "https://androidpublisher.googleapis.com/upload/androidpublisher/v3/app
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 SCOPE = "https://www.googleapis.com/auth/androidpublisher"
 TRACKS = ("internal", "alpha", "beta")
+NOTES_LANGUAGE = "en-US"
+NOTES_LIMIT = 500  # Play's limit on one language's release notes
 
 
 def fail(message: str) -> None:
@@ -61,6 +67,27 @@ def signed_assertion(info: dict, now: int) -> str:
     return f"{header}.{claims}.{b64url(result.stdout)}"
 
 
+class PlayError(Exception):
+    """A Play API call that failed, with what was being done and Google's own message (no secrets)."""
+
+    def __init__(self, what: str, detail: str, code: int | None = None):
+        super().__init__(f"{what} failed (HTTP {code}): {detail}" if code else f"{what} failed: {detail}")
+        self.detail = detail
+
+
+def release_notes(path: str | None) -> list:
+    """The `releaseNotes` of a release: the file's text, cut to Play's limit at a line (or word) boundary."""
+    if not path:
+        return []
+    with open(path, encoding="utf-8") as f:
+        text = f.read().strip()
+    if len(text) > NOTES_LIMIT:
+        text = text[:NOTES_LIMIT]
+        cut = max(text.rfind("\n"), text.rfind(" "))
+        text = text[:cut if cut > 0 else NOTES_LIMIT].rstrip()
+    return [{"language": NOTES_LANGUAGE, "text": text}] if text else []
+
+
 def call(method: str, url: str, what: str, headers: dict, body: bytes | None = None, timeout: int = 120) -> dict:
     request = urllib.request.Request(url, data=body, method=method, headers=headers)
     try:
@@ -73,9 +100,9 @@ def call(method: str, url: str, what: str, headers: dict, body: bytes | None = N
             detail = detail.get("message", "") if isinstance(detail, dict) else str(detail)
         except ValueError:
             detail = ""
-        fail(f"{what} failed (HTTP {error.code}): {detail}")
+        raise PlayError(what, detail, error.code)
     except (urllib.error.URLError, TimeoutError) as error:
-        fail(f"{what} failed: {getattr(error, 'reason', error)}")
+        raise PlayError(what, str(getattr(error, "reason", error)))
     return json.loads(text) if text else {}
 
 
@@ -94,8 +121,11 @@ def main() -> None:
     parser.add_argument("--track", default="internal", choices=TRACKS)
     parser.add_argument("--status", default="completed", choices=["completed", "draft"])
     parser.add_argument("--mapping")
+    parser.add_argument("--notes", help="a text file with the release's \"What's new\"")
     args = parser.parse_args()
 
+    if args.notes and not os.path.isfile(args.notes):
+        fail(f"--notes {args.notes} is not a file: the release would go out without its notes")
     raw = os.environ.get("PLAY_SERVICE_ACCOUNT_JSON", "")
     if not raw:
         fail("PLAY_SERVICE_ACCOUNT_JSON is empty")
@@ -105,7 +135,26 @@ def main() -> None:
         fail("PLAY_SERVICE_ACCOUNT_JSON is not JSON (paste the whole key file)")
     if not isinstance(info, dict):
         fail("PLAY_SERVICE_ACCOUNT_JSON is not a key file")
-    headers = {"Authorization": f"Bearer {access_token(info)}"}
+    try:
+        headers = {"Authorization": f"Bearer {access_token(info)}"}
+        notes = release_notes(args.notes)
+        try:
+            code = publish(args, headers, args.status, notes)
+        except PlayError as error:
+            # Play accepts only drafts for an app whose setup in Play Console is unfinished: send this one as a draft rather than lose it.
+            if args.status != "completed" or "draft" not in error.detail.lower():
+                raise
+            print(f"::notice title=Uploaded as a draft::Play refused a completed release ({error.detail}); finish the app's setup in Play Console, "
+                  "then roll the draft out from there.")
+            args.status = "draft"
+            code = publish(args, headers, "draft", notes)
+    except PlayError as error:
+        fail(str(error))
+    print(f"Uploaded {args.package} version code {code} to the {args.track} track ({args.status}).")
+
+
+def publish(args: argparse.Namespace, headers: dict, status: str, notes: list) -> int:
+    """One whole edit: upload the bundle (and mapping file), put it on the track with `status`, commit. Returns the version code."""
     base = f"{API}/{urllib.parse.quote(args.package, safe='')}"
     upload = f"{UPLOAD}/{urllib.parse.quote(args.package, safe='')}"
     json_headers = {**headers, "Content-Type": "application/json"}
@@ -118,11 +167,13 @@ def main() -> None:
     if args.mapping and os.path.exists(args.mapping):
         with open(args.mapping, "rb") as f:
             call("POST", f"{upload}/edits/{edit}/apks/{code}/deobfuscationFiles/proguard?uploadType=media", "Uploading the mapping file", binary_headers, f.read(), 300)
-    release = {"versionCodes": [str(code)], "status": args.status}
+    release = {"versionCodes": [str(code)], "status": status}
+    if notes:
+        release["releaseNotes"] = notes
     call("PUT", f"{base}/edits/{edit}/tracks/{args.track}", f"Assigning the bundle to the {args.track} track", json_headers,
          json.dumps({"track": args.track, "releases": [release]}).encode(), 60)
     call("POST", f"{base}/edits/{edit}:commit", "Committing the edit", headers, b"", 120)
-    print(f"Uploaded {args.package} version code {code} to the {args.track} track ({args.status}).")
+    return code
 
 
 if __name__ == "__main__":
