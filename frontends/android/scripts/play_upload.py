@@ -77,7 +77,7 @@ class PlayError(Exception):
 
 def release_notes(path: str | None) -> list:
     """The `releaseNotes` of a release: the file's text, cut to Play's limit at a line (or word) boundary."""
-    if not path or not os.path.exists(path):
+    if not path:
         return []
     with open(path, encoding="utf-8") as f:
         text = f.read().strip()
@@ -124,6 +124,8 @@ def main() -> None:
     parser.add_argument("--notes", help="a text file with the release's \"What's new\"")
     args = parser.parse_args()
 
+    if args.notes and not os.path.isfile(args.notes):
+        fail(f"--notes {args.notes} is not a file: the release would go out without its notes")
     raw = os.environ.get("PLAY_SERVICE_ACCOUNT_JSON", "")
     if not raw:
         fail("PLAY_SERVICE_ACCOUNT_JSON is empty")
