@@ -62,9 +62,9 @@ The CI discovers brands from this directory, so a new one is built (and uploaded
 
 1. Add the directory above and merge it; PRs build it (lint + unsigned bundle) with no secrets.
 2. Do the *One-time Play Console setup* and *GitHub setup* below: create the app in Play Console, make the upload key, create the GitHub environment `android-<brand>` with its secrets, and invite the service account.
-3. Make the brand's **first upload** -- the one step that is by hand, because Play's API cannot create a package's first release. You don't need a build machine: run *Actions -> Android -> Run workflow* on `main` with the brand and **first_upload** ticked, download the signed bundle from the run's artifacts, and upload it to Internal testing in Play Console (details in step 4 below).
-4. From then on every push to `main` (or a manual run for that brand) uploads a **draft** (`ANDROID_PLAY_STATUS` unset or `draft`) while the app's setup is unfinished; roll that draft out to Internal testing once in Play Console.
-5. After that uploads can be `completed`. `ANDROID_PLAY_STATUS` is one variable for every brand, so while *another* brand is still waiting for its first release keep it at `draft`, or run that brand by hand (*Actions -> Android -> Run workflow*: brand + `status`); once every brand has been rolled out, set it to `completed`.
+3. Merge to `main` (or *Actions -> Android -> Run workflow* on `main` with the brand). CI builds and signs the bundle and uploads it to Internal testing through the Publishing API, **with no upload made by hand** -- Play accepted a brand-new app's first bundle this way (as a draft: see below).
+4. While the app's setup in Play Console is unfinished, Play accepts only `draft` releases, so finish the app's setup (store listing, content rating, data safety, target audience...) and roll the first draft out to Internal testing once in Play Console (*Review release -> Start rollout*). Until then run with `status` = `draft` (a manual run's input, or the repository variable `ANDROID_PLAY_STATUS`); an upload as `completed` is refused with a message saying so.
+5. From then on every push to `main` uploads as `completed` (the default) and the release goes out to the track's testers by itself.
 
 ## CI and Google Play
 
@@ -92,13 +92,10 @@ the upload. (The server's own CI/CD ignores changes that are only under `fronten
 3. **Create a service account for the upload**: in Google Cloud, enable the *Google Play Android Developer API* for a project, create a
    service account and download a JSON key. In Play Console -> *Users and permissions* invite the account's email and grant, for this
    app, **Release to testing tracks** (add *Release to production* only if you will upload to the production track). Allow up to a day
-   for the permission to apply. (CI uploads need it; the first upload below does not.)
-4. **Do the first upload (the one step by hand).** Play's Publishing API only works on an app that already has a binary uploaded through Play Console, so
-   each new brand's first bundle goes in through the web page -- but CI builds and signs it for you. After the GitHub setup below: *Actions -> Android ->
-   Run workflow* (branch `main`), type the brand, tick **first_upload**. That run builds the brand's release bundle with its upload key and attaches it as
-   the artifact `android-<brand>-first-upload-bundle` instead of calling Play (it needs no service account). Download and unzip it, then in Play
-   Console -> *Testing -> Internal testing -> Create new release* upload the `.aab`. Opt in to **Play App Signing** when asked: the key you sign with is
-   then only an *upload* key. Save and roll the release out to internal testers.
+   for the permission to apply. (CI's uploads need it.)
+4. **Add testers**: *Testing -> Internal testing -> Testers*: create an email list with the people who should get the build. Opt in to **Play App
+   Signing** if Play asks when the first bundle arrives: the key CI signs with is then only an *upload* key. (You do not upload the first bundle yourself:
+   the first push to `main` after the GitHub setup below does it, as a draft while the app's setup is unfinished.)
 
 ### GitHub setup (per brand)
 
@@ -119,11 +116,11 @@ comes from, so after setting up check *Settings -> Secrets and variables -> Acti
 and delete them. The next push to `main` (or *Actions -> Android -> Run workflow*, which can pick one brand and a track) uploads the brand.
 The upload job runs nothing it downloads while holding signing material: no third-party action and no `pip install` -- `scripts/play_upload.py`
 uses only the Python standard library (and `openssl` to sign the service account's OAuth assertion) to call the Play Developer API.
-A new release lands as a **draft** on the track until you say otherwise: while an app's setup in Play Console is unfinished, Play only
-accepts `draft` releases. A draft isn't published, so roll each brand's draft out to Internal testing once in Play Console; after that, set the
-repository variable `ANDROID_PLAY_STATUS` to `completed` (*Settings -> Secrets and variables -> Actions -> Variables*; no PR needed) and later
-uploads go out by themselves. A manual run can also pick `draft`/`completed` per run. **CI cannot make a package's first upload** to Play itself (the API only works on an app that already has a binary uploaded through Play Console), which is
-what the *first_upload* run is for: CI builds and signs the bundle, you upload it once by hand. (Not tried against a real Play account.)
+A new release is uploaded as `completed` (rolled out to the track's testers) unless you ask for `draft`: a manual run's `status` input, or the
+repository variable `ANDROID_PLAY_STATUS` (*Settings -> Secrets and variables -> Actions -> Variables*; no PR needed), which applies to every brand.
+While an app's setup in Play Console is unfinished Play accepts only `draft` releases, so a `completed` upload for such an app fails with Play's message; finish the setup
+(a draft that the first upload left is rolled out from *Review release -> Start rollout*), or set the variable to `draft` meanwhile. The very first
+upload needs no manual step: the Publishing API accepted a new app's first bundle as a draft (observed for all four brands on the run that merged the Android app).
 
 ## Push notifications (Firebase Cloud Messaging)
 

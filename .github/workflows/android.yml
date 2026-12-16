@@ -39,13 +39,8 @@ on:
         options: [internal, alpha, beta]
         required: false
         default: "internal"
-      first_upload:
-        description: "Only build and sign the bundle and attach it to the run (to upload by hand as a new brand's first release); don't call Google Play. Runs on main only."
-        type: boolean
-        required: false
-        default: false
       status:
-        description: "Release status. Empty: the repository variable ANDROID_PLAY_STATUS, else draft (see frontends/android/README.md)."
+        description: "Release status. Empty: the repository variable ANDROID_PLAY_STATUS, else completed (see frontends/android/README.md)."
         type: choice
         options: ["", draft, completed]
         required: false
@@ -158,21 +153,12 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           SERVICE_ACCOUNT: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
-          FIRST_UPLOAD: ${{ inputs.first_upload }}
         run: |
-          # ready: the bundle can be signed. publish: it can also be sent to Play (not for a first-upload run, which hands the bundle over
-          # to be uploaded by hand). The key's password is optional (it defaults to the keystore's).
+          # ready: the bundle can be signed and sent to Play. The key's password is optional (it defaults to the keystore's).
           echo "ready=false" >> "$GITHUB_OUTPUT"
-          echo "publish=false" >> "$GITHUB_OUTPUT"
-          if [ -n "$KEYSTORE" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ]; then
-            if [ "$FIRST_UPLOAD" = "true" ]; then
-              echo "ready=true" >> "$GITHUB_OUTPUT"
-            elif [ -n "$SERVICE_ACCOUNT" ]; then
-              echo "ready=true" >> "$GITHUB_OUTPUT"
-              echo "publish=true" >> "$GITHUB_OUTPUT"
-            fi
-          fi
-          if [ -z "$KEYSTORE" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || { [ "$FIRST_UPLOAD" != "true" ] && [ -z "$SERVICE_ACCOUNT" ]; }; then
+          if [ -n "$KEYSTORE" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$SERVICE_ACCOUNT" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
             echo "::notice title=Play upload skipped ($BRAND)::Set ANDROID_UPLOAD_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and PLAY_SERVICE_ACCOUNT_JSON (and, if the key's password differs from the keystore's, ANDROID_KEY_PASSWORD) as secrets of the android-$BRAND environment to upload this brand. See frontends/android/README.md."
           fi
 
@@ -205,7 +191,7 @@ jobs:
           RUN_NUMBER: ${{ github.run_number }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
-          # 1000 + 10 x run number + (attempt - 1): below 1000 stays free for a first upload made by hand, each push is higher than the
+          # 1000 + 10 x run number + (attempt - 1): below 1000 stays free for a bundle built by hand, each push is higher than the
           # last, and re-running a run (a new attempt, the same run number) can't repeat a code Play has already seen. A run has room for
           # 10 attempts; past that its code would run into the next run's, so it stops rather than reuse one (start a new run instead).
           if [ "$RUN_ATTEMPT" -gt 10 ]; then
@@ -226,29 +212,21 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: ./gradlew :app:bundleRelease --console=plain
 
-      - name: Keep the signed bundle (first upload)
-        if: steps.credentials.outputs.ready == 'true' && inputs.first_upload
-        uses: actions/upload-artifact@v4
-        with:
-          name: android-${{ matrix.brand }}-first-upload-bundle
-          path: frontends/android/app/build/outputs/bundle/release/*.aab
-          retention-days: 3
-          if-no-files-found: error
-
       - name: Read the application ID
-        if: steps.credentials.outputs.publish == 'true'
+        if: steps.credentials.outputs.ready == 'true'
         id: app
         run: echo "id=$(sed -n 's/^applicationId=//p' frontends/android/brands/$BRAND/brand.properties)" >> "$GITHUB_OUTPUT"
 
       - name: Upload to Google Play
-        if: steps.credentials.outputs.publish == 'true'
+        if: steps.credentials.outputs.ready == 'true'
         env:
           PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
           APPLICATION_ID: ${{ steps.app.outputs.id }}
           TRACK: ${{ inputs.track || 'internal' }}
-          # `draft` until the first releases have been rolled out by hand in Play Console (Play refuses anything else for an app
-          # that has never had a release); then set the repository variable ANDROID_PLAY_STATUS to `completed`.
-          STATUS: ${{ inputs.status || vars.ANDROID_PLAY_STATUS || 'draft' }}
+          # `completed` (rolled out to the track) unless a manual run picks `draft` or the repository variable ANDROID_PLAY_STATUS says
+          # so. Play accepts only `draft` while an app's setup in Play Console is unfinished (the upload then fails with a message
+          # saying so): finish the setup, or set ANDROID_PLAY_STATUS to `draft` meanwhile.
+          STATUS: ${{ inputs.status || vars.ANDROID_PLAY_STATUS || 'completed' }}
         run: |
           set -euo pipefail
           bundle="$(ls frontends/android/app/build/outputs/bundle/release/*.aab | head -n 1)"
