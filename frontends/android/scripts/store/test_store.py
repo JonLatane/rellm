@@ -1,0 +1,157 @@
+"""Tests for the Play Store image scripts that need no emulator: `python3 -m unittest discover -s frontends/android/scripts/store`.
+The capture test runs capture.py against a fake `adb` that serves a canned phone screen."""
+import io
+import json
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+
+sys.path.insert(0, os.path.dirname(__file__))
+import capture  # noqa: E402
+import storelib  # noqa: E402
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def node(text, bounds, desc="", clickable="true"):
+    l, t, r, b = bounds
+    return f'<node text="{text}" content-desc="{desc}" clickable="{clickable}" bounds="[{l},{t}][{r},{b}]" />'
+
+
+# A 1080 x 2400 phone: the top bar's title ("Events" repeats the selected tab), the page, and the bottom bar's tabs (Compose merges a tab's
+# label and icon description into one comma-separated string).
+PHONE = '<?xml version="1.0"?><hierarchy rotation="0">' + "".join([
+    node("Events", (150, 120, 500, 200), clickable="false"),
+    node("Hello world", (40, 400, 1040, 600), clickable="false"),
+    node("Home", (30, 2150, 250, 2300), desc="Home, Home"),
+    node("Posts", (260, 2150, 480, 2300), desc="Posts, Posts"),
+    node("Events", (490, 2150, 710, 2300), desc="Events, Events"),
+    node("People", (720, 2150, 940, 2300)),
+]) + "</hierarchy>"
+
+RAIL = '<?xml version="1.0"?><hierarchy rotation="0">' + "".join([
+    node("Home", (0, 300, 200, 420)),
+    node("Posts", (0, 430, 200, 550)),
+    node("Posts", (500, 100, 900, 200), clickable="false"),
+]) + "</hierarchy>"
+
+
+class ParseTests(unittest.TestCase):
+    def test_bottom_bar_tab_wins_over_the_heading(self):
+        nodes = capture.parse_nodes(PHONE)
+        events = capture.pick_tab(nodes, ["events"])
+        self.assertEqual(events.center, (600, 2225))  # not the "Events" title at the top
+
+    def test_merged_labels_and_case(self):
+        nodes = capture.parse_nodes(PHONE)
+        self.assertEqual(capture.pick_tab(nodes, ["HOME"]).center, (140, 2225))
+        self.assertEqual(capture.pick_tab(nodes, ["Media", "People"]).center, (830, 2225))
+
+    def test_missing_tab_is_none(self):
+        self.assertIsNone(capture.pick_tab(capture.parse_nodes(PHONE), ["Market"]))
+
+    def test_rail_on_a_wide_screen(self):
+        xml = RAIL.replace("</hierarchy>", node("filler", (0, 0, 1600, 2560), clickable="false") + "</hierarchy>")
+        nodes = capture.parse_nodes(xml)
+        picked = capture.pick_tab(nodes, ["Posts"])
+        self.assertEqual(picked.bounds[0], 0)  # the rail's, not the heading to its right
+
+    def test_empty_and_invisible_nodes_are_skipped(self):
+        xml = '<hierarchy>' + node("", (0, 0, 10, 10)) + node("x", (5, 5, 5, 9)) + node("ok", (0, 0, 10, 10)) + "</hierarchy>"
+        self.assertEqual([n.text for n in capture.parse_nodes(xml)], ["ok"])
+
+
+class ListingTests(unittest.TestCase):
+    def test_every_brand_loads_and_substitutes_its_name(self):
+        for brand in sorted(os.listdir(storelib.BRANDS_DIR)):
+            listing = storelib.load_listing(brand)
+            name = storelib.brand_properties(brand)["appName"]
+            self.assertIn(name, listing["shots"][0]["headline"])
+            self.assertNotIn("{app}", json.dumps(listing))
+            self.assertIsNone(listing["shots"][0]["tab"], "the first shot is Home: capture waits for it")
+            self.assertFalse(listing["shots"][0].get("optional"))
+
+    def test_devices_fit_plays_limits(self):
+        for name, device in storelib.DEVICES.items():
+            w, h = device["frame"]
+            self.assertTrue(320 <= min(w, h) and max(w, h) <= 3840 and max(w, h) <= 2 * min(w, h), name)
+
+
+class WorkflowTests(unittest.TestCase):
+    def test_workflow_uses_the_emulator_profiles_and_device_names_of_the_table(self):
+        with open(os.path.join(storelib.ANDROID_DIR, "..", "..", ".github", "workflows", "android.yml"), encoding="utf-8") as f:
+            workflow = f.read()
+        for name, device in storelib.DEVICES.items():
+            self.assertIn(f"profile: {device['profile']}\n", workflow, name)
+            self.assertIn(f"--device {name}\n", workflow, name)
+
+
+class FakeAdbTests(unittest.TestCase):
+    def test_capture_walks_the_tabs(self):
+        from PIL import Image  # compose needs it anyway
+        with tempfile.TemporaryDirectory() as tmp:
+            png = io.BytesIO()
+            Image.new("RGB", (1080, 2400), (30, 100, 160)).save(png, "PNG")
+            with open(os.path.join(tmp, "screen.png"), "wb") as f:
+                f.write(png.getvalue())
+            with open(os.path.join(tmp, "dump.xml"), "w") as f:
+                f.write(PHONE)
+            fake = os.path.join(tmp, "bin", "adb")
+            os.makedirs(os.path.dirname(fake))
+            with open(fake, "w") as f:
+                f.write(textwrap.dedent(f"""\
+                    #!{sys.executable}
+                    import sys
+                    a = sys.argv[1:]
+                    open({os.path.join(tmp, 'log.txt')!r}, 'a').write(' '.join(a) + '\\n')
+                    if a[:2] == ['exec-out', 'cat']:
+                        sys.stdout.write(open({os.path.join(tmp, 'dump.xml')!r}).read())
+                    elif a[:2] == ['exec-out', 'screencap']:
+                        sys.stdout.buffer.write(open({os.path.join(tmp, 'screen.png')!r}, 'rb').read())
+                    """))
+            os.chmod(fake, os.stat(fake).st_mode | stat.S_IEXEC)
+            out = os.path.join(tmp, "out")
+            env = dict(os.environ, PATH=os.path.dirname(fake) + os.pathsep + os.environ["PATH"])
+            # People exists in the fake's tab bar; Market doesn't (optional, so it is skipped).
+            override = os.path.join(storelib.STORE_DIR, "zz_test.json")
+            self.addCleanup(lambda: os.path.exists(override) and os.remove(override))
+            with open(override, "w") as f:
+                json.dump({"settle_seconds": 0, "shots": [
+                    {"id": "home", "tab": None, "headline": "H {app}", "body": "b"},
+                    {"id": "events", "tab": ["Events"], "headline": "E", "body": "b"},
+                    {"id": "market", "tab": ["Market"], "optional": True, "headline": "M", "body": "b"},
+                ]}, f)
+            brand_dir = os.path.join(storelib.BRANDS_DIR, "zz_test")
+            os.makedirs(brand_dir)
+            self.addCleanup(lambda: __import__("shutil").rmtree(brand_dir, ignore_errors=True))
+            with open(os.path.join(brand_dir, "brand.properties"), "w") as f:
+                f.write("appName=Test\napplicationId=org.example.test\nserverHost=example.test\nversionName=1\n")
+            apk = os.path.join(tmp, "a.apk")
+            open(apk, "w").close()
+            # The market lookup waits 12 s for a tab that never comes; shorten it for the test.
+            code = (f"import sys; sys.path.insert(0, {HERE!r}); import capture; "
+                    "orig = capture.find_with_scroll; "
+                    "capture.find_with_scroll = lambda adb, t, timeout, d, l: orig(adb, t, min(timeout, 3), d, l); "
+                    f"sys.argv = ['capture.py', '--brand', 'zz_test', '--device', 'phone', '--apk', {apk!r}, '--out', {out!r}]; "
+                    "sys.exit(capture.main())")
+            result = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=120)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            with open(os.path.join(out, "raw", "phone", "manifest.json")) as f:
+                manifest = json.load(f)
+            self.assertEqual([s["id"] for s in manifest["shots"]], ["home", "events"])
+            self.assertEqual(manifest["skipped"], ["market"])
+            self.assertEqual(manifest["shots"][0]["headline"], "H Test")
+            with open(os.path.join(tmp, "log.txt")) as f:
+                log = f.read()
+            self.assertIn("input tap 140 2225", log)  # Home
+            self.assertIn("input tap 600 2225", log)  # Events
+            self.assertIn("install -r -g", log)
+            self.assertTrue(os.path.isfile(os.path.join(out, "raw", "phone", "events.png")))
+
+
+if __name__ == "__main__":
+    unittest.main()

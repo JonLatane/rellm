@@ -44,6 +44,11 @@ on:
         type: boolean
         required: false
         default: false
+      store_assets:
+        description: "Also take each brand's Play Store images (screenshots on emulators, framed in templates; see frontends/android/README.md). Pushes to main always do."
+        type: boolean
+        required: false
+        default: false
       status:
         description: "Release status. Empty: the repository variable ANDROID_PLAY_STATUS, else draft (see frontends/android/README.md)."
         type: choice
@@ -100,6 +105,12 @@ jobs:
       - name: Unit tests
         working-directory: frontends/android
         run: ./gradlew :core:test :app:testDebugUnitTest --console=plain
+      # The Play Store image scripts (capture + compose): their logic runs here against a fake adb, no emulator needed.
+      - name: Store image scripts
+        working-directory: frontends/android
+        run: |
+          python3 -m pip install --quiet pillow
+          python3 -m unittest discover -s scripts/store
 
   # Compiles the whole app (Compose included), lints it, and builds the unsigned release bundle for every brand. Needs no secrets.
   build:
@@ -132,6 +143,97 @@ jobs:
           name: android-${{ matrix.brand }}-debug-apk
           path: frontends/android/app/build/outputs/apk/debug/*.apk
           retention-days: 7
+
+  # Takes each brand's Play Store images: installs the debug APK on Android emulators (a phone, a 7" and a 10" tablet), opens the tabs of the
+  # brand's own live server, screenshots them, and sets the screenshots in the templates under frontends/android/store/ together with a feature
+  # graphic and the 512 px icon. The result is the artifact android-<brand>-store-images, laid out as Play Console's listing wants it (phone/,
+  # tablet-7/, tablet-10/, feature-graphic.png, icon-512.png). Needs no secrets, so it also runs from a manual run of any branch with
+  # store_assets ticked. Pushes to main run it for every brand: drop `github.event_name == 'push' ||` below to make it manual-only.
+  store_assets:
+    name: Store images ${{ matrix.brand }}
+    needs: [brands, build]
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.store_assets)
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.brands.outputs.matrix) }}
+    env:
+      STORE_OUT: ${{ github.workspace }}/store-out
+      CAPTURE: python3 ${{ github.workspace }}/frontends/android/scripts/store/capture.py --brand ${{ matrix.brand }} --apk ${{ github.workspace }}/apk/app-debug.apk --out ${{ github.workspace }}/store-out
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-${{ matrix.brand }}-debug-apk
+          path: apk
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      # One emulator per form factor, one after another. The profile of each must be the one in scripts/store/storelib.py (a unit test checks).
+      - name: Screenshots (phone)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          script: ${{ env.CAPTURE }} --device phone
+      - name: Screenshots (7-inch tablet)
+        if: ${{ !cancelled() }}
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: Nexus 7
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          script: ${{ env.CAPTURE }} --device tablet7
+      - name: Screenshots (10-inch tablet)
+        if: ${{ !cancelled() }}
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_tablet
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          script: ${{ env.CAPTURE }} --device tablet10
+      - name: Frame the images
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet pillow
+          python3 frontends/android/scripts/store/compose.py --brand "${{ matrix.brand }}" --out "$STORE_OUT"
+          {
+            echo "### Play Store images: ${{ matrix.brand }}"
+            echo
+            (cd "$STORE_OUT/play" && find . -name '*.png' | sort | sed 's/^\.\//- /')
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: android-${{ matrix.brand }}-store-images
+          path: store-out/play
+          retention-days: 30
+          if-no-files-found: error
+      # The unframed screenshots and, per step, what was on screen (UI dumps): what to read when a tab wasn't found.
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: android-${{ matrix.brand }}-store-raw
+          path: |
+            store-out/raw
+            store-out/debug
+          retention-days: 7
+          if-no-files-found: ignore
 
   # Signs the release bundle with the brand's upload key and uploads it to Google Play. Runs of main only (pushes, or a manual run of
   # main), so PRs, forks and other branches never see the secrets -- and the environments should be restricted to main as well.

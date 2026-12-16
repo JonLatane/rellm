@@ -1,0 +1,42 @@
+{
+  "_comment": "Defaults for every brand's Play Store images. A brand overrides any key by adding store/<brand>.json (shallow merge: a brand's \"shots\" replaces this list). In text, {app} is the brand's appName. A shot with \"tab\": null is the Home tab; otherwise \"tab\" lists the tab titles that count (case-insensitive) -- tab titles come from each brand's server, so an \"optional\" shot whose tab the server doesn't have is skipped with a warning, not an error. Screenshots are of the brand's live server.",
+  "tagline": "Posts, events and people, together.",
+  "settle_seconds": 8,
+  "min_shots": 2,
+  "shots": [
+    {
+      "id": "home",
+      "tab": null,
+      "headline": "Welcome to {app}",
+      "body": "Posts, events and people from the servers you follow, all in one app."
+    },
+    {
+      "id": "posts",
+      "tab": ["Posts"],
+      "optional": true,
+      "headline": "Read and share posts",
+      "body": "Rellm, Mastodon and Bluesky posts in one feed, with photos, video and audio."
+    },
+    {
+      "id": "events",
+      "tab": ["Events"],
+      "optional": true,
+      "headline": "Never miss an event",
+      "body": "Browse upcoming events as a list or a calendar, and RSVP."
+    },
+    {
+      "id": "people",
+      "tab": ["People"],
+      "optional": true,
+      "headline": "Find your people",
+      "body": "Follow friends and neighbors across servers."
+    },
+    {
+      "id": "media",
+      "tab": ["Media", "Images", "Video", "Audio"],
+      "optional": true,
+      "headline": "Photos, video and audio",
+      "body": "Browse and play media right in the app."
+    }
+  ]
+}
