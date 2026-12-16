@@ -98,6 +98,7 @@ layout shared currentRoute toMsg children =
     , Html.map toMsg (audioPlayerPanel shared)
     , Html.map toMsg (videoPlayerPanel shared)
     , Html.map toMsg (linkServerPrompt shared)
+    , Html.map toMsg (audioNotice shared)
     , Html.map toMsg (federatedSignInNoticeView shared)
     , div [ classes [ "container", hostnameToCSSClass shared.accounts.mainFrontendHost ] ]
         [ main_ []
@@ -5393,6 +5394,32 @@ linkServerPrompt shared =
 
         Nothing ->
             text ""
+
+
+{-| A one-line, self-clearing notice (see `AudioPlayerPanel.notice`) -- e.g. a post's audio tile whose track couldn't be opened --
+fixed above the audio bar's usual spot, so it shows whether or not a track is loaded.
+-}
+audioNotice : Shared.Model -> Html Shared.Msg
+audioNotice shared =
+    -- The live region stays mounted (empty) so a screen reader is already watching it when the message is put in; the visible
+    -- card, with its dismiss button, is a child of it.
+    div [ attribute "role" "status", attribute "aria-live" "polite" ]
+        [ case AudioPlayerPanel.notice shared.panels.audioPlayerPanel of
+            Just message ->
+                div [ class "audio-notice" ]
+                    [ span [] [ text message ]
+                    , button
+                        [ class "audio-notice-dismiss"
+                        , onClick (Shared.AudioPlayerPanelMsg AudioPlayerPanel.NoticeDismissed)
+                        , attribute "aria-label" "Dismiss"
+                        , title "Dismiss"
+                        ]
+                        [ text "\u{2715}" ]
+                    ]
+
+            Nothing ->
+                text ""
+        ]
 
 
 audioPlayerPanel : Shared.Model -> Html Shared.Msg

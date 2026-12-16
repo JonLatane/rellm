@@ -258,9 +258,10 @@ struct BlueskyAPI: Sendable {
 
     /// `app.bsky.feed.getPostThread`: the post at `uri` with the posts it replies to (`parent`, upward) and its replies
     /// (`replies`, downward, nested).
-    func postThread(uri: String, host: String?, accessJwt: String?, appView: String? = nil) async throws -> JSON {
+    /// `conversation: false` asks for the post alone (depth 0, no parents).
+    func postThread(uri: String, host: String?, accessJwt: String?, appView: String? = nil, conversation: Bool = true) async throws -> JSON {
         let anonymousHost = appView.flatMap { Self.isSafePDSHost($0) ? $0 : nil } ?? Self.publicHost
-        let query = [("uri", uri), ("depth", "6"), ("parentHeight", "20")]
+        let query = [("uri", uri), ("depth", conversation ? "6" : "0"), ("parentHeight", conversation ? "20" : "0")]
         return try await get(host: accessJwt == nil ? anonymousHost : (host ?? Self.defaultPDS), method: "app.bsky.feed.getPostThread", query: query, bearer: accessJwt)
     }
 

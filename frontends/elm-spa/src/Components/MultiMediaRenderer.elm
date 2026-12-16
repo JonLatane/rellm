@@ -1,4 +1,4 @@
-module Components.MultiMediaRenderer exposing (preview, previewExtraSmall, view, viewNatural)
+module Components.MultiMediaRenderer exposing (preview, previewExtraSmall, previewExtraSmallOwnClicks, view, viewNatural)
 
 {-| Renders a `Post`'s `media`. A single item (the common case) is the
 "focus" of the post, so it's rendered big -- at its own inherent aspect
@@ -54,12 +54,12 @@ still shapes the post's cards and `view`'s other callers.)
 -}
 viewNatural : RellmServer -> Maybe RellmAccount -> MediaRenderer.Model -> (String -> msg) -> (String -> msg) -> List MediaReference -> Html msg
 viewNatural server maybeAccount playState onPlayClicked onImageClicked media =
-    render MEDIALAYOUTDYNAMICVERTICALSCROLL Nothing server maybeAccount playState onPlayClicked onImageClicked media
+    render MediaRenderer.viewInPost MEDIALAYOUTDYNAMICVERTICALSCROLL Nothing server maybeAccount playState onPlayClicked onImageClicked media
 
 
 view : PostMediaLayout -> RellmServer -> Maybe RellmAccount -> MediaRenderer.Model -> (String -> msg) -> (String -> msg) -> List MediaReference -> Html msg
 view layout server maybeAccount playState onPlayClicked onImageClicked media =
-    render layout Nothing server maybeAccount playState onPlayClicked onImageClicked media
+    render MediaRenderer.viewInPost layout Nothing server maybeAccount playState onPlayClicked onImageClicked media
 
 
 {-| Same single-item-vs-scrolling-strip layout as `view`, just tighter
@@ -78,7 +78,7 @@ than falling through to `postCard`'s `.post-card-link-overlay` like
 -}
 preview : RellmServer -> Maybe RellmAccount -> MediaRenderer.Model -> (String -> msg) -> (String -> msg) -> List MediaReference -> Html msg
 preview server maybeAccount playState onPlayClicked onImageClicked media =
-    render MEDIALAYOUTSTANDARD (Just MediaRenderer.Small) server maybeAccount playState onPlayClicked onImageClicked media
+    render MediaRenderer.viewInPost MEDIALAYOUTSTANDARD (Just MediaRenderer.Small) server maybeAccount playState onPlayClicked onImageClicked media
 
 
 {-| Same as `preview`, just with `MediaRenderer.ExtraSmall` sizing (half the
@@ -87,7 +87,24 @@ space than an ordinary post card, e.g. `Shared.StarredPanel`'s post rows.
 -}
 previewExtraSmall : RellmServer -> Maybe RellmAccount -> MediaRenderer.Model -> (String -> msg) -> (String -> msg) -> List MediaReference -> Html msg
 previewExtraSmall server maybeAccount playState onPlayClicked onImageClicked media =
-    render MEDIALAYOUTSTANDARD (Just MediaRenderer.ExtraSmall) server maybeAccount playState onPlayClicked onImageClicked media
+    render MediaRenderer.viewInPost MEDIALAYOUTSTANDARD (Just MediaRenderer.ExtraSmall) server maybeAccount playState onPlayClicked onImageClicked media
+
+
+{-| `previewExtraSmall` for a strip whose tiles *are* the callers' own controls: an audio track's waveform is an ordinary
+tile that fires `onImageClicked` (the composer's attachment strip picks it for editing; `Shared.Breadcrumbs`' no-op strip
+does nothing) rather than opening the track in the app-wide audio player as `previewExtraSmall`'s does
+(`MediaRenderer.viewInPost`).
+-}
+previewExtraSmallOwnClicks : RellmServer -> Maybe RellmAccount -> MediaRenderer.Model -> (String -> msg) -> (String -> msg) -> List MediaReference -> Html msg
+previewExtraSmallOwnClicks server maybeAccount playState onPlayClicked onImageClicked media =
+    render MediaRenderer.view MEDIALAYOUTSTANDARD (Just MediaRenderer.ExtraSmall) server maybeAccount playState onPlayClicked onImageClicked media
+
+
+{-| One media item's tile: `MediaRenderer.viewInPost` (an audio track opens in the app-wide player) or `MediaRenderer.view`
+(every kind fires the caller's own callbacks).
+-}
+type alias TileView msg =
+    MediaRenderer.MediaSize -> MediaRenderer.SizeConstraint -> RellmServer -> Maybe RellmAccount -> Bool -> MediaRenderer.Model -> (String -> msg) -> (String -> msg) -> MediaReference -> Html msg
 
 
 {-| `Nothing` renders full-size (`view`); `Just sizing` renders as a preview
@@ -109,8 +126,8 @@ ratio, rather than each capped independently and so varying in width across
 the strip.
 
 -}
-render : PostMediaLayout -> Maybe MediaRenderer.MediaSize -> RellmServer -> Maybe RellmAccount -> MediaRenderer.Model -> (String -> msg) -> (String -> msg) -> List MediaReference -> Html msg
-render layout previewSizing server maybeAccount playState onPlayClicked onImageClicked media =
+render : TileView msg -> PostMediaLayout -> Maybe MediaRenderer.MediaSize -> RellmServer -> Maybe RellmAccount -> MediaRenderer.Model -> (String -> msg) -> (String -> msg) -> List MediaReference -> Html msg
+render tileView layout previewSizing server maybeAccount playState onPlayClicked onImageClicked media =
     let
         previewClasses : List String
         previewClasses =
@@ -133,7 +150,7 @@ render layout previewSizing server maybeAccount playState onPlayClicked onImageC
             in
             div [ classes ("multi-media-single" :: previewClasses) ]
                 [ div [ class "multi-media-single-item" ]
-                    [ MediaRenderer.view singleSizing MediaRenderer.ToWidthAndHeight server maybeAccount True playState onPlayClicked onImageClicked single ]
+                    [ tileView singleSizing MediaRenderer.ToWidthAndHeight server maybeAccount True playState onPlayClicked onImageClicked single ]
                 ]
 
         _ ->
@@ -144,7 +161,7 @@ render layout previewSizing server maybeAccount playState onPlayClicked onImageC
                             |> List.indexedMap
                                 (\index mediaRef ->
                                     div [ class "multi-media-gallery-item" ]
-                                        [ MediaRenderer.view MediaRenderer.Natural MediaRenderer.ToWidthAndHeight server maybeAccount (index == 0) playState onPlayClicked onImageClicked mediaRef ]
+                                        [ tileView MediaRenderer.Natural MediaRenderer.ToWidthAndHeight server maybeAccount (index == 0) playState onPlayClicked onImageClicked mediaRef ]
                                 )
                         )
 
@@ -159,6 +176,6 @@ render layout previewSizing server maybeAccount playState onPlayClicked onImageC
                             |> List.indexedMap
                                 (\index mediaRef ->
                                     div [ class "multi-media-item" ]
-                                        [ MediaRenderer.view stripSizing MediaRenderer.ToHeight server maybeAccount (index == 0) playState onPlayClicked onImageClicked mediaRef ]
+                                        [ tileView stripSizing MediaRenderer.ToHeight server maybeAccount (index == 0) playState onPlayClicked onImageClicked mediaRef ]
                                 )
                         )

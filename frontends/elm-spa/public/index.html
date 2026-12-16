@@ -1412,10 +1412,21 @@
       var miniplayerVideo = document.querySelector('.video-player-panel video');
       if (miniplayerVideo) { el = miniplayerVideo; }
       if (!el) { return; }
+      // A `play()` the browser refuses (autoplay policy: a track opened from a card long after the tap, a hand-off that
+      // lost its user gesture) fires no `pause` event, so the bar would keep saying "playing" over silence: say so with
+      // one, which `AudioPlayerPanel`'s `on "pause"` turns into `playing = False`.
+      var playOrSayPaused = function (element) {
+        var started = element.play();
+        if (started && started.catch) {
+          started.catch(function () {
+            if (element.paused) { element.dispatchEvent(new Event('pause')); }
+          });
+        }
+      };
       if (payload.action === 'toggle') {
-        if (el.paused) { el.play().catch(function () {}); } else { el.pause(); }
+        if (el.paused) { playOrSayPaused(el); } else { el.pause(); }
       } else if (payload.action === 'play') {
-        el.play().catch(function () {});
+        playOrSayPaused(el);
       } else if (payload.action === 'pause') {
         el.pause();
       } else if (payload.action === 'seek') {

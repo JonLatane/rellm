@@ -1369,7 +1369,7 @@ mediaField accountsPanelModel model host =
           else
             case RellmServers.rellmServerForHost accountsPanelModel.servers host of
                 Just server ->
-                    MultiMediaRenderer.previewExtraSmall server (RellmAccounts.enabledRellmAccountForServer accountsPanelModel.accounts host) MediaRenderer.init (\_ -> EditMediaClicked) (\_ -> EditMediaClicked) model.media
+                    MultiMediaRenderer.previewExtraSmallOwnClicks server (RellmAccounts.enabledRellmAccountForServer accountsPanelModel.accounts host) MediaRenderer.init (\_ -> EditMediaClicked) (\_ -> EditMediaClicked) model.media
 
                 Nothing ->
                     text ""

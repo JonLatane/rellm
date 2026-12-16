@@ -450,6 +450,26 @@ suite =
                         ]
                         loaded
             ]
+        , describe "the notice (a post's audio tile whose track couldn't be opened)"
+            [ test "is shown, and cleared by its own timeout but not by an older one" <|
+                \_ ->
+                    let
+                        step : AudioPlayerPanel.Msg -> AudioPlayerPanel.Model -> AudioPlayerPanel.Model
+                        step msg model =
+                            AudioPlayerPanel.update msg model |> Tuple.first
+
+                        shown : AudioPlayerPanel.Model
+                        shown =
+                            AudioPlayerPanel.init |> step (AudioPlayerPanel.NoticeShown "first") |> step (AudioPlayerPanel.NoticeShown "second")
+                    in
+                    Expect.all
+                        [ AudioPlayerPanel.notice >> Expect.equal (Just "second")
+                        , step (AudioPlayerPanel.NoticeTimeout 1) >> AudioPlayerPanel.notice >> Expect.equal (Just "second")
+                        , step (AudioPlayerPanel.NoticeTimeout 2) >> AudioPlayerPanel.notice >> Expect.equal Nothing
+                        , step AudioPlayerPanel.NoticeDismissed >> AudioPlayerPanel.notice >> Expect.equal Nothing
+                        ]
+                        shown
+            ]
         , describe "handoffDecoder (a post card's audio moving to the bar)"
             [ test "reads the post it came from, if any" <|
                 \_ ->

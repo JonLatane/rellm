@@ -56,6 +56,27 @@ final class RellmFeedTests: XCTestCase {
         ])])
     }
 
+    func testAnAudioTrackInAPostShowsItsWaveformNotItsCoverArt() {
+        let adapter = RellmAdapter(endpoint: endpoint)
+        var track = media(id: "a1", type: "audio/mpeg")
+        XCTAssertNil(adapter.feedMedia(track)?.previewURL, "no waveform made yet: nothing is asked for")
+        XCTAssertEqual(adapter.feedMedia(track)?.previewIsWaveform, false)
+        var small = Rellm_MediaSize()
+        small.conversion = .audioPreviewThumbnailSmall
+        small.contentType = "image/png"
+        var cover = Rellm_MediaSize()
+        cover.conversion = .audioCoverArtMedium
+        cover.contentType = "image/jpeg"
+        track.sizes.append(contentsOf: [cover, small])
+        XCTAssertEqual(adapter.feedMedia(track)?.previewURL?.absoluteString, "https://rellm.org/media/a1?size=audio_preview_small", "the waveform, not the cover")
+        var medium = small
+        medium.conversion = .audioPreviewThumbnailMedium
+        track.sizes.append(medium)
+        XCTAssertEqual(adapter.feedMedia(track)?.previewURL?.absoluteString, "https://rellm.org/media/a1?size=audio_preview_medium", "the medium one when there is one")
+        XCTAssertEqual(adapter.feedMedia(track)?.previewIsWaveform, true)
+        XCTAssertEqual(adapter.feedMedia(track)?.kind, .audio)
+    }
+
     func testAnAuthorWithoutARealNameShowsTheUsername() {
         var raw = post()
         raw.author.clearRealName()

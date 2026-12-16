@@ -228,39 +228,76 @@ extension RellmDataSource {
 // MARK: - Stars
 
 /// The posts the reader has starred, newest first. The server only counts stars (anyone can star, signed in or not), so
-/// who starred what lives on the device -- as in the web app's browser storage.
+/// who starred what lives on the device -- as in the web app's browser storage. A Mastodon or Bluesky post can be starred
+/// the same way -- a bookmark on this device, whether or not an account of that network is connected (which then also
+/// favourites/likes it there, `StarredModel.toggleFederatedStar`).
 struct StarredPosts: Codable, Equatable, Sendable {
     struct Entry: Codable, Equatable, Hashable, Sendable {
+        /// A Rellm server's host; for a Mastodon post its instance's, for a Bluesky one `bsky.app` (`FeedSource.host`).
         var host: String
+        /// A Rellm/Mastodon post's ID on `host`, a Bluesky post's `at://` URI.
         var postId: String
         var starredAt: Date
+        /// Which network the post is from; nil for Rellm -- every entry written before posts of the other networks could be
+        /// starred has no such field, and is a Rellm post.
+        var network: SourceKind?
+        /// A Mastodon status's own address (`FeedPost.permalink`): its ID means something only to the instance that served it, so the
+        /// same status starred through another instance (an account's favourites) is recognised by this.
+        var address: String?
+
+        var source: FeedSource { FeedSource(kind: network ?? .rellm, host: host) }
     }
 
     private(set) var entries: [Entry] = []
 
+    private static func matches(_ entry: Entry, _ source: FeedSource, _ postId: String, _ address: String?) -> Bool {
+        if entry.host == source.host && entry.postId == postId && entry.source.kind == source.kind { return true }
+        if source.kind == .mastodon, entry.source.kind == .mastodon, let address, let saved = entry.address { return address == saved }
+        return false
+    }
+
+    func isStarred(source: FeedSource, postId: String, address: String? = nil) -> Bool {
+        entries.contains { Self.matches($0, source, postId, address) }
+    }
+
     func isStarred(host: String, postId: String) -> Bool {
-        entries.contains { $0.host == host && $0.postId == postId }
+        isStarred(source: FeedSource(kind: .rellm, host: host), postId: postId)
     }
 
     /// Toggles a post; returns whether it is starred afterwards.
     @discardableResult
-    mutating func toggle(host: String, postId: String, now: Date = Date()) -> Bool {
-        if let index = entries.firstIndex(where: { $0.host == host && $0.postId == postId }) {
-            entries.remove(at: index)
+    mutating func toggle(source: FeedSource, postId: String, address: String? = nil, now: Date = Date()) -> Bool {
+        if isStarred(source: source, postId: postId, address: address) {
+            entries.removeAll { Self.matches($0, source, postId, address) }
             return false
         }
-        entries.insert(Entry(host: host, postId: postId, starredAt: now), at: 0)
+        entries.insert(
+            Entry(host: source.host, postId: postId, starredAt: now, network: source.kind == .rellm ? nil : source.kind, address: address), at: 0)
+        return true
+    }
+
+    @discardableResult
+    mutating func toggle(host: String, postId: String, now: Date = Date()) -> Bool {
+        toggle(source: FeedSource(kind: .rellm, host: host), postId: postId, now: now)
+    }
+
+    /// Stars (`starred`) or unstars a post; returns whether that changed anything.
+    @discardableResult
+    mutating func set(_ starred: Bool, source: FeedSource, postId: String, address: String? = nil, now: Date = Date()) -> Bool {
+        guard isStarred(source: source, postId: postId, address: address) != starred else { return false }
+        toggle(source: source, postId: postId, address: address, now: now)
         return true
     }
 
     mutating func remove(host: String, postId: String) {
-        entries.removeAll { $0.host == host && $0.postId == postId }
+        entries.removeAll { Self.matches($0, FeedSource(kind: .rellm, host: host), postId, nil) }
     }
 
+    /// The Rellm servers with a starred post.
     var hosts: [String] {
         var seen = Set<String>()
-        return entries.map(\.host).filter { seen.insert($0).inserted }
+        return entries.filter { $0.source.kind == .rellm }.map(\.host).filter { seen.insert($0).inserted }
     }
 
-    func entries(on host: String) -> [Entry] { entries.filter { $0.host == host } }
+    func entries(on host: String) -> [Entry] { entries.filter { $0.source.kind == .rellm && $0.host == host } }
 }

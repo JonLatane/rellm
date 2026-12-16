@@ -985,6 +985,21 @@ syncVideoPanel before after panel =
                     panel
 
 
+{-| The line shown when a post's audio tile couldn't open its track (`GotHandoffTrack`).
+-}
+handoffNotice : Model -> ( Model, Cmd Msg )
+handoffNotice model =
+    let
+        panels : Panels
+        panels =
+            model.panels
+
+        ( audioPlayerPanel, cmd ) =
+            AudioPlayerPanel.update (AudioPlayerPanel.NoticeShown "Couldn't open that track. Try again in a moment.") panels.audioPlayerPanel
+    in
+    ( { model | panels = { panels | audioPlayerPanel = audioPlayerPanel } }, Cmd.map AudioPlayerPanelMsg cmd )
+
+
 {-| `GetMedia` for track `id` on `host` (an enabled account there is used, if there is one), whose result goes to `toMsg`.
 -}
 fetchTrack : Model -> String -> String -> (Result Grpc.Error ( Maybe AccountsPanel.Msg, GetMediaResponse ) -> Msg) -> Cmd Msg
@@ -1695,7 +1710,24 @@ sharedUpdate req msg model =
         -- isn't ours to open), and the card only knows the track's id, so it's fetched first.
         AudioHandoffRequested (Just handoff) ->
             if RellmServers.knownConnectedRellmServer model.accounts.servers handoff.host /= Nothing then
-                ( model, fetchTrack model handoff.host handoff.id (GotHandoffTrack handoff model.panels.audioPlayerPanel.selectionGeneration) )
+                let
+                    -- Each request is its own generation, so two quick taps on different tracks can't both be "current":
+                    -- whichever reply is for the later tap wins, in either arrival order.
+                    generation : Int
+                    generation =
+                        model.panels.audioPlayerPanel.selectionGeneration + 1
+
+                    panels : Panels
+                    panels =
+                        model.panels
+
+                    audioPlayerPanel : AudioPlayerPanel.Model
+                    audioPlayerPanel =
+                        panels.audioPlayerPanel
+                in
+                ( { model | panels = { panels | audioPlayerPanel = { audioPlayerPanel | selectionGeneration = generation } } }
+                , fetchTrack model handoff.host handoff.id (GotHandoffTrack handoff generation)
+                )
 
             else
                 ( model, Cmd.none )
@@ -1740,14 +1772,29 @@ sharedUpdate req msg model =
                                         sharedUpdate req (AudioPlayerPanelMsg (AudioPlayerPanel.AttachPostUrl media.id handoff.host handoff.postUrl)) m
                                             |> Tuple.mapSecond (\c2 -> Cmd.batch [ c, c2 ])
                                    )
+                                -- A retry that worked: the earlier "couldn't open that track" no longer applies.
+                                |> (\( m, c ) ->
+                                        sharedUpdate req (AudioPlayerPanelMsg AudioPlayerPanel.NoticeDismissed) m
+                                            |> Tuple.mapSecond (\c2 -> Cmd.batch [ c, c2 ])
+                                   )
+
+                        -- The lookup answered with nothing (a track that's gone, or one this viewer may not see): say so.
+                        ( True, Nothing ) ->
+                            handoffNotice withAccounts
+                                |> Tuple.mapSecond (\c -> Cmd.batch [ Cmd.map AccountsPanelMsg accountsPanelCmd, c ])
 
                         -- The player was closed or moved on while this was being fetched: it's no longer wanted.
                         _ ->
                             ( withAccounts, Cmd.map AccountsPanelMsg accountsPanelCmd )
 
-                -- Missing, private or unreachable: the card's audio just stays where it is.
+                -- Unreachable, or refused: the tile is the only control the post has, so a silent failure would read as a dead
+                -- button. (Only for the latest tap -- a reply to one the reader has since replaced says nothing.)
                 Err _ ->
-                    ( model, Cmd.none )
+                    if model.panels.audioPlayerPanel.selectionGeneration == generation then
+                        handoffNotice model
+
+                    else
+                        ( model, Cmd.none )
 
         AudioPlayerPanelMsg rawSubMsg ->
             let

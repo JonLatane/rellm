@@ -1,4 +1,4 @@
-module Shared.AudioPlayerPanel exposing (CurrentVideo, Handoff, Model, Msg(..), Placement(..), TrackLink, VideoItem, currentMedia, currentVideo, handoffDecoder, handoffSubscription, hasNext, hasPrevious, inheritLinkData, init, pendingLink, isExpanded, isLinkFragment, linkFragment, queueIcon, subscriptions, trackLinkFromFragment, videoFragment, videoLinkFromFragment, update, view)
+module Shared.AudioPlayerPanel exposing (CurrentVideo, Handoff, Model, Msg(..), Placement(..), TrackLink, VideoItem, currentMedia, currentVideo, handoffDecoder, handoffSubscription, hasNext, hasPrevious, inheritLinkData, init, notice, pendingLink, isExpanded, isLinkFragment, linkFragment, queueIcon, subscriptions, trackLinkFromFragment, videoFragment, videoLinkFromFragment, update, view)
 
 {-| A persistent, app-wide audio player -- the companion to `Shared.MediaViewerPanel`. Where the viewer is a
 fullscreen, view-blocking carousel (with editing), this is a "now playing" bar docked to the bottom of the
@@ -210,6 +210,12 @@ type alias Model =
     , linkCopied : Bool
     , copyGeneration : Int
 
+    -- A short "couldn't open that track" line (a post's audio tile whose track lookup failed or came back empty), shown by
+    -- `UI.audioNotice` even while no track is loaded; it clears itself after 6s (`noticeGeneration` debounces that) or when
+    -- dismissed.
+    , notice : Maybe String
+    , noticeGeneration : Int
+
     -- While expanded, the URL fragment (`Just Nothing` = none) that was in place before `Shared.update` set
     -- `#track-<id>`, so collapsing can put it back. `Nothing` when not expanded.
     , savedFragment : Maybe (Maybe String)
@@ -276,6 +282,9 @@ type Msg
       -- The link text to copy (built in `view`, which knows the main server).
     | CopyLinkClicked String
     | CopyLinkTimeout Int
+    | NoticeShown String
+    | NoticeTimeout Int
+    | NoticeDismissed
       -- 0..1 through the track
     | SeekToFraction Float
     | TimeUpdated Slot Float Float
@@ -296,7 +305,7 @@ type Msg
 
 init : Model
 init =
-    { queue = [], currentId = Nothing, targetHost = "", expanded = False, playing = False, positionMs = 0, durationMs = 0, quality = High, activeSlot = SlotA, slotA = Nothing, slotB = Nothing, autoStart = False, selectionGeneration = 0, videoStartAt = 0, videoResume = True, videoGeneration = 0, videoPrior = Nothing, pendingSeekMs = Nothing, pendingUpgrade = Nothing, activeLoaded = False, pendingTrackLink = Nothing, pendingVideoLink = Nothing, origin = "", sharePopoverOpen = False, linkCopied = False, copyGeneration = 0, savedFragment = Nothing, queueOpen = False, moveAnimations = Dict.empty, drag = UI.Drag.init, postLinks = Dict.empty }
+    { queue = [], currentId = Nothing, targetHost = "", expanded = False, playing = False, positionMs = 0, durationMs = 0, quality = High, activeSlot = SlotA, slotA = Nothing, slotB = Nothing, autoStart = False, selectionGeneration = 0, videoStartAt = 0, videoResume = True, videoGeneration = 0, videoPrior = Nothing, pendingSeekMs = Nothing, pendingUpgrade = Nothing, activeLoaded = False, pendingTrackLink = Nothing, pendingVideoLink = Nothing, origin = "", sharePopoverOpen = False, linkCopied = False, copyGeneration = 0, notice = Nothing, noticeGeneration = 0, savedFragment = Nothing, queueOpen = False, moveAnimations = Dict.empty, drag = UI.Drag.init, postLinks = Dict.empty }
 
 
 {-| Whether the panel is actually shown expanded: the user's choice (`Model.expanded`), unless the fullscreen
@@ -623,6 +632,14 @@ trackFragment mainHost trackHost id =
             else
                 "@" ++ trackHost
            )
+
+
+{-| The "couldn't open that track" line to show, if any (see `Model.notice`).
+-}
+notice : Model -> Maybe String
+notice model =
+    model.notice
+
 
 
 {-| The `#track-` / `#video-` link waiting for its server to connect, with which kind it is (`"track"` / `"video"`).
@@ -1362,6 +1379,21 @@ updateHelp msg model =
                 , Process.sleep 5000 |> Task.perform (\_ -> CopyLinkTimeout (model.copyGeneration + 1))
                 ]
             )
+
+        NoticeShown message ->
+            ( { model | notice = Just message, noticeGeneration = model.noticeGeneration + 1 }
+            , Process.sleep 6000 |> Task.perform (\_ -> NoticeTimeout (model.noticeGeneration + 1))
+            )
+
+        NoticeTimeout generation ->
+            if generation == model.noticeGeneration then
+                ( { model | notice = Nothing }, Cmd.none )
+
+            else
+                ( model, Cmd.none )
+
+        NoticeDismissed ->
+            ( { model | notice = Nothing, noticeGeneration = model.noticeGeneration + 1 }, Cmd.none )
 
         CopyLinkTimeout generation ->
             if generation == model.copyGeneration then
