@@ -853,7 +853,7 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
         let token = settleToken
         Task { @MainActor [weak self] in
             let started = ContinuousClock.now
-            var last: CGRect??
+            var last: CGRect?
             var still = 0
             while true {
                 try? await Task.sleep(for: .milliseconds(50))
@@ -864,27 +864,26 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
                     return
                 }
                 let frame = self.inlineFrameInWindow()
-                if let previous = last, Self.sameSpot(previous, frame) { still += 1 } else { still = 0 }
-                last = .some(frame)
+                // (A missing frame -- the post's layer is in no view -- is never "settled": there is nothing to fly back to.)
+                if let frame, let previous = last, Self.sameSpot(previous, frame) { still += 1 } else { still = 0 }
+                last = frame
                 if still >= 3 || ContinuousClock.now - started > .seconds(3) { break }
             }
             guard let self, self.settleToken == token else { return }
             self.settlingReturn = false
             guard self.presented == nil, self.pip?.isPictureInPictureActive == true else { return }
+            // The post has to be on screen to receive the video: with its layer detached (it unmounted or scrolled off while
+            // we waited) the window stays floating until a visibility report brings it back.
+            guard self.inlineFrameInWindow() != nil, self.visibleHosts.contains(self.inlineHost ?? "") else { return }
             self.returningInline = true
             self.resumeOnStop = self.progress.isPlaying
             self.pip?.stopPictureInPicture()
         }
     }
 
-    /// Whether two samples of the player's place are the same spot (within a point), or both absent.
-    private static func sameSpot(_ a: CGRect?, _ b: CGRect?) -> Bool {
-        switch (a, b) {
-        case (nil, nil): return true
-        case let (a?, b?):
-            return abs(a.minX - b.minX) < 1 && abs(a.minY - b.minY) < 1 && abs(a.width - b.width) < 1 && abs(a.height - b.height) < 1
-        default: return false
-        }
+    /// Whether two samples of the player's place are the same spot (within a point).
+    private static func sameSpot(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.minX - b.minX) < 1 && abs(a.minY - b.minY) < 1 && abs(a.width - b.width) < 1 && abs(a.height - b.height) < 1
     }
 
     /// Ends the video: the viewer closes, PiP (if on) goes away and the place is remembered.
