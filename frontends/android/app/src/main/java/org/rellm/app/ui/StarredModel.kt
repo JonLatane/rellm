@@ -218,7 +218,10 @@ class StarredModel(private val app: AppModel) {
     /** Why the last star couldn't be saved, and for which post; that post's button shows it and clears it (so only one message is up however many cards are on screen). */
     var serverStarError by mutableStateOf<Pair<String, String>?>(null)
     /** The state a network write was refused for, per post: an ordinary tap forgets it, "Try Again" sends it. */
-    private var failedStarWrites by mutableStateOf<Map<String, Boolean>>(emptyMap())
+    private var failedStarWrites by mutableStateOf<Map<String, FailedStar>>(emptyMap())
+
+    /** A refused write: the state asked for and the account that was asked (a retry goes to *that* account, even if the reader has switched since). */
+    private data class FailedStar(val accountId: String, val starring: Boolean)
 
     fun hasFailedStar(post: FeedPost): Boolean = post.id in failedStarWrites
 
@@ -248,9 +251,12 @@ class StarredModel(private val app: AppModel) {
 
     /** Sends again the star state that was refused. */
     fun retryFailedStar(post: FeedPost) {
-        val starring = failedStarWrites[post.id] ?: return
+        val failed = failedStarWrites[post.id] ?: return
         serverStarError = null
-        applyFederatedStar(post, serverStarAccount(post), starring)
+        // (An account that has been signed out or switched off meanwhile can't be asked: the bookmark is set, the network write is dropped.)
+        val account = failed.accountId.takeIf { id -> app.accounts.book.let { b -> b.enabledMastodon.any { it.id == id } || b.enabledBluesky.any { it.id == id } } }
+        failedStarWrites = failedStarWrites - post.id
+        applyFederatedStar(post, account, failed.starring)
     }
 
     private fun applyFederatedStar(post: FeedPost, account: String?, starring: Boolean) {
@@ -328,7 +334,7 @@ class StarredModel(private val app: AppModel) {
                 serverStarOverrides = before.first?.let { serverStarOverrides + (key to it) } ?: (serverStarOverrides - key)
                 serverStarDeltas = before.second?.let { serverStarDeltas + (key to it) } ?: (serverStarDeltas - key)
                 serverStarCounts = before.third?.let { serverStarCounts + (key to it) } ?: (serverStarCounts - key)
-                failedStarWrites = failedStarWrites + (post.id to starring)
+                failedStarWrites = failedStarWrites + (post.id to FailedStar(accountId, starring))
                 serverStarError = post.id to starFailure(e)
             } finally {
                 starsInFlight = starsInFlight - key

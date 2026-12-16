@@ -59,6 +59,7 @@ import org.rellm.core.content.ProfileRef
 import org.rellm.core.content.socialEmbed
 import org.rellm.core.feed.FeedMedia
 import org.rellm.core.feed.FeedMediaKind
+import org.rellm.app.media.GALLERY_HOST_PREFIX
 import org.rellm.core.feed.FeedPost
 import org.rellm.core.feed.MediaItem
 import org.rellm.core.feed.RellmWebLinks
@@ -256,7 +257,7 @@ fun MediaGrid(post: FeedPost) {
     val sensitive = post.sensitive
     var revealed by remember(post.id) { mutableStateOf(!sensitive) }
     fun tileKey(media: org.rellm.core.feed.FeedMedia) = "$scope/${post.id}/${post.media.indexOf(media)}"
-    fun galleryKey(media: org.rellm.core.feed.FeedMedia) = "gallery:${tileKey(media)}"
+    fun galleryKey(media: org.rellm.core.feed.FeedMedia) = "$GALLERY_HOST_PREFIX${tileKey(media)}"
     /** Opens the gallery on a page, handing a video that is playing in its tile over to the page (it carries on from the same moment). */
     fun openGallery(media: org.rellm.core.feed.FeedMedia) {
         val index = pages.indexOfFirst { it.url == media.url }.takeIf { it >= 0 } ?: return
@@ -298,7 +299,7 @@ fun MediaGrid(post: FeedPost) {
         /** Closing hands a video that is open in the gallery back to its tile: it keeps playing there if the tile is in view, else the mini player carries it on. */
         fun close() {
             val open = center.item?.id
-            val inGallery = center.inlineHost?.startsWith("gallery:") == true
+            val inGallery = center.inlineHost?.startsWith(GALLERY_HOST_PREFIX) == true
             if (inGallery && open != null) videoItems().firstOrNull { MediaItem.ofAttachment(it, post.source).id == open }?.let { center.moveInline(tileKey(it)) }
             gallery = null
         }

@@ -207,7 +207,8 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
      */
     fun pageClosed(scope: String) {
         val host = inlineHost ?: return
-        if (host.startsWith(scope) && hostVisible && !inSystemPip && !presented) close()
+        // (A video open in a post's gallery is hosted as `gallery:<tile key>`: it belongs to the same page.)
+        if (host.removePrefix(GALLERY_HOST_PREFIX).startsWith(scope) && hostVisible && !inSystemPip && !presented) close()
     }
 
     /** The viewer's close button: with the video in Picture in Picture closing just hides the viewer; one opened from a post's own player goes back to the post still playing (the mini player carries it on if the post has scrolled away); otherwise it ends the video. */
@@ -268,3 +269,6 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
         presentedBeforePip = false
     }
 }
+
+/** The host-key prefix of the player a post's gallery draws a video in (the tile's own key follows it). */
+const val GALLERY_HOST_PREFIX = "gallery:"

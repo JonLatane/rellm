@@ -5,7 +5,7 @@
 #
 # Secrets: one set per brand, in that brand's own GitHub environment "android-<brand>" (Settings -> Environments: android-rellm,
 # android-bullcity, android-oakcity, android-jonline, ...; the job creates an environment if it's absent -- restrict each to the
-# `main` branch). Every environment holds five secrets of the same names, so a brand has its own Play app, service account and
+# `main` branch). Every environment holds these secrets of the same names, so a brand has its own Play app, service account and
 # upload key and never sees another's. Set them *only* there: a repository- or organization-level secret of the same name is
 # inherited by every brand's environment as a fallback (so one brand's job could sign with, or upload to, another brand's app) --
 # and this workflow can't tell where a value came from, so check Settings -> Secrets for repository- or organization-level secrets
@@ -14,7 +14,8 @@
 #   ANDROID_UPLOAD_KEYSTORE_BASE64   the upload keystore (.jks), base64-encoded
 #   ANDROID_KEYSTORE_PASSWORD        the keystore's password
 #   ANDROID_KEY_ALIAS                the key's alias in it
-#   ANDROID_KEY_PASSWORD             the key's password (often the same as the keystore's)
+#   ANDROID_KEY_PASSWORD             the key's password -- optional: leave it unset when the key has the keystore's password
+#                                    (what keytool's default keystore does); then ANDROID_KEYSTORE_PASSWORD is used for both
 #   PLAY_SERVICE_ACCOUNT_JSON        the Google Cloud service account's JSON key (the whole file), invited in Play Console with the
 #                                    "Release to testing tracks" permission on that app
 name: Android
@@ -38,6 +39,11 @@ on:
         options: [internal, alpha, beta]
         required: false
         default: "internal"
+      first_upload:
+        description: "Only build and sign the bundle and attach it to the run (to upload by hand as a new brand's first release); don't call Google Play. Runs on main only."
+        type: boolean
+        required: false
+        default: false
       status:
         description: "Release status. Empty: the repository variable ANDROID_PLAY_STATUS, else draft (see frontends/android/README.md)."
         type: choice
@@ -151,14 +157,23 @@ jobs:
           KEYSTORE: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           SERVICE_ACCOUNT: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          FIRST_UPLOAD: ${{ inputs.first_upload }}
         run: |
-          if [ -n "$KEYSTORE" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ] && [ -n "$SERVICE_ACCOUNT" ]; then
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "::notice title=Play upload skipped ($BRAND)::Set ANDROID_UPLOAD_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD and PLAY_SERVICE_ACCOUNT_JSON as secrets of the android-$BRAND environment to upload this brand. See frontends/android/README.md."
+          # ready: the bundle can be signed. publish: it can also be sent to Play (not for a first-upload run, which hands the bundle over
+          # to be uploaded by hand). The key's password is optional (it defaults to the keystore's).
+          echo "ready=false" >> "$GITHUB_OUTPUT"
+          echo "publish=false" >> "$GITHUB_OUTPUT"
+          if [ -n "$KEYSTORE" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ]; then
+            if [ "$FIRST_UPLOAD" = "true" ]; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+            elif [ -n "$SERVICE_ACCOUNT" ]; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              echo "publish=true" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+          if [ -z "$KEYSTORE" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || { [ "$FIRST_UPLOAD" != "true" ] && [ -z "$SERVICE_ACCOUNT" ]; }; then
+            echo "::notice title=Play upload skipped ($BRAND)::Set ANDROID_UPLOAD_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and PLAY_SERVICE_ACCOUNT_JSON (and, if the key's password differs from the keystore's, ANDROID_KEY_PASSWORD) as secrets of the android-$BRAND environment to upload this brand. See frontends/android/README.md."
           fi
 
       - uses: actions/checkout@v4
@@ -208,16 +223,25 @@ jobs:
           ANDROID_KEYSTORE_FILE: ${{ runner.temp }}/upload.jks
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: ./gradlew :app:bundleRelease --console=plain
 
+      - name: Keep the signed bundle (first upload)
+        if: steps.credentials.outputs.ready == 'true' && inputs.first_upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-${{ matrix.brand }}-first-upload-bundle
+          path: frontends/android/app/build/outputs/bundle/release/*.aab
+          retention-days: 3
+          if-no-files-found: error
+
       - name: Read the application ID
-        if: steps.credentials.outputs.ready == 'true'
+        if: steps.credentials.outputs.publish == 'true'
         id: app
         run: echo "id=$(sed -n 's/^applicationId=//p' frontends/android/brands/$BRAND/brand.properties)" >> "$GITHUB_OUTPUT"
 
       - name: Upload to Google Play
-        if: steps.credentials.outputs.ready == 'true'
+        if: steps.credentials.outputs.publish == 'true'
         env:
           PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
           APPLICATION_ID: ${{ steps.app.outputs.id }}
