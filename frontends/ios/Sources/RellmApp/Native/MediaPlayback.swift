@@ -851,27 +851,30 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
         settlingReturn = true
         settleToken += 1
         let token = settleToken
+        let host = inlineHost
         Task { @MainActor [weak self] in
             let started = ContinuousClock.now
-            var last: CGRect?
+            // Where the current still run began: each sample is compared with *this*, not with the sample before it, so a slow
+            // drift (under a point per sample) can't pass as "still".
+            var anchor: CGRect?
             var still = 0
             while true {
                 try? await Task.sleep(for: .milliseconds(50))
                 // (Cancelled, the window closed by its own X, or the video replaced: nothing to return.)
                 guard let self else { return }
-                guard self.settleToken == token, self.presented == nil, self.pip?.isPictureInPictureActive == true else {
+                // (A different host -- the gallery opened or closed over the post -- is another destination: this wait was for the old one.)
+                guard self.settleToken == token, self.presented == nil, self.inlineHost == host, self.pip?.isPictureInPictureActive == true else {
                     if self.settleToken == token { self.settlingReturn = false }
                     return
                 }
                 let frame = self.inlineFrameInWindow()
                 // (A missing frame -- the post's layer is in no view -- is never "settled": there is nothing to fly back to.)
-                if let frame, let previous = last, Self.sameSpot(previous, frame) { still += 1 } else { still = 0 }
-                last = frame
+                if let frame, let from = anchor, Self.sameSpot(from, frame) { still += 1 } else { still = 0; anchor = frame }
                 if still >= 3 || ContinuousClock.now - started > .seconds(3) { break }
             }
             guard let self, self.settleToken == token else { return }
             self.settlingReturn = false
-            guard self.presented == nil, self.pip?.isPictureInPictureActive == true else { return }
+            guard self.presented == nil, self.inlineHost == host, self.pip?.isPictureInPictureActive == true else { return }
             // The post has to be on screen to receive the video: with its layer detached (it unmounted or scrolled off while
             // we waited) the window stays floating until a visibility report brings it back.
             guard self.inlineFrameInWindow() != nil, self.visibleHosts.contains(self.inlineHost ?? "") else { return }
