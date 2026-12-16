@@ -62,9 +62,9 @@ The CI discovers brands from this directory, so a new one is built (and uploaded
 
 1. Add the directory above and merge it; PRs build it (lint + unsigned bundle) with no secrets.
 2. Do the *One-time Play Console setup* and *GitHub setup* below: create the app in Play Console, make the upload key, create the GitHub environment `android-<brand>` with its secrets, and invite the service account.
-3. Merge to `main` (or *Actions -> Android -> Run workflow* on `main` with the brand). CI builds and signs the bundle and uploads it to Internal testing through the Publishing API, **with no upload made by hand** -- Play accepted a brand-new app's first bundle this way (as a draft: see below).
-4. While the app's setup in Play Console is unfinished, Play accepts only `draft` releases, so finish the app's setup (store listing, content rating, data safety, target audience...) and roll the first draft out to Internal testing once in Play Console (*Review release -> Start rollout*). Until then run with `status` = `draft` (a manual run's input, or the repository variable `ANDROID_PLAY_STATUS`); an upload as `completed` is refused with a message saying so.
-5. From then on every push to `main` uploads as `completed` (the default) and the release goes out to the track's testers by itself.
+3. Merge to `main` (or *Actions -> Android -> Run workflow* on `main` with the brand). CI builds and signs the bundle and uploads it to Internal testing through the Publishing API, **with no upload made by hand** -- Play accepted a brand-new app's first bundle this way.
+4. While the app's setup in Play Console is unfinished (store listing, content rating, data safety, target audience...), Play accepts only `draft` releases: the upload script notices that Play refused a `completed` release and sends it again as a `draft` (the run shows a notice). Finish the setup and roll that draft out to Internal testing once in Play Console (*Review release -> Start rollout*).
+5. From then on every push to `main` uploads as `completed` (the default) and the release goes out to the track's testers by itself. Store text for each brand is drafted in `docs/branding/<brand>/store-listing.md`.
 
 ## CI and Google Play
 
@@ -118,9 +118,16 @@ The upload job runs nothing it downloads while holding signing material: no thir
 uses only the Python standard library (and `openssl` to sign the service account's OAuth assertion) to call the Play Developer API.
 A new release is uploaded as `completed` (rolled out to the track's testers) unless you ask for `draft`: a manual run's `status` input, or the
 repository variable `ANDROID_PLAY_STATUS` (*Settings -> Secrets and variables -> Actions -> Variables*; no PR needed), which applies to every brand.
-While an app's setup in Play Console is unfinished Play accepts only `draft` releases, so a `completed` upload for such an app fails with Play's message; finish the setup
-(a draft that the first upload left is rolled out from *Review release -> Start rollout*), or set the variable to `draft` meanwhile. The very first
+While an app's setup in Play Console is unfinished Play accepts only `draft` releases; the upload script then sends the release again as a `draft` (and
+says so in the run), so nothing has to be set beforehand. Roll that draft out from *Review release -> Start rollout* once the setup is done. The very first
 upload needs no manual step: the Publishing API accepted a new app's first bundle as a draft (observed for all four brands on the run that merged the Android app).
+
+### Release notes ("What's new")
+
+Every upload carries release notes (en-US; Play shows 500 characters at most, and the script cuts a longer text at a line). By default they are the
+last eight commits to `frontends/android` or `protos` on `main`, one per line, a PR's number dropped. To say it better for a release, commit
+`frontends/android/release-notes/en-US.txt`: while that file exists it is sent instead (delete or rewrite it for the next release). For one other
+language, Play wants one more `releaseNotes` entry; `scripts/play_upload.py` sends en-US only.
 
 ## Push notifications (Firebase Cloud Messaging)
 

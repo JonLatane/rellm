@@ -164,6 +164,8 @@ jobs:
 
       - uses: actions/checkout@v4
         if: steps.credentials.outputs.ready == 'true'
+        with:
+          fetch-depth: 100 # the release notes are the recent history
       - uses: actions/setup-java@v4
         if: steps.credentials.outputs.ready == 'true'
         with:
@@ -217,6 +219,19 @@ jobs:
         id: app
         run: echo "id=$(sed -n 's/^applicationId=//p' frontends/android/brands/$BRAND/brand.properties)" >> "$GITHUB_OUTPUT"
 
+      - name: Write the release notes
+        if: steps.credentials.outputs.ready == 'true'
+        run: |
+          # "What's new" for this release: frontends/android/release-notes/en-US.txt when someone wrote one for it, else the last few
+          # commits to the app (or the protocol it is generated from) on main, a PR's number dropped. Play shows at most 500 characters;
+          # scripts/play_upload.py cuts a longer text at a line.
+          notes="$RUNNER_TEMP/release-notes.txt"
+          if [ -s frontends/android/release-notes/en-US.txt ]; then
+            cp frontends/android/release-notes/en-US.txt "$notes"
+          else
+            git log -n 8 --first-parent --format='- %s' -- frontends/android protos | sed -E 's/ \(#[0-9]+\)$//' > "$notes"
+          fi
+
       - name: Upload to Google Play
         if: steps.credentials.outputs.ready == 'true'
         env:
@@ -224,15 +239,16 @@ jobs:
           APPLICATION_ID: ${{ steps.app.outputs.id }}
           TRACK: ${{ inputs.track || 'internal' }}
           # `completed` (rolled out to the track) unless a manual run picks `draft` or the repository variable ANDROID_PLAY_STATUS says
-          # so. Play accepts only `draft` while an app's setup in Play Console is unfinished (the upload then fails with a message
-          # saying so): finish the setup, or set ANDROID_PLAY_STATUS to `draft` meanwhile.
+          # so. Play accepts only `draft` while an app's setup in Play Console is unfinished: play_upload.py then sends the release
+          # again as a draft (and says so), so nothing has to be set beforehand.
           STATUS: ${{ inputs.status || vars.ANDROID_PLAY_STATUS || 'completed' }}
         run: |
           set -euo pipefail
           bundle="$(ls frontends/android/app/build/outputs/bundle/release/*.aab | head -n 1)"
           python3 frontends/android/scripts/play_upload.py \
             --package "$APPLICATION_ID" --bundle "$bundle" --track "$TRACK" --status "$STATUS" \
-            --mapping frontends/android/app/build/outputs/mapping/release/mapping.txt
+            --mapping frontends/android/app/build/outputs/mapping/release/mapping.txt \
+            --notes "$RUNNER_TEMP/release-notes.txt"
 
       - name: Remove the keystore
         if: always()
