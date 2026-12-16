@@ -33,6 +33,12 @@ light or dark backgrounds, and the source of Rellm's `favicon.ico`, which reads 
 Corners are never part of the artwork: whoever shows a square icon rounds it (iOS, the iOS app's splash screen) or
 uses `icon-rounded.png`, which is rendered with the same radius as iOS (22.37% of the width).
 
+## Store listings
+
+Each brand has a `store-listing.md`: draft text for its Google Play and App Store pages (name, short description, subtitle, promotional text, keywords,
+the shared long description and the first release's "what's new"), within the stores' length limits, with a list of what to check before publishing.
+Nothing reads them; they are there to paste from. Keep them in step with the apps when a headline feature is added or removed.
+
 ## Who uses these
 
 - **The iOS app** (`frontends/ios`): each brand's `Brands/<brand>/AppIcon.png` is a symlink to `icon.png` here (Rellm's
