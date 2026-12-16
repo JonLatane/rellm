@@ -539,6 +539,10 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
     /// Which wait that is: a float for another post (the video moved on while one was pending) replaces it, and the old wait, seeing
     /// its token gone, neither starts PiP, pauses nor clears the new one.
     private var floatToken = 0
+    /// A return from Picture in Picture is waiting for the post's player to stop moving (`stopPictureInPictureWhenSettled`), and
+    /// which wait that is (a hide or a close cancels it by moving the token on).
+    private var settlingReturn = false
+    private var settleToken = 0
     private var statusObservation: NSKeyValueObservation?
     private var displayObserver: Any?
     private weak var displayObserverPlayer: AVPlayer?
@@ -727,6 +731,8 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
             if returnAfterStart { returnAfterStart = false; returnWhenVisible = true }
             // (Floating already -- the reader's own PiP button -- and then scrolled away: it comes back when the post does.)
             if pip?.isPictureInPictureActive == true, presented == nil { returnWhenVisible = true }
+            // (A return that was waiting for the post to settle is off: the post is gone again, the window stays out.)
+            cancelSettlingReturn()
             inlineScrolledAway(host: host)
         }
     }
@@ -816,13 +822,71 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
     /// The post's player, from the PiP window: the video comes back into the post.
     func returnFromPictureInPicture() {
         if pip?.isPictureInPictureActive == true {
-            returningInline = true
-            resumeOnStop = progress.isPlaying
-            pip?.stopPictureInPicture()
+            stopPictureInPictureWhenSettled()
         } else if isPictureInPicture {
             // The window is the full-screen viewer's own (not ours to stop): open the viewer, which is where it restores to.
             expand()
         }
+    }
+
+    private func cancelSettlingReturn() {
+        guard settlingReturn else { return }
+        settleToken += 1
+        settlingReturn = false
+    }
+
+    /// Where the post's player is on the screen (the window's coordinates), or nil while its layer is in no view.
+    private func inlineFrameInWindow() -> CGRect? {
+        guard inlineLayer.superlayer != nil, inlineLayer.bounds.width > 0 else { return nil }
+        return inlineLayer.convert(inlineLayer.bounds, to: nil)
+    }
+
+    /// Closes the floating window so the video flies back into the post -- once the post has stopped moving. The system animates the
+    /// window to where the player is *when it starts* and there is no way to steer it afterwards, so a return started while the
+    /// reader is still scrolling lands where the player used to be. So: sample the player's place every 50 ms and start the
+    /// animation after it has held still for 150 ms (or after 3 s of scrolling, which is no worse than before). A post that
+    /// leaves the screen again in the meantime cancels the return (`cancelSettlingReturn`), and so does anything that ends the video.
+    private func stopPictureInPictureWhenSettled() {
+        guard !settlingReturn, !returningInline else { return }
+        settlingReturn = true
+        settleToken += 1
+        let token = settleToken
+        let host = inlineHost
+        Task { @MainActor [weak self] in
+            let started = ContinuousClock.now
+            // Where the current still run began: each sample is compared with *this*, not with the sample before it, so a slow
+            // drift (under a point per sample) can't pass as "still".
+            var anchor: CGRect?
+            var still = 0
+            while true {
+                try? await Task.sleep(for: .milliseconds(50))
+                // (Cancelled, the window closed by its own X, or the video replaced: nothing to return.)
+                guard let self else { return }
+                // (A different host -- the gallery opened or closed over the post -- is another destination: this wait was for the old one.)
+                guard self.settleToken == token, self.presented == nil, self.inlineHost == host, self.pip?.isPictureInPictureActive == true else {
+                    if self.settleToken == token { self.settlingReturn = false }
+                    return
+                }
+                let frame = self.inlineFrameInWindow()
+                // (A missing frame -- the post's layer is in no view -- is never "settled": there is nothing to fly back to.)
+                if let frame, let from = anchor, Self.sameSpot(from, frame) { still += 1 } else { still = 0; anchor = frame }
+                if still >= 3 || ContinuousClock.now - started > .seconds(3) { break }
+            }
+            guard let self, self.settleToken == token else { return }
+            self.settlingReturn = false
+            guard self.presented == nil, self.inlineHost == host, self.pip?.isPictureInPictureActive == true else { return }
+            // The post has to be on screen to receive the video: with its layer detached (it unmounted or scrolled off while
+            // we waited) the window stays floating until a visibility report brings it back.
+            guard self.inlineFrameInWindow() != nil, self.visibleHosts.contains(self.inlineHost ?? "") else { return }
+            self.returningInline = true
+            self.resumeOnStop = self.progress.isPlaying
+            self.pip?.stopPictureInPicture()
+        }
+    }
+
+    /// Whether two samples of the player's place are the same spot (within a point).
+    private static func sameSpot(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.minX - b.minX) < 1 && abs(a.minY - b.minY) < 1 && abs(a.width - b.width) < 1 && abs(a.height - b.height) < 1
     }
 
     /// Ends the video: the viewer closes, PiP (if on) goes away and the place is remembered.
@@ -847,6 +911,8 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
         returnHosts = [:]
         floatingHost = nil
         floatToken += 1
+        settleToken += 1
+        settlingReturn = false
         hostHidden = false
         playbackSession += 1
         inlineLayer.player = nil
