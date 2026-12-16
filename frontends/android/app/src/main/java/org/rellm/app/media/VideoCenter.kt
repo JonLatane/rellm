@@ -183,7 +183,21 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
 
     /** The post showing the video came into view or left it (scrolled, its page left, its tab deselected). */
     fun inlineVisibility(host: String, visible: Boolean) {
+        // (Kept for every player, not only the one drawing the video, so a video handed back to a post knows whether the post is in view.)
+        if (visible) visibleHosts += host else visibleHosts -= host
         if (inlineHost == host) hostVisible = visible
+    }
+
+    private val visibleHosts = HashSet<String>()
+
+    /**
+     * Hands the open video to another on-screen player without stopping it: the gallery opening over the post's tile, and closing back to it. If
+     * the player it goes back to is out of view (its post scrolled away, or no longer composed) the mini player carries it on.
+     */
+    fun moveInline(host: String?) {
+        if (!isOpen) return
+        inlineHost = host
+        hostVisible = host == null || host in visibleHosts
     }
 
     /**
@@ -196,11 +210,11 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
         if (host.startsWith(scope) && hostVisible && !inSystemPip && !presented) close()
     }
 
-    /** The viewer's close button: with the video in Picture in Picture closing just hides the viewer; one opened from a post's own player goes back to the post, paused where it was; otherwise it ends the video. */
+    /** The viewer's close button: with the video in Picture in Picture closing just hides the viewer; one opened from a post's own player goes back to the post still playing (the mini player carries it on if the post has scrolled away); otherwise it ends the video. */
     fun dismissViewer() {
         when {
             inSystemPip -> presented = false
-            inlineHost != null -> { player?.pause(); presented = false }
+            inlineHost != null -> presented = false
             else -> close()
         }
     }

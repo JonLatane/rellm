@@ -113,9 +113,9 @@ class BlueskyApi(private val transport: HttpTransport = OkHttpTransport(), priva
         return FeedPage(json["feed"].array, json["cursor"].text)
     }
 
-    suspend fun postThread(uri: String, host: String?, accessJwt: String?, appView: String? = null): JSON {
+    suspend fun postThread(uri: String, host: String?, accessJwt: String?, appView: String? = null, conversation: Boolean = true): JSON {
         val anonymous = appView?.takeIf(::isSafePdsHost) ?: PUBLIC_HOST
-        return get(if (accessJwt == null) anonymous else (host ?: DEFAULT_PDS), "app.bsky.feed.getPostThread", listOf("uri" to uri, "depth" to "6", "parentHeight" to "20"), accessJwt)
+        return get(if (accessJwt == null) anonymous else (host ?: DEFAULT_PDS), "app.bsky.feed.getPostThread", listOf("uri" to uri, "depth" to (if (conversation) "6" else "0"), "parentHeight" to (if (conversation) "20" else "0")), accessJwt)
     }
 
     suspend fun profile(actor: String, host: String?, accessJwt: String?): JSON =

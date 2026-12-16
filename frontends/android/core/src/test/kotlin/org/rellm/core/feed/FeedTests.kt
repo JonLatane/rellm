@@ -2,6 +2,7 @@ package org.rellm.core.feed
 
 import org.rellm.core.CalendarSpan
 import org.rellm.core.FeedOrder
+import org.rellm.core.ServerEndpoint
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -584,5 +585,28 @@ class PerAccountFrontierTests {
         // Once it answers, its posts take their place and the usual frontier applies again.
         pager.land(src, listOf(post(src, "f1", 120, "failed"), post(src, "f2", 80, "failed")), "m:1,1", unfinishedAuthors = listOf("me", "failed"))
         assertEquals(listOf("f1", "m1"), pager.safe().map { it.sourceId }, "safe down to the newest-reaching unfinished account (80), f2 ties it")
+    }
+}
+
+class AudioWaveformTests {
+    private val adapter = RellmAdapter(ServerEndpoint("rellm.org")!!)
+
+    private fun size(conversion: rellm.MediaOuterClass.MediaConversion, type: String) =
+        rellm.MediaOuterClass.MediaSize.newBuilder().setConversion(conversion).setContentType(type).build()
+
+    @Test
+    fun anAudioTrackInAPostShowsItsWaveformNotItsCoverArt() {
+        var track = rellm.MediaOuterClass.MediaReference.newBuilder().setId("a1")
+            .addSizes(size(rellm.MediaOuterClass.MediaConversion.MEDIA_CONVERSION_ORIGINAL, "audio/mpeg")).build()
+        assertNull(adapter.feedMedia(track)?.previewUrl, "no waveform made yet: nothing is asked for")
+        assertFalse(adapter.feedMedia(track)!!.previewIsWaveform)
+        track = track.toBuilder()
+            .addSizes(size(rellm.MediaOuterClass.MediaConversion.AUDIO_COVER_ART_MEDIUM, "image/jpeg"))
+            .addSizes(size(rellm.MediaOuterClass.MediaConversion.AUDIO_PREVIEW_THUMBNAIL_SMALL, "image/png")).build()
+        assertEquals("https://rellm.org/media/a1?size=audio_preview_small", adapter.feedMedia(track)?.previewUrl, "the waveform, not the cover")
+        track = track.toBuilder().addSizes(size(rellm.MediaOuterClass.MediaConversion.AUDIO_PREVIEW_THUMBNAIL_MEDIUM, "image/png")).build()
+        assertEquals("https://rellm.org/media/a1?size=audio_preview_medium", adapter.feedMedia(track)?.previewUrl, "the medium one when there is one")
+        assertTrue(adapter.feedMedia(track)!!.previewIsWaveform)
+        assertEquals(FeedMediaKind.AUDIO, adapter.feedMedia(track)?.kind)
     }
 }

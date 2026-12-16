@@ -29,11 +29,24 @@ class Stars(context: Context) {
         }
     }
 
-    fun isStarred(post: FeedPost) = items.any { it.key == post.id }
+    /**
+     * Whether [saved] is this post: the same key, or -- for Mastodon, whose status ID means something only to the instance that served it --
+     * the same address (the same status starred through another instance, e.g. an account's favourites, has another ID there).
+     */
+    private fun matches(saved: StarredPost, post: FeedPost): Boolean =
+        saved.key == post.id || (post.source.kind == SourceKind.MASTODON && saved.kind == SourceKind.MASTODON && post.permalink != null && saved.permalink == post.permalink)
+
+    fun isStarred(post: FeedPost) = items.any { matches(it, post) }
+
+    /** Stars (`starred`) or unstars a post; returns whether that changed anything. */
+    fun set(post: FeedPost, starred: Boolean): Boolean {
+        if (isStarred(post) == starred) return false
+        toggle(post)
+        return true
+    }
 
     fun toggle(post: FeedPost) {
-        val existing = items.indexOfFirst { it.key == post.id }
-        if (existing >= 0) items.removeAt(existing)
+        if (isStarred(post)) items.removeAll { matches(it, post) }
         else items.add(0, StarredPost(post.id, post.source.kind, post.source.host, post.sourceId, post.author.name, post.title, post.content.joinToString("\n") { it.plainText }.take(280), post.permalink, System.currentTimeMillis()))
         save()
     }

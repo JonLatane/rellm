@@ -161,6 +161,9 @@ private fun DeviceStar(entry: StarredPost, starred: StarredModel, nav: Nav) {
     val theme = LocalAppTheme.current
     val post = starred.posts[entry.key]
     when {
+        post != null -> CompositionLocalProvider(LocalMediaScope provides "starred-device") { PostCard(post, onOpen = { nav.closePanel(); nav.push(routeOf(post)) }) }
+        entry.key in starred.missing -> StarNote("This post isn't available any more", "Remove", { model.stars.remove(entry.key); model.refreshStarBadges() })
+        // A Mastodon/Bluesky bookmark shows what was saved of it while its network is read (or when it can't be) -- with a way to remove it.
         entry.kind != SourceKind.RELLM -> Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(theme.surfaceVariant).clickable {
                 nav.closePanel(); nav.push(Route.Federated(FeedSource(entry.kind, entry.host), entry.sourceId))
@@ -169,21 +172,21 @@ private fun DeviceStar(entry: StarredPost, starred: StarredModel, nav: Nav) {
         ) {
             Column(Modifier.weight(1f)) {
                 Text(entry.title ?: entry.text.take(80), fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text("${entry.author} · ${timeAgo(Instant.ofEpochMilli(entry.savedAt))}", fontSize = 12.sp, color = theme.muted)
+                Text("${entry.author} · ${timeAgo(Instant.ofEpochMilli(entry.savedAt))}" + if (entry.key in starred.failed) " · couldn't load" else "", fontSize = 12.sp, color = theme.muted)
             }
+            if (entry.key in starred.failed) TextButton({ starred.load() }) { Text("Retry") }
             IconButton({ model.stars.remove(entry.key); model.refreshStarBadges() }) { Icon(Icons.Filled.Close, "Remove") }
         }
-        post != null -> CompositionLocalProvider(LocalMediaScope provides "starred-device") { PostCard(post, onOpen = { nav.closePanel(); nav.push(routeOf(post)) }) }
-        entry.key in starred.missing -> StarNote("This post isn't available any more", "Remove") { model.stars.remove(entry.key); model.refreshStarBadges() }
-        entry.key in starred.failed -> StarNote("Couldn't load this post", "Retry") { starred.load() }
+        entry.key in starred.failed -> StarNote("Couldn't load this post", "Retry", { starred.load() }, "Remove") { model.stars.remove(entry.key); model.refreshStarBadges() }
         else -> Loading(Modifier.fillMaxWidth().padding(16.dp))
     }
 }
 
 @Composable
-private fun StarNote(text: String, action: String, onClick: () -> Unit) {
+private fun StarNote(text: String, action: String, onClick: () -> Unit, secondary: String? = null, onSecondary: () -> Unit = {}) {
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(LocalAppTheme.current.surfaceVariant).padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(text, Modifier.weight(1f), color = LocalAppTheme.current.muted)
+        if (secondary != null) TextButton(onSecondary) { Text(secondary) }
         TextButton(onClick) { Text(action) }
     }
 }

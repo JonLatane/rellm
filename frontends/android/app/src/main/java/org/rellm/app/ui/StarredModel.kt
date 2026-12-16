@@ -23,6 +23,8 @@ import org.rellm.core.federation.MastodonException
 import org.rellm.core.feed.FeedFailure
 import org.rellm.core.feed.FeedLoader
 import org.rellm.core.feed.FeedPost
+import org.rellm.core.feed.FeedSource
+import org.rellm.core.feed.FederatedPostLoader
 import org.rellm.core.feed.SourceKind
 import java.util.UUID
 
@@ -71,10 +73,15 @@ class StarredModel(private val app: AppModel) {
 
     // Stars on this device
 
-    /** Fetches the starred posts not shown yet; [refreshAll] (pull to refresh) asks for every one again, so an edited post updates and a deleted one says so. */
+    private val federatedPosts by lazy { FederatedPostLoader(app.accounts) }
+
+    /**
+     * Fetches the starred posts not shown yet; [refreshAll] (pull to refresh) asks for every one again, so an edited post updates and a deleted one
+     * says so. A Rellm post is read from its own server; a Mastodon or Bluesky one from its own network (the post alone, no conversation).
+     */
     fun load(refreshAll: Boolean = false) {
         scope.launch {
-            val entries = app.stars.items.filter { it.kind == SourceKind.RELLM && (refreshAll || posts[it.key] == null) }
+            val entries = app.stars.items.filter { refreshAll || posts[it.key] == null }
             if (entries.isEmpty()) return@launch
             loading = true
             try {
@@ -82,11 +89,13 @@ class StarredModel(private val app: AppModel) {
                     entries.map { entry ->
                         async {
                             try {
-                                val post = app.dataSource(entry.host).post(entry.sourceId)
+                                val post = if (entry.kind == SourceKind.RELLM) app.dataSource(entry.host).post(entry.sourceId)
+                                else federatedPosts.post(FeedSource(entry.kind, entry.host), entry.sourceId)
                                 Triple(entry.key, post, post == null)
                             } catch (e: CancellationException) { throw e } catch (e: Exception) {
-                                // A server that didn't answer isn't a post that is gone: it is left to try again.
-                                Triple(entry.key, null, false)
+                                // A server that didn't answer isn't a post that is gone: it is left to try again. A Mastodon status the instance says
+                                // it doesn't have (404) or has removed (410) is gone.
+                                Triple(entry.key, null, e is MastodonException && (e.status == 404 || e.status == 410))
                             }
                         }
                     }.awaitAll()
@@ -208,6 +217,46 @@ class StarredModel(private val app: AppModel) {
     private var starsInFlight by mutableStateOf<Set<String>>(emptySet())
     /** Why the last star couldn't be saved, and for which post; that post's button shows it and clears it (so only one message is up however many cards are on screen). */
     var serverStarError by mutableStateOf<Pair<String, String>?>(null)
+    /** The state a network write was refused for, per post: an ordinary tap forgets it, "Try Again" sends it. */
+    private var failedStarWrites by mutableStateOf<Map<String, Boolean>>(emptyMap())
+
+    fun hasFailedStar(post: FeedPost): Boolean = post.id in failedStarWrites
+
+    /**
+     * What a Mastodon/Bluesky post's heart shows: bookmarked on this device *or* starred on the network. (The star of a post of a network the
+     * reader has no account on is the bookmark alone.)
+     */
+    fun isFederatedStarred(post: FeedPost): Boolean {
+        if (app.stars.isStarred(post)) return true
+        val account = serverStarAccount(post) ?: return false
+        return isServerStarred(post, account)
+    }
+
+    /**
+     * The heart on a Mastodon/Bluesky post. A tap goes by what the heart shows: filled takes both the bookmark and the network's star off, empty
+     * puts both on (so a bookmark made while signed out is taken off, not liked, after signing in). The device is set at once; the network is
+     * asked only if it disagrees, and a refusal leaves the bookmark and says why (the error's "Try Again" repeats the refused state).
+     */
+    fun toggleFederatedStar(post: FeedPost) {
+        val account = serverStarAccount(post)
+        // (A tap while the last one is still being answered is ignored.)
+        if (account != null && starKey(account, post) in starsInFlight) return
+        val starring = !isFederatedStarred(post)
+        failedStarWrites = failedStarWrites - post.id
+        applyFederatedStar(post, account, starring)
+    }
+
+    /** Sends again the star state that was refused. */
+    fun retryFailedStar(post: FeedPost) {
+        val starring = failedStarWrites[post.id] ?: return
+        serverStarError = null
+        applyFederatedStar(post, serverStarAccount(post), starring)
+    }
+
+    private fun applyFederatedStar(post: FeedPost, account: String?, starring: Boolean) {
+        if (app.stars.set(post, starring)) app.refreshStarBadges()
+        if (account != null) toggleServerStar(post, account, starring)
+    }
 
     /** One post, however it was reached: a Mastodon status is named by its address (its ID means something only to the instance that served it, so two copies of one post have two IDs), a Bluesky post by its `at://` URI. */
     private fun starKey(accountId: String, post: FeedPost): String {
@@ -236,18 +285,22 @@ class StarredModel(private val app: AppModel) {
     }
 
     /** The count to show: what the instance last said, else the post's own count moved by what was done here. */
-    fun serverStarCount(post: FeedPost, accountId: String): Int {
+    fun serverStarCount(post: FeedPost, accountId: String?): Int {
+        // (No account of that network: the network's own count is left alone.)
+        if (accountId == null) return post.likeCount
         val key = starKey(accountId, post)
         return serverStarCounts[key] ?: maxOf(0, post.likeCount + (serverStarDeltas[key] ?: 0))
     }
 
     /** Favourites / likes the post through the account chosen for it, or takes it back. The card shows the change at once and goes back to what it was ([serverStarError] set) if the network refuses it. */
-    fun toggleServerStar(post: FeedPost, account: String? = null) {
+    fun toggleServerStar(post: FeedPost, account: String? = null, starring: Boolean? = null) {
         // (The account the button showed, so the change is made by the account whose state it displayed.)
         val accountId = account ?: serverStarAccount(post) ?: return
         val key = starKey(accountId, post)
         if (key in starsInFlight) return
-        val starring = !isServerStarred(post, accountId)
+        val starring = starring ?: !isServerStarred(post, accountId)
+        // (Asking the network for what it already says would be a no-op write, and would move the count.)
+        if (starring == isServerStarred(post, accountId)) return
         val before = Triple(serverStarOverrides[key], serverStarDeltas[key], serverStarCounts[key])
         starsInFlight = starsInFlight + key
         serverStarOverrides = serverStarOverrides + (key to starring)
@@ -263,6 +316,7 @@ class StarredModel(private val app: AppModel) {
                     ServerStarResult.Unchanged -> serverStarDeltas = if (before.second == null) serverStarDeltas - key else serverStarDeltas + (key to before.second!!)
                 }
                 starWrites = starWrites + (key to starring)
+                failedStarWrites = failedStarWrites - post.id
                 // The account's list shows it too, so the Server tab and its count follow.
                 groups = groups.map { g ->
                     if (g.id != accountId) g else g.copy(posts = g.posts.filterNot { sameStatus(it, post) }.let { if (starring) listOf(post) + it else it })
@@ -274,6 +328,7 @@ class StarredModel(private val app: AppModel) {
                 serverStarOverrides = before.first?.let { serverStarOverrides + (key to it) } ?: (serverStarOverrides - key)
                 serverStarDeltas = before.second?.let { serverStarDeltas + (key to it) } ?: (serverStarDeltas - key)
                 serverStarCounts = before.third?.let { serverStarCounts + (key to it) } ?: (serverStarCounts - key)
+                failedStarWrites = failedStarWrites + (post.id to starring)
                 serverStarError = post.id to starFailure(e)
             } finally {
                 starsInFlight = starsInFlight - key

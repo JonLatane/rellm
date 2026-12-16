@@ -166,13 +166,20 @@ private fun Poster(item: RellmMedia, modifier: Modifier = Modifier, play: Boolea
  * [hostKey] names this player (the same video can be in two posts), kept by the caller so a post the lazy list rebuilds is still the one playing.
  */
 @Composable
-fun InlineVideo(item: RellmMedia, hostKey: String, modifier: Modifier = Modifier, aspect: Float = 16f / 9f) {
+fun InlineVideo(
+    item: RellmMedia, hostKey: String, modifier: Modifier = Modifier, aspect: Float = 16f / 9f,
+    /** What the expand button does (a post opens its photos-and-videos gallery on this video); null: the full-screen viewer. */
+    onExpand: (() -> Unit)? = null,
+    /** Inside the gallery: already full screen, so no expand button. */
+    inGallery: Boolean = false,
+) {
     val center = LocalModel.current.video
     val current = center.inlineHost == hostKey && center.item?.id == item.id
     var fraction by remember { mutableFloatStateOf(1f) }
     val visible = fraction >= 0.35f
     // In view = in the scroll view's window; a player that leaves composition (its page or tab went) is out of view as well.
-    LaunchedEffect(visible, current) { if (current) center.inlineVisibility(hostKey, visible) }
+    // (Reported even while another player has the video, so handing it back knows whether this one is in view.)
+    LaunchedEffect(visible, current) { center.inlineVisibility(hostKey, visible) }
     DisposableEffect(hostKey) { onDispose { center.inlineVisibility(hostKey, false) } }
     Box(modifier.fillMaxWidth().aspectRatio(aspect).clip(RoundedCornerShape(10.dp)).background(Color.Black).reportsVisibleFraction { fraction = it }) {
         when {
@@ -180,41 +187,61 @@ fun InlineVideo(item: RellmMedia, hostKey: String, modifier: Modifier = Modifier
             center.inSystemPip || center.presented -> Box(Modifier.fillMaxSize().background(Color.Black))
             else -> {
                 VideoSurface(center.player, Modifier.fillMaxSize(), rebindKey = if (visible) "in view" else null)
-                InlineControls(center)
+                InlineControls(center, if (inGallery) null else (onExpand ?: { center.expand() }))
             }
         }
     }
 }
 
-/** Play/pause, a scrubber, the time, Picture in Picture and expand over the inline video. A tap on the picture toggles play. */
+/**
+ * Play/pause, a scrubber, the time, Picture in Picture and expand over the inline video; a tap on the picture toggles play. In a player 300 dp
+ * wide or more it is one row; in a narrower one (a tile of a two-column grid) a thin scrubber row sits above a row of play, one-line
+ * "0:09 / 0:11" and the buttons -- one row would squeeze the scrubber to a blob and wrap the times.
+ */
 @Composable
-private fun InlineControls(center: VideoCenter) {
+private fun InlineControls(center: VideoCenter, onExpand: (() -> Unit)?) {
     val progress = center.progress
     val activity = LocalContext.current.findActivity()
     var scrubbing by remember { mutableStateOf<Float?>(null) }
-    Box(Modifier.fillMaxSize()) {
+    val sliderColors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color.White.copy(alpha = 0.3f))
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+        val wide = maxWidth >= 300.dp
         Box(Modifier.fillMaxSize().clickable(indication = null, interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }) { center.togglePlay() })
         if (center.failed) Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
             Text("Couldn't play this", color = Color.White, fontSize = 13.sp)
             Icon(Icons.Filled.Refresh, "Try again", tint = Color.White, modifier = Modifier.size(44.dp).clickable { center.togglePlay() })
         } else if (progress.isBuffering && !progress.isPlaying) CircularProgressIndicator(Modifier.align(Alignment.Center).size(36.dp), color = Color.White)
         else if (!progress.isPlaying) Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.align(Alignment.Center).size(56.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)).padding(8.dp))
-        Row(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f)))).padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton({ center.togglePlay() }, Modifier.size(36.dp)) { Icon(if (progress.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (progress.isPlaying) "Pause" else "Play", tint = Color.White) }
-            Text(clock(scrubbing?.toLong() ?: progress.positionMs), color = Color.White, fontSize = 11.sp)
-            if (progress.durationMs > 0) {
-                Slider(
-                    scrubbing ?: progress.positionMs.toFloat(), { scrubbing = it }, Modifier.weight(1f).height(24.dp).padding(horizontal = 6.dp),
-                    valueRange = 0f..progress.durationMs.toFloat(), onValueChangeFinished = { scrubbing?.let { center.seekTo(it.toLong()) }; scrubbing = null },
-                    colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color.White.copy(alpha = 0.3f)),
-                )
-                Text(clock(progress.durationMs), color = Color.White, fontSize = 11.sp)
-            } else Spacer(Modifier.weight(1f))
+        @Composable
+        fun playButton() = IconButton({ center.togglePlay() }, Modifier.size(36.dp)) { Icon(if (progress.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (progress.isPlaying) "Pause" else "Play", tint = Color.White) }
+        @Composable
+        fun scrubber(modifier: Modifier) = Slider(
+            scrubbing ?: progress.positionMs.toFloat(), { scrubbing = it }, modifier.height(24.dp),
+            valueRange = 0f..progress.durationMs.toFloat(), onValueChangeFinished = { scrubbing?.let { center.seekTo(it.toLong()) }; scrubbing = null }, colors = sliderColors,
+        )
+        @Composable
+        fun buttons() {
             if (center.canPictureInPicture && activity != null) IconButton({ center.enterSystemPip(activity) }, Modifier.size(36.dp)) { Icon(Icons.Filled.PictureInPictureAlt, "Picture in picture", tint = Color.White) }
-            IconButton({ center.expand() }, Modifier.size(36.dp)) { Icon(Icons.Filled.Fullscreen, "Full screen", tint = Color.White) }
+            if (onExpand != null) IconButton(onExpand, Modifier.size(36.dp)) { Icon(Icons.Filled.Fullscreen, "Full screen", tint = Color.White) }
+        }
+        val shade = Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f))))
+        val position = clock(scrubbing?.toLong() ?: progress.positionMs)
+        if (wide) Row(shade.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            playButton()
+            Text(position, color = Color.White, fontSize = 11.sp, maxLines = 1)
+            if (progress.durationMs > 0) {
+                scrubber(Modifier.weight(1f).padding(horizontal = 6.dp))
+                Text(clock(progress.durationMs), color = Color.White, fontSize = 11.sp, maxLines = 1)
+            } else Spacer(Modifier.weight(1f))
+            buttons()
+        } else Column(shade.padding(horizontal = 4.dp)) {
+            if (progress.durationMs > 0) scrubber(Modifier.fillMaxWidth().padding(horizontal = 8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                playButton()
+                Text(if (progress.durationMs > 0) "$position / ${clock(progress.durationMs)}" else position, color = Color.White, fontSize = 11.sp, maxLines = 1, softWrap = false)
+                Spacer(Modifier.weight(1f))
+                buttons()
+            }
         }
     }
 }
@@ -377,6 +404,8 @@ fun ImageGallery(
     actions: (@Composable (Int) -> Unit)? = null,
     /** A details panel for the photo showing, behind an info button. */
     details: (@Composable (Int) -> Unit)? = null,
+    /** A page that is a video (the item, and the key of the player that draws it) rather than a photo -- a post's gallery pages through both. */
+    videoAt: ((Int) -> Pair<RellmMedia, String>?)? = null,
     onClose: () -> Unit,
 ) {
     val model = LocalModel.current
@@ -410,7 +439,9 @@ fun ImageGallery(
                     scaleX = shrink; scaleY = shrink; translationY = closeDrag
                 },
             ) { page ->
-                ZoomablePhoto(
+                val video = videoAt?.invoke(page)
+                if (video != null) GalleryVideoPage(video.first, video.second, page == pager.currentPage)
+                else ZoomablePhoto(
                     model.authorize(urls[page]), alts.getOrNull(page)?.ifEmpty { null },
                     onCloseDrag = { dy -> if (!closing) { springBack?.cancel(); springBack = null; closeDrag += dy } },
                     onCloseDragCancel = { if (!closing) springBack = scope.launch { animate(closeDrag, 0f, animationSpec = spring(stiffness = Spring.StiffnessMedium)) { v, _ -> closeDrag = v } } },
@@ -441,6 +472,19 @@ fun ImageGallery(
                 Text(it, color = Color.White, fontSize = 13.sp, modifier = Modifier.align(Alignment.BottomStart).alpha(fadeChrome).padding(16.dp).padding(bottom = 28.dp).background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(6.dp)).padding(8.dp))
             }
         }
+    }
+}
+
+/**
+ * A video page of a post's gallery: the post's own inline player (poster, then the controls) without an expand button, since it is already full
+ * screen. Swiping to another page pauses it.
+ */
+@Composable
+private fun GalleryVideoPage(item: RellmMedia, hostKey: String, active: Boolean) {
+    val center = LocalModel.current.video
+    LaunchedEffect(active) { if (!active && center.inlineHost == hostKey) center.player?.pause() }
+    Box(Modifier.fillMaxSize(), Alignment.Center) {
+        InlineVideo(item, hostKey, aspect = (center.aspect?.takeIf { center.item?.id == item.id } ?: (16f / 9f)).coerceIn(0.5f, 2.4f), inGallery = true)
     }
 }
 

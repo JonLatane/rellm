@@ -44,6 +44,8 @@ data class FeedMedia(
     val aspectRatio: Double? = null,
     /** A Mastodon `gifv`: plays muted and looping, as the web app does. */
     val isLooping: Boolean = false,
+    /** For audio: the preview is the track's waveform (a strip to stretch, not cover art to crop). */
+    val previewIsWaveform: Boolean = false,
 )
 
 data class FeedLinkCard(val url: String, val title: String, val summary: String, val imageUrl: String? = null)

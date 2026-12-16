@@ -48,7 +48,16 @@ class RellmAdapter(val endpoint: ServerEndpoint) {
                 val hasPoster = media.sizesList.any { s -> s.conversion == MediaOuterClass.MediaConversion.VIDEO_PREVIEW_THUMBNAIL_MEDIUM }
                 FeedMedia(kind, it, if (hasPoster) mediaUrl(media, "video_preview_medium") else null, alt, aspect)
             }
-            FeedMediaKind.AUDIO -> mediaUrl(media)?.let { FeedMedia(kind, it, null, alt) }
+            FeedMediaKind.AUDIO -> mediaUrl(media)?.let {
+                // A post shows the track's waveform (not its cover art), as the web app's post cards do.
+                val conversions = media.sizesList.map { s -> s.conversion }.toSet()
+                val waveform = listOf(
+                    MediaOuterClass.MediaConversion.AUDIO_PREVIEW_THUMBNAIL_MEDIUM to "audio_preview_medium",
+                    MediaOuterClass.MediaConversion.AUDIO_PREVIEW_THUMBNAIL_SMALL to "audio_preview_small",
+                    MediaOuterClass.MediaConversion.AUDIO_PREVIEW_THUMBNAIL_LARGE to "audio_preview_large",
+                ).firstOrNull { c -> c.first in conversions }
+                FeedMedia(kind, it, waveform?.let { w -> mediaUrl(media, w.second) }, alt, null, previewIsWaveform = waveform != null)
+            }
             FeedMediaKind.OTHER -> mediaUrl(media)?.let { FeedMedia(kind, it, null, alt.ifEmpty { media.name }) }
         }
     }
