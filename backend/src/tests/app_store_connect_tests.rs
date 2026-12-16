@@ -24,11 +24,10 @@ use crate::rpcs::{apply_price_plan, configure_server, get_server_configuration, 
 use crate::schema::{app_store_connect_credentials, market_products};
 use crate::tests::factories::*;
 
-/// A real P-256 key (the Apple test fixtures' leaf key), as a `.p8`'s PEM text.
-const KEY_DER: &[u8] = include_bytes!("fixtures/apple/leaf_key.pk8");
+/// A throwaway P-256 key the specs generate (`web_push::test_key`), as a `.p8`'s PEM text.
 
 fn pem() -> String {
-    let body = BASE64_STANDARD.encode(KEY_DER);
+    let body = BASE64_STANDARD.encode(crate::web_push::test_key::p256_pkcs8());
     let lines: Vec<String> = body.as_bytes().chunks(64).map(|c| String::from_utf8_lossy(c).to_string()).collect();
     format!("-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n", lines.join("\n"))
 }
@@ -119,7 +118,7 @@ fn the_bearer_token_is_an_es256_jwt_apple_would_accept() {
     assert!(lifetime > 0 && lifetime <= 20 * 60);
     // And the signature is the key's.
     let rng = ring::rand::SystemRandom::new();
-    let key = ring::signature::EcdsaKeyPair::from_pkcs8(&ring::signature::ECDSA_P256_SHA256_FIXED_SIGNING, KEY_DER, &rng).unwrap();
+    let key = ring::signature::EcdsaKeyPair::from_pkcs8(&ring::signature::ECDSA_P256_SHA256_FIXED_SIGNING, &crate::web_push::test_key::p256_pkcs8(), &rng).unwrap();
     let signature = BASE64_URL_SAFE_NO_PAD.decode(parts[2]).unwrap();
     UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, key.public_key().as_ref())
         .verify(format!("{}.{}", parts[0], parts[1]).as_bytes(), &signature)

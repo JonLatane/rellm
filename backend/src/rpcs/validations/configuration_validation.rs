@@ -8,6 +8,9 @@ use tonic::{Code, Status};
 // use crate::conversions::*;
 use crate::protos::*;
 
+/// The longest a DNS name can be.
+const MAX_HOST_LENGTH: usize = 253;
+
 /// The structural rules for a `CustomNavigationTabSet`, shared by `ConfigureServer` (`ServerConfiguration.custom_tabs`)
 /// and `SaveSubdomainSettings` (`SubdomainSettings.custom_tabs`): the home page's target, distinct tab paths and
 /// built-in targets, valid paths, and the reserved paths only pointing at their own tab. What only one of the two
@@ -112,6 +115,11 @@ pub fn validate_configuration(config: &ServerConfiguration) -> Result<(), Status
     let external_edn_config = config.external_cdn_config.to_owned();
     let backend_host = external_edn_config.to_owned().map(|c| c.backend_host);
     let frontend_host = external_edn_config.map(|c| c.frontend_host);
+    // A DNS name is at most 253 characters; the frontend address is repeated in every push notification's deep link, which
+    // Apple limits to 4 KB in all (the push code still copes with an older, longer one already stored).
+    if [&backend_host, &frontend_host].into_iter().flatten().any(|host| host.len() > MAX_HOST_LENGTH) {
+        return Err(Status::new(Code::InvalidArgument, "client_domain_too_long"));
+    }
     match (backend_host, frontend_host) {
         (None, None) => (),
         (Some(be), Some(fe)) if !be.is_empty() && !fe.is_empty() => (),

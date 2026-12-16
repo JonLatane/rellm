@@ -204,6 +204,7 @@ final class WritesTests: XCTestCase {
         XCTAssertEqual(sent.moderation, .rejected)
         XCTAssertEqual(sent.content, "keep me")
         XCTAssertTrue(sent.shareable)
+        XCTAssertTrue(sent.moderationOnly, "a server that knows the flag applies only the decision")
     }
 
     func testEditingAPostThatIsGoneFailsWithoutSavingAnything() async throws {

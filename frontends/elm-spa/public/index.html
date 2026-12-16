@@ -1703,9 +1703,15 @@
           // (`options` can be missing), in which case the match just fails harmlessly and the
           // toggle falls back to its normal "off" state, same as before this port existed.
           var key = subscription.options && subscription.options.applicationServerKey;
+          // The subscription's own keys come along so an account whose session was replaced (a
+          // registration belongs to the session that made it) can register it again without the
+          // reader enabling notifications again -- see `AccountsPanel.pushReregistrations`.
+          var keys = (subscription.toJSON && subscription.toJSON().keys) || {};
           app.ports.pushSubscriptionChecked.send({
             endpoint: subscription.endpoint,
-            publicKey: key ? base64UrlEncode(key) : ""
+            publicKey: key ? base64UrlEncode(key) : "",
+            p256dhKey: keys.p256dh || "",
+            authKey: keys.auth || ""
           });
         })
         .catch(function () {

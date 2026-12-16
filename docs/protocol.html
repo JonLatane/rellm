@@ -112,25 +112,69 @@ svg { z-index: 99; position: fixed; border: 0px; top: 0px; right: 0; }
       <li>
         <p><a href="#authentication-proto">authentication.proto</a></p>
         <ul>
-          <li><a href="#rellm-AccessTokenRequest">AccessTokenRequest</a></li>
-          <li><a href="#rellm-AccessTokenResponse">AccessTokenResponse</a></li>
-          <li><a href="#rellm-AccountSessions">AccountSessions</a></li>
-          <li><a href="#rellm-CreateAccountRequest">CreateAccountRequest</a></li>
-          <li><a href="#rellm-CreateThirdPartyRefreshTokenRequest">CreateThirdPartyRefreshTokenRequest</a></li>
-          <li><a href="#rellm-DeleteRefreshTokenRequest">DeleteRefreshTokenRequest</a></li>
-          <li><a href="#rellm-EmailLoginRequest">EmailLoginRequest</a></li>
-          <li><a href="#rellm-ExpirableToken">ExpirableToken</a></li>
-          <li><a href="#rellm-GetAccountSessionsRequest">GetAccountSessionsRequest</a></li>
-          <li><a href="#rellm-GetAccountSessionsResponse">GetAccountSessionsResponse</a></li>
-          <li><a href="#rellm-LoginRequest">LoginRequest</a></li>
-          <li><a href="#rellm-RefreshTokenMetadata">RefreshTokenMetadata</a></li>
-          <li><a href="#rellm-RefreshTokenResponse">RefreshTokenResponse</a></li>
-          <li><a href="#rellm-ResetPasswordRequest">ResetPasswordRequest</a></li>
-          <li><a href="#rellm-SMSLoginRequest">SMSLoginRequest</a></li>
-          <li><a href="#rellm-UpdateRefreshTokenRequest">UpdateRefreshTokenRequest</a></li>
-          <li><a href="#rellm-UserRefreshTokensResponse">UserRefreshTokensResponse</a></li>
-          <li><a href="#rellm-UsernamePasswordLoginRequest">UsernamePasswordLoginRequest</a></li>
-          <li><a href="#rellm-VerificationChallenge">VerificationChallenge</a></li>
+          <li>
+            <p><a href="#rellm-AccessTokenRequest">AccessTokenRequest</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-AccessTokenResponse">AccessTokenResponse</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-AccountSessions">AccountSessions</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-CreateAccountRequest">CreateAccountRequest</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-CreateThirdPartyRefreshTokenRequest">CreateThirdPartyRefreshTokenRequest</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-DeleteRefreshTokenRequest">DeleteRefreshTokenRequest</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-EmailLoginRequest">EmailLoginRequest</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-ExpirableToken">ExpirableToken</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-GetAccountSessionsRequest">GetAccountSessionsRequest</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-GetAccountSessionsResponse">GetAccountSessionsResponse</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-LoginRequest">LoginRequest</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-RefreshTokenMetadata">RefreshTokenMetadata</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-RefreshTokenResponse">RefreshTokenResponse</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-ResetPasswordRequest">ResetPasswordRequest</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-SMSLoginRequest">SMSLoginRequest</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-SessionPushRegistration">SessionPushRegistration</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-UpdateRefreshTokenRequest">UpdateRefreshTokenRequest</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-UserRefreshTokensResponse">UserRefreshTokensResponse</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-UsernamePasswordLoginRequest">UsernamePasswordLoginRequest</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-VerificationChallenge">VerificationChallenge</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-SessionPushRegistration-Channel">SessionPushRegistration.Channel</a></p>
+          </li>
         </ul>
       </li>
       <li>
@@ -259,13 +303,28 @@ svg { z-index: 99; position: fixed; border: 0px; top: 0px; right: 0; }
             <p><a href="#rellm-PushSubscription">PushSubscription</a></p>
           </li>
           <li>
+            <p><a href="#rellm-RegisterApnsDeviceRequest">RegisterApnsDeviceRequest</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-RegisterFcmDeviceRequest">RegisterFcmDeviceRequest</a></p>
+          </li>
+          <li>
             <p><a href="#rellm-RegisterPushSubscriptionRequest">RegisterPushSubscriptionRequest</a></p>
           </li>
           <li>
             <p><a href="#rellm-SendMessageRequest">SendMessageRequest</a></p>
           </li>
           <li>
+            <p><a href="#rellm-UnregisterApnsDeviceRequest">UnregisterApnsDeviceRequest</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-UnregisterFcmDeviceRequest">UnregisterFcmDeviceRequest</a></p>
+          </li>
+          <li>
             <p><a href="#rellm-UnregisterPushSubscriptionRequest">UnregisterPushSubscriptionRequest</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-ApnsEnvironment">ApnsEnvironment</a></p>
           </li>
           <li>
             <p><a href="#rellm-MessageListingType">MessageListingType</a></p>
@@ -411,6 +470,12 @@ svg { z-index: 99; position: fixed; border: 0px; top: 0px; right: 0; }
         <p><a href="#server_configuration-proto">server_configuration.proto</a></p>
         <ul>
           <li>
+            <p><a href="#rellm-ApnsConfig">ApnsConfig</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-ApnsKey">ApnsKey</a></p>
+          </li>
+          <li>
             <p><a href="#rellm-AppStoreConnectConfig">AppStoreConnectConfig</a></p>
           </li>
           <li>
@@ -451,6 +516,9 @@ svg { z-index: 99; position: fixed; border: 0px; top: 0px; right: 0; }
           </li>
           <li>
             <p><a href="#rellm-ExternalCDNConfig">ExternalCDNConfig</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-FcmConfig">FcmConfig</a></p>
           </li>
           <li>
             <p><a href="#rellm-FeatureSettings">FeatureSettings</a></p>
@@ -2291,7 +2359,7 @@ directory</a> is (<code>{name}</code> denotes a
           <td>RegisterPushSubscription</td>
           <td><a href="#rellm-RegisterPushSubscriptionRequest">RegisterPushSubscriptionRequest</a></td>
           <td><a href="#rellm-PushSubscription">PushSubscription</a></td>
-          <td>Registers (or re-registers) a browser's Web Push subscription for the current user, so new Messages sent/delivered to them (in-app or via email) push a notification to it even while the browser tab is closed. <em>Authenticated.</em> Re-registering an already-registered <code>endpoint</code> (e.g. because <code>PushManager.subscribe()</code> refreshed its keys) updates it in place rather than erroring. No-ops (server-side; not surfaced as an error to the caller) if the server has no <a href="#rellm-WebPushConfig"><code>WebPushConfig</code></a> configured - there's nothing to push notifications <em>with</em>.</td>
+          <td>Registers (or re-registers) a browser's Web Push subscription for the current user, so new Messages sent/delivered to them (in-app or via email) push a notification to it even while the browser tab is closed. <em>Authenticated.</em> Re-registering an already-registered <code>endpoint</code> (e.g. because <code>PushManager.subscribe()</code> refreshed its keys) updates it in place rather than erroring. The subscription belongs to the <em>session</em> that made it (the refresh token behind the request's access token) and goes when that session does -- sign-out, a password reset, expiry -- so a browser that signed out can't be sent message previews; the web app registers it again when the reader signs in to an account that had notifications on. (Rows from before this was recorded have no session and stay until the web app next registers them, which it does once per page load.) No-ops (server-side; not surfaced as an error to the caller) if the server has no <a href="#rellm-WebPushConfig"><code>WebPushConfig</code></a> configured - there's nothing to push notifications <em>with</em>.</td>
         </tr>
         <tr>
           <td>UnregisterPushSubscription</td>
@@ -2304,6 +2372,30 @@ directory</a> is (<code>{name}</code> denotes a
           <td><a href="#rellm-GetPushSubscriptionStatusRequest">GetPushSubscriptionStatusRequest</a></td>
           <td><a href="#rellm-GetPushSubscriptionStatusResponse">GetPushSubscriptionStatusResponse</a></td>
           <td>Checks whether the calling user specifically (not just "some account on this browser") has a <a href="#rellm-PushSubscription"><code>PushSubscription</code></a> registered for <code>endpoint</code>. <em>Authenticated.</em> Exists because a browser only ever exposes its own subscription's <code>endpoint</code>/keys, never <em>who</em> on the server side is registered against it - multiple local accounts on the same server can share one browser subscription (see <a href="#grpc-api-RegisterPushSubscription"><code>RegisterPushSubscription</code></a>'s own doc comment), so knowing the endpoint alone isn't enough to know which of them are actually notified by it.</td>
+        </tr>
+        <tr>
+          <td>RegisterApnsDevice</td>
+          <td><a href="#rellm-RegisterApnsDeviceRequest">RegisterApnsDeviceRequest</a></td>
+          <td><a href="#google-protobuf-Empty">.google.protobuf.Empty</a></td>
+          <td>Registers (or re-registers) a device running the native Rellm app (an Apple Push Notification service device token), so new Messages and fulfillment notes push a notification to it as <a href="#grpc-api-RegisterPushSubscription"><code>RegisterPushSubscription</code></a>'s browsers do. <em>Authenticated.</em> The same token can be registered for several accounts (one per signed-in account on the device); re-registering updates it in place. The registration belongs to the <em>session</em> that made it (the refresh token behind the request's access token) and goes when that session does -- sign-out, a password reset, expiry -- so a device that signed out can't be sent message previews, whatever request was still in flight; the app registers again after every sign-in. (Rows from before this was recorded have no session and stay until the app next registers.) Like Web Push registration this isn't an error when the server has no APNs credentials configured (an admin saves them in the server's configuration -- see <a href="#rellm-ApnsConfig"><code>ApnsConfig</code></a> -- or, failing that, <code>APNS_KEY_ID</code>, <code>APNS_TEAM_ID</code> and <code>APNS_PRIVATE_KEY</code> are set in its environment): nothing is sent until it has.</td>
+        </tr>
+        <tr>
+          <td>UnregisterApnsDevice</td>
+          <td><a href="#rellm-UnregisterApnsDeviceRequest">UnregisterApnsDeviceRequest</a></td>
+          <td><a href="#google-protobuf-Empty">.google.protobuf.Empty</a></td>
+          <td>Unregisters a device token for the calling user, e.g. on sign-out. <em>Authenticated.</em> Not an error if it isn't registered.</td>
+        </tr>
+        <tr>
+          <td>RegisterFcmDevice</td>
+          <td><a href="#rellm-RegisterFcmDeviceRequest">RegisterFcmDeviceRequest</a></td>
+          <td><a href="#google-protobuf-Empty">.google.protobuf.Empty</a></td>
+          <td>Registers (or re-registers) an Android device running the native Rellm app (a Firebase Cloud Messaging registration token), so new Messages and fulfillment notes push a notification to it, as <a href="#grpc-api-RegisterApnsDevice"><code>RegisterApnsDevice</code></a> does for iPhones. <em>Authenticated.</em> The same token can be registered for several accounts (one per signed-in account on the device); re-registering updates it in place. Like <a href="#grpc-api-RegisterApnsDevice"><code>RegisterApnsDevice</code></a>, the registration belongs to the session that made it and goes when that session does; the app registers again after every sign-in. Like the other push registrations this isn't an error when the server has no FCM credentials configured (an admin saves a service account in the server's configuration -- see <a href="#rellm-FcmConfig"><code>FcmConfig</code></a> -- or, failing that, <code>FCM_SERVICE_ACCOUNT_JSON</code> is set in its environment): nothing is sent until it has.</td>
+        </tr>
+        <tr>
+          <td>UnregisterFcmDevice</td>
+          <td><a href="#rellm-UnregisterFcmDeviceRequest">UnregisterFcmDeviceRequest</a></td>
+          <td><a href="#google-protobuf-Empty">.google.protobuf.Empty</a></td>
+          <td>Unregisters a registration token for the calling user, e.g. on sign-out. <em>Authenticated.</em> Not an error if it isn't registered.</td>
         </tr>
         <tr>
           <td>CreateFollow</td>
@@ -3285,6 +3377,12 @@ directory</a> is (<code>{name}</code> denotes a
           <td>optional</td>
           <td>When the session was last active: the last time an access token was minted from its refresh token (a signed-in client does so whenever its short-lived access token runs out, so this is accurate to roughly the access token's own lifetime, 15 minutes). Equals <code>created_at</code> for a session that has only ever had its sign-in's access token.</td>
         </tr>
+        <tr>
+          <td>push_registrations</td>
+          <td><a href="#rellm-SessionPushRegistration">SessionPushRegistration</a></td>
+          <td>repeated</td>
+          <td>The push-notification registrations this session made -- the browser's Web Push subscription, an iOS app's APNs device, an Android app's FCM device -- which go when the session does (sign-out, a password reset, an expired session). Empty when the session never registered one. Registrations from before sessions were recorded belong to no session and aren't listed.</td>
+        </tr>
       </tbody>
     </table>
     <p><a name="rellm-RefreshTokenResponse"></a></p>
@@ -3419,6 +3517,48 @@ directory</a> is (<code>{name}</code> denotes a
         </tr>
       </tbody>
     </table>
+    <p><a name="rellm-SessionPushRegistration"></a></p>
+    <h3 id="sessionpushregistration"><a class="anchor" aria-hidden="true" tabindex="-1" href="#sessionpushregistration"><span class="octicon octicon-link"></span></a>SessionPushRegistration</h3>
+    <p>
+      One push-notification registration, as listed on the session that made it (<code>RefreshTokenMetadata.push_registrations</code>).
+      Describes where it delivers, never the secret endpoint or device token itself.
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Label</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>channel</td>
+          <td><a href="#rellm-SessionPushRegistration-Channel">SessionPushRegistration.Channel</a></td>
+          <td></td>
+          <td></td>
+        </tr>
+        <tr>
+          <td>target</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>What it delivers to: for <code>WEB</code> the push service's host name (e.g. <code>fcm.googleapis.com</code>, <code>web.push.apple.com</code>); for <code>APNS</code> the app's bundle ID; for <code>FCM</code> the app's package name.</td>
+        </tr>
+        <tr>
+          <td>sandbox</td>
+          <td><a href="#bool">bool</a></td>
+          <td></td>
+          <td><code>APNS</code> only: the token is for Apple's sandbox (a development build) rather than production.</td>
+        </tr>
+        <tr>
+          <td>created_at</td>
+          <td><a href="#google-protobuf-Timestamp">google.protobuf.Timestamp</a></td>
+          <td>optional</td>
+          <td>When the registration was made (registering again moves it to the newest session and resets this).</td>
+        </tr>
+      </tbody>
+    </table>
     <p><a name="rellm-UpdateRefreshTokenRequest"></a></p>
     <h3 id="updaterefreshtokenrequest"><a class="anchor" aria-hidden="true" tabindex="-1" href="#updaterefreshtokenrequest"><span class="octicon octicon-link"></span></a>UpdateRefreshTokenRequest</h3>
     <p>Request to rename a session's device.</p>
@@ -3545,6 +3685,39 @@ directory</a> is (<code>{name}</code> denotes a
           <td><a href="#google-protobuf-Timestamp">google.protobuf.Timestamp</a></td>
           <td></td>
           <td>The earliest a new code can be requested for the same contact method.</td>
+        </tr>
+      </tbody>
+    </table>
+    <p><a name="rellm-SessionPushRegistration-Channel"></a></p>
+    <h3 id="sessionpushregistrationchannel"><a class="anchor" aria-hidden="true" tabindex="-1" href="#sessionpushregistrationchannel"><span class="octicon octicon-link"></span></a>SessionPushRegistration.Channel</h3>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Number</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>CHANNEL_UNKNOWN</td>
+          <td>0</td>
+          <td></td>
+        </tr>
+        <tr>
+          <td>WEB</td>
+          <td>1</td>
+          <td>A browser's Web Push subscription (<code>RegisterPushSubscription</code>).</td>
+        </tr>
+        <tr>
+          <td>APNS</td>
+          <td>2</td>
+          <td>An iOS/macOS app's Apple Push device (<code>RegisterApnsDevice</code>).</td>
+        </tr>
+        <tr>
+          <td>FCM</td>
+          <td>3</td>
+          <td>An Android app's Firebase Cloud Messaging device (<code>RegisterFcmDevice</code>).</td>
         </tr>
       </tbody>
     </table>
@@ -5847,6 +6020,72 @@ directory</a> is (<code>{name}</code> denotes a
         </tr>
       </tbody>
     </table>
+    <p><a name="rellm-RegisterApnsDeviceRequest"></a></p>
+    <h3 id="registerapnsdevicerequest"><a class="anchor" aria-hidden="true" tabindex="-1" href="#registerapnsdevicerequest"><span class="octicon octicon-link"></span></a>RegisterApnsDeviceRequest</h3>
+    <p>
+      Registers (or re-registers) an iPhone, iPad or Mac running the native Rellm app to get push notifications for the current
+      user. See <a href="#grpc-api-RegisterApnsDevice"><code>RegisterApnsDevice</code></a>'s own RPC doc comment.
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Label</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>device_token</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>The device token iOS hands the app (<code>didRegisterForRemoteNotificationsWithDeviceToken</code>), as lowercase hex.</td>
+        </tr>
+        <tr>
+          <td>bundle_id</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>The app's bundle identifier (the push's <code>apns-topic</code>): one app per brand serves many servers, and each has its own.</td>
+        </tr>
+        <tr>
+          <td>environment</td>
+          <td><a href="#rellm-ApnsEnvironment">ApnsEnvironment</a></td>
+          <td></td>
+          <td></td>
+        </tr>
+      </tbody>
+    </table>
+    <p><a name="rellm-RegisterFcmDeviceRequest"></a></p>
+    <h3 id="registerfcmdevicerequest"><a class="anchor" aria-hidden="true" tabindex="-1" href="#registerfcmdevicerequest"><span class="octicon octicon-link"></span></a>RegisterFcmDeviceRequest</h3>
+    <p>
+      Registers (or re-registers) an Android phone or tablet running the native Rellm app to get push notifications for the current
+      user, through Firebase Cloud Messaging. See <a href="#grpc-api-RegisterFcmDevice"><code>RegisterFcmDevice</code></a>'s own RPC doc comment.
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Label</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>registration_token</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>The registration token Firebase Cloud Messaging hands the app (<code>FirebaseMessaging.getToken</code>).</td>
+        </tr>
+        <tr>
+          <td>package_name</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>The app's package name (its application ID), one per brand: <code>org.rellm.app</code>. The server can limit which apps may register (<code>FCM_ALLOWED_PACKAGE_NAMES</code>).</td>
+        </tr>
+      </tbody>
+    </table>
     <p><a name="rellm-RegisterPushSubscriptionRequest"></a></p>
     <h3 id="registerpushsubscriptionrequest"><a class="anchor" aria-hidden="true" tabindex="-1" href="#registerpushsubscriptionrequest"><span class="octicon octicon-link"></span></a>RegisterPushSubscriptionRequest</h3>
     <p>
@@ -5920,6 +6159,54 @@ directory</a> is (<code>{name}</code> denotes a
         </tr>
       </tbody>
     </table>
+    <p><a name="rellm-UnregisterApnsDeviceRequest"></a></p>
+    <h3 id="unregisterapnsdevicerequest"><a class="anchor" aria-hidden="true" tabindex="-1" href="#unregisterapnsdevicerequest"><span class="octicon octicon-link"></span></a>UnregisterApnsDeviceRequest</h3>
+    <p>
+      Unregisters a device token for the current user, e.g. on sign-out. See
+      <a href="#grpc-api-UnregisterApnsDevice"><code>UnregisterApnsDevice</code></a>'s own RPC doc comment.
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Label</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>device_token</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>The device token to unregister, as previously passed to <a href="#grpc-api-RegisterApnsDevice"><code>RegisterApnsDevice</code></a>.</td>
+        </tr>
+      </tbody>
+    </table>
+    <p><a name="rellm-UnregisterFcmDeviceRequest"></a></p>
+    <h3 id="unregisterfcmdevicerequest"><a class="anchor" aria-hidden="true" tabindex="-1" href="#unregisterfcmdevicerequest"><span class="octicon octicon-link"></span></a>UnregisterFcmDeviceRequest</h3>
+    <p>
+      Unregisters a Firebase Cloud Messaging registration token for the current user, e.g. on sign-out. See
+      <a href="#grpc-api-UnregisterFcmDevice"><code>UnregisterFcmDevice</code></a>'s own RPC doc comment.
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Label</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>registration_token</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>The token to unregister, as previously passed to <a href="#grpc-api-RegisterFcmDevice"><code>RegisterFcmDevice</code></a>.</td>
+        </tr>
+      </tbody>
+    </table>
     <p><a name="rellm-UnregisterPushSubscriptionRequest"></a></p>
     <h3 id="unregisterpushsubscriptionrequest"><a class="anchor" aria-hidden="true" tabindex="-1" href="#unregisterpushsubscriptionrequest"><span class="octicon octicon-link"></span></a>UnregisterPushSubscriptionRequest</h3>
     <p>
@@ -5942,6 +6229,33 @@ directory</a> is (<code>{name}</code> denotes a
           <td><a href="#string">string</a></td>
           <td></td>
           <td>The Web Push subscription endpoint URL to unregister, as previously passed to <a href="#grpc-api-RegisterPushSubscription"><code>RegisterPushSubscription</code></a>.</td>
+        </tr>
+      </tbody>
+    </table>
+    <p><a name="rellm-ApnsEnvironment"></a></p>
+    <h3 id="apnsenvironment"><a class="anchor" aria-hidden="true" tabindex="-1" href="#apnsenvironment"><span class="octicon octicon-link"></span></a>ApnsEnvironment</h3>
+    <p>
+      Which Apple Push Notification service a device token belongs to: a build signed for the App Store / TestFlight gets
+      production tokens, one run from Xcode gets sandbox tokens, and a token only works against the service that issued it.
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Number</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>APNS_PRODUCTION</td>
+          <td>0</td>
+          <td>Builds from TestFlight or the App Store (<code>aps-environment</code> = <code>production</code>).</td>
+        </tr>
+        <tr>
+          <td>APNS_SANDBOX</td>
+          <td>1</td>
+          <td>Builds run from Xcode (<code>aps-environment</code> = <code>development</code>).</td>
         </tr>
       </tbody>
     </table>
@@ -6502,6 +6816,7 @@ directory</a> is (<code>{name}</code> denotes a
     <p>
       A Rellm post quotes another post by putting a link to it in its own <code>link</code> -- clients embed it when <code>link</code> is (or points at) a <code>/post/{id}</code>, <code>/event/{id}</code> or short <code>/{x}{id}</code> URL on any Rellm server, or a Bluesky or Mastodon post (its own URL, or a Rellm <code>/post/{id}@bluesky:</code> / <code>@mastodon:{host}</code> route). That's only meaningful on a <code>POST</code>-context post (<code>link</code> is invalid for replies). |
       | tags | <a href="#rellm-Tag">Tag</a> | repeated | Users tagged in this post (or, for an <code>EVENT</code>-context post, in the <a href="#rellm-Event"><code>Event</code></a>). Only ever set on <code>POST</code>- and <code>EVENT</code>-context posts, and only by <code>GetPosts</code>/<code>GetEvents</code>/<code>CreatePost</code>/<code>CreateEvent</code>/<code>UpdatePost</code>/etc. responses -- <em>ignored on requests</em> except by <code>CreatePost</code>/<code>CreateEvent</code> (the initial tags, as <code>Tag.tagged_user</code>s); after that tags are managed with <a href="#grpc-api-SetPostTags"><code>SetPostTags</code></a>. Everyone sees <code>APPROVED</code> tags; the post's author (and Admins) also see the <code>PENDING</code> ones awaiting approval, and each tagged user also sees their own <code>PENDING</code>/<code>REJECTED</code> tag. <code>REJECTED</code> tags are never shown to anyone else. |
+      | moderation_only | <a href="#bool">bool</a> | optional | Request only* (<a href="#grpc-api-UpdatePost"><code>UpdatePost</code></a>): apply just <code>moderation</code> -- the title, link, content, media, visibility and layout this request carries are ignored, so a moderator or Admin deciding on someone else's post can send only its <code>id</code> and the decision, and never writes back an older copy of what the author has edited since they read it. Without it an Admin's update replaces all of those fields (as it always has). |
     </p>
     <p><a name="rellm-SetPostTagsRequest"></a></p>
     <h3 id="setposttagsrequest"><a class="anchor" aria-hidden="true" tabindex="-1" href="#setposttagsrequest"><span class="octicon octicon-link"></span></a>SetPostTagsRequest</h3>
@@ -7965,6 +8280,94 @@ directory</a> is (<code>{name}</code> denotes a
     <p><a name="server_configuration-proto"></a></p>
     <p align="right"><a href="#top">Top</a></p>
     <h2 id="server_configurationproto"><a class="anchor" aria-hidden="true" tabindex="-1" href="#server_configurationproto"><span class="octicon octicon-link"></span></a>server_configuration.proto</h2>
+    <p><a name="rellm-ApnsConfig"></a></p>
+    <h3 id="apnsconfig"><a class="anchor" aria-hidden="true" tabindex="-1" href="#apnsconfig"><span class="octicon octicon-link"></span></a>ApnsConfig</h3>
+    <p>
+      The Apple Push Notification service (APNs) provider keys this server pushes to the native iOS/macOS app with. Create a
+      <em>Push Notification key</em> under Certificates, Identifiers &#x26; Profiles > Keys (a "Sandbox &#x26; Production" key serves both Apple
+      environments; one Apple scoped to a single environment serves only that one), then copy its Key ID, your Team ID and the
+      downloaded <code>.p8</code> private key. Only the team that owns an app's bundle ID can push to it, so a server only needs this when its
+      operator ships (or shares a team with) the app. Nothing here is used except to sign requests to Apple's push servers.
+    </p>
+    <p>
+      Saving any slot replaces the server's <code>APNS_*</code> environment variables entirely (they are the fallback while nothing is
+      saved). On <code>ConfigureServer</code>, a slot left unset stays as it is, a slot sent with every field blank is removed, and a blank
+      <code>private_key</code> keeps the stored one.
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Label</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>shared</td>
+          <td><a href="#rellm-ApnsKey">ApnsKey</a></td>
+          <td>optional</td>
+          <td>One key for both Apple environments -- or, with only a team ID, the team the per-environment keys share.</td>
+        </tr>
+        <tr>
+          <td>production</td>
+          <td><a href="#rellm-ApnsKey">ApnsKey</a></td>
+          <td>optional</td>
+          <td>A key just for production devices (TestFlight and App Store builds). Takes the place of <code>shared</code> there.</td>
+        </tr>
+        <tr>
+          <td>sandbox</td>
+          <td><a href="#rellm-ApnsKey">ApnsKey</a></td>
+          <td>optional</td>
+          <td>A key just for sandbox devices (builds run from Xcode). Takes the place of <code>shared</code> there.</td>
+        </tr>
+        <tr>
+          <td>using_environment</td>
+          <td><a href="#bool">bool</a></td>
+          <td></td>
+          <td>Output only (ignored by <code>ConfigureServer</code>): nothing is saved here and the server's own <code>APNS_*</code> environment variables are in use, so a client can say so.</td>
+        </tr>
+      </tbody>
+    </table>
+    <p><a name="rellm-ApnsKey"></a></p>
+    <h3 id="apnskey"><a class="anchor" aria-hidden="true" tabindex="-1" href="#apnskey"><span class="octicon octicon-link"></span></a>ApnsKey</h3>
+    <table>
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Label</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>team_id</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>The developer team's 10-character ID. A per-environment slot may leave it blank to use the shared slot's.</td>
+        </tr>
+        <tr>
+          <td>key_id</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>The key's 10-character ID.</td>
+        </tr>
+        <tr>
+          <td>private_key</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>The contents of the <code>.p8</code> file (a PKCS#8 PEM, <code>-----BEGIN PRIVATE KEY-----</code>...). Never serialized once written (write-only; a blank value on <code>ConfigureServer</code> means "leave what's stored alone").</td>
+        </tr>
+        <tr>
+          <td>private_key_set</td>
+          <td><a href="#bool">bool</a></td>
+          <td></td>
+          <td>Output only: a private key is stored (ignored by <code>ConfigureServer</code>), so a client can show "saved" without the key.</td>
+        </tr>
+      </tbody>
+    </table>
     <p><a name="rellm-AppStoreConnectConfig"></a></p>
     <h3 id="appstoreconnectconfig"><a class="anchor" aria-hidden="true" tabindex="-1" href="#appstoreconnectconfig"><span class="octicon octicon-link"></span></a>AppStoreConnectConfig</h3>
     <p>
@@ -8636,6 +9039,70 @@ directory</a> is (<code>{name}</code> denotes a
           <td><a href="#bool">bool</a></td>
           <td></td>
           <td>(TODO) When implemented, this actually changes the whole Rellm protocol (in terms of ports). When enabled, Rellm should <em>not</em> server a secure site on HTTPS, and instead serve the Tonic gRPC server there (on port 443). Jonine clients will need to be updated to always seek out a secure client on port 443 when this feature is enabled. This would let Rellm leverage Cloudflare's DDOS protection and performance on gRPC as well as HTTP. (This is a Cloudflare-specific feature requirement.)</td>
+        </tr>
+      </tbody>
+    </table>
+    <p><a name="rellm-FcmConfig"></a></p>
+    <h3 id="fcmconfig"><a class="anchor" aria-hidden="true" tabindex="-1" href="#fcmconfig"><span class="octicon octicon-link"></span></a>FcmConfig</h3>
+    <p>
+      The Firebase Cloud Messaging (FCM) service account this server pushes to the native Android app with. In the Firebase console
+      open the project the Android apps are registered in (Project settings > Service accounts) and choose <em>Generate new private key</em>;
+      paste the downloaded JSON file's contents. The account needs permission to send messages (the "Firebase Cloud Messaging API
+      Admin" or "Firebase Admin SDK Administrator" role). One project's key serves every brand's app registered in it, so a server only
+      needs this when its operator ships (or shares a Firebase project with) the app. Nothing here is used except to sign requests to
+      Google's push servers.
+    </p>
+    <p>
+      On <code>ConfigureServer</code>: leaving the whole message unset leaves what is saved alone; a non-blank <code>service_account_json</code> replaces
+      the saved key (after checking it can sign); a blank one <em>keeps</em> the saved key (so a settings save that echoes the configuration
+      as an admin read it never erases it); <code>clear_service_account</code> removes it. Saving a key replaces the server's
+      <code>FCM_SERVICE_ACCOUNT_JSON</code> environment variable entirely (the variable is the fallback while nothing is saved).
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Label</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>service_account_json</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>The contents of the service account's <code>.json</code> key file. Never serialized once written (write-only).</td>
+        </tr>
+        <tr>
+          <td>clear_service_account</td>
+          <td><a href="#bool">bool</a></td>
+          <td></td>
+          <td>Input only: remove the saved service account (the server falls back to <code>FCM_SERVICE_ACCOUNT_JSON</code>, if set).</td>
+        </tr>
+        <tr>
+          <td>service_account_set</td>
+          <td><a href="#bool">bool</a></td>
+          <td></td>
+          <td>Output only (ignored by <code>ConfigureServer</code>): a service account is saved, so a client can show "saved" without the key.</td>
+        </tr>
+        <tr>
+          <td>project_id</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>Output only: the Firebase project the saved (or environment) service account belongs to (not a secret).</td>
+        </tr>
+        <tr>
+          <td>client_email</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>Output only: the service account's email address (not a secret).</td>
+        </tr>
+        <tr>
+          <td>using_environment</td>
+          <td><a href="#bool">bool</a></td>
+          <td></td>
+          <td>Output only: nothing is saved here and the server's own <code>FCM_SERVICE_ACCOUNT_JSON</code> environment variable is in use, so a client can say so.</td>
         </tr>
       </tbody>
     </table>
@@ -9421,6 +9888,18 @@ directory</a> is (<code>{name}</code> denotes a
           <td><a href="#rellm-AppStoreConnectConfig">AppStoreConnectConfig</a></td>
           <td>optional</td>
           <td>App Store Connect API credentials, used to set a Market product's App Store price from this server (<code>SyncApplePrice</code>). See <a href="#rellm-AppStoreConnectConfig"><code>AppStoreConnectConfig</code></a>. Only serialized for admin users.</td>
+        </tr>
+        <tr>
+          <td>apns_config</td>
+          <td><a href="#rellm-ApnsConfig">ApnsConfig</a></td>
+          <td>optional</td>
+          <td>Apple Push Notification service keys, used to push Messages and fulfillment notes to the native app's devices. See <a href="#rellm-ApnsConfig"><code>ApnsConfig</code></a>. Only serialized for admin users. (With none saved, the server's <code>APNS_*</code> environment variables are used instead.)</td>
+        </tr>
+        <tr>
+          <td>fcm_config</td>
+          <td><a href="#rellm-FcmConfig">FcmConfig</a></td>
+          <td>optional</td>
+          <td>The Firebase Cloud Messaging service account, used to push Messages and fulfillment notes to the native Android app's devices. See <a href="#rellm-FcmConfig"><code>FcmConfig</code></a>. Only serialized for admin users. (With none saved, the server's <code>FCM_SERVICE_ACCOUNT_JSON</code> environment variable is used instead.)</td>
         </tr>
         <tr>
           <td>subdomain_settings</td>

@@ -50,5 +50,10 @@ pub fn main() {
     // The ledger of attempts at passwords and codes (`logic::auth_throttle`): nothing in it counts for longer than a couple of days.
     log::info!("Deleting Old Authentication Attempts...");
     while rellm::logic::auth_throttle::prune_old_attempts(&mut conn, 10_000) > 0 {}
+    // Push registrations from before they belonged to sessions (`refresh_token_id` NULL) that no app has bound in months (native ones only: they
+    // are never sent to after a fortnight, see `UNBOUND_PUSH_GRACE`; a browser's row is kept as its opt-in record).
+    log::info!("Deleting Old Unbound Push Registrations...");
+    let pruned = rellm::models::prune_unbound_push_registrations(&mut conn);
+    log::info!("Deleted {} Unbound Push Registrations.", pruned);
     log::info!("Done Cleaning Expired Tokens.");
 }

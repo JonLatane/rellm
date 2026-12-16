@@ -1215,6 +1215,10 @@ service Rellm {
   // Messages sent/delivered to them (in-app or via email) push a notification to it even while the
   // browser tab is closed. *Authenticated.* Re-registering an already-registered `endpoint` (e.g.
   // because `PushManager.subscribe()` refreshed its keys) updates it in place rather than erroring.
+  // The subscription belongs to the *session* that made it (the refresh token behind the request's access token) and goes when
+  // that session does -- sign-out, a password reset, expiry -- so a browser that signed out can't be sent message previews; the
+  // web app registers it again when the reader signs in to an account that had notifications on. (Rows from before this was
+  // recorded have no session and stay until the web app next registers them, which it does once per page load.)
   // No-ops (server-side; not surfaced as an error to the caller) if the server has no
   // [`WebPushConfig`](#rellm-WebPushConfig) configured - there's nothing to push notifications *with*.
   rpc RegisterPushSubscription(RegisterPushSubscriptionRequest) returns (PushSubscription) {}
@@ -1229,6 +1233,30 @@ service Rellm {
   // subscription (see [`RegisterPushSubscription`](#grpc-api-RegisterPushSubscription)'s own doc comment), so knowing the endpoint alone
   // isn't enough to know which of them are actually notified by it.
   rpc GetPushSubscriptionStatus(GetPushSubscriptionStatusRequest) returns (GetPushSubscriptionStatusResponse) {}
+
+  // Registers (or re-registers) a device running the native Rellm app (an Apple Push Notification service device token), so new
+  // Messages and fulfillment notes push a notification to it as [`RegisterPushSubscription`](#grpc-api-RegisterPushSubscription)'s
+  // browsers do. *Authenticated.* The same token can be registered for several accounts (one per signed-in account on the device);
+  // re-registering updates it in place. The registration belongs to the *session* that made it (the refresh token behind the
+  // request's access token) and goes when that session does -- sign-out, a password reset, expiry -- so a device that signed out
+  // can't be sent message previews, whatever request was still in flight; the app registers again after every sign-in. (Rows from
+  // before this was recorded have no session and stay until the app next registers.) Like Web Push registration this isn't an error when the server has no APNs credentials
+  // configured (an admin saves them in the server's configuration -- see [`ApnsConfig`](#rellm-ApnsConfig) -- or, failing
+  // that, `APNS_KEY_ID`, `APNS_TEAM_ID` and `APNS_PRIVATE_KEY` are set in its environment): nothing is sent until it has.
+  rpc RegisterApnsDevice(RegisterApnsDeviceRequest) returns (google.protobuf.Empty) {}
+  // Unregisters a device token for the calling user, e.g. on sign-out. *Authenticated.* Not an error if it isn't registered.
+  rpc UnregisterApnsDevice(UnregisterApnsDeviceRequest) returns (google.protobuf.Empty) {}
+
+  // Registers (or re-registers) an Android device running the native Rellm app (a Firebase Cloud Messaging registration token), so new
+  // Messages and fulfillment notes push a notification to it, as [`RegisterApnsDevice`](#grpc-api-RegisterApnsDevice) does for iPhones.
+  // *Authenticated.* The same token can be registered for several accounts (one per signed-in account on the device); re-registering
+  // updates it in place. Like [`RegisterApnsDevice`](#grpc-api-RegisterApnsDevice), the registration belongs to the session that made it
+  // and goes when that session does; the app registers again after every sign-in. Like the other push registrations this isn't an error when the server has no FCM credentials configured
+  // (an admin saves a service account in the server's configuration -- see [`FcmConfig`](#rellm-FcmConfig) -- or, failing that,
+  // `FCM_SERVICE_ACCOUNT_JSON` is set in its environment): nothing is sent until it has.
+  rpc RegisterFcmDevice(RegisterFcmDeviceRequest) returns (google.protobuf.Empty) {}
+  // Unregisters a registration token for the calling user, e.g. on sign-out. *Authenticated.* Not an error if it isn't registered.
+  rpc UnregisterFcmDevice(UnregisterFcmDeviceRequest) returns (google.protobuf.Empty) {}
 
   // Follow (or request to follow) a user. *Authenticated.*
   rpc CreateFollow(Follow) returns (Follow) {}

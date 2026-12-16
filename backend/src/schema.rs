@@ -36,6 +36,28 @@ diesel::table! {
 }
 
 diesel::table! {
+    apns_credentials (slot) {
+        slot -> Varchar,
+        team_id -> Varchar,
+        key_id -> Varchar,
+        private_key -> Varchar,
+        updated_at -> Timestamp,
+    }
+}
+
+diesel::table! {
+    apns_devices (id) {
+        id -> Int8,
+        user_id -> Int8,
+        device_token -> Varchar,
+        bundle_id -> Varchar,
+        sandbox -> Bool,
+        created_at -> Timestamp,
+        refresh_token_id -> Nullable<Int8>,
+    }
+}
+
+diesel::table! {
     app_store_connect_credentials (singleton) {
         singleton -> Bool,
         issuer_id -> Varchar,
@@ -161,6 +183,25 @@ diesel::table! {
         info -> Jsonb,
         created_at -> Timestamp,
         updated_at -> Nullable<Timestamp>,
+    }
+}
+
+diesel::table! {
+    fcm_credentials (id) {
+        id -> Bool,
+        service_account_json -> Varchar,
+        updated_at -> Timestamp,
+    }
+}
+
+diesel::table! {
+    fcm_devices (id) {
+        id -> Int8,
+        user_id -> Int8,
+        registration_token -> Varchar,
+        package_name -> Varchar,
+        created_at -> Timestamp,
+        refresh_token_id -> Nullable<Int8>,
     }
 }
 
@@ -541,6 +582,7 @@ diesel::table! {
         p256dh_key -> Varchar,
         auth_key -> Varchar,
         created_at -> Timestamp,
+        refresh_token_id -> Nullable<Int8>,
     }
 }
 
@@ -729,6 +771,8 @@ diesel::table! {
 diesel::joinable!(ai_provider_grants -> ai_providers (ai_provider_id));
 diesel::joinable!(ai_provider_grants -> users (grantee_id));
 diesel::joinable!(ai_providers -> users (user_id));
+diesel::joinable!(apns_devices -> user_refresh_tokens (refresh_token_id));
+diesel::joinable!(apns_devices -> users (user_id));
 diesel::joinable!(apple_purchase_intents -> market_products (product_id));
 diesel::joinable!(apple_purchase_intents -> market_subscriptions (subscription_id));
 diesel::joinable!(apple_purchase_intents -> users (buyer_id));
@@ -742,6 +786,8 @@ diesel::joinable!(auth_attempts -> users (user_id));
 diesel::joinable!(contact_consents -> users (user_id));
 diesel::joinable!(event_embeddings -> events (event_id));
 diesel::joinable!(events -> posts (post_id));
+diesel::joinable!(fcm_devices -> user_refresh_tokens (refresh_token_id));
+diesel::joinable!(fcm_devices -> users (user_id));
 diesel::joinable!(federated_accounts -> federated_servers (federated_server_id));
 diesel::joinable!(federated_accounts -> users (user_id));
 diesel::joinable!(federated_profiles -> federated_users (federated_user_id));
@@ -774,6 +820,7 @@ diesel::joinable!(post_sync_destinations -> sync_destinations (sync_destination_
 diesel::joinable!(post_tags -> posts (post_id));
 diesel::joinable!(posts -> sync_sources (sync_source_id));
 diesel::joinable!(posts -> users (user_id));
+diesel::joinable!(push_subscriptions -> user_refresh_tokens (refresh_token_id));
 diesel::joinable!(push_subscriptions -> users (user_id));
 diesel::joinable!(sync_destinations -> users (user_id));
 diesel::joinable!(sync_sources -> users (user_id));
@@ -788,6 +835,8 @@ diesel::joinable!(user_subdomains -> users (user_id));
 diesel::allow_tables_to_appear_in_same_query!(
     ai_provider_grants,
     ai_providers,
+    apns_credentials,
+    apns_devices,
     app_store_connect_credentials,
     apple_purchase_intents,
     apple_revoked_transactions,
@@ -799,6 +848,8 @@ diesel::allow_tables_to_appear_in_same_query!(
     contact_verification_sends,
     event_embeddings,
     events,
+    fcm_credentials,
+    fcm_devices,
     federated_accounts,
     federated_profiles,
     federated_servers,

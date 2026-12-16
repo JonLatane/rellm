@@ -2,7 +2,7 @@
 ## Server CI
 The `server_ci_cd.yml` workflow a multi-phase CI/CD process:
 
-It is skipped when a push/PR changes only `frontends/ios/**` and/or `.github/workflows/ios.yml` (the native app has its own `ios.yml`), or only Claude Code configuration (`CLAUDE.md` files and everything under `.claude/`). `docs/branding/**` is not ignored, since the e2e videos use it. Nothing CI runs may live under `.claude/` (the e2e job's static server for the SPA is `e2e/serve_spa.cjs` for that reason). Nothing requires this workflow as a status check, so a skipped run blocks no merge (if a required check is ever added, switch to a path-filter job instead of `paths-ignore`).
+It is skipped when a push/PR changes only `frontends/ios/**`/`.github/workflows/ios.yml` and/or `frontends/android/**`/`.github/workflows/android.yml` (each native app has its own workflow), or only Claude Code configuration (`CLAUDE.md` files and everything under `.claude/`). `docs/branding/**` is not ignored, since the e2e videos use it. Nothing CI runs may live under `.claude/` (the e2e job's static server for the SPA is `e2e/serve_spa.cjs` for that reason). Nothing requires this workflow as a status check, so a skipped run blocks no merge (if a required check is ever added, switch to a path-filter job instead of `paths-ignore`).
 
 1. Built the Elm web UI and Rust server binaries concurrently in different jobs and cache their outputs.
    * Also, start tests here. But do not block step 2.
@@ -17,6 +17,9 @@ It is skipped when a push/PR changes only `frontends/ios/**` and/or `.github/wor
 
 ## iOS and macOS App
 `ios.yml` builds the native iOS app in `frontends/ios` -- which is also a Mac app (Mac Catalyst) -- (only when it, `docs/branding` or the workflow changes): the Foundation-only core is tested on Linux, then every white-label brand under `frontends/ios/Brands` is generated and built unsigned for the iOS Simulator and for macOS on macOS. On `main` (and manual runs) a `testflight` job per brand archives both, signs automatically with an App Store Connect API key and uploads them to TestFlight -- it logs a notice and skips itself until the `IOS_*` secrets of the brand's `ios-<brand>` environment are set. See `frontends/ios/README.md` for the secrets and App Store Connect setup.
+
+## Android App
+`android.yml` builds the native Android app in `frontends/android` (only when it, `docs/branding`, `protos` or the workflow changes): the pure-JVM core and the app's unit tests run, then every white-label brand under `frontends/android/brands` is linted and built (debug APK + unsigned release bundle). On `main` (pushes and manual runs of `main` only) a `play` job per brand signs the release bundle with that brand's upload key and uploads it to a Google Play track with `scripts/play_upload.py` (standard library only) -- it logs a notice and skips itself until the `ANDROID_*`/`PLAY_SERVICE_ACCOUNT_JSON` secrets of the brand's `android-<brand>` environment are set (set them only there). See `frontends/android/README.md` for the Play Console and GitHub setup.
 
 ## Protobuf Consistency Check
 Ideally, this check should build all the protos and docs (i.e. `make` from the root of the repo), and error if any files changed A general protobuf consistency check `proto_consistency.yml` that could use more test coverage.

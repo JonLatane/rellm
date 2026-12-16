@@ -112,6 +112,8 @@ reqwest = { version = "0.13", default-features = false, features = [
   # `/api/v2/media` endpoint (the only sync platform whose media API takes raw file bytes rather
   # than a remote URL).
   "multipart",
+  # APNs (`web_push::apns`) is HTTP/2 only.
+  "http2",
   # Avoids pulling in the aws-lc-rs crypto backend (which reqwest's plain
   # "rustls" feature defaults to); we install the ring CryptoProvider
   # globally at startup (see lib.rs) and rely on that everywhere, matching
@@ -173,6 +175,10 @@ required-features = ["vector-service"]
 name = "embedding_service"
 path = "src/bin/embedding_service.rs"
 required-features = ["embedding-service"]
+
+[dev-dependencies]
+# Only the specs make an RSA key (a throwaway FCM service account, `web_push::test_key`): nothing is committed, so no key can be mistaken for a credential.
+rsa = "0.9"
 
 [build-dependencies]
 tonic-prost-build = "0.14.6"

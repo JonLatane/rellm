@@ -1,0 +1,10 @@
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+.kotlin/
+# Generated per build from brands/<brand>/ (see app/build.gradle.kts)
+app/generated/
+*.jks
+*.keystore

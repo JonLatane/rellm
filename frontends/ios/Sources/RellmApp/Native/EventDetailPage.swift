@@ -37,11 +37,11 @@ final class EventDetailModel: ObservableObject {
 
     var account: RellmAccount? { session.book.activeRellmAccount(on: host) }
 
-    /// The link to share or open in the browser: the event's, or -- in a series -- the shown date's own (`/event/<occasion post id>`,
-    /// which the web app opens on that date), so the recipient lands on the same date.
+    /// The link to share or open in the browser: the shown date's own (`/event/<occasion post id>`, which the web app opens on that
+    /// date) -- even when this reader sees only one date, since the recipient may see more -- so they land on the same date.
     var shareLink: URL? {
         guard let detail, let link = detail.permalink else { return nil }
-        guard detail.occasions.count > 1, let occasion, occasion.editablePost.id != detail.id,
+        guard let occasion, occasion.editablePost.id != detail.id,
             var parts = URLComponents(url: link, resolvingAgainstBaseURL: false) else { return link }
         parts.path = "/event/\(occasion.editablePost.id)"
         return parts.url ?? link

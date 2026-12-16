@@ -510,9 +510,10 @@ The argument is unused (ports need a JSON-encodable payload) -- always call with
 port checkPushSubscription : Encode.Value -> Cmd msg
 
 
-{-| `{ endpoint : String, publicKey : String } | null` -- the browser's current Web Push
-subscription's endpoint and the VAPID public key (base64url) it was created with, or `null` if
-there's no active subscription at all. `publicKey` is what lets `PushSubscriptionCheckReceived`
+{-| `{ endpoint : String, publicKey : String, p256dhKey : String, authKey : String } | null` -- the
+browser's current Web Push subscription's endpoint, the VAPID public key (base64url) it was created
+with and its own `p256dh`/`auth` keys (what `RegisterPushSubscription` takes, so an account whose
+session was replaced can register it again), or `null` if there's no active subscription at all. `publicKey` is what lets `PushSubscriptionCheckReceived`
 figure out _which_ account this belongs to: matched against each signed-in account's own server's
 `RellmServers.rellmServerWebPushPublicKey`, since the Push API itself has no concept of "which
 account" -- only one subscription can ever exist per origin.

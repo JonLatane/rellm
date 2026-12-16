@@ -22,10 +22,13 @@
     - [RefreshTokenResponse](#rellm-RefreshTokenResponse)
     - [ResetPasswordRequest](#rellm-ResetPasswordRequest)
     - [SMSLoginRequest](#rellm-SMSLoginRequest)
+    - [SessionPushRegistration](#rellm-SessionPushRegistration)
     - [UpdateRefreshTokenRequest](#rellm-UpdateRefreshTokenRequest)
     - [UserRefreshTokensResponse](#rellm-UserRefreshTokensResponse)
     - [UsernamePasswordLoginRequest](#rellm-UsernamePasswordLoginRequest)
     - [VerificationChallenge](#rellm-VerificationChallenge)
+  
+    - [SessionPushRegistration.Channel](#rellm-SessionPushRegistration-Channel)
   
 - [visibility_moderation.proto](#visibility_moderation-proto)
     - [Moderation](#rellm-Moderation)
@@ -74,10 +77,15 @@
     - [MessageRead](#rellm-MessageRead)
     - [MessagingGroup](#rellm-MessagingGroup)
     - [PushSubscription](#rellm-PushSubscription)
+    - [RegisterApnsDeviceRequest](#rellm-RegisterApnsDeviceRequest)
+    - [RegisterFcmDeviceRequest](#rellm-RegisterFcmDeviceRequest)
     - [RegisterPushSubscriptionRequest](#rellm-RegisterPushSubscriptionRequest)
     - [SendMessageRequest](#rellm-SendMessageRequest)
+    - [UnregisterApnsDeviceRequest](#rellm-UnregisterApnsDeviceRequest)
+    - [UnregisterFcmDeviceRequest](#rellm-UnregisterFcmDeviceRequest)
     - [UnregisterPushSubscriptionRequest](#rellm-UnregisterPushSubscriptionRequest)
   
+    - [ApnsEnvironment](#rellm-ApnsEnvironment)
     - [MessageListingType](#rellm-MessageListingType)
   
 - [posts.proto](#posts-proto)
@@ -130,6 +138,8 @@
     - [GroupListingType](#rellm-GroupListingType)
   
 - [server_configuration.proto](#server_configuration-proto)
+    - [ApnsConfig](#rellm-ApnsConfig)
+    - [ApnsKey](#rellm-ApnsKey)
     - [AppStoreConnectConfig](#rellm-AppStoreConnectConfig)
     - [AppleConfig](#rellm-AppleConfig)
     - [BirdConfig](#rellm-BirdConfig)
@@ -144,6 +154,7 @@
     - [EmbeddingModel](#rellm-EmbeddingModel)
     - [EventSettings](#rellm-EventSettings)
     - [ExternalCDNConfig](#rellm-ExternalCDNConfig)
+    - [FcmConfig](#rellm-FcmConfig)
     - [FeatureSettings](#rellm-FeatureSettings)
     - [FreeClusterResourcesRequest](#rellm-FreeClusterResourcesRequest)
     - [LockClusterResourcesRequest](#rellm-LockClusterResourcesRequest)
@@ -1376,9 +1387,13 @@ discarded and a fresh keypair generated, so it&#39;s single-use per completed/fa
 | MarkMessagesRead | [MarkMessagesReadRequest](#rellm-MarkMessagesReadRequest) | [MarkMessagesReadResponse](#rellm-MarkMessagesReadResponse) | Marks one or more Messages as read (or unread) by the current user, e.g. every message in a thread once it&#39;s been opened. *Authenticated.* Only needs the recipient/sender access [`GetMessages`](#grpc-api-GetMessages) already requires for each Message - no separate permission. Atomic: if the caller lacks access to *any* of `message_ids`, none of them are marked (matching `MarkMessagesReadRequest.message_ids`&#39; own doc), so a client never has to reconcile a partially-applied batch. |
 | GetInbox | [GetInboxRequest](#rellm-GetInboxRequest) | [Inbox](#rellm-Inbox) | Gets the caller&#39;s whole Inbox in one call -- Messages, Tags, their own subscriptions&#39; chats and (Admins) every subscription&#39;s chat -- for a client that wants it once; a client that wants to stay current uses [`StreamInbox`](#grpc-api-StreamInbox) instead. *Authenticated.* Parts the caller lacks permission for are simply empty (no error), so any signed-in user can call it. |
 | StreamInbox | [StreamInboxRequest](#rellm-StreamInboxRequest) | [InboxFrame](#rellm-InboxFrame) stream | The Inbox kept live: a snapshot of it, then an event whenever something in it changes, until the access token the stream was opened with expires (about 15 minutes) -- see `inbox.proto` for how a client applies frames and resumes. *Authenticated.* Server-streaming over gRPC or gRPC-Web (`fetch` streaming in a browser). Costs the server a task and a small channel per stream and nothing at the database while idle, but clients should still hold one only while the user can see it. |
-| RegisterPushSubscription | [RegisterPushSubscriptionRequest](#rellm-RegisterPushSubscriptionRequest) | [PushSubscription](#rellm-PushSubscription) | Registers (or re-registers) a browser&#39;s Web Push subscription for the current user, so new Messages sent/delivered to them (in-app or via email) push a notification to it even while the browser tab is closed. *Authenticated.* Re-registering an already-registered `endpoint` (e.g. because `PushManager.subscribe()` refreshed its keys) updates it in place rather than erroring. No-ops (server-side; not surfaced as an error to the caller) if the server has no [`WebPushConfig`](#rellm-WebPushConfig) configured - there&#39;s nothing to push notifications *with*. |
+| RegisterPushSubscription | [RegisterPushSubscriptionRequest](#rellm-RegisterPushSubscriptionRequest) | [PushSubscription](#rellm-PushSubscription) | Registers (or re-registers) a browser&#39;s Web Push subscription for the current user, so new Messages sent/delivered to them (in-app or via email) push a notification to it even while the browser tab is closed. *Authenticated.* Re-registering an already-registered `endpoint` (e.g. because `PushManager.subscribe()` refreshed its keys) updates it in place rather than erroring. The subscription belongs to the *session* that made it (the refresh token behind the request&#39;s access token) and goes when that session does -- sign-out, a password reset, expiry -- so a browser that signed out can&#39;t be sent message previews; the web app registers it again when the reader signs in to an account that had notifications on. (Rows from before this was recorded have no session and stay until the web app next registers them, which it does once per page load.) No-ops (server-side; not surfaced as an error to the caller) if the server has no [`WebPushConfig`](#rellm-WebPushConfig) configured - there&#39;s nothing to push notifications *with*. |
 | UnregisterPushSubscription | [UnregisterPushSubscriptionRequest](#rellm-UnregisterPushSubscriptionRequest) | [.google.protobuf.Empty](#google-protobuf-Empty) | Unregisters a browser&#39;s Web Push subscription, e.g. on logout or when `PushManager.subscribe()` reports the subscription as no longer valid. *Authenticated.* Not an error if `endpoint` isn&#39;t currently registered to the calling user. |
 | GetPushSubscriptionStatus | [GetPushSubscriptionStatusRequest](#rellm-GetPushSubscriptionStatusRequest) | [GetPushSubscriptionStatusResponse](#rellm-GetPushSubscriptionStatusResponse) | Checks whether the calling user specifically (not just &#34;some account on this browser&#34;) has a [`PushSubscription`](#rellm-PushSubscription) registered for `endpoint`. *Authenticated.* Exists because a browser only ever exposes its own subscription&#39;s `endpoint`/keys, never *who* on the server side is registered against it - multiple local accounts on the same server can share one browser subscription (see [`RegisterPushSubscription`](#grpc-api-RegisterPushSubscription)&#39;s own doc comment), so knowing the endpoint alone isn&#39;t enough to know which of them are actually notified by it. |
+| RegisterApnsDevice | [RegisterApnsDeviceRequest](#rellm-RegisterApnsDeviceRequest) | [.google.protobuf.Empty](#google-protobuf-Empty) | Registers (or re-registers) a device running the native Rellm app (an Apple Push Notification service device token), so new Messages and fulfillment notes push a notification to it as [`RegisterPushSubscription`](#grpc-api-RegisterPushSubscription)&#39;s browsers do. *Authenticated.* The same token can be registered for several accounts (one per signed-in account on the device); re-registering updates it in place. The registration belongs to the *session* that made it (the refresh token behind the request&#39;s access token) and goes when that session does -- sign-out, a password reset, expiry -- so a device that signed out can&#39;t be sent message previews, whatever request was still in flight; the app registers again after every sign-in. (Rows from before this was recorded have no session and stay until the app next registers.) Like Web Push registration this isn&#39;t an error when the server has no APNs credentials configured (an admin saves them in the server&#39;s configuration -- see [`ApnsConfig`](#rellm-ApnsConfig) -- or, failing that, `APNS_KEY_ID`, `APNS_TEAM_ID` and `APNS_PRIVATE_KEY` are set in its environment): nothing is sent until it has. |
+| UnregisterApnsDevice | [UnregisterApnsDeviceRequest](#rellm-UnregisterApnsDeviceRequest) | [.google.protobuf.Empty](#google-protobuf-Empty) | Unregisters a device token for the calling user, e.g. on sign-out. *Authenticated.* Not an error if it isn&#39;t registered. |
+| RegisterFcmDevice | [RegisterFcmDeviceRequest](#rellm-RegisterFcmDeviceRequest) | [.google.protobuf.Empty](#google-protobuf-Empty) | Registers (or re-registers) an Android device running the native Rellm app (a Firebase Cloud Messaging registration token), so new Messages and fulfillment notes push a notification to it, as [`RegisterApnsDevice`](#grpc-api-RegisterApnsDevice) does for iPhones. *Authenticated.* The same token can be registered for several accounts (one per signed-in account on the device); re-registering updates it in place. Like [`RegisterApnsDevice`](#grpc-api-RegisterApnsDevice), the registration belongs to the session that made it and goes when that session does; the app registers again after every sign-in. Like the other push registrations this isn&#39;t an error when the server has no FCM credentials configured (an admin saves a service account in the server&#39;s configuration -- see [`FcmConfig`](#rellm-FcmConfig) -- or, failing that, `FCM_SERVICE_ACCOUNT_JSON` is set in its environment): nothing is sent until it has. |
+| UnregisterFcmDevice | [UnregisterFcmDeviceRequest](#rellm-UnregisterFcmDeviceRequest) | [.google.protobuf.Empty](#google-protobuf-Empty) | Unregisters a registration token for the calling user, e.g. on sign-out. *Authenticated.* Not an error if it isn&#39;t registered. |
 | CreateFollow | [Follow](#rellm-Follow) | [Follow](#rellm-Follow) | Follow (or request to follow) a user. *Authenticated.* |
 | UpdateFollow | [Follow](#rellm-Follow) | [Follow](#rellm-Follow) | Used to approve follow requests. *Authenticated.* |
 | DeleteFollow | [Follow](#rellm-Follow) | [.google.protobuf.Empty](#google-protobuf-Empty) | Unfollow (or unrequest) a user. *Authenticated.* |
@@ -1730,6 +1745,7 @@ Does not include the token itself.
 | third_party | [bool](#bool) |  |  |
 | created_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | When the refresh token was created, i.e. when this device signed in. |
 | last_active_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | When the session was last active: the last time an access token was minted from its refresh token (a signed-in client does so whenever its short-lived access token runs out, so this is accurate to roughly the access token&#39;s own lifetime, 15 minutes). Equals `created_at` for a session that has only ever had its sign-in&#39;s access token. |
+| push_registrations | [SessionPushRegistration](#rellm-SessionPushRegistration) | repeated | The push-notification registrations this session made -- the browser&#39;s Web Push subscription, an iOS app&#39;s APNs device, an Android app&#39;s FCM device -- which go when the session does (sign-out, a password reset, an expired session). Empty when the session never registered one. Registrations from before sessions were recorded belong to no session and aren&#39;t listed. |
 
 
 
@@ -1787,6 +1803,25 @@ a login.
 | device_name | [string](#string) | optional | The name of the device being used to login, shown in the user&#39;s list of sessions (`GetCurrentUserRefreshTokens`) and renameable there (`UpdateRefreshToken`). See `RefreshTokenMetadata.device_name` for the rules; if unset, the server describes the device from the request&#39;s `User-Agent` (e.g. &#34;Firefox 127 on Android 14&#34;). |
 | user_id | [string](#string) | optional | Only needed if (unusually) more than one account has this contact method verified: picks which account to log into. Otherwise ignored. |
 | consent_to_contact | [bool](#bool) |  | The person signing in attests that they consent to being sent one-time sign-in codes by SMS (the sign-in form&#39;s consent checkbox). Send it on **both** phases. Only matters when the matched account&#39;s phone `ContactMethod.consent_state` is not `CONTACT_CONSENT_GRANTED` (they unchecked it, or replied STOP): with it set, phase 1 sends the code anyway, and phase 2 -- once the code proves control of the phone number -- records the consent (`CONTACT_CONSENT_GRANTED`, with a server-timestamped `consent_history` entry). Without it, a contact method that doesn&#39;t consent is sent nothing (the response is unchanged, see [`LoginRequest`](#rellm-LoginRequest)). Never changes consent on its own: an unverified phase 2 changes nothing, so it can&#39;t be used to grant consent for a number you don&#39;t control. |
+
+
+
+
+
+
+<a name="rellm-SessionPushRegistration"></a>
+
+### SessionPushRegistration
+One push-notification registration, as listed on the session that made it (`RefreshTokenMetadata.push_registrations`).
+Describes where it delivers, never the secret endpoint or device token itself.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| channel | [SessionPushRegistration.Channel](#rellm-SessionPushRegistration-Channel) |  |  |
+| target | [string](#string) |  | What it delivers to: for `WEB` the push service&#39;s host name (e.g. `fcm.googleapis.com`, `web.push.apple.com`); for `APNS` the app&#39;s bundle ID; for `FCM` the app&#39;s package name. |
+| sandbox | [bool](#bool) |  | `APNS` only: the token is for Apple&#39;s sandbox (a development build) rather than production. |
+| created_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | When the registration was made (registering again moves it to the newest session and resets this). |
 
 
 
@@ -1861,6 +1896,20 @@ first phase of an SMS/email login or account creation.
 
 
  
+
+
+<a name="rellm-SessionPushRegistration-Channel"></a>
+
+### SessionPushRegistration.Channel
+
+
+| Name | Number | Description |
+| ---- | ------ | ----------- |
+| CHANNEL_UNKNOWN | 0 |  |
+| WEB | 1 | A browser&#39;s Web Push subscription (`RegisterPushSubscription`). |
+| APNS | 2 | An iOS/macOS app&#39;s Apple Push device (`RegisterApnsDevice`). |
+| FCM | 3 | An Android app&#39;s Firebase Cloud Messaging device (`RegisterFcmDevice`). |
+
 
  
 
@@ -2855,6 +2904,41 @@ users&#39; subscriptions.
 
 
 
+<a name="rellm-RegisterApnsDeviceRequest"></a>
+
+### RegisterApnsDeviceRequest
+Registers (or re-registers) an iPhone, iPad or Mac running the native Rellm app to get push notifications for the current
+user. See [`RegisterApnsDevice`](#grpc-api-RegisterApnsDevice)&#39;s own RPC doc comment.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| device_token | [string](#string) |  | The device token iOS hands the app (`didRegisterForRemoteNotificationsWithDeviceToken`), as lowercase hex. |
+| bundle_id | [string](#string) |  | The app&#39;s bundle identifier (the push&#39;s `apns-topic`): one app per brand serves many servers, and each has its own. |
+| environment | [ApnsEnvironment](#rellm-ApnsEnvironment) |  |  |
+
+
+
+
+
+
+<a name="rellm-RegisterFcmDeviceRequest"></a>
+
+### RegisterFcmDeviceRequest
+Registers (or re-registers) an Android phone or tablet running the native Rellm app to get push notifications for the current
+user, through Firebase Cloud Messaging. See [`RegisterFcmDevice`](#grpc-api-RegisterFcmDevice)&#39;s own RPC doc comment.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| registration_token | [string](#string) |  | The registration token Firebase Cloud Messaging hands the app (`FirebaseMessaging.getToken`). |
+| package_name | [string](#string) |  | The app&#39;s package name (its application ID), one per brand: `org.rellm.app`. The server can limit which apps may register (`FCM_ALLOWED_PACKAGE_NAMES`). |
+
+
+
+
+
+
 <a name="rellm-RegisterPushSubscriptionRequest"></a>
 
 ### RegisterPushSubscriptionRequest
@@ -2892,6 +2976,38 @@ The server will create a new messaging group for the message, and send it to the
 
 
 
+<a name="rellm-UnregisterApnsDeviceRequest"></a>
+
+### UnregisterApnsDeviceRequest
+Unregisters a device token for the current user, e.g. on sign-out. See
+[`UnregisterApnsDevice`](#grpc-api-UnregisterApnsDevice)&#39;s own RPC doc comment.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| device_token | [string](#string) |  | The device token to unregister, as previously passed to [`RegisterApnsDevice`](#grpc-api-RegisterApnsDevice). |
+
+
+
+
+
+
+<a name="rellm-UnregisterFcmDeviceRequest"></a>
+
+### UnregisterFcmDeviceRequest
+Unregisters a Firebase Cloud Messaging registration token for the current user, e.g. on sign-out. See
+[`UnregisterFcmDevice`](#grpc-api-UnregisterFcmDevice)&#39;s own RPC doc comment.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| registration_token | [string](#string) |  | The token to unregister, as previously passed to [`RegisterFcmDevice`](#grpc-api-RegisterFcmDevice). |
+
+
+
+
+
+
 <a name="rellm-UnregisterPushSubscriptionRequest"></a>
 
 ### UnregisterPushSubscriptionRequest
@@ -2909,6 +3025,19 @@ Unregisters a browser&#39;s Web Push subscription for the current user, e.g. on 
 
 
  
+
+
+<a name="rellm-ApnsEnvironment"></a>
+
+### ApnsEnvironment
+Which Apple Push Notification service a device token belongs to: a build signed for the App Store / TestFlight gets
+production tokens, one run from Xcode gets sandbox tokens, and a token only works against the service that issued it.
+
+| Name | Number | Description |
+| ---- | ------ | ----------- |
+| APNS_PRODUCTION | 0 | Builds from TestFlight or the App Store (`aps-environment` = `production`). |
+| APNS_SANDBOX | 1 | Builds run from Xcode (`aps-environment` = `development`). |
+
 
 
 <a name="rellm-MessageListingType"></a>
@@ -3143,6 +3272,7 @@ and Occasions.
 
 A Rellm post quotes another post by putting a link to it in its own `link` -- clients embed it when `link` is (or points at) a `/post/{id}`, `/event/{id}` or short `/{x}{id}` URL on any Rellm server, or a Bluesky or Mastodon post (its own URL, or a Rellm `/post/{id}@bluesky:` / `@mastodon:{host}` route). That&#39;s only meaningful on a `POST`-context post (`link` is invalid for replies). |
 | tags | [Tag](#rellm-Tag) | repeated | Users tagged in this post (or, for an `EVENT`-context post, in the [`Event`](#rellm-Event)). Only ever set on `POST`- and `EVENT`-context posts, and only by `GetPosts`/`GetEvents`/`CreatePost`/`CreateEvent`/`UpdatePost`/etc. responses -- *ignored on requests* except by `CreatePost`/`CreateEvent` (the initial tags, as `Tag.tagged_user`s); after that tags are managed with [`SetPostTags`](#grpc-api-SetPostTags). Everyone sees `APPROVED` tags; the post&#39;s author (and Admins) also see the `PENDING` ones awaiting approval, and each tagged user also sees their own `PENDING`/`REJECTED` tag. `REJECTED` tags are never shown to anyone else. |
+| moderation_only | [bool](#bool) | optional | Request only* ([`UpdatePost`](#grpc-api-UpdatePost)): apply just `moderation` -- the title, link, content, media, visibility and layout this request carries are ignored, so a moderator or Admin deciding on someone else&#39;s post can send only its `id` and the decision, and never writes back an older copy of what the author has edited since they read it. Without it an Admin&#39;s update replaces all of those fields (as it always has). |
 
 
 
@@ -3827,6 +3957,50 @@ The type of group listing to get.
 
 
 
+<a name="rellm-ApnsConfig"></a>
+
+### ApnsConfig
+The Apple Push Notification service (APNs) provider keys this server pushes to the native iOS/macOS app with. Create a
+*Push Notification key* under Certificates, Identifiers &amp; Profiles &gt; Keys (a &#34;Sandbox &amp; Production&#34; key serves both Apple
+environments; one Apple scoped to a single environment serves only that one), then copy its Key ID, your Team ID and the
+downloaded `.p8` private key. Only the team that owns an app&#39;s bundle ID can push to it, so a server only needs this when its
+operator ships (or shares a team with) the app. Nothing here is used except to sign requests to Apple&#39;s push servers.
+
+Saving any slot replaces the server&#39;s `APNS_*` environment variables entirely (they are the fallback while nothing is
+saved). On `ConfigureServer`, a slot left unset stays as it is, a slot sent with every field blank is removed, and a blank
+`private_key` keeps the stored one.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| shared | [ApnsKey](#rellm-ApnsKey) | optional | One key for both Apple environments -- or, with only a team ID, the team the per-environment keys share. |
+| production | [ApnsKey](#rellm-ApnsKey) | optional | A key just for production devices (TestFlight and App Store builds). Takes the place of `shared` there. |
+| sandbox | [ApnsKey](#rellm-ApnsKey) | optional | A key just for sandbox devices (builds run from Xcode). Takes the place of `shared` there. |
+| using_environment | [bool](#bool) |  | Output only (ignored by `ConfigureServer`): nothing is saved here and the server&#39;s own `APNS_*` environment variables are in use, so a client can say so. |
+
+
+
+
+
+
+<a name="rellm-ApnsKey"></a>
+
+### ApnsKey
+
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| team_id | [string](#string) |  | The developer team&#39;s 10-character ID. A per-environment slot may leave it blank to use the shared slot&#39;s. |
+| key_id | [string](#string) |  | The key&#39;s 10-character ID. |
+| private_key | [string](#string) |  | The contents of the `.p8` file (a PKCS#8 PEM, `-----BEGIN PRIVATE KEY-----`...). Never serialized once written (write-only; a blank value on `ConfigureServer` means &#34;leave what&#39;s stored alone&#34;). |
+| private_key_set | [bool](#bool) |  | Output only: a private key is stored (ignored by `ConfigureServer`), so a client can show &#34;saved&#34; without the key. |
+
+
+
+
+
+
 <a name="rellm-AppStoreConnectConfig"></a>
 
 ### AppStoreConnectConfig
@@ -4146,6 +4320,36 @@ If set, the web client will use this value instead.
 
 
 
+<a name="rellm-FcmConfig"></a>
+
+### FcmConfig
+The Firebase Cloud Messaging (FCM) service account this server pushes to the native Android app with. In the Firebase console
+open the project the Android apps are registered in (Project settings &gt; Service accounts) and choose *Generate new private key*;
+paste the downloaded JSON file&#39;s contents. The account needs permission to send messages (the &#34;Firebase Cloud Messaging API
+Admin&#34; or &#34;Firebase Admin SDK Administrator&#34; role). One project&#39;s key serves every brand&#39;s app registered in it, so a server only
+needs this when its operator ships (or shares a Firebase project with) the app. Nothing here is used except to sign requests to
+Google&#39;s push servers.
+
+On `ConfigureServer`: leaving the whole message unset leaves what is saved alone; a non-blank `service_account_json` replaces
+the saved key (after checking it can sign); a blank one *keeps* the saved key (so a settings save that echoes the configuration
+as an admin read it never erases it); `clear_service_account` removes it. Saving a key replaces the server&#39;s
+`FCM_SERVICE_ACCOUNT_JSON` environment variable entirely (the variable is the fallback while nothing is saved).
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| service_account_json | [string](#string) |  | The contents of the service account&#39;s `.json` key file. Never serialized once written (write-only). |
+| clear_service_account | [bool](#bool) |  | Input only: remove the saved service account (the server falls back to `FCM_SERVICE_ACCOUNT_JSON`, if set). |
+| service_account_set | [bool](#bool) |  | Output only (ignored by `ConfigureServer`): a service account is saved, so a client can show &#34;saved&#34; without the key. |
+| project_id | [string](#string) |  | Output only: the Firebase project the saved (or environment) service account belongs to (not a secret). |
+| client_email | [string](#string) |  | Output only: the service account&#39;s email address (not a secret). |
+| using_environment | [bool](#bool) |  | Output only: nothing is saved here and the server&#39;s own `FCM_SERVICE_ACCOUNT_JSON` environment variable is in use, so a client can say so. |
+
+
+
+
+
+
 <a name="rellm-FeatureSettings"></a>
 
 ### FeatureSettings
@@ -4440,6 +4644,8 @@ Configuration for a Rellm server instance.
 | sendgrid_config | [SendgridConfig](#rellm-SendgridConfig) | optional | SendGrid Config -- see [`SendgridConfig`](#rellm-SendgridConfig). Only serialized for admin users. |
 | mailgun_config | [MailgunConfig](#rellm-MailgunConfig) | optional | Mailgun Config -- see [`MailgunConfig`](#rellm-MailgunConfig). Only serialized for admin users. |
 | app_store_connect_config | [AppStoreConnectConfig](#rellm-AppStoreConnectConfig) | optional | App Store Connect API credentials, used to set a Market product&#39;s App Store price from this server (`SyncApplePrice`). See [`AppStoreConnectConfig`](#rellm-AppStoreConnectConfig). Only serialized for admin users. |
+| apns_config | [ApnsConfig](#rellm-ApnsConfig) | optional | Apple Push Notification service keys, used to push Messages and fulfillment notes to the native app&#39;s devices. See [`ApnsConfig`](#rellm-ApnsConfig). Only serialized for admin users. (With none saved, the server&#39;s `APNS_*` environment variables are used instead.) |
+| fcm_config | [FcmConfig](#rellm-FcmConfig) | optional | The Firebase Cloud Messaging service account, used to push Messages and fulfillment notes to the native Android app&#39;s devices. See [`FcmConfig`](#rellm-FcmConfig). Only serialized for admin users. (With none saved, the server&#39;s `FCM_SERVICE_ACCOUNT_JSON` environment variable is used instead.) |
 | subdomain_settings | [SubdomainSettings](#rellm-SubdomainSettings) | optional | Set *only* on the virtual configuration a server returns to requests addressed to a user&#39;s Rellm Subdomain (`jon.bullcity.social` for `bullcity.social/jon` -- see [`SubdomainSettings`](#rellm-SubdomainSettings)). Never stored on a real `ServerConfiguration` and ignored by [`ConfigureServer`](#grpc-api-ConfigureServer): it is derived from the owner&#39;s [`UserSubdomain`](#rellm-UserSubdomain) (stored on the user), and edited through [`SaveSubdomainSettings`](#grpc-api-SaveSubdomainSettings). Clients tell a subdomain from a full server by checking `subdomain_settings?.subdomain_of`. |
 
 

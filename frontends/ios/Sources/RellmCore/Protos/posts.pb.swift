@@ -617,6 +617,19 @@ nonisolated struct Rellm_Post: @unchecked Sendable {
     set {_uniqueStorage()._tags = newValue}
   }
 
+  /// *Request only* ([`UpdatePost`](#grpc-api-UpdatePost)): apply just `moderation` -- the title, link, content, media, visibility and layout
+  /// this request carries are ignored, so a moderator or Admin deciding on someone else's post can send only its `id` and the decision,
+  /// and never writes back an older copy of what the author has edited since they read it. Without it an Admin's update replaces all
+  /// of those fields (as it always has).
+  var moderationOnly: Bool {
+    get {_storage._moderationOnly ?? false}
+    set {_uniqueStorage()._moderationOnly = newValue}
+  }
+  /// Returns true if `moderationOnly` has been explicitly set.
+  var hasModerationOnly: Bool {_storage._moderationOnly != nil}
+  /// Clears the value of `moderationOnly`. Subsequent reads from it will return its default value.
+  mutating func clearModerationOnly() {_uniqueStorage()._moderationOnly = nil}
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
@@ -1061,7 +1074,7 @@ nonisolated extension Rellm_GetPostsResponse: SwiftProtobuf.Message, SwiftProtob
 
 nonisolated extension Rellm_Post: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".Post"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}author\0\u{3}reply_to_post_id\0\u{1}title\0\u{1}link\0\u{1}content\0\u{3}response_count\0\u{3}reply_count\0\u{3}group_count\0\u{1}media\0\u{3}media_generated\0\u{2}\u{2}shareable\0\u{1}context\0\u{1}visibility\0\u{1}moderation\0\u{3}post_media_layout\0\u{3}current_group_post\0\u{1}replies\0\u{3}created_at\0\u{3}updated_at\0\u{3}published_at\0\u{3}last_activity_at\0\u{3}unauthenticated_star_count\0\u{3}sync_destinations\0\u{3}sync_source\0\u{3}quoted_post\0\u{1}tags\0\u{b}embed_link\0\u{c}\u{c}\u{1}")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}author\0\u{3}reply_to_post_id\0\u{1}title\0\u{1}link\0\u{1}content\0\u{3}response_count\0\u{3}reply_count\0\u{3}group_count\0\u{1}media\0\u{3}media_generated\0\u{2}\u{2}shareable\0\u{1}context\0\u{1}visibility\0\u{1}moderation\0\u{3}post_media_layout\0\u{3}current_group_post\0\u{1}replies\0\u{3}created_at\0\u{3}updated_at\0\u{3}published_at\0\u{3}last_activity_at\0\u{3}unauthenticated_star_count\0\u{3}sync_destinations\0\u{3}sync_source\0\u{3}quoted_post\0\u{1}tags\0\u{3}moderation_only\0\u{b}embed_link\0\u{c}\u{c}\u{1}")
 
   fileprivate class _StorageClass {
     var _id: String = String()
@@ -1091,6 +1104,7 @@ nonisolated extension Rellm_Post: SwiftProtobuf.Message, SwiftProtobuf._MessageI
     var _syncSource: Rellm_SyncSource? = nil
     var _quotedPost: Rellm_Post? = nil
     var _tags: [Rellm_Tag] = []
+    var _moderationOnly: Bool? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -1128,6 +1142,7 @@ nonisolated extension Rellm_Post: SwiftProtobuf.Message, SwiftProtobuf._MessageI
       _syncSource = source._syncSource
       _quotedPost = source._quotedPost
       _tags = source._tags
+      _moderationOnly = source._moderationOnly
     }
   }
 
@@ -1173,6 +1188,7 @@ nonisolated extension Rellm_Post: SwiftProtobuf.Message, SwiftProtobuf._MessageI
         case 26: try { try decoder.decodeSingularMessageField(value: &_storage._syncSource) }()
         case 27: try { try decoder.decodeSingularMessageField(value: &_storage._quotedPost) }()
         case 28: try { try decoder.decodeRepeatedMessageField(value: &_storage._tags) }()
+        case 29: try { try decoder.decodeSingularBoolField(value: &_storage._moderationOnly) }()
         default: break
         }
       }
@@ -1266,6 +1282,9 @@ nonisolated extension Rellm_Post: SwiftProtobuf.Message, SwiftProtobuf._MessageI
       if !_storage._tags.isEmpty {
         try visitor.visitRepeatedMessageField(value: _storage._tags, fieldNumber: 28)
       }
+      try { if let v = _storage._moderationOnly {
+        try visitor.visitSingularBoolField(value: v, fieldNumber: 29)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -1302,6 +1321,7 @@ nonisolated extension Rellm_Post: SwiftProtobuf.Message, SwiftProtobuf._MessageI
         if _storage._syncSource != rhs_storage._syncSource {return false}
         if _storage._quotedPost != rhs_storage._quotedPost {return false}
         if _storage._tags != rhs_storage._tags {return false}
+        if _storage._moderationOnly != rhs_storage._moderationOnly {return false}
         return true
       }
       if !storagesAreEqual {return false}

@@ -56,5 +56,10 @@ pub fn update_refresh_token(
     })?
     .ok_or_else(not_found)?;
 
-    Ok(session_metadata(row, current_refresh_token_id))
+    let mut metadata = session_metadata(row, current_refresh_token_id);
+    // The rename is already saved: a failure to list the registrations (logged there) must not report it as failed.
+    if super::session_push::attach_push_registrations(&mut [&mut metadata], conn).is_err() {
+        metadata.push_registrations.clear();
+    }
+    Ok(metadata)
 }

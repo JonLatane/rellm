@@ -232,6 +232,12 @@ message Post {
   // (and Admins) also see the `PENDING` ones awaiting approval, and each tagged user also sees their own `PENDING`/`REJECTED`
   // tag. `REJECTED` tags are never shown to anyone else.
   repeated Tag tags = 28;
+
+  // *Request only* ([`UpdatePost`](#grpc-api-UpdatePost)): apply just `moderation` -- the title, link, content, media, visibility and layout
+  // this request carries are ignored, so a moderator or Admin deciding on someone else's post can send only its `id` and the decision,
+  // and never writes back an older copy of what the author has edited since they read it. Without it an Admin's update replaces all
+  // of those fields (as it always has).
+  optional bool moderation_only = 29;
 }
 
 // A user tagged in a [`Post`](#rellm-Post) or [`Event`](#rellm-Event) (an event is tagged through its own `post`).

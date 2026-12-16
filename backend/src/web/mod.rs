@@ -39,6 +39,8 @@ pub use secure_redirect::*;
 pub mod robots_sitemap;
 pub use robots_sitemap::*;
 
+pub mod android_asset_links;
+pub use android_asset_links::*;
 pub mod apple_app_site_association;
 pub use apple_app_site_association::*;
 

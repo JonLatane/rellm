@@ -349,10 +349,14 @@ extension RellmDataSource {
         return await adapter().post(response)
     }
 
-    /// Changes the moderation status only (an admin or a moderator).
+    /// Changes the moderation status only (an admin or a moderator). `moderation_only` makes a server that knows it apply just the decision,
+    /// so an older copy of the title, content or media can never be put over what the author edited meanwhile. The post is still read and
+    /// sent whole: a server that predates the flag ignores it and would treat a bare request's omitted content as empty -- so if the post
+    /// can't be read, nothing is sent at all.
     func moderate(postId: String, to moderation: Rellm_Moderation) async throws {
         var post = try await currentPost(id: postId)
         post.moderation = moderation
+        post.moderationOnly = true
         let _: Rellm_Post = try await call("UpdatePost", post)
     }
 

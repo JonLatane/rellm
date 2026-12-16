@@ -39,12 +39,12 @@ pub fn get_current_user_refresh_tokens(
             Status::new(Code::Internal, "data_error")
         })?;
 
-    Ok(UserRefreshTokensResponse {
-        refresh_tokens: rows
-            .into_iter()
-            .map(|row| session_metadata(row, current_refresh_token_id))
-            .collect(),
-    })
+    let mut refresh_tokens: Vec<RefreshTokenMetadata> = rows
+        .into_iter()
+        .map(|row| session_metadata(row, current_refresh_token_id))
+        .collect();
+    super::session_push::attach_push_registrations(&mut refresh_tokens.iter_mut().collect::<Vec<_>>(), conn)?;
+    Ok(UserRefreshTokensResponse { refresh_tokens })
 }
 
 /// The `user_refresh_tokens` columns that make up a session as clients see it (`SessionRow`).
@@ -79,5 +79,7 @@ pub(super) fn session_metadata(
         third_party,
         created_at: Some(Timestamp::from(created_at)),
         last_active_at: Some(Timestamp::from(last_active_at)),
+        // Filled in by `session_push::attach_push_registrations` (one query for every session, not one each).
+        push_registrations: vec![],
     }
 }

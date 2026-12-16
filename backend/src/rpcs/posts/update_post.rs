@@ -61,12 +61,20 @@ pub fn update_post(
     };
 
     let self_update = existing_post.user_id == Some(user.id);
+    // Only the moderation decision applies: nothing of the title, content, media or visibility the request carries.
+    let moderation_only = request.moderation_only.unwrap_or(false);
     log::info!(
         "self_update: {}, admin: {}, moderator: {}",
         self_update,
         admin,
         moderator
     );
+
+    // The narrow write is the moderator's: an author with no moderation permission has nothing to apply, and must not be able to write back
+    // the moderation state they read (a moderator may have decided since).
+    if moderation_only && !(admin || moderator) {
+        return Err(Status::new(Code::PermissionDenied, "moderation_permission_required"));
+    }
 
     if !self_update {
         let mut required_permissions = vec![Permission::Admin, Permission::ModeratePosts];
@@ -76,7 +84,7 @@ pub fn update_post(
         validate_any_permission(&Some(user), required_permissions)?;
     }
 
-    if admin || self_update {
+    if (admin || self_update) && !moderation_only {
         match request.visibility() {
             Visibility::GlobalPublic => validate_permission(
                 &Some(user),
@@ -101,7 +109,7 @@ pub fn update_post(
     let transaction_result: Result<models::Post, diesel::result::Error> = conn
         .transaction::<models::Post, diesel::result::Error, _>(|conn| {
             let now = SystemTime::now();
-            if admin || self_update {
+            if (admin || self_update) && !moderation_only {
                 // Only Events/Occasions support title and link updates.
                 if vec![PostContext::Event, PostContext::Occasion]
                     .iter()
@@ -180,6 +188,18 @@ pub fn update_post(
             }
             existing_post.updated_at = now.into();
 
+            if moderation_only {
+                // Only the decision is written -- never the row as read above, which an author's edit may have replaced since: an
+                // UPDATE of just these columns can't put an older title, content, media or visibility back.
+                return diesel::update(posts::table)
+                    .filter(posts::id.eq(&existing_post.id))
+                    .set((
+                        posts::moderation.eq(existing_post.moderation.clone()),
+                        posts::updated_at.eq(existing_post.updated_at),
+                    ))
+                    .execute(conn)
+                    .map(|_| existing_post);
+            }
             log::info!("Updating post: {:?}", existing_post);
             match diesel::update(posts::table)
                 .filter(posts::id.eq(&existing_post.id))

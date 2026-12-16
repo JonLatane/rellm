@@ -102,11 +102,78 @@ spec:
                 secretKeyRef:
                   name: rellm-data-credentials
                   key: object-storage-password
+            # Push notifications to the native app (see backend/.env-example); optional, nothing is sent without a key (the APNS_SANDBOX_*/APNS_PRODUCTION_* ones are for keys Apple scoped to one environment).
+            - name: APNS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: rellm-apns
+                  key: key-id
+                  optional: true
+            - name: APNS_TEAM_ID
+              valueFrom:
+                secretKeyRef:
+                  name: rellm-apns
+                  key: team-id
+                  optional: true
+            - name: APNS_PRIVATE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: rellm-apns
+                  key: private-key
+                  optional: true
+            - name: APNS_SANDBOX_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: rellm-apns
+                  key: sandbox-key-id
+                  optional: true
+            - name: APNS_SANDBOX_TEAM_ID
+              valueFrom:
+                secretKeyRef:
+                  name: rellm-apns
+                  key: sandbox-team-id
+                  optional: true
+            - name: APNS_SANDBOX_PRIVATE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: rellm-apns
+                  key: sandbox-private-key
+                  optional: true
+            - name: APNS_PRODUCTION_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: rellm-apns
+                  key: production-key-id
+                  optional: true
+            - name: APNS_PRODUCTION_TEAM_ID
+              valueFrom:
+                secretKeyRef:
+                  name: rellm-apns
+                  key: production-team-id
+                  optional: true
+            - name: APNS_PRODUCTION_PRIVATE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: rellm-apns
+                  key: production-private-key
+                  optional: true
             - name: APPLE_APP_IDS
               valueFrom:
                 secretKeyRef:
                   name: rellm-ios-app
                   key: app-ids
+                  optional: true
+            - name: FCM_SERVICE_ACCOUNT_JSON
+              valueFrom:
+                secretKeyRef:
+                  name: rellm-fcm
+                  key: service-account-json
+                  optional: true
+            - name: ANDROID_APP_LINKS
+              valueFrom:
+                secretKeyRef:
+                  name: rellm-android-app
+                  key: app-links
                   optional: true
             - name: RUST_BACKTRACE
               value: full

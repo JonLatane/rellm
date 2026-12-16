@@ -1046,6 +1046,7 @@ struct MySessionsRows: View {
                 if let active = item.lastActiveAt {
                     Text("Last active \(active.formatted(.relative(presentation: .named)))").font(.caption).foregroundStyle(.secondary)
                 }
+                if let push = SessionPush.summary(item.push) { Text(push).font(.caption).foregroundStyle(.secondary) }
                 HStack {
                     Button("Rename") {
                         newName = item.deviceName
@@ -1094,6 +1095,7 @@ struct AdminSessionsRows: View {
                             if let active = item.lastActiveAt {
                                 Text("Last active \(active.formatted(.relative(presentation: .named)))").font(.caption).foregroundStyle(.secondary)
                             }
+                            if let push = SessionPush.summary(item.push) { Text(push).font(.caption).foregroundStyle(.secondary) }
                         }
                     }
                 } label: {

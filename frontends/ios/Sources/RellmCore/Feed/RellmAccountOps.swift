@@ -13,6 +13,8 @@ struct SessionItem: Identifiable, Equatable, Sendable {
     var createdAt: Date?
     var lastActiveAt: Date?
     var expiresAt: Date?
+    /// The push notifications this session registered (they end with it).
+    var push: [SessionPush]
 
     init(_ token: Rellm_RefreshTokenMetadata) {
         id = token.id
@@ -22,6 +24,7 @@ struct SessionItem: Identifiable, Equatable, Sendable {
         createdAt = token.hasCreatedAt ? token.createdAt.date : nil
         lastActiveAt = token.hasLastActiveAt ? token.lastActiveAt.date : nil
         expiresAt = token.hasExpiresAt ? token.expiresAt.date : nil
+        push = token.pushRegistrations.map(SessionPush.init)
     }
 
     /// This device first, then the most recently active.

@@ -20,6 +20,46 @@ fileprivate nonisolated struct _GeneratedWithProtocGenSwiftVersion: SwiftProtobu
   typealias Version = _2
 }
 
+/// Which Apple Push Notification service a device token belongs to: a build signed for the App Store / TestFlight gets
+/// production tokens, one run from Xcode gets sandbox tokens, and a token only works against the service that issued it.
+nonisolated enum Rellm_ApnsEnvironment: SwiftProtobuf.Enum, Swift.CaseIterable {
+  typealias RawValue = Int
+
+  /// Builds from TestFlight or the App Store (`aps-environment` = `production`).
+  case apnsProduction // = 0
+
+  /// Builds run from Xcode (`aps-environment` = `development`).
+  case apnsSandbox // = 1
+  case UNRECOGNIZED(Int)
+
+  init() {
+    self = .apnsProduction
+  }
+
+  init?(rawValue: Int) {
+    switch rawValue {
+    case 0: self = .apnsProduction
+    case 1: self = .apnsSandbox
+    default: self = .UNRECOGNIZED(rawValue)
+    }
+  }
+
+  var rawValue: Int {
+    switch self {
+    case .apnsProduction: return 0
+    case .apnsSandbox: return 1
+    case .UNRECOGNIZED(let i): return i
+    }
+  }
+
+  // The compiler won't synthesize support with the UNRECOGNIZED case.
+  static let allCases: [Rellm_ApnsEnvironment] = [
+    .apnsProduction,
+    .apnsSandbox,
+  ]
+
+}
+
 nonisolated enum Rellm_MessageListingType: SwiftProtobuf.Enum, Swift.CaseIterable {
   typealias RawValue = Int
 
@@ -570,9 +610,82 @@ nonisolated struct Rellm_GetPushSubscriptionStatusResponse: Sendable {
   init() {}
 }
 
+/// Registers (or re-registers) an iPhone, iPad or Mac running the native Rellm app to get push notifications for the current
+/// user. See [`RegisterApnsDevice`](#grpc-api-RegisterApnsDevice)'s own RPC doc comment.
+nonisolated struct Rellm_RegisterApnsDeviceRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The device token iOS hands the app (`didRegisterForRemoteNotificationsWithDeviceToken`), as lowercase hex.
+  var deviceToken: String = String()
+
+  /// The app's bundle identifier (the push's `apns-topic`): one app per brand serves many servers, and each has its own.
+  var bundleID: String = String()
+
+  var environment: Rellm_ApnsEnvironment = .apnsProduction
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+/// Unregisters a device token for the current user, e.g. on sign-out. See
+/// [`UnregisterApnsDevice`](#grpc-api-UnregisterApnsDevice)'s own RPC doc comment.
+nonisolated struct Rellm_UnregisterApnsDeviceRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The device token to unregister, as previously passed to [`RegisterApnsDevice`](#grpc-api-RegisterApnsDevice).
+  var deviceToken: String = String()
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+/// Registers (or re-registers) an Android phone or tablet running the native Rellm app to get push notifications for the current
+/// user, through Firebase Cloud Messaging. See [`RegisterFcmDevice`](#grpc-api-RegisterFcmDevice)'s own RPC doc comment.
+nonisolated struct Rellm_RegisterFcmDeviceRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The registration token Firebase Cloud Messaging hands the app (`FirebaseMessaging.getToken`).
+  var registrationToken: String = String()
+
+  /// The app's package name (its application ID), one per brand: `org.rellm.app`. The server can limit which apps may register
+  /// (`FCM_ALLOWED_PACKAGE_NAMES`).
+  var packageName: String = String()
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+/// Unregisters a Firebase Cloud Messaging registration token for the current user, e.g. on sign-out. See
+/// [`UnregisterFcmDevice`](#grpc-api-UnregisterFcmDevice)'s own RPC doc comment.
+nonisolated struct Rellm_UnregisterFcmDeviceRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The token to unregister, as previously passed to [`RegisterFcmDevice`](#grpc-api-RegisterFcmDevice).
+  var registrationToken: String = String()
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
 // MARK: - Code below here is support for the SwiftProtobuf runtime.
 
 fileprivate nonisolated let _protobuf_package = "rellm"
+
+nonisolated extension Rellm_ApnsEnvironment: SwiftProtobuf._ProtoNameProviding {
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0APNS_PRODUCTION\0\u{1}APNS_SANDBOX\0")
+}
 
 nonisolated extension Rellm_MessageListingType: SwiftProtobuf._ProtoNameProviding {
   static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0PERSONAL_MESSAGES\0\u{1}PERSONAL_MESSAGES_TEXT_SEARCH\0\u{2}\u{9}ALL_SYSTEM_MESSAGES\0\u{1}ALL_SYSTEM_MESSAGES_TEXT_SEARCH\0")
@@ -1199,6 +1312,141 @@ nonisolated extension Rellm_GetPushSubscriptionStatusResponse: SwiftProtobuf.Mes
 
   static func ==(lhs: Rellm_GetPushSubscriptionStatusResponse, rhs: Rellm_GetPushSubscriptionStatusResponse) -> Bool {
     if lhs.registered != rhs.registered {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_RegisterApnsDeviceRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".RegisterApnsDeviceRequest"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}device_token\0\u{3}bundle_id\0\u{1}environment\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.deviceToken) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.bundleID) }()
+      case 3: try { try decoder.decodeSingularEnumField(value: &self.environment) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.deviceToken.isEmpty {
+      try visitor.visitSingularStringField(value: self.deviceToken, fieldNumber: 1)
+    }
+    if !self.bundleID.isEmpty {
+      try visitor.visitSingularStringField(value: self.bundleID, fieldNumber: 2)
+    }
+    if self.environment != .apnsProduction {
+      try visitor.visitSingularEnumField(value: self.environment, fieldNumber: 3)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_RegisterApnsDeviceRequest, rhs: Rellm_RegisterApnsDeviceRequest) -> Bool {
+    if lhs.deviceToken != rhs.deviceToken {return false}
+    if lhs.bundleID != rhs.bundleID {return false}
+    if lhs.environment != rhs.environment {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_UnregisterApnsDeviceRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".UnregisterApnsDeviceRequest"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}device_token\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.deviceToken) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.deviceToken.isEmpty {
+      try visitor.visitSingularStringField(value: self.deviceToken, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_UnregisterApnsDeviceRequest, rhs: Rellm_UnregisterApnsDeviceRequest) -> Bool {
+    if lhs.deviceToken != rhs.deviceToken {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_RegisterFcmDeviceRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".RegisterFcmDeviceRequest"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}registration_token\0\u{3}package_name\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.registrationToken) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.packageName) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.registrationToken.isEmpty {
+      try visitor.visitSingularStringField(value: self.registrationToken, fieldNumber: 1)
+    }
+    if !self.packageName.isEmpty {
+      try visitor.visitSingularStringField(value: self.packageName, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_RegisterFcmDeviceRequest, rhs: Rellm_RegisterFcmDeviceRequest) -> Bool {
+    if lhs.registrationToken != rhs.registrationToken {return false}
+    if lhs.packageName != rhs.packageName {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_UnregisterFcmDeviceRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".UnregisterFcmDeviceRequest"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}registration_token\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.registrationToken) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.registrationToken.isEmpty {
+      try visitor.visitSingularStringField(value: self.registrationToken, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_UnregisterFcmDeviceRequest, rhs: Rellm_UnregisterFcmDeviceRequest) -> Bool {
+    if lhs.registrationToken != rhs.registrationToken {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

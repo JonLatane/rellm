@@ -29,6 +29,7 @@ fn register_device(conn: &mut Conn, user: &models::User, endpoint: &str) {
             auth_key: "some-auth-key".to_string(),
         },
         user,
+        None,
         conn,
     )
     .expect("registering the device should succeed");

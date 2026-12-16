@@ -153,7 +153,7 @@ Sources/RellmCore/      protobuf + gRPC-Web, accounts, Mastodon/Bluesky clients,
 Sources/RellmApp/       the SwiftUI app: splash, glass navigation bar, Native/ (pages, Accounts panel, Keychain store)
 Tests/RellmCoreTests/   unit tests (incl. a ServerConfiguration encoded by real protoc from protos/)
 Brands/<brand>/         one white-label: brand.xcconfig, AppIcon.png; optional Logo.png, LaunchImage.png, AppIconMac.png
-Resources/              the entitlements: the iOS build's (Associated Domains, for universal links) and the Mac version's (App Sandbox)
+Resources/              the entitlements: the iOS build's (Associated Domains for universal links, and `aps-environment` for push) and the Mac version's (App Sandbox, with the same two keys)
 project.yml             XcodeGen spec; the .xcodeproj is generated, never committed
 scripts/generate.sh     validates a brand, writes Generated/ (assets, xcconfig) and runs XcodeGen
 scripts/generate-protos.sh   regenerates Sources/RellmCore/Protos from ../../protos (needs protoc at protos/PROTOC_VERSION)
@@ -161,7 +161,7 @@ scripts/generate-protos.sh   regenerates Sources/RellmCore/Protos from ../../pro
 
 `Sources/RellmCore` is compiled into the app target directly, so app code doesn't `import RellmCore`; `Package.swift`
 exists for tests. Both depend on SwiftProtobuf (pinned to the version that generated `Protos/`). After editing anything under
-`protos/`, run `scripts/generate-protos.sh` and commit the result.
+`protos/`, run `scripts/generate-protos.sh` and commit the result. In a Claude cloud session: `export PATH=/opt/swift/usr/bin:$PATH` first (see `.claude/skills/ios-swift-protos`).
 
 
 

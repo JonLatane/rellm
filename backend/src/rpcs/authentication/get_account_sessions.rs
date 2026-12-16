@@ -65,12 +65,14 @@ pub fn get_account_sessions(
         .select((user_refresh_tokens::user_id, SESSION_COLUMNS))
         .load(conn)
         .map_err(|e| internal("sessions", e))?;
+    let mut listed: Vec<(i64, RefreshTokenMetadata)> = rows
+        .into_iter()
+        .map(|(owner, row)| (owner, session_metadata(row, current_refresh_token_id)))
+        .collect();
+    super::session_push::attach_push_registrations(&mut listed.iter_mut().map(|(_, session)| session).collect::<Vec<_>>(), conn)?;
     let mut sessions: HashMap<i64, Vec<RefreshTokenMetadata>> = HashMap::new();
-    for (owner, row) in rows {
-        sessions
-            .entry(owner)
-            .or_default()
-            .push(session_metadata(row, current_refresh_token_id));
+    for (owner, session) in listed {
+        sessions.entry(owner).or_default().push(session);
     }
 
     let authors: HashMap<i64, models::Author> = users::table

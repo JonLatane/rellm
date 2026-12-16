@@ -1,0 +1,291 @@
+# Rellm for Android
+
+A **fully native** Android app for a Rellm server -- Kotlin and Jetpack Compose (Material 3), no web views for the app's own
+pages -- and **white-labelable**: one codebase builds the Rellm app, or an app for any single Rellm server under that server's own
+name and icon. It parallels the iOS app in `frontends/ios` feature for feature where Android allows, using Android's own
+components: a top app bar in the server's primary color, a Material navigation bar (a rail on wide screens), bottom sheets for the
+Accounts / Messages / Starred / Create panels, Custom Tabs for links that leave the app, Media3 for audio and video (Picture in
+Picture included), Coil for images.
+
+* **Pages**: Home (the server's configuration: Events strip over the Posts feed, just one of them, or a single post), Posts,
+  Events (Row, List, Grid and Calendar -- month, week, day), Media / Video / Audio / Images, Market (browse), People, About,
+  profiles (Rellm, Mastodon, Bluesky), post / event / federated-post pages, My Media (rename, delete), Sessions, Edit Profile, Settings.
+* **One feed from several networks**: every Rellm server you've added plus your Mastodon and Bluesky accounts, merged
+  (Recent / Popular / Following) with the **Countabilibar**; paging uses the web app's frontier rule (`FeedPager`).
+* **The brand is read from the server at launch** (`GetServerConfiguration`, cached on disk): name, logo, primary/navigation
+  colors, tabs, Home. Colors go through a port of the web app's contrast rules (`ServerTheme`); **every card wears the theme of the
+  server its content is from**.
+* **Accounts**: Rellm (refresh/access tokens following the server's auth rules), Mastodon (OAuth + PKCE through a Custom Tab,
+  redirect back to `<applicationId>:/oauth/mastodon`) and Bluesky (App Password). The account book is encrypted with a key in the
+  Android Keystore.
+* Links to posts, events and profiles of Rellm servers open inside the app; Facebook / Instagram / LinkedIn / Pinterest / TikTok /
+  X / YouTube links embed as sandboxed iframes (per-network switches in Settings).
+
+## Layout
+
+```
+frontends/android
+  core/    pure-JVM Kotlin: gRPC-Web client (protobuf-lite generated from ../../protos at build time -- nothing generated
+           is committed), branding + theme, account service, content parsers, feed adapters/pager/calendar. `./gradlew :core:test`
+  app/     Android + Compose: everything on screen, playback service, keystore secret store
+  brands/  one directory per white-label brand (brand.properties + icon links into docs/branding)
+  scripts/ play_upload.py (used by CI)
+```
+
+## Build and run
+
+Needs JDK 21 and the Android SDK (`sdk.dir` in `local.properties`, or `ANDROID_HOME`). `protoc` is **not** needed: Gradle
+downloads the pinned compiler (kept at the version in `protos/PROTOC_VERSION`).
+
+```bash
+cd frontends/android
+./gradlew :core:test                       # unit tests
+./gradlew :app:installDebug                # the Rellm brand on a connected device/emulator
+./gradlew :app:installDebug -Pbrand=bullcity
+./gradlew :app:lintDebug :app:bundleRelease -Pbrand=oakcity
+```
+
+The brand is `-Pbrand=<directory under brands/>` (or the `ANDROID_BRAND` environment variable; default `rellm`). `-PversionCode=N`
+(or `ANDROID_VERSION_CODE`) sets the version code. The launcher icon (adaptive + monochrome + legacy) and splash are generated at build
+time from the brand's `icon-rounded.png` (`generateBrandResources` in `app/build.gradle.kts`).
+
+## White-labeling
+
+Add `brands/<name>/` with:
+
+* `brand.properties` -- `appName`, `applicationId` (must match the Play Console app), `serverHost`, `versionName`;
+* `icon.png`, `icon-rounded.png` (links into `docs/branding/<name>/`) and optionally `logo.png` (a brand logo shown until the server's own loads).
+
+The CI discovers brands from this directory, so a new one is built (and uploaded, once its secrets exist) with no workflow change.
+
+**Shipping a new brand's app** (every future brand/app follows this order):
+
+1. Add the directory above and merge it; PRs build it (lint + unsigned bundle) with no secrets.
+2. Do the *One-time Play Console setup* and *GitHub setup* below: create the app in Play Console, make the upload key, create the GitHub environment `android-<brand>` with its secrets, and invite the service account.
+3. Make the brand's **first upload** -- the one step that is by hand, because Play's API cannot create a package's first release. You don't need a build machine: run *Actions -> Android -> Run workflow* on `main` with the brand and **first_upload** ticked, download the signed bundle from the run's artifacts, and upload it to Internal testing in Play Console (details in step 4 below).
+4. From then on every push to `main` (or a manual run for that brand) uploads a **draft** (`ANDROID_PLAY_STATUS` unset or `draft`) while the app's setup is unfinished; roll that draft out to Internal testing once in Play Console.
+5. After that uploads can be `completed`. `ANDROID_PLAY_STATUS` is one variable for every brand, so while *another* brand is still waiting for its first release keep it at `draft`, or run that brand by hand (*Actions -> Android -> Run workflow*: brand + `status`); once every brand has been rolled out, set it to `completed`.
+
+## CI and Google Play
+
+`.github/workflows/android.yml` runs only when `frontends/android/**`, `docs/branding/**`, `protos/**` (the client is generated from them) or the
+workflow changes: core + app unit tests, lint and a debug build and an unsigned release bundle for **every brand** on each PR; on `main` (a
+push, or a manual run of `main`) it also signs each brand's bundle with that brand's **upload key** and uploads it to Google Play (track
+`internal`, or `alpha`/`beta` from a manual run; production is promoted by hand in Play Console). Other branches and PRs never reach the secrets.
+The **version code** is `1000 + 10 x run number + (attempt - 1)`: it only goes up, a re-run of a run gets a code of its own (Play refuses a
+code it has seen; a run has room for 10 attempts, and an 11th stops rather than reuse a code -- start a new run then), and codes below 1000
+stay free for a bundle built by hand. A brand whose secrets aren't set logs a notice and skips
+the upload. (The server's own CI/CD ignores changes that are only under `frontends/android/**` and this workflow.)
+
+### One-time Play Console setup (per brand)
+
+1. **Create the app** in the [Play Console](https://play.google.com/console) with the brand's package name (`applicationId`, e.g.
+   `org.rellm.bullcity`). Complete the store listing and content declarations enough for an internal-testing release.
+2. **Create the upload key** (keep the file and its password(s) somewhere safe; Play can reset a lost upload key, but not without a support step):
+   ```bash
+   keytool -genkeypair -v -keystore upload.jks -alias upload -keyalg RSA -keysize 4096 -validity 10000
+   base64 -w0 upload.jks     # the value of ANDROID_UPLOAD_KEYSTORE_BASE64 (macOS: base64 -i upload.jks)
+   ```
+   Never commit it (`*.jks`/`*.keystore` are git-ignored). `keytool` asks for a **keystore password** and then, last, `Enter key password for
+   <upload> (RETURN if same as keystore password)`: pressing Return there (the usual choice) means the key has **no separate password** -- then
+   you only set `ANDROID_KEYSTORE_PASSWORD` and leave `ANDROID_KEY_PASSWORD` out. If you typed a different key password, set it as `ANDROID_KEY_PASSWORD`.
+3. **Create a service account for the upload**: in Google Cloud, enable the *Google Play Android Developer API* for a project, create a
+   service account and download a JSON key. In Play Console -> *Users and permissions* invite the account's email and grant, for this
+   app, **Release to testing tracks** (add *Release to production* only if you will upload to the production track). Allow up to a day
+   for the permission to apply. (CI uploads need it; the first upload below does not.)
+4. **Do the first upload (the one step by hand).** Play's Publishing API only works on an app that already has a binary uploaded through Play Console, so
+   each new brand's first bundle goes in through the web page -- but CI builds and signs it for you. After the GitHub setup below: *Actions -> Android ->
+   Run workflow* (branch `main`), type the brand, tick **first_upload**. That run builds the brand's release bundle with its upload key and attaches it as
+   the artifact `android-<brand>-first-upload-bundle` instead of calling Play (it needs no service account). Download and unzip it, then in Play
+   Console -> *Testing -> Internal testing -> Create new release* upload the `.aab`. Opt in to **Play App Signing** when asked: the key you sign with is
+   then only an *upload* key. Save and roll the release out to internal testers.
+
+### GitHub setup (per brand)
+
+Create the environment `android-<brand>` (Settings -> Environments; e.g. `android-rellm`, `android-bullcity`, `android-oakcity`,
+`android-jonline`), restrict it to the `main` branch, and add these **environment secrets** (five, or four without `ANDROID_KEY_PASSWORD`):
+
+| Secret | Value |
+|---|---|
+| `ANDROID_UPLOAD_KEYSTORE_BASE64` | the upload keystore, base64 |
+| `ANDROID_KEYSTORE_PASSWORD` | the keystore password |
+| `ANDROID_KEY_ALIAS` | the key alias (`upload` above) |
+| `ANDROID_KEY_PASSWORD` | the key's password -- **leave it out** if you pressed Return at keytool's key-password prompt (the key then has the keystore's password); only set it if the key has a password of its own |
+| `PLAY_SERVICE_ACCOUNT_JSON` | the whole service-account JSON key file |
+
+Set them *only* on the environment: a repository- or organization-level secret of the same name is inherited by every brand's
+environment as a fallback, so one brand's job could sign with (and upload to) another brand's app. The workflow can't tell where a value
+comes from, so after setting up check *Settings -> Secrets and variables -> Actions* (and the organization's) for secrets named like these
+and delete them. The next push to `main` (or *Actions -> Android -> Run workflow*, which can pick one brand and a track) uploads the brand.
+The upload job runs nothing it downloads while holding signing material: no third-party action and no `pip install` -- `scripts/play_upload.py`
+uses only the Python standard library (and `openssl` to sign the service account's OAuth assertion) to call the Play Developer API.
+A new release lands as a **draft** on the track until you say otherwise: while an app's setup in Play Console is unfinished, Play only
+accepts `draft` releases. A draft isn't published, so roll each brand's draft out to Internal testing once in Play Console; after that, set the
+repository variable `ANDROID_PLAY_STATUS` to `completed` (*Settings -> Secrets and variables -> Actions -> Variables*; no PR needed) and later
+uploads go out by themselves. A manual run can also pick `draft`/`completed` per run. **CI cannot make a package's first upload** to Play itself (the API only works on an app that already has a binary uploaded through Play Console), which is
+what the *first_upload* run is for: CI builds and signs the bundle, you upload it once by hand. (Not tried against a real Play account.)
+
+## Push notifications (Firebase Cloud Messaging)
+
+A new message or subscription note reaches the phone while the app is closed, like the web app's Web Push and the iOS app's APNs pushes. The
+app registers its Firebase token with the server of every signed-in, switched-on Rellm account (`RegisterFcmDevice`; `UnregisterFcmDevice` for the
+rest, on sign-out and when the Settings switch is off), and each server sends a *data* message through the FCM HTTP v1 API, which the app turns into a
+notification (silent while the app is open -- the inbox stream has already updated the screen). A tap opens Messages. A build with no Firebase app
+(the default: the four `firebase*` values in `brand.properties` are blank) has no push and works exactly as before.
+
+**Per brand (the app side)**
+
+1. In the [Firebase console](https://console.firebase.google.com/) create (or pick) a project -- one project can hold every brand's app -- and
+   **Add app -> Android** with the brand's package name (`applicationId`, e.g. `org.rellm.app`). Skip the `google-services.json` download and the
+   "add the SDK" steps: the app is configured from `brand.properties`, with no Google Services plugin.
+2. From *Project settings -> General -> Your apps* (or the `google-services.json` you may download for reference) copy four values into the brand's
+   `brand.properties`: `firebaseProjectId` (`project_id`), `firebaseAppId` (`mobilesdk_app_id`, `1:123456789:android:abc...`), `firebaseApiKey`
+   (`current_key`, `AIza...`) and `firebaseSenderId` (`project_number`). They identify the app and ship in every APK; they are not secrets.
+   (The `FIREBASE_PROJECT_ID`, `FIREBASE_APP_ID`, `FIREBASE_API_KEY` and `FIREBASE_SENDER_ID` environment variables override them for a build, e.g.
+   a fork's own project.) Commit them and the next build has push. Optionally restrict the API key to the *Firebase Cloud Messaging* /
+   *Firebase Installations* APIs and the app's package + signing certificate in Google Cloud.
+3. Android 13+ asks for the *Notifications* permission the first time a signed-in account could use pushes (and the "Push Notifications" switch in
+   the Accounts panel's Settings tab asks again, or points to the system settings, when it was refused). Before 13 pushes just work.
+
+**Per server (the backend side)**
+
+1. In Google Cloud (the Firebase project's own project), make sure the **Firebase Cloud Messaging API** is enabled, then in Firebase console ->
+   *Project settings -> Service accounts* **Generate new private key**: a JSON file for a service account that may send messages (the default
+   *firebase-adminsdk* account can).
+2. Give the server that file's contents as `FCM_SERVICE_ACCOUNT_JSON` -- on Kubernetes, the optional secret `rellm-fcm` (the server deployments
+   already read it; no change to them is needed):
+   ```bash
+   kubectl create secret generic rellm-fcm --from-file=service-account-json=./firebase-service-account.json
+   ```
+   and restart the server pods. Locally, put it in `backend/.env` (see `.env-example`). Unset, the server accepts registrations but sends nothing.
+   **Or skip the secret and paste the file in the apps**: an admin can save it under *Sign In & Contact -> Firebase Push (FCM)* in the web app, the
+   iOS app's server settings or this app's (*Accounts -> a server -> Server Settings -> Sign-in and contact -> Push notifications*, next to the Apple Push keys). It is
+   write-only (the server only says one is saved, and its project/email), is checked to be able to sign before it is stored, takes effect within
+   30 s on every replica without a restart, and replaces `FCM_SERVICE_ACCOUNT_JSON` entirely while it exists ("Remove saved key" falls back to
+   the variable). It is kept in the database in plain text, like the other provider secrets.
+   One project's key serves every brand's app in it; if the project also holds apps whose devices must not register here, list the allowed package
+   names (comma-separated) in `FCM_ALLOWED_PACKAGE_NAMES`. **A server only notifies the apps registered in the Firebase project of its own
+   key**, so a brand served by its own server (Bull City Social, Oak City Social) needs that server given the key of the project holding that
+   brand's app -- the same project for all of them is simplest.
+3. Never commit the JSON; the server reads it only from the environment, signs a short-lived OAuth token with it, and logs nothing but status and
+   error codes (never tokens, payloads or message text). A device FCM reports as unregistered is dropped from the server's list on its own.
+
+Try it: sign in, accept the permission, close the app and send yourself a message from another account (or have a fulfillment note added); the
+notification arrives within seconds, and tapping it opens Messages.
+
+## App Links (opening the server's links in the app)
+
+The manifest claims `https://<serverHost>/post/*`, `/event/*` and `/messages` with `android:autoVerify="true"`. For Android to make the app the
+default handler (and so skip the "Open with" chooser) the **server** must prove the app is its own: it serves `/.well-known/assetlinks.json` built
+from the `ANDROID_APP_LINKS` environment variable -- comma-separated `<package name>:<SHA-256 signing certificate fingerprint>` entries (repeat a
+package to list several certificates), on Kubernetes the optional secret `rellm-android-app`, key `app-links`:
+
+```bash
+kubectl create secret generic rellm-android-app --from-literal=app-links='org.rellm.app:14:6D:E9:...:E5:71'
+```
+
+The fingerprint is the one of the key Google Play **signs the installed app with**: Play Console -> the app -> *Test and release -> Setup -> App
+signing* -> "App signing key certificate" **SHA-256** (list the *upload* key's too if you sideload builds signed with it, and a debug key's for
+local testing). Unset, the file is a 404 and links just open in the browser. Check it with
+`curl https://<serverHost>/.well-known/assetlinks.json` and `adb shell pm get-app-links <package name>` (state `verified` for the server's host).
+
+## Parity with the iOS app
+
+What the Android UI shares with iOS (each part follows the iOS app's rules, which follow the web app's):
+
+* **Accounts panel**: horizontally scrolling server chips and a vertical, reorderable list of account chips in each server's colors
+  (switch, up/down arrows and drag, sign out), expandable rows with *View Profile*, *Edit Profile*, *Server Settings* (admins), storage,
+  subscriptions and AI models; Rellm / Mastodon / Bluesky add forms in sliding tabs; Settings and (admin) Debug tabs.
+* **Messages panel**: unread counts and dots, messages marked read after 3 s on screen (long-press for *Mark as unread*), tags
+  to approve, Subscriptions and Fulfillment threads with notes, a new-message composer, and the nav button's four corner badges.
+* **Shell** (the iOS app's look, with Android parts): the Countabilibar is pinned under the app bar (`TopBarAccessory`), which eases its color and
+  lifts once the page under it is scrolled; Accounts / Messages / Starred / Create drop from under the bar as a springy card over a dimmed page
+  (back, a tap outside -- not for the composer, which has its own close button -- or a drag on the handle closes it); a sideways swipe on a
+  tab's page moves to the next/previous tab (the page follows the finger, rubber-bands past the ends, and whatever scrolls sideways itself --
+  the calendar, photo pager, chip rows -- takes the drag first); the bottom navigation is a floating pill holding every tab in one sideways-scrolling strip (as iOS's `TabStrip`: centered
+  when they fit, the ends fade when they don't, and the selected tab scrolls to the middle -- no "More" overflow); scrolling chip rows fade at their
+  edges. Links to this server's `/post/`, `/event/` and `/messages` open in the app (the filter claims `autoVerify`; Android 12+ makes the app the links'
+  default handler once the server publishes `/.well-known/assetlinks.json` naming the app's signing certificate -- see
+  [App Links](#app-links-opening-the-servers-links-in-the-app) -- and until then opens them in the browser unless the reader turns on "Open
+  supported links" for the app), and text, links, pictures and videos shared to the app start a post.
+  Each tab's first page shows the tab's icon at the left of the bar (Home: the server's logo). From 700 dp wide the bottom pill becomes a
+  sidebar (a navigation rail) whose tabs scroll when there are more than fit, with Accounts at its foot and a button at its top that folds it
+  away (remembered; the bar then shows a button to bring it back, and Accounts); with a keyboard, Ctrl+1...Ctrl+9 open the first nine tabs and
+  Ctrl+Shift+S shows or hides the sidebar (the iOS app's Cmd+1...9 and Ctrl+Cmd+S).
+* **Media**: the Video, Audio and Images tabs read every server that is on (`MediaFeedState`: per-server paging, a failed server named, a search
+  merged by rank); the Media tab has Video / Audio / Images / My Media sections; image tiles are captioned (title, author, server); the photo
+  gallery has a details panel and loads more as the end nears; a file is fetched by the app and handed to the share sheet -- the account's
+  token never goes into a link given to the browser; My Media has upload, kind filter and per-item *Edit Details* / *Delete*.
+* **Calendar preview**: tapping an event in the calendar opens its card between its neighbors' (`EventCalendar.previewWindow`), with
+  previous / next and a slider.
+* **Playback**: one `VideoCenter` / `PlaybackCenter` for the whole app -- inline players that move to a mini player when scrolled away and
+  to system Picture in Picture when the app is left, a queue audio player with notification and lock-screen controls, and silent looping
+  `gifv` clips.
+* **Home** is one page: a single search, one merged Countabilibar (mixed event / post / person counts), pinned posts, the events strip
+  and the posts feed. **Events** have Row / List / Grid / Calendar (month, week, day) with the started-or-long filter.
+* **Profiles**: follow states (Follow, Follow Back, Requested, Following / Friends), follower / following / friends lists, follow-request
+  approval, contact details, federated Rellm profiles (linked Mastodon / Bluesky accounts, cross-checked, with unverified warnings),
+  Posts / Events sections, Share and Open in Browser. **Edit Profile** covers picture, username, bio, privacy, email / phone with
+  verification and sign-in use, password change, signed-in devices and account deletion.
+* **Composer** for posts, events and messages: post as any account (Rellm, Mastodon, Bluesky), visibility, attachments (photo picker, file
+  picker or your library, uploaded with progress), tags, event dates and time zone; **My Media** uploads and manages the library.
+* **Event pages**: occasion picker, RSVP form (guests, private note, approval state, attendee lists) and, for the owner, the *Manage*
+  tools: edit, time and place, RSVP settings, recurring occasions, delete occasion / event. **Post pages** have edit (with visibility), tags,
+  moderation and delete.
+* **Sign-in by text or email code** (when the server offers it): the Rellm add form has Password / Text / Email method chips, a consent line, a
+  resend countdown and the code step, over the same two-phase `Login` (`ContactAuth`/`signIn` in the core); a non-expiring refresh token is stored as
+  for a password.
+* **Signed-in devices**: the Sessions page lists every account's sessions; an admin also gets an **Admin** tab (`GetAccountSessions`, polling every
+  10 s, folded accounts, "more" note).
+* **Server stars**: starring a Mastodon or Bluesky post also favourites / likes it on the network through a connected account (optimistic with a
+  rollback and a message; a Bluesky unlike uses the kept like record, conditionally; a Mastodon post of another instance is looked up first).
+* **Starred**: device stars plus a *Server* tab (Mastodon favourites, Bluesky likes) with badges for how many there are.
+* **Messages stream**: one `StreamInbox` gRPC-Web stream per signed-in account (a snapshot, then an event per change), reduced into the panel's
+  data -- nothing polls while it is live, and opening the panel reads nothing. It reconnects the way the web app's does: a stream that
+  delivered is reopened at once, resuming from its cursor; one that didn't backs off 1 s ... 30 s; `too_many_streams` waits a minute; an
+  `Unauthenticated` end checks the token first; a connection silent for 75 s is dropped. Streams close after a minute in the background and
+  resume when the app is back. A server without `StreamInbox` (and pulling the panel down) uses the `GetInbox` snapshot instead.
+* **Server settings** (admins): everything the web app's Server Information page edits except the custom CSS -- About; Theme (colors, the four
+  logo slots, the navigation-tab editor with reordering and the Home page choice); each feature's defaults; Search; default permission sets;
+  Sign-in and contact (ways to sign up/in, private accounts, contact methods, text-message and email providers with their keys); Market and
+  payments (Stripe, App Store, App Store Connect); Federation (Rellm, Mastodon and Bluesky servers, Facebook, X); CDN; Cluster.
+* **Profiles by identity**: the Accounts panel's *View Profile* opens a Rellm account by its user id (read as that account while it is on and
+  signed in, else without it -- also if its session turns out to be over), a Bluesky one by its DID; a rename can't open someone else. A
+  profile with several linked accounts on one server pages each account on its own (`m:2,-,0`: a timeout retries the same page, a private
+  or missing account is dropped), and every refresh re-reads each link's backlink (a link whose host isn't a server address is never asked).
+  Such a merged page is only safe down to the *newest-reaching* account that still has pages (`SourceFeed.unfinishedAuthors`), and a post at
+  the frontier itself waits for the next page (a tie could sort above it).
+* **Private destinations** (`DestinationPolicy`, as on iOS): a host that arrives in someone else's data -- a profile's linked profiles, the
+  backend a server names at `/backend_host`, a redirect -- is contacted only when it is a public name (no IP literals, single-label or
+  reserved names such as `localhost`, `*.local`, `*.internal`; a check on the name, not DNS). The app's own server and the servers the
+  reader added or signed in to that are switched on (`AccountBook.approvedRellmServers`; a server only the recommendations added,
+  `autoAddedServers`, doesn't count until signed in to) are always allowed, at their port. An unapproved private address is sent nothing at
+  all (its chip says "Private address: add it to read it"). Where the connection is made, every address on the reader's network -- a
+  public-looking name that resolves there (DNS rebinding included: the very address the socket connects to is judged), or an IP literal --
+  is refused unless the reader approved that exact authority, `host:port` (`PrivateAddressGuard`, checked in each socket's `connect` by
+  `GuardedSocketFactory`; `NameKeepingDns` keeps the name on each address; refusals are `PrivateAddressRefusedException`, a name that doesn't
+  resolve is not one). Approved: the servers above, the reader's Mastodon accounts' instances and the instances they added to read (not one
+  only the recommendations added, `autoAddedMastodon`), their Bluesky accounts' PDS (`AccountBook.approvedNetworkHosts`) -- and, per request
+  (`HttpRequest.privateApproved`, that URL's authority only, never a redirect elsewhere), an approved server's gRPC ports and the sibling backend
+  an approved *private* frontend names (`RellmServerClient.mayUsePrivateAddresses`), and the server or Mastodon instance the reader is signing
+  in to. A Bluesky PDS found through a DID is no approval. A connection a standing approval allowed is closed when it is withdrawn. The
+  device's own HTTP proxy is allowed (`SystemProxies`). Images, video, audio, sharing and uploads use the same client. A public server can't
+  name a private backend nor redirect there (`PublicRedirectsInterceptor`); signing in, creating an account and signing out approve the
+  account's server for that call only (`approving`). What `RellmRpc` learned about backends and ports is dropped whenever the approvals
+  change (`DestinationTrust.generation`); Events and People say why a server failed.
+* **Read state**: a history read that began before a read/unread was written never puts its older state over it, and a failed *Mark as
+  unread* shows its error. (A conversation is open in only one place on Android -- the Messages panel -- so the iOS app's covered-thread and
+  shared-ledger handling for a popover plus its maximized page has no counterpart here.)
+
+## Differences from the iOS app
+
+* **Market** lists the server's products (server picker, your subscriptions, stock) and sends you to the web to buy: the server has no
+  Google Play Billing (and the iOS app's Apple purchases are an App Store mechanism); nothing is sold in-app.
+* **Glass**: the iOS bars are Liquid Glass (blurred, translucent); Android's are solid bars in the server's colors, since Compose has no backdrop blur
+  without a library. The panels are top-anchored cards rather than Android's usual bottom sheets, to match iOS.
+* **Year view**: neither app has one yet (the web app does).
+* **Server settings** leave the custom CSS to the web app, as the iOS app does.
+* **Not ported yet**: Android's system Picture in Picture can't browse the app while a video floats, so scrolling a
+  playing video away uses the in-app mini player and PiP starts when the app is left.
+* **Never run on a device in the build environment**: the code is compiled, linted (`lintDebug`), built as release bundles for several
+  brands and unit-tested (core) but UI behavior is untested -- expect polish fixes after the first run.

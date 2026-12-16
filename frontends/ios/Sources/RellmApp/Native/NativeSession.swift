@@ -42,6 +42,8 @@ final class NativeSession: ObservableObject {
     @Published var eventPreview: EventPreview?
     /// A page for the selected tab to push (what a popover's "maximize" or a tap inside it asks for).
     @Published var pendingRoute: AppRoute?
+    /// Told when accounts were signed in or out or switched on or off, and once the saved ones are loaded (push registration follows them).
+    var onAccountsChanged: (() -> Void)?
     /// What the composer sheet is open for, if it is.
     @Published var composer: ComposerRequest?
     /// Bumped when the reader creates or deletes something, so the feeds on screen load again.
@@ -101,6 +103,7 @@ final class NativeSession: ObservableObject {
         book = await accounts.book
         storageProblem = await accounts.storageProblem
         isLoaded = true
+        onAccountsChanged?()
         inbox.startPolling()
         inbox.syncStreams()
         // Transactions that finished while the app was closed (or outside a purchase) are handed to their servers.
@@ -259,6 +262,9 @@ final class NativeSession: ObservableObject {
     func reload() async {
         let latest = await accounts.book
         let accountsChanged = latest.feedContext != book.feedContext
+        // A new session under an account that is otherwise unchanged (signed in again): push registrations belong to the session that made
+        // them, so they are made again, whatever else did or didn't change.
+        let sessionsChanged = latest.rellm.map { [$0.id, $0.refreshToken] } != book.rellm.map { [$0.id, $0.refreshToken] }
         // Inside an animation, so what shows the book -- the Accounts panel's chips and rows (reordered with the arrows or by
         // dragging, added, removed, switched on and off) and the avatars on the Accounts button -- slides and fades instead of jumping.
         if latest != book { withAnimation(Motion.smooth) { book = latest } }
@@ -274,6 +280,9 @@ final class NativeSession: ObservableObject {
             // A connected Mastodon/Bluesky account switched on, off or signed out changes the server stars.
             Task { [weak self] in await self?.starredModel.loadServer() }
             Task { [weak self] in await self?.refreshAdminState() }
+            onAccountsChanged?()
+        } else if sessionsChanged {
+            onAccountsChanged?()
         }
     }
 

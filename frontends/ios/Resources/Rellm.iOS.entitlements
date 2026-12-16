@@ -4,6 +4,9 @@
      Rellm.macOS.entitlements). -->
 <plist version="1.0">
 <dict>
+  <!-- Push notifications. Every brand's App ID needs the Push Notifications capability. "development" is what Xcode builds are signed
+       for; archiving for TestFlight or the App Store re-signs with the production environment from the distribution profile. -->
+  <key>aps-environment</key><string>development</string>
   <!-- Universal links: the app opens the brand's server's posts, events and Messages page itself (the server lists what it
        claims at /.well-known/apple-app-site-association, from its APPLE_APP_IDS). Every brand's App ID needs the Associated
        Domains capability. -->

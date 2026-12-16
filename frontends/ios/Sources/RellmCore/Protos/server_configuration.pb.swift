@@ -987,6 +987,30 @@ nonisolated struct Rellm_ServerConfiguration: @unchecked Sendable {
   /// Clears the value of `appStoreConnectConfig`. Subsequent reads from it will return its default value.
   mutating func clearAppStoreConnectConfig() {_uniqueStorage()._appStoreConnectConfig = nil}
 
+  /// Apple Push Notification service keys, used to push Messages and fulfillment notes to the native app's devices. See
+  /// [`ApnsConfig`](#rellm-ApnsConfig). Only serialized for admin users. (With none saved, the server's `APNS_*`
+  /// environment variables are used instead.)
+  var apnsConfig: Rellm_ApnsConfig {
+    get {_storage._apnsConfig ?? Rellm_ApnsConfig()}
+    set {_uniqueStorage()._apnsConfig = newValue}
+  }
+  /// Returns true if `apnsConfig` has been explicitly set.
+  var hasApnsConfig: Bool {_storage._apnsConfig != nil}
+  /// Clears the value of `apnsConfig`. Subsequent reads from it will return its default value.
+  mutating func clearApnsConfig() {_uniqueStorage()._apnsConfig = nil}
+
+  /// The Firebase Cloud Messaging service account, used to push Messages and fulfillment notes to the native Android app's
+  /// devices. See [`FcmConfig`](#rellm-FcmConfig). Only serialized for admin users. (With none saved, the server's
+  /// `FCM_SERVICE_ACCOUNT_JSON` environment variable is used instead.)
+  var fcmConfig: Rellm_FcmConfig {
+    get {_storage._fcmConfig ?? Rellm_FcmConfig()}
+    set {_uniqueStorage()._fcmConfig = newValue}
+  }
+  /// Returns true if `fcmConfig` has been explicitly set.
+  var hasFcmConfig: Bool {_storage._fcmConfig != nil}
+  /// Clears the value of `fcmConfig`. Subsequent reads from it will return its default value.
+  mutating func clearFcmConfig() {_uniqueStorage()._fcmConfig = nil}
+
   /// Set *only* on the virtual configuration a server returns to requests addressed to a user's
   /// Rellm Subdomain (`jon.bullcity.social` for `bullcity.social/jon` -- see [`SubdomainSettings`](#rellm-SubdomainSettings)).
   /// Never stored on a real `ServerConfiguration` and ignored by [`ConfigureServer`](#grpc-api-ConfigureServer): it is
@@ -2737,6 +2761,126 @@ nonisolated struct Rellm_AppStoreConnectConfig: Sendable {
   init() {}
 }
 
+/// The Apple Push Notification service (APNs) provider keys this server pushes to the native iOS/macOS app with. Create a
+/// *Push Notification key* under Certificates, Identifiers & Profiles > Keys (a "Sandbox & Production" key serves both Apple
+/// environments; one Apple scoped to a single environment serves only that one), then copy its Key ID, your Team ID and the
+/// downloaded `.p8` private key. Only the team that owns an app's bundle ID can push to it, so a server only needs this when its
+/// operator ships (or shares a team with) the app. Nothing here is used except to sign requests to Apple's push servers.
+///
+/// Saving any slot replaces the server's `APNS_*` environment variables entirely (they are the fallback while nothing is
+/// saved). On `ConfigureServer`, a slot left unset stays as it is, a slot sent with every field blank is removed, and a blank
+/// `private_key` keeps the stored one.
+nonisolated struct Rellm_ApnsConfig: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// One key for both Apple environments -- or, with only a team ID, the team the per-environment keys share.
+  var shared: Rellm_ApnsKey {
+    get {_shared ?? Rellm_ApnsKey()}
+    set {_shared = newValue}
+  }
+  /// Returns true if `shared` has been explicitly set.
+  var hasShared: Bool {self._shared != nil}
+  /// Clears the value of `shared`. Subsequent reads from it will return its default value.
+  mutating func clearShared() {self._shared = nil}
+
+  /// A key just for production devices (TestFlight and App Store builds). Takes the place of `shared` there.
+  var production: Rellm_ApnsKey {
+    get {_production ?? Rellm_ApnsKey()}
+    set {_production = newValue}
+  }
+  /// Returns true if `production` has been explicitly set.
+  var hasProduction: Bool {self._production != nil}
+  /// Clears the value of `production`. Subsequent reads from it will return its default value.
+  mutating func clearProduction() {self._production = nil}
+
+  /// A key just for sandbox devices (builds run from Xcode). Takes the place of `shared` there.
+  var sandbox: Rellm_ApnsKey {
+    get {_sandbox ?? Rellm_ApnsKey()}
+    set {_sandbox = newValue}
+  }
+  /// Returns true if `sandbox` has been explicitly set.
+  var hasSandbox: Bool {self._sandbox != nil}
+  /// Clears the value of `sandbox`. Subsequent reads from it will return its default value.
+  mutating func clearSandbox() {self._sandbox = nil}
+
+  /// Output only (ignored by `ConfigureServer`): nothing is saved here and the server's own `APNS_*` environment variables
+  /// are in use, so a client can say so.
+  var usingEnvironment: Bool = false
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+
+  fileprivate var _shared: Rellm_ApnsKey? = nil
+  fileprivate var _production: Rellm_ApnsKey? = nil
+  fileprivate var _sandbox: Rellm_ApnsKey? = nil
+}
+
+nonisolated struct Rellm_ApnsKey: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The developer team's 10-character ID. A per-environment slot may leave it blank to use the shared slot's.
+  var teamID: String = String()
+
+  /// The key's 10-character ID.
+  var keyID: String = String()
+
+  /// The contents of the `.p8` file (a PKCS#8 PEM, `-----BEGIN PRIVATE KEY-----`...). Never serialized once written
+  /// (write-only; a blank value on `ConfigureServer` means "leave what's stored alone").
+  var privateKey: String = String()
+
+  /// Output only: a private key is stored (ignored by `ConfigureServer`), so a client can show "saved" without the key.
+  var privateKeySet: Bool = false
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+/// The Firebase Cloud Messaging (FCM) service account this server pushes to the native Android app with. In the Firebase console
+/// open the project the Android apps are registered in (Project settings > Service accounts) and choose *Generate new private key*;
+/// paste the downloaded JSON file's contents. The account needs permission to send messages (the "Firebase Cloud Messaging API
+/// Admin" or "Firebase Admin SDK Administrator" role). One project's key serves every brand's app registered in it, so a server only
+/// needs this when its operator ships (or shares a Firebase project with) the app. Nothing here is used except to sign requests to
+/// Google's push servers.
+///
+/// On `ConfigureServer`: leaving the whole message unset leaves what is saved alone; a non-blank `service_account_json` replaces
+/// the saved key (after checking it can sign); a blank one *keeps* the saved key (so a settings save that echoes the configuration
+/// as an admin read it never erases it); `clear_service_account` removes it. Saving a key replaces the server's
+/// `FCM_SERVICE_ACCOUNT_JSON` environment variable entirely (the variable is the fallback while nothing is saved).
+nonisolated struct Rellm_FcmConfig: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The contents of the service account's `.json` key file. Never serialized once written (write-only).
+  var serviceAccountJson: String = String()
+
+  /// Input only: remove the saved service account (the server falls back to `FCM_SERVICE_ACCOUNT_JSON`, if set).
+  var clearServiceAccount_p: Bool = false
+
+  /// Output only (ignored by `ConfigureServer`): a service account is saved, so a client can show "saved" without the key.
+  var serviceAccountSet: Bool = false
+
+  /// Output only: the Firebase project the saved (or environment) service account belongs to (not a secret).
+  var projectID: String = String()
+
+  /// Output only: the service account's email address (not a secret).
+  var clientEmail: String = String()
+
+  /// Output only: nothing is saved here and the server's own `FCM_SERVICE_ACCOUNT_JSON` environment variable is in use, so a
+  /// client can say so.
+  var usingEnvironment: Bool = false
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
 /// Postmark (https://postmarkapp.com) Config -- transactional email, sent via Postmark's Email API
 /// (`POST /email`). Setup: create a *Server*, verify a Sender Signature or (better, for DKIM/SPF
 /// alignment) a whole sending Domain, and copy the Server API Token. Optionally also provide the
@@ -2929,7 +3073,7 @@ nonisolated extension Rellm_EmailVerificationAPI: SwiftProtobuf._ProtoNameProvid
 
 nonisolated extension Rellm_ServerConfiguration: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".ServerConfiguration"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}server_info\0\u{3}federation_info\0\u{4}\u{8}anonymous_user_permissions\0\u{3}default_user_permissions\0\u{3}basic_user_permissions\0\u{4}\u{7}custom_tabs\0\u{3}people_settings\0\u{3}group_settings\0\u{3}post_settings\0\u{3}event_settings\0\u{3}media_settings\0\u{3}market_settings\0\u{4}\u{3}search_settings\0\u{4}>external_cdn_config\0\u{3}cluster_resources\0\u{4}\u{9}private_user_strategy\0\u{3}authentication_features\0\u{4}\u{9}web_push_config\0\u{4}\u{9}supported_contact_protocols\0\u{3}preferred_verification_apis\0\u{3}available_verification_apis\0\u{3}twilio_config\0\u{3}bird_config\0\u{3}stripe_config\0\u{3}telnyx_config\0\u{3}stalwart_config\0\u{3}custom_css_configuration\0\u{3}preferred_email_apis\0\u{3}available_email_apis\0\u{3}subdomain_settings\0\u{3}postmark_config\0\u{3}sendgrid_config\0\u{3}mailgun_config\0\u{3}app_store_connect_config\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}server_info\0\u{3}federation_info\0\u{4}\u{8}anonymous_user_permissions\0\u{3}default_user_permissions\0\u{3}basic_user_permissions\0\u{4}\u{7}custom_tabs\0\u{3}people_settings\0\u{3}group_settings\0\u{3}post_settings\0\u{3}event_settings\0\u{3}media_settings\0\u{3}market_settings\0\u{4}\u{3}search_settings\0\u{4}>external_cdn_config\0\u{3}cluster_resources\0\u{4}\u{9}private_user_strategy\0\u{3}authentication_features\0\u{4}\u{9}web_push_config\0\u{4}\u{9}supported_contact_protocols\0\u{3}preferred_verification_apis\0\u{3}available_verification_apis\0\u{3}twilio_config\0\u{3}bird_config\0\u{3}stripe_config\0\u{3}telnyx_config\0\u{3}stalwart_config\0\u{3}custom_css_configuration\0\u{3}preferred_email_apis\0\u{3}available_email_apis\0\u{3}subdomain_settings\0\u{3}postmark_config\0\u{3}sendgrid_config\0\u{3}mailgun_config\0\u{3}app_store_connect_config\0\u{3}apns_config\0\u{3}fcm_config\0")
 
   fileprivate class _StorageClass {
     var _serverInfo: Rellm_ServerInfo? = nil
@@ -2965,6 +3109,8 @@ nonisolated extension Rellm_ServerConfiguration: SwiftProtobuf.Message, SwiftPro
     var _sendgridConfig: Rellm_SendgridConfig? = nil
     var _mailgunConfig: Rellm_MailgunConfig? = nil
     var _appStoreConnectConfig: Rellm_AppStoreConnectConfig? = nil
+    var _apnsConfig: Rellm_ApnsConfig? = nil
+    var _fcmConfig: Rellm_FcmConfig? = nil
     var _subdomainSettings: Rellm_SubdomainSettings? = nil
 
       // This property is used as the initial default value for new instances of the type.
@@ -3009,6 +3155,8 @@ nonisolated extension Rellm_ServerConfiguration: SwiftProtobuf.Message, SwiftPro
       _sendgridConfig = source._sendgridConfig
       _mailgunConfig = source._mailgunConfig
       _appStoreConnectConfig = source._appStoreConnectConfig
+      _apnsConfig = source._apnsConfig
+      _fcmConfig = source._fcmConfig
       _subdomainSettings = source._subdomainSettings
     }
   }
@@ -3062,6 +3210,8 @@ nonisolated extension Rellm_ServerConfiguration: SwiftProtobuf.Message, SwiftPro
         case 132: try { try decoder.decodeSingularMessageField(value: &_storage._sendgridConfig) }()
         case 133: try { try decoder.decodeSingularMessageField(value: &_storage._mailgunConfig) }()
         case 134: try { try decoder.decodeSingularMessageField(value: &_storage._appStoreConnectConfig) }()
+        case 135: try { try decoder.decodeSingularMessageField(value: &_storage._apnsConfig) }()
+        case 136: try { try decoder.decodeSingularMessageField(value: &_storage._fcmConfig) }()
         default: break
         }
       }
@@ -3176,6 +3326,12 @@ nonisolated extension Rellm_ServerConfiguration: SwiftProtobuf.Message, SwiftPro
       try { if let v = _storage._appStoreConnectConfig {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 134)
       } }()
+      try { if let v = _storage._apnsConfig {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 135)
+      } }()
+      try { if let v = _storage._fcmConfig {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 136)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -3218,6 +3374,8 @@ nonisolated extension Rellm_ServerConfiguration: SwiftProtobuf.Message, SwiftPro
         if _storage._sendgridConfig != rhs_storage._sendgridConfig {return false}
         if _storage._mailgunConfig != rhs_storage._mailgunConfig {return false}
         if _storage._appStoreConnectConfig != rhs_storage._appStoreConnectConfig {return false}
+        if _storage._apnsConfig != rhs_storage._apnsConfig {return false}
+        if _storage._fcmConfig != rhs_storage._fcmConfig {return false}
         if _storage._subdomainSettings != rhs_storage._subdomainSettings {return false}
         return true
       }
@@ -4982,6 +5140,155 @@ nonisolated extension Rellm_AppStoreConnectConfig: SwiftProtobuf.Message, SwiftP
     if lhs.connectKeyID != rhs.connectKeyID {return false}
     if lhs.connectPrivateKey != rhs.connectPrivateKey {return false}
     if lhs.connectPrivateKeySet != rhs.connectPrivateKeySet {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_ApnsConfig: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".ApnsConfig"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}shared\0\u{1}production\0\u{1}sandbox\0\u{3}using_environment\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularMessageField(value: &self._shared) }()
+      case 2: try { try decoder.decodeSingularMessageField(value: &self._production) }()
+      case 3: try { try decoder.decodeSingularMessageField(value: &self._sandbox) }()
+      case 4: try { try decoder.decodeSingularBoolField(value: &self.usingEnvironment) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._shared {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._production {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 2)
+    } }()
+    try { if let v = self._sandbox {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 3)
+    } }()
+    if self.usingEnvironment != false {
+      try visitor.visitSingularBoolField(value: self.usingEnvironment, fieldNumber: 4)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_ApnsConfig, rhs: Rellm_ApnsConfig) -> Bool {
+    if lhs._shared != rhs._shared {return false}
+    if lhs._production != rhs._production {return false}
+    if lhs._sandbox != rhs._sandbox {return false}
+    if lhs.usingEnvironment != rhs.usingEnvironment {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_ApnsKey: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".ApnsKey"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}team_id\0\u{3}key_id\0\u{3}private_key\0\u{3}private_key_set\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.teamID) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.keyID) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.privateKey) }()
+      case 4: try { try decoder.decodeSingularBoolField(value: &self.privateKeySet) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.teamID.isEmpty {
+      try visitor.visitSingularStringField(value: self.teamID, fieldNumber: 1)
+    }
+    if !self.keyID.isEmpty {
+      try visitor.visitSingularStringField(value: self.keyID, fieldNumber: 2)
+    }
+    if !self.privateKey.isEmpty {
+      try visitor.visitSingularStringField(value: self.privateKey, fieldNumber: 3)
+    }
+    if self.privateKeySet != false {
+      try visitor.visitSingularBoolField(value: self.privateKeySet, fieldNumber: 4)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_ApnsKey, rhs: Rellm_ApnsKey) -> Bool {
+    if lhs.teamID != rhs.teamID {return false}
+    if lhs.keyID != rhs.keyID {return false}
+    if lhs.privateKey != rhs.privateKey {return false}
+    if lhs.privateKeySet != rhs.privateKeySet {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_FcmConfig: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".FcmConfig"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}service_account_json\0\u{3}clear_service_account\0\u{3}service_account_set\0\u{3}project_id\0\u{3}client_email\0\u{3}using_environment\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.serviceAccountJson) }()
+      case 2: try { try decoder.decodeSingularBoolField(value: &self.clearServiceAccount_p) }()
+      case 3: try { try decoder.decodeSingularBoolField(value: &self.serviceAccountSet) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.projectID) }()
+      case 5: try { try decoder.decodeSingularStringField(value: &self.clientEmail) }()
+      case 6: try { try decoder.decodeSingularBoolField(value: &self.usingEnvironment) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.serviceAccountJson.isEmpty {
+      try visitor.visitSingularStringField(value: self.serviceAccountJson, fieldNumber: 1)
+    }
+    if self.clearServiceAccount_p != false {
+      try visitor.visitSingularBoolField(value: self.clearServiceAccount_p, fieldNumber: 2)
+    }
+    if self.serviceAccountSet != false {
+      try visitor.visitSingularBoolField(value: self.serviceAccountSet, fieldNumber: 3)
+    }
+    if !self.projectID.isEmpty {
+      try visitor.visitSingularStringField(value: self.projectID, fieldNumber: 4)
+    }
+    if !self.clientEmail.isEmpty {
+      try visitor.visitSingularStringField(value: self.clientEmail, fieldNumber: 5)
+    }
+    if self.usingEnvironment != false {
+      try visitor.visitSingularBoolField(value: self.usingEnvironment, fieldNumber: 6)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_FcmConfig, rhs: Rellm_FcmConfig) -> Bool {
+    if lhs.serviceAccountJson != rhs.serviceAccountJson {return false}
+    if lhs.clearServiceAccount_p != rhs.clearServiceAccount_p {return false}
+    if lhs.serviceAccountSet != rhs.serviceAccountSet {return false}
+    if lhs.projectID != rhs.projectID {return false}
+    if lhs.clientEmail != rhs.clientEmail {return false}
+    if lhs.usingEnvironment != rhs.usingEnvironment {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
