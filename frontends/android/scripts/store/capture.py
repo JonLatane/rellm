@@ -126,14 +126,18 @@ class Adb:
         storelib.png_size(data)  # raises when it isn't a PNG
         return data
 
-    def dump(self, attempts=6):
-        """The UI hierarchy as XML. `uiautomator dump` fails while the screen keeps animating, so it is tried again."""
+    def dump(self, attempts=6, timeout=60):
+        """The UI hierarchy as XML, or None. `uiautomator dump` fails while the screen keeps animating, so it is tried again; each adb call gets
+        `timeout` seconds, and one that hangs (a stuck launcher) counts as a failed attempt rather than aborting the run."""
         for _ in range(attempts):
-            result = self.run("shell", "uiautomator", "dump", "/sdcard/window_dump.xml", timeout=60, check=False)
-            if result.returncode == 0:
-                xml = self.run("exec-out", "cat", "/sdcard/window_dump.xml", check=False).stdout.decode("utf-8", errors="replace")
-                if "<hierarchy" in xml:
-                    return xml
+            try:
+                result = self.run("shell", "uiautomator", "dump", "/sdcard/window_dump.xml", timeout=timeout, check=False)
+                if result.returncode == 0:
+                    xml = self.run("exec-out", "cat", "/sdcard/window_dump.xml", timeout=timeout, check=False).stdout.decode("utf-8", errors="replace")
+                    if "<hierarchy" in xml:
+                        return xml
+            except subprocess.TimeoutExpired:
+                pass
             time.sleep(1.5)
         return None
 
@@ -180,8 +184,10 @@ FATAL = re.compile(r"FATAL EXCEPTION|AndroidRuntime|Process: |ANR in |has died|F
                    r"NoSuchMethod|SecurityException|Caused by:")
 
 
-SETTLE_POLLS = 30  # up to a minute for the launcher to answer after the settings above reconfigured it
+SETTLE_SECONDS = 60  # wall-clock budget for the launcher to answer after the settings above reconfigured it (adb calls included)
 SETTLE_POLL_SECONDS = 2
+ADB_PROBE_SECONDS = 15  # one adb call while settling: a hung launcher must not eat the budget
+clock = time.monotonic
 SETTLED_IN_A_ROW = 3
 DIALOG_BUTTONS = ("wait", "close app", "ok")  # an "isn't responding" dialog: keep waiting first; otherwise get rid of the dialog
 
@@ -197,9 +203,9 @@ def error_dialog_button(nodes):
     return None
 
 
-def dismiss_error_dialogs(adb):
+def dismiss_error_dialogs(adb, timeout=ADB_PROBE_SECONDS):
     """Taps away an error dialog if one shows (a launcher ANR on a slow emulator is the usual one). True when it tapped something."""
-    xml = adb.dump(attempts=2)
+    xml = adb.dump(attempts=1, timeout=timeout)
     button = error_dialog_button(parse_nodes(xml)) if xml else None
     if button is None:
         return False
@@ -209,14 +215,23 @@ def dismiss_error_dialogs(adb):
 
 def settle_system(adb, notes):
     """Goes Home (which also closes the popup the emulator runner's Menu key opens) and waits until the focused window is not an error dialog for a few
-    polls in a row, tapping such dialogs away. Returns when it settled or ran out of time; the launch that follows copes with either."""
-    adb.shell("input keyevent KEYCODE_HOME", check=False)
+    polls in a row, tapping such dialogs away. Bounded by `SETTLE_SECONDS` of wall-clock time whatever the device does (every adb call here has a short
+    timeout and a hung one only counts as a poll that didn't settle). Returns when it settled or ran out of time; the launch that follows copes with either."""
+    deadline = clock() + SETTLE_SECONDS
     calm = 0
-    for _ in range(SETTLE_POLLS):
-        out = adb.shell("dumpsys window | grep mCurrentFocus", check=False).stdout.decode("utf-8", errors="replace")
+    try:
+        adb.shell("input keyevent KEYCODE_HOME", timeout=ADB_PROBE_SECONDS, check=False)
+    except subprocess.TimeoutExpired:
+        notes.append("the Home key did not go through in time")
+    while clock() < deadline:
+        left = max(1, int(deadline - clock()))
+        try:
+            out = adb.shell("dumpsys window | grep mCurrentFocus", timeout=min(ADB_PROBE_SECONDS, left), check=False).stdout.decode("utf-8", errors="replace")
+        except subprocess.TimeoutExpired:
+            out = ""
         if ERROR_DIALOG.search(out) or not out.strip():
             calm = 0
-            if dismiss_error_dialogs(adb):
+            if dismiss_error_dialogs(adb, timeout=min(ADB_PROBE_SECONDS, max(1, int(deadline - clock())))):
                 notes.append("tapped away an error dialog before launching")
         else:
             calm += 1
@@ -253,6 +268,17 @@ def launch_app(adb, package, debug_dir):
     attempts printed goes to debug/<device>/launch.txt; returns True when the app is up. An `am start` that fails prints an error but still exits 0,
     so its exit code says nothing: only the focused window does."""
     notes = []
+    try:
+        return _launch(adb, package, notes)
+    except (subprocess.TimeoutExpired, RuntimeError) as e:  # a hung or failing adb call: the run fails below with its screenshot and log, not with a traceback
+        notes.append(f"launching stopped: {type(e).__name__}: {str(e)[:300]}")
+        return False
+    finally:
+        with open(os.path.join(debug_dir, "launch.txt"), "w", encoding="utf-8") as f:
+            f.write("\n".join(notes))
+
+
+def _launch(adb, package, notes):
     settle_system(adb, notes)
     for attempt in range(1, LAUNCH_ATTEMPTS + 1):
         if attempt > 1:
@@ -265,13 +291,9 @@ def launch_app(adb, package, debug_dir):
         for _ in range(LAUNCH_POLLS):
             if in_foreground(adb, package):
                 notes.append(f"attempt {attempt}: {package} is in the foreground\n")
-                with open(os.path.join(debug_dir, "launch.txt"), "w", encoding="utf-8") as f:
-                    f.write("\n".join(notes))
                 return True
             time.sleep(LAUNCH_POLL_SECONDS)
         notes.append(f"attempt {attempt}: {package} never reached the foreground\n")
-    with open(os.path.join(debug_dir, "launch.txt"), "w", encoding="utf-8") as f:
-        f.write("\n".join(notes))
     return False
 
 

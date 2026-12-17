@@ -176,14 +176,15 @@ class StubAdb:
     """Just enough of `Adb` for the settle logic: scripted `mCurrentFocus` answers, a fixed UI dump, and a record of what was tapped or sent."""
 
     def __init__(self, focuses, dump):
-        self.focuses, self.xml, self.taps, self.commands = list(focuses), dump, [], []
+        self.focuses, self.xml, self.taps, self.commands, self.dump_timeouts = list(focuses), dump, [], [], []
 
     def shell(self, command, **kw):
         self.commands.append(command)
         out = (self.focuses.pop(0) if len(self.focuses) > 1 else self.focuses[0]) if "mCurrentFocus" in command else ""
         return types.SimpleNamespace(stdout=out.encode(), stderr=b"", returncode=0)
 
-    def dump(self, attempts=6):
+    def dump(self, attempts=6, timeout=60):
+        self.dump_timeouts.append(timeout)
         return self.xml
 
     def tap(self, x, y):
@@ -194,9 +195,12 @@ class LauncherAnrTests(unittest.TestCase):
     """The second CI run: the launcher stopped responding on the slow emulator and its dialog kept the focus from the app."""
 
     def setUp(self):
-        self._sleep = capture.time.sleep
-        capture.time.sleep = lambda s: None
-        self.addCleanup(lambda: setattr(capture.time, "sleep", self._sleep))
+        # Time only passes when the code sleeps (or an adb call "takes" time), so the wall-clock budget is testable without waiting.
+        self.now = 0.0
+        self._sleep, self._clock = capture.time.sleep, capture.clock
+        capture.time.sleep = lambda s: setattr(self, "now", self.now + s)
+        capture.clock = lambda: self.now
+        self.addCleanup(lambda: (setattr(capture.time, "sleep", self._sleep), setattr(capture, "clock", self._clock)))
 
     def test_an_isnt_responding_dialog_is_answered_with_wait(self):
         button = capture.error_dialog_button(capture.parse_nodes(ANR))
@@ -216,10 +220,38 @@ class LauncherAnrTests(unittest.TestCase):
     def test_settling_gives_up_in_the_end_and_says_so(self):
         dialog = "mCurrentFocus=Window{1 u0 Application Not Responding: x}"
         notes = []
-        capture.SETTLE_POLLS = 3
-        self.addCleanup(lambda: setattr(capture, "SETTLE_POLLS", 30))
         self.assertFalse(capture.settle_system(StubAdb([dialog], ANR), notes))
         self.assertIn("the system did not settle before launching", notes)
+        self.assertLessEqual(self.now, capture.SETTLE_SECONDS + capture.SETTLE_POLL_SECONDS)  # the budget is wall-clock, not a count of polls
+
+    def test_a_hung_adb_call_costs_a_poll_not_the_run(self):
+        # Qodo: a launcher that stops answering made each dump wait its full timeout and a timeout aborted the run before launch.txt was written.
+        class Hung(StubAdb):
+            def shell(self, command, **kw):
+                if "mCurrentFocus" in command:
+                    self.now_ref.now += kw.get("timeout", 60)
+                    raise subprocess.TimeoutExpired(command, kw.get("timeout", 60))
+                return super().shell(command, **kw)
+
+        adb = Hung(["x"], ANR)
+        adb.now_ref = self
+        notes = []
+        self.assertFalse(capture.settle_system(adb, notes))
+        self.assertLess(self.now, capture.SETTLE_SECONDS + capture.ADB_PROBE_SECONDS + capture.SETTLE_POLL_SECONDS + 1)
+        self.assertTrue(all(t <= capture.ADB_PROBE_SECONDS for t in adb.dump_timeouts))  # dumps are short too
+
+    def test_a_timeout_while_launching_still_leaves_launch_txt(self):
+        class Dead(StubAdb):
+            def shell(self, command, **kw):
+                if command.startswith("am start"):
+                    raise subprocess.TimeoutExpired(command, 120)
+                return super().shell(command, **kw)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            calm = "mCurrentFocus=Window{2 u0 com.google.android.apps.nexuslauncher/x}"
+            self.assertFalse(capture.launch_app(Dead([calm], PHONE), "org.example.test", tmp))
+            with open(os.path.join(tmp, "launch.txt")) as f:
+                self.assertIn("launching stopped: TimeoutExpired", f.read())
 
     def test_the_device_is_told_not_to_show_error_dialogs(self):
         adb = StubAdb(["x"], PHONE)
@@ -327,7 +359,7 @@ class FakeAdbTests(unittest.TestCase):
             open(apk, "w").close()
             # The market lookup waits 12 s for a tab that never comes; shorten it for the test.
             code = (f"import sys; sys.path.insert(0, {HERE!r}); import capture; "
-                    "capture.LAUNCH_POLLS = 2; capture.LAUNCH_POLL_SECONDS = 0; capture.SETTLE_POLLS = 4; capture.SETTLE_POLL_SECONDS = 0; "
+                    "capture.LAUNCH_POLLS = 2; capture.LAUNCH_POLL_SECONDS = 0; capture.SETTLE_SECONDS = 0.3; capture.SETTLE_POLL_SECONDS = 0; "
                     "orig = capture.find_with_scroll; "
                     "capture.find_with_scroll = lambda adb, p, t, timeout, d, l, st: orig(adb, p, t, min(timeout, 3), d, l, st); "
                     f"sys.argv = ['capture.py', '--brand', 'zz_test', '--device', 'phone', '--apk', {apk!r}, '--out', {out!r}]; "
