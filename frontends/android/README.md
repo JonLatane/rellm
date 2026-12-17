@@ -162,11 +162,14 @@ icon-512.png                                         the 512x512 high-res icon, 
 * **Because the shots are of live servers**, they show whatever is on the server that day -- including real people's posts and names. Look at the
   artifact before uploading it to Play; nothing uploads the images for you.
 * **When a run fails**, the `android-<brand>-store-raw` artifact has `debug/<device>/`: `launch.txt` (what starting the app printed, and whether it was ever the
-  focused window -- `capture.py` checks that rather than trusting `am start`, which exits 0 even when it fails), `logcat.txt` (the device log), the UI dump
-  of each step and a screenshot of the failure; the fatal lines of the log are also printed in the job log.
-* **The first real run** (on `main`, after #307) failed on all brands: the emulator booted and the APK installed, but the launcher stayed in front and the
-  script then crashed on an empty UI dump. The dump crash is fixed and the launch is now checked and logged; why the app didn't come up is in the next
-  run's `launch.txt`/`logcat.txt`. The first runs may still need their waits (`settle_seconds`) or tab lookup adjusted.
+  focused window -- `capture.py` checks that rather than trusting `am start`, which exits 0 even when it fails), `logcat.txt` (the device log -- on a busy emulator only its last seconds) and `events.txt` (the events buffer, which keeps process starts, ANRs and
+  crashes much longer), the UI dump of each step and a screenshot of the failure; the fatal lines of the log are also printed in the job log.
+* **The first real runs** (on `main`, after #307) failed on all brands: the emulator booted and the APK installed, but the app never came to the front. The
+  second run's screenshot showed why: *"Pixel Launcher isn't responding"* -- the settings `capture.py` applies right after boot (gesture-navigation overlay,
+  light mode) reconfigure the launcher, a slow CI emulator can't keep up, and the ANR dialog takes the focus. So the device is now told not to show error
+  dialogs (`hide_error_dialogs`), `settle_system` goes Home (closing the popup the emulator runner's Menu key opens) and waits for the focus to be calm
+  before launching, and a dialog that still shows is tapped away (`Wait`). None of this has run on a device beyond the CI run it was written from; the first
+  runs may still need their waits (`settle_seconds`) or tab lookup adjusted.
   Four brands x three emulators is a lot of CI minutes; to make it manual-only, drop `github.event_name == 'push' ||` from the job's `if`.
 
 ## Push notifications (Firebase Cloud Messaging)

@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import types
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
@@ -163,6 +164,69 @@ class WorkflowTests(unittest.TestCase):
             self.assertIn(f"--device {name}\n", workflow, name)
 
 
+ANR = '<?xml version="1.0"?><hierarchy rotation="0">' + "".join([
+    node("Wallpaper &amp; style", (470, 700, 1040, 830), clickable="true"),
+    node("Pixel Launcher isn't responding", (130, 1070, 900, 1130), clickable="false"),
+    node("Close app", (280, 1200, 700, 1270), clickable="false"),
+    node("Wait", (280, 1330, 700, 1390), clickable="false"),
+]) + "</hierarchy>"
+
+
+class StubAdb:
+    """Just enough of `Adb` for the settle logic: scripted `mCurrentFocus` answers, a fixed UI dump, and a record of what was tapped or sent."""
+
+    def __init__(self, focuses, dump):
+        self.focuses, self.xml, self.taps, self.commands = list(focuses), dump, [], []
+
+    def shell(self, command, **kw):
+        self.commands.append(command)
+        out = (self.focuses.pop(0) if len(self.focuses) > 1 else self.focuses[0]) if "mCurrentFocus" in command else ""
+        return types.SimpleNamespace(stdout=out.encode(), stderr=b"", returncode=0)
+
+    def dump(self, attempts=6):
+        return self.xml
+
+    def tap(self, x, y):
+        self.taps.append((x, y))
+
+
+class LauncherAnrTests(unittest.TestCase):
+    """The second CI run: the launcher stopped responding on the slow emulator and its dialog kept the focus from the app."""
+
+    def setUp(self):
+        self._sleep = capture.time.sleep
+        capture.time.sleep = lambda s: None
+        self.addCleanup(lambda: setattr(capture.time, "sleep", self._sleep))
+
+    def test_an_isnt_responding_dialog_is_answered_with_wait(self):
+        button = capture.error_dialog_button(capture.parse_nodes(ANR))
+        self.assertEqual(button.text, "Wait")
+        self.assertIsNone(capture.error_dialog_button(capture.parse_nodes(PHONE)))
+
+    def test_settling_goes_home_and_taps_the_dialog_away(self):
+        dialog = "mCurrentFocus=Window{1 u0 Application Not Responding: com.google.android.apps.nexuslauncher}"
+        launcher = "mCurrentFocus=Window{2 u0 com.google.android.apps.nexuslauncher/x}"
+        adb = StubAdb([dialog, dialog, launcher], ANR)
+        notes = []
+        self.assertTrue(capture.settle_system(adb, notes))
+        self.assertEqual(adb.commands[0], "input keyevent KEYCODE_HOME")
+        self.assertEqual(adb.taps, [(490, 1360), (490, 1360)])
+        self.assertIn("tapped away an error dialog before launching", notes)
+
+    def test_settling_gives_up_in_the_end_and_says_so(self):
+        dialog = "mCurrentFocus=Window{1 u0 Application Not Responding: x}"
+        notes = []
+        capture.SETTLE_POLLS = 3
+        self.addCleanup(lambda: setattr(capture, "SETTLE_POLLS", 30))
+        self.assertFalse(capture.settle_system(StubAdb([dialog], ANR), notes))
+        self.assertIn("the system did not settle before launching", notes)
+
+    def test_the_device_is_told_not_to_show_error_dialogs(self):
+        adb = StubAdb(["x"], PHONE)
+        capture.prepare_device(adb, 0, "org.example.test")
+        self.assertIn("settings put global hide_error_dialogs 1", adb.commands)
+
+
 class FakeAdbTests(unittest.TestCase):
     def test_capture_walks_the_tabs(self):
         self.run_capture(PHONE, [("home", None, None), ("events", ["Events"], "events"), ("market", ["Market"], "market")], taps=[(140, 2225), (600, 2225)])
@@ -263,7 +327,7 @@ class FakeAdbTests(unittest.TestCase):
             open(apk, "w").close()
             # The market lookup waits 12 s for a tab that never comes; shorten it for the test.
             code = (f"import sys; sys.path.insert(0, {HERE!r}); import capture; "
-                    "capture.LAUNCH_POLLS = 2; capture.LAUNCH_POLL_SECONDS = 0; "
+                    "capture.LAUNCH_POLLS = 2; capture.LAUNCH_POLL_SECONDS = 0; capture.SETTLE_POLLS = 4; capture.SETTLE_POLL_SECONDS = 0; "
                     "orig = capture.find_with_scroll; "
                     "capture.find_with_scroll = lambda adb, p, t, timeout, d, l, st: orig(adb, p, t, min(timeout, 3), d, l, st); "
                     f"sys.argv = ['capture.py', '--brand', 'zz_test', '--device', 'phone', '--apk', {apk!r}, '--out', {out!r}]; "

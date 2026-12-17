@@ -156,6 +156,8 @@ def prepare_device(adb, rotation, package):
         "cmd uimode night no",
         "cmd overlay enable com.android.internal.systemui.navbar.gestural",
         "settings put global sysui_demo_allowed 1",
+        # A slow CI emulator makes the launcher "not respond" after the settings above reconfigure it; that dialog takes the focus from the app.
+        "settings put global hide_error_dialogs 1",
     ]
     for command in settings:
         adb.shell(command, check=False)
@@ -178,6 +180,53 @@ FATAL = re.compile(r"FATAL EXCEPTION|AndroidRuntime|Process: |ANR in |has died|F
                    r"NoSuchMethod|SecurityException|Caused by:")
 
 
+SETTLE_POLLS = 30  # up to a minute for the launcher to answer after the settings above reconfigured it
+SETTLE_POLL_SECONDS = 2
+SETTLED_IN_A_ROW = 3
+DIALOG_BUTTONS = ("wait", "close app", "ok")  # an "isn't responding" dialog: keep waiting first; otherwise get rid of the dialog
+
+
+def error_dialog_button(nodes):
+    """The button that dismisses a crash or "isn't responding" dialog on screen (preferring "Wait"), or None when no such dialog shows."""
+    if not any(ERROR_DIALOG.search(n.text or n.desc or "") for n in nodes):
+        return None
+    for wanted in DIALOG_BUTTONS:
+        for n in nodes:
+            if wanted in n.labels():  # the label itself may not be marked clickable; tapping its centre presses the button
+                return n
+    return None
+
+
+def dismiss_error_dialogs(adb):
+    """Taps away an error dialog if one shows (a launcher ANR on a slow emulator is the usual one). True when it tapped something."""
+    xml = adb.dump(attempts=2)
+    button = error_dialog_button(parse_nodes(xml)) if xml else None
+    if button is None:
+        return False
+    adb.tap(*button.center)
+    return True
+
+
+def settle_system(adb, notes):
+    """Goes Home (which also closes the popup the emulator runner's Menu key opens) and waits until the focused window is not an error dialog for a few
+    polls in a row, tapping such dialogs away. Returns when it settled or ran out of time; the launch that follows copes with either."""
+    adb.shell("input keyevent KEYCODE_HOME", check=False)
+    calm = 0
+    for _ in range(SETTLE_POLLS):
+        out = adb.shell("dumpsys window | grep mCurrentFocus", check=False).stdout.decode("utf-8", errors="replace")
+        if ERROR_DIALOG.search(out) or not out.strip():
+            calm = 0
+            if dismiss_error_dialogs(adb):
+                notes.append("tapped away an error dialog before launching")
+        else:
+            calm += 1
+            if calm >= SETTLED_IN_A_ROW:
+                return True
+        time.sleep(SETTLE_POLL_SECONDS)
+    notes.append("the system did not settle before launching")
+    return False
+
+
 def in_foreground(adb, package):
     """True when the window that has the focus *right now* (`mCurrentFocus`) is `package`'s own and not an error dialog of it. `mFocusedApp` is
     deliberately not read: it names the focused *activity*, which stays the app's while a crash or ANR dialog owns the window in front of it."""
@@ -192,6 +241,10 @@ def save_logcat(adb, debug_dir):
     out = adb.run("logcat", "-d", "-v", "threadtime", "-b", "main,system,crash", "-t", "2000", timeout=60, check=False).stdout.decode("utf-8", errors="replace")
     with open(os.path.join(debug_dir, "logcat.txt"), "w", encoding="utf-8") as f:
         f.write(out)
+    # The busy main buffer wraps within seconds on a CI emulator; the events buffer (process starts, ANRs, crashes, activity launches) lasts.
+    events = adb.run("logcat", "-d", "-v", "threadtime", "-b", "events", "-t", "1500", timeout=60, check=False).stdout.decode("utf-8", errors="replace")
+    with open(os.path.join(debug_dir, "events.txt"), "w", encoding="utf-8") as f:
+        f.write(events)
     return [line.strip() for line in out.splitlines() if FATAL.search(line)][-15:]
 
 
@@ -200,7 +253,10 @@ def launch_app(adb, package, debug_dir):
     attempts printed goes to debug/<device>/launch.txt; returns True when the app is up. An `am start` that fails prints an error but still exits 0,
     so its exit code says nothing: only the focused window does."""
     notes = []
+    settle_system(adb, notes)
     for attempt in range(1, LAUNCH_ATTEMPTS + 1):
+        if attempt > 1:
+            dismiss_error_dialogs(adb)
         command = (f"am start -W -n {package}/{ACTIVITY}" if attempt == 1
                    else f"monkey -p {package} -c android.intent.category.LAUNCHER 1")
         result = adb.shell(command, timeout=120, check=False)
