@@ -276,10 +276,42 @@ class LauncherAnrTests(unittest.TestCase):
         capture.restore_setting(set_to_zero, *capture.HIDDEN_DIALOGS, previous)
         self.assertEqual(set_to_zero.commands[-1], "settings put global hide_error_dialogs 0")
 
+    def test_a_landscape_screen_is_rotated_to_portrait(self):
+        # The first successful run: the Pixel Tablet emulator ignored the rotation and every tablet-10 image was a cropped landscape shot.
+        from PIL import Image
+
+        def png(w, h):
+            buf = io.BytesIO()
+            Image.new("RGB", (w, h)).save(buf, "PNG")
+            return buf.getvalue()
+
+        class Rotating(StubAdb):
+            def __init__(self, portrait_at):
+                super().__init__(["x"], PHONE)
+                self.rotation, self.portrait_at = 0, portrait_at
+
+            def shell(self, command, **kw):
+                if command.startswith("wm user-rotation lock "):
+                    self.rotation = int(command.rsplit(" ", 1)[1])
+                return super().shell(command, **kw)
+
+            def screenshot(self):
+                return png(1600, 2560) if self.rotation == self.portrait_at else png(2560, 1600)
+
+        adb = Rotating(portrait_at=3)  # the wanted rotation (1) is ignored; 3 works
+        self.assertTrue(capture.ensure_portrait(adb, 1))
+        self.assertEqual([c for c in adb.commands if c.startswith("wm user-rotation")], ["wm user-rotation lock 1", "wm user-rotation lock 3"])
+        already = Rotating(portrait_at=0)
+        self.assertTrue(capture.ensure_portrait(already, 0))
+        self.assertEqual(already.commands, [])  # a portrait screen is left alone
+        never = Rotating(portrait_at=99)
+        self.assertFalse(capture.ensure_portrait(never, 1))
+
     def test_the_device_is_told_not_to_show_error_dialogs(self):
         adb = StubAdb(["x"], PHONE)
         capture.prepare_device(adb, 0, "org.example.test")
         self.assertIn("settings put global hide_error_dialogs 1", adb.commands)
+        self.assertIn("wm user-rotation lock 0", adb.commands)
 
 
 class FakeAdbTests(unittest.TestCase):

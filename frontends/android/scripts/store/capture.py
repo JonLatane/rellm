@@ -174,6 +174,7 @@ def prepare_device(adb, rotation, package):
     settings = [
         "settings put system accelerometer_rotation 0",
         f"settings put system user_rotation {rotation}",
+        f"wm user-rotation lock {rotation}",  # `user_rotation` alone was ignored by the Pixel Tablet emulator (the first real run's shots were landscape)
         "settings put global window_animation_scale 0",
         "settings put global transition_animation_scale 0",
         "settings put global animator_duration_scale 0",
@@ -194,6 +195,27 @@ def prepare_device(adb, rotation, package):
         adb.shell(f"am broadcast -a com.android.systemui.demo -e command {command}", check=False)
     adb.shell("input keyevent KEYCODE_WAKEUP", check=False)
     adb.shell("wm dismiss-keyguard", check=False)
+
+
+def ensure_portrait(adb, wanted):
+    """Makes the screen portrait: the screenshot of an emulator that ignored the requested rotation is landscape and the portrait templates crop it. Checks
+    the screen, and while it is landscape locks the wanted rotation and then each of the others in turn. True when the screen ends up portrait."""
+    def portrait():
+        try:
+            width, height = storelib.png_size(adb.screenshot())
+        except Exception:  # noqa: BLE001 -- no screenshot, no verdict; the shots will complain themselves
+            return True
+        return height > width
+
+    if portrait():
+        return True
+    for rotation in dict.fromkeys([wanted, 1, 3, 0, 2]):
+        adb.shell(f"wm user-rotation lock {rotation}", check=False)
+        adb.shell(f"settings put system user_rotation {rotation}", check=False)
+        time.sleep(2)
+        if portrait():
+            return True
+    return False
 
 
 LAUNCH_POLLS = 10  # how many times, and how far apart, to look for the app in the foreground after starting it
@@ -446,6 +468,8 @@ def capture(args, adb):
         report_failure(adb, debug_dir, "00-launch")
         return 1
 
+    if not ensure_portrait(adb, device["rotation"]):
+        print(f"::warning::the {args.device} emulator stays landscape whatever rotation is asked for; its images will be cropped")
     settle = float(listing.get("settle_seconds", 8))
     shots, skipped, first_lookup, strip_state = [], [], True, {"offset": 0}
     for index, shot in enumerate(listing["shots"], start=1):
