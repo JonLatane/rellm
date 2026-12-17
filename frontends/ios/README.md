@@ -313,6 +313,12 @@ of the secrets):
 A development certificate lasts a year: when it expires the step fails ("no valid 'Apple Development' identity for
 team ..."); repeat 2-4 (revoke the expired one first). It only signs the archive: it can't distribute the app.
 
+## App Store screenshots
+
+On main and manual runs CI also captures each brand's app on an iPhone and an iPad simulator and as a Mac window, and
+renders listing images (headline, description, device frame, a splash image) at the App Store sizes -- artifact
+`app-store-screenshots-<brand>`. How it works and how to word or color a brand's images: [`Store/README.md`](Store/README.md).
+
 ## Not (yet) supported
 
 The native app reads and browses; it does **not yet**:

@@ -29,6 +29,7 @@ struct RootView: View {
             .frame(minWidth: 420, minHeight: 560)
         #endif
         .task { await model.start() }
+        .onAppear { ScreenshotMode.sizeWindow() }
         .onChange(of: scenePhase) { _, phase in
             model.session.inbox.isActive = phase == .active
             if phase == .active {
@@ -130,6 +131,10 @@ private struct MainTabs: View {
             if !ids.contains(selection) { selection = "home" }
             // A tab that is gone takes its pushed page with it: if it comes back, its page is a fresh root.
             pushedTabs.formIntersection(ids)
+        }
+        // The App Store screenshot job opens the app on the tab it wants (`ScreenshotMode`); nothing else sets this.
+        .onChange(of: model.tabItems.map(\.id), initial: true) { _, _ in
+            if let item = ScreenshotMode.item(in: model.tabItems), selection != item.id { selection = item.id }
         }
         .onChange(of: selection) { _, new in
             visited.insert(new)
