@@ -6,14 +6,16 @@ a push or pull request; ~10 minutes a brand), and the steps to run it are in [`.
 Two jobs:
 
 1. **Capture** (`screenshots`, macOS): builds the Release app, then for every screen in the config
-   - `capture-ios.sh` boots the newest *iPhone N Pro Max* (6.9") and *iPad Pro 13-inch* simulators, sets the 9:41 /
+   - `capture-ios.sh` boots the newest *iPhone N Pro Max* (6.9"), *iPad Pro 13-inch* and *iPhone Duo* simulators (the Duo
+     only exists in its own device-specific runtime variant, which the script looks up across every installed iOS runtime;
+     best effort, so a runner without it still gives the iPhone and iPad images and a warning), sets the 9:41 /
      full-battery status bar and light appearance, installs the app and launches it on that screen
      (`-RellmScreenshotTab events`, handled by `Sources/RellmApp/ScreenshotMode.swift`), waits for the content to load
      (`STORE_SETTLE_SECONDS`, 15), and takes `simctl io screenshot`;
    - `capture-mac.sh` runs an ad-hoc-signed Mac Catalyst build as a 1440x900 pt window (`-RellmScreenshotWindow`) and
      `screencapture`s that window (`window-id.swift` finds it). This step is best effort (`continue-on-error`): it needs
      the runner to allow screen recording -- if the Mac images are missing, read its log.
-   Artifact `store-raw-<brand>`: `iphone/`, `ipad/`, `mac/`, files `NN-<screen>.png` at native resolution.
+   Artifact `store-raw-<brand>`: `iphone/`, `ipad/`, `duo/`, `mac/`, files `NN-<screen>.png` at native resolution.
 2. **Render** (`store_images`, Linux): `compose.mjs` (Playwright) puts each capture in a device frame under its headline
    and description, on the brand's color, and adds a first `01-splash.png` (the app's icon and name, the tagline, the first
    screen). Artifact `app-store-screenshots-<brand>`, one folder per size:
@@ -22,13 +24,13 @@ Two jobs:
    |---|---|---|
    | `iphone-dynamic-island-large-1320x2868` | iPhone with Dynamic Island, large display (6.9"/6.7"/6.5") -- the one App Store Connect requires; smaller iPhones scale from it | iPhone capture |
    | `iphone-dynamic-island-medium-1206x2622` | iPhone with Dynamic Island, medium display (6.3"/6.1") | iPhone capture |
-   | `iphone-duo-2007x2853` | iPhone Duo | iPad capture (no Duo simulator capture; the iPad's proportions are the closest to the Duo's) |
+   | `iphone-duo-<w>x<h>` | iPhone Duo | iPhone Duo simulator capture; at whichever of the section's sizes (2034x1398, 1398x2034, 2853x2007, 2007x2853) is the capture's own size |
    | `ipad-13-2064x2752` | iPad 13" display | iPad capture |
    | `mac-2880x1800` | Mac | Mac window capture |
 
-   The Duo images are an iPad capture in a Duo-sized canvas, not a capture from a Duo: look at them, and leave that
-   section empty in App Store Connect if you don't want the listing to say the app was shown on one. Each size is one the section accepts (the section's other sizes are the same picture at another resolution). The
-   Face ID and Home Button iPhone sections are not made: App Store Connect scales them from the sizes above.
+   A missing Duo folder means the runner had no iPhone Duo simulator (or it failed to boot): the job warns, and no
+   Duo image is ever made from another device's capture. Each size is one the section accepts (the section's other
+   sizes are the same picture at another resolution). The Face ID and Home Button iPhone sections are not made: App Store Connect scales them from the sizes above.
 
    PNGs are flattened (no alpha channel) when ImageMagick is available. Upload them in App Store Connect by hand: the
    file names sort in display order.

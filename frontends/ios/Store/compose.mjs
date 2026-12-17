@@ -22,15 +22,16 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 // pixels). Each is one of the sizes the section accepts. `raw` is the capture the size is made from, `kind` the layout.
 //   - iPhone with Dynamic Island, large display (6.9"/6.7"/6.5"): 1320 x 2868. The one App Store Connect requires.
 //   - iPhone with Dynamic Island, medium display (6.3"/6.1"): 1206 x 2622.
-//   - iPhone Duo: 2007 x 2853. There is no Duo capture (its simulator comes only as a device-specific runtime variant),
-//     so it is made from the iPad capture, whose proportions are the closest to the Duo's.
+//   - iPhone Duo: from the Duo simulator's own capture (`raw/duo`), at whichever of the section's four sizes (2034 x 1398,
+//     1398 x 2034, 2853 x 2007, 2007 x 2853) is the capture's own pixel size, else the nearest in proportion. No Duo
+//     capture, no Duo folder (a warning says so): it is never made from another device's.
 //   - iPad 13": 2064 x 2752.
 //   - Mac: 2880 x 1800 (16:10), the largest Mac size; one is enough for the listing.
 // Older iPhones (Face ID large/medium, Home Button) scale from these, so they are not made.
 export const TARGETS = [
   { dir: "iphone-dynamic-island-large-1320x2868", w: 1320, h: 2868, raw: "iphone", kind: "phone" },
   { dir: "iphone-dynamic-island-medium-1206x2622", w: 1206, h: 2622, raw: "iphone", kind: "phone" },
-  { dir: "iphone-duo-2007x2853", w: 2007, h: 2853, raw: "ipad", kind: "tablet" },
+  { dir: "iphone-duo", raw: "duo", kind: "tablet", accepts: [[2034, 1398], [1398, 2034], [2853, 2007], [2007, 2853]] },
   { dir: "ipad-13-2064x2752", w: 2064, h: 2752, raw: "ipad", kind: "tablet" },
   { dir: "mac-2880x1800", w: 2880, h: 1800, raw: "mac", kind: "mac" },
 ];
@@ -105,6 +106,16 @@ function rawScreens(dir) {
   return found;
 }
 
+/** The size a target is made at: its own, or -- for a target that `accepts` several -- the accepted one matching the
+ *  capture's pixel size, else the one nearest the capture's proportions. The folder says which (`iphone-duo-1398x2034`). */
+export function resolveTarget(target, shotSize) {
+  if (!target.accepts) return target;
+  const exact = target.accepts.find(([w, h]) => w === shotSize.w && h === shotSize.h);
+  const ratio = shotSize.w / shotSize.h;
+  const [w, h] = exact ?? [...target.accepts].sort((a, b) => Math.abs(a[0] / a[1] - ratio) - Math.abs(b[0] / b[1] - ratio))[0];
+  return { ...target, w, h, dir: `${target.dir}-${w}x${h}` };
+}
+
 function pngSize(file) {
   const b = fs.readFileSync(file);
   return { w: b.readUInt32BE(16), h: b.readUInt32BE(20) };
@@ -118,8 +129,10 @@ export function pageHtml({ target, screen, shot, shotSize, primary, tagline, ico
   const bottom = css(mix(base, [0, 0, 0], 0.38));
   const u = target.w / 100; // one percent of the width, in px
   const k = target.kind;
-  const headline = { phone: 7.0, tablet: 5.4, mac: 3.7 }[k] * u;
-  const body = { phone: 3.7, tablet: 2.8, mac: 2.0 }[k] * u;
+  // A landscape canvas (an iPhone Duo's landscape sizes) shows the device whole, like a Mac window, under smaller text.
+  const wide = k === "mac" || target.w > target.h;
+  const headline = (wide && k !== "mac" ? 3.6 : { phone: 7.0, tablet: 5.4, mac: 3.7 }[k]) * u;
+  const body = (wide && k !== "mac" ? 1.9 : { phone: 3.7, tablet: 2.8, mac: 2.0 }[k]) * u;
   const aspect = shotSize.h / shotSize.w;
   // The frame: a phone/tablet in a black bezel, running off the bottom of the image; a Mac window whole, with a shadow.
   const frameWidth = { phone: 80, tablet: 78, mac: 0 }[k] * u;
@@ -129,23 +142,27 @@ export function pageHtml({ target, screen, shot, shotSize, primary, tagline, ico
     k === "mac"
       ? `.frame { height: 100%; filter: drop-shadow(0 ${1.2 * u}px ${2.4 * u}px rgb(0 0 0 / 0.45)); }
          .frame img { height: 100%; width: auto; display: block; border-radius: ${radius}px; }`
+      : wide
+      ? `.frame { height: 100%; background: #0b0b0d; padding: ${bezel}px; border-radius: ${radius + bezel}px;
+           box-shadow: 0 0 0 ${0.25 * u}px #3a3a3e, 0 ${1.5 * u}px ${4 * u}px rgb(0 0 0 / 0.4); }
+         .frame img { height: 100%; width: auto; display: block; border-radius: ${radius}px; }`
       : `.frame { width: ${frameWidth}px; background: #0b0b0d; padding: ${bezel}px; border-radius: ${radius + bezel}px;
            box-shadow: 0 0 0 ${0.25 * u}px #3a3a3e, 0 ${1.5 * u}px ${4 * u}px rgb(0 0 0 / 0.4); }
          .frame img { width: 100%; display: block; border-radius: ${radius}px; }`;
-  const iconSize = { phone: 15, tablet: 11, mac: 6.5 }[k] * u;
+  const iconSize = (wide ? 6.5 : { phone: 15, tablet: 11 }[k]) * u;
   return `<!doctype html><html><head><meta charset="utf-8"><style>
     * { box-sizing: border-box; margin: 0; }
     html, body { width: ${target.w}px; height: ${target.h}px; overflow: hidden; }
     body { display: flex; flex-direction: column; align-items: center; color: ${ink};
       font-family: Inter, -apple-system, "SF Pro Display", "Helvetica Neue", "Noto Sans", Arial, sans-serif;
       background: linear-gradient(170deg, ${top}, ${bottom}); }
-    .caption { text-align: center; padding: ${(k === "mac" ? 4.2 : 6.5) * u}px ${8 * u}px ${(k === "mac" ? 2.2 : 4) * u}px; max-width: ${100 * u}px; }
+    .caption { text-align: center; padding: ${(wide ? 3.2 : 6.5) * u}px ${8 * u}px ${(wide ? 2 : 4) * u}px; max-width: ${100 * u}px; }
     .icon { width: ${iconSize}px; height: ${iconSize}px; border-radius: ${iconSize * 0.2237}px; margin: 0 auto ${2 * u}px; display: block;
       box-shadow: 0 ${0.6 * u}px ${2 * u}px rgb(0 0 0 / 0.35); }
     h1 { font-size: ${headline}px; line-height: 1.08; font-weight: 800; letter-spacing: -0.02em; text-wrap: balance; }
     p { font-size: ${body}px; line-height: 1.3; margin-top: ${1.6 * u}px; opacity: 0.9; font-weight: 500; text-wrap: balance; }
     .stage { flex: 1; min-height: 0; width: 100%; display: flex; justify-content: center; align-items: flex-start; overflow: hidden;
-      ${k === "mac" ? `padding-bottom: ${3.2 * u}px;` : ""} }
+      ${wide ? `padding-bottom: ${3.2 * u}px;` : ""} }
     ${frame}
   </style></head><body>
     <div class="caption">
@@ -181,12 +198,13 @@ async function main() {
   const browser = await chromium.launch();
   let written = 0;
   try {
-    for (const target of TARGETS) {
-      const shots = rawScreens(path.join(raw, target.raw));
+    for (const listed of TARGETS) {
+      const shots = rawScreens(path.join(raw, listed.raw));
       if (shots.size === 0) {
-        console.warn(`::warning title=No ${target.raw} screenshots (${brand})::${target.dir} was not made.`);
+        console.warn(`::warning title=No ${listed.raw} screenshots (${brand})::${listed.dir} was not made.`);
         continue;
       }
+      const target = resolveTarget(listed, pngSize([...shots.values()][0]));
       // The splash image comes first: the app's icon and name over the first screen.
       const first = config.screens.find((s) => shots.has(s.id));
       const slides = [];

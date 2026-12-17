@@ -317,7 +317,7 @@ team ..."); repeat 2-4 (revoke the expired one first). It only signs the archive
 
 The App Store listing images are made by CI on demand, from a workflow you run by hand -- never on a push or a pull
 request, since it takes ~10 minutes a brand on a macOS runner and reads each brand's live server. For each brand it opens
-the app on an iPhone and an iPad simulator and as a Mac window, on each screen in `Store/store.default.json`, and
+the app on an iPhone, an iPad and an iPhone Duo simulator and as a Mac window, on each screen in `Store/store.default.json`, and
 renders the captures into listing images (a splash image, then one per screen, each under its headline and description
 in a device frame) at every size App Store Connect asks for.
 
@@ -334,8 +334,8 @@ in a device frame) at every size App Store Connect asks for.
 4. Open the run's page and find **Artifacts** at the bottom:
    - `app-store-screenshots-<brand>` -- the finished listing images, one folder per App Store Connect device section,
      named for it and the size (`iphone-dynamic-island-large-1320x2868`, `iphone-dynamic-island-medium-1206x2622`,
-     `iphone-duo-2007x2853`, `ipad-13-2064x2752`, `mac-2880x1800`); the file names sort in display order.
-   - `store-raw-<brand>` -- the unframed captures (`iphone/`, `ipad/`, `mac/`), for re-rendering or swapping an image.
+     `iphone-duo-<w>x<h>`, `ipad-13-2064x2752`, `mac-2880x1800`); the file names sort in display order.
+   - `store-raw-<brand>` -- the unframed captures (`iphone/`, `ipad/`, `duo/`, `mac/`), for re-rendering or swapping an image.
 5. Look at the images before using them: they show whatever the brand's server shows when the job runs, which can
    include real people's names and posts, and the Mac images come from a best-effort step (if a brand has no `mac-*`
    folder, read the Capture job's "Screenshots (Mac window)" log).
