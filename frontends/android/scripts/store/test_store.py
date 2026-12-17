@@ -253,6 +253,29 @@ class LauncherAnrTests(unittest.TestCase):
             with open(os.path.join(tmp, "launch.txt")) as f:
                 self.assertIn("launching stopped: TimeoutExpired", f.read())
 
+    def test_the_hidden_dialogs_setting_is_put_back(self):
+        # Qodo: it is device-wide, so a real device would keep hiding other apps' crash dialogs after the run.
+        class Settings(StubAdb):
+            def __init__(self, value):
+                super().__init__(["x"], PHONE)
+                self.value = value
+
+            def shell(self, command, **kw):
+                self.commands.append(command)
+                out = self.value if command.startswith("settings get") else ""
+                return types.SimpleNamespace(stdout=out.encode(), stderr=b"", returncode=0)
+
+        unset = Settings("null\n")
+        previous = capture.read_setting(unset, *capture.HIDDEN_DIALOGS)
+        self.assertIsNone(previous)
+        capture.restore_setting(unset, *capture.HIDDEN_DIALOGS, previous)
+        self.assertEqual(unset.commands[-1], "settings delete global hide_error_dialogs")
+
+        set_to_zero = Settings("0\n")
+        previous = capture.read_setting(set_to_zero, *capture.HIDDEN_DIALOGS)
+        capture.restore_setting(set_to_zero, *capture.HIDDEN_DIALOGS, previous)
+        self.assertEqual(set_to_zero.commands[-1], "settings put global hide_error_dialogs 0")
+
     def test_the_device_is_told_not_to_show_error_dialogs(self):
         adb = StubAdb(["x"], PHONE)
         capture.prepare_device(adb, 0, "org.example.test")
@@ -304,6 +327,17 @@ class FakeAdbTests(unittest.TestCase):
         self.run_capture(PHONE, [("home", None, "home")], taps=[], check=check, focus=(
             "mCurrentFocus=Window{7 u0 Application Error: org.example.test}\n"
             "mFocusedApp=ActivityRecord{5 u0 org.example.test/org.rellm.app.MainActivity t3}"))
+
+    def test_a_failed_run_still_puts_the_dialog_setting_back(self):
+        def check(result, out, tmp):
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            with open(os.path.join(tmp, "log.txt")) as f:
+                log = f.read().splitlines()
+            self.assertIn("shell settings put global hide_error_dialogs 1", log)
+            self.assertEqual(log[-1], "shell settings delete global hide_error_dialogs")  # the fake prints nothing for `settings get`: it was unset
+
+        self.run_capture(PHONE, [("home", None, "home")], taps=[], check=check,
+                         focus="mCurrentFocus=Window{7 u0 Application Error: org.example.test}")
 
     def test_a_screen_without_labels_is_no_tab_not_a_crash(self):
         self.assertIsNone(capture.pick_tab([], ["Home"]))

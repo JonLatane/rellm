@@ -148,6 +148,27 @@ class Adb:
         self.shell(f"input swipe {x1} {y1} {x2} {y2} {ms}")
 
 
+HIDDEN_DIALOGS = ("global", "hide_error_dialogs")
+
+
+def read_setting(adb, namespace, key):
+    """The setting's current value, or None when it is unset (`settings get` prints "null") or can't be read."""
+    try:
+        out = adb.shell(f"settings get {namespace} {key}", timeout=30, check=False).stdout.decode("utf-8", errors="replace").strip()
+    except subprocess.TimeoutExpired:
+        return None
+    return None if out in ("", "null") else out
+
+
+def restore_setting(adb, namespace, key, previous):
+    """Puts a setting back as `read_setting` found it (deleting it if it was unset). Best effort: it runs on the way out of a failed run too."""
+    command = f"settings delete {namespace} {key}" if previous is None else f"settings put {namespace} {key} {previous}"
+    try:
+        adb.shell(command, timeout=30, check=False)
+    except (subprocess.TimeoutExpired, RuntimeError) as e:
+        print(f"::warning::could not restore {namespace} {key}: {type(e).__name__}")
+
+
 def prepare_device(adb, rotation, package):
     """A tidy, repeatable screen: portrait, no animations, light mode, a 12:00 clock, full battery and Wi-Fi in the status bar, gesture navigation."""
     settings = [
@@ -396,6 +417,18 @@ def main():
     ap.add_argument("--serial", help="adb serial (default: the only device)")
     args = ap.parse_args()
 
+    adb = Adb(args.serial)
+    adb.run("wait-for-device", timeout=300)
+    # `hide_error_dialogs` is device-wide and outlives this script: on a real device (not a throwaway CI emulator) it would keep hiding other apps'
+    # crash and "isn't responding" dialogs, so what it was is put back whichever way the run ends.
+    previous = read_setting(adb, *HIDDEN_DIALOGS)
+    try:
+        return capture(args, adb)
+    finally:
+        restore_setting(adb, *HIDDEN_DIALOGS, previous)
+
+
+def capture(args, adb):
     props = storelib.brand_properties(args.brand)
     package = props["applicationId"]
     listing = storelib.load_listing(args.brand)
@@ -404,9 +437,6 @@ def main():
     debug_dir = os.path.join(args.out, "debug", device["dir"])
     os.makedirs(raw_dir, exist_ok=True)
     os.makedirs(debug_dir, exist_ok=True)
-    adb = Adb(args.serial)
-
-    adb.run("wait-for-device", timeout=300)
     prepare_device(adb, device["rotation"], package)
     adb.run("install", "-r", "-g", args.apk, timeout=300)
     adb.shell(f"pm grant {package} android.permission.POST_NOTIFICATIONS", check=False)
