@@ -129,6 +129,41 @@ last eight commits to `frontends/android` or `protos` on `main`, one per line, a
 `frontends/android/release-notes/en-US.txt`: while that file exists it is sent instead (delete or rewrite it for the next release). For one other
 language, Play wants one more `releaseNotes` entry; `scripts/play_upload.py` sends en-US only.
 
+## Play Store images
+
+CI makes each brand's Play Console listing images, so none are drawn by hand. The `store_assets` job in `.github/workflows/android.yml` (pushes to
+`main`, or a manual run of any branch with **store_assets** ticked; one job per brand, no secrets) installs the brand's debug APK on three Android
+emulators -- a phone, a 7" and a 10" tablet -- opens the tabs of **the brand's own live server**, screenshots them, and frames each screenshot in a
+template. The artifact `android-<brand>-store-images` holds exactly what Play Console's listing asks for:
+
+```
+phone/NN-<shot>.png  tablet-7/...  tablet-10/...   1080x1920, 1200x1920, 1600x2560: headline + text + the framed screen
+feature-graphic.png                                  1024x500: logo, name, tagline, the Home screen peeking in (the "top splash")
+icon-512.png                                         the 512x512 high-res icon, from brands/<brand>/icon.png
+```
+
+(`android-<brand>-store-raw` has the unframed screenshots and the per-step UI dumps -- read it first when a tab wasn't found.)
+
+* **What is shot, and what it says** -- `store/listing.json` (a list of `shots`: the `page` whose tab to open, a headline, a line of text; `{app}` is
+  the brand's `appName`; `tagline` is for the feature graphic). A brand overrides any key in `store/<brand>.json` (a brand's `shots` replaces the
+  list). **Tabs are found by the page they open, never by title** -- the iOS app finds its tabs by `target`, and so does this: the tab bar and rail
+  publish each tab's target as a resource ID (`tab-events`, `tab-posts`, ... from `AppTab.pageKey` in `Root.kt`), which `capture.py` reads from
+  `uiautomator dump`, so a server that renames its tabs ("Happenings" for Events) changes nothing. A shot whose page the server's tab set doesn't
+  have is skipped with a warning when it is `optional`. (`tab`, a list of titles, is only the fallback for an app build that doesn't publish its
+  tabs' pages.) The first shot is Home. The brand color is read from the app's top bar in the first screenshot (override with `"primary": "#rrggbb"`).
+* **The look** -- `store/screenshot.html` and `store/feature-graphic.html`: plain HTML/CSS, sized in `rem` (1rem = 1% of the image's width) so one template
+  serves every size. Sizes, emulator profiles and rotation are in `scripts/store/storelib.py` (`DEVICES`; the workflow's `profile:` lines must match -- a
+  unit test checks).
+* **How** -- `scripts/store/capture.py` drives `adb` (demo-mode status bar, `uiautomator dump` to find a tab, `input tap`, `screencap`);
+  `scripts/store/compose.py` renders the templates with headless Chrome and flattens to the opaque RGB Play wants, failing on any image outside
+  Play's limits (320-3840 px a side, long side at most twice the short, under 8 MB). Standard library plus Pillow. Run them locally the same way
+  against any device or emulator: `capture.py --brand bullcity --device phone --apk app-debug.apk --out build/store`, then `compose.py --brand bullcity --out build/store`.
+  `python3 -m unittest discover -s scripts/store` tests the logic (against a fake `adb`) and runs in the `test_core` job.
+* **Because the shots are of live servers**, they show whatever is on the server that day -- including real people's posts and names. Look at the
+  artifact before uploading it to Play; nothing uploads the images for you.
+* **Not yet run on a real emulator** (the sandbox it was written in has none): the first run may need its waits (`settle_seconds`) or tab lookup adjusted.
+  Four brands x three emulators is a lot of CI minutes; to make it manual-only, drop `github.event_name == 'push' ||` from the job's `if`.
+
 ## Push notifications (Firebase Cloud Messaging)
 
 A new message or subscription note reaches the phone while the app is closed, like the web app's Web Push and the iOS app's APNs pushes. The

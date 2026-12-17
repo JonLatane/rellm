@@ -1,0 +1,311 @@
+#!/usr/bin/env python3
+"""Takes one brand's Play Store screenshots on a running Android emulator (or device) with `adb`: installs the debug APK, starts the app against
+the brand's live server, walks the tabs listed in store/listing.json and saves a raw PNG for each.
+
+    capture.py --brand bullcity --device phone --apk app-debug.apk --out build/store
+
+Writes <out>/raw/<device>/<shot id>.png plus <out>/raw/<device>/manifest.json (what compose.py reads) and, in <out>/debug/<device>/, the UI dump
+and screenshot of every step -- so a run that can't find a tab says what was on screen. Standard library only; see frontends/android/README.md,
+"Play Store images". Nothing here has run against a real emulator yet: the tab lookup reads `uiautomator dump`, and a screen that never goes idle
+(an endless spinner) makes that fail, which is retried.
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import xml.etree.ElementTree as ET
+
+import storelib
+
+ACTIVITY = "org.rellm.app.MainActivity"  # the class lives in the shared namespace; the *application ID* is the brand's
+BOUNDS = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
+
+
+TAB_ID = "tab-"  # the app publishes each tab's target page as the resource ID `tab-<page>` (Root.kt, AppTab.pageKey)
+
+
+class Node:
+    def __init__(self, text, desc, bounds, clickable, rid=""):
+        self.text, self.desc, self.bounds, self.clickable, self.rid = text, desc, bounds, clickable, rid
+
+    @property
+    def center(self):
+        l, t, r, b = self.bounds
+        return (l + r) // 2, (t + b) // 2
+
+    def labels(self):
+        """Every label this node answers to: Compose merges a clickable's texts and descriptions into one comma-separated string."""
+        out = set()
+        for value in (self.text, self.desc):
+            for part in re.split(r"[,\n]", value or ""):
+                part = part.strip().lower()
+                if part:
+                    out.add(part)
+        return out
+
+
+def parse_nodes(xml_text):
+    """The nodes of a `uiautomator dump` that have a label (or a tab's resource ID) and a visible box."""
+    nodes = []
+    for el in ET.fromstring(xml_text).iter("node"):
+        m = BOUNDS.fullmatch(el.get("bounds", ""))
+        if not m:
+            continue
+        bounds = tuple(int(g) for g in m.groups())
+        if bounds[2] <= bounds[0] or bounds[3] <= bounds[1]:
+            continue
+        text, desc = el.get("text", ""), el.get("content-desc", "")
+        rid = el.get("resource-id", "").rsplit("/", 1)[-1]  # "tab-events", or "org.example:id/tab-events" on a build that prefixes it
+        if not rid.startswith(TAB_ID):
+            rid = ""
+        if text or desc or rid:
+            nodes.append(Node(text, desc, bounds, el.get("clickable") == "true", rid))
+    return nodes
+
+
+def screen_size(nodes):
+    return max(n.bounds[2] for n in nodes), max(n.bounds[3] for n in nodes)
+
+
+def pick_tab(nodes, titles):
+    """The node for a tab titled one of `titles`: in the bottom bar (the lowest match on a phone) or the side rail (the left-most, on a wide
+    screen). A page's own heading repeats the selected tab's title at the top, so matches there never win. None when it isn't on screen."""
+    wanted = {t.lower() for t in titles}
+    matches = [n for n in nodes if n.labels() & wanted]
+    if not matches:
+        return None
+    width, height = screen_size(nodes)
+    bottom = [n for n in matches if n.center[1] > height * 0.8]
+    if bottom:
+        return max(bottom, key=lambda n: n.center[1])
+    rail = [n for n in matches if n.center[0] < width * 0.2 and n.center[1] > height * 0.1]
+    if rail:
+        return min(rail, key=lambda n: n.center[0])
+    return None
+
+
+def has_page_ids(nodes):
+    return any(n.rid for n in nodes)
+
+
+def pick_page(nodes, pages):
+    """The tab whose *target page* is one of `pages` ("posts", "events", ...), whatever the server titled it: the way the iOS app finds a tab
+    (`target == .page(...)`, never the title). None when that tab isn't in the strip right now."""
+    wanted = {TAB_ID + p.lower() for p in pages}
+    return next((n for n in nodes if n.rid in wanted), None)
+
+
+def pick(nodes, pages, titles):
+    """A shot's tab: by target page when the app publishes them (it does from the build that added them), else by the title the server shows."""
+    if pages and has_page_ids(nodes):
+        return pick_page(nodes, pages)
+    return pick_tab(nodes, titles)
+
+
+class Adb:
+    def __init__(self, serial=None):
+        self.prefix = ["adb"] + (["-s", serial] if serial else [])
+
+    def run(self, *args, timeout=60, check=True):
+        result = subprocess.run(self.prefix + list(args), capture_output=True, timeout=timeout)
+        if check and result.returncode != 0:
+            raise RuntimeError(f"adb {' '.join(args)} failed: {result.stderr.decode(errors='replace')[:400]}")
+        return result
+
+    def shell(self, command, **kw):
+        return self.run("shell", command, **kw)
+
+    def screenshot(self):
+        data = self.run("exec-out", "screencap", "-p", timeout=60).stdout
+        storelib.png_size(data)  # raises when it isn't a PNG
+        return data
+
+    def dump(self, attempts=6):
+        """The UI hierarchy as XML. `uiautomator dump` fails while the screen keeps animating, so it is tried again."""
+        for _ in range(attempts):
+            result = self.run("shell", "uiautomator", "dump", "/sdcard/window_dump.xml", timeout=60, check=False)
+            if result.returncode == 0:
+                xml = self.run("exec-out", "cat", "/sdcard/window_dump.xml", check=False).stdout.decode("utf-8", errors="replace")
+                if "<hierarchy" in xml:
+                    return xml
+            time.sleep(1.5)
+        return None
+
+    def tap(self, x, y):
+        self.shell(f"input tap {x} {y}")
+
+    def swipe(self, x1, y1, x2, y2, ms=300):
+        self.shell(f"input swipe {x1} {y1} {x2} {y2} {ms}")
+
+
+def prepare_device(adb, rotation, package):
+    """A tidy, repeatable screen: portrait, no animations, light mode, a 12:00 clock, full battery and Wi-Fi in the status bar, gesture navigation."""
+    settings = [
+        "settings put system accelerometer_rotation 0",
+        f"settings put system user_rotation {rotation}",
+        "settings put global window_animation_scale 0",
+        "settings put global transition_animation_scale 0",
+        "settings put global animator_duration_scale 0",
+        "settings put global stay_on_while_plugged_in 7",
+        "cmd uimode night no",
+        "cmd overlay enable com.android.internal.systemui.navbar.gestural",
+        "settings put global sysui_demo_allowed 1",
+    ]
+    for command in settings:
+        adb.shell(command, check=False)
+    demo = [
+        "enter", "clock -e hhmm 1200", "battery -e level 100 -e plugged false", "network -e wifi show -e level 4 -e fully true",
+        "network -e mobile show -e datatype none -e level 4", "notifications -e visible false",
+    ]
+    for command in demo:
+        adb.shell(f"am broadcast -a com.android.systemui.demo -e command {command}", check=False)
+    adb.shell("input keyevent KEYCODE_WAKEUP", check=False)
+    adb.shell("wm dismiss-keyguard", check=False)
+
+
+def locate_strip(nodes):
+    """Where the tabs are panned: ("bar", y) for the bottom bar, ("rail", x) for a wide screen's side rail, None when neither is on screen."""
+    width, height = screen_size(nodes)
+    bottom = [n for n in nodes if n.center[1] > height * 0.8]
+    if bottom:
+        return "bar", sorted(n.center[1] for n in bottom)[len(bottom) // 2], width, height
+    rail = [n for n in nodes if n.center[0] < width * 0.2 and n.center[1] > height * 0.1]
+    if rail:
+        return "rail", sorted(n.center[0] for n in rail)[len(rail) // 2], width, height
+    return None
+
+
+def pan(adb, strip, forward):
+    """Pans the tab strip toward its later tabs (forward) or back toward Home."""
+    kind, at, width, height = strip
+    a, b = (0.8, 0.2) if forward else (0.2, 0.8)
+    if kind == "bar":
+        adb.swipe(int(width * a), at, int(width * b), at)
+    else:
+        adb.swipe(at, int(height * (a - 0.1)), at, int(height * (b - 0.1)))
+
+
+def visible_labels(nodes):
+    """The labels in the tab strip right now, for a message that says what was there instead."""
+    strip = locate_strip(nodes)
+    if not strip:
+        return []
+    width, height = strip[2], strip[3]
+    near = [n for n in nodes if (n.center[1] > height * 0.8 if strip[0] == "bar" else n.center[0] < width * 0.2)]
+    shown = sorted({(n.text or n.desc).split(",")[0].strip() for n in near if (n.text or n.desc)})
+    pages = sorted({n.rid[len(TAB_ID):] for n in near if n.rid})
+    return shown + [f"page:{p}" for p in pages]
+
+
+def find_with_scroll(adb, pages, titles, timeout, debug_dir, label, strip_state):
+    """Polls the screen for a tab (by target page, else by title) until `timeout`, panning the tab strip sideways when it isn't in view. `strip_state["offset"]` is how far the strip
+    has been panned by earlier calls: each search starts by panning back to Home, and a search that gives up pans back what it moved, so one
+    missing tab never leaves the strip somewhere the next search can't see Home. Returns (node or None, the labels last seen in the strip)."""
+    started = time.time()
+    deadline = started + timeout
+    scrolls = 0
+    seen = []
+    while True:
+        xml = adb.dump()
+        if xml:
+            with open(os.path.join(debug_dir, f"{label}.xml"), "w", encoding="utf-8") as f:
+                f.write(xml)
+            nodes = parse_nodes(xml)
+            seen = visible_labels(nodes) or seen
+            strip = locate_strip(nodes) if nodes else None
+            if strip and strip_state["offset"] > 0:
+                for _ in range(strip_state["offset"] + 1):
+                    pan(adb, strip, forward=False)
+                strip_state["offset"] = 0
+                time.sleep(1)
+                continue
+            node = pick(nodes, pages, titles)
+            if node:
+                strip_state["offset"] += scrolls
+                return node, seen
+            # Other tabs of the strip are in view but this one is off to the side: pan the strip and look again.
+            if strip and scrolls < 4 and time.time() > started + 4:
+                pan(adb, strip, forward=True)
+                scrolls += 1
+                time.sleep(1)
+                continue
+        if time.time() > deadline:
+            if scrolls and xml and nodes and (strip := locate_strip(nodes)):
+                for _ in range(scrolls + 1):
+                    pan(adb, strip, forward=False)
+            return None, seen
+        time.sleep(2)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--brand", required=True)
+    ap.add_argument("--device", required=True, choices=sorted(storelib.DEVICES))
+    ap.add_argument("--apk", required=True, help="the brand's debug APK")
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--serial", help="adb serial (default: the only device)")
+    args = ap.parse_args()
+
+    props = storelib.brand_properties(args.brand)
+    package = props["applicationId"]
+    listing = storelib.load_listing(args.brand)
+    device = storelib.DEVICES[args.device]
+    raw_dir = os.path.join(args.out, "raw", device["dir"])
+    debug_dir = os.path.join(args.out, "debug", device["dir"])
+    os.makedirs(raw_dir, exist_ok=True)
+    os.makedirs(debug_dir, exist_ok=True)
+    adb = Adb(args.serial)
+
+    adb.run("wait-for-device", timeout=300)
+    prepare_device(adb, device["rotation"], package)
+    adb.run("install", "-r", "-g", args.apk, timeout=300)
+    adb.shell(f"pm grant {package} android.permission.POST_NOTIFICATIONS", check=False)
+    adb.shell(f"am start -W -n {package}/{ACTIVITY}", timeout=120)
+
+    settle = float(listing.get("settle_seconds", 8))
+    shots, skipped, first_lookup, strip_state = [], [], True, {"offset": 0}
+    for index, shot in enumerate(listing["shots"], start=1):
+        label = f"{index:02d}-{shot['id']}"
+        pages = [shot["page"]] if isinstance(shot.get("page"), str) else list(shot.get("page") or [])
+        titles = shot["tab"] if shot.get("tab") else ["Home"]
+        wanted = " / ".join(pages or titles)
+        # The first look waits for the app to start and its server's branding (the tabs) to arrive; later ones only for a tab to scroll into view.
+        node, seen = find_with_scroll(adb, pages, titles, 150 if first_lookup else 12, debug_dir, label, strip_state)
+        first_lookup = False
+        if node is None:
+            message = (f"{label}: no {wanted} tab on screen ({package}); the tab bar showed: {', '.join(seen) or 'nothing'}. "
+                       f"Tabs are found by the page they open (\"page\" in store/listing.json), so the server may simply not have one. See debug/{device['dir']}/{label}.xml")
+            if shot.get("optional"):
+                print(f"::warning::{message}")
+                skipped.append(shot["id"])
+                continue
+            print(f"::error::{message}")
+            with open(os.path.join(debug_dir, f"{label}-failed.png"), "wb") as f:
+                f.write(adb.screenshot())
+            return 1
+        adb.tap(*node.center)
+        time.sleep(settle)
+        png = adb.screenshot()
+        width, height = storelib.png_size(png)
+        if height <= width:
+            print(f"::warning::{label}: the screenshot is landscape ({width}x{height}); the emulator ignored the rotation request")
+        path = os.path.join(raw_dir, f"{shot['id']}.png")
+        with open(path, "wb") as f:
+            f.write(png)
+        shots.append({"id": shot["id"], "file": f"{shot['id']}.png", "order": len(shots) + 1, "headline": shot["headline"], "body": shot["body"]})
+        print(f"{label}: {width}x{height}")
+
+    with open(os.path.join(raw_dir, "manifest.json"), "w", encoding="utf-8") as f:
+        json.dump({"brand": args.brand, "device": args.device, "shots": shots, "skipped": skipped}, f, indent=2)
+    need = int(listing.get("min_shots", 2))
+    if len(shots) < need:
+        print(f"::error::Only {len(shots)} screenshot(s) taken on {args.device}; Play needs at least {need}")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

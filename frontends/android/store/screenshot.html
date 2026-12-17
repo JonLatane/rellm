@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<!-- One Play Store screenshot: the brand's colors, a headline and a line of text above a device-framed screenshot. Filled in by
+     scripts/store/compose.py (double-brace placeholders); every size is in rem, and 1rem is 1% of the image's width, so one template serves
+     every device size. Edit freely: the script only supplies the values. -->
+<html lang="en" style="font-size: {{unit}}px">
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: {{width}}px; height: {{height}}px; overflow: hidden; }
+  body {
+    display: grid; grid-template-rows: auto 1fr; justify-items: center;
+    background: radial-gradient(120% 80% at 20% 0%, {{primary_light}} 0%, {{primary}} 45%, {{primary_dark}} 100%);
+    color: {{on_primary}};
+    font-family: "Inter", "Roboto", "Noto Sans", "Helvetica Neue", "Liberation Sans", Arial, sans-serif;
+  }
+  .text { width: 100%; padding: 7rem 7rem 4rem; text-align: center; }
+  h1 { font-size: 6.6rem; line-height: 1.08; font-weight: 800; letter-spacing: -0.02em; text-wrap: balance; }
+  p { margin-top: 2rem; font-size: 3.5rem; line-height: 1.25; font-weight: 400; opacity: 0.92; text-wrap: balance; }
+  .stage { min-height: 0; width: 100%; padding: 0 0 5rem; display: flex; justify-content: center; }
+  .device {
+    height: 100%; width: auto; display: block;
+    border: 1rem solid #0b0b0d; border-radius: 6rem; background: #0b0b0d;
+    box-shadow: 0 2.5rem 6rem rgba(0, 0, 0, 0.45), 0 0 0 0.25rem rgba(255, 255, 255, 0.18);
+  }
+</style>
+</head>
+<body>
+  <div class="text">
+    <h1>{{headline}}</h1>
+    <p>{{body}}</p>
+  </div>
+  <div class="stage"><img class="device" src="{{screenshot}}" alt=""></div>
+</body>
+</html>
