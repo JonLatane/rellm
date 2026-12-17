@@ -214,15 +214,8 @@ private struct MonthGrid: View {
             .frame(width: pageWidth * 3, alignment: .topLeading)
             .modifier(MonthSlide(offset: pager.offset, pageWidth: pageWidth, weeks: (pages[0].count, pages[1].count, pages[2].count), cellHeight: cellHeight))
         }
-        // The width the parent offers: measured on a frame that takes whatever it is offered. The pages' own width is fixed from
-        // this very number, so measuring *them* never shrank again after the screen turned from landscape back to portrait.
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            GeometryReader { proxy in
-                Color.clear
-                    .onAppear { width = proxy.size.width }
-                    .onChange(of: proxy.size.width) { _, new in width = new }
-            })
+        // The width the parent offers (see `offeredWidth`): the pages' own width is fixed from this very number.
+        .offeredWidth($width)
         .clipped()
         .onChange(of: pageWidth, initial: true) { _, new in pager.step = new }
         .scrollDisabled(panIsSideways == true)
@@ -372,15 +365,10 @@ private struct TimeGridSection: View {
             if grids.contains(where: { !$0.allDay.isEmpty }) { allDayStrip(grids) }
             hours(grids, visible: visible, now: now)
         }
-        // (The width the parent offers, as in `MonthGrid`: the columns' own width comes from this number.)
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(Rectangle().strokeBorder(Color.secondary.opacity(0.25), lineWidth: 0.5))
-        .background(
-            GeometryReader { proxy in
-                Color.clear
-                    .onAppear { width = proxy.size.width }
-                    .onChange(of: proxy.size.width) { _, new in width = new }
-            })
+        // (The width the parent offers, as in `MonthGrid`: the columns' own width comes from this number.)
+        .offeredWidth($width)
         .clipped()
         .scrollDisabled(panIsSideways == true)
         .onChange(of: panLimit, initial: true) { _, new in pager.step = new }
@@ -733,6 +721,31 @@ enum Deadline {
             }
             Task { await work(); finish() }
             Task { try? await Task.sleep(for: .milliseconds(milliseconds)); finish() }
+        }
+    }
+}
+
+extension View {
+    /// Reports the width the parent *offers* this view into `width`.
+    ///
+    /// The calendar's columns are sized from that number, so it must not be read off the view's own size: a frame that takes
+    /// "whatever it is offered" still reports the size of a child that is wider than the offer, so once the columns were as
+    /// wide as a landscape screen the view measured itself at that width, kept it, and never shrank when the phone turned
+    /// back to portrait (nor did the header above it, centered on the wide view). The probe here is a zero-height sibling that
+    /// has no content of its own, so it always measures exactly the offer, whatever the content has been sized to.
+    fileprivate func offeredWidth(_ width: Binding<CGFloat>) -> some View {
+        ZStack(alignment: .topLeading) {
+            Color.clear
+                .frame(maxWidth: .infinity)
+                .frame(height: 0)
+                .background(
+                    GeometryReader { proxy in
+                        Color.clear
+                            .onAppear { width.wrappedValue = proxy.size.width }
+                            .onChange(of: proxy.size.width) { _, new in width.wrappedValue = new }
+                    })
+                .accessibilityHidden(true)
+            self
         }
     }
 }
