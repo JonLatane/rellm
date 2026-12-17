@@ -5,7 +5,8 @@
 #   capture-mac.sh <brand> <path to Rellm.app built for Mac Catalyst> <output dir>
 #
 # Writes <output dir>/mac/NN-<id>.png: the window alone (no desktop, no shadow), at the display's own resolution (a
-# 1440x900 pt window is 1440x900 px on a 1x display, 2880x1800 on a Retina one -- both are App Store sizes). The window
+# 1440x900 pt window is 1440x900 px on a 1x display, 2880x1800 on a Retina one). `compose.mjs` renders either into the one
+# Mac listing size it makes, 2880x1800 (a 1x capture is scaled up). The window
 # size is `-RellmScreenshotWindow` (`ScreenshotMode`). Needs macOS, an active GUI session, screen-recording permission
 # for `screencapture`, and jq. The app must be one that can start unsigned/ad-hoc (see the workflow's build step).
 set -euo pipefail

@@ -26,7 +26,8 @@ Two jobs:
    | `ipad-13-2064x2752` | iPad 13" display | iPad capture |
    | `mac-2880x1800` | Mac | Mac window capture |
 
-   Each size is one the section accepts (the section's other sizes are the same picture at another resolution). The
+   The Duo images are an iPad capture in a Duo-sized canvas, not a capture from a Duo: look at them, and leave that
+   section empty in App Store Connect if you don't want the listing to say the app was shown on one. Each size is one the section accepts (the section's other sizes are the same picture at another resolution). The
    Face ID and Home Button iPhone sections are not made: App Store Connect scales them from the sizes above.
 
    PNGs are flattened (no alpha channel) when ImageMagick is available. Upload them in App Store Connect by hand: the
