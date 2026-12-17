@@ -1,7 +1,9 @@
 # App Store screenshots
 
-CI makes each brand's App Store listing images, from the brand's own live server, with no manual step. Two jobs in
-`.github/workflows/ios.yml` (main and manual runs only; ~10 minutes a brand):
+CI makes each brand's App Store listing images, from the brand's own live server, when you ask it to: the workflow
+`.github/workflows/ios-store-screenshots.yml` ("iOS App Store screenshots") runs only by hand (`workflow_dispatch`, never on
+a push or pull request; ~10 minutes a brand), and the steps to run it are in [`../README.md`](../README.md#app-store-screenshots).
+Two jobs:
 
 1. **Capture** (`screenshots`, macOS): builds the Release app, then for every screen in the config
    - `capture-ios.sh` boots the newest *iPhone N Pro Max* (6.9") and *iPad Pro 13-inch* simulators, sets the 9:41 /
@@ -10,7 +12,7 @@ CI makes each brand's App Store listing images, from the brand's own live server
      (`STORE_SETTLE_SECONDS`, 15), and takes `simctl io screenshot`;
    - `capture-mac.sh` runs an ad-hoc-signed Mac Catalyst build as a 1440x900 pt window (`-RellmScreenshotWindow`) and
      `screencapture`s that window (`window-id.swift` finds it). This step is best effort (`continue-on-error`): it needs
-     the runner to allow screen recording, and has never run on a Mac runner -- if the Mac images are missing, read its log.
+     the runner to allow screen recording -- if the Mac images are missing, read its log.
    Artifact `store-raw-<brand>`: `iphone/`, `ipad/`, `mac/`, files `NN-<screen>.png` at native resolution.
 2. **Render** (`store_images`, Linux): `compose.mjs` (Playwright) puts each capture in a device frame under its headline
    and description, on the brand's color, and adds a first `01-splash.png` (the app's icon and name, the tagline, the first
