@@ -1,0 +1,148 @@
+# Rellm Android Play Store images (frontends/android/scripts/store, frontends/android/store): per brand, builds the debug APK, installs it on Android
+# emulators (a phone, a 7" and a 10" tablet), opens the tabs of the brand's own *live* server, screenshots them, and sets the screenshots in the
+# templates together with a feature graphic and the 512 px icon.
+#
+# Manual only: the images are needed when the Play listing changes, not on every push, and each brand takes three emulator boots on live servers.
+# Run it from the Actions tab ("Android Play Store images" -> Run workflow; GitHub lists a manual workflow only once its file is on the default
+# branch, after which any branch can be picked) or with
+#     gh workflow run android-store-images.yml --ref main [-f brand=bullcity]
+# Then open the run's artifacts: android-<brand>-store-images (laid out as Play Console's listing wants it: phone/, tablet-7/, tablet-10/,
+# feature-graphic.png, icon-512.png) and android-<brand>-store-raw (the unframed screenshots, plus -- per step -- the UI dumps, the device log and
+# what the launch printed: what to read when a tab wasn't found or the app didn't start). The shots show whatever is on the live server that day,
+# including real people's posts and names: look at them before uploading anything to Play. Needs no secrets. See frontends/android/README.md,
+# "Play Store images".
+name: Android Play Store images
+
+on:
+  workflow_dispatch:
+    inputs:
+      brand:
+        description: "Only this brand (a directory under frontends/android/brands). Empty: every brand."
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-store-images-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  brands:
+    name: List brands
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.list.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: list
+        working-directory: frontends/android/brands
+        env:
+          INPUT_BRAND: ${{ inputs.brand }}
+        run: |
+          set -euo pipefail
+          if [ -n "$INPUT_BRAND" ]; then
+            if ! [[ "$INPUT_BRAND" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || [ ! -d "$INPUT_BRAND" ]; then
+              echo "::error::No such brand: brands/$INPUT_BRAND"
+              exit 1
+            fi
+            names="$INPUT_BRAND"
+          else
+            names="$(ls -d */ | tr -d /)"
+          fi
+          matrix="$(for name in $names; do
+            jq -nc --arg brand "$name" '{brand: $brand}'
+          done | jq -sc .)"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
+  store_assets:
+    name: Store images ${{ matrix.brand }}
+    needs: [brands]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.brands.outputs.matrix) }}
+    env:
+      STORE_OUT: ${{ github.workspace }}/store-out
+      CAPTURE: python3 ${{ github.workspace }}/frontends/android/scripts/store/capture.py --brand ${{ matrix.brand }} --apk ${{ github.workspace }}/frontends/android/app/build/outputs/apk/debug/app-debug.apk --out ${{ github.workspace }}/store-out
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Assemble the debug APK
+        working-directory: frontends/android
+        env:
+          ANDROID_BRAND: ${{ matrix.brand }}
+        run: ./gradlew :app:assembleDebug --console=plain
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      # One emulator per form factor, one after another. The profile of each must be the one in scripts/store/storelib.py (a unit test checks).
+      - name: Screenshots (phone)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          script: ${{ env.CAPTURE }} --device phone
+      - name: Screenshots (7-inch tablet)
+        if: ${{ !cancelled() }}
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: Nexus 7
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          script: ${{ env.CAPTURE }} --device tablet7
+      - name: Screenshots (10-inch tablet)
+        if: ${{ !cancelled() }}
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_tablet
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          script: ${{ env.CAPTURE }} --device tablet10
+      - name: Frame the images
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet pillow
+          python3 frontends/android/scripts/store/compose.py --brand "${{ matrix.brand }}" --out "$STORE_OUT"
+          {
+            echo "### Play Store images: ${{ matrix.brand }}"
+            echo
+            (cd "$STORE_OUT/play" && find . -name '*.png' | sort | sed 's/^\.\//- /')
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: android-${{ matrix.brand }}-store-images
+          path: store-out/play
+          retention-days: 30
+          if-no-files-found: error
+      # The unframed screenshots and, per step, what was on screen (UI dumps), the device log and the launch output: what to read when a run fails.
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: android-${{ matrix.brand }}-store-raw
+          path: |
+            store-out/raw
+            store-out/debug
+          retention-days: 7
+          if-no-files-found: ignore
