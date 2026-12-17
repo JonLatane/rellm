@@ -140,10 +140,13 @@ icon-512.png                                         the 512x512 high-res icon, 
 
 (`android-<brand>-store-raw` has the unframed screenshots and the per-step UI dumps -- read it first when a tab wasn't found.)
 
-* **What is shot, and what it says** -- `store/listing.json` (a list of `shots`: the tab to open, a headline, a line of text; `{app}` is the brand's
-  `appName`; `tagline` is for the feature graphic). A brand overrides any key in `store/<brand>.json` (a brand's `shots` replaces the list). Tab titles are
-  the server's own, so a shot marked `optional` whose tab the server doesn't have is skipped with a warning. The first shot is Home. The brand
-  color is read from the app's top bar in the first screenshot (override with `"primary": "#rrggbb"`).
+* **What is shot, and what it says** -- `store/listing.json` (a list of `shots`: the `page` whose tab to open, a headline, a line of text; `{app}` is
+  the brand's `appName`; `tagline` is for the feature graphic). A brand overrides any key in `store/<brand>.json` (a brand's `shots` replaces the
+  list). **Tabs are found by the page they open, never by title** -- the iOS app finds its tabs by `target`, and so does this: the tab bar and rail
+  publish each tab's target as a resource ID (`tab-events`, `tab-posts`, ... from `AppTab.pageKey` in `Root.kt`), which `capture.py` reads from
+  `uiautomator dump`, so a server that renames its tabs ("Happenings" for Events) changes nothing. A shot whose page the server's tab set doesn't
+  have is skipped with a warning when it is `optional`. (`tab`, a list of titles, is only the fallback for an app build that doesn't publish its
+  tabs' pages.) The first shot is Home. The brand color is read from the app's top bar in the first screenshot (override with `"primary": "#rrggbb"`).
 * **The look** -- `store/screenshot.html` and `store/feature-graphic.html`: plain HTML/CSS, sized in `rem` (1rem = 1% of the image's width) so one template
   serves every size. Sizes, emulator profiles and rotation are in `scripts/store/storelib.py` (`DEVICES`; the workflow's `profile:` lines must match -- a
   unit test checks).

@@ -17,9 +17,9 @@ import storelib  # noqa: E402
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
-def node(text, bounds, desc="", clickable="true"):
+def node(text, bounds, desc="", clickable="true", rid=""):
     l, t, r, b = bounds
-    return f'<node text="{text}" content-desc="{desc}" clickable="{clickable}" bounds="[{l},{t}][{r},{b}]" />'
+    return f'<node text="{text}" content-desc="{desc}" resource-id="{rid}" clickable="{clickable}" bounds="[{l},{t}][{r},{b}]" />'
 
 
 # A 1080 x 2400 phone: the top bar's title ("Events" repeats the selected tab), the page, and the bottom bar's tabs (Compose merges a tab's
@@ -31,6 +31,15 @@ PHONE = '<?xml version="1.0"?><hierarchy rotation="0">' + "".join([
     node("Posts", (260, 2150, 480, 2300), desc="Posts, Posts"),
     node("Events", (490, 2150, 710, 2300), desc="Events, Events"),
     node("People", (720, 2150, 940, 2300)),
+]) + "</hierarchy>"
+
+# The same phone on a server that renamed its tabs: the titles are its own, the resource IDs are the pages the tabs open.
+RENAMED = '<?xml version="1.0"?><hierarchy rotation="0">' + "".join([
+    node("Hello world", (40, 400, 1040, 600), clickable="false"),
+    node("Start", (30, 2150, 250, 2300), rid="tab-home"),
+    node("Happenings", (260, 2150, 480, 2300), rid="tab-events"),
+    node("The Feed", (490, 2150, 710, 2300), rid="tab-posts"),
+    node("", (720, 2150, 940, 2300), rid="tab-people"),
 ]) + "</hierarchy>"
 
 RAIL = '<?xml version="1.0"?><hierarchy rotation="0">' + "".join([
@@ -65,6 +74,30 @@ class ParseTests(unittest.TestCase):
         self.assertEqual([n.text for n in capture.parse_nodes(xml)], ["ok"])
 
 
+class PageIdTests(unittest.TestCase):
+    def test_a_renamed_tab_is_found_by_its_page(self):
+        nodes = capture.parse_nodes(RENAMED)
+        self.assertEqual(capture.pick(nodes, ["events"], ["Events"]).center, (370, 2225))  # "Happenings"
+        self.assertEqual(capture.pick(nodes, ["people"], ["People"]).center, (830, 2225))  # no label at all
+        self.assertEqual(capture.pick(nodes, ["media", "video"], ["Media"]), None)  # not in the tab set
+
+    def test_ids_win_over_a_title_that_happens_to_match(self):
+        nodes = capture.parse_nodes(RENAMED.replace("The Feed", "Events"))
+        self.assertEqual(capture.pick(nodes, ["posts"], ["Events"]).center, (600, 2225))
+
+    def test_without_ids_it_falls_back_to_titles(self):
+        nodes = capture.parse_nodes(PHONE)
+        self.assertEqual(capture.pick(nodes, ["events"], ["Events"]).center, (600, 2225))
+
+    def test_resource_ids_may_be_prefixed_and_others_are_ignored(self):
+        xml = '<hierarchy>' + node("x", (0, 2150, 100, 2300), rid="org.rellm.app:id/tab-posts") + node("y", (0, 0, 50, 50), rid="something-else") + "</hierarchy>"
+        nodes = capture.parse_nodes(xml)
+        self.assertEqual([n.rid for n in nodes], ["tab-posts", ""])
+
+    def test_the_labels_shown_in_a_message_include_the_pages(self):
+        self.assertIn("page:events", capture.visible_labels(capture.parse_nodes(RENAMED)))
+
+
 class ListingTests(unittest.TestCase):
     def test_every_brand_loads_and_substitutes_its_name(self):
         for brand in sorted(os.listdir(storelib.BRANDS_DIR)):
@@ -72,7 +105,9 @@ class ListingTests(unittest.TestCase):
             name = storelib.brand_properties(brand)["appName"]
             self.assertIn(name, listing["shots"][0]["headline"])
             self.assertNotIn("{app}", json.dumps(listing))
-            self.assertIsNone(listing["shots"][0]["tab"], "the first shot is Home: capture waits for it")
+            self.assertEqual(listing["shots"][0]["page"], "home", "the first shot is Home: capture waits for it")
+            for shot in listing["shots"]:
+                self.assertTrue(shot.get("page"), f"{brand}/{shot['id']} names no page")
             self.assertFalse(listing["shots"][0].get("optional"))
 
     def test_devices_fit_plays_limits(self):
@@ -108,7 +143,7 @@ class StripTests(unittest.TestCase):
             clock = [real_time()]
             capture.time.time = lambda: clock.__setitem__(0, clock[0] + 1.5) or clock[0]
             try:
-                node_, seen = capture.find_with_scroll(FakeAdb(), ["Market"], 30, tmp, "x", state)
+                node_, seen = capture.find_with_scroll(FakeAdb(), ["market"], ["Market"], 30, tmp, "x", state)
             finally:
                 capture.time.sleep, capture.time.time = orig_sleep, real_time
         self.assertIsNone(node_)
@@ -130,6 +165,13 @@ class WorkflowTests(unittest.TestCase):
 
 class FakeAdbTests(unittest.TestCase):
     def test_capture_walks_the_tabs(self):
+        self.run_capture(PHONE, [("home", None, None), ("events", ["Events"], "events"), ("market", ["Market"], "market")], taps=[(140, 2225), (600, 2225)])
+
+    def test_capture_finds_renamed_tabs_by_page(self):
+        # "Happenings" is the Events tab on this server; the title in the listing no longer matches and doesn't need to.
+        self.run_capture(RENAMED, [("home", None, "home"), ("events", ["Events"], "events"), ("market", ["Market"], "market")], taps=[(140, 2225), (370, 2225)])
+
+    def run_capture(self, dump, shots, taps):
         from PIL import Image  # compose needs it anyway
         with tempfile.TemporaryDirectory() as tmp:
             png = io.BytesIO()
@@ -137,7 +179,7 @@ class FakeAdbTests(unittest.TestCase):
             with open(os.path.join(tmp, "screen.png"), "wb") as f:
                 f.write(png.getvalue())
             with open(os.path.join(tmp, "dump.xml"), "w") as f:
-                f.write(PHONE)
+                f.write(dump)
             fake = os.path.join(tmp, "bin", "adb")
             os.makedirs(os.path.dirname(fake))
             with open(fake, "w") as f:
@@ -159,9 +201,8 @@ class FakeAdbTests(unittest.TestCase):
             self.addCleanup(lambda: os.path.exists(override) and os.remove(override))
             with open(override, "w") as f:
                 json.dump({"settle_seconds": 0, "shots": [
-                    {"id": "home", "tab": None, "headline": "H {app}", "body": "b"},
-                    {"id": "events", "tab": ["Events"], "headline": "E", "body": "b"},
-                    {"id": "market", "tab": ["Market"], "optional": True, "headline": "M", "body": "b"},
+                    dict(id=sid, tab=titles, page=page, headline="H {app}" if sid == "home" else sid, body="b", optional=sid == "market")
+                    for sid, titles, page in shots
                 ]}, f)
             brand_dir = os.path.join(storelib.BRANDS_DIR, "zz_test")
             os.makedirs(brand_dir)
@@ -173,7 +214,7 @@ class FakeAdbTests(unittest.TestCase):
             # The market lookup waits 12 s for a tab that never comes; shorten it for the test.
             code = (f"import sys; sys.path.insert(0, {HERE!r}); import capture; "
                     "orig = capture.find_with_scroll; "
-                    "capture.find_with_scroll = lambda adb, t, timeout, d, l, st: orig(adb, t, min(timeout, 3), d, l, st); "
+                    "capture.find_with_scroll = lambda adb, p, t, timeout, d, l, st: orig(adb, p, t, min(timeout, 3), d, l, st); "
                     f"sys.argv = ['capture.py', '--brand', 'zz_test', '--device', 'phone', '--apk', {apk!r}, '--out', {out!r}]; "
                     "sys.exit(capture.main())")
             result = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=120)
@@ -185,8 +226,8 @@ class FakeAdbTests(unittest.TestCase):
             self.assertEqual(manifest["shots"][0]["headline"], "H Test")
             with open(os.path.join(tmp, "log.txt")) as f:
                 log = f.read()
-            self.assertIn("input tap 140 2225", log)  # Home
-            self.assertIn("input tap 600 2225", log)  # Events
+            for x, y in taps:
+                self.assertIn(f"input tap {x} {y}", log)
             self.assertIn("install -r -g", log)
             self.assertTrue(os.path.isfile(os.path.join(out, "raw", "phone", "events.png")))
 

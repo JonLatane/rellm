@@ -24,9 +24,12 @@ ACTIVITY = "org.rellm.app.MainActivity"  # the class lives in the shared namespa
 BOUNDS = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
 
 
+TAB_ID = "tab-"  # the app publishes each tab's target page as the resource ID `tab-<page>` (Root.kt, AppTab.pageKey)
+
+
 class Node:
-    def __init__(self, text, desc, bounds, clickable):
-        self.text, self.desc, self.bounds, self.clickable = text, desc, bounds, clickable
+    def __init__(self, text, desc, bounds, clickable, rid=""):
+        self.text, self.desc, self.bounds, self.clickable, self.rid = text, desc, bounds, clickable, rid
 
     @property
     def center(self):
@@ -45,7 +48,7 @@ class Node:
 
 
 def parse_nodes(xml_text):
-    """The nodes of a `uiautomator dump` that have a label and a visible box."""
+    """The nodes of a `uiautomator dump` that have a label (or a tab's resource ID) and a visible box."""
     nodes = []
     for el in ET.fromstring(xml_text).iter("node"):
         m = BOUNDS.fullmatch(el.get("bounds", ""))
@@ -55,8 +58,11 @@ def parse_nodes(xml_text):
         if bounds[2] <= bounds[0] or bounds[3] <= bounds[1]:
             continue
         text, desc = el.get("text", ""), el.get("content-desc", "")
-        if text or desc:
-            nodes.append(Node(text, desc, bounds, el.get("clickable") == "true"))
+        rid = el.get("resource-id", "").rsplit("/", 1)[-1]  # "tab-events", or "org.example:id/tab-events" on a build that prefixes it
+        if not rid.startswith(TAB_ID):
+            rid = ""
+        if text or desc or rid:
+            nodes.append(Node(text, desc, bounds, el.get("clickable") == "true", rid))
     return nodes
 
 
@@ -79,6 +85,24 @@ def pick_tab(nodes, titles):
     if rail:
         return min(rail, key=lambda n: n.center[0])
     return None
+
+
+def has_page_ids(nodes):
+    return any(n.rid for n in nodes)
+
+
+def pick_page(nodes, pages):
+    """The tab whose *target page* is one of `pages` ("posts", "events", ...), whatever the server titled it: the way the iOS app finds a tab
+    (`target == .page(...)`, never the title). None when that tab isn't in the strip right now."""
+    wanted = {TAB_ID + p.lower() for p in pages}
+    return next((n for n in nodes if n.rid in wanted), None)
+
+
+def pick(nodes, pages, titles):
+    """A shot's tab: by target page when the app publishes them (it does from the build that added them), else by the title the server shows."""
+    if pages and has_page_ids(nodes):
+        return pick_page(nodes, pages)
+    return pick_tab(nodes, titles)
 
 
 class Adb:
@@ -171,11 +195,13 @@ def visible_labels(nodes):
         return []
     width, height = strip[2], strip[3]
     near = [n for n in nodes if (n.center[1] > height * 0.8 if strip[0] == "bar" else n.center[0] < width * 0.2)]
-    return sorted({(n.text or n.desc).split(",")[0].strip() for n in near if (n.text or n.desc)})
+    shown = sorted({(n.text or n.desc).split(",")[0].strip() for n in near if (n.text or n.desc)})
+    pages = sorted({n.rid[len(TAB_ID):] for n in near if n.rid})
+    return shown + [f"page:{p}" for p in pages]
 
 
-def find_with_scroll(adb, titles, timeout, debug_dir, label, strip_state):
-    """Polls the screen for a tab until `timeout`, panning the tab strip sideways when it isn't in view. `strip_state["offset"]` is how far the strip
+def find_with_scroll(adb, pages, titles, timeout, debug_dir, label, strip_state):
+    """Polls the screen for a tab (by target page, else by title) until `timeout`, panning the tab strip sideways when it isn't in view. `strip_state["offset"]` is how far the strip
     has been panned by earlier calls: each search starts by panning back to Home, and a search that gives up pans back what it moved, so one
     missing tab never leaves the strip somewhere the next search can't see Home. Returns (node or None, the labels last seen in the strip)."""
     started = time.time()
@@ -196,7 +222,7 @@ def find_with_scroll(adb, titles, timeout, debug_dir, label, strip_state):
                 strip_state["offset"] = 0
                 time.sleep(1)
                 continue
-            node = pick_tab(nodes, titles)
+            node = pick(nodes, pages, titles)
             if node:
                 strip_state["offset"] += scrolls
                 return node, seen
@@ -243,13 +269,15 @@ def main():
     shots, skipped, first_lookup, strip_state = [], [], True, {"offset": 0}
     for index, shot in enumerate(listing["shots"], start=1):
         label = f"{index:02d}-{shot['id']}"
+        pages = [shot["page"]] if isinstance(shot.get("page"), str) else list(shot.get("page") or [])
         titles = shot["tab"] if shot.get("tab") else ["Home"]
+        wanted = " / ".join(pages or titles)
         # The first look waits for the app to start and its server's branding (the tabs) to arrive; later ones only for a tab to scroll into view.
-        node, seen = find_with_scroll(adb, titles, 150 if first_lookup else 12, debug_dir, label, strip_state)
+        node, seen = find_with_scroll(adb, pages, titles, 150 if first_lookup else 12, debug_dir, label, strip_state)
         first_lookup = False
         if node is None:
-            message = (f"{label}: no tab titled {' / '.join(titles)} on screen ({package}); the tab bar showed: {', '.join(seen) or 'nothing'}. "
-                       f"If the server calls it something else, set \"tab\" for this shot in store/{args.brand}.json. See debug/{device['dir']}/{label}.xml")
+            message = (f"{label}: no {wanted} tab on screen ({package}); the tab bar showed: {', '.join(seen) or 'nothing'}. "
+                       f"Tabs are found by the page they open (\"page\" in store/listing.json), so the server may simply not have one. See debug/{device['dir']}/{label}.xml")
             if shot.get("optional"):
                 print(f"::warning::{message}")
                 skipped.append(shot["id"])
