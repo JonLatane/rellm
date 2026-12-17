@@ -306,6 +306,7 @@ class LauncherAnrTests(unittest.TestCase):
         self.assertEqual(already.commands, [])  # a portrait screen is left alone
         never = Rotating(portrait_at=99)
         self.assertFalse(capture.ensure_portrait(never, 1))
+        self.assertEqual(never.commands[-2], "wm user-rotation lock 1")  # the screen is left as asked for, not upside down from the last attempt
 
     def test_the_device_is_told_not_to_show_error_dialogs(self):
         adb = StubAdb(["x"], PHONE)
@@ -371,17 +372,27 @@ class FakeAdbTests(unittest.TestCase):
         self.run_capture(PHONE, [("home", None, "home")], taps=[], check=check,
                          focus="mCurrentFocus=Window{7 u0 Application Error: org.example.test}")
 
+    def test_a_screen_that_cannot_be_made_portrait_fails_the_run(self):
+        # Qodo: it used to warn and carry on, and the job "passed" with landscape shots cropped by the portrait templates.
+        def check(result, out, tmp):
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("::error::the phone emulator stays landscape", result.stdout)
+            self.assertTrue(os.path.isfile(os.path.join(out, "debug", "phone", "00-portrait-failed.png")))
+            self.assertFalse(os.path.exists(os.path.join(out, "raw", "phone", "manifest.json")))  # nothing was captured
+
+        self.run_capture(PHONE, [("home", None, "home")], taps=[], check=check, screen=(2400, 1080))
+
     def test_a_screen_without_labels_is_no_tab_not_a_crash(self):
         self.assertIsNone(capture.pick_tab([], ["Home"]))
         self.assertIsNone(capture.locate_strip([]))
         self.assertEqual(capture.visible_labels([]), [])
         self.assertEqual(capture.screen_size([]), (0, 0))
 
-    def run_capture(self, dump, shots, taps, focus=GOOD_FOCUS, check=None):
+    def run_capture(self, dump, shots, taps, focus=GOOD_FOCUS, check=None, screen=(1080, 2400)):
         from PIL import Image  # compose needs it anyway
         with tempfile.TemporaryDirectory() as tmp:
             png = io.BytesIO()
-            Image.new("RGB", (1080, 2400), (30, 100, 160)).save(png, "PNG")
+            Image.new("RGB", screen, (30, 100, 160)).save(png, "PNG")
             with open(os.path.join(tmp, "screen.png"), "wb") as f:
                 f.write(png.getvalue())
             with open(os.path.join(tmp, "dump.xml"), "w") as f:

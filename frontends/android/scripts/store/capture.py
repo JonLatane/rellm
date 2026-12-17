@@ -215,6 +215,8 @@ def ensure_portrait(adb, wanted):
         time.sleep(2)
         if portrait():
             return True
+    adb.shell(f"wm user-rotation lock {wanted}", check=False)  # not left on whatever the last attempt was (rotation 2 is upside down)
+    adb.shell(f"settings put system user_rotation {wanted}", check=False)
     return False
 
 
@@ -469,7 +471,10 @@ def capture(args, adb):
         return 1
 
     if not ensure_portrait(adb, device["rotation"]):
-        print(f"::warning::the {args.device} emulator stays landscape whatever rotation is asked for; its images will be cropped")
+        # The templates are portrait: a landscape screenshot would be cropped, and a job that "passes" with such images is worse than one that fails.
+        print(f"::error::the {args.device} emulator stays landscape whatever rotation is asked for, so its images would be cropped; see debug/{device['dir']}/00-portrait-failed.png")
+        report_failure(adb, debug_dir, "00-portrait")
+        return 1
     settle = float(listing.get("settle_seconds", 8))
     shots, skipped, first_lookup, strip_state = [], [], True, {"offset": 0}
     for index, shot in enumerate(listing["shots"], start=1):
@@ -495,7 +500,11 @@ def capture(args, adb):
         png = adb.screenshot()
         width, height = storelib.png_size(png)
         if height <= width:
-            print(f"::warning::{label}: the screenshot is landscape ({width}x{height}); the emulator ignored the rotation request")
+            print(f"::error::{label}: the screenshot is landscape ({width}x{height}) on the {args.device} emulator; the portrait templates would crop it. "
+                  f"See debug/{device['dir']}/{label}-failed.png")
+            with open(os.path.join(debug_dir, f"{label}-failed.png"), "wb") as f:
+                f.write(png)
+            return 1
         path = os.path.join(raw_dir, f"{shot['id']}.png")
         with open(path, "wb") as f:
             f.write(png)
