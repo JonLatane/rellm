@@ -126,17 +126,23 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             -quiet
       # The Mac version is the same target built as Mac Catalyst.
+      # xcodebuild sometimes aborts (exit 134, an uncaught CoreSimulator "devicePair" exception while it watches the
+      # runner's simulators) before compiling anything; that is the runner, not the code, so only that exit is retried.
       - name: Build for macOS (Mac Catalyst)
         working-directory: frontends/ios
         run: |
-          set -o pipefail
-          xcodebuild build \
-            -project Rellm.xcodeproj \
-            -scheme Rellm \
-            -configuration Release \
-            -destination 'generic/platform=macOS,variant=Mac Catalyst' \
-            CODE_SIGNING_ALLOWED=NO \
-            -quiet
+          for attempt in 1 2; do
+            status=0
+            xcodebuild build \
+              -project Rellm.xcodeproj \
+              -scheme Rellm \
+              -configuration Release \
+              -destination 'generic/platform=macOS,variant=Mac Catalyst' \
+              CODE_SIGNING_ALLOWED=NO \
+              -quiet || status=$?
+            if [ "$status" -ne 134 ] || [ "$attempt" -eq 2 ]; then exit "$status"; fi
+            echo "::warning::xcodebuild aborted (exit 134, a CoreSimulator crash); trying once more"
+          done
 
   # App Store screenshots, from each brand's own (live) server: the Release app is opened in an iPhone and an iPad
   # simulator and as a Mac window, on each screen in Store/store.default.json (or the brand's Store override), and the raw

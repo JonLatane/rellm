@@ -21,9 +21,20 @@ bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.p
 screens="$("$here/screens.sh" "$brand")"
 [ -n "$screens" ] || { echo "error: no screens configured for $brand" >&2; exit 1; }
 
+# The newest iOS runtime that can run both devices. Not simply the newest: a runner can carry several runtimes of one
+# version, and some are device-specific variants (e.g. "iOS-27-2-iPhone19-4", which offers only "iPhone Duo") that tie
+# with the full one on version and used to be picked.
 runtime_json="$(xcrun simctl list runtimes available -j \
-  | jq -c '[.runtimes[] | select((.platform // .name) | test("^iOS"))] | sort_by(.version | split(".") | map(tonumber)) | last')"
-[ "$runtime_json" != "null" ] || { echo "error: no iOS simulator runtime is installed" >&2; exit 1; }
+  | jq -c '[.runtimes[]
+      | select((.platform // .name) | test("^iOS"))
+      | select(any(.supportedDeviceTypes[]?; .name | test("^iPhone [0-9]+ Pro Max$")))
+      | select(any(.supportedDeviceTypes[]?; .name | test("^iPad Pro 13-inch")))]
+    | sort_by(.version | split(".") | map(tonumber)) | last')"
+[ "$runtime_json" != "null" ] || {
+  echo "error: no installed iOS simulator runtime offers both an 'iPhone N Pro Max' and an 'iPad Pro 13-inch'; installed:" >&2
+  xcrun simctl list runtimes available >&2
+  exit 1
+}
 runtime="$(jq -r .identifier <<<"$runtime_json")"
 echo "Simulator runtime: $runtime"
 
