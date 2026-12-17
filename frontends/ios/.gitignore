@@ -9,3 +9,7 @@ DerivedData/
 xcuserdata/
 *.xcarchive
 *.ipa
+
+# Store/compose.mjs: npm install --no-save playwright
+/Store/node_modules/
+/Store/package*.json

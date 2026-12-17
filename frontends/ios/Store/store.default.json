@@ -1,0 +1,30 @@
+{
+  "tagline": "Posts, events and people from your community.",
+  "primary": "#3a6ea5",
+  "screens": [
+    {
+      "id": "home",
+      "tab": "home",
+      "headline": "Your community, at a glance",
+      "description": "Upcoming events and the latest posts, together on one Home page."
+    },
+    {
+      "id": "events",
+      "tab": "events",
+      "headline": "Never miss what's happening",
+      "description": "Browse events as a list or a calendar, RSVP, and add them to your own calendar."
+    },
+    {
+      "id": "posts",
+      "tab": "posts",
+      "headline": "Follow the conversation",
+      "description": "Read, reply and share. Posts from your server, Mastodon and Bluesky, in one feed."
+    },
+    {
+      "id": "people",
+      "tab": "people",
+      "headline": "Find your people",
+      "description": "Discover and follow the people who make your community what it is."
+    }
+  ]
+}
