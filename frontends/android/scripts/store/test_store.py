@@ -171,7 +171,51 @@ class FakeAdbTests(unittest.TestCase):
         # "Happenings" is the Events tab on this server; the title in the listing no longer matches and doesn't need to.
         self.run_capture(RENAMED, [("home", None, "home"), ("events", ["Events"], "events"), ("market", ["Market"], "market")], taps=[(140, 2225), (370, 2225)])
 
-    def run_capture(self, dump, shots, taps):
+    GOOD_FOCUS = "mCurrentFocus=Window{1a2b u0 org.example.test/org.rellm.app.MainActivity}"
+
+    def test_the_app_that_never_launches_is_reported_with_its_log(self):
+        # What the first CI run did: the launcher stayed in front, the dump had no labeled nodes. The run must fail at once, say why, and keep the log.
+        launcher = '<?xml version="1.0"?><hierarchy rotation="0"><node text="" content-desc="" bounds="[0,0][1080,2400]" clickable="false"/></hierarchy>'
+
+        def check(result, out, tmp):
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("did not come up", result.stdout)
+            self.assertIn("logcat: 01-01 00:00:00.000  100  100 E AndroidRuntime: FATAL EXCEPTION: main", result.stdout)
+            with open(os.path.join(out, "debug", "phone", "launch.txt")) as f:
+                launch = f.read()
+            self.assertIn("am start -W -n org.example.test/org.rellm.app.MainActivity", launch)
+            self.assertIn("monkey -p org.example.test", launch)  # a second way of starting it was tried
+            self.assertIn("Error type 3", launch)  # what `am start` printed
+            self.assertTrue(os.path.isfile(os.path.join(out, "debug", "phone", "logcat.txt")))
+            self.assertTrue(os.path.isfile(os.path.join(out, "debug", "phone", "00-launch-failed.png")))
+
+        self.run_capture(launcher, [("home", None, "home")], taps=[], focus="mCurrentFocus=Window{9 u0 com.google.android.apps.nexuslauncher/x}", check=check)
+
+    def test_a_crash_dialog_is_not_the_app(self):
+        def check(result, out, tmp):
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("did not come up", result.stdout)
+
+        self.run_capture(PHONE, [("home", None, "home")], taps=[],
+                         focus="mCurrentFocus=Window{7 u0 Application Error: org.example.test}", check=check)
+
+    def test_a_crash_dialog_in_front_of_the_apps_activity_is_not_the_app(self):
+        # Both fields as `dumpsys window` prints them: the activity is still the app's, the window with the focus is its error dialog.
+        def check(result, out, tmp):
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("did not come up", result.stdout)
+
+        self.run_capture(PHONE, [("home", None, "home")], taps=[], check=check, focus=(
+            "mCurrentFocus=Window{7 u0 Application Error: org.example.test}\n"
+            "mFocusedApp=ActivityRecord{5 u0 org.example.test/org.rellm.app.MainActivity t3}"))
+
+    def test_a_screen_without_labels_is_no_tab_not_a_crash(self):
+        self.assertIsNone(capture.pick_tab([], ["Home"]))
+        self.assertIsNone(capture.locate_strip([]))
+        self.assertEqual(capture.visible_labels([]), [])
+        self.assertEqual(capture.screen_size([]), (0, 0))
+
+    def run_capture(self, dump, shots, taps, focus=GOOD_FOCUS, check=None):
         from PIL import Image  # compose needs it anyway
         with tempfile.TemporaryDirectory() as tmp:
             png = io.BytesIO()
@@ -188,7 +232,13 @@ class FakeAdbTests(unittest.TestCase):
                     import sys
                     a = sys.argv[1:]
                     open({os.path.join(tmp, 'log.txt')!r}, 'a').write(' '.join(a) + '\\n')
-                    if a[:2] == ['exec-out', 'cat']:
+                    if a[0] == 'shell' and 'dumpsys' in a[1]:
+                        print({focus!r})
+                    elif a[0] == 'shell' and a[1].startswith('am start'):
+                        print('Error type 3\\nError: Activity class {{org.example.test/org.rellm.app.MainActivity}} does not exist.')
+                    elif a[0] == 'logcat':
+                        print('01-01 00:00:00.000  100  100 E AndroidRuntime: FATAL EXCEPTION: main')
+                    elif a[:2] == ['exec-out', 'cat']:
                         sys.stdout.write(open({os.path.join(tmp, 'dump.xml')!r}).read())
                     elif a[:2] == ['exec-out', 'screencap']:
                         sys.stdout.buffer.write(open({os.path.join(tmp, 'screen.png')!r}, 'rb').read())
@@ -213,11 +263,14 @@ class FakeAdbTests(unittest.TestCase):
             open(apk, "w").close()
             # The market lookup waits 12 s for a tab that never comes; shorten it for the test.
             code = (f"import sys; sys.path.insert(0, {HERE!r}); import capture; "
+                    "capture.LAUNCH_POLLS = 2; capture.LAUNCH_POLL_SECONDS = 0; "
                     "orig = capture.find_with_scroll; "
                     "capture.find_with_scroll = lambda adb, p, t, timeout, d, l, st: orig(adb, p, t, min(timeout, 3), d, l, st); "
                     f"sys.argv = ['capture.py', '--brand', 'zz_test', '--device', 'phone', '--apk', {apk!r}, '--out', {out!r}]; "
                     "sys.exit(capture.main())")
             result = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=120)
+            if check:
+                return check(result, out, tmp)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             with open(os.path.join(out, "raw", "phone", "manifest.json")) as f:
                 manifest = json.load(f)

@@ -67,6 +67,9 @@ def parse_nodes(xml_text):
 
 
 def screen_size(nodes):
+    """The screen's width and height as far as the labeled nodes show it; (0, 0) when the dump has none (a blank or still-starting screen)."""
+    if not nodes:
+        return 0, 0
     return max(n.bounds[2] for n in nodes), max(n.bounds[3] for n in nodes)
 
 
@@ -75,7 +78,7 @@ def pick_tab(nodes, titles):
     screen). A page's own heading repeats the selected tab's title at the top, so matches there never win. None when it isn't on screen."""
     wanted = {t.lower() for t in titles}
     matches = [n for n in nodes if n.labels() & wanted]
-    if not matches:
+    if not matches or not nodes:
         return None
     width, height = screen_size(nodes)
     bottom = [n for n in matches if n.center[1] > height * 0.8]
@@ -166,8 +169,74 @@ def prepare_device(adb, rotation, package):
     adb.shell("wm dismiss-keyguard", check=False)
 
 
+LAUNCH_POLLS = 10  # how many times, and how far apart, to look for the app in the foreground after starting it
+LAUNCH_POLL_SECONDS = 2
+LAUNCH_ATTEMPTS = 3
+FOCUS = re.compile(r"mCurrentFocus")
+ERROR_DIALOG = re.compile(r"Application Error|Application Not Responding|isn't responding", re.I)
+FATAL = re.compile(r"FATAL EXCEPTION|AndroidRuntime|Process: |ANR in |has died|Force finishing|Unable to start activity|UnsatisfiedLinkError|ClassNotFound|"
+                   r"NoSuchMethod|SecurityException|Caused by:")
+
+
+def in_foreground(adb, package):
+    """True when the window that has the focus *right now* (`mCurrentFocus`) is `package`'s own and not an error dialog of it. `mFocusedApp` is
+    deliberately not read: it names the focused *activity*, which stays the app's while a crash or ANR dialog owns the window in front of it."""
+    out = adb.shell("dumpsys window | grep mCurrentFocus", check=False).stdout.decode("utf-8", errors="replace")
+    lines = [line for line in out.splitlines() if FOCUS.search(line) and package in line]
+    return any(not ERROR_DIALOG.search(line) for line in lines)
+
+
+def save_logcat(adb, debug_dir):
+    """The device log of this run (the last 2000 lines of the main, system and crash buffers) next to the UI dumps, and the lines that look like why
+    an app died. Returns those lines for the job log."""
+    out = adb.run("logcat", "-d", "-v", "threadtime", "-b", "main,system,crash", "-t", "2000", timeout=60, check=False).stdout.decode("utf-8", errors="replace")
+    with open(os.path.join(debug_dir, "logcat.txt"), "w", encoding="utf-8") as f:
+        f.write(out)
+    return [line.strip() for line in out.splitlines() if FATAL.search(line)][-15:]
+
+
+def launch_app(adb, package, debug_dir):
+    """Starts the app and waits for it to be the focused window, trying `am start` and then the launcher's own intent (`monkey`). Everything the
+    attempts printed goes to debug/<device>/launch.txt; returns True when the app is up. An `am start` that fails prints an error but still exits 0,
+    so its exit code says nothing: only the focused window does."""
+    notes = []
+    for attempt in range(1, LAUNCH_ATTEMPTS + 1):
+        command = (f"am start -W -n {package}/{ACTIVITY}" if attempt == 1
+                   else f"monkey -p {package} -c android.intent.category.LAUNCHER 1")
+        result = adb.shell(command, timeout=120, check=False)
+        output = (result.stdout + result.stderr).decode("utf-8", errors="replace").strip()
+        notes.append(f"attempt {attempt}: {command}\n{output}\n")
+        for _ in range(LAUNCH_POLLS):
+            if in_foreground(adb, package):
+                notes.append(f"attempt {attempt}: {package} is in the foreground\n")
+                with open(os.path.join(debug_dir, "launch.txt"), "w", encoding="utf-8") as f:
+                    f.write("\n".join(notes))
+                return True
+            time.sleep(LAUNCH_POLL_SECONDS)
+        notes.append(f"attempt {attempt}: {package} never reached the foreground\n")
+    with open(os.path.join(debug_dir, "launch.txt"), "w", encoding="utf-8") as f:
+        f.write("\n".join(notes))
+    return False
+
+
+def report_failure(adb, debug_dir, label):
+    """Saves what the device can tell about a failed step: a screenshot and the log. Prints the log's worst lines so the job log says why."""
+    try:
+        with open(os.path.join(debug_dir, f"{label}-failed.png"), "wb") as f:
+            f.write(adb.screenshot())
+    except Exception as e:  # noqa: BLE001 -- diagnostics must never hide the real error
+        print(f"(no screenshot of the failure: {e})")
+    try:
+        for line in save_logcat(adb, debug_dir):
+            print(f"logcat: {line[:300]}")
+    except Exception as e:  # noqa: BLE001
+        print(f"(no device log: {e})")
+
+
 def locate_strip(nodes):
     """Where the tabs are panned: ("bar", y) for the bottom bar, ("rail", x) for a wide screen's side rail, None when neither is on screen."""
+    if not nodes:
+        return None
     width, height = screen_size(nodes)
     bottom = [n for n in nodes if n.center[1] > height * 0.8]
     if bottom:
@@ -263,7 +332,11 @@ def main():
     prepare_device(adb, device["rotation"], package)
     adb.run("install", "-r", "-g", args.apk, timeout=300)
     adb.shell(f"pm grant {package} android.permission.POST_NOTIFICATIONS", check=False)
-    adb.shell(f"am start -W -n {package}/{ACTIVITY}", timeout=120)
+    if not launch_app(adb, package, debug_dir):
+        print(f"::error::{package} did not come up on the {args.device} emulator after {LAUNCH_ATTEMPTS} launch attempts; see debug/{device['dir']}/launch.txt "
+              f"and logcat.txt (the lines below are the log's fatal ones)")
+        report_failure(adb, debug_dir, "00-launch")
+        return 1
 
     settle = float(listing.get("settle_seconds", 8))
     shots, skipped, first_lookup, strip_state = [], [], True, {"offset": 0}
@@ -283,8 +356,7 @@ def main():
                 skipped.append(shot["id"])
                 continue
             print(f"::error::{message}")
-            with open(os.path.join(debug_dir, f"{label}-failed.png"), "wb") as f:
-                f.write(adb.screenshot())
+            report_failure(adb, debug_dir, label)
             return 1
         adb.tap(*node.center)
         time.sleep(settle)

@@ -161,7 +161,12 @@ icon-512.png                                         the 512x512 high-res icon, 
   `python3 -m unittest discover -s scripts/store` tests the logic (against a fake `adb`) and runs in the `test_core` job.
 * **Because the shots are of live servers**, they show whatever is on the server that day -- including real people's posts and names. Look at the
   artifact before uploading it to Play; nothing uploads the images for you.
-* **Not yet run on a real emulator** (the sandbox it was written in has none): the first run may need its waits (`settle_seconds`) or tab lookup adjusted.
+* **When a run fails**, the `android-<brand>-store-raw` artifact has `debug/<device>/`: `launch.txt` (what starting the app printed, and whether it was ever the
+  focused window -- `capture.py` checks that rather than trusting `am start`, which exits 0 even when it fails), `logcat.txt` (the device log), the UI dump
+  of each step and a screenshot of the failure; the fatal lines of the log are also printed in the job log.
+* **The first real run** (on `main`, after #307) failed on all brands: the emulator booted and the APK installed, but the launcher stayed in front and the
+  script then crashed on an empty UI dump. The dump crash is fixed and the launch is now checked and logged; why the app didn't come up is in the next
+  run's `launch.txt`/`logcat.txt`. The first runs may still need their waits (`settle_seconds`) or tab lookup adjusted.
   Four brands x three emulators is a lot of CI minutes; to make it manual-only, drop `github.event_name == 'push' ||` from the job's `if`.
 
 ## Push notifications (Firebase Cloud Messaging)
