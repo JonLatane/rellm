@@ -172,15 +172,16 @@ def prepare_device(adb, rotation, package):
 LAUNCH_POLLS = 10  # how many times, and how far apart, to look for the app in the foreground after starting it
 LAUNCH_POLL_SECONDS = 2
 LAUNCH_ATTEMPTS = 3
-FOCUS = re.compile(r"mCurrentFocus|mFocusedApp")
+FOCUS = re.compile(r"mCurrentFocus")
 ERROR_DIALOG = re.compile(r"Application Error|Application Not Responding|isn't responding", re.I)
 FATAL = re.compile(r"FATAL EXCEPTION|AndroidRuntime|Process: |ANR in |has died|Force finishing|Unable to start activity|UnsatisfiedLinkError|ClassNotFound|"
                    r"NoSuchMethod|SecurityException|Caused by:")
 
 
 def in_foreground(adb, package):
-    """True when `package` has the focused window (a crash or ANR dialog of its own doesn't count: the app is not usable behind it)."""
-    out = adb.shell("dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'", check=False).stdout.decode("utf-8", errors="replace")
+    """True when the window that has the focus *right now* (`mCurrentFocus`) is `package`'s own and not an error dialog of it. `mFocusedApp` is
+    deliberately not read: it names the focused *activity*, which stays the app's while a crash or ANR dialog owns the window in front of it."""
+    out = adb.shell("dumpsys window | grep mCurrentFocus", check=False).stdout.decode("utf-8", errors="replace")
     lines = [line for line in out.splitlines() if FOCUS.search(line) and package in line]
     return any(not ERROR_DIALOG.search(line) for line in lines)
 

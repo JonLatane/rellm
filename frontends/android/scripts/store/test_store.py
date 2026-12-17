@@ -199,6 +199,16 @@ class FakeAdbTests(unittest.TestCase):
         self.run_capture(PHONE, [("home", None, "home")], taps=[],
                          focus="mCurrentFocus=Window{7 u0 Application Error: org.example.test}", check=check)
 
+    def test_a_crash_dialog_in_front_of_the_apps_activity_is_not_the_app(self):
+        # Both fields as `dumpsys window` prints them: the activity is still the app's, the window with the focus is its error dialog.
+        def check(result, out, tmp):
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("did not come up", result.stdout)
+
+        self.run_capture(PHONE, [("home", None, "home")], taps=[], check=check, focus=(
+            "mCurrentFocus=Window{7 u0 Application Error: org.example.test}\n"
+            "mFocusedApp=ActivityRecord{5 u0 org.example.test/org.rellm.app.MainActivity t3}"))
+
     def test_a_screen_without_labels_is_no_tab_not_a_crash(self):
         self.assertIsNone(capture.pick_tab([], ["Home"]))
         self.assertIsNone(capture.locate_strip([]))
