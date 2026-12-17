@@ -130,25 +130,6 @@ class AppModel(context: Context) {
         }
     }
 
-    init {
-        // What the app may contact by itself at a private address (DestinationPolicy): its own server, and those the reader added or signed in to.
-        DestinationTrust.shared.set(listOf(endpoint.host))
-        accounts.onChange = { book ->
-            DestinationTrust.shared.set(book.approvedRellmServers(endpoint.host))
-            // The reader's own Mastodon instances and Bluesky PDS may sit on their network too (PrivateAddressGuard).
-            DestinationTrust.shared.setNetworkHosts(book.approvedNetworkHosts)
-        }
-        accounts.load()
-        // Also when the process was started only to show a push (no activity): Firebase must be set up for its service to run.
-        push.start()
-        refreshStarBadges()
-        scope.launch {
-            // Keep the tokens fresh (they last 15 minutes) and follow sign-ins, sign-outs and switches.
-            launch { accounts.bookFlow.collect { refreshMediaTokens(); refreshAdminState(); starredModel.loadServer() } }
-            while (true) { delay(MEDIA_TOKEN_REFRESH_MS); refreshMediaTokens() }
-        }
-    }
-
     // Launch
 
     fun start() {
@@ -344,6 +325,29 @@ class AppModel(context: Context) {
         ServerEndpoint(host)?.takeIf { mayContact(it.host) }?.let { RellmDataSource(it, rpc, accounts, null, false) }
 
     val mainData: RellmDataSource get() = dataSource()
+
+    // Starting up is the LAST thing the constructor does. Kotlin runs property initializers and `init` blocks in source order, and this block starts a
+    // coroutine on `Dispatchers.Main.immediate` that runs inline until it first suspends: with no account signed in (every fresh install) nothing in
+    // `refreshAdminState()` suspends, so it used to assign `adminHosts` before that property existed and the app crashed on its first launch
+    // (NullPointerException, AppModel.kt:281, seen on the Play Store images CI emulator). Keep this block below every property it can reach.
+    init {
+        // What the app may contact by itself at a private address (DestinationPolicy): its own server, and those the reader added or signed in to.
+        DestinationTrust.shared.set(listOf(endpoint.host))
+        accounts.onChange = { book ->
+            DestinationTrust.shared.set(book.approvedRellmServers(endpoint.host))
+            // The reader's own Mastodon instances and Bluesky PDS may sit on their network too (PrivateAddressGuard).
+            DestinationTrust.shared.setNetworkHosts(book.approvedNetworkHosts)
+        }
+        accounts.load()
+        // Also when the process was started only to show a push (no activity): Firebase must be set up for its service to run.
+        push.start()
+        refreshStarBadges()
+        scope.launch {
+            // Keep the tokens fresh (they last 15 minutes) and follow sign-ins, sign-outs and switches.
+            launch { accounts.bookFlow.collect { refreshMediaTokens(); refreshAdminState(); starredModel.loadServer() } }
+            while (true) { delay(MEDIA_TOKEN_REFRESH_MS); refreshMediaTokens() }
+        }
+    }
 
     companion object {
         private const val TAG = "Rellm"
