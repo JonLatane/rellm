@@ -113,7 +113,8 @@ else
       while IFS=$'\t' read -r name tab; do
         xcrun simctl launch --terminate-running-process "$duo_udid" "$bundle_id" -RellmScreenshotTab "$tab" >/dev/null
         sleep "$settle"
-        xcrun simctl io "$duo_udid" screenshot --type=png "$dir/$name.png" >/dev/null
+        # the Duo has two displays and simctl will not pick one: --display=1 is the primary (1398x2034; the other is 2007x2853)
+        xcrun simctl io "$duo_udid" screenshot --display=1 --type=png "$dir/$name.png" >/dev/null
         echo "   $name.png $(sips -g pixelWidth -g pixelHeight "$dir/$name.png" | awk '/pixel/ {printf "%s ", $2}')"
       done <<<"$screens"
     }
