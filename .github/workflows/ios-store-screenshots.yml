@@ -3,7 +3,7 @@
 # optionally for one brand). It is never triggered by a push or a pull request, because it takes ~10 minutes a brand on
 # a macOS runner and reads each brand's live server.
 #
-# Per brand it captures the Release app on an iPhone and an iPad simulator and as a Mac Catalyst window, on each screen in
+# Per brand it captures the Release app on an iPhone, an iPad and an iPhone Duo simulator and as a Mac Catalyst window, on each screen in
 # frontends/ios/Store/store.default.json (a brand's Brands/<brand>/store.json is laid over it), then renders the
 # captures into App Store listing images (a splash image, then one per screen) at every size App Store Connect asks
 # for. Artifacts of the run: `app-store-screenshots-<brand>` (the listing images, one folder per size) and
@@ -54,7 +54,7 @@ jobs:
           done | jq -sc .)"
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
-  # App Store screenshots, from each brand's own (live) server: the Release app is opened in an iPhone and an iPad
+  # App Store screenshots, from each brand's own (live) server: the Release app is opened in an iPhone, an iPad and an iPhone Duo
   # simulator and as a Mac window, on each screen in Store/store.default.json (or the brand's Store override), and the raw
   # captures are rendered into listing images by the next job. Unsigned; needs no secrets.
   screenshots:
@@ -93,7 +93,7 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/derived-ios" \
             CODE_SIGNING_ALLOWED=NO \
             -quiet
-      - name: Screenshots (iPhone and iPad simulators)
+      - name: Screenshots (iPhone, iPad and iPhone Duo simulators)
         working-directory: frontends/ios
         run: |
           Store/capture-ios.sh "$BRAND" "$RUNNER_TEMP/derived-ios/Build/Products/Release-iphonesimulator/Rellm.app" "$RUNNER_TEMP/raw"
