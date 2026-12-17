@@ -18,12 +18,16 @@ Two jobs:
    and description, on the brand's color, and adds a first `01-splash.png` (the app's icon and name, the tagline, the first
    screen). Artifact `app-store-screenshots-<brand>`, one folder per size:
 
-   | Folder | Pixels | For |
+   | Folder | App Store Connect section | Made from |
    |---|---|---|
-   | `iphone-6.9` | 1320 x 2868 | iPhone 6.9" (the one App Store Connect requires; smaller iPhones scale from it) |
-   | `iphone-6.5` | 1284 x 2778 | iPhone 6.5" |
-   | `ipad-13` | 2064 x 2752 | iPad 13" |
-   | `mac-2880x1800`, `mac-1440x900` | 16:10 | Mac |
+   | `iphone-dynamic-island-large-1320x2868` | iPhone with Dynamic Island, large display (6.9"/6.7"/6.5") -- the one App Store Connect requires; smaller iPhones scale from it | iPhone capture |
+   | `iphone-dynamic-island-medium-1206x2622` | iPhone with Dynamic Island, medium display (6.3"/6.1") | iPhone capture |
+   | `iphone-duo-2007x2853` | iPhone Duo | iPad capture (no Duo simulator capture; the iPad's proportions are the closest to the Duo's) |
+   | `ipad-13-2064x2752` | iPad 13" display | iPad capture |
+   | `mac-2880x1800` | Mac | Mac window capture |
+
+   Each size is one the section accepts (the section's other sizes are the same picture at another resolution). The
+   Face ID and Home Button iPhone sections are not made: App Store Connect scales them from the sizes above.
 
    PNGs are flattened (no alpha channel) when ImageMagick is available. Upload them in App Store Connect by hand: the
    file names sort in display order.

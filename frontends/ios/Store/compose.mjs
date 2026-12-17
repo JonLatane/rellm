@@ -18,14 +18,21 @@ import { chromium } from "playwright";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
-// The sizes App Store Connect takes: the largest iPhone (6.9") and the older 6.5" set, the 13" iPad, and the Mac.
-// (Smaller devices' listings scale from these.) `raw` is the capture the size is made from, `kind` the layout.
+// The sizes App Store Connect asks for, one folder per device section of a listing (the folder names say which, and the
+// pixels). Each is one of the sizes the section accepts. `raw` is the capture the size is made from, `kind` the layout.
+//   - iPhone with Dynamic Island, large display (6.9"/6.7"/6.5"): 1320 x 2868. The one App Store Connect requires.
+//   - iPhone with Dynamic Island, medium display (6.3"/6.1"): 1206 x 2622.
+//   - iPhone Duo: 2007 x 2853. There is no Duo capture (its simulator comes only as a device-specific runtime variant),
+//     so it is made from the iPad capture, whose proportions are the closest to the Duo's.
+//   - iPad 13": 2064 x 2752.
+//   - Mac: 2880 x 1800 (16:10), the largest Mac size; one is enough for the listing.
+// Older iPhones (Face ID large/medium, Home Button) scale from these, so they are not made.
 export const TARGETS = [
-  { dir: "iphone-6.9", w: 1320, h: 2868, raw: "iphone", kind: "phone" },
-  { dir: "iphone-6.5", w: 1284, h: 2778, raw: "iphone", kind: "phone" },
-  { dir: "ipad-13", w: 2064, h: 2752, raw: "ipad", kind: "tablet" },
+  { dir: "iphone-dynamic-island-large-1320x2868", w: 1320, h: 2868, raw: "iphone", kind: "phone" },
+  { dir: "iphone-dynamic-island-medium-1206x2622", w: 1206, h: 2622, raw: "iphone", kind: "phone" },
+  { dir: "iphone-duo-2007x2853", w: 2007, h: 2853, raw: "ipad", kind: "tablet" },
+  { dir: "ipad-13-2064x2752", w: 2064, h: 2752, raw: "ipad", kind: "tablet" },
   { dir: "mac-2880x1800", w: 2880, h: 1800, raw: "mac", kind: "mac" },
-  { dir: "mac-1440x900", w: 1440, h: 900, raw: "mac", kind: "mac" },
 ];
 
 function args() {
