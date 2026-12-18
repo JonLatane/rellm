@@ -7,8 +7,8 @@
 # Writes <output dir>/iphone/NN-<id>.png, <output dir>/ipad/NN-<id>.png and <output dir>/duo/NN-<id>.png at the
 # simulators' native resolution. The devices are the newest "iPhone N Pro Max" (6.9") and "iPad Pro 13-inch" the newest
 # installed iOS runtime offers that has both, and "iPhone Duo" from whichever runtime offers it (a device-specific runtime
-# variant, e.g. "iOS-27-2-iPhone19-4"): the sizes App Store Connect asks for. The Duo's screens alternate between its closed
-# (1398x2034) and open, inner (2007x2853) display. The Duo capture is best effort -- a runner
+# variant, e.g. "iOS-27-2-iPhone19-4"): the sizes App Store Connect asks for. The Duo is captured on its closed display
+# (1398x2034); its open, inner one (2007x2853) comes out black in CI (see STORE_DUO_OPEN below). The Duo capture is best effort -- a runner
 # without that runtime still gets the iPhone and iPad images, and a warning. Needs macOS with Xcode, and jq.
 set -euo pipefail
 
@@ -125,20 +125,23 @@ else
       xcrun simctl io "$duo_udid" enumerate 2>&1 | grep -E 'Screen ID|Name:|Pixel Size|Power state' || true
       echo "::endgroup::"
       # The Duo has two displays and simctl will not pick one by name: its error for a bad `--display` lists the ids it has
-      # ("--display=1  LCD (primary) 1398x2034", "--display=3  LCD-1 (primary-1) 2007x2853"), which are not an ordinal. The
-      # screens alternate between them, the 1st, 3rd... on the closed screen and the 2nd, 4th... on the open (inner) one, so a
-      # listing shows both; compose.mjs puts each size in a folder of its own.
+      # ("--display=1  LCD (primary) 1398x2034", "--display=3  LCD-1 (primary-1) 2007x2853"), which are not an ordinal. Every
+      # screen is taken from the closed one. The open (inner) display cannot be captured in CI: its screenshot is a black
+      # image even with the display powered on (`simctl io screenConfig power on`), which also crashes the system shell now and
+      # then, and `simctl` has no way to unfold the device. STORE_DUO_OPEN=true is the way to try it again (e.g. on a newer
+      # Xcode): the 1st, 3rd... screens are then taken from the closed display and the 2nd, 4th... from the open one,
+      # powered on first, and compose.mjs puts each size in a folder of its own and leaves a blank capture out.
       closed_display="${STORE_DUO_CLOSED_DISPLAY:-1}"
       open_display="${STORE_DUO_OPEN_DISPLAY:-3}"
       n=0
       while IFS=$'\t' read -r name tab; do
         n=$((n + 1))
-        if [ $((n % 2)) -eq 1 ]; then mode=closed; display="$closed_display"; expected=1398x2034; else mode=open; display="$open_display"; expected=2007x2853; fi
-        # A screenshot of a display the simulator has powered down is a black image, so the one this screen is for is powered on
-        # first (`simctl io screenConfig power`) and the app launched after. The other is never powered off: doing that took
-        # the system shell down ("failed to launch ... the system shell probably crashed").
-        xcrun simctl io "$duo_udid" screenConfig --display="$display" power on || echo "::warning title=iPhone Duo display $display could not be powered on (${brand})::the $mode screenshots may be blank."
-        sleep 3
+        if [ "${STORE_DUO_OPEN:-}" = "true" ] && [ $((n % 2)) -eq 0 ]; then mode=open; display="$open_display"; expected=2007x2853; else mode=closed; display="$closed_display"; expected=1398x2034; fi
+        if [ "${STORE_DUO_OPEN:-}" = "true" ]; then
+          # The other display is never powered off: doing that took the system shell down.
+          xcrun simctl io "$duo_udid" screenConfig --display="$display" power on || echo "::warning title=iPhone Duo display $display could not be powered on (${brand})::the $mode screenshots may be blank."
+          sleep 3
+        fi
         # SpringBoard has crashed under a launch right after a display was powered on ("failed to launch ... the system shell
         # probably crashed"); it comes back by itself, so wait for it and launch again.
         launched=false
