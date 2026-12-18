@@ -334,7 +334,7 @@ in a device frame) at every size App Store Connect asks for.
 4. Open the run's page and find **Artifacts** at the bottom:
    - `app-store-screenshots-<brand>` -- the finished listing images, one folder per App Store Connect device section,
      named for it and the size (`iphone-dynamic-island-large-1320x2868`, `iphone-dynamic-island-medium-1206x2622`,
-     `iphone-duo-<w>x<h>`, `ipad-13-2064x2752`, `mac-2880x1800`); the file names sort in display order.
+     `iphone-duo-<w>x<h>`, `ipad-13-2064x2752`, `mac-2880x1800`, plus `header-and-search-result/` with the app's header and search-result images, which aren't per device); the file names sort in display order.
    - `store-raw-<brand>` -- the unframed captures (`iphone/`, `ipad/`, `duo/`, `mac/`), for re-rendering or swapping an image.
 5. Look at the images before using them: they show whatever the brand's server shows when the job runs, which can
    include real people's names and posts, and the Mac images come from a best-effort step (if a brand has no `mac-*`
