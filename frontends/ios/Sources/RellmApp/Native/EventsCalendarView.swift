@@ -196,7 +196,9 @@ private struct MonthGrid: View {
                 }
             }
             .padding(.bottom, 4)
-            HStack(alignment: .top, spacing: 0) {
+            // (One page across the width it is offered, with the month before one page to the left and the next one to the right:
+            // `ColumnStrip` sizes them from that offer by itself, so no measured width can leave them too wide.)
+            ColumnStrip(visible: 1, leading: 1) {
                 ForEach(0..<3, id: \.self) { index in
                     VStack(spacing: 0) {
                         ForEach(Array(pages[index].enumerated()), id: \.offset) { _, week in
@@ -205,13 +207,11 @@ private struct MonthGrid: View {
                             }
                         }
                     }
-                    .frame(width: pageWidth)
                     // (The months either side are only there to slide in.)
                     .allowsHitTesting(index == 1)
                     .accessibilityHidden(index != 1)
                 }
             }
-            .frame(width: pageWidth * 3, alignment: .topLeading)
             .modifier(MonthSlide(offset: pager.offset, pageWidth: pageWidth, weeks: (pages[0].count, pages[1].count, pages[2].count), cellHeight: cellHeight))
         }
         // The width the parent offers (see `offeredWidth`): the pages' own width is fixed from this very number.
@@ -300,6 +300,7 @@ private struct MonthGrid: View {
 /// (months have four to six weeks). It reads the offset itself, so a touch re-runs this body and not the month's cells.
 private struct MonthSlide: ViewModifier {
     @ObservedObject var offset: FollowingOffset
+    /// One page's width, for how far through a slide the drag is (the pages' own width comes from the layout, not from this).
     let pageWidth: CGFloat
     /// How many weeks the month before, this month and the month after have.
     let weeks: (previous: Int, current: Int, next: Int)
@@ -311,8 +312,8 @@ private struct MonthSlide: ViewModifier {
         let neighbor = pan < 0 ? weeks.next : weeks.previous
         let height = (CGFloat(weeks.current) + (CGFloat(neighbor) - CGFloat(weeks.current)) * progress) * cellHeight
         content
-            .offset(x: pan - pageWidth)
-            .frame(width: pageWidth, height: height, alignment: .topLeading)
+            .offset(x: pan)
+            .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .topLeading)
             .clipped()
     }
 }
@@ -349,7 +350,7 @@ private struct TimeGridSection: View {
         let most: CGFloat = strip ? 300 : 460
         return max(180, min(most, room * 0.55))
     }
-    /// One day's width.
+    /// One day's width -- for what a drag and an arrow move by; the columns themselves are laid out by `ColumnStrip`.
     private var columnWidth: CGFloat { max((width > 0 ? width : 320) - gutter, 1) / CGFloat(visibleCount) }
     /// The most a drag can move: a week (what is loaded and drawn beyond the visible days).
     private var panLimit: CGFloat { columnWidth * CGFloat(visibleStart) }
@@ -376,11 +377,12 @@ private struct TimeGridSection: View {
     }
 
     /// The days' columns as one strip, wider than the window: shifted by the drag and clipped to the visible days.
+    /// (Every column is a direct child, one `ForEach`: `ColumnStrip` makes each the offered width over `visibleCount`, wherever the
+    /// window is, so the columns follow the width the parent offers on every layout pass -- nothing measured earlier can keep them
+    /// as wide as a landscape screen.)
     private func strip<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        content()
-            .frame(width: columnWidth * CGFloat(days.count), alignment: .leading)
-            .modifier(FollowingShift(offset: pager.offset, rest: columnWidth * CGFloat(visibleStart)))
-            .frame(width: columnWidth * CGFloat(visibleCount), alignment: .leading)
+        ColumnStrip(visible: visibleCount, leading: visibleStart) { content() }
+            .modifier(FollowingShift(offset: pager.offset))
             .clipped()
     }
 
@@ -427,10 +429,8 @@ private struct TimeGridSection: View {
         HStack(spacing: 0) {
             Color.clear.frame(width: gutter)
             strip {
-                HStack(spacing: 0) {
-                    ForEach(Array(grids.enumerated()), id: \.element.date) { index, grid in
-                        headerCell(grid, now: now).windowed(inWindow(index))
-                    }
+                ForEach(Array(grids.enumerated()), id: \.element.date) { index, grid in
+                    headerCell(grid, now: now).windowed(inWindow(index))
                 }
             }
         }
@@ -448,7 +448,7 @@ private struct TimeGridSection: View {
                     .frame(minWidth: 26, minHeight: 26)
                     .background { if today { Circle().fill(theme.accent) } }
             }
-            .frame(width: columnWidth)
+            .frame(maxWidth: .infinity)
             .padding(.vertical, 4)
             .contentShape(Rectangle())
         }
@@ -462,27 +462,25 @@ private struct TimeGridSection: View {
         HStack(alignment: .top, spacing: 0) {
             Text("all-day").font(.system(size: 9)).foregroundStyle(.secondary).frame(width: gutter).padding(.top, 3)
             strip {
-                HStack(alignment: .top, spacing: 0) {
-                    ForEach(Array(grids.enumerated()), id: \.element.date) { index, grid in
-                        VStack(spacing: 2) {
-                            ForEach(grid.allDay) { event in
-                                let colors = palette(event.source)
-                                Button { open(event) } label: {
-                                    Text(event.title)
-                                        .font(.system(size: 9.5, weight: .semibold))
-                                        .lineLimit(1)
-                                        .padding(.horizontal, 3).padding(.vertical, 1)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .background(colors.fill, in: RoundedRectangle(cornerRadius: 3, style: .continuous))
-                                        .foregroundStyle(colors.text)
-                                }
-                                .buttonStyle(.plain)
+                ForEach(Array(grids.enumerated()), id: \.element.date) { index, grid in
+                    VStack(spacing: 2) {
+                        ForEach(grid.allDay) { event in
+                            let colors = palette(event.source)
+                            Button { open(event) } label: {
+                                Text(event.title)
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 3).padding(.vertical, 1)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(colors.fill, in: RoundedRectangle(cornerRadius: 3, style: .continuous))
+                                    .foregroundStyle(colors.text)
                             }
+                            .buttonStyle(.plain)
                         }
-                        .padding(.horizontal, 1)
-                        .frame(width: columnWidth)
-                        .windowed(inWindow(index))
                     }
+                    .padding(.horizontal, 1)
+                    .frame(maxWidth: .infinity)
+                    .windowed(inWindow(index))
                 }
             }
         }
@@ -521,10 +519,8 @@ private struct TimeGridSection: View {
                     HStack(spacing: 0) {
                         Color.clear.frame(width: gutter)
                         strip {
-                            HStack(spacing: 0) {
-                                ForEach(Array(grids.enumerated()), id: \.element.date) { index, grid in
-                                    column(grid, now: now).windowed(inWindow(index))
-                                }
+                            ForEach(Array(grids.enumerated()), id: \.element.date) { index, grid in
+                                column(grid, now: now).windowed(inWindow(index))
                             }
                         }
                     }
@@ -566,7 +562,7 @@ private struct TimeGridSection: View {
                 }
             }
         }
-        .frame(width: columnWidth)
+        .frame(maxWidth: .infinity)
         .frame(height: hourHeight * 24 + Self.bottomRoom)
         .overlay(alignment: .leading) { Rectangle().fill(Color.secondary.opacity(0.25)).frame(width: 0.5) }
     }
@@ -721,6 +717,41 @@ enum Deadline {
             }
             Task { await work(); finish() }
             Task { try? await Task.sleep(for: .milliseconds(milliseconds)); finish() }
+        }
+    }
+}
+
+/// `visible` equal columns across the width it is offered, the children one column each: the first `leading` of them lie to the left
+/// of the left edge (so a calendar can have the days either side of the ones on screen ready to slide in) and the rest run on to the
+/// right. It always takes exactly the width it is offered -- however wide its children's columns lie -- and gives each child that
+/// share of it, so what it draws can never be wider than what the parent has room for, and follows it as soon as the room changes
+/// (a phone turned back to portrait). The caller clips it.
+private struct ColumnStrip: Layout {
+    let visible: Int
+    let leading: Int
+
+    /// The width to lay out for: the one offered, or (for a pass that offers none -- a probe for how flexible this is) a stand-in.
+    private func offeredWidth(_ proposal: ProposedViewSize) -> CGFloat {
+        if let width = proposal.width, width.isFinite { return max(width, 0) }
+        return 320
+    }
+
+    private func share(of width: CGFloat) -> CGFloat { width / CGFloat(max(visible, 1)) }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = offeredWidth(proposal)
+        let column = share(of: width)
+        let height = subviews.map { $0.sizeThatFits(ProposedViewSize(width: column, height: nil)).height }.max() ?? 0
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let column = share(of: bounds.width)
+        for index in subviews.indices {
+            subviews[index].place(
+                at: CGPoint(x: bounds.minX + CGFloat(index - leading) * column, y: bounds.minY),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: column, height: bounds.height))
         }
     }
 }
