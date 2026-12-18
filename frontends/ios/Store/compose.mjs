@@ -24,7 +24,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 //   - iPhone with Dynamic Island, medium display (6.3"/6.1"): 1206 x 2622.
 //   - iPhone Duo: from the Duo simulator's own capture (`raw/duo`), at whichever of the section's four sizes (2034 x 1398,
 //     1398 x 2034, 2853 x 2007, 2007 x 2853) is the capture's own pixel size, else the nearest in proportion. No Duo
-//     capture, no Duo folder (a warning says so): it is never made from another device's.
+//     capture, no Duo folder (a warning says so): it is never made from another device's. The capture alternates the closed
+//     screen (1398 x 2034) and the open, inner one (2007 x 2853) from one screen to the next, so each size is a folder of its own.
 //   - iPad 13": 2064 x 2752.
 //   - Mac: 2880 x 1800 (16:10), the largest Mac size; one is enough for the listing.
 // Older iPhones (Face ID large/medium, Home Button) scale from these, so they are not made.
@@ -274,38 +275,47 @@ async function main() {
         console.warn(`::warning title=No ${listed.raw} screenshots (${brand})::${listed.dir} was not made.`);
         continue;
       }
-      const target = resolveTarget(listed, pngSize([...shots.values()][0]));
-      // The splash image comes first: the app's icon and name over the first screen.
-      const first = config.screens.find((s) => shots.has(s.id));
-      const slides = [];
-      if (first) {
-        slides.push({ id: "splash", screen: { headline: name, description: config.tagline }, shot: shots.get(first.id), icon: iconFile });
+      // A capture can hold screenshots of more than one size (the iPhone Duo alternates its closed and open screens), and each
+      // size is a folder of its own: group the shots by the size they resolve to, each group with its own splash first.
+      const groups = new Map(); // folder -> { target, shots: Map(id -> path) }
+      for (const [id, file] of shots) {
+        const target = resolveTarget(listed, pngSize(file));
+        if (!groups.has(target.dir)) groups.set(target.dir, { target, shots: new Map() });
+        groups.get(target.dir).shots.set(id, file);
       }
-      for (const screen of config.screens) {
-        if (shots.has(screen.id)) slides.push({ id: screen.id, screen, shot: shots.get(screen.id), icon: null });
-        else console.warn(`::warning title=Missing screenshot (${brand})::${target.raw}/${screen.id} was not captured.`);
+      for (const { target, shots: inGroup } of groups.values()) {
+        // The splash image comes first: the app's icon and name over the group's first screen.
+        const first = config.screens.find((s) => inGroup.has(s.id));
+        const slides = [];
+        if (first) {
+          slides.push({ id: "splash", screen: { headline: name, description: config.tagline }, shot: inGroup.get(first.id), icon: iconFile });
+        }
+        for (const screen of config.screens) {
+          if (inGroup.has(screen.id)) slides.push({ id: screen.id, screen, shot: inGroup.get(screen.id), icon: null });
+          else if (groups.size === 1) console.warn(`::warning title=Missing screenshot (${brand})::${listed.raw}/${screen.id} was not captured.`);
+        }
+        const dir = path.join(out, target.dir);
+        fs.mkdirSync(dir, { recursive: true });
+        const tmp = fs.mkdtempSync(path.join(fs.realpathSync(process.env.RUNNER_TEMP ?? process.env.TMPDIR ?? "/tmp"), "store-"));
+        const page = await browser.newPage({ viewport: { width: target.w, height: target.h }, deviceScaleFactor: 1 });
+        for (const [i, slide] of slides.entries()) {
+          const html = pageHtml({
+            target, screen: slide.screen, shot: slide.shot, shotSize: pngSize(slide.shot), primary: config.primary, tagline: config.tagline, icon: slide.icon,
+          });
+          const htmlFile = path.join(tmp, "slide.html");
+          fs.writeFileSync(htmlFile, html);
+          await page.goto(pathToFileURL(htmlFile).href);
+          await page.evaluate(() => document.fonts.ready);
+          await page.evaluate(() => Promise.all([...document.images].map((img) => img.decode().catch(() => {}))));
+          const file = path.join(dir, `${String(i + 1).padStart(2, "0")}-${slide.id}.png`);
+          await page.screenshot({ path: file, type: "png" });
+          flatten(file);
+          written += 1;
+        }
+        await page.close();
+        fs.rmSync(tmp, { recursive: true, force: true });
+        console.log(`${target.dir}: ${slides.length} images (${target.w}x${target.h})`);
       }
-      const dir = path.join(out, target.dir);
-      fs.mkdirSync(dir, { recursive: true });
-      const tmp = fs.mkdtempSync(path.join(fs.realpathSync(process.env.RUNNER_TEMP ?? process.env.TMPDIR ?? "/tmp"), "store-"));
-      const page = await browser.newPage({ viewport: { width: target.w, height: target.h }, deviceScaleFactor: 1 });
-      for (const [i, slide] of slides.entries()) {
-        const html = pageHtml({
-          target, screen: slide.screen, shot: slide.shot, shotSize: pngSize(slide.shot), primary: config.primary, tagline: config.tagline, icon: slide.icon,
-        });
-        const htmlFile = path.join(tmp, "slide.html");
-        fs.writeFileSync(htmlFile, html);
-        await page.goto(pathToFileURL(htmlFile).href);
-        await page.evaluate(() => document.fonts.ready);
-        await page.evaluate(() => Promise.all([...document.images].map((img) => img.decode().catch(() => {}))));
-        const file = path.join(dir, `${String(i + 1).padStart(2, "0")}-${slide.id}.png`);
-        await page.screenshot({ path: file, type: "png" });
-        flatten(file);
-        written += 1;
-      }
-      await page.close();
-      fs.rmSync(tmp, { recursive: true, force: true });
-      console.log(`${target.dir}: ${slides.length} images (${target.w}x${target.h})`);
     }
     // The header and search-result images, from the first screens the iPhone capture has (the configured screens' order).
     const phoneShots = screensOf("iphone");

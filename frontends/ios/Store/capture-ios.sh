@@ -7,7 +7,8 @@
 # Writes <output dir>/iphone/NN-<id>.png, <output dir>/ipad/NN-<id>.png and <output dir>/duo/NN-<id>.png at the
 # simulators' native resolution. The devices are the newest "iPhone N Pro Max" (6.9") and "iPad Pro 13-inch" the newest
 # installed iOS runtime offers that has both, and "iPhone Duo" from whichever runtime offers it (a device-specific runtime
-# variant, e.g. "iOS-27-2-iPhone19-4"): the sizes App Store Connect asks for. The Duo capture is best effort -- a runner
+# variant, e.g. "iOS-27-2-iPhone19-4"): the sizes App Store Connect asks for. The Duo's screens alternate between its closed
+# (1398x2034) and open, inner (2007x2853) display. The Duo capture is best effort -- a runner
 # without that runtime still gets the iPhone and iPad images, and a warning. Needs macOS with Xcode, and jq.
 set -euo pipefail
 
@@ -110,12 +111,25 @@ else
       xcrun simctl status_bar "$duo_udid" override --time 9:41 --dataNetwork wifi --wifiMode active --wifiBars 3 \
         --cellularMode active --cellularBars 4 --batteryState charged --batteryLevel 100
       xcrun simctl install "$duo_udid" "$app"
+      # The Duo has two displays and simctl will not pick one by name: its error for a bad `--display` lists the ids it has
+      # ("--display=1  LCD (primary) 1398x2034", "--display=3  LCD-1 (primary-1) 2007x2853"), which are not an ordinal. The
+      # screens alternate between them, the 1st, 3rd... on the closed screen and the 2nd, 4th... on the open (inner) one, so a
+      # listing shows both; compose.mjs puts each size in a folder of its own.
+      closed_display="${STORE_DUO_CLOSED_DISPLAY:-1}"
+      open_display="${STORE_DUO_OPEN_DISPLAY:-3}"
+      n=0
       while IFS=$'\t' read -r name tab; do
+        n=$((n + 1))
+        if [ $((n % 2)) -eq 1 ]; then mode=closed; display="$closed_display"; else mode=open; display="$open_display"; fi
         xcrun simctl launch --terminate-running-process "$duo_udid" "$bundle_id" -RellmScreenshotTab "$tab" >/dev/null
         sleep "$settle"
-        # the Duo has two displays and simctl will not pick one: --display=1 is the primary (1398x2034; the other is 2007x2853)
-        xcrun simctl io "$duo_udid" screenshot --display=1 --type=png "$dir/$name.png" >/dev/null
-        echo "   $name.png $(sips -g pixelWidth -g pixelHeight "$dir/$name.png" | awk '/pixel/ {printf "%s ", $2}')"
+        if xcrun simctl io "$duo_udid" screenshot --display="$display" --type=png "$dir/$name.png" >/dev/null; then
+          echo "   $name.png ($mode, display $display) $(sips -g pixelWidth -g pixelHeight "$dir/$name.png" | awk '/pixel/ {printf "%s ", $2}')"
+        else
+          # one display failing costs that screen, not the rest of the Duo's
+          echo "::warning title=iPhone Duo $mode screenshot failed (${brand})::$name was not captured from display $display."
+          rm -f "$dir/$name.png"
+        fi
       done <<<"$screens"
     }
     capture_device duo "$(jq -r .type <<<"$duo")"
