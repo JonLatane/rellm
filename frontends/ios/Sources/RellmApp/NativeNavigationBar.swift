@@ -14,9 +14,9 @@ enum NavBarMetrics {
     /// edge is a strip the system keeps for its own status (the clock, the battery) and the app is not drawn in. A phone's
     /// landscape notch side is 59 pt at most, and that is a wide window (the sidebar's) anyway, so nothing else reaches this.
     static let sideStripMinInset: CGFloat = 72
-    /// What the Duo's strip keeps for the system at its top (the clock, the connection and battery ring, ~160 pt in its closed
-    /// screen), which the side bar stays below.
-    static let sideStripTopReserve: CGFloat = 170
+    /// What the Duo's strip keeps for the system at its top (the clock, and the connection and battery ring, which end ~190 pt
+    /// down in its closed screen), which the side bar stays below.
+    static let sideStripTopReserve: CGFloat = 200
     /// How solid the selected tab's highlight is: the server's primary color, nearly opaque, so the tab (drawn in the color that
     /// contrasts with it) reads the same whatever the page behind the glass looks like.
     static let selectedOpacity: Double = 0.96
@@ -54,7 +54,10 @@ struct NativeNavigationBar: View {
 
 /// The bar for the iPhone Duo's closed screen: the same glass tabs and Login/Accounts button as `NativeNavigationBar`, but
 /// stacked in a column in the strip at the screen's right edge, which the app has no other use for (the clock and battery sit at
-/// the top of it, so the column is anchored at the bottom and never rises above them: it scrolls when there are more tabs than fit).
+/// the top of it, so the column is anchored at the bottom and never rises above them).
+///
+/// The column has an explicit height -- its tabs' own height, but never more than `maxHeight` less the Accounts button -- and
+/// scrolls inside it when there are more tabs than that, keeping the selected tab in view (as the bottom strip does).
 struct NativeSideNavigationBar: View {
     let items: [AppTabItem]
     @Binding var selection: String
@@ -65,31 +68,53 @@ struct NativeSideNavigationBar: View {
     let toggleAccounts: () -> Void
     /// The strip's width; the column is a little narrower, to sit inside it.
     let stripWidth: CGFloat
+    /// The most height the whole bar (tabs, gap and Accounts button) may take.
+    let maxHeight: CGFloat
+    /// False while something modal is over the app (the Accounts card): the tabs then neither take touches nor show to VoiceOver,
+    /// and only the Accounts button, which closes the card, stays live.
+    var tabsEnabled = true
 
     private var width: CGFloat { max(0, min(NavBarMetrics.accountsWidth, stripWidth - 8)) }
+    private static let tabHeight = NavBarMetrics.rowHeight - 6
+    private static let tabSpacing: CGFloat = 2
+    private static let columnPadding: CGFloat = 8
+
+    /// The tabs' height all together, which is what the column takes when it fits.
+    private var contentHeight: CGFloat {
+        let count = CGFloat(items.count)
+        return count * Self.tabHeight + max(count - 1, 0) * Self.tabSpacing + 2 * Self.columnPadding
+    }
+    /// The column's own height: its content, or what is left of `maxHeight` below it for the Accounts button.
+    private var columnHeight: CGFloat {
+        min(contentHeight, max(0, maxHeight - NavBarMetrics.rowHeight - NavBarMetrics.gap))
+    }
 
     var body: some View {
         GlassGroup(spacing: NavBarMetrics.gap) {
             VStack(spacing: NavBarMetrics.gap) {
-                // Everything when it fits; else the same column, scrolling.
-                ViewThatFits(in: .vertical) {
-                    tabColumn.glassSurface(in: Capsule())
-                    ScrollView(.vertical, showsIndicators: false) { tabColumn }
-                        .scrollBounceBehavior(.basedOnSize, axes: .vertical)
-                        .clipShape(Capsule())
-                        .glassSurface(in: Capsule())
+                ScrollViewReader { reader in
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(spacing: Self.tabSpacing) {
+                            ForEach(items) { item in tabButton(item).id(item.id) }
+                        }
+                        .padding(.vertical, Self.columnPadding)
+                        .frame(width: width)
+                    }
+                    // (Nothing to scroll when it all fits.)
+                    .scrollBounceBehavior(.basedOnSize, axes: .vertical)
+                    .frame(width: width, height: columnHeight)
+                    .clipShape(Capsule())
+                    .glassSurface(in: Capsule())
+                    .disabled(!tabsEnabled)
+                    .accessibilityHidden(!tabsEnabled)
+                    // A swipe between pages can select a tab the column has scrolled past: bring it into view.
+                    .onChange(of: selection, initial: true) { _, id in
+                        withAnimation(.smooth) { reader.scrollTo(id, anchor: .center) }
+                    }
                 }
                 AccountsButton(open: accountsOpen, signedIn: signedIn, toggle: toggleAccounts, palette: palette, width: width)
             }
         }
-        .frame(width: width)
-    }
-
-    private var tabColumn: some View {
-        VStack(spacing: 2) {
-            ForEach(items) { item in tabButton(item) }
-        }
-        .padding(.vertical, 8)
         .frame(width: width)
     }
 
@@ -107,7 +132,7 @@ struct NativeSideNavigationBar: View {
                     .minimumScaleFactor(0.7)
             }
             .padding(.horizontal, 4)
-            .frame(width: width - 8, height: NavBarMetrics.rowHeight - 6)
+            .frame(width: width - 8, height: Self.tabHeight)
             .background {
                 if selected { Capsule().fill(palette.primary.color.opacity(NavBarMetrics.selectedOpacity)) }
             }
