@@ -93,9 +93,31 @@ private struct MainTabs: View {
             // (the Messages popover collapsed to nothing while typing a reply). So the home indicator's inset is the last one
             // seen without a keyboard; no real home-indicator inset is anywhere near `restingInsetLimit`.
             let safeBottom = keyboard.height > 0 ? restingSafeBottom : container.safeAreaInsets.bottom
-            content(safeTop: container.safeAreaInsets.top, safeBottom: safeBottom)
+            // The iPhone Duo's closed screen keeps a strip at its right edge for the system's status: the tabs go there
+            // (`NativeSideNavigationBar`), clear of the pages. Only a screen too narrow for the sidebar can be it.
+            let strip = container.safeAreaInsets.trailing
+            let sideBar = strip >= NavBarMetrics.sideStripMinInset && container.size.width < NavBarMetrics.sidebarMinWidth
+            content(safeTop: container.safeAreaInsets.top, safeBottom: safeBottom, sideBar: sideBar)
                 .environment(\.statusInset, container.safeAreaInsets.top)
                 .ignoresSafeArea(edges: [.top, .bottom])
+                .overlay(alignment: .bottomTrailing) {
+                    if sideBar {
+                        // The strip lies outside the safe area the pages respect: the column sits one strip's width past the
+                        // container's trailing edge, above the home indicator's room, below what the system draws at the top.
+                        NativeSideNavigationBar(
+                            items: model.tabItems, selection: $selection, palette: palette, dark: dark,
+                            accountsOpen: session.accountsOpen, signedIn: session.isLoggedIn,
+                            toggleAccounts: { withAnimation(Motion.panel) { session.accountsOpen.toggle() } },
+                            stripWidth: strip
+                        )
+                        .frame(maxHeight: max(0, container.size.height + container.safeAreaInsets.top + safeBottom - NavBarMetrics.sideStripTopReserve - NavBarMetrics.bottomPadding(safeBottom: safeBottom)))
+                        .padding(.bottom, NavBarMetrics.bottomPadding(safeBottom: safeBottom))
+                        .padding(.trailing, 4)
+                        .offset(x: strip)
+                        .disabled(session.eventPreview != nil)
+                        .accessibilityHidden(session.eventPreview != nil || session.panel != nil)
+                    }
+                }
                 .onChange(of: container.safeAreaInsets.bottom, initial: true) { _, inset in
                     if keyboard.height == 0 && inset <= Self.restingInsetLimit { restingSafeBottom = inset }
                 }
@@ -188,15 +210,17 @@ private struct MainTabs: View {
 
     /// Narrow windows (a phone upright) get the floating bar at the bottom; wide ones (a Mac window, an iPad, a phone
     /// on its side) a collapsible sidebar on the left with the tabs at the top and the Accounts button at the bottom.
-    private func content(safeTop: CGFloat, safeBottom: CGFloat) -> some View {
+    private func content(safeTop: CGFloat, safeBottom: CGFloat, sideBar: Bool) -> some View {
         GeometryReader { proxy in
             let wide = proxy.size.width >= NavBarMetrics.sidebarMinWidth
+            // With no bar along the bottom (the sidebar, or the Duo's side bar) only the home indicator's room is left under the pages.
+            let bottomClear = wide || sideBar
             let sidebarShown = wide && sidebar.isExpanded
             let column: CGFloat = sidebarShown ? NavBarMetrics.sidebarWidth + 16 : 0
             let pageSize = CGSize(width: proxy.size.width - column, height: proxy.size.height)
             // What the bottom of a scrolling page leaves free: the floating bar (narrow) or just the home indicator.
-            let inset = wide ? safeBottom + 12 : PageInsets.bottom(safeBottom: safeBottom)
-            let lift = wide ? safeBottom + 8 : NavBarMetrics.top(safeBottom: safeBottom) + 8
+            let inset = bottomClear ? safeBottom + 12 : PageInsets.bottom(safeBottom: safeBottom)
+            let lift = bottomClear ? safeBottom + 8 : NavBarMetrics.top(safeBottom: safeBottom) + 8
             HStack(spacing: 0) {
                 if sidebarShown {
                     NativeSidebar(
@@ -227,7 +251,7 @@ private struct MainTabs: View {
                     HStack {
                         if !wide { Spacer(minLength: 0) }
                         AccountsPanel(
-                            maxHeight: max(0, proxy.size.height - (keyboard.height > 0 ? keyboard.height + 8 : (wide ? safeBottom + 8 : NavBarMetrics.top(safeBottom: safeBottom))) - safeTop - 80),
+                            maxHeight: max(0, proxy.size.height - (keyboard.height > 0 ? keyboard.height + 8 : (bottomClear ? safeBottom + 8 : NavBarMetrics.top(safeBottom: safeBottom))) - safeTop - 80),
                             isOpen: accountsOpen
                         ) {
                             withAnimation(Motion.panel) { session.accountsOpen = false }
@@ -260,7 +284,7 @@ private struct MainTabs: View {
                         let top = safeTop + TopBarMetrics.height + 2
                         // Room is left below it and to its left (`PanelMargins`) -- touching there closes it.
                         // What sits in front of the card at the bottom: the bar and, when something plays, the mini player.
-                        let chrome = (wide ? safeBottom + 12 : NavBarMetrics.top(safeBottom: safeBottom) + 12) + (playback.current != nil ? 64 : 0)
+                        let chrome = (bottomClear ? safeBottom + 12 : NavBarMetrics.top(safeBottom: safeBottom) + 12) + (playback.current != nil ? 64 : 0)
                         // With the keyboard up it covers that chrome, so the card just stops above the keyboard -- unless the keyboard
                         // (or its accessory bar) is too short to cover it all, when the card stops above what is left showing.
                         let bottom = keyboard.height > 0 ? max(8, chrome + 8 - keyboard.height) : chrome + PanelMargins.bottom
@@ -315,7 +339,7 @@ private struct MainTabs: View {
                             .padding(.horizontal, wide ? 12 : NavBarMetrics.horizontalPadding)
                             .padding(.bottom, lift)
                     }
-                    if !wide {
+                    if !wide && !sideBar {
                         NativeNavigationBar(
                             items: model.tabItems, selection: $selection, palette: palette, dark: dark,
                             accountsOpen: session.accountsOpen, signedIn: session.isLoggedIn,

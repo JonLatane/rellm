@@ -28,6 +28,12 @@ Two jobs:
    | `ipad-13-2064x2752` | iPad 13" display | iPad capture |
    | `mac-2880x1800` | Mac | Mac window capture |
 
+   Plus one folder that is not per device, `header-and-search-result/`, with the two static images App Store Connect asks
+   for once per app, made from the iPhone capture (the app's icon, name and tagline beside the first screens) at every size
+   it accepts, so upload whichever one you like: `header-5244x2950.png`, `header-3840x1646.png` (two phones),
+   `search-result-5244x2950.png`, `search-result-3840x2560.png`, `search-result-1920x1280.png` (one phone). Their layout is
+   `assetHtml` in `compose.mjs`.
+
    A missing Duo folder means the runner had no iPhone Duo simulator (or it failed to boot): the job warns, and no
    Duo image is ever made from another device's capture. Each size is one the section accepts (the section's other
    sizes are the same picture at another resolution). The Face ID and Home Button iPhone sections are not made: App Store Connect scales them from the sizes above.
