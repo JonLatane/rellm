@@ -315,9 +315,37 @@ team ..."); repeat 2-4 (revoke the expired one first). It only signs the archive
 
 ## App Store screenshots
 
-On main and manual runs CI also captures each brand's app on an iPhone and an iPad simulator and as a Mac window, and
-renders listing images (headline, description, device frame, a splash image) at the App Store sizes -- artifact
-`app-store-screenshots-<brand>`. How it works and how to word or color a brand's images: [`Store/README.md`](Store/README.md).
+The App Store listing images are made by CI on demand, from a workflow you run by hand -- never on a push or a pull
+request, since it takes ~10 minutes a brand on a macOS runner and reads each brand's live server. For each brand it opens
+the app on an iPhone, an iPad and an iPhone Duo simulator and as a Mac window, on each screen in `Store/store.default.json`, and
+renders the captures into listing images (a splash image, then one per screen, each under its headline and description
+in a device frame) at every size App Store Connect asks for.
+
+**To generate them**
+
+1. On GitHub open **Actions** -> **iOS App Store screenshots** (`.github/workflows/ios-store-screenshots.yml`; it is
+   listed only once the workflow is on `main`, and "Run workflow" needs write access to the repository).
+2. Click **Run workflow**, pick the branch (normally `main`; use another branch to try changed text, colors or app UI
+   before merging), and optionally type one brand's directory name from `Brands/` (`rellm`, `bullcity`, ...) in
+   **brand** -- empty runs every brand. Click the green **Run workflow** button.
+   With the GitHub CLI: `gh workflow run ios-store-screenshots.yml --ref main` (add `-f brand=bullcity` for one brand).
+3. Wait ~10-15 minutes. Each brand has a **Capture** job (macOS) and, after it, a **Listing images** job. A brand's
+   failure doesn't stop the others.
+4. Open the run's page and find **Artifacts** at the bottom:
+   - `app-store-screenshots-<brand>` -- the finished listing images, one folder per App Store Connect device section,
+     named for it and the size (`iphone-dynamic-island-large-1320x2868`, `iphone-dynamic-island-medium-1206x2622`,
+     `iphone-duo-<w>x<h>`, `ipad-13-2064x2752`, `mac-2880x1800`); the file names sort in display order.
+   - `store-raw-<brand>` -- the unframed captures (`iphone/`, `ipad/`, `duo/`, `mac/`), for re-rendering or swapping an image.
+5. Look at the images before using them: they show whatever the brand's server shows when the job runs, which can
+   include real people's names and posts, and the Mac images come from a best-effort step (if a brand has no `mac-*`
+   folder, read the Capture job's "Screenshots (Mac window)" log).
+6. Upload them to the listing in App Store Connect by hand; nothing here talks to App Store Connect.
+
+Artifacts are kept for the repository's retention period (90 days by default), so download what you need.
+
+To change what the images say or show -- headlines, descriptions, a brand's color, which screens -- edit
+`Store/store.default.json` or `Brands/<brand>/store.json` and run the workflow again on that branch. How it works, the
+config format and how to try the scripts on a Mac: [`Store/README.md`](Store/README.md).
 
 ## Not (yet) supported
 

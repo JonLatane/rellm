@@ -8,6 +8,8 @@ import androidx.compose.ui.layout.positionInParent
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.HorizontalDivider
@@ -107,7 +109,24 @@ import org.rellm.core.PredefinedPage
 import org.rellm.core.ServerBranding
 
 /** One entry of the tab bar: the always-first Home, then the server's own tabs. */
-data class AppTab(val id: String, val title: String, val target: NavigationTab.Target?, val tab: NavigationTab?, val icon: ImageVector)
+data class AppTab(val id: String, val title: String, val target: NavigationTab.Target?, val tab: NavigationTab?, val icon: ImageVector) {
+    /**
+     * What the tab *is*, whatever the server calls it: `home`, `events`, `posts`, `people`, ... for a predefined page, `post` for a pinned post,
+     * `profile` for a profile. The iOS app finds its tabs the same way (by `target`, never by title). The tab bar and rail publish it as the
+     * tab's resource ID (`tab-<key>`, see [tabTagFor]), which is how the Play Store screenshot script (`scripts/store/capture.py`) tells which
+     * tab is which on a server that renamed them.
+     */
+    val pageKey: String
+        get() = when (val t = target) {
+            is NavigationTab.Target.Page -> t.page.name.lowercase()
+            is NavigationTab.Target.Post -> "post"
+            NavigationTab.Target.Profile -> "profile"
+            null -> "other"
+        }
+}
+
+/** The test tag (published as an accessibility resource ID, see `Shell`) that names a tab by its page rather than its title. */
+fun tabTagFor(tab: AppTab): String = "tab-${tab.pageKey}"
 
 fun tabsOf(branding: ServerBranding): List<AppTab> {
     val home = AppTab("home", "Home", NavigationTab.Target.Page(PredefinedPage.HOME), null, Icons.Filled.Home)
@@ -169,6 +188,7 @@ fun Splash(model: AppModel, branding: ServerBranding) {
     }
 }
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun Shell(model: AppModel, branding: ServerBranding) {
     val theme = LocalAppTheme.current
@@ -218,6 +238,8 @@ fun Shell(model: AppModel, branding: ServerBranding) {
 
     androidx.compose.runtime.CompositionLocalProvider(LocalNav provides nav, LocalModel provides model) {
         Scaffold(
+            // Test tags become accessibility resource IDs for everything inside: the tabs' `tab-<page>` (see AppTab.pageKey).
+            modifier = Modifier.semantics { testTagsAsResourceId = true },
             containerColor = theme.background,
             contentWindowInsets = WindowInsets(0),
             topBar = { AppTopBar(model, branding, tabs, wide = wide, railShown = railShown) },
@@ -444,6 +466,7 @@ private fun AppBottomBar(branding: ServerBranding, tabs: List<AppTab>, model: Ap
                                     .background(if (selected) theme.onNav.copy(alpha = 0.16f) else Color.Transparent)
                                     .clickable(onClickLabel = tab.title) { nav.select(index) }
                                     .semantics { this.selected = selected; role = androidx.compose.ui.semantics.Role.Tab }
+                                    .testTag(tabTagFor(tab))
                                     .widthIn(min = 64.dp)
                                     .height(52.dp)
                                     .padding(horizontal = 10.dp),
@@ -486,7 +509,7 @@ private fun AppRail(branding: ServerBranding, tabs: List<AppTab>, model: AppMode
                 NavigationRailItem(
                     selected = nav.selectedTab == index, onClick = { nav.select(index) },
                     icon = { TabIcon(tab, model) }, label = { Text(tab.title, maxLines = 1, fontSize = 11.sp, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
-                    colors = itemColors,
+                    colors = itemColors, modifier = Modifier.testTag(tabTagFor(tab)),
                 )
             }
         }

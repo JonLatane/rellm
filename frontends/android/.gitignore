@@ -8,3 +8,4 @@ local.properties
 app/generated/
 *.jks
 *.keystore
+__pycache__/

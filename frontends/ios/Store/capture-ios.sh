@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# Boots the biggest iPhone and iPad simulators, installs a built simulator app, opens it on each of the brand's screens
+# Boots the biggest iPhone, an iPad and an iPhone Duo simulator, installs a built simulator app, opens it on each of the brand's screens
 # (Store/store.default.json, Brands/<brand>/store.json) and saves a screenshot of each.
 #
 #   capture-ios.sh <brand> <path to Rellm.app built for the iOS Simulator> <output dir>
 #
-# Writes <output dir>/iphone/NN-<id>.png and <output dir>/ipad/NN-<id>.png at the simulators' native resolution. The
-# devices are the newest "iPhone N Pro Max" (6.9") and "iPad Pro 13-inch" the newest installed iOS runtime offers: the
-# sizes App Store Connect asks for. Needs macOS with Xcode, and jq.
+# Writes <output dir>/iphone/NN-<id>.png, <output dir>/ipad/NN-<id>.png and <output dir>/duo/NN-<id>.png at the
+# simulators' native resolution. The devices are the newest "iPhone N Pro Max" (6.9") and "iPad Pro 13-inch" the newest
+# installed iOS runtime offers that has both, and "iPhone Duo" from whichever runtime offers it (a device-specific runtime
+# variant, e.g. "iOS-27-2-iPhone19-4"): the sizes App Store Connect asks for. The Duo capture is best effort -- a runner
+# without that runtime still gets the iPhone and iPad images, and a warning. Needs macOS with Xcode, and jq.
 set -euo pipefail
 
 brand="${1:?usage: capture-ios.sh <brand> <app> <out>}"
@@ -21,9 +23,20 @@ bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.p
 screens="$("$here/screens.sh" "$brand")"
 [ -n "$screens" ] || { echo "error: no screens configured for $brand" >&2; exit 1; }
 
+# The newest iOS runtime that can run both devices. Not simply the newest: a runner can carry several runtimes of one
+# version, and some are device-specific variants (e.g. "iOS-27-2-iPhone19-4", which offers only "iPhone Duo") that tie
+# with the full one on version and used to be picked.
 runtime_json="$(xcrun simctl list runtimes available -j \
-  | jq -c '[.runtimes[] | select((.platform // .name) | test("^iOS"))] | sort_by(.version | split(".") | map(tonumber)) | last')"
-[ "$runtime_json" != "null" ] || { echo "error: no iOS simulator runtime is installed" >&2; exit 1; }
+  | jq -c '[.runtimes[]
+      | select((.platform // .name) | test("^iOS"))
+      | select(any(.supportedDeviceTypes[]?; .name | test("^iPhone [0-9]+ Pro Max$")))
+      | select(any(.supportedDeviceTypes[]?; .name | test("^iPad Pro 13-inch")))]
+    | sort_by(.version | split(".") | map(tonumber)) | last')"
+[ "$runtime_json" != "null" ] || {
+  echo "error: no installed iOS simulator runtime offers both an 'iPhone N Pro Max' and an 'iPad Pro 13-inch'; installed:" >&2
+  xcrun simctl list runtimes available >&2
+  exit 1
+}
 runtime="$(jq -r .identifier <<<"$runtime_json")"
 echo "Simulator runtime: $runtime"
 
@@ -68,3 +81,49 @@ capture_device() { # capture_device <iphone|ipad> <device type identifier>
 
 capture_device iphone "$phone_type"
 capture_device ipad "$ipad_type"
+
+# The iPhone Duo comes only with its own runtime variant, so it is looked up across every installed iOS runtime. It is
+# captured in a subshell with its own cleanup, so that a runner without it, or a Duo that won't boot, costs only the Duo
+# images (the Listing images job warns about them) and never the iPhone and iPad ones above.
+duo="$(xcrun simctl list runtimes available -j \
+  | jq -c '[.runtimes[] | select((.platform // .name) | test("^iOS"))
+      | . as $r | .supportedDeviceTypes[]? | select(.name == "iPhone Duo")
+      | {runtime: $r.identifier, version: $r.version, type: .identifier}]
+    | sort_by(.version | split(".") | map(tonumber)) | last // empty')"
+if [ -z "$duo" ]; then
+  echo "::warning title=No iPhone Duo simulator (${brand})::no installed iOS runtime offers an 'iPhone Duo', so no Duo screenshots were captured."
+else
+  runtime="$(jq -r .runtime <<<"$duo")"
+  echo "Simulator runtime for the iPhone Duo: $runtime"
+  set +e # a failing command inside `if`/`||` would ignore the subshell's own `set -e`, so take the status by hand
+  (
+    set -e
+    capture_device() { # as above, but the device is deleted by this subshell's own trap
+      local kind="$1" type="$2" dir="$out/$1" name tab
+      mkdir -p "$dir"
+      duo_udid="$(xcrun simctl create "Store $kind" "$type" "$runtime")"
+      trap 'xcrun simctl shutdown "$duo_udid" >/dev/null 2>&1 || true; xcrun simctl delete "$duo_udid" >/dev/null 2>&1 || true' EXIT
+      echo "== $kind: $type ($duo_udid)"
+      xcrun simctl boot "$duo_udid"
+      xcrun simctl bootstatus "$duo_udid" -b >/dev/null
+      xcrun simctl ui "$duo_udid" appearance light
+      xcrun simctl status_bar "$duo_udid" override --time 9:41 --dataNetwork wifi --wifiMode active --wifiBars 3 \
+        --cellularMode active --cellularBars 4 --batteryState charged --batteryLevel 100
+      xcrun simctl install "$duo_udid" "$app"
+      while IFS=$'\t' read -r name tab; do
+        xcrun simctl launch --terminate-running-process "$duo_udid" "$bundle_id" -RellmScreenshotTab "$tab" >/dev/null
+        sleep "$settle"
+        # the Duo has two displays and simctl will not pick one: --display=1 is the primary (1398x2034; the other is 2007x2853)
+        xcrun simctl io "$duo_udid" screenshot --display=1 --type=png "$dir/$name.png" >/dev/null
+        echo "   $name.png $(sips -g pixelWidth -g pixelHeight "$dir/$name.png" | awk '/pixel/ {printf "%s ", $2}')"
+      done <<<"$screens"
+    }
+    capture_device duo "$(jq -r .type <<<"$duo")"
+  )
+  duo_status=$?
+  set -e
+  if [ "$duo_status" -ne 0 ]; then
+    echo "::warning title=iPhone Duo capture failed (${brand})::the iPhone Duo screenshots could not be captured; the iPhone and iPad ones are unaffected."
+    rm -rf "$out/duo"
+  fi
+fi
