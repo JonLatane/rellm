@@ -18,6 +18,11 @@ on:
         description: "Only this brand (a directory under frontends/ios/Brands). Empty: every brand."
         required: false
         default: ""
+      duo_only:
+        description: "Only the iPhone Duo simulator (skips the iPhone, iPad and Mac captures): a quick way to try a change to the Duo capture."
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -68,6 +73,7 @@ jobs:
         include: ${{ fromJson(needs.brands.outputs.matrix) }}
     env:
       BRAND: ${{ matrix.brand }}
+      STORE_DUO_ONLY: ${{ inputs.duo_only }}
     steps:
       - uses: actions/checkout@v7
       - name: Select Xcode 27
@@ -102,6 +108,7 @@ jobs:
       # which only matters to the App Store, not to a screenshot.)
       - name: Build for macOS (Mac Catalyst), ad-hoc signed
         id: mac_build
+        if: inputs.duo_only != true
         continue-on-error: true
         working-directory: frontends/ios
         run: |

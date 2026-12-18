@@ -80,8 +80,11 @@ capture_device() { # capture_device <iphone|ipad> <device type identifier>
   udid=""
 }
 
-capture_device iphone "$phone_type"
-capture_device ipad "$ipad_type"
+# STORE_DUO_ONLY=true (the workflow's `duo_only` input) skips these two, to try a change to the Duo capture quickly.
+if [ "${STORE_DUO_ONLY:-}" != "true" ]; then
+  capture_device iphone "$phone_type"
+  capture_device ipad "$ipad_type"
+fi
 
 # The iPhone Duo comes only with its own runtime variant, so it is looked up across every installed iOS runtime. It is
 # captured in a subshell with its own cleanup, so that a runner without it, or a Duo that won't boot, costs only the Duo
@@ -111,6 +114,12 @@ else
       xcrun simctl status_bar "$duo_udid" override --time 9:41 --dataNetwork wifi --wifiMode active --wifiBars 3 \
         --cellularMode active --cellularBars 4 --batteryState charged --batteryLevel 100
       xcrun simctl install "$duo_udid" "$app"
+      # What this simulator can do and which displays it has, in the log: whether the inner display needs unfolding first is
+      # not known, and what `simctl` offers for it is the place to look.
+      echo "::group::simctl subcommands and the Duo's displays"
+      xcrun simctl help 2>&1 || true
+      xcrun simctl io "$duo_udid" enumerate 2>&1 || true
+      echo "::endgroup::"
       # The Duo has two displays and simctl will not pick one by name: its error for a bad `--display` lists the ids it has
       # ("--display=1  LCD (primary) 1398x2034", "--display=3  LCD-1 (primary-1) 2007x2853"), which are not an ordinal. The
       # screens alternate between them, the 1st, 3rd... on the closed screen and the 2nd, 4th... on the open (inner) one, so a
