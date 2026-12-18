@@ -108,13 +108,16 @@ private struct MainTabs: View {
                             items: model.tabItems, selection: $selection, palette: palette, dark: dark,
                             accountsOpen: session.accountsOpen, signedIn: session.isLoggedIn,
                             toggleAccounts: { withAnimation(Motion.panel) { session.accountsOpen.toggle() } },
-                            stripWidth: strip
+                            stripWidth: strip,
+                            maxHeight: max(0, container.size.height + container.safeAreaInsets.top + safeBottom - NavBarMetrics.sideStripTopReserve - NavBarMetrics.bottomPadding(safeBottom: safeBottom)),
+                            // Over the Accounts card only its button stays live (it closes the card); under the Messages/Starred
+                            // popover and an event preview nothing in the strip is touched, or read by VoiceOver.
+                            tabsEnabled: !session.accountsOpen
                         )
-                        .frame(maxHeight: max(0, container.size.height + container.safeAreaInsets.top + safeBottom - NavBarMetrics.sideStripTopReserve - NavBarMetrics.bottomPadding(safeBottom: safeBottom)))
                         .padding(.bottom, NavBarMetrics.bottomPadding(safeBottom: safeBottom))
                         .padding(.trailing, 4)
                         .offset(x: strip)
-                        .disabled(session.eventPreview != nil)
+                        .disabled(session.eventPreview != nil || session.panel != nil)
                         .accessibilityHidden(session.eventPreview != nil || session.panel != nil)
                     }
                 }
