@@ -133,7 +133,22 @@ else
         # the system shell down ("failed to launch ... the system shell probably crashed").
         xcrun simctl io "$duo_udid" screenConfig --display="$display" power on || echo "::warning title=iPhone Duo display $display could not be powered on (${brand})::the $mode screenshots may be blank."
         sleep 3
-        xcrun simctl launch --terminate-running-process "$duo_udid" "$bundle_id" -RellmScreenshotTab "$tab" >/dev/null
+        # SpringBoard has crashed under a launch right after a display was powered on ("failed to launch ... the system shell
+        # probably crashed"); it comes back by itself, so wait for it and launch again.
+        launched=false
+        for attempt in 1 2 3; do
+          if xcrun simctl launch --terminate-running-process "$duo_udid" "$bundle_id" -RellmScreenshotTab "$tab" >/dev/null; then
+            launched=true
+            break
+          fi
+          echo "   launch $attempt of $name failed; waiting for the simulator"
+          sleep 20
+          xcrun simctl bootstatus "$duo_udid" -b >/dev/null 2>&1 || true
+        done
+        if [ "$launched" != true ]; then
+          echo "::warning title=iPhone Duo launch failed (${brand})::$name was not captured: the app would not launch."
+          continue
+        fi
         sleep "$settle"
         if xcrun simctl io "$duo_udid" screenshot --display="$display" --type=png "$dir/$name.png" >/dev/null; then
           size="$(sips -g pixelWidth -g pixelHeight "$dir/$name.png" | awk '/pixel/ {printf "%s%s", sep, $2; sep="x"}')"
@@ -158,6 +173,6 @@ else
   set -e
   if [ "$duo_status" -ne 0 ]; then
     echo "::warning title=iPhone Duo capture failed (${brand})::the iPhone Duo screenshots could not be captured; the iPhone and iPad ones are unaffected."
-    rm -rf "$out/duo"
+    rmdir "$out/duo" 2>/dev/null || true # what was captured before the failure is kept; compose.mjs lists what is there
   fi
 fi
