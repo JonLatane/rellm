@@ -128,12 +128,10 @@ else
       while IFS=$'\t' read -r name tab; do
         n=$((n + 1))
         if [ $((n % 2)) -eq 1 ]; then mode=closed; display="$closed_display"; expected=1398x2034; else mode=open; display="$open_display"; expected=2007x2853; fi
-        # The simulator has no fold: it powers one display at a time (`simctl io screenConfig power`), and a screenshot of the
-        # one that is off is a black image. So the one this screen is for is powered on first (then the other off, as a folded
-        # Duo has it), and the app is launched after, so it is drawn on the screen that is on.
-        if [ "$mode" = closed ]; then other="$open_display"; else other="$closed_display"; fi
+        # A screenshot of a display the simulator has powered down is a black image, so the one this screen is for is powered on
+        # first (`simctl io screenConfig power`) and the app launched after. The other is never powered off: doing that took
+        # the system shell down ("failed to launch ... the system shell probably crashed").
         xcrun simctl io "$duo_udid" screenConfig --display="$display" power on || echo "::warning title=iPhone Duo display $display could not be powered on (${brand})::the $mode screenshots may be blank."
-        xcrun simctl io "$duo_udid" screenConfig --display="$other" power off || echo "::warning title=iPhone Duo display $other could not be powered off (${brand})::both Duo displays may be on at once."
         sleep 3
         xcrun simctl launch --terminate-running-process "$duo_udid" "$bundle_id" -RellmScreenshotTab "$tab" >/dev/null
         sleep "$settle"
