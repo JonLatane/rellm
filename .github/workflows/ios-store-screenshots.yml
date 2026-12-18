@@ -61,7 +61,7 @@ jobs:
     name: Capture ${{ matrix.brand }}
     needs: brands
     runs-on: xcode-27
-    timeout-minutes: 45
+    timeout-minutes: 90 # each simulator takes 6-10 minutes to boot on the runner; a brand needs three of them plus the Mac build
     strategy:
       fail-fast: false
       matrix:
