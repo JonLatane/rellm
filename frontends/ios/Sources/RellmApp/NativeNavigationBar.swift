@@ -111,6 +111,10 @@ struct NativeSideNavigationBar: View {
                     .onChange(of: selection, initial: true) { _, id in
                         withAnimation(.smooth) { reader.scrollTo(id, anchor: .center) }
                     }
+                    // So can a branding refresh that reorders or adds tabs while the selection stays the same.
+                    .onChange(of: items.map(\.id)) { _, _ in
+                        reader.scrollTo(selection, anchor: .center)
+                    }
                 }
                 AccountsButton(open: accountsOpen, signedIn: signedIn, toggle: toggleAccounts, palette: palette, width: width)
             }
