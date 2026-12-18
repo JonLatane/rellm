@@ -23,6 +23,11 @@ on:
         type: boolean
         required: false
         default: false
+      duo_probe:
+        description: "Also print what the simulator offers for folding the Duo (long log output; for debugging the Duo capture)."
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -74,6 +79,7 @@ jobs:
     env:
       BRAND: ${{ matrix.brand }}
       STORE_DUO_ONLY: ${{ inputs.duo_only }}
+      STORE_DUO_PROBE: ${{ inputs.duo_probe }}
     steps:
       - uses: actions/checkout@v7
       - name: Select Xcode 27

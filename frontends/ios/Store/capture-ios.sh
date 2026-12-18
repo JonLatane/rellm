@@ -120,6 +120,33 @@ else
       xcrun simctl help 2>&1 || true
       xcrun simctl io "$duo_udid" enumerate 2>&1 || true
       echo "::endgroup::"
+      if [ "${STORE_DUO_PROBE:-}" = "true" ]; then
+        # Looking for what folds or unfolds the Duo: only with the workflow's `duo_probe` input, since it is long output.
+        echo "::group::probe: simctl io / ui help"
+        xcrun simctl help io 2>&1 | head -60 || true
+        xcrun simctl help ui 2>&1 | head -40 || true
+        echo "::endgroup::"
+        echo "::group::probe: device type profile and device plists"
+        bundle="$(xcrun simctl list devicetypes -j | jq -r '.devicetypes[] | select(.name == "iPhone Duo") | .bundlePath' | head -1)"
+        echo "bundle: $bundle"
+        plutil -p "$bundle/Contents/Resources/profile.plist" 2>&1 | head -150 || true
+        dev="$HOME/Library/Developer/CoreSimulator/Devices/$duo_udid"
+        plutil -p "$dev/device.plist" 2>&1 | head -60 || true
+        echo "::endgroup::"
+        echo "::group::probe: strings mentioning fold/hinge/posture in Xcode's simulator frameworks"
+        dev_dir="$(xcode-select -p)"
+        for f in "$dev_dir/Library/PrivateFrameworks/SimulatorKit.framework/SimulatorKit" \
+                 "$dev_dir/Applications/Simulator.app/Contents/MacOS/Simulator" \
+                 /Library/Developer/PrivateFrameworks/CoreSimulator.framework/CoreSimulator; do
+          [ -f "$f" ] || continue
+          echo "-- $f"
+          strings -a "$f" | grep -i -E 'fold|hinge|posture|closed ?screen|inner ?display|second ?display' | sort -u | head -60 || true
+        done
+        echo "::endgroup::"
+        echo "::group::probe: Simulator preferences and menu"
+        defaults read com.apple.iphonesimulator 2>&1 | head -60 || true
+        echo "::endgroup::"
+      fi
       # The Duo has two displays and simctl will not pick one by name: its error for a bad `--display` lists the ids it has
       # ("--display=1  LCD (primary) 1398x2034", "--display=3  LCD-1 (primary-1) 2007x2853"), which are not an ordinal. The
       # screens alternate between them, the 1st, 3rd... on the closed screen and the 2nd, 4th... on the open (inner) one, so a
