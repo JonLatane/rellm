@@ -131,8 +131,17 @@ language, Play wants one more `releaseNotes` entry; `scripts/play_upload.py` sen
 
 ## Play Store images
 
-CI makes each brand's Play Console listing images, so none are drawn by hand. The `store_assets` job in `.github/workflows/android.yml` (pushes to
-`main`, or a manual run of any branch with **store_assets** ticked; one job per brand, no secrets) installs the brand's debug APK on three Android
+CI makes each brand's Play Console listing images, so none are drawn by hand. They are made **on request, not on every push** (three emulator boots a
+brand, reading live servers, is far more than a code change needs): the `store_assets` job of `.github/workflows/android-store-images.yml`,
+"Android Play Store images", runs only when started by hand. Start it from the Actions tab (*Android Play Store images -> Run workflow*; GitHub lists a
+manual workflow only once its file is on the default branch), or
+
+```
+gh workflow run android-store-images.yml --ref main            # every brand
+gh workflow run android-store-images.yml --ref main -f brand=bullcity
+```
+
+and wait for the run (one job per brand, no secrets, the brands side by side). Each job builds the brand's debug APK, installs it on three Android
 emulators -- a phone, a 7" and a 10" tablet -- opens the tabs of **the brand's own live server**, screenshots them, and frames each screenshot in a
 template. The artifact `android-<brand>-store-images` holds exactly what Play Console's listing asks for:
 
@@ -142,7 +151,7 @@ feature-graphic.png                                  1024x500: logo, name, tagli
 icon-512.png                                         the 512x512 high-res icon, from brands/<brand>/icon.png
 ```
 
-(`android-<brand>-store-raw` has the unframed screenshots and the per-step UI dumps -- read it first when a tab wasn't found.)
+(`android-<brand>-store-raw` has the unframed screenshots and the per-step UI dumps -- read it first when a tab wasn't found. Download the images from the run's *Artifacts* list, check them against the live server's content, and upload them to Play Console's listing by hand.)
 
 * **What is shot, and what it says** -- `store/listing.json` (a list of `shots`: the `page` whose tab to open, a headline, a line of text; `{app}` is
   the brand's `appName`; `tagline` is for the feature graphic). A brand overrides any key in `store/<brand>.json` (a brand's `shots` replaces the
@@ -152,7 +161,7 @@ icon-512.png                                         the 512x512 high-res icon, 
   have is skipped with a warning when it is `optional`. (`tab`, a list of titles, is only the fallback for an app build that doesn't publish its
   tabs' pages.) The first shot is Home. The brand color is read from the app's top bar in the first screenshot (override with `"primary": "#rrggbb"`).
 * **The look** -- `store/screenshot.html` and `store/feature-graphic.html`: plain HTML/CSS, sized in `rem` (1rem = 1% of the image's width) so one template
-  serves every size. Sizes, emulator profiles and rotation are in `scripts/store/storelib.py` (`DEVICES`; the workflow's `profile:` lines must match -- a
+  serves every size. Sizes, emulator profiles and rotation are in `scripts/store/storelib.py` (`DEVICES`; `android-store-images.yml`'s `profile:` lines must match -- a
   unit test checks).
 * **How** -- `scripts/store/capture.py` drives `adb` (demo-mode status bar, `uiautomator dump` to find a tab, `input tap`, `screencap`);
   `scripts/store/compose.py` renders the templates with headless Chrome and flattens to the opaque RGB Play wants, failing on any image outside
@@ -171,7 +180,6 @@ icon-512.png                                         the 512x512 high-res icon, 
   after every start -- `NullPointerException ... MutableStateFlow.setValue ... AppModel.kt:281` -- on a fresh install (no account signed in), which
   is also what a new user of the real app would have hit: `AppModel`'s startup `init` block ran `refreshAdminState()` inline, before `adminHosts` was
   initialized. The block now sits at the end of the class. The first runs may still need their waits (`settle_seconds`) or tab lookup adjusted.
-  Four brands x three emulators is a lot of CI minutes; to make it manual-only, drop `github.event_name == 'push' ||` from the job's `if`.
 
 ## Push notifications (Firebase Cloud Messaging)
 
