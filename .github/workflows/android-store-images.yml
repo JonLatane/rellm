@@ -24,8 +24,11 @@ on:
 permissions:
   contents: read
 
+# One group per ref *and brand*: a group keeps only one running and one pending run, so with a group per ref, dispatching three brands one after another
+# while a run was active cancelled the second one's pending run. Different brands now queue separately; only dispatching the same brand again while one is
+# already waiting replaces that identical waiting request. Nothing in progress is ever cancelled.
 concurrency:
-  group: android-store-images-${{ github.ref }}
+  group: android-store-images-${{ github.ref }}-${{ inputs.brand || 'all' }}
   cancel-in-progress: false
 
 jobs:

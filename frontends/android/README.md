@@ -171,11 +171,15 @@ icon-512.png                                         the 512x512 high-res icon, 
 * **Because the shots are of live servers**, they show whatever is on the server that day -- including real people's posts and names. Look at the
   artifact before uploading it to Play; nothing uploads the images for you.
 * **When a run fails**, the `android-<brand>-store-raw` artifact has `debug/<device>/`: `launch.txt` (what starting the app printed, and whether it was ever the
-  focused window -- `capture.py` checks that rather than trusting `am start`, which exits 0 even when it fails), `logcat.txt` (the device log), the UI dump
-  of each step and a screenshot of the failure; the fatal lines of the log are also printed in the job log.
-* **The first real run** (on `main`, after #307) failed on all brands: the emulator booted and the APK installed, but the launcher stayed in front and the
-  script then crashed on an empty UI dump. The dump crash is fixed and the launch is now checked and logged; why the app didn't come up is in the next
-  run's `launch.txt`/`logcat.txt`. The first runs may still need their waits (`settle_seconds`) or tab lookup adjusted.
+  focused window -- `capture.py` checks that rather than trusting `am start`, which exits 0 even when it fails), `logcat.txt` (the device log -- on a busy emulator only its last seconds) and `events.txt` (the events buffer, which keeps process starts, ANRs and
+  crashes much longer), the UI dump of each step and a screenshot of the failure; the fatal lines of the log are also printed in the job log.
+* **The first real runs** (on `main`, after #307) failed on all brands: the emulator booted and the APK installed, but the app never stayed in front. The
+  first failure screenshot showed *"Pixel Launcher isn't responding"* (the settings `capture.py` applies right after boot reconfigure the launcher and a slow
+  CI emulator can't keep up), so the device is now told not to show error dialogs (`hide_error_dialogs`), `settle_system` waits for a calm focus before
+  launching, and a dialog that still shows is tapped away. **That was not the cause.** The next run's `events.txt` showed the app itself crashing about a second
+  after every start -- `NullPointerException ... MutableStateFlow.setValue ... AppModel.kt:281` -- on a fresh install (no account signed in), which
+  is also what a new user of the real app would have hit: `AppModel`'s startup `init` block ran `refreshAdminState()` inline, before `adminHosts` was
+  initialized. The block now sits at the end of the class. The first runs may still need their waits (`settle_seconds`) or tab lookup adjusted.
 
 ## Push notifications (Firebase Cloud Messaging)
 

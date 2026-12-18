@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import types
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
@@ -175,6 +176,179 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("store_assets", main)
         self.assertNotIn("emulator-runner", main)
 
+    def test_a_pr_that_only_edits_the_image_workflow_still_runs_its_tests(self):
+        # Qodo: WorkflowTests read android-store-images.yml but android.yml's filters didn't list it, so such a PR skipped them. Only the PR filter lists it:
+        # a push to main runs the Play upload, which an edit to the image workflow must not trigger. (Plain text, not YAML: the runner needs no PyYAML.)
+        workflows = os.path.join(storelib.ANDROID_DIR, "..", "..", ".github", "workflows")
+        with open(os.path.join(workflows, "android.yml"), encoding="utf-8") as f:
+            main = f.read()
+        triggers = main[main.index("\non:\n"):main.index("\n  workflow_dispatch:")]
+        push, pull_request = triggers.split("  pull_request:")
+        self.assertNotIn("android-store-images.yml", push)
+        self.assertIn(".github/workflows/android-store-images.yml", pull_request)
+
+    def test_image_runs_of_different_brands_do_not_share_a_concurrency_group(self):
+        # Qodo: a group keeps one running and one pending run, so a group per ref let a third dispatch cancel the second brand's pending run.
+        workflows = os.path.join(storelib.ANDROID_DIR, "..", "..", ".github", "workflows")
+        with open(os.path.join(workflows, "android-store-images.yml"), encoding="utf-8") as f:
+            images = f.read()
+        concurrency = images[images.index("\nconcurrency:\n"):images.index("\njobs:")]
+        group = [line for line in concurrency.splitlines() if line.strip().startswith("group:")]
+        self.assertEqual(len(group), 1)
+        self.assertIn("inputs.brand", group[0])
+        self.assertIn("cancel-in-progress: false", concurrency)
+
+
+ANR = '<?xml version="1.0"?><hierarchy rotation="0">' + "".join([
+    node("Wallpaper &amp; style", (470, 700, 1040, 830), clickable="true"),
+    node("Pixel Launcher isn't responding", (130, 1070, 900, 1130), clickable="false"),
+    node("Close app", (280, 1200, 700, 1270), clickable="false"),
+    node("Wait", (280, 1330, 700, 1390), clickable="false"),
+]) + "</hierarchy>"
+
+
+class StubAdb:
+    """Just enough of `Adb` for the settle logic: scripted `mCurrentFocus` answers, a fixed UI dump, and a record of what was tapped or sent."""
+
+    def __init__(self, focuses, dump):
+        self.focuses, self.xml, self.taps, self.commands, self.dump_timeouts = list(focuses), dump, [], [], []
+
+    def shell(self, command, **kw):
+        self.commands.append(command)
+        out = (self.focuses.pop(0) if len(self.focuses) > 1 else self.focuses[0]) if "mCurrentFocus" in command else ""
+        return types.SimpleNamespace(stdout=out.encode(), stderr=b"", returncode=0)
+
+    def dump(self, attempts=6, timeout=60):
+        self.dump_timeouts.append(timeout)
+        return self.xml
+
+    def tap(self, x, y):
+        self.taps.append((x, y))
+
+
+class LauncherAnrTests(unittest.TestCase):
+    """The second CI run: the launcher stopped responding on the slow emulator and its dialog kept the focus from the app."""
+
+    def setUp(self):
+        # Time only passes when the code sleeps (or an adb call "takes" time), so the wall-clock budget is testable without waiting.
+        self.now = 0.0
+        self._sleep, self._clock = capture.time.sleep, capture.clock
+        capture.time.sleep = lambda s: setattr(self, "now", self.now + s)
+        capture.clock = lambda: self.now
+        self.addCleanup(lambda: (setattr(capture.time, "sleep", self._sleep), setattr(capture, "clock", self._clock)))
+
+    def test_an_isnt_responding_dialog_is_answered_with_wait(self):
+        button = capture.error_dialog_button(capture.parse_nodes(ANR))
+        self.assertEqual(button.text, "Wait")
+        self.assertIsNone(capture.error_dialog_button(capture.parse_nodes(PHONE)))
+
+    def test_settling_goes_home_and_taps_the_dialog_away(self):
+        dialog = "mCurrentFocus=Window{1 u0 Application Not Responding: com.google.android.apps.nexuslauncher}"
+        launcher = "mCurrentFocus=Window{2 u0 com.google.android.apps.nexuslauncher/x}"
+        adb = StubAdb([dialog, dialog, launcher], ANR)
+        notes = []
+        self.assertTrue(capture.settle_system(adb, notes))
+        self.assertEqual(adb.commands[0], "input keyevent KEYCODE_HOME")
+        self.assertEqual(adb.taps, [(490, 1360), (490, 1360)])
+        self.assertIn("tapped away an error dialog before launching", notes)
+
+    def test_settling_gives_up_in_the_end_and_says_so(self):
+        dialog = "mCurrentFocus=Window{1 u0 Application Not Responding: x}"
+        notes = []
+        self.assertFalse(capture.settle_system(StubAdb([dialog], ANR), notes))
+        self.assertIn("the system did not settle before launching", notes)
+        self.assertLessEqual(self.now, capture.SETTLE_SECONDS + capture.SETTLE_POLL_SECONDS)  # the budget is wall-clock, not a count of polls
+
+    def test_a_hung_adb_call_costs_a_poll_not_the_run(self):
+        # Qodo: a launcher that stops answering made each dump wait its full timeout and a timeout aborted the run before launch.txt was written.
+        class Hung(StubAdb):
+            def shell(self, command, **kw):
+                if "mCurrentFocus" in command:
+                    self.now_ref.now += kw.get("timeout", 60)
+                    raise subprocess.TimeoutExpired(command, kw.get("timeout", 60))
+                return super().shell(command, **kw)
+
+        adb = Hung(["x"], ANR)
+        adb.now_ref = self
+        notes = []
+        self.assertFalse(capture.settle_system(adb, notes))
+        self.assertLess(self.now, capture.SETTLE_SECONDS + capture.ADB_PROBE_SECONDS + capture.SETTLE_POLL_SECONDS + 1)
+        self.assertTrue(all(t <= capture.ADB_PROBE_SECONDS for t in adb.dump_timeouts))  # dumps are short too
+
+    def test_a_timeout_while_launching_still_leaves_launch_txt(self):
+        class Dead(StubAdb):
+            def shell(self, command, **kw):
+                if command.startswith("am start"):
+                    raise subprocess.TimeoutExpired(command, 120)
+                return super().shell(command, **kw)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            calm = "mCurrentFocus=Window{2 u0 com.google.android.apps.nexuslauncher/x}"
+            self.assertFalse(capture.launch_app(Dead([calm], PHONE), "org.example.test", tmp))
+            with open(os.path.join(tmp, "launch.txt")) as f:
+                self.assertIn("launching stopped: TimeoutExpired", f.read())
+
+    def test_the_hidden_dialogs_setting_is_put_back(self):
+        # Qodo: it is device-wide, so a real device would keep hiding other apps' crash dialogs after the run.
+        class Settings(StubAdb):
+            def __init__(self, value):
+                super().__init__(["x"], PHONE)
+                self.value = value
+
+            def shell(self, command, **kw):
+                self.commands.append(command)
+                out = self.value if command.startswith("settings get") else ""
+                return types.SimpleNamespace(stdout=out.encode(), stderr=b"", returncode=0)
+
+        unset = Settings("null\n")
+        previous = capture.read_setting(unset, *capture.HIDDEN_DIALOGS)
+        self.assertIsNone(previous)
+        capture.restore_setting(unset, *capture.HIDDEN_DIALOGS, previous)
+        self.assertEqual(unset.commands[-1], "settings delete global hide_error_dialogs")
+
+        set_to_zero = Settings("0\n")
+        previous = capture.read_setting(set_to_zero, *capture.HIDDEN_DIALOGS)
+        capture.restore_setting(set_to_zero, *capture.HIDDEN_DIALOGS, previous)
+        self.assertEqual(set_to_zero.commands[-1], "settings put global hide_error_dialogs 0")
+
+    def test_a_landscape_screen_is_rotated_to_portrait(self):
+        # The first successful run: the Pixel Tablet emulator ignored the rotation and every tablet-10 image was a cropped landscape shot.
+        from PIL import Image
+
+        def png(w, h):
+            buf = io.BytesIO()
+            Image.new("RGB", (w, h)).save(buf, "PNG")
+            return buf.getvalue()
+
+        class Rotating(StubAdb):
+            def __init__(self, portrait_at):
+                super().__init__(["x"], PHONE)
+                self.rotation, self.portrait_at = 0, portrait_at
+
+            def shell(self, command, **kw):
+                if command.startswith("wm user-rotation lock "):
+                    self.rotation = int(command.rsplit(" ", 1)[1])
+                return super().shell(command, **kw)
+
+            def screenshot(self):
+                return png(1600, 2560) if self.rotation == self.portrait_at else png(2560, 1600)
+
+        adb = Rotating(portrait_at=3)  # the wanted rotation (1) is ignored; 3 works
+        self.assertTrue(capture.ensure_portrait(adb, 1))
+        self.assertEqual([c for c in adb.commands if c.startswith("wm user-rotation")], ["wm user-rotation lock 1", "wm user-rotation lock 3"])
+        already = Rotating(portrait_at=0)
+        self.assertTrue(capture.ensure_portrait(already, 0))
+        self.assertEqual(already.commands, [])  # a portrait screen is left alone
+        never = Rotating(portrait_at=99)
+        self.assertFalse(capture.ensure_portrait(never, 1))
+        self.assertEqual(never.commands[-2], "wm user-rotation lock 1")  # the screen is left as asked for, not upside down from the last attempt
+
+    def test_the_device_is_told_not_to_show_error_dialogs(self):
+        adb = StubAdb(["x"], PHONE)
+        capture.prepare_device(adb, 0, "org.example.test")
+        self.assertIn("settings put global hide_error_dialogs 1", adb.commands)
+        self.assertIn("wm user-rotation lock 0", adb.commands)
+
 
 class FakeAdbTests(unittest.TestCase):
     def test_capture_walks_the_tabs(self):
@@ -222,17 +396,38 @@ class FakeAdbTests(unittest.TestCase):
             "mCurrentFocus=Window{7 u0 Application Error: org.example.test}\n"
             "mFocusedApp=ActivityRecord{5 u0 org.example.test/org.rellm.app.MainActivity t3}"))
 
+    def test_a_failed_run_still_puts_the_dialog_setting_back(self):
+        def check(result, out, tmp):
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            with open(os.path.join(tmp, "log.txt")) as f:
+                log = f.read().splitlines()
+            self.assertIn("shell settings put global hide_error_dialogs 1", log)
+            self.assertEqual(log[-1], "shell settings delete global hide_error_dialogs")  # the fake prints nothing for `settings get`: it was unset
+
+        self.run_capture(PHONE, [("home", None, "home")], taps=[], check=check,
+                         focus="mCurrentFocus=Window{7 u0 Application Error: org.example.test}")
+
+    def test_a_screen_that_cannot_be_made_portrait_fails_the_run(self):
+        # Qodo: it used to warn and carry on, and the job "passed" with landscape shots cropped by the portrait templates.
+        def check(result, out, tmp):
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("::error::the phone emulator stays landscape", result.stdout)
+            self.assertTrue(os.path.isfile(os.path.join(out, "debug", "phone", "00-portrait-failed.png")))
+            self.assertFalse(os.path.exists(os.path.join(out, "raw", "phone", "manifest.json")))  # nothing was captured
+
+        self.run_capture(PHONE, [("home", None, "home")], taps=[], check=check, screen=(2400, 1080))
+
     def test_a_screen_without_labels_is_no_tab_not_a_crash(self):
         self.assertIsNone(capture.pick_tab([], ["Home"]))
         self.assertIsNone(capture.locate_strip([]))
         self.assertEqual(capture.visible_labels([]), [])
         self.assertEqual(capture.screen_size([]), (0, 0))
 
-    def run_capture(self, dump, shots, taps, focus=GOOD_FOCUS, check=None):
+    def run_capture(self, dump, shots, taps, focus=GOOD_FOCUS, check=None, screen=(1080, 2400)):
         from PIL import Image  # compose needs it anyway
         with tempfile.TemporaryDirectory() as tmp:
             png = io.BytesIO()
-            Image.new("RGB", (1080, 2400), (30, 100, 160)).save(png, "PNG")
+            Image.new("RGB", screen, (30, 100, 160)).save(png, "PNG")
             with open(os.path.join(tmp, "screen.png"), "wb") as f:
                 f.write(png.getvalue())
             with open(os.path.join(tmp, "dump.xml"), "w") as f:
@@ -276,7 +471,7 @@ class FakeAdbTests(unittest.TestCase):
             open(apk, "w").close()
             # The market lookup waits 12 s for a tab that never comes; shorten it for the test.
             code = (f"import sys; sys.path.insert(0, {HERE!r}); import capture; "
-                    "capture.LAUNCH_POLLS = 2; capture.LAUNCH_POLL_SECONDS = 0; "
+                    "capture.LAUNCH_POLLS = 2; capture.LAUNCH_POLL_SECONDS = 0; capture.SETTLE_SECONDS = 0.3; capture.SETTLE_POLL_SECONDS = 0; "
                     "orig = capture.find_with_scroll; "
                     "capture.find_with_scroll = lambda adb, p, t, timeout, d, l, st: orig(adb, p, t, min(timeout, 3), d, l, st); "
                     f"sys.argv = ['capture.py', '--brand', 'zz_test', '--device', 'phone', '--apk', {apk!r}, '--out', {out!r}]; "

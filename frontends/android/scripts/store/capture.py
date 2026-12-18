@@ -126,14 +126,18 @@ class Adb:
         storelib.png_size(data)  # raises when it isn't a PNG
         return data
 
-    def dump(self, attempts=6):
-        """The UI hierarchy as XML. `uiautomator dump` fails while the screen keeps animating, so it is tried again."""
+    def dump(self, attempts=6, timeout=60):
+        """The UI hierarchy as XML, or None. `uiautomator dump` fails while the screen keeps animating, so it is tried again; each adb call gets
+        `timeout` seconds, and one that hangs (a stuck launcher) counts as a failed attempt rather than aborting the run."""
         for _ in range(attempts):
-            result = self.run("shell", "uiautomator", "dump", "/sdcard/window_dump.xml", timeout=60, check=False)
-            if result.returncode == 0:
-                xml = self.run("exec-out", "cat", "/sdcard/window_dump.xml", check=False).stdout.decode("utf-8", errors="replace")
-                if "<hierarchy" in xml:
-                    return xml
+            try:
+                result = self.run("shell", "uiautomator", "dump", "/sdcard/window_dump.xml", timeout=timeout, check=False)
+                if result.returncode == 0:
+                    xml = self.run("exec-out", "cat", "/sdcard/window_dump.xml", timeout=timeout, check=False).stdout.decode("utf-8", errors="replace")
+                    if "<hierarchy" in xml:
+                        return xml
+            except subprocess.TimeoutExpired:
+                pass
             time.sleep(1.5)
         return None
 
@@ -144,11 +148,33 @@ class Adb:
         self.shell(f"input swipe {x1} {y1} {x2} {y2} {ms}")
 
 
+HIDDEN_DIALOGS = ("global", "hide_error_dialogs")
+
+
+def read_setting(adb, namespace, key):
+    """The setting's current value, or None when it is unset (`settings get` prints "null") or can't be read."""
+    try:
+        out = adb.shell(f"settings get {namespace} {key}", timeout=30, check=False).stdout.decode("utf-8", errors="replace").strip()
+    except subprocess.TimeoutExpired:
+        return None
+    return None if out in ("", "null") else out
+
+
+def restore_setting(adb, namespace, key, previous):
+    """Puts a setting back as `read_setting` found it (deleting it if it was unset). Best effort: it runs on the way out of a failed run too."""
+    command = f"settings delete {namespace} {key}" if previous is None else f"settings put {namespace} {key} {previous}"
+    try:
+        adb.shell(command, timeout=30, check=False)
+    except (subprocess.TimeoutExpired, RuntimeError) as e:
+        print(f"::warning::could not restore {namespace} {key}: {type(e).__name__}")
+
+
 def prepare_device(adb, rotation, package):
     """A tidy, repeatable screen: portrait, no animations, light mode, a 12:00 clock, full battery and Wi-Fi in the status bar, gesture navigation."""
     settings = [
         "settings put system accelerometer_rotation 0",
         f"settings put system user_rotation {rotation}",
+        f"wm user-rotation lock {rotation}",  # `user_rotation` alone was ignored by the Pixel Tablet emulator (the first real run's shots were landscape)
         "settings put global window_animation_scale 0",
         "settings put global transition_animation_scale 0",
         "settings put global animator_duration_scale 0",
@@ -156,6 +182,8 @@ def prepare_device(adb, rotation, package):
         "cmd uimode night no",
         "cmd overlay enable com.android.internal.systemui.navbar.gestural",
         "settings put global sysui_demo_allowed 1",
+        # A slow CI emulator makes the launcher "not respond" after the settings above reconfigure it; that dialog takes the focus from the app.
+        "settings put global hide_error_dialogs 1",
     ]
     for command in settings:
         adb.shell(command, check=False)
@@ -169,6 +197,29 @@ def prepare_device(adb, rotation, package):
     adb.shell("wm dismiss-keyguard", check=False)
 
 
+def ensure_portrait(adb, wanted):
+    """Makes the screen portrait: the screenshot of an emulator that ignored the requested rotation is landscape and the portrait templates crop it. Checks
+    the screen, and while it is landscape locks the wanted rotation and then each of the others in turn. True when the screen ends up portrait."""
+    def portrait():
+        try:
+            width, height = storelib.png_size(adb.screenshot())
+        except Exception:  # noqa: BLE001 -- no screenshot, no verdict; the shots will complain themselves
+            return True
+        return height > width
+
+    if portrait():
+        return True
+    for rotation in dict.fromkeys([wanted, 1, 3, 0, 2]):
+        adb.shell(f"wm user-rotation lock {rotation}", check=False)
+        adb.shell(f"settings put system user_rotation {rotation}", check=False)
+        time.sleep(2)
+        if portrait():
+            return True
+    adb.shell(f"wm user-rotation lock {wanted}", check=False)  # not left on whatever the last attempt was (rotation 2 is upside down)
+    adb.shell(f"settings put system user_rotation {wanted}", check=False)
+    return False
+
+
 LAUNCH_POLLS = 10  # how many times, and how far apart, to look for the app in the foreground after starting it
 LAUNCH_POLL_SECONDS = 2
 LAUNCH_ATTEMPTS = 3
@@ -176,6 +227,64 @@ FOCUS = re.compile(r"mCurrentFocus")
 ERROR_DIALOG = re.compile(r"Application Error|Application Not Responding|isn't responding", re.I)
 FATAL = re.compile(r"FATAL EXCEPTION|AndroidRuntime|Process: |ANR in |has died|Force finishing|Unable to start activity|UnsatisfiedLinkError|ClassNotFound|"
                    r"NoSuchMethod|SecurityException|Caused by:")
+
+
+SETTLE_SECONDS = 60  # wall-clock budget for the launcher to answer after the settings above reconfigured it (adb calls included)
+SETTLE_POLL_SECONDS = 2
+ADB_PROBE_SECONDS = 15  # one adb call while settling: a hung launcher must not eat the budget
+clock = time.monotonic
+SETTLED_IN_A_ROW = 3
+DIALOG_BUTTONS = ("wait", "close app", "ok")  # an "isn't responding" dialog: keep waiting first; otherwise get rid of the dialog
+
+
+def error_dialog_button(nodes):
+    """The button that dismisses a crash or "isn't responding" dialog on screen (preferring "Wait"), or None when no such dialog shows."""
+    if not any(ERROR_DIALOG.search(n.text or n.desc or "") for n in nodes):
+        return None
+    for wanted in DIALOG_BUTTONS:
+        for n in nodes:
+            if wanted in n.labels():  # the label itself may not be marked clickable; tapping its centre presses the button
+                return n
+    return None
+
+
+def dismiss_error_dialogs(adb, timeout=ADB_PROBE_SECONDS):
+    """Taps away an error dialog if one shows (a launcher ANR on a slow emulator is the usual one). True when it tapped something."""
+    xml = adb.dump(attempts=1, timeout=timeout)
+    button = error_dialog_button(parse_nodes(xml)) if xml else None
+    if button is None:
+        return False
+    adb.tap(*button.center)
+    return True
+
+
+def settle_system(adb, notes):
+    """Goes Home (which also closes the popup the emulator runner's Menu key opens) and waits until the focused window is not an error dialog for a few
+    polls in a row, tapping such dialogs away. Bounded by `SETTLE_SECONDS` of wall-clock time whatever the device does (every adb call here has a short
+    timeout and a hung one only counts as a poll that didn't settle). Returns when it settled or ran out of time; the launch that follows copes with either."""
+    deadline = clock() + SETTLE_SECONDS
+    calm = 0
+    try:
+        adb.shell("input keyevent KEYCODE_HOME", timeout=ADB_PROBE_SECONDS, check=False)
+    except subprocess.TimeoutExpired:
+        notes.append("the Home key did not go through in time")
+    while clock() < deadline:
+        left = max(1, int(deadline - clock()))
+        try:
+            out = adb.shell("dumpsys window | grep mCurrentFocus", timeout=min(ADB_PROBE_SECONDS, left), check=False).stdout.decode("utf-8", errors="replace")
+        except subprocess.TimeoutExpired:
+            out = ""
+        if ERROR_DIALOG.search(out) or not out.strip():
+            calm = 0
+            if dismiss_error_dialogs(adb, timeout=min(ADB_PROBE_SECONDS, max(1, int(deadline - clock())))):
+                notes.append("tapped away an error dialog before launching")
+        else:
+            calm += 1
+            if calm >= SETTLED_IN_A_ROW:
+                return True
+        time.sleep(SETTLE_POLL_SECONDS)
+    notes.append("the system did not settle before launching")
+    return False
 
 
 def in_foreground(adb, package):
@@ -192,6 +301,10 @@ def save_logcat(adb, debug_dir):
     out = adb.run("logcat", "-d", "-v", "threadtime", "-b", "main,system,crash", "-t", "2000", timeout=60, check=False).stdout.decode("utf-8", errors="replace")
     with open(os.path.join(debug_dir, "logcat.txt"), "w", encoding="utf-8") as f:
         f.write(out)
+    # The busy main buffer wraps within seconds on a CI emulator; the events buffer (process starts, ANRs, crashes, activity launches) lasts.
+    events = adb.run("logcat", "-d", "-v", "threadtime", "-b", "events", "-t", "1500", timeout=60, check=False).stdout.decode("utf-8", errors="replace")
+    with open(os.path.join(debug_dir, "events.txt"), "w", encoding="utf-8") as f:
+        f.write(events)
     return [line.strip() for line in out.splitlines() if FATAL.search(line)][-15:]
 
 
@@ -200,7 +313,21 @@ def launch_app(adb, package, debug_dir):
     attempts printed goes to debug/<device>/launch.txt; returns True when the app is up. An `am start` that fails prints an error but still exits 0,
     so its exit code says nothing: only the focused window does."""
     notes = []
+    try:
+        return _launch(adb, package, notes)
+    except (subprocess.TimeoutExpired, RuntimeError) as e:  # a hung or failing adb call: the run fails below with its screenshot and log, not with a traceback
+        notes.append(f"launching stopped: {type(e).__name__}: {str(e)[:300]}")
+        return False
+    finally:
+        with open(os.path.join(debug_dir, "launch.txt"), "w", encoding="utf-8") as f:
+            f.write("\n".join(notes))
+
+
+def _launch(adb, package, notes):
+    settle_system(adb, notes)
     for attempt in range(1, LAUNCH_ATTEMPTS + 1):
+        if attempt > 1:
+            dismiss_error_dialogs(adb)
         command = (f"am start -W -n {package}/{ACTIVITY}" if attempt == 1
                    else f"monkey -p {package} -c android.intent.category.LAUNCHER 1")
         result = adb.shell(command, timeout=120, check=False)
@@ -209,13 +336,9 @@ def launch_app(adb, package, debug_dir):
         for _ in range(LAUNCH_POLLS):
             if in_foreground(adb, package):
                 notes.append(f"attempt {attempt}: {package} is in the foreground\n")
-                with open(os.path.join(debug_dir, "launch.txt"), "w", encoding="utf-8") as f:
-                    f.write("\n".join(notes))
                 return True
             time.sleep(LAUNCH_POLL_SECONDS)
         notes.append(f"attempt {attempt}: {package} never reached the foreground\n")
-    with open(os.path.join(debug_dir, "launch.txt"), "w", encoding="utf-8") as f:
-        f.write("\n".join(notes))
     return False
 
 
@@ -318,6 +441,18 @@ def main():
     ap.add_argument("--serial", help="adb serial (default: the only device)")
     args = ap.parse_args()
 
+    adb = Adb(args.serial)
+    adb.run("wait-for-device", timeout=300)
+    # `hide_error_dialogs` is device-wide and outlives this script: on a real device (not a throwaway CI emulator) it would keep hiding other apps'
+    # crash and "isn't responding" dialogs, so what it was is put back whichever way the run ends.
+    previous = read_setting(adb, *HIDDEN_DIALOGS)
+    try:
+        return capture(args, adb)
+    finally:
+        restore_setting(adb, *HIDDEN_DIALOGS, previous)
+
+
+def capture(args, adb):
     props = storelib.brand_properties(args.brand)
     package = props["applicationId"]
     listing = storelib.load_listing(args.brand)
@@ -326,9 +461,6 @@ def main():
     debug_dir = os.path.join(args.out, "debug", device["dir"])
     os.makedirs(raw_dir, exist_ok=True)
     os.makedirs(debug_dir, exist_ok=True)
-    adb = Adb(args.serial)
-
-    adb.run("wait-for-device", timeout=300)
     prepare_device(adb, device["rotation"], package)
     adb.run("install", "-r", "-g", args.apk, timeout=300)
     adb.shell(f"pm grant {package} android.permission.POST_NOTIFICATIONS", check=False)
@@ -338,6 +470,11 @@ def main():
         report_failure(adb, debug_dir, "00-launch")
         return 1
 
+    if not ensure_portrait(adb, device["rotation"]):
+        # The templates are portrait: a landscape screenshot would be cropped, and a job that "passes" with such images is worse than one that fails.
+        print(f"::error::the {args.device} emulator stays landscape whatever rotation is asked for, so its images would be cropped; see debug/{device['dir']}/00-portrait-failed.png")
+        report_failure(adb, debug_dir, "00-portrait")
+        return 1
     settle = float(listing.get("settle_seconds", 8))
     shots, skipped, first_lookup, strip_state = [], [], True, {"offset": 0}
     for index, shot in enumerate(listing["shots"], start=1):
@@ -363,7 +500,11 @@ def main():
         png = adb.screenshot()
         width, height = storelib.png_size(png)
         if height <= width:
-            print(f"::warning::{label}: the screenshot is landscape ({width}x{height}); the emulator ignored the rotation request")
+            print(f"::error::{label}: the screenshot is landscape ({width}x{height}) on the {args.device} emulator; the portrait templates would crop it. "
+                  f"See debug/{device['dir']}/{label}-failed.png")
+            with open(os.path.join(debug_dir, f"{label}-failed.png"), "wb") as f:
+                f.write(png)
+            return 1
         path = os.path.join(raw_dir, f"{shot['id']}.png")
         with open(path, "wb") as f:
             f.write(png)

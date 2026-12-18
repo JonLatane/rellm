@@ -28,7 +28,9 @@ on:
     paths: ["frontends/android/**", "docs/branding/**", "protos/**", ".github/workflows/android.yml"]
   pull_request:
     branches: ["main"]
-    paths: ["frontends/android/**", "docs/branding/**", "protos/**", ".github/workflows/android.yml"]
+    # Also the manual Play Store images workflow: this workflow's `test_core` job unit-tests it (its trigger and emulator profiles), so a PR that
+    # only edits it still runs those tests. Not in the `push` filter above: a push to main runs the Play upload, which an edit to the image workflow must not.
+    paths: ["frontends/android/**", "docs/branding/**", "protos/**", ".github/workflows/android.yml", ".github/workflows/android-store-images.yml"]
   workflow_dispatch:
     inputs:
       brand:
