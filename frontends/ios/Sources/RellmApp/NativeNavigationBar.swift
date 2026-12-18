@@ -14,6 +14,18 @@ enum NavBarMetrics {
     /// edge is a strip the system keeps for its own status (the clock, the battery) and the app is not drawn in. A phone's
     /// landscape notch side is 59 pt at most, and that is a wide window (the sidebar's) anyway, so nothing else reaches this.
     static let sideStripMinInset: CGFloat = 72
+    /// The closed screen is 466 pt wide (1398 px at 3x) and the open, inner one 669 pt (2007 px): a whole screen this wide or wider
+    /// is the open Duo, which has no status strip to keep clear and uses its width like any other screen, so its tabs stay in the
+    /// bottom bar. Measured on the whole screen -- the window plus its side insets -- not on what the pages are left with.
+    static let sideStripMaxScreenWidth: CGFloat = 600
+
+    /// Whether the tabs go in the closed Duo's right strip: the trailing inset is the strip, the window is too narrow for the
+    /// sidebar, and the screen it is on is the closed one (not the open Duo, whose inner display is wider).
+    static func usesSideStrip(windowWidth: CGFloat, leadingInset: CGFloat, trailingInset: CGFloat) -> Bool {
+        trailingInset >= sideStripMinInset
+            && windowWidth < sidebarMinWidth
+            && windowWidth + leadingInset + trailingInset < sideStripMaxScreenWidth
+    }
     /// What the Duo's strip keeps for the system at its top (the clock, and the connection and battery ring, which end ~190 pt
     /// down in its closed screen), which the side bar stays below.
     static let sideStripTopReserve: CGFloat = 200
