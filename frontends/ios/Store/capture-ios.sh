@@ -114,39 +114,10 @@ else
       xcrun simctl status_bar "$duo_udid" override --time 9:41 --dataNetwork wifi --wifiMode active --wifiBars 3 \
         --cellularMode active --cellularBars 4 --batteryState charged --batteryLevel 100
       xcrun simctl install "$duo_udid" "$app"
-      # What this simulator can do and which displays it has, in the log: whether the inner display needs unfolding first is
-      # not known, and what `simctl` offers for it is the place to look.
-      echo "::group::simctl subcommands and the Duo's displays"
-      xcrun simctl help 2>&1 || true
-      xcrun simctl io "$duo_udid" enumerate 2>&1 || true
+      # The Duo's displays, in the log.
+      echo "::group::the Duo's displays"
+      xcrun simctl io "$duo_udid" enumerate 2>&1 | grep -E 'Screen ID|Name:|Pixel Size|Power state' || true
       echo "::endgroup::"
-      if [ "${STORE_DUO_PROBE:-}" = "true" ]; then
-        # Looking for what folds or unfolds the Duo: only with the workflow's `duo_probe` input, since it is long output.
-        echo "::group::probe: simctl io / ui help"
-        xcrun simctl help io 2>&1 | head -60 || true
-        xcrun simctl help ui 2>&1 | head -40 || true
-        echo "::endgroup::"
-        echo "::group::probe: device type profile and device plists"
-        bundle="$(xcrun simctl list devicetypes -j | jq -r '.devicetypes[] | select(.name == "iPhone Duo") | .bundlePath' | head -1)"
-        echo "bundle: $bundle"
-        plutil -p "$bundle/Contents/Resources/profile.plist" 2>&1 | head -150 || true
-        dev="$HOME/Library/Developer/CoreSimulator/Devices/$duo_udid"
-        plutil -p "$dev/device.plist" 2>&1 | head -60 || true
-        echo "::endgroup::"
-        echo "::group::probe: strings mentioning fold/hinge/posture in Xcode's simulator frameworks"
-        dev_dir="$(xcode-select -p)"
-        for f in "$dev_dir/Library/PrivateFrameworks/SimulatorKit.framework/SimulatorKit" \
-                 "$dev_dir/Applications/Simulator.app/Contents/MacOS/Simulator" \
-                 /Library/Developer/PrivateFrameworks/CoreSimulator.framework/CoreSimulator; do
-          [ -f "$f" ] || continue
-          echo "-- $f"
-          strings -a "$f" | grep -i -E 'fold|hinge|posture|closed ?screen|inner ?display|second ?display' | sort -u | head -60 || true
-        done
-        echo "::endgroup::"
-        echo "::group::probe: Simulator preferences and menu"
-        defaults read com.apple.iphonesimulator 2>&1 | head -60 || true
-        echo "::endgroup::"
-      fi
       # The Duo has two displays and simctl will not pick one by name: its error for a bad `--display` lists the ids it has
       # ("--display=1  LCD (primary) 1398x2034", "--display=3  LCD-1 (primary-1) 2007x2853"), which are not an ordinal. The
       # screens alternate between them, the 1st, 3rd... on the closed screen and the 2nd, 4th... on the open (inner) one, so a
@@ -157,6 +128,13 @@ else
       while IFS=$'\t' read -r name tab; do
         n=$((n + 1))
         if [ $((n % 2)) -eq 1 ]; then mode=closed; display="$closed_display"; expected=1398x2034; else mode=open; display="$open_display"; expected=2007x2853; fi
+        # The simulator has no fold: it powers one display at a time (`simctl io screenConfig power`), and a screenshot of the
+        # one that is off is a black image. So the one this screen is for is powered on first (then the other off, as a folded
+        # Duo has it), and the app is launched after, so it is drawn on the screen that is on.
+        if [ "$mode" = closed ]; then other="$open_display"; else other="$closed_display"; fi
+        xcrun simctl io "$duo_udid" screenConfig --display="$display" power on || echo "::warning title=iPhone Duo display $display could not be powered on (${brand})::the $mode screenshots may be blank."
+        xcrun simctl io "$duo_udid" screenConfig --display="$other" power off || echo "::warning title=iPhone Duo display $other could not be powered off (${brand})::both Duo displays may be on at once."
+        sleep 3
         xcrun simctl launch --terminate-running-process "$duo_udid" "$bundle_id" -RellmScreenshotTab "$tab" >/dev/null
         sleep "$settle"
         if xcrun simctl io "$duo_udid" screenshot --display="$display" --type=png "$dir/$name.png" >/dev/null; then
