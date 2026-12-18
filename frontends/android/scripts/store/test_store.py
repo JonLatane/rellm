@@ -157,11 +157,46 @@ class StripTests(unittest.TestCase):
 
 class WorkflowTests(unittest.TestCase):
     def test_workflow_uses_the_emulator_profiles_and_device_names_of_the_table(self):
-        with open(os.path.join(storelib.ANDROID_DIR, "..", "..", ".github", "workflows", "android.yml"), encoding="utf-8") as f:
+        with open(os.path.join(storelib.ANDROID_DIR, "..", "..", ".github", "workflows", "android-store-images.yml"), encoding="utf-8") as f:
             workflow = f.read()
         for name, device in storelib.DEVICES.items():
             self.assertIn(f"profile: {device['profile']}\n", workflow, name)
             self.assertIn(f"--device {name}\n", workflow, name)
+
+    def test_the_store_images_are_manual_only_and_android_yml_no_longer_has_them(self):
+        workflows = os.path.join(storelib.ANDROID_DIR, "..", "..", ".github", "workflows")
+        with open(os.path.join(workflows, "android-store-images.yml"), encoding="utf-8") as f:
+            images = f.read()
+        triggers = images[images.index("\non:\n"):images.index("\npermissions:")]
+        self.assertIn("workflow_dispatch:", triggers)
+        for event in ("push:", "pull_request:", "schedule:", "workflow_run:"):
+            self.assertNotIn(event, triggers)
+        with open(os.path.join(workflows, "android.yml"), encoding="utf-8") as f:
+            main = f.read()
+        self.assertNotIn("store_assets", main)
+        self.assertNotIn("emulator-runner", main)
+
+    def test_a_pr_that_only_edits_the_image_workflow_still_runs_its_tests(self):
+        # Qodo: WorkflowTests read android-store-images.yml but android.yml's filters didn't list it, so such a PR skipped them. Only the PR filter lists it:
+        # a push to main runs the Play upload, which an edit to the image workflow must not trigger. (Plain text, not YAML: the runner needs no PyYAML.)
+        workflows = os.path.join(storelib.ANDROID_DIR, "..", "..", ".github", "workflows")
+        with open(os.path.join(workflows, "android.yml"), encoding="utf-8") as f:
+            main = f.read()
+        triggers = main[main.index("\non:\n"):main.index("\n  workflow_dispatch:")]
+        push, pull_request = triggers.split("  pull_request:")
+        self.assertNotIn("android-store-images.yml", push)
+        self.assertIn(".github/workflows/android-store-images.yml", pull_request)
+
+    def test_image_runs_of_different_brands_do_not_share_a_concurrency_group(self):
+        # Qodo: a group keeps one running and one pending run, so a group per ref let a third dispatch cancel the second brand's pending run.
+        workflows = os.path.join(storelib.ANDROID_DIR, "..", "..", ".github", "workflows")
+        with open(os.path.join(workflows, "android-store-images.yml"), encoding="utf-8") as f:
+            images = f.read()
+        concurrency = images[images.index("\nconcurrency:\n"):images.index("\njobs:")]
+        group = [line for line in concurrency.splitlines() if line.strip().startswith("group:")]
+        self.assertEqual(len(group), 1)
+        self.assertIn("inputs.brand", group[0])
+        self.assertIn("cancel-in-progress: false", concurrency)
 
 
 ANR = '<?xml version="1.0"?><hierarchy rotation="0">' + "".join([
