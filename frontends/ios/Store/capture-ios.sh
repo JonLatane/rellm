@@ -24,29 +24,33 @@ bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.p
 screens="$("$here/screens.sh" "$brand")"
 [ -n "$screens" ] || { echo "error: no screens configured for $brand" >&2; exit 1; }
 
-# The newest iOS runtime that can run both devices. Not simply the newest: a runner can carry several runtimes of one
-# version, and some are device-specific variants (e.g. "iOS-27-2-iPhone19-4", which offers only "iPhone Duo") that tie
-# with the full one on version and used to be picked.
-runtime_json="$(xcrun simctl list runtimes available -j \
-  | jq -c '[.runtimes[]
-      | select((.platform // .name) | test("^iOS"))
-      | select(any(.supportedDeviceTypes[]?; .name | test("^iPhone [0-9]+ Pro Max$")))
-      | select(any(.supportedDeviceTypes[]?; .name | test("^iPad Pro 13-inch")))]
-    | sort_by(.version | split(".") | map(tonumber)) | last')"
-[ "$runtime_json" != "null" ] || {
-  echo "error: no installed iOS simulator runtime offers both an 'iPhone N Pro Max' and an 'iPad Pro 13-inch'; installed:" >&2
-  xcrun simctl list runtimes available >&2
-  exit 1
-}
-runtime="$(jq -r .identifier <<<"$runtime_json")"
-echo "Simulator runtime: $runtime"
+# Only the iPhone and iPad captures need this lookup; STORE_DUO_ONLY=true (the workflow's `duo_only` input) skips both, and
+# must not fail for want of a runtime that offers them.
+if [ "${STORE_DUO_ONLY:-}" != "true" ]; then
+  # The newest iOS runtime that can run both devices. Not simply the newest: a runner can carry several runtimes of one
+  # version, and some are device-specific variants (e.g. "iOS-27-2-iPhone19-4", which offers only "iPhone Duo") that tie
+  # with the full one on version and used to be picked.
+  runtime_json="$(xcrun simctl list runtimes available -j \
+    | jq -c '[.runtimes[]
+        | select((.platform // .name) | test("^iOS"))
+        | select(any(.supportedDeviceTypes[]?; .name | test("^iPhone [0-9]+ Pro Max$")))
+        | select(any(.supportedDeviceTypes[]?; .name | test("^iPad Pro 13-inch")))]
+      | sort_by(.version | split(".") | map(tonumber)) | last')"
+  [ "$runtime_json" != "null" ] || {
+    echo "error: no installed iOS simulator runtime offers both an 'iPhone N Pro Max' and an 'iPad Pro 13-inch'; installed:" >&2
+    xcrun simctl list runtimes available >&2
+    exit 1
+  }
+  runtime="$(jq -r .identifier <<<"$runtime_json")"
+  echo "Simulator runtime: $runtime"
 
-# The newest device type of a family that the runtime supports: phones by generation number, iPads by name.
-phone_type="$(jq -r '[.supportedDeviceTypes[] | select(.name | test("^iPhone [0-9]+ Pro Max$"))]
-  | sort_by(.name | capture("iPhone (?<n>[0-9]+)").n | tonumber) | last | .identifier // empty' <<<"$runtime_json")"
-ipad_type="$(jq -r '[.supportedDeviceTypes[] | select(.name | test("^iPad Pro 13-inch"))] | sort_by(.name) | last | .identifier // empty' <<<"$runtime_json")"
-[ -n "$phone_type" ] || { echo "error: the runtime has no 'iPhone N Pro Max'; it offers:" >&2; jq -r '.supportedDeviceTypes[].name' <<<"$runtime_json" >&2; exit 1; }
-[ -n "$ipad_type" ] || { echo "error: the runtime has no 'iPad Pro 13-inch'; it offers:" >&2; jq -r '.supportedDeviceTypes[].name' <<<"$runtime_json" >&2; exit 1; }
+  # The newest device type of a family that the runtime supports: phones by generation number, iPads by name.
+  phone_type="$(jq -r '[.supportedDeviceTypes[] | select(.name | test("^iPhone [0-9]+ Pro Max$"))]
+    | sort_by(.name | capture("iPhone (?<n>[0-9]+)").n | tonumber) | last | .identifier // empty' <<<"$runtime_json")"
+  ipad_type="$(jq -r '[.supportedDeviceTypes[] | select(.name | test("^iPad Pro 13-inch"))] | sort_by(.name) | last | .identifier // empty' <<<"$runtime_json")"
+  [ -n "$phone_type" ] || { echo "error: the runtime has no 'iPhone N Pro Max'; it offers:" >&2; jq -r '.supportedDeviceTypes[].name' <<<"$runtime_json" >&2; exit 1; }
+  [ -n "$ipad_type" ] || { echo "error: the runtime has no 'iPad Pro 13-inch'; it offers:" >&2; jq -r '.supportedDeviceTypes[].name' <<<"$runtime_json" >&2; exit 1; }
+fi
 
 udid=""
 cleanup() {
@@ -99,6 +103,8 @@ if [ -z "$duo" ]; then
 else
   runtime="$(jq -r .runtime <<<"$duo")"
   echo "Simulator runtime for the iPhone Duo: $runtime"
+  # Start from nothing, so a screen whose launch fails below can't leave an earlier run's screenshot of it to be listed.
+  rm -rf "$out/duo"
   set +e # a failing command inside `if`/`||` would ignore the subshell's own `set -e`, so take the status by hand
   (
     set -e
