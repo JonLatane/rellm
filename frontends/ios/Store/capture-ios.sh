@@ -120,11 +120,19 @@ else
       n=0
       while IFS=$'\t' read -r name tab; do
         n=$((n + 1))
-        if [ $((n % 2)) -eq 1 ]; then mode=closed; display="$closed_display"; else mode=open; display="$open_display"; fi
+        if [ $((n % 2)) -eq 1 ]; then mode=closed; display="$closed_display"; expected=1398x2034; else mode=open; display="$open_display"; expected=2007x2853; fi
         xcrun simctl launch --terminate-running-process "$duo_udid" "$bundle_id" -RellmScreenshotTab "$tab" >/dev/null
         sleep "$settle"
         if xcrun simctl io "$duo_udid" screenshot --display="$display" --type=png "$dir/$name.png" >/dev/null; then
-          echo "   $name.png ($mode, display $display) $(sips -g pixelWidth -g pixelHeight "$dir/$name.png" | awk '/pixel/ {printf "%s ", $2}')"
+          size="$(sips -g pixelWidth -g pixelHeight "$dir/$name.png" | awk '/pixel/ {printf "%s%s", sep, $2; sep="x"}')"
+          echo "   $name.png ($mode, display $display) $size"
+          # A display the simulator has switched off (a folded Duo's inner one) can still be "captured" -- as a black image
+          # of the right size, which compose.mjs leaves out when it is blank -- but a wrong size means the display id is
+          # not the panel it was taken for: drop it rather than list it under the wrong size.
+          if [ "$size" != "$expected" ]; then
+            echo "::warning title=iPhone Duo $mode screenshot is $size, not $expected (${brand})::$name was taken from display $display and is left out."
+            rm -f "$dir/$name.png"
+          fi
         else
           # one display failing costs that screen, not the rest of the Duo's
           echo "::warning title=iPhone Duo $mode screenshot failed (${brand})::$name was not captured from display $display."

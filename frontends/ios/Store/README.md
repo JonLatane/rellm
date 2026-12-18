@@ -14,7 +14,7 @@ Two jobs:
      (`STORE_SETTLE_SECONDS`, 15), and takes `simctl io screenshot`. The Duo's screens **alternate** between its two displays --
      the 1st, 3rd... from the closed screen (`--display=1`, 1398x2034), the 2nd, 4th... from the open, inner one
      (`--display=3`, 2007x2853; `STORE_DUO_CLOSED_DISPLAY`/`STORE_DUO_OPEN_DISPLAY` override the ids `simctl` lists) -- so the
-     listing shows the side tab strip and the full-width layout; a display that fails costs only that screen;
+     listing shows the side tab strip and the full-width layout; a display that fails, comes out the wrong size (checked in the script) or is saved as one flat color -- how a display the simulator has switched off looks (checked in `compose.mjs`) -- costs only that screen, with a warning;
    - `capture-mac.sh` runs an ad-hoc-signed Mac Catalyst build as a 1440x900 pt window (`-RellmScreenshotWindow`) and
      `screencapture`s that window (`window-id.swift` finds it). This step is best effort (`continue-on-error`): it needs
      the runner to allow screen recording -- if the Mac images are missing, read its log.

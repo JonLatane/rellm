@@ -129,6 +129,32 @@ export function resolveTarget(target, shotSize) {
   return { ...target, w, h, dir: `${target.dir}-${w}x${h}` };
 }
 
+/** Whether a screenshot is one flat color (a display the simulator had switched off is saved as a black image of the right size). It is
+ *  drawn small into a canvas of a page we load it into as a data URL (a `file:` image would taint the canvas), and is blank when its
+ *  lightest and darkest pixels are barely apart. */
+export async function isBlank(page, file) {
+  const src = `data:image/png;base64,${fs.readFileSync(file).toString("base64")}`;
+  return page.evaluate(async (url) => {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = 64;
+    canvas.height = 64;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(img, 0, 0, 64, 64);
+    const d = ctx.getImageData(0, 0, 64, 64).data;
+    let lo = 255;
+    let hi = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const l = (d[i] + d[i + 1] + d[i + 2]) / 3;
+      if (l < lo) lo = l;
+      if (l > hi) hi = l;
+    }
+    return hi - lo < 8;
+  }, src);
+}
+
 function pngSize(file) {
   const b = fs.readFileSync(file);
   return { w: b.readUInt32BE(16), h: b.readUInt32BE(20) };
@@ -270,7 +296,16 @@ async function main() {
   };
   try {
     for (const listed of TARGETS) {
-      const shots = screensOf(listed.raw);
+      const shots = new Map();
+      const checker = await browser.newPage();
+      for (const [id, file] of screensOf(listed.raw)) {
+        if (await isBlank(checker, file)) {
+          console.warn(`::warning title=Blank screenshot (${brand})::${listed.raw}/${path.basename(file)} is one flat color (a display that was switched off?); left out.`);
+        } else {
+          shots.set(id, file);
+        }
+      }
+      await checker.close();
       if (shots.size === 0) {
         console.warn(`::warning title=No ${listed.raw} screenshots (${brand})::${listed.dir} was not made.`);
         continue;
