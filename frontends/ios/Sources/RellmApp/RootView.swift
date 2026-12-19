@@ -94,9 +94,13 @@ private struct MainTabs: View {
             // seen without a keyboard; no real home-indicator inset is anywhere near `restingInsetLimit`.
             let safeBottom = keyboard.height > 0 ? restingSafeBottom : container.safeAreaInsets.bottom
             // The iPhone Duo's closed screen keeps a strip at its right edge for the system's status: the tabs go there
-            // (`NativeSideNavigationBar`), clear of the pages. Only a screen too narrow for the sidebar can be it.
+            // (`NativeSideNavigationBar`), clear of the pages. Only a screen too narrow for the sidebar can be it, and not the
+            // open Duo's inner display, which has no such strip and uses its whole width.
             let strip = container.safeAreaInsets.trailing
-            let sideBar = strip >= NavBarMetrics.sideStripMinInset && container.size.width < NavBarMetrics.sidebarMinWidth
+            let sideBar = NavBarMetrics.usesSideStrip(
+                windowWidth: container.size.width,
+                leadingInset: container.safeAreaInsets.leading,
+                trailingInset: strip)
             content(safeTop: container.safeAreaInsets.top, safeBottom: safeBottom, sideBar: sideBar)
                 .environment(\.statusInset, container.safeAreaInsets.top)
                 .ignoresSafeArea(edges: [.top, .bottom])

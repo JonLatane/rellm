@@ -11,7 +11,7 @@ Two jobs:
      best effort, so a runner without it still gives the iPhone and iPad images and a warning), sets the 9:41 /
      full-battery status bar and light appearance, installs the app and launches it on that screen
      (`-RellmScreenshotTab events`, handled by `Sources/RellmApp/ScreenshotMode.swift`), waits for the content to load
-     (`STORE_SETTLE_SECONDS`, 15), and takes `simctl io screenshot`;
+     (`STORE_SETTLE_SECONDS`, 15), and takes `simctl io screenshot`. The Duo is captured on its **closed** display only (`--display=1`, 1398x2034; `STORE_DUO_CLOSED_DISPLAY` overrides the id `simctl` lists), which shows the side tab strip. Its open, inner display (`--display=3`, 2007x2853) cannot be captured in CI: the screenshot is a black image even after `simctl io screenConfig --display=3 power on`, that call now and then crashes the system shell, powering a display *off* always does, and `simctl` has no way to unfold the device. `STORE_DUO_OPEN=true` (not in the workflow) makes the 2nd, 4th... screens alternate to the open display, powering it on first, for trying again on a newer Xcode; the images then go to a second folder, `iphone-duo-2007x2853`. A display that fails, comes out the wrong size (checked in the script) or is saved as one flat color -- how a display the simulator has switched off looks (checked in `compose.mjs`) -- costs only that screen, with a warning;
    - `capture-mac.sh` runs an ad-hoc-signed Mac Catalyst build as a 1440x900 pt window (`-RellmScreenshotWindow`) and
      `screencapture`s that window (`window-id.swift` finds it). This step is best effort (`continue-on-error`): it needs
      the runner to allow screen recording -- if the Mac images are missing, read its log.
@@ -24,7 +24,7 @@ Two jobs:
    |---|---|---|
    | `iphone-dynamic-island-large-1320x2868` | iPhone with Dynamic Island, large display (6.9"/6.7"/6.5") -- the one App Store Connect requires; smaller iPhones scale from it | iPhone capture |
    | `iphone-dynamic-island-medium-1206x2622` | iPhone with Dynamic Island, medium display (6.3"/6.1") | iPhone capture |
-   | `iphone-duo-<w>x<h>` | iPhone Duo | iPhone Duo simulator capture; at whichever of the section's sizes (2034x1398, 1398x2034, 2853x2007, 2007x2853) is the capture's own size |
+   | `iphone-duo-<w>x<h>` | iPhone Duo | iPhone Duo simulator capture; at whichever of the section's sizes (2034x1398, 1398x2034, 2853x2007, 2007x2853) each shot is its own size, in practice only `iphone-duo-1398x2034` (closed), with its own splash first (a second folder, `iphone-duo-2007x2853`, appears only when `STORE_DUO_OPEN=true` produced real open-display captures) |
    | `ipad-13-2064x2752` | iPad 13" display | iPad capture |
    | `mac-2880x1800` | Mac | Mac window capture |
 
