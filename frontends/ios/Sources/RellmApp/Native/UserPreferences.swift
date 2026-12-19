@@ -50,6 +50,7 @@ final class UserPreferences: ObservableObject {
     private static let duoLayoutKey = "rellm.prefs.duoOpenLayout.v1"
     private static let scrubTabsKey = "rellm.prefs.scrubTabs.v1"
     private static let duoStripKey = "rellm.duo.stripWidth.v1"
+    private static let liftAccountsKey = "rellm.prefs.liftAccountsAboveKeyboard.v1"
 
     /// "Default Posts Feed": the reader's own choice of the feed Posts starts on; nil (never chosen) follows the main server's
     /// `PostSettings.default_sort`.
@@ -79,6 +80,12 @@ final class UserPreferences: ObservableObject {
     /// misbehaves. Kept on the device like `liveActivityMode`, and not reset when the admin goes.
     @Published private(set) var scrubsTabs: Bool
 
+    /// Debug "Lift Accounts Panel Above Keyboard" (starts true): while the keyboard is up the Accounts card sits right above it and may
+    /// reach past the top of the screen -- never shorter than its header, tabs and the add-account form -- so the form's fields are
+    /// always in view. Off: the old layout, which squeezes the card into the room above the keyboard. Kept on the device, a working
+    /// default like `liveActivityMode`.
+    @Published private(set) var liftsAccountsAboveKeyboard: Bool
+
     /// "iPhone Duo: Open Non-Split Navigation Tabs": the open display's navigation when one app has all of it (split between two apps it
     /// always gets the strip). Takes effect at once.
     @Published private(set) var duoOpenLayout: DuoOpenLayout
@@ -106,6 +113,7 @@ final class UserPreferences: ObservableObject {
         liveActivityMode = defaults.string(forKey: Self.liveActivityModeKey).flatMap(LiveActivityMode.init(rawValue:))
             ?? (defaults.object(forKey: Self.liveActivitiesKey) as? Bool).map { $0 ? LiveActivityMode.measured : LiveActivityMode.fixed }
             ?? .check
+        liftsAccountsAboveKeyboard = defaults.object(forKey: Self.liftAccountsKey) as? Bool ?? true
         duoOpenLayout = defaults.string(forKey: Self.duoLayoutKey).flatMap(DuoOpenLayout.init(rawValue:)) ?? .bottomAndStrip
         scrubsTabs = defaults.object(forKey: Self.scrubTabsKey) as? Bool ?? true
         duoStripWidth = (defaults.object(forKey: Self.duoStripKey) as? Double).map { CGFloat($0) }
@@ -122,6 +130,12 @@ final class UserPreferences: ObservableObject {
         guard width >= NavBarMetrics.sideStripMinInset, abs(width - (duoStripWidth ?? 0)) > 0.5 else { return }
         duoStripWidth = width
         defaults.set(Double(width), forKey: Self.duoStripKey)
+    }
+
+    func setLiftsAccountsAboveKeyboard(_ on: Bool) {
+        guard on != liftsAccountsAboveKeyboard else { return }
+        liftsAccountsAboveKeyboard = on
+        defaults.set(on, forKey: Self.liftAccountsKey)
     }
 
     func setLiveActivityMode(_ mode: LiveActivityMode) {

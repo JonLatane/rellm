@@ -10,6 +10,9 @@ struct AccountsPanel: View {
     @StateObject private var holder = Holder()
     /// The tallest the card gets (the container decides, so it never reaches under the status bar).
     var maxHeight: CGFloat = 560
+    /// While the keyboard is up: the room between the status bar and the keyboard (nil: no keyboard). With the Debug tab's "Lift Accounts
+    /// Panel Above Keyboard" on, that is what the card sizes to instead of `maxHeight`, and it may go past it (`LiftedCardLayout`).
+    var keyboardRoom: CGFloat?
     /// The panel is kept built while it is closed, so opening it is only an animation: what it does when it opens (loading
     /// each account's details, opening the add form for a reader with no account) waits for this to turn true.
     var isOpen = true
@@ -18,8 +21,8 @@ struct AccountsPanel: View {
     var body: some View {
         let model = holder.model(session: session, name: app.displayName)
         AccountsPanelContent(
-            model: model, details: holder.details(session: session), brandings: session.serverBrandings, logos: session.networkLogos, maxHeight: maxHeight,
-            isOpen: isOpen, close: close)
+            model: model, details: holder.details(session: session), brandings: session.serverBrandings, logos: session.networkLogos, preferences: session.preferences,
+            maxHeight: maxHeight, keyboardRoom: keyboardRoom, isOpen: isOpen, close: close)
         .environment(\.accountsPanelOpen, isOpen)
     }
 
@@ -51,34 +54,39 @@ private struct AccountsPanelContent: View {
     @ObservedObject private var brandings: ServerBrandingStore
     /// Mastodon instances' logos (their chips and account rows show them once they are known).
     @ObservedObject private var logos: NetworkLogoStore
+    /// Read for the Debug tab's "Lift Accounts Panel Above Keyboard".
+    @ObservedObject private var preferences: UserPreferences
     @Environment(\.appTheme) private var theme
     @Environment(\.colorScheme) private var scheme
     @Environment(\.tabNavigator) private var navigator
     let maxHeight: CGFloat
+    let keyboardRoom: CGFloat?
     let isOpen: Bool
     let close: () -> Void
     @State private var form = AddFormState()
     @State private var myMediaFor: RellmAccount?
     @State private var expandedAccount: String?
 
-    init(model: AccountsModel, details: AccountDetailsModel, brandings: ServerBrandingStore, logos: NetworkLogoStore, maxHeight: CGFloat, isOpen: Bool, close: @escaping () -> Void) {
+    init(model: AccountsModel, details: AccountDetailsModel, brandings: ServerBrandingStore, logos: NetworkLogoStore, preferences: UserPreferences, maxHeight: CGFloat, keyboardRoom: CGFloat?, isOpen: Bool, close: @escaping () -> Void) {
         self.model = model
         self.details = details
         _brandings = ObservedObject(wrappedValue: brandings)
         _logos = ObservedObject(wrappedValue: logos)
+        _preferences = ObservedObject(wrappedValue: preferences)
         self.maxHeight = maxHeight
+        self.keyboardRoom = keyboardRoom
         self.isOpen = isOpen
         self.close = close
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            AccountsTabs(preferences: session.preferences) { accountsTab }
-        }
-        .frame(maxWidth: 400)
-        .frame(maxHeight: maxHeight)
-        .fixedSize(horizontal: false, vertical: true)
+        sized(
+            VStack(spacing: 0) {
+                header
+                AccountsTabs(preferences: session.preferences) { accountsTab }
+            }
+            .frame(maxWidth: 400)
+        )
         // The whole card fades in and out (`liquidGlassCard`).
         .liquidGlassCard(cornerRadius: 26, isPresented: isOpen)
         .overlay {
@@ -112,6 +120,17 @@ private struct AccountsPanelContent: View {
         }
         .modifier(VideoSheetFlag(sheetUp: myMediaFor != nil))
         .accessibilityAction(.escape) { close() }
+    }
+
+    /// The card's height. Lifted (the default): as tall as its content, up to the room it has -- above the keyboard while one is up --
+    /// but never shorter than its header, tabs and add-account form, so with the keyboard up on a short screen it reaches past the top
+    /// of the screen rather than hiding the form behind the keyboard (`LiftedCardLayout`). Not lifted: squeezed into `maxHeight`.
+    @ViewBuilder private func sized<Card: View>(_ card: Card) -> some View {
+        if preferences.liftsAccountsAboveKeyboard {
+            LiftedCardLayout(room: keyboardRoom ?? maxHeight) { card }
+        } else {
+            card.frame(maxHeight: maxHeight).fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     /// The servers, the accounts, and -- pinned under them -- the way to add either.
@@ -1186,5 +1205,29 @@ private struct VideoSheetFlag: ViewModifier {
 
     func body(content: Content) -> some View {
         content.onChange(of: sheetUp) { _, up in video.sheetUp = up }
+    }
+}
+
+/// Sizes its one child to its natural height, at most `room` -- unless even the child's least height (what it needs when the scrolling
+/// part has been squeezed to nothing: the Accounts card's header, tabs and form) is more, which wins. The parent bottom-aligns the card
+/// over the keyboard, so the excess goes off the top of the screen, never under the keyboard.
+private struct LiftedCardLayout: Layout {
+    var room: CGFloat
+
+    var animatableData: CGFloat {
+        get { room }
+        set { room = newValue }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let card = subviews.first else { return .zero }
+        let natural = card.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        let least = card.sizeThatFits(ProposedViewSize(width: proposal.width, height: 0))
+        return CGSize(width: natural.width, height: min(natural.height, max(room, least.height)))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let card = subviews.first else { return }
+        card.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
     }
 }

@@ -225,6 +225,12 @@
   margin: 7px 0;
 }
 
+.user-preferences-section-heading {
+  font-size: 0.85rem;
+  font-weight: 600;
+  margin: 10px 0 2px 0;
+}
+
 .user-preferences-posts-sort-row {
   justify-content: space-between;
   margin-bottom: 12px;

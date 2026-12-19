@@ -8,6 +8,7 @@ port module Ports exposing
     , blueskyAccountsUpdated
     , broadcastPushSubscriptionChange
     , calendarEventClicked
+    , calendarGroupClicked
     , checkPushSubscription
     , clearFederatedAuthKeyPair
     , controlAudioPlayer
@@ -285,6 +286,14 @@ FullCalendar's own `eventClick` callback. See
 subscriber, which opens/scrolls its own preview strip to that event's card.
 -}
 port calendarEventClicked : (String -> msg) -> Sub msg
+
+
+{-| A group of `Calendar`-mode events was clicked -- one of the week/day views' "N events" blocks (`stack`), or a day's
+all-day "+N more" link -- as `{ keys : List String, selected : Maybe String }`: every event in it (`eventAnimationKey`s)
+and the one to start on (`null`: the first). `public/index.html`'s `renderCalendar` subscriber raises it from FullCalendar's
+`eventClick`/`moreLinkClick`. See `Components.Pages.EventsPage.CalendarGroupClicked`.
+-}
+port calendarGroupClicked : ({ keys : List String, selected : Maybe String } -> msg) -> Sub msg
 
 
 {-| A post card's audio asked to carry on in the audio bar -- playing when its page was navigated away from, or its "play in
