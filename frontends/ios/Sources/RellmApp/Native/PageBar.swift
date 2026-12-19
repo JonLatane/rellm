@@ -110,19 +110,23 @@ private struct PageBarModifier: ViewModifier {
 }
 
 /// The top bar of a page pushed over a tab: back, the title, the page's own buttons, then the same Messages / Starred / Create
-/// buttons as the tab's first page.
+/// buttons as the tab's first page. With the Duo's control strip the back button is the strip's (`StripBack`) and the bar shows
+/// the tab's icon at its left instead, as the tab's first page does.
 struct PushedTopBar: View {
     let title: String
     let actions: AnyView?
     var scrolled = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appTheme) private var theme
+    @Environment(\.stripBack) private var stripBack
+    @Environment(\.stripTabItem) private var tabItem
+    @Environment(\.colorScheme) private var scheme
+    /// This page's registration with the strip's back button.
+    @State private var pageId = UUID()
 
     var body: some View {
         HStack(spacing: 2) {
-            Button { dismiss() } label: { BarGlyph(systemName: "chevron.backward") }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Back")
+            PushedLeading(stripBack: stripBack, item: tabItem, dark: scheme == .dark, dismiss: { dismiss() })
             Text(title)
                 .font(.title3.weight(.medium))
                 .foregroundStyle(theme.onBar)
@@ -140,5 +144,33 @@ struct PushedTopBar: View {
         .padding(.bottom, TopBarMetrics.fade)
         .background(TopBarBackdrop(scrolled: scrolled))
         .tint(theme.onBar)
+        .onAppear {
+            let action = dismiss
+            stripBack.register(tab: tabItem?.id ?? "", id: pageId, dismiss: { action() })
+        }
+        .onDisappear { stripBack.unregister(tab: tabItem?.id ?? "", id: pageId) }
+    }
+}
+
+/// The left end of a pushed page's bar: the back button, or -- where the control strip has it -- the tab's icon.
+private struct PushedLeading: View {
+    @ObservedObject var stripBack: StripBack
+    let item: AppTabItem?
+    let dark: Bool
+    let dismiss: () -> Void
+    @Environment(\.appTheme) private var theme
+
+    var body: some View {
+        if stripBack.inStrip, let item {
+            TabIconImage(item: item, dark: dark, size: TopBarMetrics.logoSize * 0.8)
+                .foregroundStyle(theme.onBar)
+                .frame(width: TopBarMetrics.logoSize, height: TopBarMetrics.logoSize)
+                .padding(.leading, 8)
+                .accessibilityHidden(true)
+        } else {
+            Button(action: dismiss) { BarGlyph(systemName: "chevron.backward") }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Back")
+        }
     }
 }

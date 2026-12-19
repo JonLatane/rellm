@@ -30,7 +30,7 @@ final class StatusAreaProbe: ObservableObject {
     @Published private(set) var openLayout: DuoOpenLayout = .bottomAndStrip
     @Published private(set) var knownStrip: CGFloat?
     /// `UserPreferences.liveActivityMode`, mirrored.
-    @Published private(set) var mode: LiveActivityMode = .measured
+    @Published private(set) var mode: LiveActivityMode = .check
 
     /// Reads until cancelled (a `.task` of the tab container, so only while the app shows it).
     func run(preferences: UserPreferences) async {

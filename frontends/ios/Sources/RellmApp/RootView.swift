@@ -62,6 +62,9 @@ private struct MainTabs: View {
     @StateObject private var keyboard = KeyboardObserver()
     /// How far down the Duo's side strip the system's status area reaches (Live Activities make it longer), for the column's top room.
     @StateObject private var statusArea = StatusAreaProbe()
+    /// The Duo strip's back button: which tabs have pages pushed, and how to go back. Plain `@State`, not observed here (a push or
+    /// pop must not rebuild every page); the views that read it observe it.
+    @State private var stripBack = StripBack()
     /// The bottom safe-area inset (home indicator) as last seen without the keyboard up.
     @State private var restingSafeBottom: CGFloat = 0
     private static let restingInsetLimit: CGFloat = 60
@@ -138,7 +141,8 @@ private struct MainTabs: View {
                             maxHeight: max(0, screen.height - room.top - room.bottom),
                             // Over the Accounts card only its button stays live (it closes the card); under the Messages/Starred
                             // popover and an event preview nothing in the strip is touched, or read by VoiceOver.
-                            tabsEnabled: !session.accountsOpen
+                            tabsEnabled: !session.accountsOpen,
+                            back: stripBack
                         )
                         .padding(onLeading ? .leading : .trailing, 4)
                         .offset(x: nav.syntheticWidth > 0 ? 0 : (onLeading ? -strip : strip), y: safeBottom - room.bottom)
@@ -158,6 +162,8 @@ private struct MainTabs: View {
                             reported: reported, fixedTop: room.top, measuredTop: measured, safeTop: container.safeAreaInsets.top))
                     }
                 }
+                // The strip draws the back button of pages pushed over a tab; without it they draw their own.
+                .onChange(of: stripSide != nil, initial: true) { _, inStrip in stripBack.inStrip = inStrip }
                 // The window changed size or place (a split screen's divider moved, the apps swapped sides): read where it is now.
                 .onChange(of: container.size) { _, _ in statusArea.refresh() }
                 // Seeing the strip's inset is how the app learns it is on a Duo (and how wide the strip is).
@@ -171,6 +177,7 @@ private struct MainTabs: View {
         .ignoresSafeArea(.keyboard, edges: .bottom)
         .tint(palette.tint.color)
         .environment(\.tabNavigator, navigator)
+        .environment(\.stripBack, stripBack)
         .environmentObject(playback)
         .environmentObject(video)
         // Anything that starts playing an audio track ends the video (as opening a video ends the audio).
@@ -481,6 +488,7 @@ private struct MainTabs: View {
                             if pushed { pushedTabs.insert(item.id) } else { pushedTabs.remove(item.id) }
                         })
                         .environment(\.tabIsSelected, item.id == selection)
+                        .environment(\.stripTabItem, item)
                         .environment(\.tabIsFront, item.id == selection && !covered)
                         .mediaScope("tab:\(item.id)")
                     } else {
