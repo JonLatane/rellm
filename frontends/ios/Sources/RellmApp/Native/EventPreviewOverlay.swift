@@ -10,11 +10,41 @@ struct EventPreview {
     var startsAtLeading = false
     /// `\.unverifiedAuthors` of the page the calendar is on (a profile's), which the root overlay is outside of.
     var unverifiedAuthors: Set<String> = []
+    /// Where the tapped chip or block was, in window coordinates, and its color: the overlay grows out of it (nil: from the middle).
+    var origin: CGRect?
+    var originColor: Color?
+}
+
+/// How far a swipe down has pulled the overlay, kept in an object only the modifiers below observe (see `FollowingOffset`).
+private struct PullStyle: ViewModifier {
+    @ObservedObject var offset: FollowingOffset
+    func body(content: Content) -> some View {
+        let pull = max(0, offset.value)
+        content
+            .offset(y: pull)
+            .scaleEffect(1 - min(pull / 1500, 0.08))
+            .opacity(1 - min(pull / 320, 1) * 0.85)
+    }
+}
+
+/// The dimming behind the cards, which lightens as they are pulled down.
+private struct PullFade: ViewModifier {
+    @ObservedObject var offset: FollowingOffset
+    let base: Double
+    func body(content: Content) -> some View {
+        content.opacity(base * (1 - min(max(0, offset.value) / 300, 1)))
+    }
+}
+
+/// How far down the top of an event's card is from the top of its own scroll view: at or below 0 it is scrolled to its top.
+private struct CardTopKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
 /// The overlay a tap on a calendar event opens, as the web app's `calendarPreviewModalView`: the event's card in the middle of a
 /// row of its neighbors' cards -- the events before it to the left, after it to the right -- with previous / next buttons and a
-/// slider along the top to move through them, and a close button. Tapping outside closes it. The cards are Liquid Glass (iOS 26+,
+/// slider along the top to move through them, and a close button. It grows out of the chip or block that was tapped (`EventPreview.origin`, the view's frame on the window read when it is tapped -- `FrameCapturingButton` -- with the chip's color as a square that expands into the card's place and fades); tapping outside the cards -- the dimming, or the space beside and between them -- closes it, and so does a swipe down that starts on a card scrolled to its top (`pullDown`: the overlay follows the finger, fading, and closes past 110 pt or a flick, else springs back). The cards are Liquid Glass (iOS 26+,
 /// with its edge lensing; a frosted material before that), so what is behind them shows through blurred. A group of events opens
 /// the same way but starts at the left (`EventPreview.startsAtLeading`).
 struct EventPreviewOverlay: View {
@@ -25,6 +55,15 @@ struct EventPreviewOverlay: View {
     let close: () -> Void
     /// The card in the middle of the row.
     @State private var viewed: String?
+    /// Whether the overlay has finished growing out of the tapped chip (false the instant it appears, then animated to true).
+    @State private var shown = Motion.reduced
+    /// How far a swipe down has pulled it, and what that swipe turned out to be (decided once by its first movement).
+    @State private var pull = FollowingOffset()
+    @State private var swipeAxis: Axis?
+    @GestureState private var isSwiping = false
+    @State private var isClosing = false
+    /// Which cards are scrolled to their top (a swipe down only pulls the overlay away from one that is).
+    @State private var atTop: [String: Bool] = [:]
     @Environment(\.appTheme) private var theme
 
     init(preview: EventPreview, safeTop: CGFloat = 0, safeBottom: CGFloat = 0, close: @escaping () -> Void) {
@@ -50,11 +89,36 @@ struct EventPreviewOverlay: View {
             let chrome: CGFloat = 52 + 10 + 24
             // (On a short screen -- a phone on its side -- what is left is all there is: the card scrolls inside it.)
             let cardHeight = min(max(proxy.size.height - safeTop - safeBottom - chrome, 120), 760)
+            // The tapped chip, in this overlay's own coordinates, and where it grows to: the selected card's place.
+            let global = proxy.frame(in: .global)
+            let origin = preview.origin.map { $0.offsetBy(dx: -global.minX, dy: -global.minY) }
+            let center = CGPoint(x: proxy.size.width / 2, y: proxy.size.height / 2)
+            let padTop = 12 + safeTop / 2
+            let padBottom = 12 + safeBottom / 2
+            let navHeight: CGFloat = 40
+            let stackHeight = padTop + navHeight + 10 + cardHeight + padBottom
+            let target = CGRect(
+                x: preview.startsAtLeading ? 16 : (proxy.size.width - cardWidth) / 2,
+                y: center.y - stackHeight / 2 + padTop + navHeight + 10,
+                width: cardWidth, height: cardHeight)
+            let startScale = origin.map { min(0.5, max(0.12, $0.width / cardWidth)) } ?? 0.9
+            let startShift = origin.map { CGSize(width: $0.midX - center.x, height: $0.midY - center.y) } ?? .zero
             ZStack {
-                Color.black.opacity(0.4)
+                Color.black.opacity(shown ? 0.4 : 0)
+                    .modifier(PullFade(offset: pull, base: 1))
                     .ignoresSafeArea()
                     .onTapGesture(perform: close)
                     .accessibilityHidden(true)
+                // The chip's own square, grown into the card's place and fading as the card comes up in it.
+                if let origin, let color = preview.originColor {
+                    RoundedRectangle(cornerRadius: shown ? 16 : 4, style: .continuous)
+                        .fill(color)
+                        .frame(width: shown ? target.width : origin.width, height: shown ? target.height : origin.height)
+                        .position(x: shown ? target.midX : origin.midX, y: shown ? target.midY : origin.midY)
+                        .opacity(shown ? 0 : 0.95)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
                 VStack(spacing: 10) {
                     navigation.padding(.horizontal, 16)
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -62,12 +126,28 @@ struct EventPreviewOverlay: View {
                             ForEach(events) { event in
                                 // A card taller than the overlay scrolls inside it.
                                 ScrollView(.vertical, showsIndicators: true) {
-                                    // (The card's own fill is clear: the glass behind it is the fill.)
-                                    EventCard(event: event, calendar: preview.calendar, translucent: true)
-                                        .glassCard(cornerRadius: 16)
-                                        .mediaScope("event-preview")
+                                    VStack(spacing: 0) {
+                                        // (Zero-height: reads how far this card is scrolled.)
+                                        Color.clear.frame(height: 0)
+                                            .background(GeometryReader { geometry in
+                                                Color.clear.preference(key: CardTopKey.self, value: geometry.frame(in: .named("eventCard")).minY)
+                                            })
+                                        // (The card's own fill is clear: the glass behind it is the fill.)
+                                        EventCard(event: event, calendar: preview.calendar, translucent: true)
+                                            .glassCard(cornerRadius: 16)
+                                            .mediaScope("event-preview")
+                                    }
+                                }
+                                .coordinateSpace(name: "eventCard")
+                                .onPreferenceChange(CardTopKey.self) { top in
+                                    let isAtTop = top >= -1
+                                    if atTop[event.id] != isAtTop { atTop[event.id] = isAtTop }
                                 }
                                 .scrollBounceBehavior(.basedOnSize)
+                                // (While the card is being pulled away it doesn't scroll as well.)
+                                .scrollDisabled(swipeAxis == .vertical)
+                                // A tap on a card is the card's: only the space around the cards closes the overlay.
+                                .onTapGesture {}
                                 .frame(width: cardWidth, height: cardHeight)
                                 .id(event.id)
                                 .opacity(event.id == events[index].id ? 1 : 0.7)
@@ -83,15 +163,60 @@ struct EventPreviewOverlay: View {
                     .contentMargins(.trailing, preview.startsAtLeading ? max(16, proxy.size.width - cardWidth - 16) : max(0, (proxy.size.width - cardWidth) / 2), for: .scrollContent)
                     .frame(height: cardHeight)
                     .animation(Motion.smooth, value: viewed)
+                    // The space beside and between the cards (the scroll view is as wide as the screen) closes it, as the dimming does.
+                    .onTapGesture(perform: close)
+                    .simultaneousGesture(pullDown)
                 }
-                .padding(.top, 12 + safeTop / 2)
-                .padding(.bottom, 12 + safeBottom / 2)
+                .padding(.top, padTop)
+                .padding(.bottom, padBottom)
                 .frame(maxWidth: .infinity)
+                .modifier(PullStyle(offset: pull))
+                // Growing out of the chip: from its size and place to full size in the middle.
+                .scaleEffect(shown ? 1 : startScale)
+                .offset(x: shown ? 0 : startShift.width, y: shown ? 0 : startShift.height)
+                .opacity(shown ? 1 : 0)
             }
         }
         .ignoresSafeArea()
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape, close)
+        .onAppear {
+            guard !shown else { return }
+            withAnimation(Motion.panel) { shown = true }
+        }
+        .onChange(of: isSwiping) { _, swiping in
+            guard !swiping, !isClosing else { return }
+            swipeAxis = nil
+            if pull.value != 0 { withAnimation(.spring(duration: 0.3)) { pull.value = 0 } }
+        }
+    }
+
+    /// A mostly-downward drag that starts on a card scrolled to its top slides the overlay down with the finger, fading it; past a
+    /// distance or a flick it closes, else it springs back. (A sideways one is the cards', an upward one or one on a card that isn't at
+    /// its top is the card's scrolling.)
+    private var pullDown: some Gesture {
+        DragGesture(minimumDistance: 14)
+            .updating($isSwiping) { _, swiping, _ in swiping = true }
+            .onChanged { drag in
+                if swipeAxis == nil {
+                    let down = drag.translation.height > 0 && drag.translation.height > abs(drag.translation.width) * 1.2
+                    swipeAxis = down && (atTop[viewed ?? preview.selectedId] ?? true) ? .vertical : .horizontal
+                }
+                guard swipeAxis == .vertical, !isClosing else { return }
+                pull.value = max(0, drag.translation.height)
+            }
+            .onEnded { drag in
+                guard swipeAxis == .vertical, !isClosing else { return }
+                if drag.translation.height > 110 || drag.predictedEndTranslation.height > 380 {
+                    isClosing = true
+                    if Motion.reduced {
+                        close()
+                    } else {
+                        withAnimation(.easeOut(duration: 0.18)) { pull.value = 700 }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { close() }
+                    }
+                }
+            }
     }
 
     /// Previous, the slider through the neighbors, next, and close.

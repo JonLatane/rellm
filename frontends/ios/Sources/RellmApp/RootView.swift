@@ -451,7 +451,8 @@ private struct MainTabs: View {
                         return .systemAction
                     }
                 )
-                .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                // (It grows out of the tapped chip itself on appearing, so it needs no transition then.)
+                .transition(.asymmetric(insertion: .identity, removal: .opacity))
         }
     }
 
