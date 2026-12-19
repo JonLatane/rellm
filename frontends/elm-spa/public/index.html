@@ -1609,6 +1609,9 @@
             arg.allSegs.forEach(function (seg) { if (keys.indexOf(seg.event.id) < 0) { keys.push(seg.event.id); } });
             var hidden = arg.hiddenSegs.length ? arg.hiddenSegs[0].event.id : null;
             app.ports.calendarGroupClicked.send({ keys: keys, selected: hidden });
+            // Anything truthy but not a string stops FullCalendar's own action: it opens its popover for any falsy value
+            // (so not `false`/`undefined`) and navigates for a view-name string.
+            return true;
           },
           // Switching between month, week and day swaps in that view's list of events.
           datesSet: function () { if (entry.calendar) { rellmShowCalendarEvents(entry); } }
