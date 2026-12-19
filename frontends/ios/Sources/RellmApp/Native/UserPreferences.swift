@@ -49,6 +49,7 @@ final class UserPreferences: ObservableObject {
     private static let liveActivityModeKey = "rellm.prefs.liveActivityMode.v1"
     private static let duoLayoutKey = "rellm.prefs.duoOpenLayout.v1"
     private static let duoStripKey = "rellm.duo.stripWidth.v1"
+    private static let recoverPreviewKey = "rellm.prefs.recoversStuckPreview.v1"
 
     /// "Default Posts Feed": the reader's own choice of the feed Posts starts on; nil (never chosen) follows the main server's
     /// `PostSettings.default_sort`.
@@ -72,6 +73,11 @@ final class UserPreferences: ObservableObject {
     /// `.check` does that and draws guides to verify the reading. Kept on the device like the other settings, and not reset when the
     /// admin goes: it is a working default, not a switch to leave on.
     @Published private(set) var liveActivityMode: LiveActivityMode
+
+    /// Debug "Recover Stuck Event Preview" (starts true): the Events calendar's preview, pulled down to dismiss, can end up faded out and
+    /// still open; with this on its pull-down has safety nets (see `EventPreviewOverlay.settlePull`). Off: the earlier behavior. Kept on
+    /// the device, a working default like `liveActivityMode`.
+    @Published private(set) var recoversStuckPreview: Bool
 
     /// "iPhone Duo: Open Non-Split Navigation Tabs": the open display's navigation when one app has all of it (split between two apps it
     /// always gets the strip). Takes effect at once.
@@ -100,6 +106,7 @@ final class UserPreferences: ObservableObject {
         liveActivityMode = defaults.string(forKey: Self.liveActivityModeKey).flatMap(LiveActivityMode.init(rawValue:))
             ?? (defaults.object(forKey: Self.liveActivitiesKey) as? Bool).map { $0 ? LiveActivityMode.measured : LiveActivityMode.fixed }
             ?? .check
+        recoversStuckPreview = defaults.object(forKey: Self.recoverPreviewKey) as? Bool ?? true
         duoOpenLayout = defaults.string(forKey: Self.duoLayoutKey).flatMap(DuoOpenLayout.init(rawValue:)) ?? .bottomAndStrip
         duoStripWidth = (defaults.object(forKey: Self.duoStripKey) as? Double).map { CGFloat($0) }
     }
@@ -115,6 +122,12 @@ final class UserPreferences: ObservableObject {
         guard width >= NavBarMetrics.sideStripMinInset, abs(width - (duoStripWidth ?? 0)) > 0.5 else { return }
         duoStripWidth = width
         defaults.set(Double(width), forKey: Self.duoStripKey)
+    }
+
+    func setRecoversStuckPreview(_ on: Bool) {
+        guard on != recoversStuckPreview else { return }
+        recoversStuckPreview = on
+        defaults.set(on, forKey: Self.recoverPreviewKey)
     }
 
     func setLiveActivityMode(_ mode: LiveActivityMode) {

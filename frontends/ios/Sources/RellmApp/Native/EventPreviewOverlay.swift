@@ -64,6 +64,8 @@ struct EventPreviewOverlay: View {
     let safeTop: CGFloat
     let safeBottom: CGFloat
     let close: () -> Void
+    /// Debug "Recover Stuck Event Preview" (`UserPreferences.recoversStuckPreview`, on): the pull-down's safety nets -- see `settlePull`.
+    let recoversStuck: Bool
     /// The card in the middle of the row.
     @State private var viewed: String?
     /// Whether the overlay has finished growing out of the tapped chip (false the instant it appears, then animated to true).
@@ -76,12 +78,16 @@ struct EventPreviewOverlay: View {
     /// Which cards are scrolled to their top (a swipe down only pulls the overlay away from one that is).
     @State private var atTop: [String: Bool] = [:]
     @State private var cardFrames = CardFrames()
+    /// Each pull-down touch (and each closing) gets a number, so a delayed check can tell it is about a touch that is over.
+    @State private var pullToken = 0
     @Environment(\.appTheme) private var theme
+    @Environment(\.scenePhase) private var scenePhase
 
-    init(preview: EventPreview, safeTop: CGFloat = 0, safeBottom: CGFloat = 0, close: @escaping () -> Void) {
+    init(preview: EventPreview, safeTop: CGFloat = 0, safeBottom: CGFloat = 0, recoversStuck: Bool = true, close: @escaping () -> Void) {
         self.preview = preview
         self.safeTop = safeTop
         self.safeBottom = safeBottom
+        self.recoversStuck = recoversStuck
         self.close = close
         _viewed = State(initialValue: preview.selectedId)
     }
@@ -119,6 +125,8 @@ struct EventPreviewOverlay: View {
                 Color.black.opacity(shown ? 0.4 : 0)
                     .modifier(PullFade(offset: pull, base: 1))
                     .ignoresSafeArea()
+                    // (A color with no opacity takes no taps: without this a pulled-away overlay, its dimming faded out, couldn't be closed.)
+                    .contentShape(Rectangle())
                     .onTapGesture(perform: close)
                     .accessibilityHidden(true)
                 // The chip's own square, grown into the card's place and fading as the card comes up in it.
@@ -203,9 +211,58 @@ struct EventPreviewOverlay: View {
             withAnimation(Motion.panel) { shown = true }
         }
         .onChange(of: isSwiping) { _, swiping in
-            guard !swiping, !isClosing else { return }
-            swipeAxis = nil
-            if pull.value != 0 { withAnimation(.spring(duration: 0.3)) { pull.value = 0 } }
+            guard !swiping else { return }
+            settlePull()
+        }
+        // (Once it is gone, no delayed check may close a later preview.)
+        .onDisappear { pullToken += 1 }
+        // A touch the system takes away (a Control Center / Notification Center swipe, the app going inactive) may never end the drag.
+        .onChange(of: scenePhase) { _, phase in
+            if recoversStuck, phase != .active { settlePull(force: true) }
+        }
+    }
+
+    /// Back to rest after a pull that wasn't a close: the finger is up (or the touch was cancelled), so spring the overlay home and let
+    /// the cards scroll again. With `force` a closing that never finished is abandoned too.
+    private func settlePull(force: Bool = false) {
+        guard force || !isClosing else { return }
+        isClosing = false
+        swipeAxis = nil
+        pullToken += 1
+        if pull.value != 0 { withAnimation(.spring(duration: 0.3)) { pull.value = 0 } }
+    }
+
+    /// Safety net for a pull whose end was never reported: if no drag event arrives for a moment and the overlay is still pulled
+    /// away -- a state with nothing to bring it back, faded to almost nothing -- it springs home. (A finger held still for this long
+    /// just carries on from where it is: the next movement pulls again.)
+    private func watchForLostEnd(_ token: Int) {
+        guard recoversStuck else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+            guard pullToken == token, !isClosing, pull.value > 0 else { return }
+            settlePull()
+        }
+    }
+
+    /// Closes after the slide-away has played -- and if the close didn't take (the overlay is still here half a second later: a lost
+    /// callback or a refused state change), asks again, then gives up and springs back so it is never left faded out and open.
+    private func finishClosing(after delay: Double) {
+        guard recoversStuck else {
+            if delay > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + delay) { close() } } else { close() }
+            return
+        }
+        pullToken += 1
+        let token = pullToken
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            guard pullToken == token else { return }
+            close()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                guard pullToken == token else { return }
+                close()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    guard pullToken == token else { return }
+                    settlePull(force: true)
+                }
+            }
         }
     }
 
@@ -222,17 +279,25 @@ struct EventPreviewOverlay: View {
                 }
                 guard swipeAxis == .vertical, !isClosing else { return }
                 pull.value = max(0, drag.translation.height)
+                if recoversStuck {
+                    pullToken += 1
+                    watchForLostEnd(pullToken)
+                }
             }
             .onEnded { drag in
-                guard swipeAxis == .vertical, !isClosing else { return }
+                guard !isClosing else { return }
+                // (With the safety nets on, the end is acted on even if `isSwiping` going false got there first and reset the axis.)
+                guard swipeAxis == .vertical || (recoversStuck && pull.value > 0) else { return }
                 if drag.translation.height > 110 || drag.predictedEndTranslation.height > 380 {
                     isClosing = true
                     if Motion.reduced {
-                        close()
+                        finishClosing(after: 0)
                     } else {
                         withAnimation(.easeOut(duration: 0.18)) { pull.value = 700 }
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { close() }
+                        finishClosing(after: 0.18)
                     }
+                } else if recoversStuck {
+                    settlePull()
                 }
             }
     }
