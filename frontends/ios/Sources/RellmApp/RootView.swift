@@ -93,21 +93,23 @@ private struct MainTabs: View {
             // (the Messages popover collapsed to nothing while typing a reply). So the home indicator's inset is the last one
             // seen without a keyboard; no real home-indicator inset is anywhere near `restingInsetLimit`.
             let safeBottom = keyboard.height > 0 ? restingSafeBottom : container.safeAreaInsets.bottom
-            // The iPhone Duo's closed screen keeps a strip at its right edge for the system's status: the tabs go there
-            // (`NativeSideNavigationBar`), clear of the pages. Only a screen too narrow for the sidebar can be it, and not the
-            // open Duo's inner display, which has no such strip and uses its whole width.
-            let strip = container.safeAreaInsets.trailing
-            let sideBar = NavBarMetrics.usesSideStrip(
-                windowWidth: container.size.width,
+            // The iPhone Duo keeps a strip at one side edge for the system's status -- the right in portrait, the right or the
+            // left in landscape, by which way it is turned: the tabs go there (`NativeSideNavigationBar`), clear of the pages, on
+            // the closed screen and on the open one in landscape (which gets no sidebar). The open Duo held upright keeps its
+            // bottom bar.
+            let stripSide = NavBarMetrics.sideStrip(
+                windowSize: container.size,
                 leadingInset: container.safeAreaInsets.leading,
-                trailingInset: strip)
-            content(safeTop: container.safeAreaInsets.top, safeBottom: safeBottom, sideBar: sideBar)
+                trailingInset: container.safeAreaInsets.trailing)
+            let onLeading = stripSide == .leading
+            let strip = onLeading ? container.safeAreaInsets.leading : container.safeAreaInsets.trailing
+            content(safeTop: container.safeAreaInsets.top, safeBottom: safeBottom, stripSide: stripSide)
                 .environment(\.statusInset, container.safeAreaInsets.top)
                 .ignoresSafeArea(edges: [.top, .bottom])
-                .overlay(alignment: .bottomTrailing) {
-                    if sideBar {
+                .overlay(alignment: onLeading ? .bottomLeading : .bottomTrailing) {
+                    if stripSide != nil {
                         // The strip lies outside the safe area the pages respect: the column sits one strip's width past the
-                        // container's trailing edge, above the home indicator's room, below what the system draws at the top.
+                        // container's edge on its side, above the home indicator's room, below what the system draws at the top.
                         NativeSideNavigationBar(
                             items: model.tabItems, selection: $selection, palette: palette, dark: dark,
                             accountsOpen: session.accountsOpen, signedIn: session.isLoggedIn,
@@ -119,8 +121,8 @@ private struct MainTabs: View {
                             tabsEnabled: !session.accountsOpen
                         )
                         .padding(.bottom, NavBarMetrics.bottomPadding(safeBottom: safeBottom))
-                        .padding(.trailing, 4)
-                        .offset(x: strip)
+                        .padding(onLeading ? .leading : .trailing, 4)
+                        .offset(x: onLeading ? -strip : strip)
                         .disabled(session.eventPreview != nil || session.panel != nil)
                         .accessibilityHidden(session.eventPreview != nil || session.panel != nil)
                     }
@@ -217,9 +219,13 @@ private struct MainTabs: View {
 
     /// Narrow windows (a phone upright) get the floating bar at the bottom; wide ones (a Mac window, an iPad, a phone
     /// on its side) a collapsible sidebar on the left with the tabs at the top and the Accounts button at the bottom.
-    private func content(safeTop: CGFloat, safeBottom: CGFloat, sideBar: Bool) -> some View {
+    private func content(safeTop: CGFloat, safeBottom: CGFloat, stripSide: NavBarMetrics.StripSide?) -> some View {
         GeometryReader { proxy in
-            let wide = proxy.size.width >= NavBarMetrics.sidebarMinWidth
+            let sideBar = stripSide != nil
+            // (The Duo's side strip stands in for the sidebar at any width, so it is never "wide".)
+            let wide = proxy.size.width >= NavBarMetrics.sidebarMinWidth && !sideBar
+            // The Accounts card sits beside the Accounts button: at the left with the sidebar's or a left-hand strip's, else the right.
+            let cardLeading = wide || stripSide == .leading
             // With no bar along the bottom (the sidebar, or the Duo's side bar) only the home indicator's room is left under the pages.
             let bottomClear = wide || sideBar
             let sidebarShown = wide && sidebar.isExpanded
@@ -256,21 +262,21 @@ private struct MainTabs: View {
                     // A card above the Accounts button, never the full screen: bottom right over the bar, or (wide)
                     // bottom left beside the sidebar's Accounts button. The panel itself handles swiping it away.
                     HStack {
-                        if !wide { Spacer(minLength: 0) }
+                        if !cardLeading { Spacer(minLength: 0) }
                         AccountsPanel(
                             maxHeight: max(0, proxy.size.height - (keyboard.height > 0 ? keyboard.height + 8 : (bottomClear ? safeBottom + 8 : NavBarMetrics.top(safeBottom: safeBottom))) - safeTop - 80),
                             isOpen: accountsOpen
                         ) {
                             withAnimation(Motion.panel) { session.accountsOpen = false }
                         }
-                        if wide { Spacer(minLength: 0) }
+                        if cardLeading { Spacer(minLength: 0) }
                     }
                     .padding(.horizontal, wide ? 8 : NavBarMetrics.horizontalPadding)
                     // (The keyboard covers the bar; the card -- its fields and buttons are pinned at the bottom -- rides above it.)
                     .padding(.bottom, keyboard.height > 0 ? keyboard.height + 8 : lift)
                     .animation(.smooth(duration: 0.25), value: keyboard.height)
                     .frame(maxHeight: .infinity, alignment: .bottom)
-                    .scaleEffect(accountsOpen ? 1 : 0.85, anchor: wide ? .bottomLeading : .bottomTrailing)
+                    .scaleEffect(accountsOpen ? 1 : 0.85, anchor: cardLeading ? .bottomLeading : .bottomTrailing)
                     .allowsHitTesting(accountsOpen)
                     .accessibilityHidden(!accountsOpen)
                     // The Messages / Starred popover: drops from the top bar like the Create menu does, over the app, on glass.
