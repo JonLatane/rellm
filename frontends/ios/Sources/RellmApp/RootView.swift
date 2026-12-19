@@ -1,5 +1,4 @@
 import SwiftUI
-import UIKit
 
 /// Splash, then the native tab bar over the server's native pages.
 struct RootView: View {
@@ -76,9 +75,6 @@ private struct MainTabs: View {
     @State private var visited: Set<String> = ["home"]
     /// Tabs with a page pushed over their first one (a post, a profile): swiping sideways there is the back gesture's, not the tabs'.
     @State private var pushedTabs: Set<String> = []
-    /// Compact on a phone turned on its side, which hides the status bar unless told otherwise.
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
-
     /// The Messages / Starred popover is built and kept (glass and all) while closed, so it opens at once; `panelKind` is the
     /// one it shows (the last opened), and `panelContent` the one whose page is built inside it -- only from just after it
     /// opens until just after it closes, so the pages don't sit in memory (nor load) while closed.
@@ -109,9 +105,6 @@ private struct MainTabs: View {
             let strip = onLeading ? container.safeAreaInsets.leading : container.safeAreaInsets.trailing
             content(safeTop: container.safeAreaInsets.top, safeBottom: safeBottom, stripSide: stripSide)
                 .environment(\.statusInset, container.safeAreaInsets.top)
-                // An iPhone hides its status bar in landscape, and on the Duo that is the strip's clock, connection and battery:
-                // they stay up while the strip holds the tabs (the column sits below them), while any other phone keeps its default.
-                .statusBarHidden(stripSide == nil && verticalSizeClass == .compact && UIDevice.current.userInterfaceIdiom == .phone)
                 .ignoresSafeArea(edges: [.top, .bottom])
                 .overlay(alignment: onLeading ? .bottomLeading : .bottomTrailing) {
                     if stripSide != nil {
@@ -122,7 +115,7 @@ private struct MainTabs: View {
                             accountsOpen: session.accountsOpen, signedIn: session.isLoggedIn,
                             toggleAccounts: { withAnimation(Motion.panel) { session.accountsOpen.toggle() } },
                             stripWidth: strip,
-                            maxHeight: max(0, container.size.height + container.safeAreaInsets.top + safeBottom - NavBarMetrics.sideStripTopReserve - NavBarMetrics.bottomPadding(safeBottom: safeBottom)),
+                            maxHeight: max(0, container.size.height + container.safeAreaInsets.top + safeBottom - NavBarMetrics.sideStripTopReserve(windowSize: container.size) - NavBarMetrics.bottomPadding(safeBottom: safeBottom)),
                             // Over the Accounts card only its button stays live (it closes the card); under the Messages/Starred
                             // popover and an event preview nothing in the strip is touched, or read by VoiceOver.
                             tabsEnabled: !session.accountsOpen

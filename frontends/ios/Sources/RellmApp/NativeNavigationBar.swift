@@ -32,9 +32,14 @@ enum NavBarMetrics {
         if upright && windowSize.width + leadingInset + trailingInset >= sideStripMaxPortraitScreenWidth { return nil }
         return trailingInset >= leadingInset ? .trailing : .leading
     }
-    /// What the Duo's strip keeps for the system at its top (the clock, and the connection and battery ring, which end ~190 pt
-    /// down in its closed screen), which the side bar stays below.
-    static let sideStripTopReserve: CGFloat = 200
+    /// What the strip keeps clear at its top. Held upright the system draws its status there (the clock, and the connection and
+    /// battery ring, which end ~190 pt down in the closed screen), so the side bar stays below it. Turned on its side the iPhone
+    /// hides its status bar, so the bar has the strip's whole height, less a margin from the edge.
+    static func sideStripTopReserve(windowSize: CGSize) -> CGFloat {
+        windowSize.width > windowSize.height ? sideStripLandscapeTopMargin : sideStripPortraitTopReserve
+    }
+    static let sideStripPortraitTopReserve: CGFloat = 200
+    static let sideStripLandscapeTopMargin: CGFloat = 12
     /// How solid the selected tab's highlight is: the server's primary color, nearly opaque, so the tab (drawn in the color that
     /// contrasts with it) reads the same whatever the page behind the glass looks like.
     static let selectedOpacity: Double = 0.96
