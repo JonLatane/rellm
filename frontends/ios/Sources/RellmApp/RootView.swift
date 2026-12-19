@@ -93,14 +93,10 @@ private struct MainTabs: View {
             // (the Messages popover collapsed to nothing while typing a reply). So the home indicator's inset is the last one
             // seen without a keyboard; no real home-indicator inset is anywhere near `restingInsetLimit`.
             let safeBottom = keyboard.height > 0 ? restingSafeBottom : container.safeAreaInsets.bottom
-            // The iPhone Duo's closed screen keeps a strip at its right edge for the system's status: the tabs go there
-            // (`NativeSideNavigationBar`), clear of the pages. Only a screen too narrow for the sidebar can be it, and not the
-            // open Duo's inner display, which has no such strip and uses its whole width.
+            // The iPhone Duo keeps a strip at its right edge for the system's status, closed or open: the tabs go there
+            // (`NativeSideNavigationBar`), clear of the pages, whatever the window's width -- the open Duo gets no sidebar.
             let strip = container.safeAreaInsets.trailing
-            let sideBar = NavBarMetrics.usesSideStrip(
-                windowWidth: container.size.width,
-                leadingInset: container.safeAreaInsets.leading,
-                trailingInset: strip)
+            let sideBar = NavBarMetrics.usesSideStrip(trailingInset: strip)
             content(safeTop: container.safeAreaInsets.top, safeBottom: safeBottom, sideBar: sideBar)
                 .environment(\.statusInset, container.safeAreaInsets.top)
                 .ignoresSafeArea(edges: [.top, .bottom])
@@ -219,7 +215,8 @@ private struct MainTabs: View {
     /// on its side) a collapsible sidebar on the left with the tabs at the top and the Accounts button at the bottom.
     private func content(safeTop: CGFloat, safeBottom: CGFloat, sideBar: Bool) -> some View {
         GeometryReader { proxy in
-            let wide = proxy.size.width >= NavBarMetrics.sidebarMinWidth
+            // (The Duo's side strip stands in for the sidebar at any width, so it is never "wide".)
+            let wide = proxy.size.width >= NavBarMetrics.sidebarMinWidth && !sideBar
             // With no bar along the bottom (the sidebar, or the Duo's side bar) only the home indicator's room is left under the pages.
             let bottomClear = wide || sideBar
             let sidebarShown = wide && sidebar.isExpanded

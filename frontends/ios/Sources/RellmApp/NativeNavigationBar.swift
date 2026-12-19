@@ -7,24 +7,18 @@ enum NavBarMetrics {
     static let gap: CGFloat = 8
     static let horizontalPadding: CGFloat = 12
     static let accountsWidth: CGFloat = 76
-    /// At this width and wider (a Mac window, an iPad, a phone on its side) the tabs move to a sidebar on the left.
+    /// At this width and wider (a Mac window, an iPad, a phone on its side; not the Duo, which keeps its side strip) the tabs move to a sidebar on the left.
     static let sidebarMinWidth: CGFloat = 700
     static let sidebarWidth: CGFloat = 248
-    /// A trailing safe-area inset this wide, on a screen too narrow for the sidebar, is the iPhone Duo's closed screen, whose right
-    /// edge is a strip the system keeps for its own status (the clock, the battery) and the app is not drawn in. A phone's
-    /// landscape notch side is 59 pt at most, and that is a wide window (the sidebar's) anyway, so nothing else reaches this.
+    /// A trailing safe-area inset this wide is the iPhone Duo's right-hand strip, closed or open, which the system keeps for its
+    /// own status (the clock, the battery) and the app is not drawn in. A phone's landscape notch side is at most ~62 pt, and an
+    /// iPad or a Mac window has no trailing inset, so nothing else reaches this. It is the only test: the open Duo is as wide as
+    /// a window that would otherwise get the sidebar, but keeps its tabs in the strip like the closed screen does.
     static let sideStripMinInset: CGFloat = 72
-    /// The closed screen is 466 pt wide (1398 px at 3x) and the open, inner one 669 pt (2007 px): a whole screen this wide or wider
-    /// is the open Duo, which has no status strip to keep clear and uses its width like any other screen, so its tabs stay in the
-    /// bottom bar. Measured on the whole screen -- the window plus its side insets -- not on what the pages are left with.
-    static let sideStripMaxScreenWidth: CGFloat = 600
 
-    /// Whether the tabs go in the closed Duo's right strip: the trailing inset is the strip, the window is too narrow for the
-    /// sidebar, and the screen it is on is the closed one (not the open Duo, whose inner display is wider).
-    static func usesSideStrip(windowWidth: CGFloat, leadingInset: CGFloat, trailingInset: CGFloat) -> Bool {
+    /// Whether the tabs go in the Duo's right strip (instead of the bottom bar, or the sidebar of a wide window).
+    static func usesSideStrip(trailingInset: CGFloat) -> Bool {
         trailingInset >= sideStripMinInset
-            && windowWidth < sidebarMinWidth
-            && windowWidth + leadingInset + trailingInset < sideStripMaxScreenWidth
     }
     /// What the Duo's strip keeps for the system at its top (the clock, and the connection and battery ring, which end ~190 pt
     /// down in its closed screen), which the side bar stays below.
@@ -64,7 +58,7 @@ struct NativeNavigationBar: View {
     }
 }
 
-/// The bar for the iPhone Duo's closed screen: the same glass tabs and Login/Accounts button as `NativeNavigationBar`, but
+/// The bar for the iPhone Duo's right-hand strip (closed or open): the same glass tabs and Login/Accounts button as `NativeNavigationBar`, but
 /// stacked in a column in the strip at the screen's right edge, which the app has no other use for (the clock and battery sit at
 /// the top of it, so the column is anchored at the bottom and never rises above them).
 ///
