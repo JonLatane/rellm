@@ -625,7 +625,7 @@ private struct TimeGridSection: View {
             if item.isStack {
                 Button { openGroup(item.stack, nil) } label: { stackLabel(item) }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("\(item.stack.count) events, from \(model.calendar.timeRange(item.event))")
+                    .accessibilityLabel(stackAccessibilityLabel(item))
                     .accessibilityHint("Opens them")
             } else {
                 Button { open(item.event) } label: { eventLabel(item, height: height) }
@@ -638,6 +638,20 @@ private struct TimeGridSection: View {
         } else {
             eventLabel(item, height: height)
         }
+    }
+
+    /// "12 events at 9:00 AM", or "12 events starting between 9:00 AM and 9:25 AM": the group's own span of start times, not
+    /// one member's start and end.
+    private func stackAccessibilityLabel(_ item: TimeGridItem) -> String {
+        let cal = model.calendar.calendar
+        let style = Date.FormatStyle(date: .omitted, time: .shortened, locale: cal.locale ?? .current, calendar: cal, timeZone: cal.timeZone)
+        let starts = item.stack.map(\.startsAt)
+        guard let first = starts.min(), let last = starts.max() else { return "\(item.stack.count) events" }
+        let from = first.formatted(style)
+        let to = last.formatted(style)
+        return from == to
+            ? "\(item.stack.count) events at \(from)"
+            : "\(item.stack.count) events starting between \(from) and \(to)"
     }
 
     private func eventLabel(_ item: TimeGridItem, height: CGFloat) -> some View {
