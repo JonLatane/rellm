@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Splash, then the native tab bar over the server's native pages.
 struct RootView: View {
@@ -110,7 +111,7 @@ private struct MainTabs: View {
                 .environment(\.statusInset, container.safeAreaInsets.top)
                 // An iPhone hides its status bar in landscape, and on the Duo that is the strip's clock, connection and battery:
                 // they stay up while the strip holds the tabs (the column sits below them), while any other phone keeps its default.
-                .statusBarHidden(stripSide == nil && verticalSizeClass == .compact)
+                .statusBarHidden(stripSide == nil && verticalSizeClass == .compact && UIDevice.current.userInterfaceIdiom == .phone)
                 .ignoresSafeArea(edges: [.top, .bottom])
                 .overlay(alignment: onLeading ? .bottomLeading : .bottomTrailing) {
                     if stripSide != nil {
