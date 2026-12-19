@@ -36,6 +36,17 @@ private struct PullFade: ViewModifier {
     }
 }
 
+/// Where each card is in the row's viewport, for telling a tap on a card from one beside it.
+private struct CardFrameKey: PreferenceKey {
+    static var defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) { value.merge(nextValue()) { $1 } }
+}
+
+/// The cards' frames as last reported. A plain reference, never published: it changes with every frame of a scroll, and only a tap reads it.
+private final class CardFrames {
+    var frames: [String: CGRect] = [:]
+}
+
 /// How far down the top of an event's card is from the top of its own scroll view: at or below 0 it is scrolled to its top.
 private struct CardTopKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
@@ -64,6 +75,7 @@ struct EventPreviewOverlay: View {
     @State private var isClosing = false
     /// Which cards are scrolled to their top (a swipe down only pulls the overlay away from one that is).
     @State private var atTop: [String: Bool] = [:]
+    @State private var cardFrames = CardFrames()
     @Environment(\.appTheme) private var theme
 
     init(preview: EventPreview, safeTop: CGFloat = 0, safeBottom: CGFloat = 0, close: @escaping () -> Void) {
@@ -146,9 +158,10 @@ struct EventPreviewOverlay: View {
                                 .scrollBounceBehavior(.basedOnSize)
                                 // (While the card is being pulled away it doesn't scroll as well.)
                                 .scrollDisabled(swipeAxis == .vertical)
-                                // A tap on a card is the card's: only the space around the cards closes the overlay.
-                                .onTapGesture {}
                                 .frame(width: cardWidth, height: cardHeight)
+                                .background(GeometryReader { geometry in
+                                    Color.clear.preference(key: CardFrameKey.self, value: [event.id: geometry.frame(in: .named("cardRow"))])
+                                })
                                 .id(event.id)
                                 .opacity(event.id == events[index].id ? 1 : 0.7)
                             }
@@ -163,8 +176,13 @@ struct EventPreviewOverlay: View {
                     .contentMargins(.trailing, preview.startsAtLeading ? max(16, proxy.size.width - cardWidth - 16) : max(0, (proxy.size.width - cardWidth) / 2), for: .scrollContent)
                     .frame(height: cardHeight)
                     .animation(Motion.smooth, value: viewed)
+                    .coordinateSpace(name: "cardRow")
+                    .onPreferenceChange(CardFrameKey.self) { cardFrames.frames = $0 }
                     // The space beside and between the cards (the scroll view is as wide as the screen) closes it, as the dimming does.
-                    .onTapGesture(perform: close)
+                    // A tap is checked against where the cards are, so one on a card (its own links and buttons aside) never closes it.
+                    .onTapGesture(count: 1, coordinateSpace: .named("cardRow")) { point in
+                        if !cardFrames.frames.values.contains(where: { $0.contains(point) }) { close() }
+                    }
                     .simultaneousGesture(pullDown)
                 }
                 .padding(.top, padTop)
