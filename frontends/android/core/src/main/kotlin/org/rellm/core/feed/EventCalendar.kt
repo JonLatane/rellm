@@ -170,6 +170,12 @@ data class TimeSlot(
     val lanes: Int,
     /** Every event in a group, in start order; empty for an ordinary block. */
     val stack: List<FeedEvent> = emptyList(),
+    /**
+     * [startMinute]/[endMinute] with their seconds (the grid draws whole minutes): what the grouping tolerances are measured in, so
+     * events 10 minutes 59 seconds apart are not "within 10 minutes".
+     */
+    val exactStart: Double = startMinute.toDouble(),
+    val exactEnd: Double = endMinute.toDouble(),
 ) {
     val isStack: Boolean get() = stack.isNotEmpty()
 
@@ -226,10 +232,19 @@ fun EventCalendar.timeGridDay(date: LocalDate, events: List<FeedEvent>, grouping
         val local = instant.atZone(zone)
         return if (local.toLocalDate() == date) local.hour * 60 + local.minute else 24 * 60
     }
+    // The same, with the seconds.
+    fun wallMinuteExact(instant: Instant): Double {
+        val whole = wallMinute(instant)
+        if (whole >= 24 * 60 || instant <= dayStart) return whole.toDouble()
+        return whole + instant.atZone(zone).second / 60.0
+    }
     val blocks = timed.map { e ->
         val s = wallMinute(e.startsAt)
         val en = wallMinute(maxOf(e.endsAt, e.startsAt))
-        TimeSlot(e, s, maxOf(en, s + MINIMUM_BLOCK_MINUTES).coerceAtMost(24 * 60), 0, 1)
+        val exactS = wallMinuteExact(e.startsAt)
+        val exactEn = wallMinuteExact(maxOf(e.endsAt, e.startsAt))
+        val end = maxOf(en, s + MINIMUM_BLOCK_MINUTES).coerceAtMost(24 * 60)
+        TimeSlot(e, s, end, 0, 1, exactStart = exactS, exactEnd = minOf(24 * 60.0, maxOf(exactEn, exactS + MINIMUM_BLOCK_MINUTES)))
     }
     return TimeGridDay(date, allDay, assignLanes(blocks, groupingAbove))
 }
@@ -246,18 +261,22 @@ private fun assignLanes(blocks: List<TimeSlot>, maxLanes: Int?): List<TimeSlot> 
         for ((_, group) in crowded.groupBy { it.startMinute / slot }.toSortedMap()) {
             if (group.size == 1) { kept += group; continue }
             // As short as any block: what it stands for is in what it opens into, not in its height.
-            kept += stacked(group, group.minOf { it.startMinute } + MINIMUM_BLOCK_MINUTES)
+            kept += stacked(group, group.minOf { it.startMinute } + MINIMUM_BLOCK_MINUTES, 0.0)
         }
         items = kept
     }
     return assignLanes(items)
 }
 
-/** One block standing for all of [group] (several events, or groups): from the earliest start to [endMinute]. */
-private fun stacked(group: List<TimeSlot>, endMinute: Int): TimeSlot {
+/** One block standing for all of [group] (several events, or groups): from the earliest start to [endMinute] ([exactEndMinute], with seconds). */
+private fun stacked(group: List<TimeSlot>, endMinute: Int, exactEndMinute: Double): TimeSlot {
     val members = group.flatMap { it.members }.sortedWith(compareBy<FeedEvent> { it.startsAt }.thenBy { it.id })
     val start = group.minOf { it.startMinute }
-    return TimeSlot(members[0], start, minOf(24 * 60, maxOf(endMinute, start + MINIMUM_BLOCK_MINUTES)), 0, 1, members)
+    val exactStart = group.minOf { it.exactStart }
+    return TimeSlot(
+        members[0], start, minOf(24 * 60, maxOf(endMinute, start + MINIMUM_BLOCK_MINUTES)), 0, 1, members,
+        exactStart = exactStart, exactEnd = minOf(24 * 60.0, maxOf(exactEndMinute, exactStart + MINIMUM_BLOCK_MINUTES)),
+    )
 }
 
 /**
@@ -265,7 +284,7 @@ private fun stacked(group: List<TimeSlot>, endMinute: Int): TimeSlot {
  * [GROUP_START_TOLERANCE_MINUTES] of and ends within [GROUP_END_TOLERANCE_MINUTES] of. The block runs to the latest end among them.
  */
 private fun groupingSimilar(blocks: List<TimeSlot>): List<TimeSlot> {
-    val sorted = blocks.sortedWith(compareBy<TimeSlot>({ it.startMinute }, { it.endMinute }, { it.id }))
+    val sorted = blocks.sortedWith(compareBy<TimeSlot>({ it.exactStart }, { it.exactEnd }, { it.id }))
     val groups = mutableListOf<MutableList<TimeSlot>>()
     for (item in sorted) {
         var index = groups.lastIndex
@@ -273,8 +292,8 @@ private fun groupingSimilar(blocks: List<TimeSlot>): List<TimeSlot> {
         while (index >= 0) {
             val first = groups[index][0]
             // (Groups are in order of their first start: no earlier one can be close enough either.)
-            if (item.startMinute - first.startMinute > GROUP_START_TOLERANCE_MINUTES) break
-            if (kotlin.math.abs(item.endMinute - first.endMinute) <= GROUP_END_TOLERANCE_MINUTES) {
+            if (item.exactStart - first.exactStart > GROUP_START_TOLERANCE_MINUTES) break
+            if (kotlin.math.abs(item.exactEnd - first.exactEnd) <= GROUP_END_TOLERANCE_MINUTES) {
                 groups[index] += item
                 joined = true
                 break
@@ -283,7 +302,7 @@ private fun groupingSimilar(blocks: List<TimeSlot>): List<TimeSlot> {
         }
         if (!joined) groups += mutableListOf(item)
     }
-    return groups.map { if (it.size > 1) stacked(it, it.maxOf { m -> m.endMinute }) else it[0] }
+    return groups.map { if (it.size > 1) stacked(it, it.maxOf { m -> m.endMinute }, it.maxOf { m -> m.exactEnd }) else it[0] }
 }
 
 /**

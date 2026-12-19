@@ -215,6 +215,17 @@ class CrowdedEventGroupingTests {
         assertEquals(listOf(false, false), kinds(listOf(eleven[0], ev("c", clock(19), clock(20))), null))
     }
 
+    @Test fun theTolerancesCountSecondsNotJustWholeMinutes() {
+        fun kinds(a: FeedEvent, b: FeedEvent) = cal.timeGridDay(day, listOf(a, b), groupingAbove = 4).slots.map { it.isStack }
+        val base = ev("a", clock(19), clock(20))
+        // Starts 10 minutes 59 seconds apart (both on the 19th and 29th minute as the grid reads them): too far; exactly 10 minutes: one group.
+        assertEquals(listOf(false, false), kinds(base, event("b", at(clock(19)).plusSeconds(10 * 60 + 59), at(clock(20)).plusSeconds(10 * 60 + 59))))
+        assertEquals(listOf(true), kinds(base, event("b", at(clock(19)).plusSeconds(10 * 60), at(clock(20)).plusSeconds(10 * 60))))
+        // Ends 30 minutes 59 seconds apart: too far; exactly 30 minutes: one group.
+        assertEquals(listOf(false, false), kinds(base, event("b", at(clock(19)), at(clock(20)).plusSeconds(30 * 60 + 59))))
+        assertEquals(listOf(true), kinds(base, event("b", at(clock(19)), at(clock(20)).plusSeconds(30 * 60))))
+    }
+
     @Test fun eventsAtDifferentTimesAreNotPulledIntoAGroup() {
         val events = listOf(ev("early", clock(9), clock(10)), ev("a", clock(19), clock(20)), ev("b", clock(19, 5), clock(20, 10)))
         val slots = cal.timeGridDay(day, events, groupingAbove = 4).slots

@@ -308,7 +308,7 @@ stacks zone span items =
     byDay
         |> Dict.values
         |> List.concatMap (\blocks -> assignLanesGrouping (maxLanes span) blocks |> List.filter .isStack)
-        |> List.map stackOf
+        |> List.map (stackOf zone)
         |> List.sortBy (\stack -> ( stack.startMs, stack.id ))
 
 
@@ -406,8 +406,8 @@ daysFrom first last remaining =
         first :: daysFrom (nextDay first) last (remaining - 1)
 
 
-stackOf : Block -> Stack
-stackOf block =
+stackOf : Time.Zone -> Block -> Stack
+stackOf zone block =
     let
         startMs : Int
         startMs =
@@ -417,8 +417,49 @@ stackOf block =
     , keys = List.map .key block.members
     , sources = block.members |> List.map .source |> uniqueInOrder
     , startMs = startMs
-    , endMs = startMs + round ((block.endMinute - block.startMinute) * 60000)
+    , endMs = instantAtWallMinute zone startMs block.endMinute
     }
+
+
+{-| The instant, on the same local day as `startMs`, at which the wall clock reads `minute` minutes past midnight (1440 =
+the next midnight). A block's length is in wall-clock minutes (that is what the hour rows are labeled by), so on a day
+the clocks change, "start + that many minutes" is an hour off the instant FullCalendar must be given; the guess is
+corrected by how far its own wall-clock reading is from the wanted one.
+-}
+instantAtWallMinute : Time.Zone -> Int -> Float -> Int
+instantAtWallMinute zone startMs minute =
+    let
+        startDay : Int
+        startDay =
+            dayKey zone startMs
+
+        wallSinceMidnight : Int -> Float
+        wallSinceMidnight ms =
+            -- (a block never runs further than into the next day)
+            wallMinutes zone ms + 1440 * toFloat (compare (dayKey zone ms) startDay |> dayOffset)
+
+        correct : Int -> Int
+        correct guess =
+            guess + round ((minute - wallSinceMidnight guess) * 60000)
+
+        first : Int
+        first =
+            startMs + round ((minute - wallSinceMidnight startMs) * 60000)
+    in
+    correct (correct first)
+
+
+dayOffset : Order -> Int
+dayOffset order =
+    case order of
+        LT ->
+            -1
+
+        EQ ->
+            0
+
+        GT ->
+            1
 
 
 uniqueInOrder : List String -> List String

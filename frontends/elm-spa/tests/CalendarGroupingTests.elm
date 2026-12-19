@@ -51,6 +51,26 @@ suite =
 
                     other ->
                         Expect.fail ("expected one stack, got " ++ String.fromInt (List.length other))
+        , test "a stack that crosses a clock change ends at the instant the wall clock says, not an hour off" <|
+            \_ ->
+                let
+                    -- New York on 2026-03-08: at 2:00 EST (07:00Z) the clocks jump to 3:00 EDT.
+                    newYork : Time.Zone
+                    newYork =
+                        Time.customZone -300 [ { start = 29549220, offset = -240 } ]
+
+                    -- 1:55 EST to 3:30 EDT is 95 minutes on the wall clock but only 35 minutes of real time.
+                    start : Int
+                    start =
+                        1772949600000 + 55 * 60000
+
+                    end : Int
+                    end =
+                        start + 35 * 60000
+                in
+                Grouping.stacks newYork Week [ item "a" start end, item "b" start end ]
+                    |> List.map (\s -> ( s.startMs, s.endMs ))
+                    |> Expect.equal [ ( start, end ) ]
         , test "events that only overlap and fit the lanes are not grouped" <|
             \_ ->
                 -- Half an hour apart is not "at the same time", and these three fit in the day view's four lanes.
