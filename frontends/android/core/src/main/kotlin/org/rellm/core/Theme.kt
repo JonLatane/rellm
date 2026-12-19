@@ -45,31 +45,28 @@ data class RGBColor(val red: Double, val green: Double, val blue: Double) {
         val WHITE = RGBColor(1.0, 1.0, 1.0)
         val BLACK = RGBColor(0.0, 0.0, 0.0)
         val DARK_BACKGROUND = RGBColor(0x16181DL)
+
+        /** From `#rrggbb` (what `ServerTheme` produces). */
+        fun fromHex(hex: String): RGBColor = HexRGB.parse(hex).let { RGBColor(it.r / 255.0, it.g / 255.0, it.b / 255.0) }
     }
 }
 
-/** The colors the splash and the tab bar tint use; `BrandPalette` in the iOS app. */
+/**
+ * The colors the splash and everything tinted on the page use; `BrandPalette` in the iOS app. `tint` is the Elm app's
+ * `primaryAnchorColor` -- the variant of the primary color that reads as text on the page (lighter in dark mode, darker in light
+ * mode), the color of every link there -- never the raw primary, which for a saturated navy is unreadable on a dark page.
+ */
 data class BrandPalette(val primary: RGBColor, val onPrimary: RGBColor, val tint: RGBColor) {
     companion object {
         const val MINIMUM_CONTRAST = 3.0
 
         fun of(branding: ServerBranding, dark: Boolean): BrandPalette {
             val primary = branding.primary
-            val navigation = branding.navigation
             // The server's own rule (ColorMeta, as the web app's navbar text): a light color (luma > 0.5) takes black, else white,
             // unless that leaves it hard to read: then whichever of black/white reads better.
             val preferred = if (ColorMeta.fromHex(primary.hex).textColor == "#000000") RGBColor.BLACK else RGBColor.WHITE
             val onPrimary = if (primary.contrast(preferred) >= MINIMUM_CONTRAST) preferred else primary.readableForeground
-            val surface = if (dark) RGBColor.DARK_BACKGROUND else RGBColor.WHITE
-            val readable = listOf(primary, navigation).firstOrNull { it.contrast(surface) >= MINIMUM_CONTRAST }
-            val tint = readable ?: run {
-                val target = if (dark) RGBColor.WHITE else RGBColor.BLACK
-                var adjusted = primary
-                for (step in 1..10) {
-                    if (adjusted.contrast(surface) < MINIMUM_CONTRAST) adjusted = primary.mixed(target, step / 10.0)
-                }
-                adjusted
-            }
+            val tint = RGBColor.fromHex(branding.serverTheme(dark).primaryAnchorColor)
             return BrandPalette(primary, onPrimary, tint)
         }
     }
@@ -163,23 +160,67 @@ data class ServerTheme(val primary: ColorMeta, val nav: ColorMeta, val darkMode:
 
     val primaryColor get() = primary.color
     val primaryTextColor get() = primary.textColor
+    val primaryDarkColor get() = primary.darkColor
+    val primaryLightColor get() = primary.lightColor
+    val primaryLuma get() = primary.luma
+    val primarySaturation get() = primary.saturation
     val primaryBgColor get() = if (darkMode) primary.darkColor else primary.lightColor
+    /**
+     * The color of every link (Elm: `a { color: primaryAnchorColor }`), switch and starred heart: the variant of the primary color
+     * that reads as text on the page background -- the *lighter* one in dark mode, the *darker* one in light mode. A saturated primary
+     * is *not* kept as it is here (see `primaryContrastColor`): Bull City's navy would be unreadable on the dark page.
+     */
     val primaryAnchorColor get() = if (darkMode) primary.lightColor else primary.darkColor
+    /** The raw color when saturated enough to read as itself, else the anchor: a *fill* (`background-color-nav-contrast`), not text on the page. */
     val primaryContrastColor get() = if (primary.saturation > 0.5) primary.color else primaryAnchorColor
+    /**
+     * The color of a link sitting *on* a `primaryColor` fill (Elm: `.background-color-primary:not(.navbar, .account-row) a`), where the
+     * primary's own anchor wouldn't stand out: the nav color's dark variant on a light fill (`primaryLuma > 0.55`), its light variant otherwise.
+     */
+    val linkOnPrimaryColor get() = if (primary.luma > 0.55) nav.darkColor else nav.lightColor
+
+    /**
+     * Native addition (Elm has no such identifier): the text on a solid *anchor* fill -- a button, a count badge, a selected chip.
+     * Elm pairs an anchor fill with `backgroundColor`, which reads on every anchor except where the anchor is itself near the page
+     * color's lightness (a vivid green `#00b200` stays its own anchor in light mode, 2.85:1 against white), so this keeps the
+     * background when it reads at [BrandPalette.MINIMUM_CONTRAST] and otherwise takes black or white, whichever reads better.
+     */
+    val onPrimaryAnchorColor get() = legibleOn(primaryAnchorColor)
+    /** [onPrimaryAnchorColor] for an `accentAnchorColor` fill. */
+    val onAccentAnchorColor get() = legibleOn(accentAnchorColor)
+
+    private fun legibleOn(fill: String): String {
+        val fillColor = RGBColor.fromHex(fill)
+        val preferred = RGBColor.fromHex(backgroundColor)
+        return (if (fillColor.contrast(preferred) >= BrandPalette.MINIMUM_CONTRAST) preferred else fillColor.readableForeground).hex
+    }
 
     val navColor get() = nav.color
     val navTextColor get() = nav.textColor
+    val navDarkColor get() = nav.darkColor
+    val navLightColor get() = nav.lightColor
+    val navLuma get() = nav.luma
+    val navSaturation get() = nav.saturation
     val navBgColor get() = if (darkMode) nav.lightColor else nav.darkColor
     val navAnchorColor get() = if (darkMode) nav.lightColor else nav.darkColor
     val navContrastColor get() = if (nav.saturation > 0.5) nav.color else navAnchorColor
 
     val accentColor get() = accent.color
     val accentTextColor get() = accent.textColor
+    val accentDarkColor get() = accent.darkColor
+    val accentLightColor get() = accent.lightColor
+    val accentLuma get() = accent.luma
+    val accentSaturation get() = accent.saturation
     val accentBgColor
         get() = if (accentIsPrimary) (if (darkMode) accent.darkColor else accent.lightColor)
         else (if (darkMode) accent.lightColor else accent.darkColor)
     val accentAnchorColor get() = if (darkMode) accent.lightColor else accent.darkColor
     val accentContrastColor get() = if (accent.saturation > 0.5) accent.color else accentAnchorColor
+
+    // Translucent washes (CSS `#rrggbbaa`/`#rgba`, as Elm emits them)
+    val transparentBackgroundColor get() = if (darkMode) "#000A" else "#FFFA"
+    val transparentPrimaryColor get() = primary.color + "F0"
+    val barelyTransparentBackgroundColor get() = if (darkMode) "#000D" else "#FFFD"
 
     companion object {
         /**
@@ -189,9 +230,6 @@ data class ServerTheme(val primary: ColorMeta, val nav: ColorMeta, val darkMode:
         const val CARD_BORDER_ALPHA = 0x80 / 255.0
         const val CARD_WASH_ALPHA = 0x05 / 255.0
 
-        fun of(branding: ServerBranding, dark: Boolean) = ServerTheme(
-            ColorMeta.fromArgb(branding.primaryColor ?: ServerBranding.DEFAULT_PRIMARY_COLOR),
-            ColorMeta.fromArgb(branding.navigationColor ?: ServerBranding.DEFAULT_NAVIGATION_COLOR), dark,
-        )
+        fun of(branding: ServerBranding, dark: Boolean) = branding.serverTheme(dark)
     }
 }

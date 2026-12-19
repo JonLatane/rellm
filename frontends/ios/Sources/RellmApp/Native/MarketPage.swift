@@ -382,7 +382,7 @@ struct ProductCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 12) {
-                Image(systemName: product.kind.systemImage).font(.title2).foregroundStyle(theme.accent).frame(width: 34)
+                Image(systemName: product.kind.systemImage).font(.title2).foregroundStyle(theme.anchor).frame(width: 34)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(product.title).font(.headline)
                     if !product.summary.isEmpty { Text(product.summary).font(.subheadline).foregroundStyle(.secondary) }
@@ -427,7 +427,7 @@ struct ProductCard: View {
             Button(action: buy) {
                 if buying { ProgressView() } else { Text(resumable == nil ? "Buy" : "Resume") }
             }
-            .buttonStyle(.borderedProminent)
+            .brandProminent()
             .disabled(buying || !canBuy)
         }
     }
@@ -439,7 +439,7 @@ struct SubscriptionRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: item.kind.systemImage).foregroundStyle(theme.accent).frame(width: 28)
+            Image(systemName: item.kind.systemImage).foregroundStyle(theme.anchor).frame(width: 28)
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.title).font(.subheadline.weight(.semibold))
                 Text(detail).font(.caption).foregroundStyle(.secondary)

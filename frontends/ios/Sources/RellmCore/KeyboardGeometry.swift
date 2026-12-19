@@ -1,4 +1,9 @@
 import Foundation
+#if canImport(CoreGraphics)
+// On Apple platforms `CGRect`'s members (`height`, `maxY`, ...) come from CoreGraphics; Foundation alone no longer exposes them to
+// a Swift package build. On Linux, Foundation provides them.
+import CoreGraphics
+#endif
 
 /// How much of a window's bottom the on-screen keyboard covers. Pure geometry, so the rules for what counts as "covering" are
 /// tested on Linux; the app feeds it the keyboard's end frame from UIKit's notification (screen coordinates).

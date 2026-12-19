@@ -160,12 +160,7 @@ serverRules darkMode mainTheme mainFrontendHost server =
     in
     String.concat
         [ colorRule (withDescendantsAndDirectPriority selector ".background-color-primary") theme.primaryColor theme.primaryTextColor
-        , textColorRule (selector ++ ".background-color-primary:not(.navbar, .account-row) a") <|
-            if theme.primaryLuma > 0.55 then
-                theme.navDarkColor
-
-            else
-                theme.navLightColor
+        , textColorRule (selector ++ ".background-color-primary:not(.navbar, .account-row) a") theme.linkOnPrimaryColor
         , colorRule (withDescendantsAndDirectPriority selector ".background-color-primary-5") (theme.primaryColor ++ "05") theme.textColor
         , colorRule (withDescendantsAndDirectPriority selector ".background-color-primary-10") (theme.primaryColor ++ "10") theme.textColor
         , colorRule (withDescendantsAndDirectPriority selector ".background-color-primary-25") (theme.primaryColor ++ "40") theme.textColor
