@@ -1,5 +1,39 @@
 import SwiftUI
 
+/// What the open iPhone Duo (both halves of the screen, not split between two apps) uses for its navigation tabs.
+enum DuoOpenLayout: String, CaseIterable, Identifiable {
+    /// The bottom bar held upright, the side strip in landscape (how the Duo has always been).
+    case bottomAndStrip
+    /// The sidebar of an iPad or a Mac window, held either way.
+    case sidebar
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .bottomAndStrip: return "Bottom Nav Portrait, Control Strip Landscape"
+        case .sidebar: return "Sidebar Navigation"
+        }
+    }
+}
+
+/// How the Duo's side strip finds how much room the system's status area (and any Live Activities in it) takes at the top.
+enum LiveActivityMode: String, CaseIterable, Identifiable {
+    /// Follow the status area the system reports (the default): room for Live Activities only while they show.
+    case measured
+    /// Ignore it: always leave room for two.
+    case fixed
+    /// Leave room for two, as `fixed` does, but draw guide lines (`StatusGuides`) showing what the system reports and what `measured`
+    /// would do with it, to check on the device whether the reading includes Live Activities before trusting it to shrink the room.
+    case check
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .measured: return "On"
+        case .fixed: return "Off"
+        case .check: return "Check"
+        }
+    }
+}
+
 /// The reader's own settings, the Accounts panel's Settings and Debug tabs (the web app's `Shared.UserPreferences` and `DebugTab`).
 ///
 /// Settings are kept on the device. The Debug switches are for this run of the app only and start off, as on the web.
@@ -11,6 +45,10 @@ final class UserPreferences: ObservableObject {
     private static let embedsKey = "rellm.prefs.disabledEmbeds.v1"
     private static let pushKey = "rellm.prefs.pushNotifications.v1"
     private static let groupEventsKey = "rellm.prefs.groupCrowdedEvents.v1"
+    private static let liveActivitiesKey = "rellm.prefs.detectLiveActivities.v1"
+    private static let liveActivityModeKey = "rellm.prefs.liveActivityMode.v1"
+    private static let duoLayoutKey = "rellm.prefs.duoOpenLayout.v1"
+    private static let duoStripKey = "rellm.duo.stripWidth.v1"
 
     /// "Default Posts Feed": the reader's own choice of the feed Posts starts on; nil (never chosen) follows the main server's
     /// `PostSettings.default_sort`.
@@ -29,6 +67,20 @@ final class UserPreferences: ObservableObject {
     /// event is its own block, side by side however many there are.
     @Published private(set) var groupsCrowdedEvents: Bool
 
+    /// Debug "Detect Live Activities", iPhone Duo only (starts `.measured`): size the side strip's navigation column from the status area
+    /// the system reports, so it leaves room for Live Activities only while they are showing; `.fixed` always leaves room for two;
+    /// `.check` does that and draws guides to verify the reading. Kept on the device like the other settings, and not reset when the
+    /// admin goes: it is a working default, not a switch to leave on.
+    @Published private(set) var liveActivityMode: LiveActivityMode
+
+    /// "iPhone Duo: Open Non-Split Navigation Tabs": the open display's navigation when one app has all of it (split between two apps it
+    /// always gets the strip). Takes effect at once.
+    @Published private(set) var duoOpenLayout: DuoOpenLayout
+    /// How wide the Duo's side strip is, as last seen (an inset of at least `NavBarMetrics.sideStripMinInset`): nil until the app has
+    /// run on a Duo with the strip showing. It is how the app knows it is on a Duo when it has no strip of its own to see -- the half of a
+    /// split screen away from the system's strip has no inset -- and how wide a strip to draw there.
+    @Published private(set) var duoStripWidth: CGFloat?
+
     /// Debug: show the posts a server features through its own tabs, Home and pins (hidden from its feed by default).
     @Published private(set) var showCustomNavPosts = false
     /// Debug: show Mastodon/Bluesky posts flagged sensitive that carry media (hidden from feeds by default).
@@ -44,6 +96,30 @@ final class UserPreferences: ObservableObject {
         disabledEmbeds = Set(saved)
         pushEnabled = defaults.object(forKey: Self.pushKey) as? Bool ?? true
         groupsCrowdedEvents = defaults.object(forKey: Self.groupEventsKey) as? Bool ?? true
+        // (An earlier build kept this as an on/off switch.)
+        liveActivityMode = defaults.string(forKey: Self.liveActivityModeKey).flatMap(LiveActivityMode.init(rawValue:))
+            ?? ((defaults.object(forKey: Self.liveActivitiesKey) as? Bool ?? true) ? .measured : .fixed)
+        duoOpenLayout = defaults.string(forKey: Self.duoLayoutKey).flatMap(DuoOpenLayout.init(rawValue:)) ?? .bottomAndStrip
+        duoStripWidth = (defaults.object(forKey: Self.duoStripKey) as? Double).map { CGFloat($0) }
+    }
+
+    func setDuoOpenLayout(_ layout: DuoOpenLayout) {
+        guard layout != duoOpenLayout else { return }
+        duoOpenLayout = layout
+        defaults.set(layout.rawValue, forKey: Self.duoLayoutKey)
+    }
+
+    /// The window had a side strip this wide (see `duoStripWidth`).
+    func rememberDuoStrip(width: CGFloat) {
+        guard width >= NavBarMetrics.sideStripMinInset, abs(width - (duoStripWidth ?? 0)) > 0.5 else { return }
+        duoStripWidth = width
+        defaults.set(Double(width), forKey: Self.duoStripKey)
+    }
+
+    func setLiveActivityMode(_ mode: LiveActivityMode) {
+        guard mode != liveActivityMode else { return }
+        liveActivityMode = mode
+        defaults.set(mode.rawValue, forKey: Self.liveActivityModeKey)
     }
 
     func setGroupsCrowdedEvents(_ on: Bool) {

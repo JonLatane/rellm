@@ -32,6 +32,53 @@ enum NavBarMetrics {
         if upright && windowSize.width + leadingInset + trailingInset >= sideStripMaxPortraitScreenWidth { return nil }
         return trailingInset >= leadingInset ? .trailing : .leading
     }
+    /// How the open or closed Duo navigates right now.
+    struct DuoNavigation: Equatable {
+        /// Where the column of tabs is, or nil for the bottom bar (or the sidebar of a wide window).
+        var stripSide: StripSide?
+        /// Width the window gives up, at the `stripSide` edge, to a column the system has no strip for: the half of a split screen away
+        /// from the system's strip. 0 where the strip is real (its own inset) or there is none.
+        var syntheticWidth: CGFloat = 0
+        /// The sidebar, whatever the window's width (the open Duo's "Sidebar Navigation").
+        var forcesSidebar = false
+    }
+
+    /// The navigation for a window: the side strip where the system keeps one (`sideStrip`), and on the open display (a screen at least
+    /// `sideStripMaxPortraitScreenWidth` across) also
+    /// - **split screen** (the window narrower than the screen): the column on the window's outer edge -- the left one for the app at the
+    ///   left, the right one for the app at the right. The half beside the system's strip already has its inset; the other half has none,
+    ///   so it makes room itself, `knownStrip` wide (what the strip measured when last seen), once the app knows it is on a Duo;
+    /// - **the whole display**: the bottom bar held upright and the strip in landscape, or -- "Sidebar Navigation" -- the sidebar either way.
+    /// With no `placement` (the system wouldn't say) the window is taken to fill the screen, which leaves the strip as it was.
+    static func navigation(
+        windowSize: CGSize, leadingInset: CGFloat, trailingInset: CGFloat,
+        placement: WindowPlacement?, knownStrip: CGFloat?, openLayout: DuoOpenLayout
+    ) -> DuoNavigation {
+        let real = sideStrip(windowSize: windowSize, leadingInset: leadingInset, trailingInset: trailingInset)
+        let isDuo = max(leadingInset, trailingInset) >= sideStripMinInset || knownStrip != nil
+        guard isDuo, let placement, min(placement.screen.width, placement.screen.height) >= sideStripMaxPortraitScreenWidth else {
+            return DuoNavigation(stripSide: real)
+        }
+        let tolerance: CGFloat = 1
+        let window = placement.window
+        let split = window.width < placement.screen.width - tolerance || window.height < placement.screen.height - tolerance
+        guard split else {
+            return openLayout == .sidebar ? DuoNavigation(stripSide: nil, forcesSidebar: true) : DuoNavigation(stripSide: real)
+        }
+        let atLeft = window.minX <= tolerance
+        let atRight = window.maxX >= placement.screen.width - tolerance
+        guard atLeft != atRight else { return DuoNavigation(stripSide: real) }
+        let side: StripSide = atLeft ? .leading : .trailing
+        if (side == .leading ? leadingInset : trailingInset) >= sideStripMinInset { return DuoNavigation(stripSide: side) }
+        guard let knownStrip else { return DuoNavigation(stripSide: real) }
+        return DuoNavigation(stripSide: side, syntheticWidth: knownStrip)
+    }
+    /// A column inside a split-screen window has no status area above it (the system's is at the screen's strip, in the other half or
+    /// beside this one), so it keeps just the margins.
+    static func splitStripRoom(safeBottom: CGFloat) -> StripRoom {
+        StripRoom(top: sideStripLandscapeTopMargin, bottom: bottomPadding(safeBottom: safeBottom))
+    }
+
     /// The room the strip's column leaves free at the screen's top and bottom edges, in points from those edges.
     struct StripRoom: Equatable {
         var top: CGFloat
@@ -47,19 +94,39 @@ enum NavBarMetrics {
     ///   half a turn), so the column stops short of it there and has the rest of the strip's height.
     /// - On its side the *open* display always draws the status (it is an iPad's), at the top of the strip on either side, so the
     ///   column starts below that.
-    static func sideStripRoom(screen: CGSize, side: StripSide, safeBottom: CGFloat) -> StripRoom {
+    ///
+    /// `statusExtent` is how far down the strip the system's status area reaches right now (`StatusAreaProbe`): given, the top reserve
+    /// follows it -- room for Live Activities only while they are showing; nil (not measured, or the setting is off) keeps the
+    /// worst case, room for two.
+    static func sideStripRoom(screen: CGSize, side: StripSide, safeBottom: CGFloat, statusExtent: CGFloat? = nil) -> StripRoom {
         let padding = bottomPadding(safeBottom: safeBottom)
         if screen.height > screen.width {
-            return StripRoom(top: sideStripPortraitTopReserve, bottom: safeBottom + padding)
+            return StripRoom(
+                top: topReserve(statusExtent, floor: sideStripPortraitTopFloor, worst: sideStripPortraitTopReserve),
+                bottom: safeBottom + padding)
         }
         if min(screen.width, screen.height) >= sideStripMaxPortraitScreenWidth {
-            return StripRoom(top: sideStripOpenLandscapeTopReserve, bottom: padding)
+            return StripRoom(
+                top: topReserve(statusExtent, floor: sideStripOpenLandscapeTopFloor, worst: sideStripOpenLandscapeTopReserve),
+                bottom: padding)
         }
         switch side {
         case .trailing: return StripRoom(top: sideStripLandscapeTopMargin, bottom: max(padding, sideStripCameraClearance))
         case .leading: return StripRoom(top: max(sideStripLandscapeTopMargin, sideStripCameraClearance), bottom: padding)
         }
     }
+    /// The reserve for a measured status area: what it reaches plus a margin, never less than `floor` (the status with no Live Activity,
+    /// as measured from screenshots -- a reading below it can't be the whole status area) and never more than `maxTopReserve` (a reading
+    /// that large is not a status area). Unmeasured, the worst case.
+    static func topReserve(_ extent: CGFloat?, floor: CGFloat, worst: CGFloat) -> CGFloat {
+        guard let extent, extent > 0 else { return worst }
+        return min(maxTopReserve, max(floor, extent + sideStripStatusMargin))
+    }
+    /// The status ends ~190 pt down upright with no Live Activity, ~110 pt on the open display in landscape; a margin below each.
+    static let sideStripPortraitTopFloor: CGFloat = 200
+    static let sideStripOpenLandscapeTopFloor: CGFloat = 120
+    static let sideStripStatusMargin: CGFloat = 12
+    static let maxTopReserve: CGFloat = 400
     /// Held upright the status ends ~248 pt down with two Live Activities showing (their pills come first in the strip: in the
     /// screenshots a sports score and a camera indicator) -- ~190 pt with none -- so this is the worst case measured, with a margin. There is no way to ask how
     /// many are showing, so the column always leaves room for two; a third would still overlap it.

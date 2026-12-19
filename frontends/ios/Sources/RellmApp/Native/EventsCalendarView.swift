@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// The Events calendar, as the web app's FullCalendar one: a month of days with each event a colored chip in its day, a week of
 /// day columns with every event a block placed (and sized) by the hours it covers, or a single day the same way -- never a
@@ -33,16 +34,19 @@ struct EventsCalendarView: View {
                 // Every span is three pages side by side, of which a swipe (or an arrow, or "Today") slides to the one before or
                 // after: the month by whole months, the week by days (up to a week), the day by days.
                 switch model.span {
-                case .month: MonthGrid(model: model, pager: pager, strip: strip, palette: palette, open: open)
+                case .month: MonthGrid(model: model, pager: pager, strip: strip, palette: palette, open: { open($0, from: $1, palette: palette) })
                 case .week:
                     TimeGridSection(
                         model: model, pager: pager, strip: strip, grids: model.panGrids(groupingAbove: groupingLanes), groups: preferences.groupsCrowdedEvents,
-                        visibleStart: 7, visibleCount: 7, palette: palette, open: open, openGroup: openGroup,
+                        visibleStart: 7, visibleCount: 7, palette: palette, open: { open($0, from: $1, palette: palette) },
+                        openGroup: { openGroup($0, selecting: $1, from: $2, palette: palette) },
                         showDay: { if pager.tapsAllowed { model.showDay($0) } })
                 case .day:
                     TimeGridSection(
                         model: model, pager: pager, strip: strip, grids: model.panGrids(groupingAbove: groupingLanes), groups: preferences.groupsCrowdedEvents,
-                        visibleStart: 1, visibleCount: 1, palette: palette, open: open, openGroup: openGroup, showDay: nil)
+                        visibleStart: 1, visibleCount: 1, palette: palette,
+                        open: { open($0, from: $1, palette: palette) },
+                        openGroup: { openGroup($0, selecting: $1, from: $2, palette: palette) }, showDay: nil)
                 }
                 if !model.failedHosts.isEmpty {
                     Label("Couldn't load events from \(model.failedHosts.joined(separator: ", "))", systemImage: "exclamationmark.circle")
@@ -167,25 +171,66 @@ struct EventsCalendarView: View {
             return EventPalette(colors: colors, fallback: (theme.bar, theme.onBar))
         }
 
-        private func open(_ event: FeedEvent) {
+        private func open(_ event: FeedEvent, from frame: CGRect?, palette: EventPalette) {
             // A sweep through the calendar that happens to end (or begin) on an event is not a tap on it.
             guard !pager.swallowsTap, !TabSwipeGuard.swallowsTap else { return }
             let window = model.calendar.previewWindow(of: model.events, around: event.id)
             guard !window.isEmpty else { return }
             withAnimation(Motion.smooth) {
-                session.eventPreview = EventPreview(events: window, selectedId: event.id, calendar: model.calendar, unverifiedAuthors: unverifiedAuthors)
+                session.eventPreview = EventPreview(
+                    events: window, selectedId: event.id, calendar: model.calendar, unverifiedAuthors: unverifiedAuthors,
+                    origin: frame, originColor: palette(event.source).fill)
             }
         }
 
         /// A group of events (a block standing for many at about the same time, an all-day strip's "+N more") opens in the
         /// preview overlay -- the same one a single event opens -- with all of them, the first at the left.
-        private func openGroup(_ events: [FeedEvent], selecting id: String?) {
+        private func openGroup(_ events: [FeedEvent], selecting id: String?, from frame: CGRect?, palette: EventPalette) {
             guard !pager.swallowsTap, !TabSwipeGuard.swallowsTap, let first = events.first else { return }
             withAnimation(Motion.smooth) {
                 session.eventPreview = EventPreview(
-                    events: events, selectedId: id ?? first.id, calendar: model.calendar, startsAtLeading: true, unverifiedAuthors: unverifiedAuthors)
+                    events: events, selectedId: id ?? first.id, calendar: model.calendar, startsAtLeading: true, unverifiedAuthors: unverifiedAuthors,
+                    origin: frame, originColor: palette(first.source).fill)
             }
         }
+    }
+}
+
+/// Where a view is on the window, asked for only when needed -- a chip when it is tapped -- rather than tracked while the calendar pans
+/// and scrolls (a frame preference on every chip would re-run on every frame of a pan).
+final class ViewFrameBox {
+    weak var view: UIView?
+    var windowFrame: CGRect? {
+        guard let view, view.window != nil else { return nil }
+        return view.convert(view.bounds, to: nil)
+    }
+}
+
+private struct ViewFrameMarker: UIViewRepresentable {
+    let box: ViewFrameBox
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        box.view = view
+        return view
+    }
+    func updateUIView(_ uiView: UIView, context: Context) { box.view = uiView }
+}
+
+/// A `Button` whose action is handed where the button is on the window at the moment it is tapped.
+struct FrameCapturingButton<Label: View>: View {
+    let action: (CGRect?) -> Void
+    let label: () -> Label
+    @State private var box = ViewFrameBox()
+
+    init(action: @escaping (CGRect?) -> Void, @ViewBuilder label: @escaping () -> Label) {
+        self.action = action
+        self.label = label
+    }
+
+    var body: some View {
+        Button { action(box.windowFrame) } label: { label().background(ViewFrameMarker(box: box)) }
     }
 }
 
@@ -204,7 +249,7 @@ private struct MonthGrid: View {
     @ObservedObject var pager: CalendarPager
     let strip: Bool
     let palette: EventPalette
-    let open: (FeedEvent) -> Void
+    let open: (FeedEvent, CGRect?) -> Void
     @Environment(\.appTheme) private var theme
     @State private var width: CGFloat = 0
     @State private var panIsSideways: Bool?
@@ -306,7 +351,7 @@ private struct MonthGrid: View {
 
     private func chip(_ event: FeedEvent) -> some View {
         let colors = palette(event.source)
-        return Button { open(event) } label: {
+        return FrameCapturingButton(action: { open(event, $0) }) {
             Text(event.title)
                 .font(.system(size: 9.5, weight: .semibold))
                 .lineLimit(1)
@@ -361,9 +406,10 @@ private struct TimeGridSection: View {
     let visibleStart: Int
     let visibleCount: Int
     let palette: EventPalette
-    let open: (FeedEvent) -> Void
+    /// Opens an event's card, with where its chip was on the window (the overlay grows out of it).
+    let open: (FeedEvent, CGRect?) -> Void
     /// Opens a group of events as a row of cards, the second argument being the one in the middle (nil: the first).
-    let openGroup: ([FeedEvent], String?) -> Void
+    let openGroup: ([FeedEvent], String?, CGRect?) -> Void
     let showDay: ((Date) -> Void)?
     @Environment(\.appTheme) private var theme
     /// Whether the drag in progress is a sideways one (nil: not decided). A horizontal drag pans the days, following the
@@ -501,7 +547,7 @@ private struct TimeGridSection: View {
                     VStack(spacing: 2) {
                         ForEach(grid.allDay.prefix(limit)) { event in
                             let colors = palette(event.source)
-                            Button { open(event) } label: {
+                            FrameCapturingButton(action: { open(event, $0) }) {
                                 Text(event.title)
                                     .font(.system(size: 9.5, weight: .semibold))
                                     .lineLimit(1)
@@ -513,7 +559,7 @@ private struct TimeGridSection: View {
                             .buttonStyle(.plain)
                         }
                         if limit < grid.allDay.count {
-                            Button { openGroup(grid.allDay, grid.allDay[limit].id) } label: {
+                            FrameCapturingButton(action: { openGroup(grid.allDay, grid.allDay[limit].id, $0) }) {
                                 Text("+\(grid.allDay.count - limit) more")
                                     .font(.system(size: 9.5, weight: .semibold))
                                     .foregroundStyle(.secondary)
@@ -624,12 +670,12 @@ private struct TimeGridSection: View {
     private func block(_ item: TimeGridItem, height: CGFloat, interactive: Bool) -> some View {
         if interactive {
             if item.isStack {
-                Button { openGroup(item.stack, nil) } label: { stackLabel(item) }
+                FrameCapturingButton(action: { openGroup(item.stack, nil, $0) }) { stackLabel(item) }
                     .buttonStyle(.plain)
                     .accessibilityLabel(stackAccessibilityLabel(item))
                     .accessibilityHint("Opens them")
             } else {
-                Button { open(item.event) } label: { eventLabel(item, height: height) }
+                FrameCapturingButton(action: { open(item.event, $0) }) { eventLabel(item, height: height) }
                     .buttonStyle(.plain)
                     .accessibilityLabel("\(item.event.title), \(model.calendar.timeRange(item.event))")
                     .accessibilityHint("Opens the event")

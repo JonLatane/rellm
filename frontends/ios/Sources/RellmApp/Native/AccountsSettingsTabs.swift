@@ -137,6 +137,23 @@ private struct SettingsTab: View {
                         .font(.subheadline)
                     }
                 }
+                // Only once the app has seen the Duo's strip (`UserPreferences.duoStripWidth`): no one else has the choice.
+                if preferences.duoStripWidth != nil {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("iPhone Duo: Open Non-Split Navigation Tabs").font(.subheadline.weight(.semibold))
+                        Picker(
+                            "iPhone Duo: Open Non-Split Navigation Tabs",
+                            selection: Binding(get: { preferences.duoOpenLayout }, set: { preferences.setDuoOpenLayout($0) })
+                        ) {
+                            ForEach(DuoOpenLayout.allCases) { layout in Text(layout.title).tag(layout) }
+                        }
+                        .pickerStyle(.menu)
+                        .tint(theme.accent)
+                        .labelsHidden()
+                        Text("Where the tabs go when one app has the whole open display. Split between two apps, each half always has the control strip, on the outer edge. Applies at once.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
@@ -145,9 +162,12 @@ private struct SettingsTab: View {
     }
 }
 
-/// Debug (admins): what feeds leave out by default. Lasts until the app closes.
+/// Debug (admins): what feeds leave out by default (lasts until the app closes), and working defaults for things that can't be
+/// checked without a device -- on in the build, so they can be switched off from here if they misbehave, instead of waiting for
+/// another build (these are kept on the device).
 private struct DebugTab: View {
     @ObservedObject var preferences: UserPreferences
+    @EnvironmentObject private var statusArea: StatusAreaProbe
     @Environment(\.appTheme) private var theme
 
     var body: some View {
@@ -161,6 +181,17 @@ private struct DebugTab: View {
                     isOn: Binding(get: { preferences.showSensitiveMediaPosts }, set: preferences.setShowSensitiveMediaPosts))
                 Text("Posts Mastodon flags \"sensitive\", or Bluesky puts any content label on (porn, sexual, nudity, graphic-media, ...), are hidden from feeds by default. Shown, they carry a notice and a tap to view the media.")
                     .font(.caption).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Detect Live Activities")
+                    Picker("Detect Live Activities", selection: Binding(get: { preferences.liveActivityMode }, set: { preferences.setLiveActivityMode($0) })) {
+                        ForEach(LiveActivityMode.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                }
+                Text("iPhone Duo only. On (the default): the navigation strip leaves room below the status area only as far as the system's status area reaches, so Live Activities push it down while they show. Off: it always leaves room for two. Check: room for two, as Off, with guide lines across the page -- red where the system says the status area ends, orange where On would start the tabs, blue where they start now. With a Live Activity showing, a red line above its lower edge means the reading leaves Live Activities out, and On would overlap them. Kept on this device.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Text(readout).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                Text(placementReadout).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             }
             .tint(theme.accent)
             .font(.subheadline)
@@ -168,5 +199,19 @@ private struct DebugTab: View {
             .padding(16)
         }
         .scrollBounceBehavior(.basedOnSize)
+    }
+
+    /// Where the system says the window is, for split screen: the layout goes by it.
+    private var placementReadout: String {
+        guard let place = statusArea.placement else { return "Window: position not reported" }
+        let r = place.window
+        return "Window: \(Int(r.minX.rounded())),\(Int(r.minY.rounded())) \(Int(r.width.rounded())) x \(Int(r.height.rounded())) pt on a \(Int(place.screen.width.rounded())) x \(Int(place.screen.height.rounded())) pt screen; strip \(statusArea.knownStrip.map { "\(Int($0.rounded())) pt" } ?? "not seen yet")"
+    }
+
+    /// What the system reports, whatever the switch says, so a screenshot shows whether the number follows Live Activities.
+    private var readout: String {
+        let frame = statusArea.reported
+        guard frame.height > 0 else { return "Status area: not reported (no status bar showing)" }
+        return "Status area: \(Int(frame.minX.rounded())),\(Int(frame.minY.rounded())) \(Int(frame.width.rounded())) x \(Int(frame.height.rounded())) pt, reaches \(Int(frame.maxY.rounded())) pt down"
     }
 }
