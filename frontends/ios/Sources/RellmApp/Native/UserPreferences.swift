@@ -135,6 +135,8 @@ final class UserPreferences: ObservableObject {
         guard on != recoversStuckPreview else { return }
         recoversStuckPreview = on
         defaults.set(on, forKey: Self.recoverPreviewKey)
+    }
+
     func setLiftsAccountsAboveKeyboard(_ on: Bool) {
         guard on != liftsAccountsAboveKeyboard else { return }
         liftsAccountsAboveKeyboard = on
