@@ -212,7 +212,14 @@ struct EventPreviewOverlay: View {
         }
         .onChange(of: isSwiping) { _, swiping in
             guard !swiping else { return }
-            settlePull()
+            guard recoversStuck else { return settlePull() }
+            // The end of a drag can report this before `onEnded`, which needs the pull and its axis to decide on closing: give it a beat
+            // (it settles or closes, and either way invalidates this). A touch that was cancelled has no `onEnded`, so this does it.
+            let token = pullToken
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                guard pullToken == token else { return }
+                settlePull()
+            }
         }
         // (Once it is gone, no delayed check may close a later preview.)
         .onDisappear { pullToken += 1 }
@@ -285,9 +292,7 @@ struct EventPreviewOverlay: View {
                 }
             }
             .onEnded { drag in
-                guard !isClosing else { return }
-                // (With the safety nets on, the end is acted on even if `isSwiping` going false got there first and reset the axis.)
-                guard swipeAxis == .vertical || (recoversStuck && pull.value > 0) else { return }
+                guard swipeAxis == .vertical, !isClosing else { return }
                 if drag.translation.height > 110 || drag.predictedEndTranslation.height > 380 {
                     isClosing = true
                     if Motion.reduced {
