@@ -64,7 +64,7 @@ struct AccountsTabs<Accounts: View>: View {
     }
 }
 
-/// Settings: the feed Posts starts on, and which networks' links embed.
+/// Settings: notifications, the feed Posts starts on, how the calendar treats crowded days, and which networks' links embed.
 private struct SettingsTab: View {
     @ObservedObject var preferences: UserPreferences
     @EnvironmentObject private var app: AppModel
@@ -112,6 +112,17 @@ private struct SettingsTab: View {
                         Button("Use the server's choice") { withAnimation(Motion.smooth) { preferences.setPostsSort(nil) } }
                             .font(.caption.weight(.medium))
                     }
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Calendar").font(.subheadline.weight(.semibold))
+                    Toggle(
+                        "Group Crowded Events",
+                        isOn: Binding(get: { preferences.groupsCrowdedEvents }, set: { preferences.setGroupsCrowdedEvents($0) })
+                    )
+                    .tint(theme.accent)
+                    .font(.subheadline)
+                    Text("In the calendar's week and day, events at about the same time (starting within minutes of each other, ending within half an hour) become one block that opens all of them. Off, each is its own block, side by side.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Embeds").font(.subheadline.weight(.semibold))

@@ -12,7 +12,14 @@ struct TimeGridItem: Identifiable, Equatable, Sendable {
     /// The lane (0-based) among `lanes` overlapping events, left to right.
     var lane: Int
     var lanes: Int
-    var id: String { event.id }
+    /// For a *group* -- many events at about the same time, drawn as one block that opens into a row of their cards (see
+    /// `EventCalendar.timeGridDay(_:events:groupingAbove:)`) -- every event in it, in start order; empty for an ordinary block.
+    /// `event` is then the first of them.
+    var stack: [FeedEvent] = []
+    var isStack: Bool { !stack.isEmpty }
+    /// Every event this block stands for.
+    var members: [FeedEvent] { isStack ? stack : [event] }
+    var id: String { isStack ? "stack:\(event.id)" : event.id }
 }
 
 /// What one day's column of the week or day view holds: the events that fill whole days (shown in the strip above the hours)
@@ -30,7 +37,15 @@ extension EventCalendar {
     /// Lays `events` out in the column for `day`: those that touch the day, split into all-day and timed, the timed ones
     /// clipped to the day (an event that runs past midnight fills the rest of this column and the start of the next) and
     /// divided into side-by-side lanes wherever they overlap.
-    func timeGridDay(_ day: Date, events: [FeedEvent]) -> TimeGridDay {
+    ///
+    /// `groupingAbove` turns grouping on (`nil`: never, every event is its own block):
+    /// - events at about the same time -- starting within `groupStartToleranceMinutes` of each other and ending within
+    ///   `groupEndToleranceMinutes` of each other, so 7:00-8:00 and 7:00-8:30 are "2 events" -- become one block each
+    ///   (`TimeGridItem.stack`), however few there are;
+    /// - and where more than `groupingAbove` blocks would still have to sit side by side, the ones that start in the same
+    ///   `EventCalendar.groupingSlots` minutes are grouped too (coarser slots until the lanes fit), so a day with hundreds of
+    ///   events is a few blocks, not hundreds of slivers.
+    func timeGridDay(_ day: Date, events: [FeedEvent], groupingAbove maxLanes: Int? = nil) -> TimeGridDay {
         let start = calendar.startOfDay(for: day)
         let end = calendar.startOfDay(for: calendar.date(byAdding: .day, value: 1, to: start) ?? start.addingTimeInterval(86_400))
         var allDay: [FeedEvent] = []
@@ -62,13 +77,82 @@ extension EventCalendar {
             let shown = min(1_440, max(to, from + Self.minimumBlockMinutes))
             items.append(TimeGridItem(event: event, startMinute: from, endMinute: shown, lane: 0, lanes: 1))
         }
-        return TimeGridDay(date: start, allDay: allDay, timed: Self.assignLanes(items))
+        return TimeGridDay(date: start, allDay: allDay, timed: Self.assignLanes(items, groupingAbove: maxLanes))
     }
 
     /// Minutes since midnight on the wall clock (so a day whose clocks changed still reads 9:00 as 540).
     private func wallMinutes(_ date: Date) -> Double {
         let parts = calendar.dateComponents([.hour, .minute, .second], from: date)
         return Double((parts.hour ?? 0) * 60 + (parts.minute ?? 0)) + Double(parts.second ?? 0) / 60
+    }
+
+    /// How far apart events' starts may be and still be "at the same time" (a group's first event is what the others are measured
+    /// against), and how far apart their ends.
+    static let groupStartToleranceMinutes = 10.0
+    static let groupEndToleranceMinutes = 30.0
+
+    /// How many minutes of start time one group takes in, finest first: events starting in the same slot become a group, and
+    /// a day that is still too crowded is grouped again with the next, wider slot (the last is the whole day).
+    static let groupingSlots: [Double] = [30, 60, 120, 240, 1_440]
+
+    /// Lanes for `input`; with `maxLanes`, the crowded clusters (those needing more lanes) are first grouped.
+    private static func assignLanes(_ input: [TimeGridItem], groupingAbove maxLanes: Int?) -> [TimeGridItem] {
+        guard let maxLanes, maxLanes >= 1 else { return assignLanes(input) }
+        var items = groupingSimilar(input)
+        for slot in groupingSlots {
+            let laned = assignLanes(items)
+            guard laned.contains(where: { $0.lanes > maxLanes }) else { return laned }
+            // Only what is in a crowded cluster is grouped; a quiet part of the day keeps its blocks.
+            var groups: [Int: [TimeGridItem]] = [:]
+            var kept: [TimeGridItem] = []
+            for item in laned {
+                if item.lanes > maxLanes { groups[Int((item.startMinute / slot).rounded(.down)), default: []].append(item) } else { kept.append(item) }
+            }
+            for key in groups.keys.sorted() {
+                let group = groups[key] ?? []
+                guard group.count > 1 else { kept.append(contentsOf: group); continue }
+                // As short as any block: what it stands for is in what it opens into, not in its height.
+                let start = group.map(\.startMinute).min() ?? 0
+                kept.append(stacked(group, endMinute: start + minimumBlockMinutes))
+            }
+            items = kept
+        }
+        return assignLanes(items)
+    }
+
+    /// One block standing for all of `group` (several events, or groups): from the earliest start to `endMinute`.
+    private static func stacked(_ group: [TimeGridItem], endMinute: Double) -> TimeGridItem {
+        let members = group.flatMap(\.members).sorted { ($0.startsAt, $0.id) < ($1.startsAt, $1.id) }
+        let start = group.map(\.startMinute).min() ?? 0
+        return TimeGridItem(event: members[0], startMinute: start, endMinute: min(1_440, max(endMinute, start + minimumBlockMinutes)), lane: 0, lanes: 1, stack: members)
+    }
+
+    /// Joins the events at about the same time into one block each: an event joins the most recent group whose first event it
+    /// starts within `groupStartToleranceMinutes` of and ends within `groupEndToleranceMinutes` of. The block runs to the latest
+    /// end among them. Single events stay as they are.
+    private static func groupingSimilar(_ input: [TimeGridItem]) -> [TimeGridItem] {
+        let sorted = input.sorted { ($0.startMinute, $0.endMinute, $0.id) < ($1.startMinute, $1.endMinute, $1.id) }
+        var groups: [[TimeGridItem]] = []
+        for item in sorted {
+            var index = groups.count - 1
+            var joined = false
+            while index >= 0 {
+                let first = groups[index][0]
+                // (Groups are in order of their first start: no earlier one can be close enough either.)
+                if item.startMinute - first.startMinute > groupStartToleranceMinutes { break }
+                if abs(item.endMinute - first.endMinute) <= groupEndToleranceMinutes {
+                    groups[index].append(item)
+                    joined = true
+                    break
+                }
+                index -= 1
+            }
+            if !joined { groups.append([item]) }
+        }
+        return groups.flatMap { group -> [TimeGridItem] in
+            guard group.count > 1 else { return group }
+            return [stacked(group, endMinute: group.map(\.endMinute).max() ?? 0)]
+        }
     }
 
     /// Gives every item of a cluster of overlapping events a lane, so none covers another: each takes the first lane that is

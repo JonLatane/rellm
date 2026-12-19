@@ -337,10 +337,43 @@ final class PostsModel: ObservableObject {
     }
 }
 
+/// What `EventsModel` keeps of the calendar's pages between redraws (a class, so a getter can fill it in).
+@MainActor
+final class CalendarPageCache {
+    struct Key: Equatable {
+        var version: Int
+        var month: Date
+        var span: CalendarSpan
+        var jump: EventsModel.Jump?
+        var today: Date
+        var lanes: Int
+    }
+    var byDay: [Date: [FeedEvent]] = [:]
+    var byDayVersion = -1
+    var months: [[[CalendarDay]]]?
+    var monthsKey: Key?
+    var days: [CalendarDay]?
+    var daysKey: Key?
+    var grids: [TimeGridDay]?
+    var gridsKey: Key?
+}
+
 /// Events, a month at a time, for the calendar and the agenda.
 @MainActor
 final class EventsModel: ObservableObject {
-    @Published private(set) var events: [FeedEvent] = []
+    @Published private(set) var events: [FeedEvent] = [] {
+        didSet {
+            eventsVersion &+= 1
+            eventSources = Set(events.map(\.source))
+        }
+    }
+    /// Bumped whenever `events` changes: what the calendar's cached pages (`pageCache`) were worked out from.
+    private var eventsVersion = 0
+    /// The servers `events` come from, kept up to date as they change (the calendar looks its colors up on every redraw).
+    private(set) var eventSources: Set<FeedSource> = []
+    /// The calendar's pages, kept between redraws: only new events, another page or a new day makes new ones. Every redraw used
+    /// to sort all the events and spread them over the days once per page.
+    private let pageCache = CalendarPageCache()
     /// What the calendar is anchored at: the first of the month, of the week, or the day, by `span`.
     @Published private(set) var month: Date
     /// How much the calendar shows at once: a month (the Events tab), or -- in a strip -- the week the server chose.
@@ -420,15 +453,48 @@ final class EventsModel: ObservableObject {
     /// The month as the three pages' weeks.
     var monthPages: [[[CalendarDay]]] {
         let now = Date()
-        return pageAnchors.map { calendar.weeks(of: $0, events: events, now: now) }
+        let key = pageKey(now: now, lanes: 0)
+        if let cached = pageCache.months, pageCache.monthsKey == key { return cached }
+        let byDay = eventsByDay()
+        let pages = pageAnchors.map { calendar.weeks(of: $0, byDay: byDay, now: now) }
+        pageCache.months = pages
+        pageCache.monthsKey = key
+        return pages
     }
     /// The days of a week or a day span (`weeks` is the month).
-    var spanDays: [CalendarDay] { calendar.days(of: month, span: span, events: events, now: Date()) }
+    var spanDays: [CalendarDay] { calendar.days(of: month, span: span, byDay: eventsByDay(), now: Date()) }
     /// The days of the week (or the day) with the one before and the one after it (21 days, or 3), for the calendar to pan
     /// across; the middle ones are what is shown.
     var panDays: [CalendarDay] {
         let now = Date()
-        return pageAnchors.flatMap { calendar.days(of: $0, span: span, events: events, now: now) }
+        let key = pageKey(now: now, lanes: 0)
+        if let cached = pageCache.days, pageCache.daysKey == key { return cached }
+        let byDay = eventsByDay()
+        let days = pageAnchors.flatMap { calendar.days(of: $0, span: span, byDay: byDay, now: now) }
+        pageCache.days = days
+        pageCache.daysKey = key
+        return days
+    }
+    /// `panDays` laid out for the hours (`EventCalendar.timeGridDay`): where each event sits, side by side with the ones it
+    /// overlaps -- or, with `groupingAbove` (the "Group Crowded Events" setting), grouped where more than that many would have to.
+    func panGrids(groupingAbove maxLanes: Int?) -> [TimeGridDay] {
+        let key = pageKey(now: Date(), lanes: maxLanes ?? -1)
+        if let cached = pageCache.grids, pageCache.gridsKey == key { return cached }
+        let grids = panDays.map { calendar.timeGridDay($0.date, events: $0.events, groupingAbove: maxLanes) }
+        pageCache.grids = grids
+        pageCache.gridsKey = key
+        return grids
+    }
+    /// Which events fall on which day, once per change of `events`.
+    private func eventsByDay() -> [Date: [FeedEvent]] {
+        if pageCache.byDayVersion == eventsVersion { return pageCache.byDay }
+        let byDay = calendar.eventsByDay(events)
+        pageCache.byDay = byDay
+        pageCache.byDayVersion = eventsVersion
+        return byDay
+    }
+    private func pageKey(now: Date, lanes: Int) -> CalendarPageCache.Key {
+        CalendarPageCache.Key(version: eventsVersion, month: month, span: span, jump: jump, today: calendar.calendar.startOfDay(for: now), lanes: lanes)
     }
     /// What is coming (soonest first), for the list, grid and row.
     var upcoming: [FeedEvent] { calendar.upcoming(events, now: referenceDate) }
@@ -786,7 +852,10 @@ final class EventsModel: ObservableObject {
         canFilter = filterable && all.contains { $0.isHiddenByFilter(calendar: inCalendar, now: now) }
         let kept = filterable && hidesStartedOrLong ? all.filter { !$0.isHiddenByFilter(calendar: inCalendar, now: now) } : all
         bar.register(all, sources: sources)
-        events = bar.filtered(kept)
+        // (Not republished when nothing changed -- a refresh that finds the same events -- so the calendar neither redraws nor
+        // works its pages out again.)
+        let shown = bar.filtered(kept)
+        if shown != events { events = shown }
         // The counts are of what the page shows: with the pages either side loaded too, just the one on screen.
         if layout.showsMonth {
             let page = calendar.range(of: month, span: span)
