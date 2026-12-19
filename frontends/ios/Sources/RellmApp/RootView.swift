@@ -566,7 +566,7 @@ private struct TabPage: View {
                 .background(theme.background.ignoresSafeArea())
                 .navigationTitle(item.id == "home" ? model.shortName : item.title)
                 .navigationBarTitleDisplayMode(.inline)
-                .navigationDestination(for: AppRoute.self) { RouteDestination(route: $0).ignoresSafeArea(.container, edges: .horizontal) }
+                .navigationDestination(for: AppRoute.self) { RouteDestination(route: $0) }
                 // The first page of a tab has its own bar -- tinted Liquid Glass from the top of the screen -- instead of the
                 // system navigation bar; pages pushed over it use the system bar, with a back button.
                 .toolbar(.hidden, for: .navigationBar)
@@ -575,13 +575,6 @@ private struct TabPage: View {
                 .safeAreaInset(edge: .top, spacing: 0) {
                     NativeTopBar(title: item.id == "home" ? model.shortName : item.title, item: item, scrolled: scrolled, accessory: accessory, covered: !router.path.isEmpty)
                 }
-                // A page that slides sideways must not change width on the way. The tab's stack is UIKit's, and UIKit works a view's safe
-                // area out from where it is *in the window*: a page dragged toward the Duo's side strip (or a notch) overlaps it more
-                // and more, which would lay its content out narrower by the amount of the overlap -- and wider again as it came back
-                // (the likeliest cause of the width changes seen while dragging; not confirmed on a device). At rest a page never
-                // overlaps one (the container it is laid out in already excludes them), so this changes nothing there; it only stops
-                // the insets following the page about.
-                .ignoresSafeArea(.container, edges: .horizontal)
         }
         .toolbarBackground(theme.bar, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
